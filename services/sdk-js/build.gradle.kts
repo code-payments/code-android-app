@@ -24,6 +24,7 @@ kotlin {
             implementation(project(":services:flipcash-client"))
             implementation(project(":services:opencode-client"))
             implementation(project(":libs:encryption:mnemonic"))
+            implementation(project(":libs:encryption:hmac"))
             implementation(libs.sodium.bindings.kmp)
             implementation(libs.kotlinx.coroutines.core)
         }
