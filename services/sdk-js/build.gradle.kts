@@ -1,0 +1,35 @@
+// The Node SDK (`@flipcash/sdk`): a thin @JsExport facade over :services:flipcash-client and
+// :services:opencode-client, with the payment policy that gates every send. JS-only: everything it
+// wraps is common code, and only this module touches Node APIs (process.env, fs, grpc-js through
+// :services:opencode-transport's NodeGrpcTransport), so a browser build stays possible later.
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.flipcash.kmp.js)
+}
+
+kotlin {
+    js {
+        outputModuleName.set("flipcash-sdk")
+        nodejs()
+        generateTypeScriptDefinitions()
+        binaries.library()
+    }
+
+    sourceSets {
+        all {
+            languageSettings.optIn("com.getcode.opencode.annotations.InternalOpenCodeApi")
+            languageSettings.optIn("kotlin.js.ExperimentalJsExport")
+        }
+        jsMain.dependencies {
+            implementation(project(":services:flipcash-client"))
+            implementation(project(":services:opencode-client"))
+            implementation(project(":libs:encryption:mnemonic"))
+            implementation(libs.sodium.bindings.kmp)
+            implementation(libs.kotlinx.coroutines.core)
+        }
+        jsTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
+        }
+    }
+}

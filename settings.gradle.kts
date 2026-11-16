@@ -281,6 +281,7 @@ include(
     ":services:flipcash-compose",
     ":services:flipcash-chat",
     ":services:flipcash-client",
+    ":services:sdk-js",
 
     // common UI
     ":ui:biometrics",
