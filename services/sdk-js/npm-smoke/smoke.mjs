@@ -1,7 +1,7 @@
 // Smoke test of the packed @flipcash/sdk, run by run.sh from a clean install. It loads the package
 // both ways, checks the public exports, the pure helpers, key redaction, argument checks and the
 // libsodium load shim in index.js. Every
-// connect() call in those checks has a bad argument and must reject before it connects.
+// connect() call in those checks has a bad argument and must throw before it returns a promise.
 // The facade's network behaviour is tested in Kotlin (services/sdk-js jsTest) behind fake servers.
 //
 // The last step is a live read, skipped unless OCP_LIVE=1 and FLIPCASH_TEST_ACCESS_KEY_FILE names a
@@ -43,7 +43,7 @@ function assertNoWords(name, value) {
 }
 
 /** connect() must throw before it returns; a returned promise would start a real login. */
-function connectRejects(name, options, message) {
+function connectThrows(name, options, message) {
   let returned;
   try {
     returned = connect(options);
@@ -129,17 +129,17 @@ await check("connect checks every argument before it connects", () => {
   process.env.SMOKE_FLIPCASH_KEY = WORDS;
   const key = keyFromEnv("SMOKE_FLIPCASH_KEY");
   delete process.env.SMOKE_FLIPCASH_KEY;
-  connectRejects("no options", undefined, /takes \{ botName, key, policy \}/);
-  connectRejects("no botName", { key }, /needs a botName/);
-  connectRejects("a botName with a slash", { botName: "a/b", key }, /botName must be/);
-  connectRejects("the raw words as the key", { botName: "b", key: WORDS }, /keyFromEnv\(\) or keyFromFile\(\)/);
-  connectRejects("a key-shaped plain object", { botName: "b", key: { toString: () => "[redacted]" } }, /keyFromEnv/);
-  connectRejects("an unknown option", { botName: "b", key, host: "localhost" }, /no option host/);
-  connectRejects("an unknown policy field", { botName: "b", key, policy: { maxPerWeek: usd("1.00") } }, /unknown fields/);
-  connectRejects("payees other than chat members", { botName: "b", key, policy: { payees: "anyone" } }, /payees/);
-  connectRejects("a daily cap over the ceiling", { botName: "b", key, policy: { maxPerDay: usd("1000.01") } }, /maxPerDay/);
-  connectRejects("a number as a cap", { botName: "b", key, policy: { maxPerPayment: 5 } }, /maxPerPayment/);
-  connectRejects("a string as dryRun", { botName: "b", key, policy: { dryRun: "false" } }, /dryRun/);
+  connectThrows("no options", undefined, /takes \{ botName, key, policy \}/);
+  connectThrows("no botName", { key }, /needs a botName/);
+  connectThrows("a botName with a slash", { botName: "a/b", key }, /botName must be/);
+  connectThrows("the raw words as the key", { botName: "b", key: WORDS }, /keyFromEnv\(\) or keyFromFile\(\)/);
+  connectThrows("a key-shaped plain object", { botName: "b", key: { toString: () => "[redacted]" } }, /keyFromEnv/);
+  connectThrows("an unknown option", { botName: "b", key, host: "localhost" }, /no option host/);
+  connectThrows("an unknown policy field", { botName: "b", key, policy: { maxPerWeek: usd("1.00") } }, /unknown fields/);
+  connectThrows("payees other than chat members", { botName: "b", key, policy: { payees: "anyone" } }, /payees/);
+  connectThrows("a daily cap over the ceiling", { botName: "b", key, policy: { maxPerDay: usd("1000.01") } }, /maxPerDay/);
+  connectThrows("a number as a cap", { botName: "b", key, policy: { maxPerPayment: 5 } }, /maxPerPayment/);
+  connectThrows("a string as dryRun", { botName: "b", key, policy: { dryRun: "false" } }, /dryRun/);
 });
 
 // connect() starts libsodium as its first step, and only the live read below reaches it. Without the
