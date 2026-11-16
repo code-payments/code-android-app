@@ -1,5 +1,6 @@
 // Smoke test of the packed @flipcash/sdk, run by run.sh from a clean install. It loads the package
-// both ways, checks the public exports, the pure helpers, key redaction and argument checks. Every
+// both ways, checks the public exports, the pure helpers, key redaction, argument checks and the
+// libsodium load shim in index.js. Every
 // connect() call in those checks has a bad argument and must reject before it connects.
 // The facade's network behaviour is tested in Kotlin (services/sdk-js jsTest) behind fake servers.
 //
@@ -14,9 +15,14 @@ import * as sdk from "@flipcash/sdk";
 import { connect, keyFromEnv, keyFromFile, usd } from "@flipcash/sdk";
 
 const require = createRequire(import.meta.url);
+// The package's own libsodium-sumo, read before anything awaits. Its WASM loads asynchronously, so
+// this is the value the Kotlin bindings captured as they loaded: the package's index.js forwarder.
+const sumo = createRequire(require.resolve("@flipcash/sdk"))("libsodium-sumo");
+const sodiumInitAtLoad = sumo._sodium_init;
+
 let passed = 0;
-function check(name, body) {
-  body();
+async function check(name, body) {
+  await body();
   passed++;
   console.log(`ok ${passed} ${name}`);
 }
@@ -51,7 +57,7 @@ function connectRejects(name, options, message) {
   process.exit(1);
 }
 
-check("the CommonJS and ES module entries are the same objects", () => {
+await check("the CommonJS and ES module entries are the same objects", () => {
   const cjs = require("@flipcash/sdk");
   assert.equal(cjs.connect, connect);
   assert.equal(cjs.usd, usd);
@@ -60,7 +66,7 @@ check("the CommonJS and ES module entries are the same objects", () => {
 // Node adds these to the ES module view of any CommonJS package (`module.exports` from Node 23).
 const INTEROP_KEYS = new Set(["default", "module.exports"]);
 
-check("the package exports exactly the SDK's API", () => {
+await check("the package exports exactly the SDK's API", () => {
   assert.deepEqual(
     Object.keys(sdk).filter((k) => !INTEROP_KEYS.has(k)).sort(),
     [
@@ -74,7 +80,7 @@ check("the package exports exactly the SDK's API", () => {
   }
 });
 
-check("usd parses, prints and compares in whole cents", () => {
+await check("usd parses, prints and compares in whole cents", () => {
   assert.equal(`${usd("1.00")}`, "$1.00");
   assert.equal(`${usd("2.5")}`, "$2.50");
   assert.equal(`${usd(3)}`, "$3.00");
@@ -86,14 +92,14 @@ check("usd parses, prints and compares in whole cents", () => {
   assert.ok(usd("1.00").compareTo(usd("2.00")) < 0);
 });
 
-check("usd refuses amounts it can't hold exactly", () => {
+await check("usd refuses amounts it can't hold exactly", () => {
   for (const bad of ["1.001", "-1", "abc", "", "1e3", NaN, Infinity, -0.5, 0.001, null, undefined, {}]) {
     assert.throws(() => usd(bad), Error, `usd(${String(bad)})`);
   }
   assert.throws(() => usd("1.00").times(1.5), /whole number/);
 });
 
-check("a key from the environment never shows its words", () => {
+await check("a key from the environment never shows its words", () => {
   process.env.SMOKE_FLIPCASH_KEY = WORDS;
   const key = keyFromEnv("SMOKE_FLIPCASH_KEY");
   delete process.env.SMOKE_FLIPCASH_KEY;
@@ -104,7 +110,7 @@ check("a key from the environment never shows its words", () => {
   assertNoWords("an object holding the key", { nested: [key] });
 });
 
-check("bad keys are refused without echoing what was read", () => {
+await check("bad keys are refused without echoing what was read", () => {
   assert.throws(() => keyFromEnv("SMOKE_FLIPCASH_KEY_UNSET"), /is not set/);
   process.env.SMOKE_FLIPCASH_KEY = WORDS.replace("about", "abandon");
   try {
@@ -119,7 +125,7 @@ check("bad keys are refused without echoing what was read", () => {
   assert.throws(() => keyFromFile("/nonexistent/flipcash-key"), /could not read/);
 });
 
-check("connect checks every argument before it connects", () => {
+await check("connect checks every argument before it connects", () => {
   process.env.SMOKE_FLIPCASH_KEY = WORDS;
   const key = keyFromEnv("SMOKE_FLIPCASH_KEY");
   delete process.env.SMOKE_FLIPCASH_KEY;
@@ -134,6 +140,15 @@ check("connect checks every argument before it connects", () => {
   connectRejects("a daily cap over the ceiling", { botName: "b", key, policy: { maxPerDay: usd("1000.01") } }, /maxPerDay/);
   connectRejects("a number as a cap", { botName: "b", key, policy: { maxPerPayment: 5 } }, /maxPerPayment/);
   connectRejects("a string as dryRun", { botName: "b", key, policy: { dryRun: "false" } }, /dryRun/);
+});
+
+// connect() starts libsodium as its first step, and only the live read below reaches it. Without the
+// index.js forwarder the bindings hold undefined and connect() fails with "_sodium_init is not a
+// function", so check what they hold works once libsodium has loaded.
+await check("libsodium starts through what the bindings read as they loaded", async () => {
+  assert.equal(typeof sodiumInitAtLoad, "function", "the bindings read _sodium_init before libsodium-sumo defined it");
+  await sumo.ready;
+  assert.ok([0, 1].includes(sodiumInitAtLoad()), "sodium_init failed");
 });
 
 console.log(`${passed} checks passed`);
