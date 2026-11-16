@@ -235,6 +235,24 @@ class PaymentsTest {
     }
 
     @Test
+    fun aTriggerFromAnEventPaysOnlyInThatEventsChat() = runTest {
+        val payments = payments()
+        val elsewhere = gameResult.from(MessageEvent("chat-2", "42", null, "gg", edited = false))
+        val elsewhereById = gameResult.from(js("({ id: 'round-2', chatId: 'chat-2' })"))
+        val here = gameResult.from(BoostEvent(chat, "43", "🔥", User("bob"), usd("1.00"), usd("1.00")))
+        assertEquals("43", here.id, "a boost's messageId stands in for the id")
+
+        // alice is a member of chat-1, so only the trigger's chat can refuse these.
+        assertEquals("payee-not-in-chat", payments.send(listOf(pay("alice", "1.00", "a", elsewhere))).single().reason)
+        assertEquals("payee-not-in-chat", payments.send(listOf(pay("alice", "1.00", "b", elsewhereById))).single().reason)
+        assertEquals(0, submitted.size)
+        assertEquals(listOf("payee-not-in-chat", "payee-not-in-chat"), refused.map { it.reason })
+
+        assertEquals("sent", payments.send(listOf(pay("alice", "1.00", "c", here))).single().status)
+        assertEquals("sent", payments.send(listOf(pay("bob", "1.00", "d", gameResult.from(js("({ id: 7 })"))))).single().status, "no chatId, no binding")
+    }
+
+    @Test
     fun policyIsReadStrictly() {
         val default = PolicyConfig.from(undefined)
         assertTrue(default.dryRun)

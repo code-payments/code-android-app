@@ -80,7 +80,8 @@ internal class NotSubmittedException(message: String, cause: Throwable? = null) 
 
 /**
  * The payment policy. A batch goes through, in order: argument checks (throw), idempotency, then
- * `no-trigger`, `payee-not-in-chat`, `over-payment-cap`, `over-daily-cap` and last `dry-run`, so a
+ * `no-trigger`, `payee-not-in-chat` (also a chat other than the trigger's), `over-payment-cap`,
+ * `over-daily-cap` and last `dry-run`, so a
  * dry run reports a payment that would otherwise have been sent. The whole batch is checked before
  * anything is signed; one failing payee refuses all of them.
  *
@@ -121,7 +122,7 @@ internal class Payments(
         replayOrNull(batch)?.let { return it }
         val total = batch.fold(0L) { sum, p -> sum + p.amount.cents }
         val reason = when {
-            batch.any { it.to !in members.getValue(it.chat) } -> RefusalReason.PayeeNotInChat
+            batch.any { it.to !in members.getValue(it.chat) || it.leavesTriggerChat() } -> RefusalReason.PayeeNotInChat
             batch.any { it.amount.cents > config.maxPerPayment.cents } -> RefusalReason.OverPaymentCap
             spentInWindow() + total > config.maxPerDay.cents -> RefusalReason.OverDailyCap
             config.dryRun -> RefusalReason.DryRun
@@ -149,6 +150,10 @@ internal class Payments(
         outcome.complete(SendResult("sent", keys.first(), intentId, null, replayed = false))
         return keys.map { SendResult("sent", it, intentId, null, replayed = false) }
     }
+
+    /** A payment to a chat other than the one its trigger came from. */
+    private fun PaymentRequest.leavesTriggerChat(): Boolean =
+        trigger.unsafeCast<TriggerRef>().chatId.let { it != null && it != chat }
 
     /** The earlier results when every key in [batch] is known; throws if only some are. */
     private suspend fun replayOrNull(batch: List<PaymentRequest>): List<SendResult>? {

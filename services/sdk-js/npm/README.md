@@ -27,8 +27,9 @@ stopped, for example because the server refused the key.
 ## Payments
 
 `bot.send({ chat, to, amount, trigger, idempotencyKey })` and `bot.sendMany([...])` pay in USDF.
-Each payment needs a trigger from `bot.triggers.register(name).from({ id })` and an idempotency
-key; a repeated key returns the first result and never pays again. `sendMany` pays members of one
+Each payment needs a trigger from `bot.triggers.register(name).from(source)` and an idempotency
+key. `source` is `{ id }` or an SDK event; a trigger made from an event pays only in that event's
+chat; a repeated key returns the first result and never pays again. `sendMany` pays members of one
 chat in one intent, so the batch lands or fails as a whole, and policy checks the whole batch first.
 
 Policy refuses, and emits `refused` with the reason, when any of these holds:
@@ -37,7 +38,7 @@ Policy refuses, and emits `refused` with the reason, when any of these holds:
 | ------------------- | -------------------------------------------------------------- |
 | `dry-run`           | `policy.dryRun` is not `false` (the default is `true`)         |
 | `no-trigger`        | the trigger didn't come from this bot's `bot.triggers`         |
-| `payee-not-in-chat` | the payee isn't a member of `chat`                             |
+| `payee-not-in-chat` | the payee isn't a member of `chat`, or `chat` isn't the trigger's chat |
 | `over-payment-cap`  | the amount is over `policy.maxPerPayment` (default $10.00)     |
 | `over-daily-cap`    | the rolling 24 hours would pass `policy.maxPerDay` (default $100.00, at most $1,000.00) |
 

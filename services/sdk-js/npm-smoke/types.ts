@@ -17,6 +17,9 @@ bot.on("boost", (e) => {
   const actor: string = e.from.userId;
   void total;
   void actor;
+  // An event is a trigger source; the TriggerRef then pays only in e.chatId.
+  const fromEvent = bot.triggers.register("boost-match").from(e);
+  void fromEvent;
 });
 bot.on("refused", (r) => {
   const reason: RefusalReason = r.reason;

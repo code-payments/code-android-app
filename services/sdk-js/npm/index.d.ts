@@ -206,7 +206,11 @@ export declare class Triggers {
 export declare class Trigger {
   private constructor();
   readonly name: string;
-  from(source: { id: string | number }): TriggerRef;
+  /**
+   * `source` is `{ id }` or an SDK event (its `messageId` is the id). A source with a `chatId`,
+   * as every event has, makes a TriggerRef that pays only in that chat.
+   */
+  from(source: { id: string | number; chatId?: string } | { messageId: string; chatId?: string }): TriggerRef;
 }
 
 export declare class TriggerRef {
