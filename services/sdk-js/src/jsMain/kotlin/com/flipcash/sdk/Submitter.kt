@@ -105,6 +105,9 @@ internal class OcpPaymentSubmitter(
 
 /** HMAC-SHA256 of the sorted idempotency keys under [owner]'s private key, as a 32-byte intent id. */
 internal fun intentIdFor(owner: Ed25519.KeyPair, keys: List<String>): PublicKey {
-    val message = (listOf("flipcash-sdk/intent/v1") + keys.sorted()).joinToString("\n").encodeToByteArray()
+    // Each key carries its UTF-8 length, so no key's characters can pass for a boundary between two keys.
+    val message = keys.sorted().joinToString("", prefix = "flipcash-sdk/intent/v1\n") { key ->
+        "${key.encodeToByteArray().size}:$key"
+    }.encodeToByteArray()
     return PublicKey(Hmac.hmac("HmacSHA256", owner.privateKeyBytes, message).toList())
 }

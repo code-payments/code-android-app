@@ -88,6 +88,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             // Fake servers answer with real Wire responses; tests only, not in the package.
             implementation(libs.flipcash2.client.protocol.wire)
+            implementation(libs.ocp.client.protocol.wire)
             implementation(libs.kotlinx.serialization.json)
         }
     }
