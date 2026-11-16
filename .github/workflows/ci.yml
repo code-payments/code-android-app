@@ -104,6 +104,10 @@ jobs:
   #     nightly schedule, on workflow_dispatch with live: true, and on PRs labelled ocp-live.
   #     The label is read from the event payload, so adding it takes effect on the next push,
   #     not on a re-run. Every other run only checks that the library loads.
+  #   - @flipcash/sdk: packs :services:sdk-js as the npm tarball, installs it in an empty
+  #     directory on Node 22.12.0, the lowest 22.x it supports, typechecks the arcade example with
+  #     tsc --strict, and runs an offline smoke. It never connects: posting and creating chats are
+  #     live writes.
   ocp-sdk:
     name: OCP SDK checks
     runs-on: ubuntu-24.04
@@ -159,6 +163,7 @@ jobs:
           :libs:wire-canonical:jsNodeTest
           :services:flipcash-chat:jsNodeTest
           :services:flipcash-client:jsNodeTest
+          :services:sdk-js:jsNodeTest
 
       - name: Build the opencode-client JS library
         run: ./gradlew kotlinNpmInstall :services:opencode-client:jsNodeProductionLibraryDistribution
@@ -175,6 +180,20 @@ jobs:
         run: >-
           node services/opencode-client/node-smoke/smoke.cjs
           services/opencode-client/build/dist/js/productionLibrary/Flipcash-services-opencode-client.js
+
+      - name: Pack @flipcash/sdk
+        run: |
+          ./gradlew :services:sdk-js:assembleNpmPackage
+          (cd services/sdk-js/build/npm && npm pack --pack-destination ..)
+
+      # The package is CommonJS and require()s @noble/ed25519, an ES module. Node 22 loads one
+      # without a flag from 22.12.0, the lowest 22.x the package's engines field allows.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+
+      - name: Smoke-test the @flipcash/sdk tarball
+        run: services/sdk-js/npm-smoke/run.sh services/sdk-js/build/flipcash-sdk-*.tgz
 
   lint:
     name: Lint
