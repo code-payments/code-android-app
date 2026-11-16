@@ -43,6 +43,7 @@ private const val MAX_ROSTER_PAGES = 20
  */
 @JsExport
 fun connect(options: dynamic): Promise<Bot> {
+    // Like every SDK call, bad arguments throw here; only the network work rejects the promise.
     require(options != null && jsTypeOf(options) == "object") { "connect() takes { botName, key, policy }" }
     val unknown = objectKeys(options).filterNot { it in setOf("botName", "key", "policy") }
     require(unknown.isEmpty()) { "connect() has no option ${unknown.joinToString()}" }

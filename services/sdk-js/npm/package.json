@@ -1,0 +1,28 @@
+{
+  "name": "@flipcash/sdk",
+  "version": "0.1.0-dev",
+  "description": "Flipcash bots for Node: chat events, private groups, and policy-gated payments",
+  "private": true,
+  "type": "commonjs",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "kotlin/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "libsodium-sumo": "0.7.16"
+  }
+}

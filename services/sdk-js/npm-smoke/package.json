@@ -1,0 +1,9 @@
+{
+  "name": "flipcash-sdk-smoke",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "typescript": "5.9.3"
+  }
+}
