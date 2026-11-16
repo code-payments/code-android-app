@@ -108,6 +108,8 @@ internal class Payments(
         val keys = batch.map { it.idempotencyKey }
         require(keys.toSet().size == keys.size) { "each payment in a batch needs its own idempotencyKey" }
         require(batch.map { it.to }.toSet().size == batch.size) { "a batch can pay each user once" }
+        // The intent names one chat in its GroupPayment metadata, so a batch stays in one chat.
+        require(batch.map { it.chat }.toSet().size == 1) { "a batch pays users in one chat" }
 
         replayOrNull(batch)?.let { return it }
 

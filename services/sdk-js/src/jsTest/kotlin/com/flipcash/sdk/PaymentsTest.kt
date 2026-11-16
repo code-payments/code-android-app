@@ -207,6 +207,9 @@ class PaymentsTest {
         assertFailsWith<IllegalArgumentException> { desk.send(List(11) { pay("alice", "1.00", "k$it") }) }
         assertFailsWith<IllegalArgumentException> { desk.send(listOf(pay("alice", "1.00", "k"), pay("bob", "1.00", "k"))) }
         assertFailsWith<IllegalArgumentException> { desk.send(listOf(pay("alice", "1.00", "a"), pay("alice", "1.00", "b"))) }
+        // One intent names one chat in its metadata, so a batch can't span two.
+        val otherChat = PaymentRequest("chat-2", "bob", usd("1.00"), gameResult.from(js("({ id: 'r' })")), "b")
+        assertFailsWith<IllegalArgumentException> { desk.send(listOf(pay("alice", "1.00", "a"), otherChat)) }
         assertTrue(submitted.isEmpty())
     }
 
