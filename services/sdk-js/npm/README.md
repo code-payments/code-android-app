@@ -3,6 +3,9 @@
 Node SDK for Flipcash bots: chat events, private groups, and payments that a policy checks before
 anything is signed. Built from `:services:sdk-js` in code-android-app; not published.
 
+Needs Node 20.19 or 22.12 and later: the package is CommonJS and requires `@noble/ed25519`, an ES
+module, which older Node can't `require()`.
+
 ```ts
 import { connect, keyFromEnv, usd } from "@flipcash/sdk";
 
