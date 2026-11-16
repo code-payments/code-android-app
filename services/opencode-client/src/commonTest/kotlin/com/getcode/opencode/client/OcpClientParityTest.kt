@@ -106,7 +106,7 @@ class OcpClientParityTest {
     @Test
     fun everyIntentBranchEncodesLikeAndroid() {
         val intents = parityIntents(owner, mints[0], verifiedState())
-        assertEquals(6, intents.size)
+        assertEquals(8, intents.size)
         for ((name, intent) in intents) {
             assertEquals(requests.text("${name}SubmitActions"), SubmitIntentCodec.submitActions(intent, owner).hex(), name)
             intent.apply(parityServerParameters(intent))

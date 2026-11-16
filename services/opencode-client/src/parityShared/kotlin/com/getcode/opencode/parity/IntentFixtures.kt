@@ -6,6 +6,7 @@ import com.getcode.crypt.MnemonicPhrase
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.opencode.internal.network.api.intents.IntentCreateAccount
 import com.getcode.opencode.internal.network.api.intents.IntentDistribution
+import com.getcode.opencode.internal.network.api.intents.IntentMultiTransfer
 import com.getcode.opencode.internal.network.api.intents.IntentRemoteReceive
 import com.getcode.opencode.internal.network.api.intents.IntentTransfer
 import com.getcode.opencode.internal.network.api.intents.IntentWithdraw
@@ -58,6 +59,28 @@ fun parityIntents(
             destinationOwner = key(51),
             verifiedState = verifiedState,
             intentId = key(0x78),
+        ),
+        // The SDK's payments: a direct transfer and a 2..10 payee batch, each carrying app metadata.
+        "transferWithAppMetadata" to IntentTransfer.create(
+            amount = amount,
+            mint = mint,
+            sourceCluster = cluster,
+            destination = key(37),
+            destinationOwner = key(53),
+            verifiedState = verifiedState,
+            appMetadata = appMetadata,
+            intentId = key(0x7C),
+        ),
+        "multiTransferWithAppMetadata" to IntentMultiTransfer.create(
+            shares = listOf(
+                IntentMultiTransfer.Share(destination = key(38), destinationOwner = key(54), amount = amount),
+                IntentMultiTransfer.Share(destination = key(39), destinationOwner = key(55), amount = localFiat(mint, quarks = 250_000, native = 342_500)),
+            ),
+            mint = mint,
+            sourceCluster = cluster,
+            verifiedState = verifiedState,
+            appMetadata = appMetadata,
+            intentId = key(0x7D),
         ),
         "withdrawWithFee" to IntentWithdraw.create(
             amount = amount,
@@ -129,3 +152,6 @@ private fun localFiat(mint: Mint, quarks: Long, native: Long) = LocalFiat(
 )
 
 private fun key(seed: Int) = PublicKey(List(32) { seed.toByte() })
+
+// Opaque to OCP: the server stores and returns it. Fixed bytes, not a real Flipcash payload.
+private val appMetadata = ByteArray(24) { (0x30 + it).toByte() }
