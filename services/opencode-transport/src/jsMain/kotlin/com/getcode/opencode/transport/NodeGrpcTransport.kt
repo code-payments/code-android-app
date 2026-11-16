@@ -13,14 +13,18 @@ import kotlin.js.Date
 /**
  * [GrpcTransport] over `@grpc/grpc-js`, for Node. TLS via `credentials.createSsl()`; messages
  * cross the boundary as raw bytes, so grpc-js never sees a proto definition.
+ *
+ * [userAgent], when set, goes first in the `user-agent` header (grpc-js appends its own
+ * `grpc-node-js/<version>`), as `grpc.primary_user_agent`.
  */
 class NodeGrpcTransport(
     host: String,
     port: Int = 443,
     private val deadlineMillis: Double = 15_000.0,
+    userAgent: String? = null,
 ) : GrpcTransport {
 
-    private val client = Client("$host:$port", credentials.createSsl())
+    private val client = Client("$host:$port", credentials.createSsl(), clientOptions(userAgent))
 
     override suspend fun unary(method: String, request: ByteArray): ByteArray =
         suspendCancellableCoroutine { cont ->
@@ -60,6 +64,13 @@ class NodeGrpcTransport(
         options.deadline = Date.now() + deadlineMillis
         return options
     }
+}
+
+/** The grpc-js channel options for [userAgent]; exposed for the test that pins the option name. */
+internal fun clientOptions(userAgent: String?): dynamic {
+    val options: dynamic = js("({})")
+    if (userAgent != null) options["grpc.primary_user_agent"] = userAgent
+    return options
 }
 
 private fun toStatusException(error: dynamic) =
