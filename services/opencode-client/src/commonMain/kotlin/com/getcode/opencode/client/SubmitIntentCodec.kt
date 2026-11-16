@@ -12,8 +12,8 @@ import com.getcode.opencode.solana.intents.ServerParameter
  *
  * The flow: send [submitActions]; if the server answers with [SubmitIntentResult.ServerParameters],
  * apply them to the intent (`IntentType.apply`) and send [submitSignatures]; then expect
- * [SubmitIntentResult.Success] or [SubmitIntentResult.Error]. No client in this module opens the
- * stream; that, and the go-ahead to move funds, belong to the caller.
+ * [SubmitIntentResult.Success] or [SubmitIntentResult.Error]. [TransactionClient.submitIntent] runs
+ * that flow; the go-ahead to move funds belongs to its caller.
  */
 object SubmitIntentCodec {
     const val METHOD = "/ocp.transaction.v1.Transaction/SubmitIntent"
