@@ -5,6 +5,18 @@
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.flipcash.kmp.js)
+    alias(libs.plugins.flipcash.kmp.test.fixtures)
+}
+
+// The facade's event tests replay flipcash-client's recorded protobuf-java stream responses.
+val stageTestVectors = tasks.register<Sync>("stageTestVectors") {
+    from(rootProject.layout.projectDirectory.file("services/flipcash-client/src/commonTest/resources/flipcash_client.json"))
+    into(layout.buildDirectory.dir("stagedTestVectors"))
+}
+
+testFixtures {
+    packageName = "com.flipcash.sdk"
+    fixtures.set(layout.dir(stageTestVectors.map { it.destinationDir }))
 }
 
 kotlin {
@@ -31,6 +43,9 @@ kotlin {
         jsTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
+            // Fake servers answer with real Wire responses; tests only, not in the package.
+            implementation(libs.flipcash2.client.protocol.wire)
+            implementation(libs.kotlinx.serialization.json)
         }
     }
 }
