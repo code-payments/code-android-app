@@ -24,11 +24,15 @@ import com.flipcash.client.ChatMessage
 import com.flipcash.client.ChatMutation
 import com.flipcash.client.ChatUpdate
 import com.flipcash.client.Id
+import com.flipcash.client.ReactionUpdate
 import com.getcode.crypt.DerivePath
 import com.getcode.crypt.DerivedKey
 import com.getcode.crypt.MnemonicPhrase
 import com.getcode.ed25519kmp.KeyPair
 import com.getcode.opencode.transport.GrpcTransport
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
+import com.getcode.solana.keys.base58
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.await
@@ -268,6 +272,95 @@ class BotTest {
             bot.close()
         }
     }
+
+    @Test
+    fun cashMessagesBecomePaymentEventsInUsd() = runTest {
+        val bot = start()
+        try {
+            val payments = mutableListOf<PaymentEvent>()
+            bot.on("payment") { e: PaymentEvent -> payments += e }
+            val other = ByteArray(16) { 0x66 }
+            val single = MessageContent.Cash(
+                intentId = ByteArray(32) { 1 }, mint = Mint.usdf.byteArray, quarks = 1_250_000,
+                currency = "usd", nativeAmount = 1.25, receiver = botUser,
+            )
+            val split = MessageContent.Cash(
+                intentId = ByteArray(32) { 2 }, mint = Mint.usdf.byteArray, quarks = 30_000,
+                currency = "usd", nativeAmount = 0.03,
+                multiReceiver = listOf(
+                    MessageContent.Cash.Payment(botUser, 0.01, 10_000),
+                    MessageContent.Cash.Payment(other, 0.02, 20_000),
+                ),
+            )
+            val otherMint = MessageContent.Cash(
+                intentId = ByteArray(32) { 3 }, mint = ByteArray(32) { 7 }, quarks = 5,
+                currency = "cad", nativeAmount = 2.5, receiver = other,
+            )
+            states.get(bot)!!.handle(update(newChat, message(1, member, single), message(2, member, split), message(3, member, otherMint)))
+
+            fun PaymentEvent.line() = "${messageId} ${from?.userId} ${amount?.toJSON()} $nativeAmount $currency -> " +
+                to.joinToString { "${it.to.userId} ${it.amount?.toJSON()} ${it.nativeAmount}" }
+            assertEquals(
+                listOf(
+                    "1 ${hex(member)} 1.25 1.25 usd -> ${hex(botUser)} 1.25 1.25",
+                    "2 ${hex(member)} 0.03 0.03 usd -> ${hex(botUser)} 0.01 0.01, ${hex(other)} 0.02 0.02",
+                    "3 ${hex(member)} null 2.5 cad -> ${hex(other)} null 2.5",
+                ),
+                payments.map { it.line() },
+            )
+            assertEquals(PublicKey(ByteArray(32) { 1 }.toList()).base58(), payments[0].intentId)
+            payments.forEach { assertEquals(hex(newChat), it.chatId) }
+            assertEquals(usd("1.25"), payments[0].amount)
+        } finally {
+            bot.close()
+        }
+    }
+
+    /** The arcade flow: the bot posts, a player boosts, and the bot sees what that boost paid. */
+    @Test
+    fun boostsOnThePostedMessageReportWhatEachBoostPaid() = runTest {
+        val bot = start(FakeFlipcash(botUser, listOf(member), startedChat = newChat))
+        try {
+            val chat = bot.chats.create(js("({ name: 'Arcade', private: true })")).await()
+            val posted = chat.post("round 1").await()
+            val boosts = mutableListOf<String>()
+            bot.on("boost") { e: BoostEvent ->
+                boosts += "${e.messageId} ${e.emoji} ${e.from.userId} ${e.amount.toJSON()} ${e.total.toJSON()} ${e.amount == usd("1.00")}"
+            }
+            val other = ByteArray(16) { 0x66 }
+            fun boosted(messageId: Long, actor: ByteArray, actorTotal: Long, version: Long) = ReactionUpdate(
+                messageId = messageId, emoji = "🔥", actor = Id(actor), action = ReactionUpdate.Action.BOOSTED,
+                count = 1, version = version, reactedAt = at, boostCents = actorTotal, actorBoostCents = actorTotal,
+            )
+            val state = states.get(bot)!!
+            val id = posted.id.toLong()
+            state.handle(reactions(newChat, boosted(id, member, 100, 1)))
+            // The same total twice is one boost delivered twice.
+            state.handle(reactions(newChat, boosted(id, member, 150, 2), boosted(id, member, 150, 2)))
+            state.handle(reactions(newChat, boosted(id, other, 25, 3)))
+            // A message the bot never saw has no known earlier total, so its boost isn't reported.
+            state.handle(reactions(newChat, boosted(999, member, 500, 4)))
+
+            assertEquals(
+                listOf(
+                    "77 🔥 ${hex(member)} 1.00 1.00 true",
+                    "77 🔥 ${hex(member)} 0.50 1.50 false",
+                    "77 🔥 ${hex(other)} 0.25 0.25 false",
+                ),
+                boosts,
+            )
+        } finally {
+            bot.close()
+        }
+    }
+
+    private fun reactions(chat: ByteArray, vararg updates: ReactionUpdate) = ChatUpdate(
+        chatId = Id(chat),
+        pointerUpdates = emptyList(),
+        typingNotifications = emptyList(),
+        events = emptyList(),
+        reactionUpdates = updates.toList(),
+    )
 
     private fun payment(trigger: dynamic, key: String): dynamic {
         val p: dynamic = js("({})")
