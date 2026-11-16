@@ -1,7 +1,12 @@
-// Offline smoke test of the packed @flipcash/sdk, run by run.sh from a clean install. It loads the
-// package both ways, checks the public exports, the pure helpers, key redaction and argument checks.
-// It never connects: every connect() call below has a bad argument and must throw before returning.
+// Smoke test of the packed @flipcash/sdk, run by run.sh from a clean install. It loads the package
+// both ways, checks the public exports, the pure helpers, key redaction and argument checks. Every
+// connect() call in those checks has a bad argument and must reject before it connects.
 // The facade's network behaviour is tested in Kotlin (services/sdk-js jsTest) behind fake servers.
+//
+// The last step is a live read, skipped unless OCP_LIVE=1 and FLIPCASH_TEST_ACCESS_KEY_FILE names a
+// file holding a test account's access key words. It connects (Login, then the event stream, whose
+// pings the SDK answers), counts events for a few seconds and closes. It registers no handler that
+// posts or pays, and prints counts only: never the key, ids or content.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { inspect } from "node:util";
@@ -132,3 +137,16 @@ check("connect checks every argument before it connects", () => {
 });
 
 console.log(`${passed} checks passed`);
+
+const keyFile = process.env.FLIPCASH_TEST_ACCESS_KEY_FILE;
+if (process.env.OCP_LIVE !== "1" || !keyFile) {
+  console.log("live read skipped: needs OCP_LIVE=1 and FLIPCASH_TEST_ACCESS_KEY_FILE");
+} else {
+  const bot = await connect({ botName: "SdkSmoke", key: keyFromFile(keyFile) });
+  const counts = { message: 0, reaction: 0, boost: 0, payment: 0, error: 0 };
+  for (const name of Object.keys(counts)) bot.on(name, () => { counts[name]++; });
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  bot.close();
+  assert.equal(counts.error, 0, "the event stream reported an error");
+  console.log(`live read: connected and read the event stream for 5s (${JSON.stringify(counts)})`);
+}

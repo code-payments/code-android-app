@@ -106,8 +106,9 @@ jobs:
   #     not on a re-run. Every other run only checks that the library loads.
   #   - @flipcash/sdk: packs :services:sdk-js as the npm tarball, installs it in an empty
   #     directory on Node 22.12.0, the lowest 22.x it supports, typechecks the arcade example with
-  #     tsc --strict, and runs an offline smoke. It never connects: posting and creating chats are
-  #     live writes.
+  #     tsc --strict, and runs an offline smoke. Its live read (connect, then the event stream) has
+  #     the same opt-in as above and also needs FLIPCASH_TEST_ACCESS_KEY_FILE, which CI does not set,
+  #     so here it reports that it skipped. Nothing in the smoke posts, creates a chat or pays.
   ocp-sdk:
     name: OCP SDK checks
     runs-on: ubuntu-24.04
@@ -193,6 +194,11 @@ jobs:
           node-version: '22.12.0'
 
       - name: Smoke-test the @flipcash/sdk tarball
+        env:
+          OCP_LIVE: >-
+            ${{ (github.event_name == 'schedule'
+            || (github.event_name == 'workflow_dispatch' && inputs.live)
+            || contains(github.event.pull_request.labels.*.name, 'ocp-live')) && '1' || '0' }}
         run: services/sdk-js/npm-smoke/run.sh services/sdk-js/build/flipcash-sdk-*.tgz
 
   lint:
