@@ -37,7 +37,7 @@ androidx-webkit = "1.18.0"
 
 sqlcipher = "4.5.4"
 
-compose-bom = "2026.09.00"
+compose-bom = "2026.11.01"
 compose-activities = "1.13.0"
 compose-view-models = "2.11.0"
 compose-paging = "3.5.3"
@@ -49,7 +49,7 @@ hilt = "2.59.2"
 hilt-jetpack = "1.4.0"
 compose-multiplatform = "1.13.0-rc01"
 # JetBrains publishes material3 and the extended icons on their own lines; the icons stopped at 1.7.3.
-compose-multiplatform-material3 = "1.13.0-beta02"
+compose-multiplatform-material3 = "1.13.0-rc01"
 compose-multiplatform-icons = "1.7.3"
 okhttp = "5.5.1"
 retrofit = "3.0.0"
@@ -120,7 +120,6 @@ robolectric-sdk34 = "14-robolectric-10818077-i7"
 robolectric-sdk35 = "15-robolectric-14663667-2-i7"
 robolectric-sdk36 = "16-robolectric-13921718-2-i7"
 slf4j-simple = "2.0.20"
-androidxUiJUnit = "1.11.4"
 mixpanel = "8.13.0"
 
 timber = "5.0.1"
@@ -147,9 +146,6 @@ screenshot = "0.0.1-alpha16"
 
 secrets-gradle-plugin = "2.0.1"
 firebase-perf-plugin = "2.0.2"
-uiToolingPreview = "1.11.4"
-uiTooling = "1.11.4"
-foundationLayout = "1.11.4"
 
 [libraries]
 # Desugaring
@@ -365,7 +361,7 @@ robolectric-sdk36 = { module = "org.robolectric:android-all-instrumented", versi
 testing-slf4j-simple = { group = "org.slf4j", name = "slf4j-simple", version.ref = "slf4j-simple" }
 testing-lifecycle = { group = "androidx.lifecycle", name = "lifecycle-runtime-testing", version.ref = "androidx-lifecycle" }
 testing-compose-uiTestManifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
-testing-androidx-compose-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4", version.ref = "androidxUiJUnit" }
+testing-androidx-compose-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 
 # Screenshot testing
 screenshot-validation-api = { module = "com.android.tools.screenshot:screenshot-validation-api", version.ref = "screenshot" }
@@ -378,9 +374,9 @@ hilt-gradle-plugin = { module = "com.google.dagger:hilt-android-gradle-plugin", 
 compose-compiler-gradle-plugin = { module = "org.jetbrains.kotlin:compose-compiler-gradle-plugin", version.ref = "kotlin" }
 kotlin-serialization-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-serialization", version.ref = "kotlin" }
 kover-gradle-plugin = { module = "org.jetbrains.kotlinx:kover-gradle-plugin", version.ref = "kover" }
-androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview", version.ref = "uiToolingPreview" }
-androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling", version.ref = "uiTooling" }
-androidx-foundation-layout = { group = "androidx.compose.foundation", name = "foundation-layout", version.ref = "foundationLayout" }
+androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
+androidx-foundation-layout = { group = "androidx.compose.foundation", name = "foundation-layout" }
 
 jetbrains-compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
 # On Android these resolve to the androidx artifacts at the version the Compose BOM pins.

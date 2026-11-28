@@ -32,6 +32,7 @@ kotlin {
         }
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))
+            implementation(project.dependencies.platform(libs.compose.bom))
             implementation(libs.bundles.unit.testing)
             implementation(libs.robolectric)
             implementation(libs.androidx.room.testing)
