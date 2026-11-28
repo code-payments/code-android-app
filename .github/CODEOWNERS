@@ -1,0 +1,49 @@
+# Craft review for the app's shared UI: theme, components, motion, haptics and
+# design resources. Paths not listed here have no code owner.
+# The last matching pattern wins. A pattern with no owner removes ownership.
+
+# This file and the PR template that carries the craft checklist
+/.github/CODEOWNERS                        @bmc08gt
+/.github/pull_request_template.md          @bmc08gt
+
+# Theme and design system
+/ui/theme/                                 @bmc08gt
+/apps/flipcash/shared/theme/               @bmc08gt
+
+# Shared Compose UI and component libraries
+/ui/core/                                  @bmc08gt
+/ui/components/                            @bmc08gt
+/apps/flipcash/core-ui/                    @bmc08gt
+/apps/flipcash/shared/common-ui/           @bmc08gt
+/apps/flipcash/shared/chat-ui/             @bmc08gt
+/apps/flipcash/shared/bills/               @bmc08gt
+/apps/flipcash/shared/permissions/         @bmc08gt
+/apps/flipcash/shared/region-selection/ui/ @bmc08gt
+/apps/flipcash/features/bill-customization/ @bmc08gt
+/vendor/tipkit/                            @bmc08gt
+
+# Motion: the card-expand curve, default and inner-flow screen transitions,
+# sheet and overlay scenes, scrim
+/apps/flipcash/card-expand/                @bmc08gt
+/ui/navigation/src/androidMain/kotlin/com/getcode/navigation/AppNavHost.kt @bmc08gt
+/ui/navigation/src/androidMain/kotlin/com/getcode/navigation/flow/FlowHost.kt @bmc08gt
+/ui/navigation/src/*/kotlin/com/getcode/navigation/scenes/ @bmc08gt
+/ui/navigation/src/*/kotlin/com/getcode/navigation/scrim/  @bmc08gt
+
+# Haptics
+/libs/vibrator/                            @bmc08gt
+
+# Resources: fonts, drawables, launcher icons, values
+/ui/resources/                             @bmc08gt
+**/src/*/res/font/                         @bmc08gt
+**/src/*/res/drawable*/                    @bmc08gt
+**/src/*/res/mipmap*/                      @bmc08gt
+**/src/*/res/values*/                      @bmc08gt
+
+# Design docs and specs
+/docs/architecture/07-design-system.md     @bmc08gt
+/docs/specs/                               @bmc08gt
+
+# Copy is not a craft path: string resources have no owner, including the
+# ones under the module paths above.
+**/src/*/res/values*/strings*.xml
