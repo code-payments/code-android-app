@@ -13,6 +13,8 @@
 # Shared Compose UI and component libraries
 /ui/core/                                  @bmc08gt
 /ui/components/                            @bmc08gt
+/ui/scanner/                               @bmc08gt
+/ui/biometrics/                            @bmc08gt
 /apps/flipcash/core-ui/                    @bmc08gt
 /apps/flipcash/shared/common-ui/           @bmc08gt
 /apps/flipcash/shared/chat-ui/             @bmc08gt
@@ -44,6 +46,7 @@
 /docs/architecture/07-design-system.md     @bmc08gt
 /docs/specs/                               @bmc08gt
 
-# Copy is not a craft path: string resources have no owner, including the
-# ones under the module paths above.
+# No owner, even under the paths above: string resources (copy), and the
+# chat-ui models package, which has no composables.
 **/src/*/res/values*/strings*.xml
+/apps/flipcash/shared/chat-ui/src/*/kotlin/com/flipcash/shared/chat/models/
