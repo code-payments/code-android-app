@@ -85,6 +85,7 @@ kotlin {
         }
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))
+            implementation(project.dependencies.platform(libs.compose.bom))
             implementation(libs.bundles.unit.testing)
             implementation(project(":libs:currency-math:test-fixtures"))
             implementation(project(":libs:test-utils"))

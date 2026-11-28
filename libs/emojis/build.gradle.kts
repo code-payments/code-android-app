@@ -33,6 +33,7 @@ kotlin {
             }
         }
         getByName("androidHostTest").dependencies {
+            implementation(project.dependencies.platform(libs.compose.bom))
             implementation(libs.bundles.unit.testing)
         }
         getByName("androidDeviceTest") {
