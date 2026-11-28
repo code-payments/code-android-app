@@ -11,7 +11,7 @@
     },
     "explorer": {
       "agent": "claude",
-      "model": "claude-haiku-5-5",
+      "model": "sonnet",
       "effort": "medium",
       "advisor": "fable",
       "reports_to": "orchestrator",
@@ -65,6 +65,6 @@
   "defaults": {
     "on_unavailable": "claude",
     "max_depth": 1,
-    "max_delegations": 12
+    "max_delegations": 10
   }
 }
