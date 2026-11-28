@@ -1,6 +1,7 @@
 # Craft review for the app's shared UI: theme, components, motion, haptics and
 # design resources. Paths not listed here have no code owner.
 # The last matching pattern wins. A pattern with no owner removes ownership.
+# Keep "area: ui" in .github/labeler.yml covering the same paths.
 
 # This file and the PR template that carries the craft checklist
 /.github/CODEOWNERS                        @bmc08gt
@@ -24,6 +25,9 @@
 /apps/flipcash/features/bill-customization/ @bmc08gt
 /vendor/tipkit/                            @bmc08gt
 
+# App shell UI: navigation bar, search morph, root content and its transitions
+/apps/flipcash/app/src/main/kotlin/com/flipcash/app/internal/ui/ @bmc08gt
+
 # Motion: the card-expand curve, default and inner-flow screen transitions,
 # sheet and overlay scenes, scrim
 /apps/flipcash/card-expand/                @bmc08gt
@@ -31,6 +35,30 @@
 /ui/navigation/src/androidMain/kotlin/com/getcode/navigation/flow/FlowHost.kt @bmc08gt
 /ui/navigation/src/*/kotlin/com/getcode/navigation/scenes/ @bmc08gt
 /ui/navigation/src/*/kotlin/com/getcode/navigation/scrim/  @bmc08gt
+
+# Feature UI: components/ folders, files named for the UI they hold, and the
+# composables that carry feature motion under other names. ViewModels,
+# controllers and models in feature modules have no owner.
+/apps/flipcash/features/**/components/     @bmc08gt
+/apps/flipcash/features/**/*Screen.kt      @bmc08gt
+/apps/flipcash/features/**/*Sheet.kt       @bmc08gt
+/apps/flipcash/features/**/*Content.kt     @bmc08gt
+/apps/flipcash/features/**/*Row.kt         @bmc08gt
+/apps/flipcash/features/**/*Bar.kt         @bmc08gt
+/apps/flipcash/features/**/*Button.kt      @bmc08gt
+/apps/flipcash/features/**/*Card.kt        @bmc08gt
+/apps/flipcash/features/**/*Overlay.kt     @bmc08gt
+/apps/flipcash/features/**/*Header.kt      @bmc08gt
+/apps/flipcash/features/**/*Footer.kt      @bmc08gt
+/apps/flipcash/features/**/ChatMuteStatusChip.kt       @bmc08gt
+/apps/flipcash/features/**/ChipReveal.kt               @bmc08gt
+/apps/flipcash/features/**/CurrencyInfoExpansion.kt    @bmc08gt
+/apps/flipcash/features/**/MarketCapExplainerSlider.kt @bmc08gt
+/apps/flipcash/features/**/MentionSuggestionList.kt    @bmc08gt
+/apps/flipcash/features/**/RequestDeck.kt              @bmc08gt
+/apps/flipcash/features/**/Scanner.kt                  @bmc08gt
+/apps/flipcash/features/**/UpdateRequiredView.kt       @bmc08gt
+/apps/flipcash/features/**/UserFlagsEditor.kt          @bmc08gt
 
 # Haptics
 /libs/vibrator/                            @bmc08gt
@@ -46,7 +74,8 @@
 /docs/architecture/07-design-system.md     @bmc08gt
 /docs/specs/                               @bmc08gt
 
-# No owner, even under the paths above: string resources (copy), and the
-# chat-ui models package, which has no composables.
-**/src/*/res/values*/strings*.xml
+# No owner, even under the paths above: the chat-ui models package, which has
+# no composables, and the ViewModels that sit in owned UI folders.
 /apps/flipcash/shared/chat-ui/src/*/kotlin/com/flipcash/shared/chat/models/
+/apps/flipcash/app/src/main/kotlin/com/flipcash/app/internal/ui/HomeViewModel.kt
+/apps/flipcash/shared/region-selection/ui/src/*/kotlin/**/*ViewModel.kt
