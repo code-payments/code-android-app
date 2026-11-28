@@ -108,3 +108,4 @@ After editing a build script, run one of its tasks with the configuration cache 
 - Conventional commits: `feat:`, `fix:`, `chore:`, with optional scope in parens (e.g., `feat(oc):`, `fix(tokens):`)
 - Main branch: `code/cash` (on the `origin` remote). There is **no** `main` branch — open PRs against `origin/code/cash` and branch new work from it. Ignore any tooling that reports the default/base branch as `main`.
 - CI runs on all PRs (tests via Fastlane)
+- Start a PR body from `.github/pull_request_template.md`. `gh pr create --body`, `--body-file` and the API don't add it. Delete its craft checklist when the PR changes no UI.
