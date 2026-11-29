@@ -52,12 +52,26 @@
           - "apps/flipcash/shared/tokens/**"
           - "apps/flipcash/core/**/tokens/**"
 
+# Covers the paths .github/CODEOWNERS gives a craft owner; change both together.
 "area: ui":
   - changed-files:
       - any-glob-to-any-file:
           - "ui/**"
           - "apps/flipcash/shared/theme/**"
           - "apps/flipcash/features/bill-customization/**"
+          - "apps/flipcash/core-ui/**"
+          - "apps/flipcash/shared/{common-ui,chat-ui,bills,permissions}/**"
+          - "apps/flipcash/shared/region-selection/ui/**"
+          - "vendor/tipkit/**"
+          - "apps/flipcash/app/src/main/kotlin/com/flipcash/app/internal/ui/**"
+          - "apps/flipcash/card-expand/**"
+          - "libs/vibrator/**"
+          - "apps/flipcash/features/**/components/**"
+          - "apps/flipcash/features/**/*{Screen,Sheet,Content,Row,Bar,Button,Card,Overlay,Header,Footer}.kt"
+          - "apps/flipcash/features/**/{ChatMuteStatusChip,ChipReveal,CurrencyInfoExpansion,MarketCapExplainerSlider,MentionSuggestionList,RequestDeck,Scanner,UpdateRequiredView,UserFlagsEditor}.kt"
+          - "**/src/*/res/{font,drawable*,mipmap*,values*}/**"
+          - "docs/architecture/07-design-system.md"
+          - "docs/specs/**"
 
 "area: network":
   - changed-files:
