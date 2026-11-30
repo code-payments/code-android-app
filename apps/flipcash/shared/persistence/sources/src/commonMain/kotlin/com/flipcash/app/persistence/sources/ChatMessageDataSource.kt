@@ -400,14 +400,15 @@ class ChatMessageDataSource @Inject constructor(
         clientMessageId: ClientMessageId,
         ordinal: Int,
     ): PendingMessage {
-        val entity = mapper.toPendingEntity(
+        val tapped = mapper.toPendingEntity(
             chatIdHex = mapper.chatIdHex(chatId),
             content = content,
             senderId = senderId,
             clientMessageId = clientMessageId,
             ordinal = ordinal,
         )
-        db?.chatMessageDao()?.upsert(entity)
+        // Placed below the sender's latest row, see ChatMessageDao.insertPending.
+        val entity = db?.chatMessageDao()?.insertPending(tapped) ?: tapped
         return PendingMessage(
             message = mapper.toMessage(entity).copy(isFromSelf = true),
             clientMessageId = clientMessageId,

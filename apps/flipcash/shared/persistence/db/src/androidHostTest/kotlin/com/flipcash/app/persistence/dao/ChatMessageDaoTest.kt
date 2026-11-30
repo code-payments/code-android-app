@@ -844,6 +844,43 @@ class ChatMessageDaoTest {
         assertEquals(MessageStatus.FAILED, dao.getByClientId(CHAT_HEX, SECOND_CLIENT_HEX)?.status)
     }
 
+    /** Tapped before the first send's server time, but written after its echo, so no re-anchor saw it. */
+    @Test
+    fun `sends written after an earlier send settled sort below it in tap order`() = runTest {
+        dao.insertPending(send(CLIENT_HEX, tapMs = 10))
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "tap 10")), mapOf(5L to CLIENT_HEX))
+
+        dao.insertPending(send("b2", tapMs = 11))
+        dao.insertPending(send("c3", tapMs = 12))
+
+        assertEquals(listOf(CLIENT_HEX, "b2", "c3"), transcript())
+        assertEquals(5_001L, dao.getByClientId(CHAT_HEX, "b2")?.timestampEpochMs)
+    }
+
+    @Test
+    fun `a send tapped after the sender's latest row keeps its tap time`() = runTest {
+        dao.upsert(text(5, "sent"))
+
+        assertEquals(9_000L, dao.insertPending(send(CLIENT_HEX, tapMs = 9_000)).timestampEpochMs)
+    }
+
+    @Test
+    fun `rewriting a send under its client id doesn't place it after itself`() = runTest {
+        dao.insertPending(send(CLIENT_HEX, tapMs = 10))
+
+        dao.insertPending(send(CLIENT_HEX, tapMs = 10).copy(contentJson = text(1, "with image").contentJson))
+
+        assertEquals(10L, dao.getByClientId(CHAT_HEX, CLIENT_HEX)?.timestampEpochMs)
+    }
+
+    @Test
+    fun `only the sender's rows in the same chat place a new send`() = runTest {
+        dao.upsert(text(7, "peer").copy(senderIdHex = "9999", timestampEpochMs = 9_000))
+        dao.upsert(text(8, "elsewhere").copy(chatIdHex = OTHER_HEX, senderIdHex = SENDER_HEX, timestampEpochMs = 9_000))
+
+        assertEquals(11L, dao.insertPending(send(CLIENT_HEX, tapMs = 11)).timestampEpochMs)
+    }
+
     // endregion
 
     @Test

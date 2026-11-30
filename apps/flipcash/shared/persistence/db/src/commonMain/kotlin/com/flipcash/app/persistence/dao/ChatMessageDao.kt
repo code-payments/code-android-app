@@ -715,6 +715,39 @@ interface ChatMessageDao {
         }
     }
 
+    /** The latest time among [senderIdHex]'s rows in [chatIdHex], leaving out the rows under [clientIdHex]. */
+    @Query("""
+        SELECT MAX(timestamp_epoch_ms) FROM chat_messages
+        WHERE chat_id_hex = :chatIdHex AND sender_id_hex = :senderIdHex
+          AND (pending_client_id_hex IS NULL OR pending_client_id_hex != :clientIdHex)
+    """)
+    suspend fun latestTimestampFrom(chatIdHex: String, senderIdHex: String, clientIdHex: String): Long?
+
+    /**
+     * Writes a send's optimistic row below every row its sender already has in the chat, and
+     * returns the row as written.
+     *
+     * The row holds the time the send was tapped, while an earlier send that has settled holds the
+     * server's time, which is later by the round trip and any lead of the server's clock over this
+     * device's. A send tapped before that time but written after the earlier one settled would sit
+     * above it until its own echo; [keepLaterSendsBelow] can't move it, since the row didn't exist
+     * yet. It takes one past the sender's latest row instead. A rewrite of the same send, under its
+     * client id, doesn't count itself.
+     */
+    @Transaction
+    suspend fun insertPending(entity: ChatMessageEntity): ChatMessageEntity {
+        val senderIdHex = entity.senderIdHex
+        val clientIdHex = entity.pendingClientIdHex
+        val latest = if (senderIdHex != null && clientIdHex != null) {
+            latestTimestampFrom(entity.chatIdHex, senderIdHex, clientIdHex)
+        } else null
+        val placed = if (latest != null && latest >= entity.timestampEpochMs) {
+            entity.copy(timestampEpochMs = latest + 1)
+        } else entity
+        upsert(placed)
+        return placed
+    }
+
     /** Moves the unsent row of [clientIdHex] to [timestampMs]; a confirmed row keeps the server's time. */
     @Query(
         "UPDATE chat_messages SET timestamp_epoch_ms = :timestampMs " +

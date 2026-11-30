@@ -13,6 +13,7 @@ import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.user.UserManager
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -20,6 +21,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import kotlin.test.assertEquals
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -90,6 +93,23 @@ class EchoClientIdTest {
 
         assertEquals(5L, dao.getByClientId(chatHex, mapper.clientMessageIdHex(first))?.messageId)
         assertEquals(MessageStatus.SENDING, dao.getByClientId(chatHex, mapper.clientMessageIdHex(second))?.status)
+    }
+
+    /**
+     * Two quick sends where the first's echo lands before the second is written. The server's clock
+     * runs ahead of this device's, so its time for the first send is later than the second's tap.
+     */
+    @Test
+    fun `a send written after the echo of an earlier one sorts below it`() = runTest {
+        val first = send("one", ordinal = 0)
+        val serverTime = Clock.System.now() + 1.seconds
+        messages.upsert(chatId, listOf(echo(5, "one", first).copy(timestamp = serverTime)))
+
+        val second = send("two", ordinal = 1)
+
+        val secondRow = dao.getByClientId(chatHex, mapper.clientMessageIdHex(second))!!
+        assertEquals(listOf(5L, secondRow.messageId), dao.observeMessages(chatHex).first().map { it.messageId })
+        assertEquals(MessageStatus.SENDING, secondRow.status)
     }
 
     @Test
