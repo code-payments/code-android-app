@@ -10,8 +10,15 @@ import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -130,5 +137,46 @@ class MessagingPushedMessageTest {
         delegateWith(metadataDataSource).applyPushedMessage(chatId, message(id = 1, eventSequence = 3))
 
         coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 0L, match { it.messageId == 1L }) }
+    }
+
+    /**
+     * A push can start the process, and the chat sync it plans runs before soft login opens the
+     * per-user database. A write in that window found no database and was dropped.
+     */
+    @Test
+    fun `a push that arrives before the database opens is written once it opens`() = runTest {
+        val opened = CompletableDeferred<Unit>()
+        val messageDataSource = mockk<ChatMessageDataSource>(relaxed = true)
+        coEvery { messageDataSource.awaitDatabase() } coAnswers { opened.await() }
+        val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
+        coEvery { metadataDataSource.getLastMessageId(chatId) } returns 0
+        val pushed = message(id = 12, eventSequence = 9)
+
+        val apply = launch { delegateWith(metadataDataSource, messageDataSource).applyPushedMessage(chatId, pushed) }
+        runCurrent()
+        coVerify(exactly = 0) { messageDataSource.upsert(any(), any()) }
+
+        opened.complete(Unit)
+        apply.join()
+
+        coVerify(exactly = 1) { messageDataSource.upsert(chatId, listOf(pushed)) }
+        coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 0L, match { it.messageId == 12L }) }
+    }
+
+    /** Signed out, the database never opens, so the wait has to end. */
+    @Test
+    fun `a push gives up when the database does not open`() = runTest {
+        val messageDataSource = mockk<ChatMessageDataSource>(relaxed = true)
+        coEvery { messageDataSource.awaitDatabase() } coAnswers { awaitCancellation() }
+        val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
+
+        val apply = launch {
+            delegateWith(metadataDataSource, messageDataSource).applyPushedMessage(chatId, message(id = 12, eventSequence = 9))
+        }
+        advanceTimeBy(11.seconds)
+
+        assertTrue(apply.isCompleted, "the push's write is still waiting on a database that will not open")
+        coVerify(exactly = 0) { messageDataSource.upsert(any(), any()) }
+        coVerify(exactly = 0) { metadataDataSource.applyCatchUp(any(), any(), any()) }
     }
 }
