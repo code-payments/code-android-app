@@ -87,6 +87,19 @@ class ProfileController @Inject constructor(
         return repository.getProfile(identifier, owner)
     }
 
+    /**
+     * Fetches the public profiles of up to 100 users in one call. See
+     * [ProfileRepository.getProfiles] for which fields come back and how the result is ordered.
+     */
+    suspend fun getProfilesForUsers(
+        userIds: List<ID>,
+    ): Result<List<UserProfile>> {
+        val owner = userManager.accountCluster?.authority?.keyPair
+            ?: return Result.failure(Throwable("No account cluster in UserManager"))
+
+        return repository.getProfiles(userIds, owner)
+    }
+
     suspend fun setDisplayName(
         displayName: String,
     ): Result<String?> {
