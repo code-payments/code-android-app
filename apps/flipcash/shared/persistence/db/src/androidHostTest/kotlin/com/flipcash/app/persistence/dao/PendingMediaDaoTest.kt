@@ -8,6 +8,7 @@ import com.flipcash.app.persistence.converters.MessageContentSerialized
 import com.flipcash.app.persistence.entities.ChatMessageEntity
 import com.flipcash.app.persistence.entities.MessageStatus
 import com.flipcash.app.persistence.entities.PendingMediaEntity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -221,6 +222,27 @@ class PendingMediaDaoTest {
         messages.confirmPendingMessage(CHAT_HEX, "a", server(7), followingClientIdHexes = listOf("b"))
 
         assertEquals(7_001L, messages.getByClientId(CHAT_HEX, "b")?.timestampEpochMs)
+    }
+
+    /**
+     * The echo of the first photo usually beats its own confirm, so the rest of the send has to
+     * move then, not only when the confirm runs.
+     */
+    @Test
+    fun `a batch keeps its order when the first photo's echo beats its confirm`() = runTest {
+        messages.upsert(pendingRow("a", -10))
+        messages.upsert(pendingRow("b", -11))
+        messages.upsert(pendingRow("c", -12))
+        media.upsert(listOf(entry("a", stored = true), entry("b"), entry("c")))
+
+        messages.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(server(7)), mapOf(7L to "a"))
+
+        assertEquals(listOf("a", "b", "c"), messages.observeMessages(CHAT_HEX).first().map { it.pendingClientIdHex })
+
+        // The confirm that follows finds the row settled and moves nothing back.
+        messages.confirmPendingMessage(CHAT_HEX, "a", server(7), replaceContent = true, followingClientIdHexes = listOf("b", "c"))
+
+        assertEquals(listOf("a", "b", "c"), messages.observeMessages(CHAT_HEX).first().map { it.pendingClientIdHex })
     }
 
     private companion object {

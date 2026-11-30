@@ -632,7 +632,8 @@ interface ChatMessageDao {
      * still carry the time the send was tapped, which is earlier than the server's time for this
      * row by the length of the upload, so confirming this row alone would move it below them. They
      * take the server's time plus their place in the send instead, in the same transaction, so the
-     * send keeps its order and its stack on every frame.
+     * send keeps its order and its stack on every frame. Sends tapped after this one, in this send or
+     * a later one, move by [keepLaterSendsBelow] first, so a later text stays after the photos.
      */
     @Transaction
     suspend fun confirmPendingMessage(
@@ -642,6 +643,7 @@ interface ChatMessageDao {
         replaceContent: Boolean = false,
         followingClientIdHexes: List<String> = emptyList(),
     ) {
+        getUnsentByClientId(chatIdHex, clientIdHex)?.let { keepLaterSendsBelow(it, serverMessage.timestampEpochMs) }
         followingClientIdHexes.forEachIndexed { i, following ->
             restampUnsent(chatIdHex, following, serverMessage.timestampEpochMs + i + 1)
         }
@@ -675,6 +677,44 @@ interface ChatMessageDao {
         }
     }
 
+    /** The row of [clientIdHex] in [chatIdHex] if it is not yet `SENT`. One row holds a client id per chat. */
+    @Query("SELECT * FROM chat_messages WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND status != 'SENT' LIMIT 1")
+    suspend fun getUnsentByClientId(chatIdHex: String, clientIdHex: String): ChatMessageEntity?
+
+    /** [senderIdHex]'s rows in [chatIdHex] not yet `SENT` that sort after the given position, in transcript order. */
+    @Query("""
+        SELECT * FROM chat_messages
+        WHERE chat_id_hex = :chatIdHex AND sender_id_hex = :senderIdHex AND status != 'SENT'
+          AND (timestamp_epoch_ms > :timestampMs OR (timestamp_epoch_ms = :timestampMs AND message_id > :messageId))
+        ORDER BY timestamp_epoch_ms ASC, message_id ASC
+    """)
+    suspend fun getUnsentAfter(chatIdHex: String, senderIdHex: String, timestampMs: Long, messageId: Long): List<ChatMessageEntity>
+
+    @Query("UPDATE chat_messages SET timestamp_epoch_ms = :timestampMs WHERE chat_id_hex = :chatIdHex AND message_id = :messageId")
+    suspend fun setTimestamp(chatIdHex: String, messageId: Long, timestampMs: Long)
+
+    /**
+     * Keeps the sends tapped after [settled] below it once it takes the server's time,
+     * [serverTimestampMs]. Call before [settled] is replaced or renumbered, since its position is
+     * read from it.
+     *
+     * An unsent row holds the time its send was tapped. The server's time for a settled send is
+     * later by at least the round trip, and by the upload for a photo, so a later send still in
+     * flight would otherwise sit above it until its own echo or confirm. Each of the sender's unsent
+     * rows after [settled] takes the later of its own time and one past the row before it. Nothing
+     * moves earlier, so the order between them holds whichever of the echo and the confirm lands
+     * first.
+     */
+    @Transaction
+    suspend fun keepLaterSendsBelow(settled: ChatMessageEntity, serverTimestampMs: Long) {
+        val senderIdHex = settled.senderIdHex ?: return
+        var previous = serverTimestampMs
+        for (row in getUnsentAfter(settled.chatIdHex, senderIdHex, settled.timestampEpochMs, settled.messageId)) {
+            previous = maxOf(row.timestampEpochMs, previous + 1)
+            if (previous != row.timestampEpochMs) setTimestamp(row.chatIdHex, row.messageId, previous)
+        }
+    }
+
     /** Moves the unsent row of [clientIdHex] to [timestampMs]; a confirmed row keeps the server's time. */
     @Query(
         "UPDATE chat_messages SET timestamp_epoch_ms = :timestampMs " +
@@ -699,7 +739,8 @@ interface ChatMessageDao {
      * that id alone: with this device's unsent row holding it ([getUnsentByClientIds]) whatever
      * the row's content, status or upload state, or else with nothing, and it is stored like any
      * other message. It never enters the content pass below, which could hand it the id of a
-     * different send of the same text.
+     * different send of the same text. Sends tapped after the row it settles stay below it, see
+     * [keepLaterSendsBelow].
      *
      * The content pass is for own copies without an echoed id: messages sent before the server
      * echoed one, or by a client that sent none. Only a message this device has not stored can be
@@ -729,6 +770,8 @@ interface ChatMessageDao {
             for (echo in echoes) {
                 val clientIdHex = echoedClientIds.getValue(echo.messageId)
                 if (clientIdHex !in unsent) continue
+                // Read again, not from the query above: an earlier echo in this write can have moved it.
+                getUnsentByClientId(chatIdHex, clientIdHex)?.let { keepLaterSendsBelow(it, echo.timestampEpochMs) }
                 deletePendingExcept(chatIdHex, clientIdHex, keepMessageId = echo.messageId)
                 rescued[echo.messageId] = clientIdHex
             }
