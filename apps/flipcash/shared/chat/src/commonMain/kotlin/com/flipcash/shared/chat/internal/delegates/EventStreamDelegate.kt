@@ -55,6 +55,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -173,6 +174,12 @@ class EventStreamDelegate @Inject constructor(
     val events: Flow<Event> = _events.receiveAsFlow()
 
     private val sequenceTracker = EventSequenceTracker()
+
+    // One delta sync in flight per chat; see performDeltaSync.
+    private val deltaSyncLock = Any()
+    private val deltaSyncs = mutableMapOf<ChatId, Job>()
+    private val deltaSyncReruns = mutableSetOf<ChatId>()
+
     private var scope: CoroutineScope? = null
     private var eventStreamCollectJob: Job? = null
     private var heartbeatJob: Job? = null
@@ -349,8 +356,50 @@ class EventStreamDelegate @Inject constructor(
      * [DELTA_FLUSH_MESSAGES] at a time, each write followed by the checkpoint it reached, so a long
      * catch-up costs observers a few invalidations rather than one per batch. A stream that fails,
      * drops or times out keeps what it delivered, and the next sync resumes from that checkpoint.
+     *
+     * Feed catch-up, the group feed, unarchive, gap fill and the archived-group catch-up each call
+     * this on their own coroutine, so one chat has at most one sync in flight and callers wait
+     * for it. A call that lands mid-sync gets one more sync after it, from the cursor it reached,
+     * because the one in flight read its cursor before that call. The sync runs on the delegate's
+     * scope, so a caller that is cancelled, such as a rescheduled gap fill, stops waiting
+     * without cancelling the `GetDelta` the others share.
      */
     internal suspend fun performDeltaSync(chatId: ChatId) {
+        // Before initialize there is no scope to share a sync on.
+        val scope = scope ?: return deltaSync(chatId)
+        val run = synchronized(deltaSyncLock) {
+            deltaSyncs[chatId]?.also { deltaSyncReruns += chatId }
+                ?: scope.launch(start = CoroutineStart.LAZY) { deltaSyncLoop(chatId) }
+                    .also { deltaSyncs[chatId] = it }
+        }
+        run.start()
+        run.join()
+    }
+
+    private suspend fun deltaSyncLoop(chatId: ChatId) {
+        val self = currentCoroutineContext()[Job]
+        try {
+            while (true) {
+                synchronized(deltaSyncLock) { deltaSyncReruns -= chatId }
+                deltaSync(chatId)
+                // Checked and released in one step, so a call that lands after this either
+                // triggers the rerun or starts a sync of its own.
+                val again = synchronized(deltaSyncLock) {
+                    (chatId in deltaSyncReruns).also { if (!it) deltaSyncs.remove(chatId) }
+                }
+                if (!again) return
+            }
+        } finally {
+            synchronized(deltaSyncLock) {
+                if (deltaSyncs[chatId] === self) {
+                    deltaSyncs.remove(chatId)
+                    deltaSyncReruns -= chatId
+                }
+            }
+        }
+    }
+
+    private suspend fun deltaSync(chatId: ChatId) {
         val afterSequence = metadataDataSource.getLatestEventSequence(chatId)
         trace(tag = TAG, message = "Delta sync for $chatId from sequence $afterSequence", type = TraceType.Process)
 
@@ -424,6 +473,11 @@ class EventStreamDelegate @Inject constructor(
 
     internal fun clearAll() {
         actorBoostTotals.clear()
+        synchronized(deltaSyncLock) {
+            deltaSyncs.values.forEach { it.cancel() }
+            deltaSyncs.clear()
+            deltaSyncReruns.clear()
+        }
         sequenceTracker.clearAll()
         reactionStates.clear()
         typingTracker.clear()
