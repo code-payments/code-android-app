@@ -51,6 +51,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -61,6 +62,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
@@ -133,6 +135,7 @@ class EventStreamDelegate @Inject constructor(
         private val GAP_FILL_DELAY = 2.seconds
         private val HEARTBEAT_INTERVAL = 30.seconds
         private val REOPEN_BACKOFF_BASE = 1.seconds
+        private val RESUME_DEBOUNCE = 1.seconds
 
         /** How many caught-up messages are written per transaction; `GetDelta` sends at most 100 per batch. */
         internal const val DELTA_FLUSH_MESSAGES = 500
@@ -300,11 +303,25 @@ class EventStreamDelegate @Inject constructor(
      * Reopening backs off from the second consecutive attempt on, so a stream that fails as soon
      * as it opens cannot spin the loop. The backoff tops out at [HEARTBEAT_INTERVAL], which is
      * where every failure used to wait.
+     *
+     * A stream the reconnect loop brings back on its own ([EventStreamingController.streamResumes])
+     * is up again by the next tick, so the tick never syncs it; [onReconnect] runs for it here
+     * instead. Resumes within [RESUME_DEBOUNCE] of each other sync once.
      */
+    @OptIn(FlowPreview::class)
     internal fun startHeartbeat(onReconnect: () -> Unit) {
         val scope = scope ?: return
         stopHeartbeat()
         heartbeatJob = scope.launch {
+            launch {
+                eventStreamingController.streamResumes
+                    .debounce(RESUME_DEBOUNCE)
+                    .collect {
+                        trace(tag = TAG, message = "Event stream resumed, syncing feed", type = TraceType.Process)
+                        onReconnect()
+                    }
+            }
+
             var consecutiveReopens = 0
 
             while (true) {

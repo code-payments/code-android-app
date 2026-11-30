@@ -17,5 +17,8 @@ interface EventStreamingRepository {
         // Once per stream attempt, right after Params, with a sender bound to that attempt.
         onStreamStarted: (sendFollowArchive: FollowArchiveSender) -> Unit = {},
         onFollowArchiveAck: (seq: Long) -> Unit = {},
+        // Once per stream attempt, on its first response. A second call on one stream means the
+        // reconnect loop brought it back after it dropped.
+        onStreamActivated: () -> Unit = {},
     ): EventStreamReference
 }
