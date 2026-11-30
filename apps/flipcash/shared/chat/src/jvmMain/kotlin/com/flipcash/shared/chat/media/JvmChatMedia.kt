@@ -8,7 +8,7 @@ class DirectoryChatMediaLocation(root: File) : ChatMediaLocation {
     override val directory: File = File(root, ChatMediaUploads.DIRECTORY)
 }
 
-/** [SentImageCache] over the disk cache of [loader], the one `ChatPhotoFetcher` is registered on. */
+/** [SentImageCache] over the caches of [loader], the one `ChatPhotoFetcher` is registered on. */
 class ImageLoaderSentImageCache(private val loader: () -> ImageLoader) : SentImageCache {
     override fun keep(key: String, file: File) {
         val cache = loader().diskCache ?: return
@@ -20,5 +20,11 @@ class ImageLoaderSentImageCache(private val loader: () -> ImageLoader) : SentIma
             editor.abort()
             throw t
         }
+    }
+
+    override fun clear() {
+        val loader = loader()
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
     }
 }

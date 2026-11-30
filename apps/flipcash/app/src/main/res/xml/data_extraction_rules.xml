@@ -13,6 +13,10 @@
         <exclude
             domain="file"
             path="datastore/credentials.preferences_pb" />
+        <!-- Chat photos waiting to upload, unencrypted. Keep them out of backups. -->
+        <exclude
+            domain="file"
+            path="pending-media/" />
     </cloud-backup>
     <device-transfer>
         <exclude
@@ -27,5 +31,9 @@
         <exclude
             domain="file"
             path="datastore/credentials.preferences_pb" />
+        <!-- Chat photos waiting to upload, unencrypted. Keep them out of backups. -->
+        <exclude
+            domain="file"
+            path="pending-media/" />
     </device-transfer>
 </data-extraction-rules>

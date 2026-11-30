@@ -712,6 +712,9 @@ interface ChatCoordinator :
      * feed sync's catch-up instead of rebuilding from nothing, which is what the "send a tip"
      * onboarding milestone was silently losing.
      *
+     * The image loader's caches are the exception and are emptied. They hold opened photos from
+     * sealed chats, and one cache serves every account on the device.
+     *
      * @see clearCache for the one caller that does want the data gone.
      */
     suspend fun teardown()
