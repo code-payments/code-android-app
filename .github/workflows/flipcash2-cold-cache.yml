@@ -1,13 +1,20 @@
 name: Flipcash2 tests (cold cache)
 
-# Runs Flipcash2 Build and Deploy's `test` job on PRs that change how Gradle resolves
-# dependencies, with nothing restored into ~/.gradle or ~/.m2.
+# Runs the test tasks of Flipcash2 Build and Deploy's `test` job on PRs that change how Gradle
+# resolves dependencies, with nothing restored into ~/.gradle or ~/.m2.
 #
 # Flipcash2 runs only on workflow_dispatch, and its `cache: gradle` key misses whenever
 # libs.versions.toml or a build script changes, so that job downloads every dependency from
 # scratch. The CI workflow restores code/cash's Gradle home, so a PR that breaks a download
 # still passes there. #2040 and #2051 both passed CI, merged, and then failed Flipcash2 on a
 # Maven Central 429: an android-all jar after #2040, the Node.js pom after #2051.
+#
+# Lint is left out. Flipcash2's fastlane lane ends with :apps:flipcash:app:lintDebug, which
+# lints every module, and from an empty cache that does not fit this runner: the first run
+# here, with the project's 6 GB daemon heaps, lost its runner 62 minutes in; the second, with
+# the heap caps below, finished the tests in 28 minutes and was still linting 90 minutes later
+# when it timed out. So this check does not resolve lint's own classpath, or the androidTest
+# classpaths that only the lint tasks resolve.
 #
 # Not a required check: a path-skipped required check never reports and blocks the merge.
 on:
@@ -20,7 +27,6 @@ on:
       - 'gradle.properties'
       - 'gradle/**'
       - 'kotlin-js-store/**'
-      - 'fastlane/Fastfile'
       - '.github/actions/provision-config/**'
       - '.github/workflows/flipcash2-cold-cache.yml'
   workflow_dispatch:
@@ -35,10 +41,9 @@ permissions:
 jobs:
   test:
     name: Flipcash2 tests, cold Gradle cache
-    runs-on: ubuntu-24.04 # ruby/setup-ruby has no Ruby 2.7 build for ubuntu-26.04
-    # Flipcash2's test job took 32 minutes on 2026-11-26 with its dependency and build caches
-    # restored. This job restores neither and was still running after 62 minutes on its first run.
-    timeout-minutes: 120
+    runs-on: ubuntu-24.04 # Flipcash2's test job runs on the same image
+    # The test tasks took 28 minutes from an empty cache on this PR.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,12 +59,6 @@ jobs:
         with:
           java-version: '21'
           distribution: 'corretto'
-
-      - name: Setup Ruby env
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: 2.7.2
-          bundler-cache: true
 
       # Dependabot PRs get no repository secrets; the action falls back to placeholders that
       # still compile.
@@ -84,20 +83,13 @@ jobs:
             fi
           done
 
-      # ci.yml's unit-test heap caps. ~/.gradle/gradle.properties overrides the project's
-      # gradle.properties, so the fastlane command below stays the same as Flipcash2's. With
-      # the project's -Xmx6g daemons the first run here lost its runner 62 minutes into the
-      # tests ("lost communication with the server"), as uncapped runs did on #1996.
-      - name: Cap JVM heaps
-        run: |
-          mkdir -p "$HOME/.gradle"
-          cat > "$HOME/.gradle/gradle.properties" <<'EOF'
-          org.gradle.jvmargs=-Xmx4g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true
-          kotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g
-          EOF
-
-      # Same command as Flipcash2's test job, so the task list follows the fastlane lane.
+      # ci.yml's unit-test command, heap caps included (see the comment there), with
+      # skipCoverage=true as Flipcash2's job passes it. These are the `flipcash_tests` lane's
+      # tasks minus lint; keep them in step with fastlane/Fastfile.
       - name: Run tests
-        run: bundle exec fastlane android flipcash_tests
-        env:
-          SKIP_COVERAGE: "true"
+        run: >-
+          ./gradlew
+          -Dorg.gradle.jvmargs="-Xmx4g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true"
+          "-Pkotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g"
+          -PskipCoverage=true
+          generateEmojiList kotlinStorePackageLock jsNodeTest flipcashTestDebug
