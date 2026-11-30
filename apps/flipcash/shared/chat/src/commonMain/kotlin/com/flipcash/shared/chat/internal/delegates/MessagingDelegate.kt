@@ -80,6 +80,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Clock
@@ -364,6 +365,18 @@ class MessagingDelegate @Inject constructor(
     }
 
     override suspend fun applyPushedMessage(chatId: ChatId, message: ChatMessage) {
+        // A push can start the process, and its chat sync runs before soft login opens the per-user
+        // database, where a write finds nothing and is dropped. Signed out it never opens, so the
+        // wait is bounded.
+        if (withTimeoutOrNull(PUSH_DATABASE_WAIT) { messageDataSource.awaitDatabase() } == null) {
+            trace(
+                tag = TAG,
+                message = "Dropped a pushed message for $chatId: no database after $PUSH_DATABASE_WAIT",
+                type = TraceType.Error,
+            )
+            return
+        }
+
         // The DAO's upsert already drops a copy older than the stored row, so the only
         // ordering this has to protect is the metadata below it.
         messageDataSource.upsert(chatId, listOf(message))
@@ -871,6 +884,9 @@ class MessagingDelegate @Inject constructor(
         /** Retries after the first failed send of a payment request's widget. */
         const val PAYMENT_REQUEST_SEND_RETRIES = 2
         val PAYMENT_REQUEST_RETRY_BACKOFF = 1.seconds
+
+        /** How long a pushed message waits for soft login to open the database before it is dropped. */
+        val PUSH_DATABASE_WAIT = 10.seconds
 
         /** The transcript's page size. */
         const val HISTORY_PAGE_SIZE = 50
