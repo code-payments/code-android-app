@@ -20,9 +20,11 @@ internal class InternalEventStreamingRepository(
         onError: (Throwable) -> Unit,
         onStreamStarted: (sendFollowArchive: FollowArchiveSender) -> Unit,
         onFollowArchiveAck: (seq: Long) -> Unit,
+        onStreamActivated: () -> Unit,
     ): EventStreamReference {
         return service.openEventStream(
             scope, owner, onEvent, onBlobUpdate, onError, onStreamStarted, onFollowArchiveAck,
+            onStreamActivated,
         )
     }
 }
