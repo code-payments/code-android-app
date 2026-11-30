@@ -1,6 +1,9 @@
 package com.flipcash.shared.chat
 
 import com.flipcash.services.models.chat.ChatId
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -189,5 +192,48 @@ class EventSequenceTrackerTest {
         val result = tracker.processSequences(chatId, dbCursor = 5, incomingSequences = listOf(3, 4, 5))
         assertEquals(5, result.newContiguousSequence)
         assertFalse(result.hasGap)
+    }
+
+    /**
+     * The stream handler, delta sync and gap fill call the tracker from coroutines on
+     * `Dispatchers.IO`, so one chat's events can be processed on several threads at once. Every
+     * sequence 1..N arrives exactly once, so the frontier must end at N with nothing pending.
+     *
+     * Unlocked, concurrent inserts can corrupt the pending `TreeSet` into a cycle that keeps
+     * `TreeMap.put` spinning, so the workers are daemon threads with a bounded join.
+     */
+    @Test
+    fun `sequences processed on several threads at once all reach the frontier`() {
+        val threads = 8
+        val perThread = 2_000
+        val total = threads * perThread
+
+        repeat(20) { round ->
+            val tracker = EventSequenceTracker()
+            // Thread t delivers t+1, t+1+threads, ..., so each thread's batch leaves gaps that
+            // only the other threads fill.
+            val start = CountDownLatch(1)
+            val failures = ConcurrentLinkedQueue<Throwable>()
+            val workers = (0 until threads).map { t ->
+                thread(isDaemon = true) {
+                    start.await()
+                    try {
+                        for (i in 0 until perThread) {
+                            tracker.processSequences(chatId, dbCursor = 0, incomingSequences = listOf((i * threads + t + 1).toLong()))
+                        }
+                    } catch (e: Throwable) {
+                        failures += e
+                    }
+                }
+            }
+            start.countDown()
+            workers.forEach { it.join(10_000) }
+
+            assertTrue(workers.none { it.isAlive }, "round $round: a worker never finished")
+            assertTrue(failures.isEmpty(), "round $round threw: ${failures.firstOrNull()}")
+            val result = tracker.processSequences(chatId, dbCursor = 0, incomingSequences = emptyList())
+            assertEquals(total.toLong(), result.newContiguousSequence, "round $round")
+            assertFalse(result.hasGap, "round $round")
+        }
     }
 }
