@@ -12,6 +12,7 @@ import com.flipcash.services.models.chat.BlobMetadata
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.ClientMessageId
+import com.flipcash.services.models.chat.DeliveryStatus
 import com.flipcash.services.models.chat.ImageMetadata
 import com.flipcash.services.models.chat.MediaItem
 import com.flipcash.services.models.chat.MediaItemRendition
@@ -353,16 +354,15 @@ class MediaSendDelegate internal constructor(
                 messaging.advanceReadPointer(chatId, serverMessage.messageId)
                 metadataDataSource.updateLastMessageId(chatId, serverMessage.messageId)
                 metadataDataSource.updateLastActivity(chatId, serverMessage.timestamp.toEpochMilliseconds())
-                discard(record, keepAs = ChatPhoto.cacheKeyOf(photo.blobId))
-                // A photo uploaded while it sat in the composer confirms before Room has drawn its
-                // row, so the bar would fade out unseen. Hold it until the row has been on screen.
-                val hold = SENDING_VISIBLE_MILLIS - (now() - record.createdAt)
-                scope.launch {
-                    delay(hold)
-                    stages.update { it + (hex to Stage.Sent) }
-                }
+                finishSent(record, photo)
             }
             .onFailure { cause ->
+                // The echo got here before this answer and sent the row, so the server has the
+                // photo whatever the answer says. Failing it would offer a retry on a sent bubble.
+                if (messageDataSource.getPending(chatId, clientMessageId)?.deliveryStatus == DeliveryStatus.SENT) {
+                    finishSent(record, photo)
+                    return@onFailure
+                }
                 // A chat that stopped taking ciphertext won't take this blob on a retry either, and
                 // a denied sender won't be let in by one.
                 val denied = cause is SendMessageError.Denied
@@ -370,6 +370,18 @@ class MediaSendDelegate internal constructor(
                 fail(chatId, clientMessageId, hex, retryable = !terminal, discard = record.takeIf { terminal }, denied = denied)
                 if (denied) messaging.rereadAfterDenied(chatId)
             }
+    }
+
+    /** Drops the queue entry of a sent photo, keeping its image cached under the stored blob. */
+    private suspend fun finishSent(record: PendingMediaRecord, photo: UploadedPhoto) {
+        discard(record, keepAs = ChatPhoto.cacheKeyOf(photo.blobId))
+        // A photo uploaded while it sat in the composer confirms before Room has drawn its row,
+        // so the bar would fade out unseen. Hold it until the row has been on screen.
+        val hold = SENDING_VISIBLE_MILLIS - (now() - record.createdAt)
+        scope.launch {
+            delay(hold)
+            stages.update { it + (record.clientIdHex to Stage.Sent) }
+        }
     }
 
     private suspend fun fail(

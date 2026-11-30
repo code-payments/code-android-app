@@ -113,7 +113,10 @@ class ChatMessageDataSource @Inject constructor(
             .orEmpty()
             .map { toChatMessage(it) }
 
-    /** The optimistic row of [clientMessageId], whatever its status; null once it was confirmed or dropped. */
+    /**
+     * The row of [clientMessageId], whatever its status. A confirmed or echoed send keeps its
+     * client id, so this returns it as `SENT`; null once the row was dropped.
+     */
     suspend fun getPending(chatId: ChatId, clientMessageId: ClientMessageId): ChatMessage? =
         db?.chatMessageDao()
             ?.getByClientId(mapper.chatIdHex(chatId), mapper.clientMessageIdHex(clientMessageId))

@@ -120,4 +120,36 @@ class EchoClientIdTest {
 
         assertEquals(MessageStatus.SENDING, dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))?.status)
     }
+
+    /** The request errs or is cancelled after the server stored the send and its echo arrived. */
+    @Test
+    fun `a send that fails after its echo stays sent`() = runTest {
+        val mine = send("one", ordinal = 0)
+        messages.upsert(chatId, listOf(echo(5, "one", mine)))
+
+        messages.failPending(chatId, mine)
+
+        val row = dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))
+        assertEquals(5L, row?.messageId)
+        assertEquals(MessageStatus.SENT, row?.status)
+    }
+
+    @Test
+    fun `a send denied after its echo stays sent`() = runTest {
+        val mine = send("one", ordinal = 0)
+        messages.upsert(chatId, listOf(echo(5, "one", mine)))
+
+        messages.denyPending(chatId, mine)
+
+        assertEquals(MessageStatus.SENT, dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))?.status)
+    }
+
+    @Test
+    fun `a send that fails before any echo is failed`() = runTest {
+        val mine = send("one", ordinal = 0)
+
+        messages.failPending(chatId, mine)
+
+        assertEquals(MessageStatus.FAILED, dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))?.status)
+    }
 }

@@ -833,8 +833,13 @@ interface ChatMessageDao {
         upsert(entities.map { entity -> rescued[entity.messageId]?.let { entity.copy(pendingClientIdHex = it) } ?: entity })
     }
 
-    @Query("UPDATE chat_messages SET status = :status WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex")
-    suspend fun updatePendingStatus(chatIdHex: String, clientIdHex: String, status: MessageStatus)
+    /**
+     * Sets the status of the unsent row holding [clientIdHex] and returns how many rows changed. A
+     * `SENT` row is left alone: its echo got there before the request's own answer, so the server
+     * has the message whatever that answer says. Returns 0 then, and when no row holds the id.
+     */
+    @Query("UPDATE chat_messages SET status = :status WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND status != 'SENT'")
+    suspend fun updatePendingStatus(chatIdHex: String, clientIdHex: String, status: MessageStatus): Int
 
     @Query("DELETE FROM chat_messages")
     suspend fun deleteAll()

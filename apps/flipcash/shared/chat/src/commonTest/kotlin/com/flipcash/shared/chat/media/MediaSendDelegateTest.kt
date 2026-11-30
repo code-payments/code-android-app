@@ -20,6 +20,7 @@ import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.models.chat.BlobRejection
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMessage
+import com.flipcash.services.models.chat.DeliveryStatus
 import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.RejectionReason
@@ -91,6 +92,7 @@ class MediaSendDelegateTest {
             mockk(relaxed = true)
         }
         coEvery { getRecentSentBy(any(), any(), any()) } returns emptyList()
+        coEvery { getPending(any(), any()) } returns null
     }
 
     private val sent = ArrayList<Pair<ClientMessageId, List<MessageContent>>>()
@@ -284,6 +286,40 @@ class MediaSendDelegateTest {
         coVerify { messageDataSource.failPending(chatId, match { hex(it) == ids[0] }) }
         assertNotNull(records[ids[0]]?.storedBlobIdHex)
         assertEquals(MediaSendProgress.Failed(true), delegate.progressOf(ids[0]))
+    }
+
+    /** The request errs after the server stored the photo, and the echo already sent its row. */
+    @Test
+    fun `a post that fails after its echo sent the row finishes as sent`() = runTest {
+        val (delegate, uploads) = delegate()
+        sendResult = { Result.failure(IOException("deadline")) }
+        coEvery { messageDataSource.getPending(chatId, any()) } returns
+            serverMessage(5).copy(deliveryStatus = DeliveryStatus.SENT)
+        val ids = delegate.sendMedia(chatId, listOf(stage(uploads, "a")), "", null).getOrThrow()
+        runCurrent()
+
+        coVerify(exactly = 0) { messageDataSource.failPending(any(), any()) }
+        assertNull(records[ids[0]])
+        advanceTimeBy(MediaSendDelegate.SENDING_VISIBLE_MILLIS)
+        runCurrent()
+        assertEquals(MediaSendProgress.Sent, delegate.progressOf(ids[0]))
+    }
+
+    @Test
+    fun `a post denied after its echo sent the row finishes as sent`() = runTest {
+        val (delegate, uploads) = delegate()
+        sendResult = { Result.failure(SendMessageError.Denied()) }
+        coEvery { messageDataSource.getPending(chatId, any()) } returns
+            serverMessage(5).copy(deliveryStatus = DeliveryStatus.SENT)
+        val ids = delegate.sendMedia(chatId, listOf(stage(uploads, "a")), "", null).getOrThrow()
+        runCurrent()
+
+        coVerify(exactly = 0) { messageDataSource.denyPending(any(), any()) }
+        coVerify(exactly = 0) { messaging.rereadAfterDenied(any()) }
+        assertNull(records[ids[0]])
+        advanceTimeBy(MediaSendDelegate.SENDING_VISIBLE_MILLIS)
+        runCurrent()
+        assertEquals(MediaSendProgress.Sent, delegate.progressOf(ids[0]))
     }
 
     @Test
