@@ -5,7 +5,7 @@ import com.getcode.opencode.ProtocolConfig
 import com.getcode.opencode.internal.annotations.OpenCodeManagedChannel
 import com.getcode.opencode.internal.annotations.OpenCodeManagedStreamingChannel
 import com.getcode.opencode.internal.annotations.OpenCodeProtocol
-import com.getcode.opencode.utils.logging.LoggingClientInterceptor
+import com.getcode.opencode.utils.network.defaultClientInterceptors
 import com.getcode.utils.TraceType
 import com.getcode.utils.trace
 import dagger.Module
@@ -54,7 +54,7 @@ object OpenCodeChannelModule {
             .userAgent(config.userAgent)
             .keepAliveWithoutCalls(false)
             .idleTimeout(5, TimeUnit.MINUTES) // drop idle connections
-            .intercept(LoggingClientInterceptor())
+            .intercept(defaultClientInterceptors())
             .build()
             .also { observeChannelState("opencode", it) }
     }
@@ -72,7 +72,7 @@ object OpenCodeChannelModule {
             .context(context)
             .userAgent(config.userAgent)
             .keepAliveWithoutCalls(true)
-            .intercept(LoggingClientInterceptor())
+            .intercept(defaultClientInterceptors())
             .build()
             .also { observeChannelState("opencode-stream", it) }
     }
