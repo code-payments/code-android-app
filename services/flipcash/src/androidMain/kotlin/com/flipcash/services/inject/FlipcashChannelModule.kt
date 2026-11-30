@@ -78,7 +78,7 @@ import com.flipcash.services.repository.ReportingRepository
 import com.flipcash.services.repository.SettingsRepository
 import com.flipcash.services.repository.ThirdPartyRepository
 import com.getcode.opencode.ProtocolConfig
-import com.getcode.opencode.utils.logging.LoggingClientInterceptor
+import com.getcode.opencode.utils.network.defaultClientInterceptors
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -132,7 +132,7 @@ internal object FlipcashChannelModule {
             .userAgent(config.userAgent)
             .keepAliveWithoutCalls(false)
             .idleTimeout(5, TimeUnit.MINUTES)
-            .intercept(LoggingClientInterceptor())
+            .intercept(defaultClientInterceptors())
             .build()
             .also { observeChannelState("flipcash", it) }
     }
@@ -152,7 +152,7 @@ internal object FlipcashChannelModule {
             .keepAliveTime(config.keepAlive.inWholeMilliseconds, TimeUnit.MILLISECONDS)
             .keepAliveTimeout(config.keepAliveTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
             .keepAliveWithoutCalls(true)
-            .intercept(LoggingClientInterceptor())
+            .intercept(defaultClientInterceptors())
             .build()
             .also { observeChannelState("flipcash-stream", it) }
     }
