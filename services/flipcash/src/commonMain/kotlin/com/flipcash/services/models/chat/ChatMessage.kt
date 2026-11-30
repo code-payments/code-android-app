@@ -22,4 +22,10 @@ data class ChatMessage(
     // Null for a plaintext message. For an end-to-end encrypted one, whether it was opened on this
     // device; [content] holds the plaintext only when it was.
     val encryption: MessageEncryption? = null,
+    // The id the sender gave SendMessage, from messaging.v1.Message.client_message_id. Null on a
+    // message the server wrote (cash, system, Flipcash team), one sent before the field existed,
+    // and a redacted copy. Not unique: match it only against this device's own pending sends, by
+    // [senderId] and value. Separate from [pendingClientIdHex], which is this device's local
+    // optimistic send.
+    val clientMessageId: ClientMessageId? = null,
 )

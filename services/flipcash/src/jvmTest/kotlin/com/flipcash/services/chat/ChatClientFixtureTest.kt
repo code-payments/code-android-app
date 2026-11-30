@@ -74,6 +74,7 @@ class ChatClientFixtureTest {
     private val intentId = ByteArray(32) { (0x50 + it).toByte() }
     private val paymentRequestId = ByteArray(32) { (0x70 + it).toByte() }
     private val pagingToken = ByteArray(8) { (0xA0 + it).toByte() }
+    private val clientMessageId = ByteArray(16) { (0x90 + it).toByte() }
 
     @Test
     fun androidOutputMatchesFixture() = runBlocking {
@@ -214,6 +215,8 @@ class ChatClientFixtureTest {
             .setTs(timestamp(1_762_000_001L, 250_000_000))
             .setUnreadSeq(5)
             .setEventSequence(11)
+            // A user's send carries it; the server's own notice below does not.
+            .setClientMessageId(MessagingModel.ClientMessageId.newBuilder().setValue(clientMessageId.bs()))
             .setReactions(
                 MessagingModel.ReactionSummary.newBuilder()
                     .setMessageId(MessagingModel.MessageId.newBuilder().setValue(42))
@@ -256,8 +259,10 @@ class ChatClientFixtureTest {
             .setPointerUpdates(
                 MessagingModel.PointerBatch.newBuilder()
                     .addPointers(pointer(MessagingModel.Pointer.Type.SENT.number, 42))
-                    .addPointers(pointer(MessagingModel.Pointer.Type.READ.number, 41))
+                    // unread_seq 0 is a value, not absence: both sides must keep it.
+                    .addPointers(pointer(MessagingModel.Pointer.Type.READ.number, 41).setUnreadSeq(unreadSequence(0)))
                     .addPointers(pointer(9, 40))
+                    .addPointers(pointer(MessagingModel.Pointer.Type.READ.number, 44).setUnreadSeq(unreadSequence(12)))
             )
             .setIsTypingNotifications(
                 MessagingModel.IsTypingNotificationBatch.newBuilder()
@@ -321,6 +326,8 @@ class ChatClientFixtureTest {
         .setTypeValue(type).setUserId(userId(userB))
         .setValue(MessagingModel.MessageId.newBuilder().setValue(value))
         .setTs(timestamp(1_762_000_006L, 0))
+
+    private fun unreadSequence(value: Long) = MessagingModel.UnreadSequence.newBuilder().setValue(value)
 
     private fun reactionUpdate(action: Int, boost: Double, actorBoost: Double) = MessagingModel.ReactionUpdate.newBuilder()
         .setMessageId(MessagingModel.MessageId.newBuilder().setValue(42))

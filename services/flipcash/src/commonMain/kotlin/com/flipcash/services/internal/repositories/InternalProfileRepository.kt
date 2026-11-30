@@ -16,6 +16,7 @@ import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.models.chat.MediaItem
 import com.flipcash.services.repository.ProfileRepository
 import com.getcode.ed25519kmp.Ed25519
+import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.utils.ErrorUtils
 
@@ -35,6 +36,15 @@ internal class InternalProfileRepository(
                     ErrorUtils.handleError(it)
                 }
             }
+    }
+
+    override suspend fun getProfiles(
+        userIds: List<ID>,
+        owner: Ed25519.KeyPair,
+    ): Result<List<UserProfile>> {
+        return service.getProfiles(userIds, owner)
+            .map { profiles -> profiles.map { userProfileMapper.map(it) } }
+            .onFailure { ErrorUtils.handleError(it) }
     }
 
     override suspend fun setDisplayName(

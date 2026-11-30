@@ -240,6 +240,15 @@ sealed class GetUserProfileError(
     data class Other(override val cause: Throwable? = null) : GetUserProfileError(message = cause?.message, cause = cause), NotifiableError
 }
 
+// GetProfiles has no NOT_FOUND: an unknown user is left out of the response instead.
+sealed class GetUserProfilesError(
+    override val message: String? = null,
+    override val cause: Throwable? = null
+): CodeServerError(message, cause) {
+    class Unrecognized : GetUserProfilesError("Unrecognized"), NotifiableError
+    data class Other(override val cause: Throwable? = null) : GetUserProfilesError(message = cause?.message, cause = cause), NotifiableError
+}
+
 sealed class SetDisplayNameError(
     override val message: String? = null,
     override val cause: Throwable? = null
