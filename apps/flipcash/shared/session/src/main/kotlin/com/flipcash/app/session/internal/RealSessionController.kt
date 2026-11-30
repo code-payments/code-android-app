@@ -323,6 +323,15 @@ class RealSessionController @Inject constructor(
                     updateUserFlags()
                     depositDelegate.sweepIfNeeded()
                 }
+                // A foreground pass made offline failed at the call deadline, and the gate holds
+                // it shut until the next return to the foreground. Rerun its fetches now instead.
+                if (foregroundRefreshed.get()) {
+                    linkForPaymentIfNeeded()
+                    updateSettings()
+                    checkPendingItemsInFeed()
+                    bringActivityFeedCurrent()
+                    refreshBlocklist()
+                }
             }.launchIn(scope)
     }
 
