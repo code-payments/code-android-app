@@ -1,6 +1,7 @@
 package com.flipcash.services.controllers
 
 import com.flipcash.services.models.GetUserProfileError
+import com.flipcash.services.models.ProfileBatch
 import com.flipcash.services.models.SetBioError
 import com.flipcash.services.models.SocialAccount
 import com.flipcash.services.models.SocialAccountLinkRequest
@@ -199,25 +200,79 @@ class ProfileControllerTest {
     // region getProfilesForUsers
 
     @Test
-    fun `getProfilesForUsers fails when no account cluster`() = runTest {
+    fun `getProfilesForUsers marks every id failed when no account cluster`() = runTest {
         every { userManager.accountCluster } returns null
 
-        val result = controller.getProfilesForUsers(listOf(listOf(1), listOf(2)))
+        val batch = controller.getProfilesForUsers(listOf(userId(1), userId(2)))
 
-        assertTrue(result.isFailure)
-        assertEquals(null, repository.lastGetProfilesUserIds)
+        assertEquals(listOf(userId(1), userId(2)), batch.failed)
+        assertTrue(batch.found.isEmpty())
+        assertTrue(repository.getProfilesCalls.isEmpty())
     }
 
     @Test
-    fun `getProfilesForUsers delegates to repository`() = runTest {
+    fun `getProfilesForUsers makes no call for no ids`() = runTest {
         stubOwner()
-        val profiles = listOf(stubProfile())
-        repository.getProfilesResult = Result.success(profiles)
 
-        val result = controller.getProfilesForUsers(listOf(listOf(1), listOf(2)))
+        val batch = controller.getProfilesForUsers(emptyList())
 
-        assertEquals(profiles, result.getOrThrow())
-        assertEquals(listOf(listOf<Byte>(1), listOf<Byte>(2)), repository.lastGetProfilesUserIds)
+        assertEquals(ProfileBatch.Empty, batch)
+        assertTrue(repository.getProfilesCalls.isEmpty())
+    }
+
+    @Test
+    fun `getProfilesForUsers splits 101 ids into calls of 100 and 1`() = runTest {
+        stubOwner()
+        repository.getProfilesAnswer = { ids -> Result.success(ids.map(::profileOf)) }
+        val ids = (0 until 101).map(::userId)
+
+        val batch = controller.getProfilesForUsers(ids)
+
+        assertEquals(listOf(ids.take(100), ids.drop(100)), repository.getProfilesCalls)
+        assertEquals(ids, batch.found.keys.toList())
+        assertTrue(batch.missing.isEmpty())
+        assertTrue(batch.failed.isEmpty())
+    }
+
+    @Test
+    fun `getProfilesForUsers asks for a repeated id once`() = runTest {
+        stubOwner()
+        repository.getProfilesAnswer = { ids -> Result.success(ids.map(::profileOf)) }
+
+        controller.getProfilesForUsers(listOf(userId(1), userId(2), userId(1), userId(2), userId(3)))
+
+        assertEquals(listOf(listOf(userId(1), userId(2), userId(3))), repository.getProfilesCalls)
+    }
+
+    @Test
+    fun `getProfilesForUsers keys profiles by user id and reports the ids an OK response left out`() =
+        runTest {
+            stubOwner()
+            // The server leaves unknown users out, so the response does not line up by index.
+            repository.getProfilesAnswer = { Result.success(listOf(profileOf(userId(3)), profileOf(userId(1)))) }
+
+            val batch = controller.getProfilesForUsers(listOf(userId(1), userId(2), userId(3)))
+
+            assertEquals(profileOf(userId(1)), batch.found[userId(1)])
+            assertEquals(profileOf(userId(3)), batch.found[userId(3)])
+            assertEquals(listOf(userId(2)), batch.missing)
+            assertTrue(batch.failed.isEmpty())
+        }
+
+    @Test
+    fun `getProfilesForUsers fails only the ids of the chunk whose call failed`() = runTest {
+        stubOwner()
+        val ids = (0 until 150).map(::userId)
+        repository.getProfilesAnswer = { chunk ->
+            if (chunk.first() == ids.first()) Result.failure(RuntimeException("unavailable"))
+            else Result.success(chunk.map(::profileOf))
+        }
+
+        val batch = controller.getProfilesForUsers(ids)
+
+        assertEquals(ids.take(100), batch.failed)
+        assertEquals(ids.drop(100), batch.found.keys.toList())
+        assertTrue(batch.missing.isEmpty())
     }
 
     // endregion
@@ -390,6 +445,10 @@ class ProfileControllerTest {
         email = null,
     )
 
+    private fun userId(n: Int): ID = listOf(n.toByte(), (n shr 8).toByte())
+
+    private fun profileOf(id: ID) = stubProfile().copy(displayName = "User $id", userId = id)
+
     private fun stubTwitterXAccount() = SocialAccount.TwitterX(
         id = "123",
         username = "testuser",
@@ -407,8 +466,9 @@ class ProfileControllerTest {
 
 private class FakeProfileRepository : ProfileRepository {
     var getProfileResult: Result<UserProfile> = Result.failure(RuntimeException("not configured"))
-    var getProfilesResult: Result<List<UserProfile>> = Result.failure(RuntimeException("not configured"))
-    var lastGetProfilesUserIds: List<ID>? = null
+    var getProfilesAnswer: (List<ID>) -> Result<List<UserProfile>> =
+        { Result.failure(RuntimeException("not configured")) }
+    val getProfilesCalls = mutableListOf<List<ID>>()
     var setDisplayNameResult: Result<String?> = Result.success(null)
     var setUsernameResult: Result<Unit> = Result.success(Unit)
     var setProfilePictureResult: Result<MediaItem> = Result.failure(RuntimeException("not configured"))
@@ -421,8 +481,8 @@ private class FakeProfileRepository : ProfileRepository {
 
     override suspend fun getProfile(identifier: ProfileIdentifier, owner: Ed25519.KeyPair) = getProfileResult
     override suspend fun getProfiles(userIds: List<ID>, owner: Ed25519.KeyPair): Result<List<UserProfile>> {
-        lastGetProfilesUserIds = userIds
-        return getProfilesResult
+        getProfilesCalls += userIds
+        return getProfilesAnswer(userIds)
     }
     override suspend fun setDisplayName(displayName: String, owner: Ed25519.KeyPair) = setDisplayNameResult
     override suspend fun setUsername(username: String, owner: Ed25519.KeyPair) = setUsernameResult

@@ -2,7 +2,13 @@ package com.flipcash.app.blocklist
 
 import app.cash.turbine.test
 import com.flipcash.app.persistence.sources.BlockedUserDataSource
+import com.flipcash.app.persistence.sources.mapper.blocklist.ResolvedBlockedUser
 import com.flipcash.services.controllers.BlocklistController
+import com.flipcash.services.controllers.ProfileController
+import com.flipcash.services.models.BlockedUser
+import com.flipcash.services.models.BlocklistPage
+import com.flipcash.services.models.ProfileBatch
+import com.flipcash.services.models.UserProfile
 import com.flipcash.shared.chat.ChatCoordinator
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -14,6 +20,7 @@ import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 class BlocklistCoordinatorTest {
 
@@ -21,6 +28,7 @@ class BlocklistCoordinatorTest {
     private val blocked = MutableStateFlow(false)
 
     private val blocklistController = mockk<BlocklistController>()
+    private val profileController = mockk<ProfileController>()
     private val dataSource = mockk<BlockedUserDataSource>(relaxed = true) {
         every { observeIsBlocked(any()) } returns blocked
     }
@@ -30,7 +38,7 @@ class BlocklistCoordinatorTest {
 
     private val coordinator = BlocklistCoordinator(
         blocklistController = blocklistController,
-        profileController = mockk(),
+        profileController = profileController,
         dataSource = dataSource,
         chatCoordinator = chatCoordinator,
         userManager = mockk(relaxed = true),
@@ -81,5 +89,40 @@ class BlocklistCoordinatorTest {
         assertEquals(true, coordinator.unblock(userId).isFailure)
 
         coVerify(exactly = 0) { dataSource.delete(any()) }
+    }
+
+    @Test
+    fun `refresh resolves the page's profiles in one batch`() = runTest {
+        val alice = BlockedUser(listOf(1), Instant.fromEpochSeconds(1))
+        val bob = BlockedUser(listOf(2), Instant.fromEpochSeconds(2))
+        val aliceProfile = UserProfile.Empty.copy(displayName = "Alice")
+        coEvery { blocklistController.getBlocklist(any()) } returns
+            Result.success(BlocklistPage(listOf(alice, bob), pagingToken = null, hasMore = false))
+        coEvery { profileController.getProfilesForUsers(any()) } returns ProfileBatch(
+            found = mapOf(alice.userId to aliceProfile),
+            missing = listOf(bob.userId),
+            failed = emptyList(),
+        )
+
+        assertTrue(coordinator.refresh().isSuccess)
+
+        coVerify(exactly = 1) { profileController.getProfilesForUsers(listOf(alice.userId, bob.userId)) }
+        coVerify(exactly = 0) { profileController.getProfileForUser(any()) }
+        // A user the batch left out keeps a null profile, which leaves their cached row as it was.
+        coVerify { dataSource.replaceAll(listOf(ResolvedBlockedUser(alice, aliceProfile), ResolvedBlockedUser(bob, null))) }
+    }
+
+    @Test
+    fun `refresh still writes the blocklist when the profile batch fails`() = runTest {
+        val alice = BlockedUser(listOf(1), Instant.fromEpochSeconds(1))
+        coEvery { blocklistController.getBlocklist(any()) } returns
+            Result.success(BlocklistPage(listOf(alice), pagingToken = null, hasMore = false))
+        coEvery { profileController.getProfilesForUsers(any()) } returns
+            ProfileBatch(found = emptyMap(), missing = emptyList(), failed = listOf(alice.userId))
+
+        assertTrue(coordinator.refresh().isSuccess)
+
+        coVerify(exactly = 0) { profileController.getProfileForUser(any()) }
+        coVerify { dataSource.replaceAll(listOf(ResolvedBlockedUser(alice, null))) }
     }
 }

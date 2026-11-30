@@ -2,6 +2,8 @@ package com.flipcash.app.persistence.sources
 
 import app.cash.turbine.test
 import com.flipcash.app.persistence.FlipcashDatabase
+import com.flipcash.app.persistence.converters.SocialAccountSerialized
+import com.flipcash.app.persistence.entities.UserProfileEntity
 import com.flipcash.app.persistence.init
 import com.flipcash.services.models.UserProfile
 import com.getcode.utils.hexEncodedString
@@ -65,6 +67,57 @@ class UserProfileDataSourceTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    @Test
+    fun `storeAll writes a batch profile's name and handle and keeps the rest of the cached row`() =
+        runTest {
+            dao().upsertFull(listOf(richRow(userId.hexEncodedString())))
+            // What GetProfiles returns: no bio, social accounts or contact methods, even when the
+            // user has them.
+            val partial = UserProfile.Empty.copy(displayName = "Ada L", username = "adal", userId = userId)
+
+            dataSource.storeAll(mapOf(userId to partial))
+
+            val stored = dao().getByUserId(userId.hexEncodedString())!!
+            assertEquals("Ada L", stored.displayName)
+            assertEquals("adal", stored.username)
+            assertEquals(richRow(userId.hexEncodedString()).copy(displayName = "Ada L", username = "adal"), stored)
+        }
+
+    @Test
+    fun `storeAll leaves a user the batch did not return as it was`() = runTest {
+        val other = ByteArray(16) { 4 }.toList()
+        dao().upsertFull(listOf(richRow(other.hexEncodedString())))
+
+        dataSource.storeAll(mapOf(userId to profile))
+
+        assertEquals(richRow(other.hexEncodedString()), dao().getByUserId(other.hexEncodedString()))
+        assertEquals("Ada", dao().getByUserId(userId.hexEncodedString())?.displayName)
+    }
+
+    private fun dao() = FlipcashDatabase.getInstance()!!.userProfileDao()
+
+    private fun richRow(userIdHex: String) = UserProfileEntity(
+        userIdHex = userIdHex,
+        displayName = "Ada",
+        phoneValue = "+15555550100",
+        phoneVerified = true,
+        emailValue = "ada@example.com",
+        emailVerified = true,
+        socialAccounts = listOf(
+            SocialAccountSerialized.TwitterX(
+                id = "1",
+                username = "ada_x",
+                name = "Ada",
+                description = "Writes about engines",
+                profilePicUrl = "",
+                verifiedType = null,
+                followerCount = 10,
+            )
+        ),
+        profilePicture = null,
+        username = "ada",
+    )
 
     private companion object {
         const val ENTROPY = "dGVzdC1lbnRyb3B5LWZvci11c2VyLXByb2ZpbGVz"

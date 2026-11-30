@@ -17,6 +17,7 @@ import com.flipcash.app.persistence.sources.mapper.notifications.MessageEntityTo
 import com.flipcash.app.persistence.sources.mediator.FeedRemoteMediator
 import com.flipcash.services.controllers.ActivityFeedController
 import com.flipcash.services.controllers.ProfileController
+import com.flipcash.services.controllers.ProfileFetchQueue
 import com.flipcash.services.models.ActivityFeedNotification
 import com.flipcash.services.models.ActivityFeedType
 import com.flipcash.services.models.NotificationMetadata
@@ -40,6 +41,7 @@ import com.getcode.utils.trace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,6 +101,9 @@ class ActivityFeedCoordinator @Inject internal constructor(
     // Counterparty user-ids (hex) currently being resolved over the network, so concurrent misses
     // for the same user collapse to a single fetch.
     private val resolvingProfiles = ConcurrentHashMap.newKeySet<String>()
+
+    // Gathers the counterparties rows ask for one at a time into one GetProfiles batch.
+    private val profileQueue = ProfileFetchQueue(scope, fetch = ::fetchProfiles)
 
     // Same, for badge mints (see [ensureBadgeToken]).
     private val resolvingMints = ConcurrentHashMap.newKeySet<Mint>()
@@ -265,23 +270,42 @@ class ActivityFeedCoordinator @Inject internal constructor(
     }
 
     /**
-     * Ensures a cached [UserProfile] exists for each of [userIds], fetching any miss over the network
-     * and storing it so [UserProfileDataSource.observeProfiles] re-emits. In-flight fetches for the
-     * same user are de-duplicated. Fire-and-forget on [scope]; failures are left for the next trigger.
+     * Ensures a cached [UserProfile] exists for each of [userIds], a page the feed just fetched,
+     * resolving the misses in one [fetchProfiles] batch. A user already being resolved is not asked
+     * for again. Fire-and-forget on [scope]; a failed batch or a user the server leaves out is left
+     * for the next trigger.
+     *
+     * Returns the launched job, or null when every id is already being resolved; internal so tests
+     * can wait on it.
      */
-    private fun ensureProfiles(userIds: Collection<ID>) = userIds.forEach(::ensureProfile)
+    internal fun ensureProfiles(userIds: Collection<ID>): Job? {
+        val claimed = userIds.distinct().filter { resolvingProfiles.add(it.hexEncodedString()) }
+        if (claimed.isEmpty()) return null
+        return scope.launch { fetchProfiles(claimed) }
+    }
 
-    private fun ensureProfile(userId: ID) {
-        val hex = userId.hexEncodedString()
-        if (!resolvingProfiles.add(hex)) return
-        scope.launch {
-            try {
-                if (userProfiles.getCachedProfile(userId) != null) return@launch
-                profileController.getProfileForUser(userId)
-                    .onSuccess { userProfiles.store(userId, it) }
-            } finally {
-                resolvingProfiles.remove(hex)
-            }
+    /**
+     * [ensureProfiles] for one row's counterparty. Rows map one at a time inside a paging transform,
+     * so [profileQueue] gathers the ids a page of rows asks for into one [fetchProfiles] batch.
+     * Internal so tests can drive it.
+     */
+    internal fun ensureProfile(userId: ID) {
+        if (resolvingProfiles.add(userId.hexEncodedString())) profileQueue.enqueue(userId)
+    }
+
+    /**
+     * Fetches the uncached users among [claimed] in one `GetProfiles` batch and stores them in one
+     * transaction, so [UserProfileDataSource.observeProfiles] re-emits once. The batch carries only
+     * the name, username and avatar, which is all the feed's rows read and all
+     * [UserProfileDataSource.storeAll] writes. Releases every claim when it ends.
+     */
+    private suspend fun fetchProfiles(claimed: List<ID>) {
+        try {
+            val misses = claimed.filter { userProfiles.getCachedProfile(it) == null }
+            if (misses.isEmpty()) return
+            userProfiles.storeAll(profileController.getProfilesForUsers(misses).found)
+        } finally {
+            claimed.forEach { resolvingProfiles.remove(it.hexEncodedString()) }
         }
     }
 
