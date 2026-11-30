@@ -21,6 +21,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -103,6 +104,19 @@ class NotificationActionHandlerTest {
         coVerify(exactly = 0) { chatCoordinator.sendMessage(any(), any(), any(), any()) }
         // A reply typed before sign-in gave up still needs its spinner stopped.
         assertEquals(2, activeNotification().actions.size)
+    }
+
+    @Test
+    fun `a reply whose send never returns gives up and can be sent again`() = runTest(timeout = 10.seconds) {
+        // Offline, a send can wait on the network for longer than the receiver may run.
+        coEvery { chatCoordinator.sendMessage(chatId, "hi", any(), any()) } coAnswers { awaitCancellation() }
+        postIncomingMessage()
+
+        handler.handle(replyIntent("hi"))
+
+        val reposted = activeNotification()
+        assertEquals(listOf("hello"), messagesOf(reposted))
+        assertEquals(2, reposted.actions.size)
     }
 
     /** Posts an incoming message the way [NotificationService] does, and returns its tap target. */

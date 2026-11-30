@@ -40,6 +40,15 @@ internal class NotificationActionHandler(
         val chatIdHex = intent.getStringExtra(NotificationActionReceiver.KEY_CHAT_ID_HEX) ?: return
         val chatId = ChatId(chatIdHex)
 
+        // Offline, a send or a mark-as-read can wait on the network for longer than the receiver
+        // may run. A reply cut off here fails like any other, and the reply action comes back.
+        withTimeoutOrNull(ACTION_TIMEOUT) { act(intent, chatId) } ?: run {
+            trace(tag = TAG, message = "Gave up on ${intent.action}: it did not finish in $ACTION_TIMEOUT", type = TraceType.Error)
+            if (intent.action == NotificationActionReceiver.ACTION_REPLY) repost(intent, chatId, reply = null)
+        }
+    }
+
+    private suspend fun act(intent: Intent, chatId: ChatId) {
         if (!awaitSession()) {
             trace(tag = TAG, message = "Gave up on ${intent.action}: sign-in did not finish", type = TraceType.Error)
             // The reply field shows a spinner until the notification is posted again.
@@ -131,7 +140,11 @@ internal class NotificationActionHandler(
         const val TAG = "NotificationActionReceiver"
 
         // Inside the roughly 10 seconds the goAsync() docs give a receiver before it is treated as
-        // not responding. A soft login slower than this gives up, and the reply can be sent again.
+        // not responding.
+        val ACTION_TIMEOUT = 9.seconds
+
+        // A soft login slower than this gives up, and the reply can be sent again. It ends before
+        // ACTION_TIMEOUT so its own failure is the one traced.
         val SESSION_TIMEOUT = 8.seconds
     }
 }
