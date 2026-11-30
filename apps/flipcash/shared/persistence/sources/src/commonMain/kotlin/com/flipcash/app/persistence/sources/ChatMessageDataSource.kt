@@ -113,7 +113,10 @@ class ChatMessageDataSource @Inject constructor(
             .orEmpty()
             .map { toChatMessage(it) }
 
-    /** The optimistic row of [clientMessageId], whatever its status; null once it was confirmed or dropped. */
+    /**
+     * The row of [clientMessageId], whatever its status. A confirmed or echoed send keeps its
+     * client id, so this returns it as `SENT`; null once the row was dropped.
+     */
     suspend fun getPending(chatId: ChatId, clientMessageId: ClientMessageId): ChatMessage? =
         db?.chatMessageDao()
             ?.getByClientId(mapper.chatIdHex(chatId), mapper.clientMessageIdHex(clientMessageId))
@@ -236,6 +239,23 @@ class ChatMessageDataSource @Inject constructor(
             ) ?: flowOf(0)
         }.distinctUntilChanged()
 
+    /**
+     * Which of the sends in [chatIdByClientIdHex] [selfId] has on a sent row. A send whose request
+     * failed can still have reached the server; its echo, on a later resync say, sends the row, and
+     * it shows here.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeSentClientIds(selfId: ID, chatIdByClientIdHex: Map<String, ChatId>): Flow<Set<String>> {
+        if (chatIdByClientIdHex.isEmpty()) return flowOf(emptySet())
+        val chatIdHexes = chatIdByClientIdHex.values.map(mapper::chatIdHex).distinct()
+        return FlipcashDatabase.observeInstance().flatMapLatest { database ->
+            database?.chatMessageDao()
+                ?.observeSentClientIds(chatIdHexes, mapper.userIdHex(selfId), chatIdByClientIdHex.keys.toList())
+                ?.map { it.toSet() }
+                ?: flowOf(emptySet())
+        }.distinctUntilChanged()
+    }
+
     /** The first stored message in [chatId] past [afterId] that [selfId] did not send, or `null`. */
     suspend fun firstNotSentByAfter(chatId: ChatId, selfId: ID, afterId: Long): Long? =
         db?.chatMessageDao()?.firstNotSentByAfter(
@@ -337,7 +357,11 @@ class ChatMessageDataSource @Inject constructor(
         val dao = db?.chatMessageDao() ?: return
         if (selfHex != null && entities.any { it.senderIdHex == selfHex }) {
             // Carries pending ids onto their server copies, see ChatMessageDao.upsertRescuingPending.
-            dao.upsertRescuingPending(hex, selfHex, entities)
+            val echoedClientIds = messages
+                .filter { it.senderId?.hexEncodedString() == selfHex }
+                .mapNotNull { message -> message.clientMessageId?.let { message.messageId to mapper.clientMessageIdHex(it) } }
+                .toMap()
+            dao.upsertRescuingPending(hex, selfHex, entities, echoedClientIds)
         } else {
             dao.upsert(entities)
         }
@@ -396,14 +420,15 @@ class ChatMessageDataSource @Inject constructor(
         clientMessageId: ClientMessageId,
         ordinal: Int,
     ): PendingMessage {
-        val entity = mapper.toPendingEntity(
+        val tapped = mapper.toPendingEntity(
             chatIdHex = mapper.chatIdHex(chatId),
             content = content,
             senderId = senderId,
             clientMessageId = clientMessageId,
             ordinal = ordinal,
         )
-        db?.chatMessageDao()?.upsert(entity)
+        // Placed below the sender's latest row, see ChatMessageDao.insertPending.
+        val entity = db?.chatMessageDao()?.insertPending(tapped) ?: tapped
         return PendingMessage(
             message = mapper.toMessage(entity).copy(isFromSelf = true),
             clientMessageId = clientMessageId,

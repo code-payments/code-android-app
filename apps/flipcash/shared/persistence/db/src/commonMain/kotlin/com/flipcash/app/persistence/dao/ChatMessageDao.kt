@@ -465,10 +465,11 @@ interface ChatMessageDao {
     @Query("DELETE FROM chat_messages WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND message_id != :keepMessageId AND status != 'SENT'")
     suspend fun deletePendingExcept(chatIdHex: String, clientIdHex: String, keepMessageId: Long)
 
-    // A queued photo is excluded from this, so the rescue never replaces it: it can sit in SENDING
-    // for as long as an upload takes, while a refresh triggered by an earlier photo of the same
-    // batch arrives. Deleting it would drop a photo whose upload is still running. Its own
-    // confirmation settles it, see [confirmPendingMessage].
+    // A queued photo is excluded from this, so the content pass of the rescue never replaces it: it
+    // can sit in SENDING for as long as an upload takes, while a refresh triggered by an earlier
+    // photo of the same batch arrives. Deleting it would drop a photo whose upload is still
+    // running. Its own confirmation settles it, see [confirmPendingMessage], unless the server's
+    // copy arrives first carrying its client id, see [getUnsentByClientIds].
     @Query("""
         SELECT * FROM chat_messages
         WHERE chat_id_hex = :chatIdHex AND status = 'SENDING' AND pending_client_id_hex IS NOT NULL
@@ -476,6 +477,45 @@ interface ChatMessageDao {
         ORDER BY timestamp_epoch_ms ASC, message_id ASC
     """)
     suspend fun getPendingRows(chatIdHex: String): List<ChatMessageEntity>
+
+    /**
+     * The rows [senderIdHex] has not had confirmed in [chatIdHex] under any of [clientIdHexes]:
+     * `SENDING` or `FAILED`, photos still in `pending_media` included. A server copy that carries
+     * one of these ids is that row's message, so nothing about the row's content or upload state
+     * needs to agree with it.
+     *
+     * `FAILED` is included because a send can land after the device gave up on it: a process
+     * killed mid-send has its row swept to `FAILED` at the next launch, and a request that timed
+     * out may still have reached the server. Keeping the row next to its server copy would show
+     * the message twice. `DENIED` is left out: the server refused that send, so no server copy
+     * is it.
+     */
+    @Query("""
+        SELECT * FROM chat_messages
+        WHERE chat_id_hex = :chatIdHex AND sender_id_hex = :senderIdHex AND status IN ('SENDING', 'FAILED')
+          AND pending_client_id_hex IN (:clientIdHexes)
+    """)
+    suspend fun getUnsentByClientIds(
+        chatIdHex: String,
+        senderIdHex: String,
+        clientIdHexes: List<String>,
+    ): List<ChatMessageEntity>
+
+    /**
+     * Which of [clientIdHexes] are on a `SENT` row from [senderIdHex] in [chatIdHexes]. The server
+     * copy that settles a send keeps its client id, so a send whose request failed shows here once
+     * its echo arrives. The chats let the client id index answer the query on every write it sees.
+     */
+    @Query("""
+        SELECT pending_client_id_hex FROM chat_messages
+        WHERE chat_id_hex IN (:chatIdHexes) AND pending_client_id_hex IN (:clientIdHexes)
+          AND sender_id_hex = :senderIdHex AND status = 'SENT'
+    """)
+    fun observeSentClientIds(
+        chatIdHexes: List<String>,
+        senderIdHex: String,
+        clientIdHexes: List<String>,
+    ): Flow<List<String>>
 
     /** Deletes the `SENDING` rows of [clientIdHexes], whose server copies are about to replace them. */
     @Query("""
@@ -609,7 +649,8 @@ interface ChatMessageDao {
      * still carry the time the send was tapped, which is earlier than the server's time for this
      * row by the length of the upload, so confirming this row alone would move it below them. They
      * take the server's time plus their place in the send instead, in the same transaction, so the
-     * send keeps its order and its stack on every frame.
+     * send keeps its order and its stack on every frame. Sends tapped after this one, in this send or
+     * a later one, move by [keepLaterSendsBelow] first, so a later text stays after the photos.
      */
     @Transaction
     suspend fun confirmPendingMessage(
@@ -619,6 +660,7 @@ interface ChatMessageDao {
         replaceContent: Boolean = false,
         followingClientIdHexes: List<String> = emptyList(),
     ) {
+        getUnsentByClientId(chatIdHex, clientIdHex)?.let { keepLaterSendsBelow(it, serverMessage.timestampEpochMs) }
         followingClientIdHexes.forEachIndexed { i, following ->
             restampUnsent(chatIdHex, following, serverMessage.timestampEpochMs + i + 1)
         }
@@ -652,6 +694,77 @@ interface ChatMessageDao {
         }
     }
 
+    /** The row of [clientIdHex] in [chatIdHex] if it is not yet `SENT`. One row holds a client id per chat. */
+    @Query("SELECT * FROM chat_messages WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND status != 'SENT' LIMIT 1")
+    suspend fun getUnsentByClientId(chatIdHex: String, clientIdHex: String): ChatMessageEntity?
+
+    /** [senderIdHex]'s rows in [chatIdHex] not yet `SENT` that sort after the given position, in transcript order. */
+    @Query("""
+        SELECT * FROM chat_messages
+        WHERE chat_id_hex = :chatIdHex AND sender_id_hex = :senderIdHex AND status != 'SENT'
+          AND (timestamp_epoch_ms > :timestampMs OR (timestamp_epoch_ms = :timestampMs AND message_id > :messageId))
+        ORDER BY timestamp_epoch_ms ASC, message_id ASC
+    """)
+    suspend fun getUnsentAfter(chatIdHex: String, senderIdHex: String, timestampMs: Long, messageId: Long): List<ChatMessageEntity>
+
+    @Query("UPDATE chat_messages SET timestamp_epoch_ms = :timestampMs WHERE chat_id_hex = :chatIdHex AND message_id = :messageId")
+    suspend fun setTimestamp(chatIdHex: String, messageId: Long, timestampMs: Long)
+
+    /**
+     * Keeps the sends tapped after [settled] below it once it takes the server's time,
+     * [serverTimestampMs]. Call before [settled] is replaced or renumbered, since its position is
+     * read from it.
+     *
+     * An unsent row holds the time its send was tapped. The server's time for a settled send is
+     * later by at least the round trip, and by the upload for a photo, so a later send still in
+     * flight would otherwise sit above it until its own echo or confirm. Each of the sender's unsent
+     * rows after [settled] takes the later of its own time and one past the row before it. Nothing
+     * moves earlier, so the order between them holds whichever of the echo and the confirm lands
+     * first.
+     */
+    @Transaction
+    suspend fun keepLaterSendsBelow(settled: ChatMessageEntity, serverTimestampMs: Long) {
+        val senderIdHex = settled.senderIdHex ?: return
+        var previous = serverTimestampMs
+        for (row in getUnsentAfter(settled.chatIdHex, senderIdHex, settled.timestampEpochMs, settled.messageId)) {
+            previous = maxOf(row.timestampEpochMs, previous + 1)
+            if (previous != row.timestampEpochMs) setTimestamp(row.chatIdHex, row.messageId, previous)
+        }
+    }
+
+    /** The latest time among [senderIdHex]'s rows in [chatIdHex], leaving out the rows under [clientIdHex]. */
+    @Query("""
+        SELECT MAX(timestamp_epoch_ms) FROM chat_messages
+        WHERE chat_id_hex = :chatIdHex AND sender_id_hex = :senderIdHex
+          AND (pending_client_id_hex IS NULL OR pending_client_id_hex != :clientIdHex)
+    """)
+    suspend fun latestTimestampFrom(chatIdHex: String, senderIdHex: String, clientIdHex: String): Long?
+
+    /**
+     * Writes a send's optimistic row below every row its sender already has in the chat, and
+     * returns the row as written.
+     *
+     * The row holds the time the send was tapped, while an earlier send that has settled holds the
+     * server's time, which is later by the round trip and any lead of the server's clock over this
+     * device's. A send tapped before that time but written after the earlier one settled would sit
+     * above it until its own echo; [keepLaterSendsBelow] can't move it, since the row didn't exist
+     * yet. It takes one past the sender's latest row instead. A rewrite of the same send, under its
+     * client id, doesn't count itself.
+     */
+    @Transaction
+    suspend fun insertPending(entity: ChatMessageEntity): ChatMessageEntity {
+        val senderIdHex = entity.senderIdHex
+        val clientIdHex = entity.pendingClientIdHex
+        val latest = if (senderIdHex != null && clientIdHex != null) {
+            latestTimestampFrom(entity.chatIdHex, senderIdHex, clientIdHex)
+        } else null
+        val placed = if (latest != null && latest >= entity.timestampEpochMs) {
+            entity.copy(timestampEpochMs = latest + 1)
+        } else entity
+        upsert(placed)
+        return placed
+    }
+
     /** Moves the unsent row of [clientIdHex] to [timestampMs]; a confirmed row keeps the server's time. */
     @Query(
         "UPDATE chat_messages SET timestamp_epoch_ms = :timestampMs " +
@@ -671,41 +784,79 @@ interface ChatMessageDao {
      * The read and the write share this transaction. Read outside it, a send confirmed in between
      * keeps its id on the confirmed row while the rescue hands the same id to a second message.
      *
-     * Only a message this device has not stored can be a pending row's server copy; a stored one
-     * was confirmed already or came from another device. A pending row first takes the unstored
-     * message with the same content, which holds for text since both sides serialize the same
-     * content. Photos still sending are excluded from the pending rows by the `pending_media`
-     * filter, so a row left over is a text send whose content matched nothing: usually its own
-     * copy is not on this page, or the server normalised the text. Leftovers pair with the
-     * remaining unstored messages oldest first, because in-flight sends arrive in send order. That
-     * pass can hand the id to any of them, including another device's message, a photo's copy, or
-     * an encrypted copy still waiting for its key.
+     * [echoedClientIds] maps the message id of a copy in [entities] to the client id the server
+     * echoed on it, the one its sender passed with the send. An own copy that carries one pairs by
+     * that id alone: with this device's sending or failed row holding it ([getUnsentByClientIds])
+     * whatever the row's content or upload state, or else with nothing, and it is stored like any
+     * other message. It never enters the content pass below, which could hand it the id of a
+     * different send of the same text. Sends tapped after the row it settles stay below it, see
+     * [keepLaterSendsBelow].
+     *
+     * The content pass is for own copies without an echoed id: messages sent before the server
+     * echoed one, or by a client that sent none. Only a message this device has not stored can be
+     * a pending row's server copy there; a stored one was confirmed already or came from another
+     * device. A pending row first takes the unstored message with the same content, which holds
+     * for text since both sides serialize the same content. Photos still sending are excluded from
+     * that pass by the `pending_media` filter, so a row left over is a text send whose content
+     * matched nothing: usually its own copy is not on this page, or the server normalised the
+     * text. Leftovers pair with the remaining unstored messages oldest first, because in-flight
+     * sends arrive in send order. That pass can hand the id to any of them, including another
+     * device's message, a photo's copy, or an encrypted copy still waiting for its key.
      */
     @Transaction
-    suspend fun upsertRescuingPending(chatIdHex: String, selfIdHex: String, entities: List<ChatMessageEntity>) {
+    suspend fun upsertRescuingPending(
+        chatIdHex: String,
+        selfIdHex: String,
+        entities: List<ChatMessageEntity>,
+        echoedClientIds: Map<Long, String> = emptyMap(),
+    ) {
+        val own = entities.filter { it.senderIdHex == selfIdHex }
+        val rescued = HashMap<Long, String>()
+
+        val echoes = own.filter { it.messageId in echoedClientIds }
+        if (echoes.isNotEmpty()) {
+            val unsent = getUnsentByClientIds(chatIdHex, selfIdHex, echoes.map { echoedClientIds.getValue(it.messageId) })
+                .mapNotNullTo(HashSet()) { it.pendingClientIdHex }
+            for (echo in echoes) {
+                val clientIdHex = echoedClientIds.getValue(echo.messageId)
+                if (clientIdHex !in unsent) continue
+                // Read again, not from the query above: an earlier echo in this write can have moved it.
+                getUnsentByClientId(chatIdHex, clientIdHex)?.let { keepLaterSendsBelow(it, echo.timestampEpochMs) }
+                deletePendingExcept(chatIdHex, clientIdHex, keepMessageId = echo.messageId)
+                rescued[echo.messageId] = clientIdHex
+            }
+        }
+
+        // Read after the deletes above, so a row already settled by its id is not paired twice.
         val pendingRows = getPendingRows(chatIdHex)
-        val claimants = entities
-            .filter { it.senderIdHex == selfIdHex && it.pendingClientIdHex == null && !exists(chatIdHex, it.messageId) }
+        val claimants = own
+            .filter { it.messageId !in echoedClientIds && it.pendingClientIdHex == null && !exists(chatIdHex, it.messageId) }
             .sortedWith(compareBy<ChatMessageEntity> { it.timestampEpochMs }.thenBy { it.messageId })
             .toMutableList()
-        val rescued = HashMap<Long, String>()
+        val byContent = HashMap<Long, String>()
         val unmatched = ArrayList<ChatMessageEntity>()
         for (row in pendingRows) {
             val match = claimants.firstOrNull { it.contentJson == row.contentJson }
             if (match != null) {
                 claimants.remove(match)
-                rescued[match.messageId] = row.pendingClientIdHex!!
+                byContent[match.messageId] = row.pendingClientIdHex!!
             } else {
                 unmatched += row
             }
         }
-        unmatched.zip(claimants).forEach { (row, claimant) -> rescued[claimant.messageId] = row.pendingClientIdHex!! }
-        if (rescued.isNotEmpty()) deleteReplacedPending(chatIdHex, rescued.values.toList())
+        unmatched.zip(claimants).forEach { (row, claimant) -> byContent[claimant.messageId] = row.pendingClientIdHex!! }
+        if (byContent.isNotEmpty()) deleteReplacedPending(chatIdHex, byContent.values.toList())
+        rescued += byContent
         upsert(entities.map { entity -> rescued[entity.messageId]?.let { entity.copy(pendingClientIdHex = it) } ?: entity })
     }
 
-    @Query("UPDATE chat_messages SET status = :status WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex")
-    suspend fun updatePendingStatus(chatIdHex: String, clientIdHex: String, status: MessageStatus)
+    /**
+     * Sets the status of the unsent row holding [clientIdHex] and returns how many rows changed. A
+     * `SENT` row is left alone: its echo got there before the request's own answer, so the server
+     * has the message whatever that answer says. Returns 0 then, and when no row holds the id.
+     */
+    @Query("UPDATE chat_messages SET status = :status WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND status != 'SENT'")
+    suspend fun updatePendingStatus(chatIdHex: String, clientIdHex: String, status: MessageStatus): Int
 
     @Query("DELETE FROM chat_messages")
     suspend fun deleteAll()

@@ -650,6 +650,267 @@ class ChatMessageDaoTest {
         assertEquals(SECOND_CLIENT_HEX, dao.getMessage(CHAT_HEX, 6)?.pendingClientIdHex)
     }
 
+    private suspend fun twoSendsOf(body: String) {
+        dao.upsert(pending(body))
+        dao.upsert(pending(body).copy(messageId = -2, timestampEpochMs = 2, pendingClientIdHex = SECOND_CLIENT_HEX))
+    }
+
+    /** By content, the older send would take this copy and the newer one would spin on. */
+    @Test
+    fun `an echo with a client id replaces its own send, not an older send of the same text`() = runTest {
+        twoSendsOf("same")
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "same")), mapOf(5L to SECOND_CLIENT_HEX))
+
+        assertEquals(SECOND_CLIENT_HEX, dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
+        assertNull(dao.getMessage(CHAT_HEX, -2), "the echoed send is replaced by its server copy")
+        val older = dao.getByClientId(CHAT_HEX, CLIENT_HEX)
+        assertEquals(-1, older?.messageId)
+        assertEquals(MessageStatus.SENDING, older?.status)
+    }
+
+    @Test
+    fun `an echo with an unknown client id is stored without touching a send of the same text`() = runTest {
+        dao.upsert(pending("same"))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "same")), mapOf(5L to "0bad"))
+
+        val stored = dao.getMessage(CHAT_HEX, 5)
+        assertEquals(MessageStatus.SENT, stored?.status)
+        assertNull(stored?.pendingClientIdHex)
+        assertEquals(MessageStatus.SENDING, dao.getByClientId(CHAT_HEX, CLIENT_HEX)?.status)
+    }
+
+    /** The send the id settled must not be paired a second time by the content pass. */
+    @Test
+    fun `a copy without a client id pairs by content beside one that carries an id`() = runTest {
+        twoSendsOf("same")
+
+        dao.upsertRescuingPending(
+            CHAT_HEX,
+            SENDER_HEX,
+            listOf(text(5, "same"), text(6, "same")),
+            mapOf(5L to SECOND_CLIENT_HEX),
+        )
+
+        assertEquals(SECOND_CLIENT_HEX, dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
+        assertEquals(CLIENT_HEX, dao.getMessage(CHAT_HEX, 6)?.pendingClientIdHex)
+        assertNull(dao.getMessage(CHAT_HEX, -1))
+        assertNull(dao.getMessage(CHAT_HEX, -2))
+    }
+
+    /** A send swept to FAILED at launch, or timed out, can still have reached the server. */
+    @Test
+    fun `an echo with a client id replaces a send that failed`() = runTest {
+        dao.upsert(pending("landed late").copy(status = MessageStatus.FAILED))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "landed late")), mapOf(5L to CLIENT_HEX))
+
+        assertNull(dao.getMessage(CHAT_HEX, -1))
+        assertEquals(5L, dao.getByClientId(CHAT_HEX, CLIENT_HEX)?.messageId)
+        assertEquals(MessageStatus.SENT, dao.getMessage(CHAT_HEX, 5)?.status)
+    }
+
+    /** The server refused a denied send, so no server copy is that send. */
+    @Test
+    fun `an echo with a client id leaves a denied send alone`() = runTest {
+        dao.upsert(pending("refused").copy(status = MessageStatus.DENIED))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "refused")), mapOf(5L to CLIENT_HEX))
+
+        assertEquals(MessageStatus.DENIED, dao.getMessage(CHAT_HEX, -1)?.status)
+        assertEquals(-1L, dao.getByClientId(CHAT_HEX, CLIENT_HEX)?.messageId)
+        assertNull(dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
+        assertEquals(MessageStatus.SENT, dao.getMessage(CHAT_HEX, 5)?.status)
+    }
+
+    @Test
+    fun `a re-delivered echo already stored still clears the send that holds its id`() = runTest {
+        dao.upsert(text(5, "landed late"))
+        dao.upsert(pending("landed late").copy(status = MessageStatus.FAILED))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "landed late")), mapOf(5L to CLIENT_HEX))
+
+        assertNull(dao.getMessage(CHAT_HEX, -1))
+        assertEquals(CLIENT_HEX, dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
+    }
+
+    @Test
+    fun `an echo from another sender does not take this device's send`() = runTest {
+        dao.upsert(pending("same"))
+
+        dao.upsertRescuingPending(
+            CHAT_HEX,
+            SENDER_HEX,
+            listOf(text(5, "same").copy(senderIdHex = "9999")),
+            mapOf(5L to CLIENT_HEX),
+        )
+
+        assertNull(dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
+        assertEquals(MessageStatus.SENDING, dao.getByClientId(CHAT_HEX, CLIENT_HEX)?.status)
+    }
+
+    @Test
+    fun `an echo does not settle a send in another chat under the same client id`() = runTest {
+        dao.upsert(pending("same").copy(chatIdHex = OTHER_HEX))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "same")), mapOf(5L to CLIENT_HEX))
+
+        assertEquals(MessageStatus.SENDING, dao.getByClientId(OTHER_HEX, CLIENT_HEX)?.status)
+        assertNull(dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
+    }
+
+    @Test
+    fun `a failed send shows as sent once its echo sends the row`() = runTest {
+        dao.upsert(send(CLIENT_HEX, tapMs = 10, status = MessageStatus.FAILED))
+        dao.upsert(from(SELF_HEX, 6).copy(pendingClientIdHex = SECOND_CLIENT_HEX))
+        dao.upsert(text(7, "elsewhere").copy(chatIdHex = OTHER_HEX, pendingClientIdHex = SECOND_CLIENT_HEX))
+        val ids = listOf(CLIENT_HEX, SECOND_CLIENT_HEX)
+        assertEquals(emptyList(), dao.observeSentClientIds(listOf(CHAT_HEX), SENDER_HEX, ids).first())
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "late")), mapOf(5L to CLIENT_HEX))
+
+        // Only the sender's own sent row in a chat asked about counts: not another member's row,
+        // and not the sender's row in a chat no failed send is in.
+        assertEquals(listOf(CLIENT_HEX), dao.observeSentClientIds(listOf(CHAT_HEX), SENDER_HEX, ids).first())
+    }
+
+    // region Send order
+
+    /** A send tapped at [tapMs], as the composer writes it: keyed and timed by the tap. */
+    private fun send(clientIdHex: String, tapMs: Long, status: MessageStatus = MessageStatus.SENDING) =
+        pending("tap $tapMs").copy(messageId = -tapMs, timestampEpochMs = tapMs, pendingClientIdHex = clientIdHex, status = status)
+
+    /** The transcript as the chat reads it, each row named by its client id or message id. */
+    private suspend fun transcript(chatIdHex: String = CHAT_HEX) =
+        dao.observeMessages(chatIdHex).first().map { it.pendingClientIdHex ?: "#${it.messageId}" }
+
+    /**
+     * A settled send takes the server's time, which is later than the tap time a send still in
+     * flight holds. Left there, the second send would sit above the first until its own echo.
+     */
+    @Test
+    fun `an echo keeps a later send below the send it settles`() = runTest {
+        dao.upsert(send(CLIENT_HEX, tapMs = 10))
+        dao.upsert(send(SECOND_CLIENT_HEX, tapMs = 11))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "tap 10")), mapOf(5L to CLIENT_HEX))
+
+        assertEquals(listOf(CLIENT_HEX, SECOND_CLIENT_HEX), transcript())
+        val later = dao.getByClientId(CHAT_HEX, SECOND_CLIENT_HEX)!!
+        assertEquals(MessageStatus.SENDING, later.status)
+        assertEquals(5_001L, later.timestampEpochMs)
+    }
+
+    @Test
+    fun `a confirm that lands before the echo keeps a later send below it`() = runTest {
+        dao.upsert(send(CLIENT_HEX, tapMs = 10))
+        dao.upsert(send(SECOND_CLIENT_HEX, tapMs = 11))
+
+        dao.confirmPendingMessage(CHAT_HEX, CLIENT_HEX, text(5, "tap 10"))
+
+        assertEquals(listOf(CLIENT_HEX, SECOND_CLIENT_HEX), transcript())
+        assertEquals(MessageStatus.SENDING, dao.getByClientId(CHAT_HEX, SECOND_CLIENT_HEX)?.status)
+    }
+
+    @Test
+    fun `echoes in one write keep the sends after them in tap order`() = runTest {
+        dao.upsert(send("a1", tapMs = 10))
+        dao.upsert(send("b2", tapMs = 11))
+        dao.upsert(send("c3", tapMs = 12))
+
+        // The second send's copy listed first, so the order doesn't hang on the write's order.
+        dao.upsertRescuingPending(
+            CHAT_HEX,
+            SENDER_HEX,
+            listOf(text(6, "tap 11"), text(5, "tap 10")),
+            mapOf(5L to "a1", 6L to "b2"),
+        )
+
+        assertEquals(listOf("a1", "b2", "c3"), transcript())
+        assertEquals(6_001L, dao.getByClientId(CHAT_HEX, "c3")?.timestampEpochMs)
+    }
+
+    @Test
+    fun `a later send already past the server's time keeps its own time`() = runTest {
+        dao.upsert(send(CLIENT_HEX, tapMs = 10))
+        dao.upsert(send(SECOND_CLIENT_HEX, tapMs = 9_000))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "tap 10")), mapOf(5L to CLIENT_HEX))
+
+        assertEquals(9_000L, dao.getByClientId(CHAT_HEX, SECOND_CLIENT_HEX)?.timestampEpochMs)
+    }
+
+    @Test
+    fun `only this sender's unsent rows after the settled send move`() = runTest {
+        dao.upsert(send("before", tapMs = 5))
+        dao.upsert(send(CLIENT_HEX, tapMs = 10))
+        dao.upsert(text(7, "peer").copy(senderIdHex = "9999", timestampEpochMs = 20))
+        dao.upsert(send("other device", tapMs = 21).copy(senderIdHex = "9999"))
+        dao.upsert(send("elsewhere", tapMs = 22).copy(chatIdHex = OTHER_HEX))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "tap 10")), mapOf(5L to CLIENT_HEX))
+
+        assertEquals(5L, dao.getByClientId(CHAT_HEX, "before")?.timestampEpochMs)
+        assertEquals(20L, dao.getMessage(CHAT_HEX, 7)?.timestampEpochMs)
+        assertEquals(21L, dao.getByClientId(CHAT_HEX, "other device")?.timestampEpochMs)
+        assertEquals(22L, dao.getByClientId(OTHER_HEX, "elsewhere")?.timestampEpochMs)
+    }
+
+    /**
+     * Pinned on purpose: a failed send tapped after the one a retry just landed stays below it, as
+     * it was tapped, rather than above it at its old time.
+     */
+    @Test
+    fun `a failed send tapped after a retried one moves down with it`() = runTest {
+        dao.upsert(send(CLIENT_HEX, tapMs = 10))
+        dao.upsert(send(SECOND_CLIENT_HEX, tapMs = 11, status = MessageStatus.FAILED))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "tap 10")), mapOf(5L to CLIENT_HEX))
+
+        assertEquals(listOf(CLIENT_HEX, SECOND_CLIENT_HEX), transcript())
+        assertEquals(MessageStatus.FAILED, dao.getByClientId(CHAT_HEX, SECOND_CLIENT_HEX)?.status)
+    }
+
+    /** Tapped before the first send's server time, but written after its echo, so no re-anchor saw it. */
+    @Test
+    fun `sends written after an earlier send settled sort below it in tap order`() = runTest {
+        dao.insertPending(send(CLIENT_HEX, tapMs = 10))
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "tap 10")), mapOf(5L to CLIENT_HEX))
+
+        dao.insertPending(send("b2", tapMs = 11))
+        dao.insertPending(send("c3", tapMs = 12))
+
+        assertEquals(listOf(CLIENT_HEX, "b2", "c3"), transcript())
+        assertEquals(5_001L, dao.getByClientId(CHAT_HEX, "b2")?.timestampEpochMs)
+    }
+
+    @Test
+    fun `a send tapped after the sender's latest row keeps its tap time`() = runTest {
+        dao.upsert(text(5, "sent"))
+
+        assertEquals(9_000L, dao.insertPending(send(CLIENT_HEX, tapMs = 9_000)).timestampEpochMs)
+    }
+
+    @Test
+    fun `rewriting a send under its client id doesn't place it after itself`() = runTest {
+        dao.insertPending(send(CLIENT_HEX, tapMs = 10))
+
+        dao.insertPending(send(CLIENT_HEX, tapMs = 10).copy(contentJson = text(1, "with image").contentJson))
+
+        assertEquals(10L, dao.getByClientId(CHAT_HEX, CLIENT_HEX)?.timestampEpochMs)
+    }
+
+    @Test
+    fun `only the sender's rows in the same chat place a new send`() = runTest {
+        dao.upsert(text(7, "peer").copy(senderIdHex = "9999", timestampEpochMs = 9_000))
+        dao.upsert(text(8, "elsewhere").copy(chatIdHex = OTHER_HEX, senderIdHex = SENDER_HEX, timestampEpochMs = 9_000))
+
+        assertEquals(11L, dao.insertPending(send(CLIENT_HEX, tapMs = 11)).timestampEpochMs)
+    }
+
+    // endregion
+
     @Test
     fun `the repair keeps the id on the newer of two sent rows`() = runTest {
         dao.insert(text(1, "misassigned").copy(pendingClientIdHex = CLIENT_HEX))

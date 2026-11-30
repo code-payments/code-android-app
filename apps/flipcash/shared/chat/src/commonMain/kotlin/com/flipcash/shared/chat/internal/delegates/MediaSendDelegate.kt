@@ -12,6 +12,7 @@ import com.flipcash.services.models.chat.BlobMetadata
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.ClientMessageId
+import com.flipcash.services.models.chat.DeliveryStatus
 import com.flipcash.services.models.chat.ImageMetadata
 import com.flipcash.services.models.chat.MediaItem
 import com.flipcash.services.models.chat.MediaItemRendition
@@ -32,6 +33,7 @@ import com.getcode.utils.hexEncodedString
 import com.getcode.utils.trace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -40,6 +42,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -57,6 +62,7 @@ import kotlin.time.Clock
  * What is queued is in `pending_media`, so a photo survives the process. The photo's own file and
  * state are [ChatMediaUploads]'; this decides what happens to the message around them.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 class MediaSendDelegate internal constructor(
     private val messaging: MessagingDelegate,
@@ -93,7 +99,7 @@ class MediaSendDelegate internal constructor(
     private sealed interface Stage {
         data object Sending : Stage
         data object Sent : Stage
-        data class Failed(val retryable: Boolean) : Stage
+        data class Failed(val retryable: Boolean, val chatId: ChatId) : Stage
     }
 
     private val stages = MutableStateFlow<Map<String, Stage>>(emptyMap())
@@ -102,6 +108,32 @@ class MediaSendDelegate internal constructor(
     private val chips = MutableStateFlow<Map<String, String>>(emptyMap())
 
     private val inFlight = HashSet<String>()
+
+    init {
+        // A photo whose post failed can still have reached the server, and its echo, on a resync
+        // say, sends the row. Finish it as sent then, so the bubble stops offering a retry.
+        scope.launch {
+            stages
+                .map { stages ->
+                    stages.mapNotNull { (hex, stage) -> (stage as? Stage.Failed)?.let { hex to it.chatId } }.toMap()
+                }
+                .distinctUntilChanged()
+                .flatMapLatest { failed ->
+                    val selfId = userManager.accountId
+                    if (failed.isEmpty() || selfId == null) flowOf(emptySet())
+                    else messageDataSource.observeSentClientIds(selfId, failed)
+                }
+                .collect { sent ->
+                    sent.forEach { hex ->
+                        // A throw here would end the watch for the rest of the process.
+                        runCatching { finishSentAfterFailure(hex) }.onFailure { e ->
+                            if (e is CancellationException) throw e
+                            trace(tag = TAG, message = "Couldn't finish a photo its echo sent", type = TraceType.Error, error = e)
+                        }
+                    }
+                }
+        }
+    }
 
     override suspend fun sendMedia(
         chatId: ChatId,
@@ -353,16 +385,15 @@ class MediaSendDelegate internal constructor(
                 messaging.advanceReadPointer(chatId, serverMessage.messageId)
                 metadataDataSource.updateLastMessageId(chatId, serverMessage.messageId)
                 metadataDataSource.updateLastActivity(chatId, serverMessage.timestamp.toEpochMilliseconds())
-                discard(record, keepAs = ChatPhoto.cacheKeyOf(photo.blobId))
-                // A photo uploaded while it sat in the composer confirms before Room has drawn its
-                // row, so the bar would fade out unseen. Hold it until the row has been on screen.
-                val hold = SENDING_VISIBLE_MILLIS - (now() - record.createdAt)
-                scope.launch {
-                    delay(hold)
-                    stages.update { it + (hex to Stage.Sent) }
-                }
+                finishSent(record, photo)
             }
             .onFailure { cause ->
+                // The echo got here before this answer and sent the row, so the server has the
+                // photo whatever the answer says. Failing it would offer a retry on a sent bubble.
+                if (messageDataSource.getPending(chatId, clientMessageId)?.deliveryStatus == DeliveryStatus.SENT) {
+                    finishSent(record, photo)
+                    return@onFailure
+                }
                 // A chat that stopped taking ciphertext won't take this blob on a retry either, and
                 // a denied sender won't be let in by one.
                 val denied = cause is SendMessageError.Denied
@@ -370,6 +401,32 @@ class MediaSendDelegate internal constructor(
                 fail(chatId, clientMessageId, hex, retryable = !terminal, discard = record.takeIf { terminal }, denied = denied)
                 if (denied) messaging.rereadAfterDenied(chatId)
             }
+    }
+
+    /** Drops the queue entry of a sent photo, keeping its image cached under the stored blob. */
+    private suspend fun finishSent(record: PendingMediaRecord, photo: UploadedPhoto) {
+        discard(record, keepAs = ChatPhoto.cacheKeyOf(photo.blobId))
+        // A photo uploaded while it sat in the composer confirms before Room has drawn its row,
+        // so the bar would fade out unseen. Hold it until the row has been on screen.
+        val hold = SENDING_VISIBLE_MILLIS - (now() - record.createdAt)
+        scope.launch {
+            delay(hold)
+            stages.update { it + (record.clientIdHex to Stage.Sent) }
+        }
+    }
+
+    /** Finishes a failed photo whose row its echo has since sent, unless a retry has it. */
+    private suspend fun finishSentAfterFailure(hex: String) {
+        if (!synchronized(inFlight) { inFlight.add(hex) }) return
+        try {
+            if (stages.value[hex] !is Stage.Failed) return
+            pendingMedia.get(hex)?.let { record ->
+                discard(record, keepAs = record.storedBlobIdHex?.let { ChatPhoto.cacheKeyOf(BlobId(unhex(it))) })
+            }
+            stages.update { it + (hex to Stage.Sent) }
+        } finally {
+            synchronized(inFlight) { inFlight.remove(hex) }
+        }
     }
 
     private suspend fun fail(
@@ -385,7 +442,7 @@ class MediaSendDelegate internal constructor(
         } else {
             messageDataSource.failPending(chatId, clientMessageId)
         }
-        stages.update { it + (hex to Stage.Failed(retryable)) }
+        stages.update { it + (hex to Stage.Failed(retryable, chatId)) }
         // A terminal failure has nothing a retry could resend, so the queue entry and the file go.
         if (discard != null) discard(discard)
     }

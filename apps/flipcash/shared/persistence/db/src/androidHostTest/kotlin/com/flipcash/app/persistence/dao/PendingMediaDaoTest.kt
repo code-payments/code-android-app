@@ -8,6 +8,7 @@ import com.flipcash.app.persistence.converters.MessageContentSerialized
 import com.flipcash.app.persistence.entities.ChatMessageEntity
 import com.flipcash.app.persistence.entities.MessageStatus
 import com.flipcash.app.persistence.entities.PendingMediaEntity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -112,6 +113,25 @@ class PendingMediaDaoTest {
         assertEquals(1L, messages.getByClientId(CHAT_HEX, "text")?.messageId)
     }
 
+    /**
+     * Without the id, the content pass skips the queued photo and hands its copy to the text send
+     * instead, leaving the photo spinning beside its own server copy.
+     */
+    @Test
+    fun `an echo carrying a queued photo's client id replaces that photo`() = runTest {
+        messages.upsert(pendingRow("photo", -10))
+        messages.upsert(pendingRow("text", -20))
+        media.upsert(entry("photo", stored = false))
+
+        messages.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(server(1)), mapOf(1L to "photo"))
+
+        assertNull(messages.getMessage(CHAT_HEX, -10), "no second bubble for the photo")
+        val photo = messages.getByClientId(CHAT_HEX, "photo")
+        assertEquals(1L, photo?.messageId)
+        assertEquals(MessageStatus.SENT, photo?.status)
+        assertEquals(MessageStatus.SENDING, messages.getByClientId(CHAT_HEX, "text")?.status)
+    }
+
     @Test
     fun `the sweep spares a stored photo and fails an unstored one`() = runTest {
         messages.upsert(pendingRow("stored", -10))
@@ -202,6 +222,27 @@ class PendingMediaDaoTest {
         messages.confirmPendingMessage(CHAT_HEX, "a", server(7), followingClientIdHexes = listOf("b"))
 
         assertEquals(7_001L, messages.getByClientId(CHAT_HEX, "b")?.timestampEpochMs)
+    }
+
+    /**
+     * The echo of the first photo usually beats its own confirm, so the rest of the send has to
+     * move then, not only when the confirm runs.
+     */
+    @Test
+    fun `a batch keeps its order when the first photo's echo beats its confirm`() = runTest {
+        messages.upsert(pendingRow("a", -10))
+        messages.upsert(pendingRow("b", -11))
+        messages.upsert(pendingRow("c", -12))
+        media.upsert(listOf(entry("a", stored = true), entry("b"), entry("c")))
+
+        messages.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(server(7)), mapOf(7L to "a"))
+
+        assertEquals(listOf("a", "b", "c"), messages.observeMessages(CHAT_HEX).first().map { it.pendingClientIdHex })
+
+        // The confirm that follows finds the row settled and moves nothing back.
+        messages.confirmPendingMessage(CHAT_HEX, "a", server(7), replaceContent = true, followingClientIdHexes = listOf("b", "c"))
+
+        assertEquals(listOf("a", "b", "c"), messages.observeMessages(CHAT_HEX).first().map { it.pendingClientIdHex })
     }
 
     private companion object {
