@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import androidx.core.app.RemoteInput
 import android.content.pm.PackageManager
 import android.os.Build
 import android.graphics.Bitmap
@@ -220,13 +219,17 @@ class NotificationService : FirebaseMessagingService(),
             null
         }
 
-        execute(actions, channel)
+        execute(actions, channel, pushSentTimeMillis = message.sentTime)
     }
 
     /** Runs a planned action list. Sync work starts immediately; posting a
      *  notification waits for authentication, as it always has. [channel] is where the
      *  notification posts, set when one is planned. */
-    private fun execute(actions: List<PushAction>, channel: NotificationChannelCompat?) {
+    private fun execute(
+        actions: List<PushAction>,
+        channel: NotificationChannelCompat?,
+        pushSentTimeMillis: Long,
+    ) {
         if (PushAction.UpdateTokens in actions) {
             launch { tokenCoordinator.update() }
         }
@@ -277,7 +280,14 @@ class NotificationService : FirebaseMessagingService(),
                             applySubstitutions(decided.title, decided.payload?.titleSubstitutions.orEmpty()) to
                                 body.await()
                         }
-                        postNotification(resolvedTitle, resolvedBody, decided.payload, channel, decided.silent)
+                        postNotification(
+                            title = resolvedTitle,
+                            body = resolvedBody,
+                            payload = decided.payload,
+                            channel = channel,
+                            pushSentTimeMillis = pushSentTimeMillis,
+                            silent = decided.silent,
+                        )
                     }
                 } catch (e: Exception) {
                     trace(tag = "NotificationService", message = "Failed to handle push", error = e)
@@ -341,6 +351,7 @@ class NotificationService : FirebaseMessagingService(),
         ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
     /**
+     * @param pushSentTimeMillis `RemoteMessage.sentTime`, the fallback time of a chat line
      * @param silent post without sound, vibration or heads-up, and not at all while the app is in
      *   the foreground: an archived chat's message that is not addressed to the viewer.
      */
@@ -349,6 +360,7 @@ class NotificationService : FirebaseMessagingService(),
         body: String?,
         payload: NotificationPayload?,
         channel: NotificationChannelCompat,
+        pushSentTimeMillis: Long,
         silent: Boolean = false,
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -407,7 +419,7 @@ class NotificationService : FirebaseMessagingService(),
             }
 
         val notificationId = if (chatId != null && styling != null) {
-            builder.applyChatStyle(chatId, styling, groupKey, title, body, payload?.chatMetadata)
+            builder.applyChatStyle(chatId, styling, groupKey, title, body, payload?.chatMetadata, pushSentTimeMillis)
         } else {
             builder.setContentTitle(title).setContentText(body)
             planNotificationId(channel.id, randomId = { SecureRandom().nextInt(Int.MAX_VALUE) })
@@ -435,6 +447,7 @@ class NotificationService : FirebaseMessagingService(),
         title: String?,
         body: String?,
         metadata: PushChatMetadata?,
+        pushSentTimeMillis: Long,
     ): Int {
         val notificationId = chatId.hashCode()
 
@@ -536,7 +549,12 @@ class NotificationService : FirebaseMessagingService(),
         val line = openPushedMessage(chatId, metadata)?.let { labelInviteLinks(it, inviteLabel) }
             ?: pushedRequestBody(chatId, metadata)
             ?: labelInviteLinks(planMessageBody(body, senderNames), inviteLabel)
-        style.addMessage(line, System.currentTimeMillis(), senderPerson)
+        val lineTime = planMessageLineTime(
+            messageTimestamp = metadata?.message?.timestamp,
+            pushSentTimeMillis = pushSentTimeMillis,
+            nowMillis = System.currentTimeMillis(),
+        )
+        style.addMessage(line, lineTime, senderPerson)
 
         // After the extract above, not before: a re-post rebuilds the style from the notification
         // already on screen, which carries the old flag and title back with it.
@@ -547,8 +565,8 @@ class NotificationService : FirebaseMessagingService(),
 
         setStyle(style)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
-            .addAction(buildReplyAction(chatId, notificationId))
-            .addAction(buildMarkAsReadAction(chatId))
+            .addAction(ChatNotificationActions.reply(this@NotificationService, chatId, notificationId))
+            .addAction(ChatNotificationActions.markAsRead(this@NotificationService, chatId))
 
         return notificationId
     }
@@ -712,53 +730,6 @@ class NotificationService : FirebaseMessagingService(),
         } else {
             block()
         }
-    }
-
-    @OptIn(ExperimentalStdlibApi::class)
-    private fun buildReplyAction(chatId: ChatId, notificationId: Int): NotificationCompat.Action {
-        val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT_REPLY)
-            .setLabel(getString(R.string.notification_action_reply))
-            .build()
-
-        val intent = Intent(this, NotificationActionReceiver::class.java).apply {
-            action = NotificationActionReceiver.ACTION_REPLY
-            putExtra(NotificationActionReceiver.KEY_CHAT_ID_HEX, chatId.bytes.toHexString())
-            putExtra(NotificationActionReceiver.KEY_NOTIFICATION_ID, notificationId)
-        }
-
-        val pendingIntent = PendingIntent.getBroadcast(
-            this,
-            chatId.hashCode(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-        )
-
-        return NotificationCompat.Action.Builder(
-            R.drawable.ic_reply,
-            getString(R.string.notification_action_reply),
-            pendingIntent,
-        ).addRemoteInput(remoteInput).build()
-    }
-
-    @OptIn(ExperimentalStdlibApi::class)
-    private fun buildMarkAsReadAction(chatId: ChatId): NotificationCompat.Action {
-        val intent = Intent(this, NotificationActionReceiver::class.java).apply {
-            action = NotificationActionReceiver.ACTION_MARK_READ
-            putExtra(NotificationActionReceiver.KEY_CHAT_ID_HEX, chatId.bytes.toHexString())
-        }
-
-        val pendingIntent = PendingIntent.getBroadcast(
-            this,
-            chatId.hashCode() + 1,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        return NotificationCompat.Action.Builder(
-            R.drawable.ic_mark_read,
-            getString(R.string.notification_action_mark_as_read),
-            pendingIntent,
-        ).build()
     }
 
     /**
