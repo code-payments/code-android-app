@@ -480,18 +480,19 @@ interface ChatMessageDao {
 
     /**
      * The rows [senderIdHex] has not had confirmed in [chatIdHex] under any of [clientIdHexes]:
-     * `SENDING`, `FAILED` or `DENIED`, photos still in `pending_media` included. A server copy
-     * that carries one of these ids is that row's message, so nothing about the row's content or
-     * upload state needs to agree with it.
+     * `SENDING` or `FAILED`, photos still in `pending_media` included. A server copy that carries
+     * one of these ids is that row's message, so nothing about the row's content or upload state
+     * needs to agree with it.
      *
      * `FAILED` is included because a send can land after the device gave up on it: a process
      * killed mid-send has its row swept to `FAILED` at the next launch, and a request that timed
      * out may still have reached the server. Keeping the row next to its server copy would show
-     * the message twice.
+     * the message twice. `DENIED` is left out: the server refused that send, so no server copy
+     * is it.
      */
     @Query("""
         SELECT * FROM chat_messages
-        WHERE chat_id_hex = :chatIdHex AND sender_id_hex = :senderIdHex AND status != 'SENT'
+        WHERE chat_id_hex = :chatIdHex AND sender_id_hex = :senderIdHex AND status IN ('SENDING', 'FAILED')
           AND pending_client_id_hex IN (:clientIdHexes)
     """)
     suspend fun getUnsentByClientIds(
@@ -785,8 +786,8 @@ interface ChatMessageDao {
      *
      * [echoedClientIds] maps the message id of a copy in [entities] to the client id the server
      * echoed on it, the one its sender passed with the send. An own copy that carries one pairs by
-     * that id alone: with this device's unsent row holding it ([getUnsentByClientIds]) whatever
-     * the row's content, status or upload state, or else with nothing, and it is stored like any
+     * that id alone: with this device's sending or failed row holding it ([getUnsentByClientIds])
+     * whatever the row's content or upload state, or else with nothing, and it is stored like any
      * other message. It never enters the content pass below, which could hand it the id of a
      * different send of the same text. Sends tapped after the row it settles stay below it, see
      * [keepLaterSendsBelow].

@@ -711,6 +711,19 @@ class ChatMessageDaoTest {
         assertEquals(MessageStatus.SENT, dao.getMessage(CHAT_HEX, 5)?.status)
     }
 
+    /** The server refused a denied send, so no server copy is that send. */
+    @Test
+    fun `an echo with a client id leaves a denied send alone`() = runTest {
+        dao.upsert(pending("refused").copy(status = MessageStatus.DENIED))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "refused")), mapOf(5L to CLIENT_HEX))
+
+        assertEquals(MessageStatus.DENIED, dao.getMessage(CHAT_HEX, -1)?.status)
+        assertEquals(-1L, dao.getByClientId(CHAT_HEX, CLIENT_HEX)?.messageId)
+        assertNull(dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
+        assertEquals(MessageStatus.SENT, dao.getMessage(CHAT_HEX, 5)?.status)
+    }
+
     @Test
     fun `a re-delivered echo already stored still clears the send that holds its id`() = runTest {
         dao.upsert(text(5, "landed late"))
