@@ -4109,10 +4109,15 @@ internal class ChatViewModel @AssistedInject constructor(
      */
     private suspend fun restoreDraft(chatId: ChatId) {
         val draft = chatDraftStore.load(chatId) ?: return
-        // Pre-filling the composer writes to the live TextFieldState, so it runs on the main thread.
-        withContext(Dispatchers.Main.immediate) {
+        // The composer is live while the draft loads. Whatever the viewer put into it in that time
+        // is newer than the draft, so the draft's text and reply both stay out. Pre-filling writes
+        // to the live TextFieldState, so the check and the write run together on the main thread.
+        val restored = withContext(Dispatchers.Main.immediate) {
+            if (!composerUntouched(includeText = true)) return@withContext false
             stateFlow.value.chatInputState.setTextAndPlaceCursorAtEnd(draft.text)
+            true
         }
+        if (!restored) return
         val reply = draft.replyTarget ?: return
         // The stored copy keeps a photo's words only. When the cited message is already on this
         // device its quote is rebuilt from it, so the strip gets the thumbnail back.
@@ -4120,7 +4125,16 @@ internal class ChatViewModel @AssistedInject constructor(
             ?.takeIf { it.content.firstOrNull() is MessageContent.Media }
             ?.toQuote()
             ?: reply.toChatQuote()
+        // The lookup above suspends too, so a reply or an edit started meanwhile wins over this one.
+        if (!composerUntouched(includeText = false)) return
         dispatchEvent(Event.ReplyToMessage(quote))
+    }
+
+    /** No reply or edit in progress, and, with [includeText], nothing typed. */
+    private fun composerUntouched(includeText: Boolean): Boolean {
+        val state = stateFlow.value
+        if (state.replyingTo != null || state.editing != null) return false
+        return !includeText || state.chatInputState.text.isEmpty()
     }
 
     override fun onCleared() {
