@@ -99,7 +99,7 @@ class MediaSendDelegate internal constructor(
     private sealed interface Stage {
         data object Sending : Stage
         data object Sent : Stage
-        data class Failed(val retryable: Boolean) : Stage
+        data class Failed(val retryable: Boolean, val chatId: ChatId) : Stage
     }
 
     private val stages = MutableStateFlow<Map<String, Stage>>(emptyMap())
@@ -114,14 +114,24 @@ class MediaSendDelegate internal constructor(
         // say, sends the row. Finish it as sent then, so the bubble stops offering a retry.
         scope.launch {
             stages
-                .map { stages -> stages.filterValues { it is Stage.Failed }.keys }
+                .map { stages ->
+                    stages.mapNotNull { (hex, stage) -> (stage as? Stage.Failed)?.let { hex to it.chatId } }.toMap()
+                }
                 .distinctUntilChanged()
                 .flatMapLatest { failed ->
                     val selfId = userManager.accountId
                     if (failed.isEmpty() || selfId == null) flowOf(emptySet())
                     else messageDataSource.observeSentClientIds(selfId, failed)
                 }
-                .collect { sent -> sent.forEach { hex -> finishSentAfterFailure(hex) } }
+                .collect { sent ->
+                    sent.forEach { hex ->
+                        // A throw here would end the watch for the rest of the process.
+                        runCatching { finishSentAfterFailure(hex) }.onFailure { e ->
+                            if (e is CancellationException) throw e
+                            trace(tag = TAG, message = "Couldn't finish a photo its echo sent", type = TraceType.Error, error = e)
+                        }
+                    }
+                }
         }
     }
 
@@ -432,7 +442,7 @@ class MediaSendDelegate internal constructor(
         } else {
             messageDataSource.failPending(chatId, clientMessageId)
         }
-        stages.update { it + (hex to Stage.Failed(retryable)) }
+        stages.update { it + (hex to Stage.Failed(retryable, chatId)) }
         // A terminal failure has nothing a retry could resend, so the queue entry and the file go.
         if (discard != null) discard(discard)
     }

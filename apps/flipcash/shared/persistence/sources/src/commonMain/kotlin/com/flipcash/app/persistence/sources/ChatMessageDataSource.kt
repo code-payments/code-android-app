@@ -240,15 +240,17 @@ class ChatMessageDataSource @Inject constructor(
         }.distinctUntilChanged()
 
     /**
-     * Which of [clientIdHexes] [selfId] has on a sent row. A send whose request failed can still
-     * have reached the server; its echo, on a later resync say, sends the row, and it shows here.
+     * Which of the sends in [chatIdByClientIdHex] [selfId] has on a sent row. A send whose request
+     * failed can still have reached the server; its echo, on a later resync say, sends the row, and
+     * it shows here.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun observeSentClientIds(selfId: ID, clientIdHexes: Set<String>): Flow<Set<String>> {
-        if (clientIdHexes.isEmpty()) return flowOf(emptySet())
+    fun observeSentClientIds(selfId: ID, chatIdByClientIdHex: Map<String, ChatId>): Flow<Set<String>> {
+        if (chatIdByClientIdHex.isEmpty()) return flowOf(emptySet())
+        val chatIdHexes = chatIdByClientIdHex.values.map(mapper::chatIdHex).distinct()
         return FlipcashDatabase.observeInstance().flatMapLatest { database ->
             database?.chatMessageDao()
-                ?.observeSentClientIds(mapper.userIdHex(selfId), clientIdHexes.toList())
+                ?.observeSentClientIds(chatIdHexes, mapper.userIdHex(selfId), chatIdByClientIdHex.keys.toList())
                 ?.map { it.toSet() }
                 ?: flowOf(emptySet())
         }.distinctUntilChanged()

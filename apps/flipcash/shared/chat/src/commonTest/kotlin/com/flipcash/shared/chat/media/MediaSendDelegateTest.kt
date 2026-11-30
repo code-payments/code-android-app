@@ -328,8 +328,8 @@ class MediaSendDelegateTest {
     fun `a failed photo whose echo later sends its row finishes as sent`() = runTest {
         val sentRows = MutableStateFlow<Set<String>>(emptySet())
         every { messageDataSource.observeSentClientIds(self, any()) } answers {
-            val asked = secondArg<Set<String>>()
-            sentRows.map { it intersect asked }
+            val asked = secondArg<Map<String, ChatId>>()
+            sentRows.map { it intersect asked.keys }
         }
         val (delegate, uploads) = delegate()
         sendResult = { Result.failure(IOException("deadline")) }
@@ -349,8 +349,8 @@ class MediaSendDelegateTest {
     fun `a failed photo stays failed while only another photo's row is sent`() = runTest {
         val sentRows = MutableStateFlow<Set<String>>(emptySet())
         every { messageDataSource.observeSentClientIds(self, any()) } answers {
-            val asked = secondArg<Set<String>>()
-            sentRows.map { it intersect asked }
+            val asked = secondArg<Map<String, ChatId>>()
+            sentRows.map { it intersect asked.keys }
         }
         val (delegate, uploads) = delegate()
         sendResult = { Result.failure(IOException("deadline")) }

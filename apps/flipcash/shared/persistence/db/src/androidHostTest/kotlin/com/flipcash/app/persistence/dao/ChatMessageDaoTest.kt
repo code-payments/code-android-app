@@ -751,13 +751,15 @@ class ChatMessageDaoTest {
     fun `a failed send shows as sent once its echo sends the row`() = runTest {
         dao.upsert(send(CLIENT_HEX, tapMs = 10, status = MessageStatus.FAILED))
         dao.upsert(from(SELF_HEX, 6).copy(pendingClientIdHex = SECOND_CLIENT_HEX))
+        dao.upsert(text(7, "elsewhere").copy(chatIdHex = OTHER_HEX, pendingClientIdHex = SECOND_CLIENT_HEX))
         val ids = listOf(CLIENT_HEX, SECOND_CLIENT_HEX)
-        assertEquals(emptyList(), dao.observeSentClientIds(SENDER_HEX, ids).first())
+        assertEquals(emptyList(), dao.observeSentClientIds(listOf(CHAT_HEX), SENDER_HEX, ids).first())
 
         dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "late")), mapOf(5L to CLIENT_HEX))
 
-        // Only the sender's own sent row counts, not another member's that carries an id asked for.
-        assertEquals(listOf(CLIENT_HEX), dao.observeSentClientIds(SENDER_HEX, ids).first())
+        // Only the sender's own sent row in a chat asked about counts: not another member's row,
+        // and not the sender's row in a chat no failed send is in.
+        assertEquals(listOf(CLIENT_HEX), dao.observeSentClientIds(listOf(CHAT_HEX), SENDER_HEX, ids).first())
     }
 
     // region Send order
