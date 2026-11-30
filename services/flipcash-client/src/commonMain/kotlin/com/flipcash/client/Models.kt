@@ -61,6 +61,8 @@ data class ChatMessage(
     val eventSequence: Long,
     val reactions: ReactionSummary?,
     val redacted: Boolean,
+    /** `client_message_id`: null when the server wrote the message, as Android maps it. */
+    val clientMessageId: Id? = null,
 )
 
 data class ReactionSummary(val messageId: Long, val reactions: List<EmojiReaction>)
@@ -101,6 +103,8 @@ data class MessagePointer(
     val userId: Id,
     val value: Long,
     val timestamp: Instant,
+    /** `unread_seq`: null when absent, which is not 0. */
+    val unreadSeq: Long? = null,
 ) {
     enum class Type { UNKNOWN, SENT, DELIVERED, READ }
 }

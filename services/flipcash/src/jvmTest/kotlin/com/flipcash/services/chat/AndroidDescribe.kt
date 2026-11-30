@@ -78,6 +78,7 @@ internal fun ChatUpdate.describe(): JsonObject = buildJsonObject {
         pointerUpdates.forEach { p ->
             add(buildJsonObject {
                 put("type", p.type.name); put("userId", p.userId.hex()); put("value", p.value); put("ts", p.timestamp.describe())
+                p.unreadSeq?.let { put("unreadSeq", it) }
             })
         }
     })
@@ -134,6 +135,7 @@ internal fun ChatMessage.describe(): JsonObject = buildJsonObject {
         })
     }
     put("redacted", redacted)
+    clientMessageId?.let { put("clientMessageId", it.bytes.hex()) }
 }
 
 private fun com.flipcash.services.models.chat.MessageContent.describeContent(): String = runCatching { asContent().toByteArray().hex() }

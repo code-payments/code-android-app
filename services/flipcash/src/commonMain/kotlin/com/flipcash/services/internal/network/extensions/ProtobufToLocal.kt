@@ -21,6 +21,7 @@ import com.flipcash.services.models.chat.ChatEvent
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.ChatMessage
+import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ChatMutation
 import com.flipcash.services.models.chat.ArchiveState
@@ -347,6 +348,7 @@ internal fun MessagingModel.Message.toChatMessage(): ChatMessage {
         eventSequence = eventSequence,
         reactions = if (hasReactions()) reactions.toReactionSummary() else null,
         redacted = redacted,
+        clientMessageId = if (hasClientMessageId()) ClientMessageId(clientMessageId.value.toByteArray()) else null,
     )
 }
 
@@ -426,6 +428,7 @@ internal fun MessagingModel.Pointer.toPointer(): MessagePointer {
         userId = userId.toId(),
         value = value.value,
         timestamp = Instant.fromEpochSeconds(ts.seconds, ts.nanos),
+        unreadSeq = if (hasUnreadSeq()) unreadSeq.value else null,
     )
 }
 

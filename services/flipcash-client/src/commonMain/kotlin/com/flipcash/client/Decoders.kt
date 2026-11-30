@@ -66,6 +66,7 @@ internal fun WireMessage.toDomain(): ChatMessage = ChatMessage(
     eventSequence = event_sequence,
     reactions = reactions?.toDomain(),
     redacted = redacted,
+    clientMessageId = client_message_id?.value_?.let { Id(it.toByteArray()) },
 )
 
 internal fun WireReactionSummary.toDomain(): ReactionSummary = ReactionSummary(
@@ -116,6 +117,7 @@ internal fun WirePointer.toDomain(): MessagePointer = MessagePointer(
     userId = user_id?.value_.toId(),
     value = value_?.value_ ?: 0L,
     timestamp = ts.toInstant(),
+    unreadSeq = unread_seq?.value_,
 )
 
 /**
