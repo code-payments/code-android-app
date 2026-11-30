@@ -64,7 +64,9 @@ import com.getcode.utils.TraceType
 import java.nio.ByteBuffer
 import com.getcode.utils.trace
 import com.getcode.utils.hexEncodedString
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -77,6 +79,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -555,21 +558,31 @@ class MessagingDelegate @Inject constructor(
      * Seals [payload] if the chat encrypts, sends it, and settles the pending row. A failure to
      * seal fails the row like a failed request, so it can be retried; so does the server refusing
      * the ciphertext with `EncryptionNotAllowed`. A `Denied` settles the row as denied, with no retry.
+     *
+     * A text send runs in the chat screen's scope, so leaving the chat mid-request cancels it. The
+     * row is failed then too, or it would sit `SENDING` with nothing left to settle it. Only the
+     * request is covered: once [confirmPending][ChatMessageDataSource.confirmPending] has run, the
+     * row is sent and a later cancellation must not fail it.
      */
     private suspend fun send(
         chatId: ChatId,
         payload: List<MessageContent>,
         clientMessageId: ClientMessageId,
     ): Result<ChatMessage> {
-        val prepared = outgoing.prepare(chatId, payload, blobSealedFor = payload.previewImageSealedFor(chatId))
-            .getOrElse { cause ->
-                trace(tag = TAG, message = "Couldn't prepare send in $chatId", type = TraceType.Error, error = cause)
-                messageDataSource.failPending(chatId, clientMessageId)
-                return Result.failure(cause)
-            }
+        val response = try {
+            val prepared = outgoing.prepare(chatId, payload, blobSealedFor = payload.previewImageSealedFor(chatId))
+                .getOrElse { cause ->
+                    trace(tag = TAG, message = "Couldn't prepare send in $chatId", type = TraceType.Error, error = cause)
+                    messageDataSource.failPending(chatId, clientMessageId)
+                    return Result.failure(cause)
+                }
+            messagingController.sendMessage(chatId, prepared.wire, clientMessageId).map(prepared::echo)
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { messageDataSource.failPending(chatId, clientMessageId) }
+            throw cancelled
+        }
 
-        return messagingController.sendMessage(chatId, prepared.wire, clientMessageId)
-            .map(prepared::echo)
+        return response
             .onSuccess { serverMessage ->
                 messageDataSource.confirmPending(chatId, clientMessageId, serverMessage)
                 advanceReadPointer(chatId, serverMessage.messageId)

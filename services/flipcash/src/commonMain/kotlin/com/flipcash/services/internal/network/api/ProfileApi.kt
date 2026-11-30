@@ -15,6 +15,7 @@ import com.flipcash.services.models.SocialAccountUnlinkRequest
 import com.flipcash.services.models.chat.BlobId
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.opencode.internal.network.core.GrpcApi
+import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import com.flipcash.services.internal.network.extensions.toByteString
 import com.codeinc.flipcash.gen.profile.v1.validate
@@ -55,6 +56,26 @@ internal class ProfileApi @Inject constructor(
 
         return withContext(Dispatchers.IO) {
             api.getProfile(request)
+        }
+    }
+
+    /**
+     * Gets the public profiles of up to 100 users in one call. The server answers each known user
+     * once, in the order [userIds] first names them, and leaves unknown users out.
+     */
+    suspend fun getProfiles(
+        userIds: List<ID>,
+        owner: Ed25519.KeyPair,
+    ): ProfileService.GetProfilesResponse {
+        val request = ProfileService.GetProfilesRequest.newBuilder()
+            .addAllUserIds(userIds.map { it.asUserId() })
+            .apply { setAuth(authenticate(owner)) }
+            .build()
+
+        request.validate().orThrow()
+
+        return withContext(Dispatchers.IO) {
+            api.getProfiles(request)
         }
     }
 

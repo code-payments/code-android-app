@@ -12,4 +12,8 @@
     <exclude
         domain="file"
         path="datastore/credentials.preferences_pb" />
+    <!-- Chat photos waiting to upload, unencrypted. Keep them out of backups. -->
+    <exclude
+        domain="file"
+        path="pending-media/" />
 </full-backup-content>

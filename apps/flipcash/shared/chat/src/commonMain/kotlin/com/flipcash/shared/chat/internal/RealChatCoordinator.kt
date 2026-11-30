@@ -31,6 +31,7 @@ import com.flipcash.shared.chat.internal.delegates.GroupFeedDelegate
 import com.flipcash.shared.chat.internal.delegates.DmChatResolverDelegate
 import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
 import com.flipcash.shared.chat.media.ChatMediaSending
+import com.flipcash.shared.chat.media.SentImageCache
 import com.flipcash.shared.chat.internal.delegates.ReactionsDelegate
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.providers.SessionListener
@@ -112,6 +113,7 @@ class RealChatCoordinator @Inject constructor(
     private val groupKeyEnvelopes: GroupKeyEnvelopeStore? = null,
     private val appForeground: AppForeground = AppForeground.None,
     private val markedUnreadStore: ChatMarkedUnreadStore = ChatMarkedUnreadStore.None,
+    private val imageCache: SentImageCache = SentImageCache.None,
 ) : ChatCoordinator,
     SessionListener,
     DefaultLifecycleObserver,
@@ -513,6 +515,9 @@ class RealChatCoordinator @Inject constructor(
         hostInvites?.clear()
         cluster.value = null
         supervisorJob.cancel()
+        // Opened photos outlive the session in the image loader, which every account shares. This
+        // touches disk; the session runs teardown on its IO scope.
+        imageCache.clear()
         trace(tag = TAG, message = "teardown complete", type = TraceType.Process)
     }
 

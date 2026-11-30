@@ -4,7 +4,7 @@ import com.getcode.opencode.ProtocolConfig
 import com.getcode.opencode.internal.annotations.OpenCodeManagedChannel
 import com.getcode.opencode.internal.annotations.OpenCodeManagedStreamingChannel
 import com.getcode.opencode.internal.annotations.OpenCodeProtocol
-import com.getcode.opencode.utils.logging.LoggingClientInterceptor
+import com.getcode.opencode.utils.network.defaultClientInterceptors
 import dagger.Module
 import dagger.Provides
 import io.grpc.ManagedChannel
@@ -38,7 +38,7 @@ object OpenCodeDesktopChannelModule {
         .userAgent(config.userAgent)
         .keepAliveWithoutCalls(false)
         .idleTimeout(5, TimeUnit.MINUTES)
-        .intercept(LoggingClientInterceptor())
+        .intercept(defaultClientInterceptors())
         .build()
 
     @Singleton
@@ -50,6 +50,6 @@ object OpenCodeDesktopChannelModule {
     ): ManagedChannel = OkHttpChannelBuilder.forAddress(config.baseUrl, config.port)
         .userAgent(config.userAgent)
         .keepAliveWithoutCalls(true)
-        .intercept(LoggingClientInterceptor())
+        .intercept(defaultClientInterceptors())
         .build()
 }

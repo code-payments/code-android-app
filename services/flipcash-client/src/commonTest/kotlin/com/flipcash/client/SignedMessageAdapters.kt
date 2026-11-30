@@ -100,6 +100,7 @@ internal val signedMessageAdapters: Map<String, ProtoAdapter<*>> = mapOf(
     "flipcash.poll.v1.GetPollsRequest" to com.codeinc.flipcash.wire.poll.v1.GetPollsRequest.ADAPTER,
     "flipcash.poll.v1.VoteRequest" to com.codeinc.flipcash.wire.poll.v1.VoteRequest.ADAPTER,
     "flipcash.profile.v1.GetProfileRequest" to com.codeinc.flipcash.wire.profile.v1.GetProfileRequest.ADAPTER,
+    "flipcash.profile.v1.GetProfilesRequest" to com.codeinc.flipcash.wire.profile.v1.GetProfilesRequest.ADAPTER,
     "flipcash.profile.v1.LinkSocialAccountRequest" to com.codeinc.flipcash.wire.profile.v1.LinkSocialAccountRequest.ADAPTER,
     "flipcash.profile.v1.SetBioRequest" to com.codeinc.flipcash.wire.profile.v1.SetBioRequest.ADAPTER,
     "flipcash.profile.v1.SetCoverPictureRequest" to com.codeinc.flipcash.wire.profile.v1.SetCoverPictureRequest.ADAPTER,

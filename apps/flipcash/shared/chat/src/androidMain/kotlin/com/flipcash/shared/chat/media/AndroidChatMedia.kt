@@ -13,7 +13,7 @@ internal class FilesDirChatMediaLocation @Inject constructor(
     override val directory: File get() = File(context.filesDir, ChatMediaUploads.DIRECTORY)
 }
 
-/** [SentImageCache] over the singleton Coil loader's disk cache. */
+/** [SentImageCache] over the singleton Coil loader's caches. */
 internal class CoilSentImageCache @Inject constructor(
     @param:ApplicationContext private val context: Context,
 ) : SentImageCache {
@@ -27,5 +27,11 @@ internal class CoilSentImageCache @Inject constructor(
             editor.abort()
             throw t
         }
+    }
+
+    override fun clear() {
+        val loader = SingletonImageLoader.get(context)
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
     }
 }

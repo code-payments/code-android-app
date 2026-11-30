@@ -354,4 +354,46 @@ class OpenBidirectionalStreamTest {
 
         streamRef.destroy()
     }
+
+    /**
+     * A caller that shows data from the stream needs to know when the loop has brought a dropped
+     * stream back, since nothing it missed is replayed. Each attempt that connects reports once,
+     * on its first response.
+     */
+    @Test
+    fun `onStreamActivated fires once for each attempt that connects`() = runTest {
+        var attemptCount = 0
+        var activations = 0
+
+        val streamRef = BidirectionalStreamReference<String, String>(this, "test-stream")
+        streamRef.retain()
+
+        openBidirectionalStream<String, String, BidirectionalStreamReference<String, String>>(
+            streamRef = streamRef,
+            apiCall = { requestFlow ->
+                attemptCount++
+                flow {
+                    requestFlow.first()
+                    emit("first")
+                    emit("second")
+                    if (attemptCount == 1) throw Status.UNAVAILABLE.asRuntimeException()
+                    awaitCancellation()
+                }
+            },
+            initialRequest = { "req" },
+            responseHandler = { _: String, _: (String) -> Unit -> },
+            onError = { },
+            reconnectOnUnavailable = true,
+            maxReconnectAttempts = 3,
+            reconnectDelayMs = 0,
+            onStreamActivated = { activations++ },
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(2, attemptCount)
+        assertEquals(2, activations, "One activation per connected attempt, not per response")
+
+        streamRef.destroy()
+    }
 }

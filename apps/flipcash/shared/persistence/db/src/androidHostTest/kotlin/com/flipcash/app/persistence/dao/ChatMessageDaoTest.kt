@@ -459,16 +459,17 @@ class ChatMessageDaoTest {
     }
 
     /**
-     * The point of failing the row rather than leaving it pending. `deleteAllPending` — which every
-     * refresh carrying a self-authored message runs — is scoped to `SENDING`, so a swept row is
-     * durable where a pending one is deleted along with the text the user typed.
+     * The point of failing the row rather than leaving it pending. The rescue that every refresh
+     * carrying a self-authored message runs only replaces `SENDING` rows, and its oldest-first pass
+     * would pair this one with an unrelated copy. A swept row is durable where a pending one is
+     * deleted along with the text the user typed.
      */
     @Test
     fun `a swept row survives the refresh that would have deleted it`() = runTest {
         dao.upsert(pending("half-sent"))
         dao.failInterruptedSends()
 
-        dao.upsertAndClearPending(CHAT_HEX, listOf(text(1, "from the server")))
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(1, "from the server")))
 
         assertEquals(MessageStatus.FAILED, dao.getByClientId(CHAT_HEX, CLIENT_HEX)?.status)
     }
@@ -603,6 +604,24 @@ class ChatMessageDaoTest {
 
         assertEquals(CLIENT_HEX, dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
         assertNotEquals(SECOND_CLIENT_HEX, dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
+    }
+
+    /**
+     * Two quick sends, and the stream delivers the first one's copy while the second is still in
+     * flight. Deleting the second row would drop the text from the transcript, and its own confirm
+     * or fail would then match no row, so a failed send would leave no retry.
+     */
+    @Test
+    fun `an echo leaves another send that is still in flight`() = runTest {
+        dao.upsert(pending("a"))
+        dao.upsert(pending("b").copy(messageId = -2, timestampEpochMs = 2, pendingClientIdHex = SECOND_CLIENT_HEX))
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "a")))
+
+        assertNull(dao.getMessage(CHAT_HEX, -1), "the echoed row is replaced by its server copy")
+        val inFlight = dao.getByClientId(CHAT_HEX, SECOND_CLIENT_HEX)
+        assertEquals(-2, inFlight?.messageId)
+        assertEquals(MessageStatus.SENDING, inFlight?.status)
     }
 
     @Test

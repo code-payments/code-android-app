@@ -273,6 +273,49 @@ class EventStreamingControllerTest {
     }
 
     // endregion
+
+    // region Resumes
+
+    @Test
+    fun `a stream the reconnect loop brings back reports a resume`() = runTest {
+        stubOwner()
+        var resumes = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            controller.streamResumes.collect { resumes++ }
+        }
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+
+        // The first connect is the one open() asked for; its caller has already synced.
+        repository.lastOnStreamActivated!!.invoke()
+        assertEquals(0, resumes)
+
+        // The loop reconnected after a drop.
+        repository.lastOnStreamActivated!!.invoke()
+        assertEquals(1, resumes)
+    }
+
+    @Test
+    fun `a replaced stream connecting again reports no resume`() = runTest {
+        stubOwner()
+        var resumes = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            controller.streamResumes.collect { resumes++ }
+        }
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        controller.open(scope)
+        val oldActivated = repository.lastOnStreamActivated!!
+        oldActivated.invoke()
+        controller.close()
+        controller.open(scope)
+
+        oldActivated.invoke()
+        // The new stream's first connect is not a resume either.
+        repository.lastOnStreamActivated!!.invoke()
+
+        assertEquals(0, resumes)
+    }
+
+    // endregion
 }
 
 private class FakeEventStreamingRepository : EventStreamingRepository {
@@ -288,6 +331,8 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
         private set
     var lastOnError: ((Throwable) -> Unit)? = null
         private set
+    var lastOnStreamActivated: (() -> Unit)? = null
+        private set
 
     override fun openEventStream(
         scope: CoroutineScope,
@@ -297,8 +342,10 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
         onError: (Throwable) -> Unit,
         onStreamStarted: (sendFollowArchive: FollowArchiveSender) -> Unit,
         onFollowArchiveAck: (seq: Long) -> Unit,
+        onStreamActivated: () -> Unit,
     ): EventStreamReference {
         lastOnStreamStarted = onStreamStarted
+        lastOnStreamActivated = onStreamActivated
         lastOnFollowArchiveAck = onFollowArchiveAck
         lastOnError = onError
         // Widen the controller's check-then-act window so an unsynchronized

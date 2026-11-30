@@ -432,6 +432,14 @@
             "wireDefaultOrderDiffers": true,
             "wireDefaultSignedOrderDiffers": true
         },
+        "flipcash.chat.v1.StartChatRequest#oneofMember2": {
+            "authTag": 10,
+            "unsigned": "1a0e0a050a030a0b0c12050a030a0b0c4a050a030a0b0c",
+            "signature": "5d2a121ab81921dbcad1cc20f405ea8e85b14d6f1eac6909ada8c2bce669789dbe011c46bbc6590178e9feb5869336834358e75b40614fe535a1af5ed8b42c03",
+            "signed": "1a0e0a050a030a0b0c12050a030a0b0c4a050a030a0b0c526a0a680a220a2079b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad04966412420a405d2a121ab81921dbcad1cc20f405ea8e85b14d6f1eac6909ada8c2bce669789dbe011c46bbc6590178e9feb5869336834358e75b40614fe535a1af5ed8b42c03",
+            "wireDefaultOrderDiffers": true,
+            "wireDefaultSignedOrderDiffers": true
+        },
         "flipcash.chat.v1.UnarchiveChatRequest": {
             "authTag": 10,
             "unsigned": "0a050a030a0b0c",
@@ -989,6 +997,14 @@
             "unsigned": "1a070a0576616c7565",
             "signature": "628bbedc06783ff48d3a18bb044e9ac7e05fa0a05bb58887b5090bdc86c002eb41108040f5fcefefc7de6cec142b30b504c2194fc8e007aae5ed9ace569bf70e",
             "signed": "126a0a680a220a2079b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad04966412420a40628bbedc06783ff48d3a18bb044e9ac7e05fa0a05bb58887b5090bdc86c002eb41108040f5fcefefc7de6cec142b30b504c2194fc8e007aae5ed9ace569bf70e1a070a0576616c7565",
+            "wireDefaultOrderDiffers": false,
+            "wireDefaultSignedOrderDiffers": false
+        },
+        "flipcash.profile.v1.GetProfilesRequest": {
+            "authTag": 10,
+            "unsigned": "0a050a030a0b0c0a050a030a0b0c",
+            "signature": "faf8657308ea835e440aab6ce739333619e9ec9275a98f6f03a9dc86403e76d91be69b946a65544e6c07676e9273e5f1241eefd092f1aacbb89fe6eb2447870e",
+            "signed": "0a050a030a0b0c0a050a030a0b0c526a0a680a220a2079b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad04966412420a40faf8657308ea835e440aab6ce739333619e9ec9275a98f6f03a9dc86403e76d91be69b946a65544e6c07676e9273e5f1241eefd092f1aacbb89fe6eb2447870e",
             "wireDefaultOrderDiffers": false,
             "wireDefaultSignedOrderDiffers": false
         },

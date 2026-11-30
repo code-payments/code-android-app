@@ -61,6 +61,7 @@ internal fun describe(update: ChatUpdate): JsonObject = buildJsonObject {
         update.pointerUpdates.forEach { p ->
             add(buildJsonObject {
                 put("type", p.type.name); put("userId", p.userId.bytes.hex()); put("value", p.value); put("ts", p.timestamp.describe())
+                p.unreadSeq?.let { put("unreadSeq", it) }
             })
         }
     })
@@ -126,6 +127,7 @@ internal fun describe(message: ChatMessage): JsonObject = buildJsonObject {
         })
     }
     put("redacted", message.redacted)
+    message.clientMessageId?.let { put("clientMessageId", it.bytes.hex()) }
 }
 
 internal fun describe(reactor: Reactor): JsonObject = buildJsonObject {

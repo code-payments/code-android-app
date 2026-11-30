@@ -2,6 +2,7 @@ package com.flipcash.services.internal.domain
 
 import com.codeinc.flipcash.gen.blob.v1.Model as BlobModel
 import com.codeinc.flipcash.gen.chat.v1.Model as ChatModel
+import com.codeinc.flipcash.gen.common.v1.Common
 import com.codeinc.flipcash.gen.common.v1.emailAddress
 import com.codeinc.flipcash.gen.common.v1.phoneNumber
 import com.codeinc.flipcash.gen.profile.v1.Model
@@ -11,11 +12,13 @@ import com.flipcash.services.internal.network.extensions.toRestrictedUser
 import com.flipcash.services.models.SocialAccount
 import com.flipcash.services.models.chat.MediaItemRendition
 import com.google.protobuf.ByteString
+import com.google.protobuf.Timestamp
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.time.Instant
 
 class UserProfileMapperTest {
 
@@ -155,5 +158,42 @@ class UserProfileMapperTest {
     fun `maps is_email_address_verified`() {
         assertEquals(true, mapper.map(userProfile { isEmailAddressVerified = true }).isEmailAddressVerified)
         assertEquals(false, mapper.map(userProfile { displayName = "Judy" }).isEmailAddressVerified)
+    }
+
+    @Test
+    fun `a GetProfiles profile maps its public fields and leaves the rest empty`() {
+        // GetProfiles sets only these six fields on each profile.
+        val proto = userProfile {
+            userId = Common.UserId.newBuilder().setValue(ByteString.copyFrom(ByteArray(16) { 7 })).build()
+            displayName = "Kim"
+            username = Common.Username.newBuilder().setValue("kim").build()
+            profilePicture = BlobModel.Media.newBuilder()
+                .addRenditions(
+                    BlobModel.Rendition.newBuilder()
+                        .setRole(BlobModel.Rendition.Role.DISPLAY)
+                        .setBlobId(BlobModel.BlobId.newBuilder().setValue(ByteString.copyFrom(ByteArray(4) { 2 })))
+                )
+                .build()
+            joinTs = Timestamp.newBuilder().setSeconds(1_700_000_000).build()
+            flipcardCustomization = Model.FlipcardCustomization.newBuilder()
+                .setColor(Common.Color.newBuilder().setHex("#19191A"))
+                .build()
+        }
+
+        val result = mapper.map(proto)
+
+        assertEquals(List<Byte>(16) { 7 }, result.userId)
+        assertEquals("Kim", result.displayName)
+        assertEquals("kim", result.username)
+        assertNotNull(result.profilePicture)
+        assertEquals(Instant.fromEpochSeconds(1_700_000_000), result.joinedAt)
+        assertEquals("#19191A", result.tipCardColor)
+        // Unset on the wire, so these read as empty, not as the user's real values.
+        assertEquals("", result.bio)
+        assertEquals(emptyList(), result.socialAccounts)
+        assertNull(result.phoneNumber)
+        assertNull(result.email)
+        assertNull(result.coverPicture)
+        assertNull(result.minDmChatInitFee)
     }
 }

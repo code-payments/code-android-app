@@ -196,6 +196,32 @@ class ProfileControllerTest {
 
     // endregion
 
+    // region getProfilesForUsers
+
+    @Test
+    fun `getProfilesForUsers fails when no account cluster`() = runTest {
+        every { userManager.accountCluster } returns null
+
+        val result = controller.getProfilesForUsers(listOf(listOf(1), listOf(2)))
+
+        assertTrue(result.isFailure)
+        assertEquals(null, repository.lastGetProfilesUserIds)
+    }
+
+    @Test
+    fun `getProfilesForUsers delegates to repository`() = runTest {
+        stubOwner()
+        val profiles = listOf(stubProfile())
+        repository.getProfilesResult = Result.success(profiles)
+
+        val result = controller.getProfilesForUsers(listOf(listOf(1), listOf(2)))
+
+        assertEquals(profiles, result.getOrThrow())
+        assertEquals(listOf(listOf<Byte>(1), listOf<Byte>(2)), repository.lastGetProfilesUserIds)
+    }
+
+    // endregion
+
     // region setDisplayName
 
     @Test
@@ -381,6 +407,8 @@ class ProfileControllerTest {
 
 private class FakeProfileRepository : ProfileRepository {
     var getProfileResult: Result<UserProfile> = Result.failure(RuntimeException("not configured"))
+    var getProfilesResult: Result<List<UserProfile>> = Result.failure(RuntimeException("not configured"))
+    var lastGetProfilesUserIds: List<ID>? = null
     var setDisplayNameResult: Result<String?> = Result.success(null)
     var setUsernameResult: Result<Unit> = Result.success(Unit)
     var setProfilePictureResult: Result<MediaItem> = Result.failure(RuntimeException("not configured"))
@@ -392,6 +420,10 @@ private class FakeProfileRepository : ProfileRepository {
     var unlinkSocialAccountResult: Result<Unit> = Result.success(Unit)
 
     override suspend fun getProfile(identifier: ProfileIdentifier, owner: Ed25519.KeyPair) = getProfileResult
+    override suspend fun getProfiles(userIds: List<ID>, owner: Ed25519.KeyPair): Result<List<UserProfile>> {
+        lastGetProfilesUserIds = userIds
+        return getProfilesResult
+    }
     override suspend fun setDisplayName(displayName: String, owner: Ed25519.KeyPair) = setDisplayNameResult
     override suspend fun setUsername(username: String, owner: Ed25519.KeyPair) = setUsernameResult
     override suspend fun setProfilePicture(blobId: BlobId, owner: Ed25519.KeyPair) = setProfilePictureResult

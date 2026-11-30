@@ -6,6 +6,7 @@ import com.flipcash.services.internal.network.api.ProfileApi
 import com.flipcash.services.internal.network.extensions.toFlaggedCategory
 import com.getcode.opencode.utils.toValidationOrElse
 import com.flipcash.services.models.GetUserProfileError
+import com.flipcash.services.models.GetUserProfilesError
 import com.flipcash.services.models.LinkSocialAccountError
 import com.flipcash.services.models.ProfileIdentifier
 import com.flipcash.services.models.SetBioError
@@ -23,6 +24,7 @@ import com.flipcash.services.models.chat.MediaItem
 import com.flipcash.services.internal.network.extensions.toMediaItem
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.opencode.internal.network.extensions.foldWithSuppression
+import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import javax.inject.Inject
 
@@ -44,6 +46,23 @@ internal class ProfileService @Inject constructor(
                 }
             },
             onFailure = { Result.failure(it.toValidationOrElse { cause -> GetUserProfileError.Other(cause) }) }
+        )
+    }
+
+    suspend fun getProfiles(
+        userIds: List<ID>,
+        owner: Ed25519.KeyPair,
+    ): Result<List<Model.UserProfile>> {
+        return runCatching {
+            api.getProfiles(userIds, owner)
+        }.foldWithSuppression(
+            onSuccess = { response ->
+                when (response.result) {
+                    ProfileService.GetProfilesResponse.Result.OK -> Result.success(response.userProfilesList)
+                    ProfileService.GetProfilesResponse.Result.UNRECOGNIZED -> Result.failure(GetUserProfilesError.Unrecognized())
+                }
+            },
+            onFailure = { Result.failure(it.toValidationOrElse { cause -> GetUserProfilesError.Other(cause) }) }
         )
     }
 

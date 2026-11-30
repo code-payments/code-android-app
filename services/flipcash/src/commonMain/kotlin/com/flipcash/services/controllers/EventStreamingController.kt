@@ -39,6 +39,16 @@ class EventStreamingController @Inject constructor(
      */
     val streamFailures: Flow<Unit> = _streamFailures.receiveAsFlow()
 
+    // Conflated for the same reason as [_streamFailures].
+    private val _streamResumes = Channel<Unit>(capacity = Channel.CONFLATED)
+
+    /**
+     * Emits when the reconnect loop brings a dropped stream back. The server replays nothing the
+     * stream missed while it was down, so a consumer re-reads what it shows. The first connect
+     * after [open] does not emit: whoever opened the stream syncs before it.
+     */
+    val streamResumes: Flow<Unit> = _streamResumes.receiveAsFlow()
+
     // Guards all reads/writes of [streamRef]. open()/close() are invoked
     // concurrently from multiple triggers (login, lifecycle onStart, network
     // reconnect, feature-flag, heartbeat) on the multi-threaded IO scope, so
@@ -91,9 +101,11 @@ class EventStreamingController @Inject constructor(
             return true
         }
 
-        // A pending failure describes the stream being replaced here. Left queued, it would wake
-        // the supervisor against the new stream before it has had a chance to connect.
+        // A pending failure or resume describes the stream being replaced here. Left queued, a
+        // failure would wake the supervisor against the new stream before it has had a chance to
+        // connect, and a resume would re-sync what this open's caller has just synced.
         while (_streamFailures.tryReceive().isSuccess) Unit
+        while (_streamResumes.tryReceive().isSuccess) Unit
 
         val owner = userManager.accountCluster?.authority?.keyPair ?: run {
             trace("EventStreamingController: No account cluster, cannot open stream")
@@ -101,6 +113,8 @@ class EventStreamingController @Inject constructor(
         }
 
         lateinit var openedRef: EventStreamReference
+        // Attempts of this stream that have connected. Guarded by [lock].
+        var activations = 0
         openedRef = repository.openEventStream(
             scope = scope,
             owner = owner,
@@ -118,6 +132,12 @@ class EventStreamingController @Inject constructor(
                     followSequencer.reset()
                     followSender = sender
                     if (wantsArchive) sender(true, followSequencer.next(true))
+                }
+            },
+            onStreamActivated = {
+                synchronized(lock) {
+                    if (streamRef !== openedRef) return@synchronized
+                    if (activations++ > 0) _streamResumes.trySend(Unit)
                 }
             },
             onFollowArchiveAck = { seq ->
