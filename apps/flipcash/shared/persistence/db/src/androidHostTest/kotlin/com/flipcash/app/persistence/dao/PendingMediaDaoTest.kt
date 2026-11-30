@@ -112,6 +112,25 @@ class PendingMediaDaoTest {
         assertEquals(1L, messages.getByClientId(CHAT_HEX, "text")?.messageId)
     }
 
+    /**
+     * Without the id, the content pass skips the queued photo and hands its copy to the text send
+     * instead, leaving the photo spinning beside its own server copy.
+     */
+    @Test
+    fun `an echo carrying a queued photo's client id replaces that photo`() = runTest {
+        messages.upsert(pendingRow("photo", -10))
+        messages.upsert(pendingRow("text", -20))
+        media.upsert(entry("photo", stored = false))
+
+        messages.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(server(1)), mapOf(1L to "photo"))
+
+        assertNull(messages.getMessage(CHAT_HEX, -10), "no second bubble for the photo")
+        val photo = messages.getByClientId(CHAT_HEX, "photo")
+        assertEquals(1L, photo?.messageId)
+        assertEquals(MessageStatus.SENT, photo?.status)
+        assertEquals(MessageStatus.SENDING, messages.getByClientId(CHAT_HEX, "text")?.status)
+    }
+
     @Test
     fun `the sweep spares a stored photo and fails an unstored one`() = runTest {
         messages.upsert(pendingRow("stored", -10))

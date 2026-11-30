@@ -337,7 +337,11 @@ class ChatMessageDataSource @Inject constructor(
         val dao = db?.chatMessageDao() ?: return
         if (selfHex != null && entities.any { it.senderIdHex == selfHex }) {
             // Carries pending ids onto their server copies, see ChatMessageDao.upsertRescuingPending.
-            dao.upsertRescuingPending(hex, selfHex, entities)
+            val echoedClientIds = messages
+                .filter { it.senderId?.hexEncodedString() == selfHex }
+                .mapNotNull { message -> message.clientMessageId?.let { message.messageId to mapper.clientMessageIdHex(it) } }
+                .toMap()
+            dao.upsertRescuingPending(hex, selfHex, entities, echoedClientIds)
         } else {
             dao.upsert(entities)
         }

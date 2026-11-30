@@ -38,6 +38,7 @@ import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
 import com.getcode.chatcipher.ChatEncryptionPolicy
 import com.getcode.ed25519kmp.KeyPair
 import com.getcode.opencode.model.core.ID
+import com.getcode.utils.hexEncodedString
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -558,5 +559,46 @@ class MessagingSendEncryptionTest {
 
         assertEquals(true, delegate.sendPaymentRequest(chatId, requestId = List(16) { 4 }).isSuccess)
         assertEquals(2, calls)
+    }
+
+    /**
+     * The server matches its copy of a send to the pending row by the client id, and dedupes a
+     * re-send on it. A retry under a new id would land as a second message beside the first.
+     */
+    private fun captureSentClientIds(failFirst: Int): MutableList<ClientMessageId> {
+        val sent = mutableListOf<ClientMessageId>()
+        coEvery { messages.insertPending(chatId, any(), selfId) } answers {
+            PendingMessage(serverCopy(secondArg()), clientMessageId)
+        }
+        coEvery { messages.retryPending(chatId, any()) } answers {
+            ClientMessageId(secondArg<String>().chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+        }
+        coEvery { controller.sendMessage(chatId, any(), any()) } answers {
+            sent += thirdArg<ClientMessageId>()
+            if (sent.size <= failFirst) Result.failure(IOException("offline")) else Result.success(serverCopy(secondArg()))
+        }
+        return sent
+    }
+
+    @Test
+    fun `retrying a failed text sends it under the client id of its first attempt`() = runTest {
+        storedChat(chat(useE2ee = false))
+        val sent = captureSentClientIds(failFirst = 1)
+
+        assertEquals(true, delegate.sendMessage(chatId, "hello", replyToMessageId = null).isFailure)
+        val rowHex = clientMessageId.bytes.toList().hexEncodedString()
+        delegate.retryMessage(chatId, rowHex, listOf(MessageContent.Text("hello"))).getOrThrow()
+
+        assertEquals(listOf(clientMessageId, clientMessageId), sent)
+    }
+
+    @Test
+    fun `each automatic retry of a payment request message reuses its client id`() = runTest {
+        storedChat(privateGroup())
+        val sent = captureSentClientIds(failFirst = 2)
+
+        delegate.sendPaymentRequest(chatId, requestId = List(16) { 4 }).getOrThrow()
+
+        assertEquals(List(3) { clientMessageId }, sent)
     }
 }
