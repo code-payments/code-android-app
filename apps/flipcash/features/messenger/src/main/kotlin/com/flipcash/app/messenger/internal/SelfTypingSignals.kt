@@ -8,7 +8,8 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 
 /**
- * The typing signals the viewer's composer sends, from each change to its text.
+ * The typing signals the viewer's composer sends, from each change to its text and each time the
+ * keyboard is dismissed.
  *
  * STILL_TYPING goes out every [TypingConstraints.interval] from STARTED_TYPING, on its own timer;
  * a keystroke only pushes back the [TypingConstraints.timeout] that sends STOPPED_TYPING. The
@@ -16,9 +17,9 @@ import kotlinx.coroutines.launch
  * keystroke sent nothing after STARTED_TYPING while someone typed faster than the interval.
  *
  * [isSelfTyping] reads whether the viewer is currently shown as typing, which this flow's own
- * signals and other paths (dismissing the keyboard) both change.
+ * signals change.
  */
-internal fun Flow<String>.selfTypingSignals(
+internal fun Flow<ComposerTypingInput>.selfTypingSignals(
     constraints: () -> TypingConstraints,
     isSelfTyping: () -> Boolean,
 ): Flow<TypingState> = channelFlow {
@@ -31,7 +32,13 @@ internal fun Flow<String>.selfTypingSignals(
         idle = null
     }
 
-    collect { text ->
+    collect { input ->
+        val text = when (input) {
+            is ComposerTypingInput.Text -> input.text
+            // Ends typing the way an empty composer does, timers included.
+            ComposerTypingInput.KeyboardDismissed -> ""
+        }
+
         if (!constraints().enabled) {
             stopTimers()
             return@collect
@@ -67,4 +74,13 @@ internal fun Flow<String>.selfTypingSignals(
             send(TypingState.STOPPED_TYPING)
         }
     }
+}
+
+/** What [selfTypingSignals] reacts to, in the order the composer produced it. */
+internal sealed interface ComposerTypingInput {
+    /** The composer's text after a change. */
+    data class Text(val text: String) : ComposerTypingInput
+
+    /** The keyboard closed, which ends typing whatever the text holds. */
+    data object KeyboardDismissed : ComposerTypingInput
 }

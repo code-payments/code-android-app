@@ -22,15 +22,15 @@ class SelfTypingSignalsTest {
         timeout = 5.seconds,
     )
 
-    /** The composer's text, and each signal sent as (virtual seconds, signal). */
+    /** The composer's input, and each signal sent as (virtual seconds, signal). */
     private class Composer(scope: TestScope, constraints: TypingConstraints) {
-        val text = MutableSharedFlow<String>()
+        private val input = MutableSharedFlow<ComposerTypingInput>()
         val signals = mutableListOf<Pair<Long, TypingState>>()
         private var selfTyping = false
 
         init {
             scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) {
-                text.selfTypingSignals({ constraints }, { selfTyping }).collect { signal ->
+                input.selfTypingSignals({ constraints }, { selfTyping }).collect { signal ->
                     // Mirrors TypingReducer: STARTED and STOPPED flip the composer's typing state.
                     when (signal) {
                         TypingState.STARTED_TYPING -> selfTyping = true
@@ -41,6 +41,10 @@ class SelfTypingSignalsTest {
                 }
             }
         }
+
+        suspend fun type(text: String) = input.emit(ComposerTypingInput.Text(text))
+
+        suspend fun dismissKeyboard() = input.emit(ComposerTypingInput.KeyboardDismissed)
     }
 
     @Test
@@ -49,7 +53,7 @@ class SelfTypingSignalsTest {
 
         // One keystroke a second for 12 seconds, each sooner than the 3s heartbeat.
         repeat(12) { i ->
-            composer.text.emit("h".repeat(i + 1))
+            composer.type("h".repeat(i + 1))
             advanceTimeBy(1.seconds)
         }
         advanceTimeBy(20.seconds)
@@ -73,9 +77,9 @@ class SelfTypingSignalsTest {
     fun `a pause stops typing one timeout after the last keystroke`() = runTest {
         val composer = Composer(this, constraints)
 
-        composer.text.emit("h")
+        composer.type("h")
         advanceTimeBy(2.seconds)
-        composer.text.emit("hi")
+        composer.type("hi")
         advanceTimeBy(20.seconds)
 
         assertEquals(
@@ -94,15 +98,59 @@ class SelfTypingSignalsTest {
     fun `clearing the text stops typing at once and ends the heartbeat`() = runTest {
         val composer = Composer(this, constraints)
 
-        composer.text.emit("h")
+        composer.type("h")
         advanceTimeBy(1.seconds)
-        composer.text.emit("")
+        composer.type("")
         advanceTimeBy(20.seconds)
 
         assertEquals(
             listOf(
                 0L to TypingState.STARTED_TYPING,
                 1L to TypingState.STOPPED_TYPING,
+            ),
+            composer.signals,
+        )
+    }
+
+    @Test
+    fun `dismissing the keyboard stops typing at once and ends the heartbeat`() = runTest {
+        val composer = Composer(this, constraints)
+
+        composer.type("h")
+        advanceTimeBy(1.seconds)
+        composer.dismissKeyboard()
+        advanceTimeBy(20.seconds)
+
+        // No STILL_TYPING from the old heartbeat, and no second STOPPED_TYPING from the old
+        // idle timer.
+        assertEquals(
+            listOf(
+                0L to TypingState.STARTED_TYPING,
+                1L to TypingState.STOPPED_TYPING,
+            ),
+            composer.signals,
+        )
+    }
+
+    @Test
+    fun `typing after dismissing the keyboard starts again`() = runTest {
+        val composer = Composer(this, constraints)
+
+        composer.type("h")
+        advanceTimeBy(1.seconds)
+        composer.dismissKeyboard()
+        advanceTimeBy(1.seconds)
+        composer.type("hi")
+        advanceTimeBy(20.seconds)
+
+        assertEquals(
+            listOf(
+                0L to TypingState.STARTED_TYPING,
+                1L to TypingState.STOPPED_TYPING,
+                2L to TypingState.STARTED_TYPING,
+                5L to TypingState.STILL_TYPING,
+                // The keystroke was at 2s, so typing stops 5s later.
+                7L to TypingState.STOPPED_TYPING,
             ),
             composer.signals,
         )

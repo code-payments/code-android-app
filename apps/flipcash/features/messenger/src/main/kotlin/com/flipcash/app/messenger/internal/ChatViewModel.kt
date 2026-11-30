@@ -2895,10 +2895,16 @@ internal class ChatViewModel @AssistedInject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun initTypingHandlers() {
-        // Dispatch typing notifications based on text changes.
-        snapshotFlow { stateFlow.value.chatInputState.text.toString() }
-            .drop(1)
-            .distinctUntilChanged()
+        // Dispatch typing notifications from text changes and keyboard dismissals, in one stream
+        // so a dismissal also ends the heartbeat and idle timers the text started.
+        merge(
+            snapshotFlow { stateFlow.value.chatInputState.text.toString() }
+                .drop(1)
+                .distinctUntilChanged()
+                .map { ComposerTypingInput.Text(it) },
+            eventFlow.filterIsInstance<Event.OnStopMessageInput>()
+                .map { ComposerTypingInput.KeyboardDismissed },
+        )
             .selfTypingSignals(
                 constraints = { stateFlow.value.typingConstraints },
                 isSelfTyping = { stateFlow.value.isSelfTyping },
@@ -2912,15 +2918,6 @@ internal class ChatViewModel @AssistedInject constructor(
                 }
             }
             .onEach { dispatchEvent(it) }
-            .launchIn(viewModelScope)
-
-        // Send STOPPED_TYPING when keyboard is dismissed
-        eventFlow.filterIsInstance<Event.OnStopMessageInput>()
-            .onEach {
-                if (stateFlow.value.isSelfTyping) {
-                    dispatchEvent(Event.OnSelfTypingStopped)
-                }
-            }
             .launchIn(viewModelScope)
 
         // Notify server of typing state changes (fire-and-forget to avoid
