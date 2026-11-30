@@ -263,7 +263,6 @@ import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -2897,36 +2896,20 @@ internal class ChatViewModel @AssistedInject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun initTypingHandlers() {
         // Dispatch typing notifications based on text changes.
-        // transformLatest auto-cancels the previous block on each new emission,
-        // replacing manual Job tracking for idle timeout and heartbeats.
         snapshotFlow { stateFlow.value.chatInputState.text.toString() }
             .drop(1)
             .distinctUntilChanged()
-            .transformLatest { text ->
-                if (!stateFlow.value.typingConstraints.enabled) return@transformLatest
-
-                if (text.isEmpty()) {
-                    if (stateFlow.value.isSelfTyping) {
-                        emit(Event.OnSelfTypingStopped)
-                    }
-                    return@transformLatest
+            .selfTypingSignals(
+                constraints = { stateFlow.value.typingConstraints },
+                isSelfTyping = { stateFlow.value.isSelfTyping },
+            )
+            .mapNotNull { signal ->
+                when (signal) {
+                    TypingState.STARTED_TYPING -> Event.OnSelfTypingStarted
+                    TypingState.STILL_TYPING -> Event.OnSelfTypingStill
+                    TypingState.STOPPED_TYPING -> Event.OnSelfTypingStopped
+                    TypingState.UNKNOWN, TypingState.TYPING_TIMED_OUT -> null
                 }
-
-                if (!stateFlow.value.isSelfTyping) {
-                    emit(Event.OnSelfTypingStarted)
-                }
-
-                val constraints = stateFlow.value.typingConstraints
-                var elapsed = Duration.ZERO
-                while (elapsed < constraints.timeout) {
-                    val wait = minOf(constraints.interval, constraints.timeout - elapsed)
-                    delay(wait)
-                    elapsed += wait
-                    if (elapsed < constraints.timeout) {
-                        emit(Event.OnSelfTypingStill)
-                    }
-                }
-                emit(Event.OnSelfTypingStopped)
             }
             .onEach { dispatchEvent(it) }
             .launchIn(viewModelScope)
