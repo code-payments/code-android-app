@@ -71,3 +71,5 @@ CI is intentionally narrow (unit tests via one Fastlane lane), so a fast local
 `./gradlew test` is a faithful preview. Versioning is automated (monthly prep +
 patch bumps) and releases go through Fastlane, so manual version edits are rarely
 needed — reach for the skills above when investigating a shipped build.
+
+<!-- throwaway: checks that an .md-only diff does not start flipcash2-cold-cache.yml -->
