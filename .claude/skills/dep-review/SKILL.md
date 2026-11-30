@@ -164,6 +164,12 @@ If the verdict is **APPROVE WITH CHANGES**:
    ```bash
    git fetch origin <headRefName>
    git worktree add -b <headRefName> ../dep-review-<number> origin/<headRefName>
+   # A new worktree has no local.properties, and Gradle then fails to configure
+   # :apps:flipcash:app (FileNotFoundException). Copy it from the main checkout, which
+   # `git worktree list` prints first. Copy, not symlink: a worktree may set its own
+   # overrides there, such as protoLocalRoot.
+   main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+   cp "$main/local.properties" ../dep-review-<number>/local.properties
    ```
 2. Make the code changes using Edit, and show each one as a before/after diff
 3. Run the Recommended Test Plan; done when it passes

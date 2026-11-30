@@ -1,0 +1,95 @@
+name: Flipcash2 tests (cold cache)
+
+# Runs the test tasks of Flipcash2 Build and Deploy's `test` job on PRs that change how Gradle
+# resolves dependencies, with nothing restored into ~/.gradle or ~/.m2.
+#
+# Flipcash2 runs only on workflow_dispatch, and its `cache: gradle` key misses whenever
+# libs.versions.toml or a build script changes, so that job downloads every dependency from
+# scratch. The CI workflow restores code/cash's Gradle home, so a PR that breaks a download
+# still passes there. #2040 and #2051 both passed CI, merged, and then failed Flipcash2 on a
+# Maven Central 429: an android-all jar after #2040, the Node.js pom after #2051.
+#
+# Lint is left out. Flipcash2's fastlane lane ends with :apps:flipcash:app:lintDebug, which
+# lints every module, and from an empty cache that does not fit this runner: the first run
+# here, with the project's 6 GB daemon heaps, lost its runner 62 minutes in; the second, with
+# the heap caps below, finished the tests in 28 minutes and was still linting 90 minutes later
+# when it timed out. So this check does not resolve lint's own classpath, or the androidTest
+# classpaths that only the lint tasks resolve.
+#
+# Not a required check: a path-skipped required check never reports and blocks the merge.
+on:
+  pull_request:
+    paths:
+      - 'build-logic/**'
+      - 'buildSrc/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'kotlin-js-store/**'
+      - '.github/actions/provision-config/**'
+      - '.github/workflows/flipcash2-cold-cache.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: flipcash2-cold-cache-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Flipcash2 tests, cold Gradle cache
+    runs-on: ubuntu-24.04 # Flipcash2's test job runs on the same image
+    # The test tasks took 28 minutes from an empty cache on this PR.
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      # No `cache: gradle` here, and no setup-gradle or actions/cache step for Gradle.
+      - name: Setup Java env
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'corretto'
+
+      # Dependabot PRs get no repository secrets; the action falls back to placeholders that
+      # still compile.
+      - name: Provision config
+        uses: ./.github/actions/provision-config
+        with:
+          google-services: ${{ secrets.FLIPCASH2_GOOGLE_SERVICES }}
+          bugsnag-api-key: ${{ secrets.FLIPCASH_BUGSNAG_API_KEY }}
+          google-cloud-project-number: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
+          mixpanel-api-key: ${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}
+          coinbase-onramp-api-key: ${{ secrets.COINBASE_ONRAMP_API_KEY }}
+
+      # settings.gradle.kts lists mavenLocal(), so ~/.m2 counts as a cache too. Fails if a
+      # later edit restores either one.
+      - name: Check the dependency caches are empty
+        run: |
+          set -euo pipefail
+          for dir in "$HOME/.gradle/caches/modules-2" "$HOME/.m2/repository"; do
+            if [ -e "$dir" ]; then
+              echo "::error::$dir exists before the build; this check must start from an empty cache"
+              exit 1
+            fi
+          done
+
+      # ci.yml's unit-test command, heap caps included (see the comment there), with
+      # skipCoverage=true as Flipcash2's job passes it. These are the `flipcash_tests` lane's
+      # tasks minus lint; keep them in step with fastlane/Fastfile.
+      - name: Run tests
+        run: >-
+          ./gradlew
+          -Dorg.gradle.jvmargs="-Xmx4g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true"
+          "-Pkotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g"
+          -PskipCoverage=true
+          generateEmojiList kotlinStorePackageLock jsNodeTest flipcashTestDebug
