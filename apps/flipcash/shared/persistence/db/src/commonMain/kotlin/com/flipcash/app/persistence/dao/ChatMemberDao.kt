@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.flipcash.app.persistence.converters.MessagePointerSerialized
+import com.flipcash.app.persistence.converters.mergePointer
 import com.flipcash.app.persistence.entities.ChatMemberEntity
 import com.flipcash.app.persistence.entities.ChatMemberWithProfile
 import kotlinx.coroutines.flow.Flow
@@ -56,6 +57,10 @@ interface ChatMemberDao {
     @Query("SELECT * FROM chat_members WHERE chat_id_hex = :chatIdHex AND user_id_hex = :userIdHex LIMIT 1")
     suspend fun getMember(chatIdHex: String, userIdHex: String): ChatMemberEntity?
 
+    /** Every row [userIdHex] has, one per chat: the signed-in user's rows when it is theirs. */
+    @Query("SELECT * FROM chat_members WHERE user_id_hex = :userIdHex")
+    suspend fun getMembersForUser(userIdHex: String): List<ChatMemberEntity>
+
     /** [getMember] as a stream: one row, so a large group's roster is not loaded to watch the viewer's pointer. */
     @Query("SELECT * FROM chat_members WHERE chat_id_hex = :chatIdHex AND user_id_hex = :userIdHex LIMIT 1")
     fun observeMember(chatIdHex: String, userIdHex: String): Flow<ChatMemberEntity?>
@@ -97,13 +102,14 @@ interface ChatMemberDao {
     ) {
         val existing = getMember(chatIdHex, userIdHex)?.pointersJson.orEmpty()
         val current = existing.firstOrNull { it.type == pointer.type }
-        if (current != null && current.value >= pointer.value) return
+        val kept = mergePointer(current, pointer)
+        if (kept == current) return
 
         insertOrReplace(
             ChatMemberEntity(
                 chatIdHex = chatIdHex,
                 userIdHex = userIdHex,
-                pointersJson = existing.filterNot { it.type == pointer.type } + pointer,
+                pointersJson = existing.filterNot { it.type == pointer.type } + kept,
             )
         )
     }
@@ -132,7 +138,7 @@ interface ChatMemberDao {
  * A pointer only ever moves forward on either side — the client bumps its own READ pointer as
  * messages are seen, and the server only ever raises the copy it hands back — so taking the
  * greater value per (type, member) lets a refresh carry a pointer forward without rewinding a
- * local advance it has not been told about yet.
+ * local advance it has not been told about yet. Each pointer merges by [mergePointer].
  */
 private fun mergePointers(
     existing: List<MessagePointerSerialized>?,
@@ -144,10 +150,7 @@ private fun mergePointers(
     val merged = existing.associateByTo(LinkedHashMap()) { it.type to it.userIdHex }
     for (pointer in incoming) {
         val key = pointer.type to pointer.userIdHex
-        val current = merged[key]
-        if (current == null || pointer.value > current.value) {
-            merged[key] = pointer
-        }
+        merged[key] = mergePointer(merged[key], pointer)
     }
     return merged.values.toList()
 }

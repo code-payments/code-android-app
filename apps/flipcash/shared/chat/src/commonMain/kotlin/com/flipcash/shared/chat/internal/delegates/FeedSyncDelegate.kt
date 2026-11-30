@@ -24,6 +24,7 @@ import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ChatType
+import com.flipcash.services.models.chat.MessagePointer
 import com.flipcash.services.models.chat.PointerType
 import com.flipcash.shared.chat.ChatArchiveStore
 import com.flipcash.shared.chat.ChatMarkedUnreadStore
@@ -62,6 +63,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -258,7 +260,8 @@ class FeedSyncDelegate @Inject constructor(
         val members = memberDataSource.getMembersForChat(entity.chatIdHex)
         val lastMessage = entity.lastMessageId?.let { messageDataSource.getLatestVisible(entity.chatIdHex) }
         val metadata = metadataDataSource.toMetadata(entity, members, lastMessage)
-        val readPointer = selfReadPointer(metadata, selfId)
+        // Only a pointer without a stamp of its own needs the one on the message it names.
+        val readPointer = selfReadPointer(metadata, selfId)?.takeIf { it.unreadSeq == null }?.value
         val readStamp = readPointer?.let {
             messageDataSource.getUnreadSeq(entity.chatIdHex, it)
                 ?: stateHolder.state.value.fetchedReadStamps[metadata.chatId to it]
@@ -367,7 +370,7 @@ class FeedSyncDelegate @Inject constructor(
         val selfPhone = userManager.profile?.verifiedPhoneNumber
         for (metadata in feed) {
             if (!isRenderable(metadata, selfId, selfPhone)) continue
-            val readPointer = selfReadPointer(metadata, selfId) ?: continue
+            val readPointer = selfReadPointer(metadata, selfId)?.value ?: continue
             val key = metadata.chatId to readPointer
             if (state.readStampAt(metadata.chatId, readPointer) != null) continue
             if (key in readStampsNotFound) continue
@@ -406,42 +409,77 @@ class FeedSyncDelegate @Inject constructor(
     /**
      * The reconcile's share of [fetchMissingReadStamps]: looks up, concurrently but bounded, the
      * stamps the incoming [chats] will need, and parks them in [stagedStamps] so the rebuild the
-     * write triggers shows exact counts on its first paint.
+     * write triggers shows exact counts on its first paint. The write waits up to
+     * [READ_STAMP_WAIT] for them, and only when some chat needs one.
      *
-     * Not derivable locally: a count is `lastMessage.unreadSeq - stamp(readPointer)`, and the
-     * stamp lives on the message the pointer names, which the device holds only if it ever loaded
-     * that far back. The event sequence counts every event (edits, reactions), not unread
-     * messages, so it cannot stand in.
+     * A count is `lastMessage.unreadSeq - stamp(readPointer)`. A READ pointer normally carries
+     * that stamp itself (`Pointer.unread_seq`), so the count needs nothing. One that last moved
+     * before the server recorded it doesn't, and then the stamp lives on the message the pointer
+     * names, which the device holds only if it ever loaded that far back. The event sequence
+     * counts every event (edits, reactions), not unread messages, so it cannot stand in.
      */
     private suspend fun stageReadStamps(chats: List<ChatMetadata>) {
         val selfId = userManager.accountId ?: return
         val selfPhone = userManager.profile?.verifiedPhoneNumber
         val state = stateHolder.current
-        val wanted = chats.mapNotNull { chat ->
-            if (!isRenderable(chat, selfId, selfPhone)) return@mapNotNull null
-            val readPointer = selfReadPointer(chat, selfId) ?: return@mapNotNull null
+        val renderable = chats.filter { isRenderable(it, selfId, selfPhone) }
+        val written = memberDataSource.selfReadPointersAfterWrite(
+            selfId,
+            renderable.filter { chat -> chat.members.any { it.userId == selfId } }
+                .associate { it.chatId to selfReadPointer(it, selfId) },
+        )
+        val counted = renderable.map { it.withSelfReadPointer(selfId, written[it.chatId]) }
+        val wanted = counted.mapNotNull { chat ->
+            val readPointer = selfReadPointer(chat, selfId)?.value ?: return@mapNotNull null
+            val chatIdHex = metadataDataSource.chatIdHex(chat.chatId)
             val key = chat.chatId to readPointer
             when {
                 state.readStampAt(chat.chatId, readPointer) != null -> null
                 key in readStampsNotFound -> null
-                // Read, or counted without a stamp: nothing to look up.
-                unreadCount(chat, selfId, unreadBasis(chat, metadataDataSource.chatIdHex(chat.chatId), selfId)) { null } != null -> null
-                messageDataSource.getUnreadSeq(metadataDataSource.chatIdHex(chat.chatId), readPointer) != null -> null
+                // Read, or counted without a lookup: nothing to fetch.
+                unreadCount(chat, selfId, unreadBasis(chat, chatIdHex, selfId)) { null } != null -> null
+                messageDataSource.getUnreadSeq(chatIdHex, readPointer) != null -> null
                 else -> key
             }
         }.distinct()
-        if (wanted.isEmpty()) return
 
-        val gate = Semaphore(READ_STAMP_CONCURRENCY)
-        withTimeoutOrNull(READ_STAMP_WAIT) {
-            coroutineScope {
-                wanted.map { key ->
-                    async {
-                        gate.withPermit { lookUpReadStamp(key)?.let { stagedStamps[key] = it } }
-                    }
-                }.awaitAll()
+        val started = TimeSource.Monotonic.markNow()
+        if (wanted.isNotEmpty()) {
+            val gate = Semaphore(READ_STAMP_CONCURRENCY)
+            withTimeoutOrNull(READ_STAMP_WAIT) {
+                coroutineScope {
+                    wanted.map { key ->
+                        async {
+                            gate.withPermit { lookUpReadStamp(key)?.let { stagedStamps[key] = it } }
+                        }
+                    }.awaitAll()
+                }
             }
         }
+        val readPointers = counted.mapNotNull { selfReadPointer(it, selfId) }
+        if (readPointers.isEmpty()) return
+        val serverCopies = renderable.mapNotNull { selfReadPointer(it, selfId) }
+        trace(
+            tag = TAG,
+            message = "${readPointers.count { it.unreadSeq != null }} of ${readPointers.size} READ pointers " +
+                "carry their unread_seq (${serverCopies.count { it.unreadSeq != null }} of " +
+                "${serverCopies.size} server copies); held the feed write " +
+                "${started.elapsedNow().inWholeMilliseconds} ms for ${wanted.size} lookups",
+            type = TraceType.Log,
+        )
+    }
+
+    /**
+     * This chat with [pointer], the READ pointer the write will leave on the signed-in user's row,
+     * in place of the server's copy. The two differ when the row's own pointer is further ahead or
+     * at the same message: the copy replaces it only when further ahead. The lookups are planned
+     * for the row the list will count from, stamp or no stamp.
+     */
+    private fun ChatMetadata.withSelfReadPointer(selfId: ID, pointer: MessagePointer?): ChatMetadata {
+        val self = members.firstOrNull { it.userId == selfId } ?: return this
+        if (pointer == null || pointer == selfReadPointer(this, selfId)) return this
+        val pointers = self.pointers.filterNot { it.type == PointerType.READ } + pointer
+        return copy(members = members.map { if (it === self) it.copy(pointers = pointers) else it })
     }
 
     /**
@@ -489,10 +527,12 @@ class FeedSyncDelegate @Inject constructor(
             val lastMessage = entity.lastMessageId?.let { latestVisible[entity.chatIdHex] }
             metadataDataSource.toMetadata(entity, membersByChat[entity.chatIdHex] ?: emptyList(), lastMessage)
         }
-        // Only the stamp a row can ask for: the one on the message the READ pointer names. Read
-        // for every row at once; one query per chat was most of a rebuild.
+        // Only the stamp a row can ask for: the one on the message a READ pointer without a stamp
+        // of its own names. Read for every row at once; one query per chat was most of a rebuild.
         val pointers = feed.zip(rows).mapNotNull { (metadata, entity) ->
-            selfReadPointer(metadata, selfId)?.let { Triple(metadata.chatId, entity.chatIdHex, it) }
+            selfReadPointer(metadata, selfId)
+                ?.takeIf { it.unreadSeq == null }
+                ?.let { Triple(metadata.chatId, entity.chatIdHex, it.value) }
         }
         val stamps = messageDataSource.getUnreadSeqs(pointers.map { (_, hex, pointer) -> hex to pointer })
         val readStamps = pointers.mapNotNull { (chatId, hex, pointer) ->
@@ -511,7 +551,7 @@ class FeedSyncDelegate @Inject constructor(
     private suspend fun unreadBasis(metadata: ChatMetadata, chatIdHex: String, selfId: ID?): UnreadBasis? {
         selfId ?: return null
         val preview = metadata.lastMessage ?: return null
-        val readPointer = selfReadPointer(metadata, selfId) ?: 0L
+        val readPointer = selfReadPointer(metadata, selfId)?.value ?: 0L
         if (preview.messageId <= readPointer) return null
         val latest = if (preview.isShareForSomeoneElse(selfId)) {
             messageDataSource.getLatestCountable(chatIdHex, selfId)

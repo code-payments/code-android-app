@@ -673,11 +673,15 @@ class MessagingDelegate @Inject constructor(
         // "received" by the user rather than merely delivered to the device.
         reportCrossedMessages(chatId, selfId, messageId)
 
+        // The pointer carries the stamp of the message it names, as the server's copy does, so
+        // the unread count needs no lookup. A group echoes no pointer back, so this is the only
+        // place its stamp is set. A message that isn't stored leaves it absent.
         val pointer = MessagePointer(
             type = PointerType.READ,
             userId = selfId,
             value = messageId,
             timestamp = Clock.System.now(),
+            unreadSeq = messageDataSource.getUnreadSeq(metadataDataSource.chatIdHex(chatId), messageId),
         )
         memberDataSource.updatePointers(chatId, pointer)
 
