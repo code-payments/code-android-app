@@ -45,6 +45,10 @@ fun <Request, Response, StreamRef> openBidirectionalStream(
     // response, and replay per-stream state on every reconnect. The sender goes stale when the
     // attempt ends; anything sent through it after that is dropped.
     onInitialRequestSent: ((sendRequest: (Request) -> Unit) -> Unit)? = null,
+    // Called once per attempt, on that attempt's first response, when the stream becomes active.
+    // A second call means the loop brought a dropped stream back; the server replays nothing it
+    // missed in between.
+    onStreamActivated: (() -> Unit)? = null,
 ) where StreamRef : BidirectionalStreamReference<*, *> {
 
     val tag = streamRef.instanceLabel.takeIf { it.isNotBlank() }
@@ -123,6 +127,7 @@ fun <Request, Response, StreamRef> openBidirectionalStream(
                             activationMark = timeSource.markNow()
                             streamRef.activateStream()
                             trace(tag = tag, message = "Stream activated on first response")
+                            onStreamActivated?.invoke()
                         }
                         responseHandler(response) { request ->
                             launch {

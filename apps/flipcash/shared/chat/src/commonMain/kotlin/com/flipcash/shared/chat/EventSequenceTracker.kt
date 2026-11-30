@@ -13,9 +13,14 @@ import java.util.TreeSet
  * by a getDelta backfill).
  *
  * Session-scoped; initialized lazily from the DB cursor on first event per chat.
+ *
+ * Called from the stream handler, delta sync, gap fill and logout, all on coroutines over
+ * `Dispatchers.IO`, so every method runs under [lock]. Unlocked, concurrent inserts can corrupt
+ * a chat's pending set into a cycle that never returns.
  */
 internal class EventSequenceTracker {
 
+    private val lock = Any()
     private val chatStates = mutableMapOf<ChatId, GapState>()
 
     private class GapState(
@@ -41,7 +46,7 @@ internal class EventSequenceTracker {
         chatId: ChatId,
         dbCursor: Long,
         incomingSequences: List<Long>,
-    ): SequenceResult {
+    ): SequenceResult = synchronized(lock) {
         val state = chatStates.getOrPut(chatId) { GapState(lastContiguous = dbCursor) }
 
         // If the DB cursor advanced externally (e.g. delta sync), catch up
@@ -62,24 +67,24 @@ internal class EventSequenceTracker {
             state.pending.headSet(state.lastContiguous + 1).clear()
         }
 
-        return SequenceResult(
+        SequenceResult(
             newContiguousSequence = state.lastContiguous,
             hasGap = state.pending.isNotEmpty(),
         )
     }
 
-    fun hasGap(chatId: ChatId): Boolean {
-        return chatStates[chatId]?.pending?.isNotEmpty() == true
+    fun hasGap(chatId: ChatId): Boolean = synchronized(lock) {
+        chatStates[chatId]?.pending?.isNotEmpty() == true
     }
 
-    fun setGapFillJob(chatId: ChatId, job: Job) {
-        val state = chatStates[chatId] ?: return
+    fun setGapFillJob(chatId: ChatId, job: Job) = synchronized(lock) {
+        val state = chatStates[chatId] ?: return@synchronized
         state.gapFillJob?.cancel()
         state.gapFillJob = job
     }
 
     /** Reset tracker to a known-good sequence after an authoritative getDelta response. */
-    fun resetTo(chatId: ChatId, sequence: Long) {
+    fun resetTo(chatId: ChatId, sequence: Long) = synchronized(lock) {
         val state = chatStates[chatId]
         if (state != null) {
             state.gapFillJob?.cancel()
@@ -89,11 +94,11 @@ internal class EventSequenceTracker {
         }
     }
 
-    fun clear(chatId: ChatId) {
+    fun clear(chatId: ChatId) = synchronized(lock) {
         chatStates.remove(chatId)?.gapFillJob?.cancel()
     }
 
-    fun clearAll() {
+    fun clearAll() = synchronized(lock) {
         chatStates.values.forEach { it.gapFillJob?.cancel() }
         chatStates.clear()
     }

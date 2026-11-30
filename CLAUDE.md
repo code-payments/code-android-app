@@ -97,6 +97,8 @@ After editing a build script, run one of its tasks with the configuration cache 
 
 Before writing a fix for a failed dependency download, get the failing request's HTTP status and URL from the log (Gradle prints them as `Could not GET '<url>'. Received status code <n>`). #2040 moved Robolectric's jar downloads into Gradle without knowing why they failed; the cause was a Maven Central 429, and the same download failed again from Gradle. A build change that adds or moves downloads is not done until the workflows that run the affected tasks pass from an empty cache. The `Flipcash2 tests (cold cache)` check does that for the test tasks of Flipcash2's `test` job, not its lint, on PRs that touch build scripts or version files.
 
+A timeout bounds the whole operation its budget covers (a receiver's `goAsync` window, a locked sheet), and its tests make each await in it never answer, the last one included. A notification reply's first bound covered its sign-in wait but not the send after it, so an offline reply still spun past the receiver's window.
+
 ## Namespaces
 
 - App: `com.flipcash.app.android` (no `applicationIdSuffix` — debug and release share the ID, so installing one replaces the other)

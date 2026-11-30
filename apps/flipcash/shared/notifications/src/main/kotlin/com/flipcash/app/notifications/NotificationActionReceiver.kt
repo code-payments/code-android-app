@@ -1,22 +1,13 @@
 package com.flipcash.app.notifications
 
-import android.Manifest
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.app.RemoteInput
 import com.flipcash.app.auth.AuthManager
 import com.flipcash.app.contacts.ContactResolver
 import com.flipcash.shared.chat.ChatCoordinator
-import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.user.UserManager
-import com.flipcash.shared.notifications.R
 import com.getcode.utils.TraceType
 import com.getcode.utils.trace
 import dagger.hilt.android.AndroidEntryPoint
@@ -42,131 +33,24 @@ class NotificationActionReceiver : BroadcastReceiver() {
     @Inject lateinit var notificationManager: NotificationManagerCompat
 
     override fun onReceive(context: Context, intent: Intent) {
-        val chatIdHex = intent.getStringExtra(KEY_CHAT_ID_HEX) ?: return
-        val chatId = ChatId(chatIdHex)
+        val handler = NotificationActionHandler(
+            context = context,
+            authManager = authManager,
+            userManager = userManager,
+            chatCoordinator = chatCoordinator,
+            contactResolver = contactResolver,
+            notificationManager = notificationManager,
+        )
         val pendingResult = goAsync()
 
-        authenticateIfNeeded {
-            GlobalScope.launch {
-                try {
-                    when (intent.action) {
-                        ACTION_REPLY -> handleReply(context, intent, chatId)
-                        ACTION_MARK_READ -> handleMarkAsRead(chatId)
-                    }
-                } catch (e: Exception) {
-                    trace(tag = "NotificationActionReceiver", message = "Action failed: ${e.message}", type = TraceType.Error)
-                } finally {
-                    pendingResult.finish()
-                }
+        GlobalScope.launch {
+            try {
+                handler.handle(intent)
+            } catch (e: Exception) {
+                trace(tag = "NotificationActionReceiver", message = "Action failed: ${e.message}", type = TraceType.Error)
+            } finally {
+                pendingResult.finish()
             }
         }
     }
-
-    @OptIn(ExperimentalStdlibApi::class)
-    private suspend fun handleReply(context: Context, intent: Intent, chatId: ChatId) {
-        val replyText = RemoteInput.getResultsFromIntent(intent)
-            ?.getCharSequence(KEY_TEXT_REPLY)
-            ?.toString()
-            ?: return
-
-        chatCoordinator.sendMessage(chatId, replyText)
-            .onSuccess {
-                val notificationId = intent.getIntExtra(KEY_NOTIFICATION_ID, chatId.hashCode())
-
-                val selfPerson = buildSelfPerson(context, userManager.profile, contactResolver)
-
-                val existingStyle = notificationManager.activeNotifications
-                    .firstOrNull { it.id == notificationId }
-                    ?.notification
-                    ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
-                    ?: NotificationCompat.MessagingStyle(selfPerson)
-
-                existingStyle.addMessage(replyText, System.currentTimeMillis(), selfPerson)
-
-                val channelId = notificationManager.activeNotifications
-                    .firstOrNull { it.id == notificationId }
-                    ?.notification?.channelId
-                    ?: NotificationChannels.CHANNEL_CHAT
-
-                val updated = NotificationCompat.Builder(context, channelId)
-                    .setSmallIcon(R.drawable.flipcash_logo)
-                    .setColor(context.getColor(R.color.notification_color))
-                    .setStyle(existingStyle)
-                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
-                    .addAction(buildReplyAction(context, chatId, notificationId))
-                    .addAction(buildMarkAsReadAction(context, chatId))
-                    .setAutoCancel(true)
-                    .build()
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED
-                ) return@onSuccess
-
-                notificationManager.notify(notificationId, updated)
-            }
-            .onFailure {
-                trace(tag = "NotificationActionReceiver", message = "Reply send failed: ${it.message}", type = TraceType.Error)
-            }
-    }
-
-    private suspend fun handleMarkAsRead(chatId: ChatId) {
-        chatCoordinator.markAsRead(chatId)
-    }
-
-    private fun authenticateIfNeeded(block: () -> Unit) {
-        if (userManager.accountCluster == null) {
-            authManager.init { block() }
-        } else {
-            block()
-        }
-    }
-
-    @OptIn(ExperimentalStdlibApi::class)
-    private fun buildReplyAction(context: Context, chatId: ChatId, notificationId: Int): NotificationCompat.Action {
-        val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
-            .setLabel(context.getString(R.string.notification_action_reply))
-            .build()
-
-        val intent = Intent(context, NotificationActionReceiver::class.java).apply {
-            action = ACTION_REPLY
-            putExtra(KEY_CHAT_ID_HEX, chatId.bytes.toHexString())
-            putExtra(KEY_NOTIFICATION_ID, notificationId)
-        }
-
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            chatId.hashCode(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-        )
-
-        return NotificationCompat.Action.Builder(
-            R.drawable.ic_reply,
-            context.getString(R.string.notification_action_reply),
-            pendingIntent,
-        ).addRemoteInput(remoteInput).build()
-    }
-
-    @OptIn(ExperimentalStdlibApi::class)
-    private fun buildMarkAsReadAction(context: Context, chatId: ChatId): NotificationCompat.Action {
-        val intent = Intent(context, NotificationActionReceiver::class.java).apply {
-            action = ACTION_MARK_READ
-            putExtra(KEY_CHAT_ID_HEX, chatId.bytes.toHexString())
-        }
-
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            chatId.hashCode() + 1,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        return NotificationCompat.Action.Builder(
-            R.drawable.ic_mark_read,
-            context.getString(R.string.notification_action_mark_as_read),
-            pendingIntent,
-        ).build()
-    }
-
 }

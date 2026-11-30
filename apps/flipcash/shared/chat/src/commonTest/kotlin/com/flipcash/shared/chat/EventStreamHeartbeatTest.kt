@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -28,9 +29,12 @@ class EventStreamHeartbeatTest {
 
     private class Harness {
         val failures = Channel<Unit>(capacity = Channel.CONFLATED)
+        val resumes = Channel<Unit>(capacity = Channel.CONFLATED)
+        var reconnects = 0
 
         val controller = mockk<EventStreamingController>(relaxed = true).also { controller ->
             every { controller.streamFailures } returns failures.receiveAsFlow()
+            every { controller.streamResumes } returns resumes.receiveAsFlow()
             every { controller.chatUpdates } returns emptyFlow()
             every { controller.blobUpdates } returns emptyFlow()
             // Nothing is connected for the whole test: every wake finds the stream down.
@@ -53,7 +57,7 @@ class EventStreamHeartbeatTest {
 
         fun start(scope: TestScope) {
             delegate.initialize(scope.backgroundScope)
-            delegate.startHeartbeat { }
+            delegate.startHeartbeat { reconnects++ }
             scope.runCurrent()
         }
     }
@@ -99,5 +103,41 @@ class EventStreamHeartbeatTest {
         runCurrent()
 
         verify(exactly = 1) { harness.controller.open(any()) }
+    }
+
+    /**
+     * The reconnect loop can bring a dropped stream back between two ticks, so the heartbeat
+     * finds it up and never syncs. Whatever was sent while it was down is not replayed.
+     */
+    @Test
+    fun `a stream the reconnect loop brings back syncs the feed`() = runTest {
+        val harness = Harness()
+        every { harness.controller.isStreamActive } returns true
+        harness.start(this)
+
+        harness.resumes.trySend(Unit)
+        advanceTimeBy(2.seconds)
+        runCurrent()
+
+        assertEquals(1, harness.reconnects)
+        // The stream is up; only the feed is re-read.
+        verify(exactly = 0) { harness.controller.open(any()) }
+    }
+
+    @Test
+    fun `resumes in quick succession sync the feed once`() = runTest {
+        val harness = Harness()
+        every { harness.controller.isStreamActive } returns true
+        harness.start(this)
+
+        repeat(3) {
+            harness.resumes.trySend(Unit)
+            advanceTimeBy(300.milliseconds)
+            runCurrent()
+        }
+        advanceTimeBy(2.seconds)
+        runCurrent()
+
+        assertEquals(1, harness.reconnects)
     }
 }

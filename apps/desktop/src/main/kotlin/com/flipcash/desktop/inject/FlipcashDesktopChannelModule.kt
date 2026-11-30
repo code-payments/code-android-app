@@ -6,7 +6,7 @@ import com.flipcash.services.internal.annotations.FlipcashManagedStreamingChanne
 import com.flipcash.services.internal.annotations.FlipcashProtocol
 import com.flipcash.services.user.AnalyticsIdentifier
 import com.getcode.opencode.ProtocolConfig
-import com.getcode.opencode.utils.logging.LoggingClientInterceptor
+import com.getcode.opencode.utils.network.defaultClientInterceptors
 import dagger.Module
 import dagger.Provides
 import io.grpc.ManagedChannel
@@ -47,7 +47,7 @@ object FlipcashDesktopChannelModule {
         .userAgent(config.userAgent)
         .keepAliveWithoutCalls(false)
         .idleTimeout(5, TimeUnit.MINUTES)
-        .intercept(LoggingClientInterceptor())
+        .intercept(defaultClientInterceptors())
         .build()
 
     @Singleton
@@ -61,6 +61,6 @@ object FlipcashDesktopChannelModule {
         .keepAliveTime(config.keepAlive.inWholeMilliseconds, TimeUnit.MILLISECONDS)
         .keepAliveTimeout(config.keepAliveTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
         .keepAliveWithoutCalls(true)
-        .intercept(LoggingClientInterceptor())
+        .intercept(defaultClientInterceptors())
         .build()
 }

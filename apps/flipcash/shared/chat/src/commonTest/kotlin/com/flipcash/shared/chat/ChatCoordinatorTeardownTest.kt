@@ -20,6 +20,7 @@ import com.flipcash.shared.chat.internal.delegates.EventStreamDelegate
 import com.flipcash.shared.chat.internal.delegates.FeedSyncDelegate
 import com.flipcash.shared.chat.internal.delegates.GroupFeedDelegate
 import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
+import com.flipcash.shared.chat.media.SentImageCache
 import com.getcode.utils.network.NetworkConnectivityListener
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -56,6 +57,7 @@ class ChatCoordinatorTeardownTest {
     private lateinit var groupFeedDelegate: GroupFeedDelegate
     private lateinit var hostInvites: HostInvites
     private lateinit var groupKeyEnvelopes: com.flipcash.services.chat.GroupKeyEnvelopeStore
+    private val imageCache = mockk<SentImageCache>(relaxed = true)
     private lateinit var coordinator: RealChatCoordinator
 
     @BeforeTest
@@ -134,6 +136,7 @@ class ChatCoordinatorTeardownTest {
             markedUnreadStore = markedUnreadStore,
             hostInvites = hostInvites,
             groupKeyEnvelopes = groupKeyEnvelopes,
+            imageCache = imageCache,
         )
     }
 
@@ -164,6 +167,17 @@ class ChatCoordinatorTeardownTest {
         coordinator.teardown()
 
         verify(exactly = 1) { hostInvites.clear() }
+    }
+
+    /**
+     * A sealed chat's photo is cached after it is opened, and the image loader is not per-account,
+     * so leaving it would keep the plaintext on disk for whoever signs in next.
+     */
+    @Test
+    fun `teardown empties the image cache`() = runTest {
+        coordinator.teardown()
+
+        verify(exactly = 1) { imageCache.clear() }
     }
 
     @Test

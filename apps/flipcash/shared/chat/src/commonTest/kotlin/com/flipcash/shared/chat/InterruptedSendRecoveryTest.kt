@@ -38,13 +38,14 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A send the app was killed in the middle of has to be marked failed before the session's first
- * refresh, or the refresh deletes it.
+ * refresh, or the refresh can delete it.
  *
  * Nothing in-process survives the kill: a send is marked failed from the `onFailure` of the
  * coroutine that issued it, so the row is left `SENDING` on disk. The first refresh that carries a
- * self-authored message runs `deleteAllPending`, which is scoped to `SENDING` — so the sweep either
- * runs first and makes the row durable, or runs second and finds nothing. There is no third
- * outcome, which is why the order is worth a test rather than a comment.
+ * self-authored message runs `upsertRescuingPending`, which replaces `SENDING` rows it pairs with
+ * a server copy, and its oldest-first pass can pair a row with a copy that isn't its own. The
+ * sweep either runs first and makes the row durable, or runs second and finds nothing. There is
+ * no third outcome, which is why the order is worth a test rather than a comment.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class InterruptedSendRecoveryTest {
