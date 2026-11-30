@@ -32,6 +32,7 @@ import com.flipcash.app.funding.PurchaseMethodMetadata
 import com.flipcash.app.funding.PurchaseMethodSelection
 import com.flipcash.app.funding.PurchaseMethodState
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.shared.transactionhistory.TransactionRouter
 import com.flipcash.app.userflags.UserFlagsFiles
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.getcode.chatcipher.ChatCipher
@@ -190,6 +191,11 @@ object DesktopModule {
     @Provides
     @Singleton
     fun resources(): ResourceHelper = ComposeResourceHelper()
+
+    // WalletViewModel takes this as `= TransactionRouter.DetailsOnly`, a default Metro does not fill. Desktop's
+    // wallet doesn't collect OpenScreen yet, so a tapped row opens nothing and there is no DM to look up.
+    @Provides
+    fun transactionRouter(): TransactionRouter = TransactionRouter.DetailsOnly
 
     @Provides
     fun tokenMetadata(coordinator: TokenCoordinator): TokenMetadataProvider = coordinator
