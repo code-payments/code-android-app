@@ -747,6 +747,19 @@ class ChatMessageDaoTest {
         assertNull(dao.getMessage(CHAT_HEX, 5)?.pendingClientIdHex)
     }
 
+    @Test
+    fun `a failed send shows as sent once its echo sends the row`() = runTest {
+        dao.upsert(send(CLIENT_HEX, tapMs = 10, status = MessageStatus.FAILED))
+        dao.upsert(from(SELF_HEX, 6).copy(pendingClientIdHex = SECOND_CLIENT_HEX))
+        val ids = listOf(CLIENT_HEX, SECOND_CLIENT_HEX)
+        assertEquals(emptyList(), dao.observeSentClientIds(SENDER_HEX, ids).first())
+
+        dao.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(text(5, "late")), mapOf(5L to CLIENT_HEX))
+
+        // Only the sender's own sent row counts, not another member's that carries an id asked for.
+        assertEquals(listOf(CLIENT_HEX), dao.observeSentClientIds(SENDER_HEX, ids).first())
+    }
+
     // region Send order
 
     /** A send tapped at [tapMs], as the composer writes it: keyed and timed by the tap. */

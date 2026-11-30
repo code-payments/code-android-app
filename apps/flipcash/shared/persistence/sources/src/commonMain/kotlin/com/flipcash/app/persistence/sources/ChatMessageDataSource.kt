@@ -239,6 +239,21 @@ class ChatMessageDataSource @Inject constructor(
             ) ?: flowOf(0)
         }.distinctUntilChanged()
 
+    /**
+     * Which of [clientIdHexes] [selfId] has on a sent row. A send whose request failed can still
+     * have reached the server; its echo, on a later resync say, sends the row, and it shows here.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeSentClientIds(selfId: ID, clientIdHexes: Set<String>): Flow<Set<String>> {
+        if (clientIdHexes.isEmpty()) return flowOf(emptySet())
+        return FlipcashDatabase.observeInstance().flatMapLatest { database ->
+            database?.chatMessageDao()
+                ?.observeSentClientIds(mapper.userIdHex(selfId), clientIdHexes.toList())
+                ?.map { it.toSet() }
+                ?: flowOf(emptySet())
+        }.distinctUntilChanged()
+    }
+
     /** The first stored message in [chatId] past [afterId] that [selfId] did not send, or `null`. */
     suspend fun firstNotSentByAfter(chatId: ChatId, selfId: ID, afterId: Long): Long? =
         db?.chatMessageDao()?.firstNotSentByAfter(

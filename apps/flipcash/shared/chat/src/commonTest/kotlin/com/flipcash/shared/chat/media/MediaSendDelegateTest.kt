@@ -38,6 +38,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.advanceTimeBy
@@ -320,6 +321,47 @@ class MediaSendDelegateTest {
         advanceTimeBy(MediaSendDelegate.SENDING_VISIBLE_MILLIS)
         runCurrent()
         assertEquals(MediaSendProgress.Sent, delegate.progressOf(ids[0]))
+    }
+
+    /** The request errs and the row fails; the server had the photo, and a resync brings its echo. */
+    @Test
+    fun `a failed photo whose echo later sends its row finishes as sent`() = runTest {
+        val sentRows = MutableStateFlow<Set<String>>(emptySet())
+        every { messageDataSource.observeSentClientIds(self, any()) } answers {
+            val asked = secondArg<Set<String>>()
+            sentRows.map { it intersect asked }
+        }
+        val (delegate, uploads) = delegate()
+        sendResult = { Result.failure(IOException("deadline")) }
+        val ids = delegate.sendMedia(chatId, listOf(stage(uploads, "a")), "", null).getOrThrow()
+        runCurrent()
+        assertEquals(MediaSendProgress.Failed(true), delegate.progressOf(ids[0]))
+
+        sentRows.value = setOf(ids[0])
+        runCurrent()
+
+        assertEquals(MediaSendProgress.Sent, delegate.progressOf(ids[0]))
+        assertNull(records[ids[0]])
+        assertEquals(1, sent.size) // settled by the echo, not by a second post
+    }
+
+    @Test
+    fun `a failed photo stays failed while only another photo's row is sent`() = runTest {
+        val sentRows = MutableStateFlow<Set<String>>(emptySet())
+        every { messageDataSource.observeSentClientIds(self, any()) } answers {
+            val asked = secondArg<Set<String>>()
+            sentRows.map { it intersect asked }
+        }
+        val (delegate, uploads) = delegate()
+        sendResult = { Result.failure(IOException("deadline")) }
+        val ids = delegate.sendMedia(chatId, listOf(stage(uploads, "a")), "", null).getOrThrow()
+        runCurrent()
+
+        sentRows.value = setOf("ffff")
+        runCurrent()
+
+        assertEquals(MediaSendProgress.Failed(true), delegate.progressOf(ids[0]))
+        assertNotNull(records[ids[0]])
     }
 
     @Test

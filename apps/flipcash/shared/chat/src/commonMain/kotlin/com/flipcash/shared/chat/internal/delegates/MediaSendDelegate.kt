@@ -33,6 +33,7 @@ import com.getcode.utils.hexEncodedString
 import com.getcode.utils.trace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -41,6 +42,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -58,6 +62,7 @@ import kotlin.time.Clock
  * What is queued is in `pending_media`, so a photo survives the process. The photo's own file and
  * state are [ChatMediaUploads]'; this decides what happens to the message around them.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 class MediaSendDelegate internal constructor(
     private val messaging: MessagingDelegate,
@@ -103,6 +108,22 @@ class MediaSendDelegate internal constructor(
     private val chips = MutableStateFlow<Map<String, String>>(emptyMap())
 
     private val inFlight = HashSet<String>()
+
+    init {
+        // A photo whose post failed can still have reached the server, and its echo, on a resync
+        // say, sends the row. Finish it as sent then, so the bubble stops offering a retry.
+        scope.launch {
+            stages
+                .map { stages -> stages.filterValues { it is Stage.Failed }.keys }
+                .distinctUntilChanged()
+                .flatMapLatest { failed ->
+                    val selfId = userManager.accountId
+                    if (failed.isEmpty() || selfId == null) flowOf(emptySet())
+                    else messageDataSource.observeSentClientIds(selfId, failed)
+                }
+                .collect { sent -> sent.forEach { hex -> finishSentAfterFailure(hex) } }
+        }
+    }
 
     override suspend fun sendMedia(
         chatId: ChatId,
@@ -381,6 +402,20 @@ class MediaSendDelegate internal constructor(
         scope.launch {
             delay(hold)
             stages.update { it + (record.clientIdHex to Stage.Sent) }
+        }
+    }
+
+    /** Finishes a failed photo whose row its echo has since sent, unless a retry has it. */
+    private suspend fun finishSentAfterFailure(hex: String) {
+        if (!synchronized(inFlight) { inFlight.add(hex) }) return
+        try {
+            if (stages.value[hex] !is Stage.Failed) return
+            pendingMedia.get(hex)?.let { record ->
+                discard(record, keepAs = record.storedBlobIdHex?.let { ChatPhoto.cacheKeyOf(BlobId(unhex(it))) })
+            }
+            stages.update { it + (hex to Stage.Sent) }
+        } finally {
+            synchronized(inFlight) { inFlight.remove(hex) }
         }
     }
 

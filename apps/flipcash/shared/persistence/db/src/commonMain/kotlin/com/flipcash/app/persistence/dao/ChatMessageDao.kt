@@ -500,6 +500,16 @@ interface ChatMessageDao {
         clientIdHexes: List<String>,
     ): List<ChatMessageEntity>
 
+    /**
+     * Which of [clientIdHexes] are on a `SENT` row from [senderIdHex]. The server copy that settles
+     * a send keeps its client id, so a send whose request failed shows here once its echo arrives.
+     */
+    @Query("""
+        SELECT pending_client_id_hex FROM chat_messages
+        WHERE sender_id_hex = :senderIdHex AND status = 'SENT' AND pending_client_id_hex IN (:clientIdHexes)
+    """)
+    fun observeSentClientIds(senderIdHex: String, clientIdHexes: List<String>): Flow<List<String>>
+
     /** Deletes the `SENDING` rows of [clientIdHexes], whose server copies are about to replace them. */
     @Query("""
         DELETE FROM chat_messages
