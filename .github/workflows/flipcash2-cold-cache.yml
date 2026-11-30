@@ -36,8 +36,9 @@ jobs:
   test:
     name: Flipcash2 tests, cold Gradle cache
     runs-on: ubuntu-24.04 # ruby/setup-ruby has no Ruby 2.7 build for ubuntu-26.04
-    # Flipcash2's test job took 34 minutes on 2026-11-26.
-    timeout-minutes: 75
+    # Flipcash2's test job took 32 minutes on 2026-11-26 with its dependency and build caches
+    # restored. This job restores neither and was still running after 62 minutes on its first run.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,6 +83,18 @@ jobs:
               exit 1
             fi
           done
+
+      # ci.yml's unit-test heap caps. ~/.gradle/gradle.properties overrides the project's
+      # gradle.properties, so the fastlane command below stays the same as Flipcash2's. With
+      # the project's -Xmx6g daemons the first run here lost its runner 62 minutes into the
+      # tests ("lost communication with the server"), as uncapped runs did on #1996.
+      - name: Cap JVM heaps
+        run: |
+          mkdir -p "$HOME/.gradle"
+          cat > "$HOME/.gradle/gradle.properties" <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true
+          kotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g
+          EOF
 
       # Same command as Flipcash2's test job, so the task list follows the fastlane lane.
       - name: Run tests
