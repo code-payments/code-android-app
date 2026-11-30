@@ -1,0 +1,90 @@
+name: Flipcash2 tests (cold cache)
+
+# Runs Flipcash2 Build and Deploy's `test` job on PRs that change how Gradle resolves
+# dependencies, with nothing restored into ~/.gradle or ~/.m2.
+#
+# Flipcash2 runs only on workflow_dispatch, and its `cache: gradle` key misses whenever
+# libs.versions.toml or a build script changes, so that job downloads every dependency from
+# scratch. The CI workflow restores code/cash's Gradle home, so a PR that breaks a download
+# still passes there. #2040 and #2051 both passed CI, merged, and then failed Flipcash2 on a
+# Maven Central 429: an android-all jar after #2040, the Node.js pom after #2051.
+#
+# Not a required check: a path-skipped required check never reports and blocks the merge.
+on:
+  pull_request:
+    paths:
+      - 'build-logic/**'
+      - 'buildSrc/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'kotlin-js-store/**'
+      - 'fastlane/Fastfile'
+      - '.github/actions/provision-config/**'
+      - '.github/workflows/flipcash2-cold-cache.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: flipcash2-cold-cache-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Flipcash2 tests, cold Gradle cache
+    runs-on: ubuntu-24.04 # ruby/setup-ruby has no Ruby 2.7 build for ubuntu-26.04
+    # Flipcash2's test job took 34 minutes on 2026-11-26.
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      # No `cache: gradle` here, and no setup-gradle or actions/cache step for Gradle.
+      - name: Setup Java env
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'corretto'
+
+      - name: Setup Ruby env
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: 2.7.2
+          bundler-cache: true
+
+      # Dependabot PRs get no repository secrets; the action falls back to placeholders that
+      # still compile.
+      - name: Provision config
+        uses: ./.github/actions/provision-config
+        with:
+          google-services: ${{ secrets.FLIPCASH2_GOOGLE_SERVICES }}
+          bugsnag-api-key: ${{ secrets.FLIPCASH_BUGSNAG_API_KEY }}
+          google-cloud-project-number: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
+          mixpanel-api-key: ${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}
+          coinbase-onramp-api-key: ${{ secrets.COINBASE_ONRAMP_API_KEY }}
+
+      # settings.gradle.kts lists mavenLocal(), so ~/.m2 counts as a cache too. Fails if a
+      # later edit restores either one.
+      - name: Check the dependency caches are empty
+        run: |
+          set -euo pipefail
+          for dir in "$HOME/.gradle/caches/modules-2" "$HOME/.m2/repository"; do
+            if [ -e "$dir" ]; then
+              echo "::error::$dir exists before the build; this check must start from an empty cache"
+              exit 1
+            fi
+          done
+
+      # Same command as Flipcash2's test job, so the task list follows the fastlane lane.
+      - name: Run tests
+        run: bundle exec fastlane android flipcash_tests
+        env:
+          SKIP_COVERAGE: "true"
