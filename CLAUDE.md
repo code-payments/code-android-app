@@ -95,6 +95,8 @@ Tests for gestures and pointer input replay the sequence a finger makes on the d
 
 After editing a build script, run one of its tasks with the configuration cache on before any `--no-configuration-cache` run. A run with the cache off says nothing about whether the script is cache-compatible.
 
+A timeout bounds the whole operation its budget covers (a receiver's `goAsync` window, a locked sheet), and its tests make each await in it never answer, the last one included. A notification reply's first bound covered its sign-in wait but not the send after it, so an offline reply still spun past the receiver's window.
+
 ## Namespaces
 
 - App: `com.flipcash.app.android` (no `applicationIdSuffix` — debug and release share the ID, so installing one replaces the other)
