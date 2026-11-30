@@ -465,10 +465,10 @@ interface ChatMessageDao {
     @Query("DELETE FROM chat_messages WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex AND message_id != :keepMessageId AND status != 'SENT'")
     suspend fun deletePendingExcept(chatIdHex: String, clientIdHex: String, keepMessageId: Long)
 
-    // A queued photo is excluded from this and from [deleteAllPending]: it can sit in SENDING for as
-    // long as an upload takes, while a refresh triggered by an earlier photo of the same batch
-    // arrives. Deleting it would drop a photo whose upload is still running. Its own confirmation
-    // settles it, see [confirmPendingMessage].
+    // A queued photo is excluded from this, so the rescue never replaces it: it can sit in SENDING
+    // for as long as an upload takes, while a refresh triggered by an earlier photo of the same
+    // batch arrives. Deleting it would drop a photo whose upload is still running. Its own
+    // confirmation settles it, see [confirmPendingMessage].
     @Query("""
         SELECT * FROM chat_messages
         WHERE chat_id_hex = :chatIdHex AND status = 'SENDING' AND pending_client_id_hex IS NOT NULL
@@ -477,25 +477,24 @@ interface ChatMessageDao {
     """)
     suspend fun getPendingRows(chatIdHex: String): List<ChatMessageEntity>
 
+    /** Deletes the `SENDING` rows of [clientIdHexes], whose server copies are about to replace them. */
     @Query("""
         DELETE FROM chat_messages
-        WHERE chat_id_hex = :chatIdHex AND status = 'SENDING'
-          AND (pending_client_id_hex IS NULL OR pending_client_id_hex NOT IN (SELECT client_id_hex FROM pending_media))
+        WHERE chat_id_hex = :chatIdHex AND status = 'SENDING' AND pending_client_id_hex IN (:clientIdHexes)
     """)
-    suspend fun deleteAllPending(chatIdHex: String)
+    suspend fun deleteReplacedPending(chatIdHex: String, clientIdHexes: List<String>)
 
     /**
      * Fails every row still marked `SENDING`, in every chat.
      *
-     * A send is only ever marked failed from the `onFailure` of the coroutine that issued it, so a
-     * process killed mid-send leaves its row `SENDING` on disk with nothing left alive to move it.
-     * The transcript shows that row spinning — retry is offered for `FAILED`, not `SENDING` — until
-     * the next refresh reaches [upsertAndClearPending] and deletes it, taking the user's text with
-     * it and offering no way to get it back.
+     * A send is only ever marked failed by the coroutine that issued it, so a process killed
+     * mid-send leaves its row `SENDING` on disk with nothing left alive to move it. The transcript
+     * shows that row spinning, since retry is offered for `FAILED`, not `SENDING`, until a refresh
+     * pairs it with a server copy in [upsertRescuingPending] and replaces it.
      *
-     * Run once per process before the first refresh. [deleteAllPending] is scoped to `SENDING` and
-     * spares `FAILED`, so a row swept here survives every later refresh and picks up the retry
-     * affordance that already exists. `pending_client_id_hex` is untouched, and it is what the retry
+     * Run once per process before the first refresh. The rescue only replaces `SENDING` rows, so a
+     * row swept here survives every later refresh and picks up the retry affordance that already
+     * exists. `pending_client_id_hex` is untouched, and it is what the retry
      * re-sends under — the same `client_message_id` the server dedupes on, so the re-send replaces
      * the original rather than duplicating it.
      *
@@ -660,16 +659,14 @@ interface ChatMessageDao {
     )
     suspend fun restampUnsent(chatIdHex: String, clientIdHex: String, timestampMs: Long)
 
-    @Transaction
-    suspend fun upsertAndClearPending(chatIdHex: String, entities: List<ChatMessageEntity>) {
-        deleteAllPending(chatIdHex)
-        upsert(entities)
-    }
-
     /**
-     * [upsertAndClearPending] for a write that carries the viewer's own messages. The ids of the
-     * pending rows it clears move onto the server copies that replace them, so a row keeps its
-     * item key from SENDING to SENT.
+     * [upsert] for a write that carries the viewer's own messages. A pending row paired with a
+     * server copy in [entities] is replaced by it, and its id moves onto that copy, so the row
+     * keeps its item key from SENDING to SENT.
+     *
+     * Only the paired rows go. A send whose copy is not in this write, typically one still in
+     * flight when the stream delivers an earlier send's copy, stays `SENDING` until its own
+     * confirm or failure settles it.
      *
      * The read and the write share this transaction. Read outside it, a send confirmed in between
      * keeps its id on the confirmed row while the rescue hands the same id to a second message.
@@ -703,10 +700,8 @@ interface ChatMessageDao {
             }
         }
         unmatched.zip(claimants).forEach { (row, claimant) -> rescued[claimant.messageId] = row.pendingClientIdHex!! }
-        upsertAndClearPending(
-            chatIdHex,
-            entities.map { entity -> rescued[entity.messageId]?.let { entity.copy(pendingClientIdHex = it) } ?: entity },
-        )
+        if (rescued.isNotEmpty()) deleteReplacedPending(chatIdHex, rescued.values.toList())
+        upsert(entities.map { entity -> rescued[entity.messageId]?.let { entity.copy(pendingClientIdHex = it) } ?: entity })
     }
 
     @Query("UPDATE chat_messages SET status = :status WHERE chat_id_hex = :chatIdHex AND pending_client_id_hex = :clientIdHex")

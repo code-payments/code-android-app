@@ -105,11 +105,11 @@ class PendingMediaDaoTest {
         messages.upsert(pendingRow("text", -20))
         media.upsert(entry("a"))
 
-        messages.upsertAndClearPending(CHAT_HEX, listOf(server(1)))
+        messages.upsertRescuingPending(CHAT_HEX, SENDER_HEX, listOf(server(1)))
 
         assertEquals(MessageStatus.SENDING, messages.getByClientId(CHAT_HEX, "a")?.status)
-        // The ordinary pending row is still cleared.
-        assertNull(messages.getByClientId(CHAT_HEX, "text"))
+        // The text row is still replaced: the server copy takes its id.
+        assertEquals(1L, messages.getByClientId(CHAT_HEX, "text")?.messageId)
     }
 
     @Test
