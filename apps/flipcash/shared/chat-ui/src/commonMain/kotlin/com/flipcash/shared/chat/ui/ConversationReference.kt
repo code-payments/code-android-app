@@ -50,7 +50,7 @@ data class ConversationReference(
     val awaitsInvites: Boolean = false,
     /** The chat's last-activity timestamp; drives recency sorting and the row's trailing timestamp. */
     val lastActivity: Instant? = null,
-    /** Messages past the viewer's READ pointer: 0 when read, null when unread by an unknown count. */
+    /** Messages past the viewer's READ pointer: 0 when read, null when unread with no number to show (a dot). */
     val unreadCount: Int? = 0,
     val isTyping: Boolean = false,
     /**

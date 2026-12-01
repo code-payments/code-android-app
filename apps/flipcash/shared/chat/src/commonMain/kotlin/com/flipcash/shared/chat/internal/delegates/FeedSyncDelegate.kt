@@ -37,6 +37,7 @@ import com.flipcash.shared.chat.internal.ChatStateHolder
 import com.flipcash.shared.chat.internal.UnreadBasis
 import com.flipcash.shared.chat.internal.isRenderable
 import com.flipcash.shared.chat.internal.isShareForSomeoneElse
+import com.flipcash.shared.chat.internal.readPointerNeedingStamp
 import com.flipcash.shared.chat.internal.selfReadPointer
 import com.flipcash.shared.chat.internal.unreadCount
 import com.flipcash.services.user.UserManager
@@ -260,13 +261,13 @@ class FeedSyncDelegate @Inject constructor(
         val members = memberDataSource.getMembersForChat(entity.chatIdHex)
         val lastMessage = entity.lastMessageId?.let { messageDataSource.getLatestVisible(entity.chatIdHex) }
         val metadata = metadataDataSource.toMetadata(entity, members, lastMessage)
+        val basis = unreadBasis(metadata, entity.chatIdHex, selfId)
         // Only a pointer without a stamp of its own needs the one on the message it names.
-        val readPointer = selfReadPointer(metadata, selfId)?.takeIf { it.unreadSeq == null }?.value
+        val readPointer = readPointerNeedingStamp(metadata, selfId, basis)
         val readStamp = readPointer?.let {
             messageDataSource.getUnreadSeq(entity.chatIdHex, it)
                 ?: stateHolder.state.value.fetchedReadStamps[metadata.chatId to it]
         }
-        val basis = unreadBasis(metadata, entity.chatIdHex, selfId)
         val count = unreadCount(metadata, selfId, basis) { id -> readStamp.takeIf { id == readPointer } }
         return ChatSummary(metadata = metadata, unreadCount = count)
     }
@@ -370,13 +371,12 @@ class FeedSyncDelegate @Inject constructor(
         val selfPhone = userManager.profile?.verifiedPhoneNumber
         for (metadata in feed) {
             if (!isRenderable(metadata, selfId, selfPhone)) continue
-            val readPointer = selfReadPointer(metadata, selfId)?.value ?: continue
+            // A read chat, or one counted without a lookup, needs no stamp. A chat that shows a dot
+            // because its newest message doesn't count needs none either: its count is known.
+            val readPointer = readPointerNeedingStamp(metadata, selfId, state.unreadBases[metadata.chatId]) ?: continue
             val key = metadata.chatId to readPointer
             if (state.readStampAt(metadata.chatId, readPointer) != null) continue
             if (key in readStampsNotFound) continue
-            // With no stamp to look up, only a chat that is unread by its ids counts as unknown;
-            // a read chat needs no stamp.
-            if (unreadCount(metadata, selfId, state.unreadBases[metadata.chatId]) { null } != null) continue
             if (!readStampsInFlight.add(key)) continue
 
             scope.launch {
@@ -430,14 +430,14 @@ class FeedSyncDelegate @Inject constructor(
         )
         val counted = renderable.map { it.withSelfReadPointer(selfId, written[it.chatId]) }
         val wanted = counted.mapNotNull { chat ->
-            val readPointer = selfReadPointer(chat, selfId)?.value ?: return@mapNotNull null
             val chatIdHex = metadataDataSource.chatIdHex(chat.chatId)
+            // Read, or counted without a lookup: nothing to fetch.
+            val readPointer = readPointerNeedingStamp(chat, selfId, unreadBasis(chat, chatIdHex, selfId))
+                ?: return@mapNotNull null
             val key = chat.chatId to readPointer
             when {
                 state.readStampAt(chat.chatId, readPointer) != null -> null
                 key in readStampsNotFound -> null
-                // Read, or counted without a lookup: nothing to fetch.
-                unreadCount(chat, selfId, unreadBasis(chat, chatIdHex, selfId)) { null } != null -> null
                 messageDataSource.getUnreadSeq(chatIdHex, readPointer) != null -> null
                 else -> key
             }
@@ -472,8 +472,9 @@ class FeedSyncDelegate @Inject constructor(
     /**
      * This chat with [pointer], the READ pointer the write will leave on the signed-in user's row,
      * in place of the server's copy. The two differ when the row's own pointer is further ahead or
-     * at the same message: the copy replaces it only when further ahead. The lookups are planned
-     * for the row the list will count from, stamp or no stamp.
+     * at the same message: the copy replaces it only when further ahead, and at the same message
+     * only fills a stamp the row lacks. The lookups are planned for the row the list will count
+     * from, stamp or no stamp.
      */
     private fun ChatMetadata.withSelfReadPointer(selfId: ID, pointer: MessagePointer?): ChatMetadata {
         val self = members.firstOrNull { it.userId == selfId } ?: return this

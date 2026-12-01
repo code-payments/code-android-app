@@ -165,13 +165,26 @@ class ChatMemberDaoTest {
         assertEquals(stampedPointer(8, unreadSeq = null), storedRead())
     }
 
+    // A pointer stored before the server recorded unread_seq picks it up from the next copy at the
+    // same message, so an upgraded install stops fetching the pointed-at message without waiting
+    // for the pointer to move.
     @Test
-    fun `upsert of an equal copy keeps the held pointer whole, stamp or not`() = runTest {
+    fun `upsert of an equal copy fills a missing unread_seq`() = runTest {
         dao.upsert(member(stampedPointer(5, unreadSeq = null)))
 
         dao.upsert(member(stampedPointer(5, unreadSeq = 3)))
 
-        assertEquals(stampedPointer(5, unreadSeq = null), storedRead())
+        assertEquals(stampedPointer(5, unreadSeq = 3), storedRead())
+    }
+
+    @Test
+    fun `upsert of an equal copy never replaces a held unread_seq`() = runTest {
+        dao.upsert(member(stampedPointer(5, unreadSeq = 3)))
+
+        dao.upsert(member(stampedPointer(5, unreadSeq = 4)))
+        dao.upsert(member(stampedPointer(5, unreadSeq = null)))
+
+        assertEquals(stampedPointer(5, unreadSeq = 3), storedRead())
     }
 
     @Test
@@ -186,6 +199,15 @@ class ChatMemberDaoTest {
     @Test
     fun `advancePointer sets the value and unread_seq together`() = runTest {
         dao.upsert(member(stampedPointer(5, unreadSeq = 3)))
+
+        dao.advancePointer(CHAT_HEX, SELF_HEX, stampedPointer(9, unreadSeq = 7))
+
+        assertEquals(stampedPointer(9, unreadSeq = 7), storedRead())
+    }
+
+    @Test
+    fun `advancePointer to the held value fills a missing unread_seq`() = runTest {
+        dao.upsert(member(stampedPointer(9, unreadSeq = null)))
 
         dao.advancePointer(CHAT_HEX, SELF_HEX, stampedPointer(9, unreadSeq = 7))
 

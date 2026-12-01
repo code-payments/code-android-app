@@ -72,9 +72,10 @@ class ChatMemberDataSource @Inject constructor(
     /**
      * The READ pointer [selfId]'s row in each chat of [incoming] will hold once that chat's server
      * copy is written over it: the row's own pointer merged with the copy by [mergePointer], the
-     * rule the write applies. Null for a chat where neither has one. An equal or older copy is
-     * ignored whole, so a result can be the held pointer, with or without the stamp the copy
-     * carries. One read covers every chat.
+     * rule the write applies. Null for a chat where neither has one. An older copy is ignored
+     * whole, and a copy at the held message only fills a stamp the row lacks, so a row ahead of
+     * the server keeps no stamp until its own advance or a later copy brings one. One read covers
+     * every chat.
      */
     suspend fun selfReadPointersAfterWrite(
         selfId: ID,
