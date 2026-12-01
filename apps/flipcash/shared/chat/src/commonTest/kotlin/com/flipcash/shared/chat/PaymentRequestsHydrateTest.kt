@@ -45,7 +45,11 @@ class PaymentRequestsHydrateTest {
     private val crypto = mockk<GroupContentCrypto>()
     private val controller = mockk<PaymentRequestController>()
 
-    private fun request(text: PaymentRequestText = PaymentRequestText.Plain("Dinner", "Tacos"), version: Long = 1) =
+    private fun request(
+        text: PaymentRequestText = PaymentRequestText.Plain("Dinner", "Tacos"),
+        version: Long = 1,
+        id: List<Byte> = this.id,
+    ) =
         PaymentRequest(
             id = id,
             creator = List(16) { 1 },
@@ -65,6 +69,14 @@ class PaymentRequestsHydrateTest {
         )
 
     private val stored = request()
+
+    private val sealed = PaymentRequestText.Encrypted(
+        PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305, ByteArray(24) { 7 }, ByteArray(40) { 9 },
+    )
+
+    private fun decryptNeverAnswers() {
+        coEvery { crypto.openPaymentRequestText(any(), any(), any(), any()) } coAnswers { awaitCancellation() }
+    }
 
     private fun requests(fetched: List<PaymentRequest> = emptyList()): PaymentRequests {
         coEvery { controller.getChatPaymentRequests(any(), any(), any()) } returns
@@ -115,16 +127,43 @@ class PaymentRequestsHydrateTest {
 
     @Test
     fun `opening stored text that never answers holds the first emission for 250 ms and no longer`() = runTest {
-        val sealed = PaymentRequestText.Encrypted(
-            PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305, ByteArray(24) { 7 }, ByteArray(40) { 9 },
-        )
-        coEvery { store.inChat(chatId) } returns listOf(request(text = sealed))
-        coEvery { crypto.openPaymentRequestText(any(), any(), any(), any()) } coAnswers { awaitCancellation() }
+        val unopened = request(text = sealed)
+        coEvery { store.inChat(chatId) } returns listOf(unopened)
+        decryptNeverAnswers()
         val requests = requests()
 
         val started = currentTime
-        assertEquals(emptyList(), requests.inChat(chatId).first())
+        assertEquals(listOf(unopened), requests.inChat(chatId).first())
         assertEquals(250, currentTime - started)
+    }
+
+    @Test
+    fun `stored text that never opens doesn't hold back a readable request`() = runTest {
+        val unopened = request(text = sealed)
+        val readable = request(id = List(16) { 4 })
+        coEvery { store.inChat(chatId) } returns listOf(unopened, readable)
+        decryptNeverAnswers()
+        val requests = requests()
+
+        val started = currentTime
+        val transcript = async { requests.inChat(chatId).first() }
+        runCurrent()
+
+        assertEquals(readable, requests.state.value[readable.id])
+        assertEquals(setOf(unopened, readable), transcript.await().toSet())
+        assertEquals(250, currentTime - started)
+    }
+
+    @Test
+    fun `stored text this device holds the key for is open in the first emission`() = runTest {
+        val text = PaymentRequestText.Plain("Dinner", "Tacos")
+        coEvery { store.inChat(chatId) } returns listOf(request(text = sealed))
+        coEvery { crypto.openPaymentRequestText(chatId, any(), sealed, true) } returns Result.success(text)
+        val requests = requests()
+
+        val started = currentTime
+        assertEquals(text, requests.inChat(chatId).first().single().split?.text)
+        assertEquals(0, currentTime - started)
     }
 
     @Test

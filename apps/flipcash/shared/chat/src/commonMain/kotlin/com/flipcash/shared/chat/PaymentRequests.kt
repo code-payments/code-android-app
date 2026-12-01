@@ -348,8 +348,9 @@ class PaymentRequests @Inject constructor(
     suspend fun clearStored() = store.clear()
 
     /**
-     * Loads [chatId]'s stored requests into the map, once per session. Their text is opened only
-     * with a key this device holds; what that leaves sealed, [openHeld] opens. They merge like
+     * Loads [chatId]'s stored requests into the map, once per session. Each lands as stored, then
+     * its text is opened in place, only with a key this device holds, so one whose text is slow to
+     * open doesn't hold back the rest; what that leaves sealed, [openHeld] opens. They merge like
      * fetched copies, so a newer one already held stays, and they are not written back. A store
      * that fails leaves the map as it was.
      *
@@ -363,8 +364,17 @@ class PaymentRequests @Inject constructor(
             if (chatId in hydrated.value) return
             val stored = storeCatching { store.inChat(chatId) }
             if (stored != null) {
-                val opened = stored.map { open(it, localOnly = true) }
-                requests.update { held -> opened.fold(held, ::merge) }
+                requests.update { held -> stored.fold(held, ::merge) }
+                coroutineScope {
+                    stored.filter { it.split?.text is PaymentRequestText.Encrypted }.forEach { request ->
+                        launch {
+                            val opened = open(request, localOnly = true)
+                            if (opened.split?.text !is PaymentRequestText.Encrypted) {
+                                requests.update { held -> merge(held, opened) }
+                            }
+                        }
+                    }
+                }
             }
             hydrated.update { it.plusElement(chatId) }
         }
