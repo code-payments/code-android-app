@@ -38,8 +38,10 @@ class LoadHistoryThroughTest {
             if (id in stored) message(id) else null
         }
         coEvery { source.oldestMessageId(chatId) } answers { stored.firstOrNull() }
-        coEvery { source.upsert(chatId, any()) } answers {
-            stored += secondArg<List<ChatMessage>>().map { it.messageId }
+        // No gap open; HistoryGapScenarioTest covers paging through one.
+        coEvery { source.historyGap(chatId) } returns null
+        coEvery { source.storeOlderPage(chatId, any(), any()) } answers {
+            stored += thirdArg<List<ChatMessage>>().map { it.messageId }
         }
     }
 

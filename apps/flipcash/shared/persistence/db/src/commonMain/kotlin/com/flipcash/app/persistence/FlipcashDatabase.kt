@@ -21,6 +21,7 @@ import com.flipcash.app.persistence.dao.BlockedUserDao
 import com.flipcash.app.persistence.dao.ChatArchiveDao
 import com.flipcash.app.persistence.dao.ChatMarkedUnreadDao
 import com.flipcash.app.persistence.dao.ChatDraftDao
+import com.flipcash.app.persistence.dao.ChatHistoryGapDao
 import com.flipcash.app.persistence.dao.ChatMemberDao
 import com.flipcash.app.persistence.dao.ChatMessageDao
 import com.flipcash.app.persistence.dao.ChatMetadataDao
@@ -37,6 +38,7 @@ import com.flipcash.app.persistence.entities.BlockedUserEntity
 import com.flipcash.app.persistence.entities.ChatArchiveEntity
 import com.flipcash.app.persistence.entities.ChatMarkedUnreadEntity
 import com.flipcash.app.persistence.entities.ChatDraftEntity
+import com.flipcash.app.persistence.entities.ChatHistoryGapEntity
 import com.flipcash.app.persistence.entities.ChatMemberEntity
 import com.flipcash.app.persistence.entities.ChatMessageEntity
 import com.flipcash.app.persistence.entities.ChatMetadataEntity
@@ -79,6 +81,7 @@ import kotlin.jvm.Synchronized
         PendingMediaEntity::class,
         PaymentRequestEntity::class,
         GroupKeyEnvelopeEntity::class,
+        ChatHistoryGapEntity::class,
     ],
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = FlipcashDatabase.Migration1To2::class),
@@ -155,8 +158,11 @@ import kotlin.jvm.Synchronized
         // chat_metadata.archived_at_epoch_ms (nullable), the server's archive; chat_archive.archived
         // (default 1), so the local archive stored before this version becomes archives to upload.
         AutoMigration(from = 53, to = 54, spec = FlipcashDatabase.Migration53To54::class),
+        // The chat_history_gap table, an AutoMigration so the upgrade keeps the stored transcript
+        // the gap describes.
+        AutoMigration(from = 54, to = 55), // chat_history_gap table
     ],
-    version = 54,
+    version = 55,
 )
 @TypeConverters(TokenTypeConverters::class, ChatTypeConverters::class)
 @ConstructedBy(FlipcashDatabaseConstructor::class)
@@ -179,6 +185,7 @@ abstract class FlipcashDatabase : RoomDatabase() {
     abstract fun pendingMediaDao(): PendingMediaDao
     abstract fun paymentRequestDao(): PaymentRequestDao
     abstract fun groupKeyEnvelopeDao(): GroupKeyEnvelopeDao
+    abstract fun chatHistoryGapDao(): ChatHistoryGapDao
 
     class Migration1To2 : Migration(1, 2), AutoMigrationSpec {
         override fun migrate(connection: SQLiteConnection) {

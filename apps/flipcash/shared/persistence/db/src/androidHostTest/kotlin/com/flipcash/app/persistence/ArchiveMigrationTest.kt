@@ -117,7 +117,7 @@ class ArchiveMigrationTest {
                 .build()
             val db = room.openHelper.writableDatabase
 
-            assertEquals(54, db.version)
+            assertEquals(55, db.version)
             assertEquals(1L, db.long("SELECT archived FROM chat_archive WHERE chat_id_hex = 'aa'"))
             assertEquals(1000L, db.long("SELECT archived_at FROM chat_archive WHERE chat_id_hex = 'aa'"))
             assertEquals(0L, db.long("SELECT COUNT(*) FROM chat_metadata WHERE archived_at_epoch_ms IS NOT NULL"))

@@ -58,6 +58,8 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.bundles.unit.testing)
             implementation(libs.robolectric)
+            // The history gap scenarios open the real database in memory.
+            implementation(libs.androidx.room.runtime)
         }
     }
 }

@@ -31,19 +31,29 @@ class ChatMessageRemoteMediator(
         state: PagingState<Int, ChatMessageEntity>,
     ): MediatorResult {
         return try {
-            val token = when (loadType) {
+            val before: Long? = when (loadType) {
                 LoadType.REFRESH -> null
                 LoadType.PREPEND -> return MediatorResult.Success(endOfPaginationReached = true)
                 LoadType.APPEND -> {
-                    val lastItem = state.lastItemOrNull()
-                        ?: return MediatorResult.Success(endOfPaginationReached = true)
-                    lastItem.messageId.toPagingToken()
+                    // An open gap hides the rows under it, so paging back starts at its upper bound.
+                    val gap = dataSource.historyGap(chatId)
+                    if (gap != null) {
+                        gap.beforeId
+                    } else {
+                        val lastItem = state.lastItemOrNull()
+                            ?: return MediatorResult.Success(endOfPaginationReached = true)
+                        // Ids start at 1 with none skipped, so message 1 stored is the whole chat.
+                        if (dataSource.oldestServerMessageId(chatId) == 1L) {
+                            return MediatorResult.Success(endOfPaginationReached = true)
+                        }
+                        lastItem.messageId
+                    }
                 }
             }
 
             val queryOptions = QueryOptions(
                 limit = state.config.pageSize,
-                token = token,
+                token = before?.toPagingToken(),
                 descending = true,
             )
 
@@ -51,16 +61,22 @@ class ChatMessageRemoteMediator(
                 .getOrElse { error ->
                     // The server answers a page past the oldest message with NOT_FOUND, not an empty page.
                     if (error is GetMessagesError.NotFound) {
+                        if (before != null && dataSource.historyGap(chatId) != null) {
+                            withContext(Dispatchers.IO) { dataSource.storeOlderPage(chatId, before, emptyList()) }
+                        }
                         return MediatorResult.Success(endOfPaginationReached = true)
                     }
                     throw error
                 }
 
-            withContext(Dispatchers.IO) {
-                dataSource.upsert(chatId, messages)
+            val gapOpen = withContext(Dispatchers.IO) {
+                dataSource.storeOlderPage(chatId, before, messages)
+                dataSource.historyGap(chatId) != null
             }
 
-            MediatorResult.Success(endOfPaginationReached = messages.size < state.config.pageSize)
+            // A short page that leaves the gap open is not the start of the chat: the next fetch
+            // below the gap answers empty, and that closes it.
+            MediatorResult.Success(endOfPaginationReached = messages.size < state.config.pageSize && !gapOpen)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

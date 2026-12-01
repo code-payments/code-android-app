@@ -543,7 +543,7 @@ class ChatOpenSyncTest {
         runTest(testDispatchers.dispatcher) {
             val order = mutableListOf<String>()
             every { reactionsDelegate.markCarried(chat, any()) } answers { order += "marked" }
-            coEvery { messageDataSource.upsert(chat, any()) } answers { order += "stored" }
+            coEvery { messageDataSource.writePrepared(any()) } answers { order += "stored" }
 
             open()
 
