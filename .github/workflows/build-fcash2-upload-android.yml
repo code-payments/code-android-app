@@ -84,6 +84,17 @@ jobs:
       - name: Setup Coinbase OnRamp API Key
         run: echo COINBASE_ONRAMP_API_KEY=${{ secrets.COINBASE_ONRAMP_API_KEY }} >> ./local.properties
 
+      # The heap caps from ci.yml's "Unit tests" job, which explains them. Without them the Gradle
+      # and Kotlin daemons may each grow to gradle.properties' 6 GB beside four 2 GB test JVMs on a
+      # 16 GB runner. The user-home file overrides the project's gradle.properties.
+      - name: Cap Gradle heaps
+        run: |
+          mkdir -p ~/.gradle
+          cat >> ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true
+          kotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g
+          EOF
+
       - name: Run tests
         run: bundle exec fastlane android flipcash_tests
         env:
