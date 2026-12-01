@@ -84,6 +84,13 @@ internal data class NewRequestDraft(
             }
         }
 
+    /** The draft without the members [roster] no longer has, listed or selected. The creator stays. */
+    fun keeping(roster: List<ChatMember>): NewRequestDraft {
+        val present = roster.mapTo(mutableSetOf()) { it.userId }
+        val stays = { id: ID -> id == viewerId || id in present }
+        return copy(members = members.filter(stays), selected = selected.filterTo(mutableSetOf(), stays))
+    }
+
     /** [selected] with [member] checked or unchecked, or null when checking them would make a 101st share. */
     fun toggled(member: ID): Set<ID>? = when {
         member in selected -> selected.minusElement(member)

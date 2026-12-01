@@ -54,6 +54,7 @@ import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 import javax.inject.Inject
+import kotlin.math.roundToLong
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -192,7 +193,9 @@ internal class RequestMoneyViewModel @Inject constructor(
     fun amountEntered() {
         val entered = amountDelegate.state.value.enteredAmount
         if (entered <= 0.0) return
-        val amount = Fiat(entered, currency)
+        // Rounded, not truncated: 2.01 as a Double is 2.00999…, and a share a quark short of a whole
+        // cent is rejected as Invalid Shares (a collection's as Invalid Amount).
+        val amount = Fiat(quarks = (entered * Fiat.MULTIPLIER).roundToLong(), currencyCode = currency)
         if (_state.value.collections) return confirmCollection(amount)
         val viewerId = userManager.accountId ?: return
         val chatId = _state.value.chatId ?: return
@@ -364,7 +367,11 @@ internal class RequestMoneyViewModel @Inject constructor(
             is CreatePaymentRequestError.Denied -> R.string.error_description_requestDenied
             is CreatePaymentRequestError.InvalidEndsAt -> R.string.error_description_requestEndsAt
             is CreatePaymentRequestError.InvalidShares -> {
-                rosters.load(chatId)
+                // Select People lists only the reloaded roster, so a member who left can't be
+                // unchecked there; drop them from the draft or every retry names them again.
+                rosters.load(chatId).onSuccess { roster ->
+                    _state.update { it.copy(draft = it.draft?.keeping(roster)) }
+                }
                 R.string.error_description_requestShares
             }
             is CreatePaymentRequestError.InvalidCurrency -> R.string.error_description_requestCurrency
