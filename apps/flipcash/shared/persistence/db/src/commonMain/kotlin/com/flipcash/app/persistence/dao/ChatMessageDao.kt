@@ -41,6 +41,12 @@ private const val COUNTS_AS_UNREAD =
 /** One row of [ChatMessageDao.getUncountedShareIds]. */
 data class MessageIdRow(@ColumnInfo(name = "message_id") val messageId: Long)
 
+/** One row of [ChatMessageDao.getNewestVouchedBelow] and [ChatMessageDao.getNewestBelow]. */
+data class StoredMessageRow(
+    @ColumnInfo(name = "message_id") val messageId: Long,
+    @ColumnInfo(name = "event_sequence") val eventSequence: Long,
+)
+
 /** Keys per statement in [ChatMessageDao.getUnreadSeqs]: two bind variables each, under 999. */
 internal const val UNREAD_SEQ_CHUNK = 400
 
@@ -61,8 +67,19 @@ interface ChatMessageDao {
      * `message_id` breaks ties because `timestamp_epoch_ms` alone is not a total order: messages
      * sent in a burst, or stamped from one server clock read, share a millisecond. A paged read
      * re-queries per page, so an unstable order there duplicates or skips a row across the seam.
+     *
+     * While the chat has an open `chat_history_gap`, rows below its `before_id` are left out: they
+     * are not contiguous with the page above, so showing them would hide the hole. A pending send
+     * (negative id) always shows. The floor is a subquery so the pager invalidates when the gap
+     * moves or closes.
      */
-    @Query("SELECT * FROM chat_messages WHERE chat_id_hex = :chatIdHex AND (encryption_state IS NULL OR encryption_state != 'KEY_PENDING') ORDER BY timestamp_epoch_ms DESC, message_id DESC")
+    @Query(
+        "SELECT * FROM chat_messages WHERE chat_id_hex = :chatIdHex " +
+            "AND (encryption_state IS NULL OR encryption_state != 'KEY_PENDING') " +
+            "AND (message_id < 0 OR message_id >= " +
+            "COALESCE((SELECT before_id FROM chat_history_gap WHERE chat_id_hex = :chatIdHex), 0)) " +
+            "ORDER BY timestamp_epoch_ms DESC, message_id DESC"
+    )
     fun observeMessagesPaged(chatIdHex: String): PagingSource<Int, ChatMessageEntity>
 
     /**
@@ -93,9 +110,47 @@ interface ChatMessageDao {
     @Query("SELECT MAX(message_id) FROM chat_messages WHERE chat_id_hex = :chatIdHex AND message_id > 0")
     suspend fun getNewestMessageId(chatIdHex: String): Long?
 
+    /** The ids of the newest [limit] server messages in [chatIdHex], newest first. */
+    @Query("SELECT message_id FROM chat_messages WHERE chat_id_hex = :chatIdHex AND message_id > 0 ORDER BY message_id DESC LIMIT :limit")
+    suspend fun getNewestMessageIds(chatIdHex: String, limit: Int): List<Long>
+
     /** The lowest message id stored for [chatIdHex], where paging back toward older history resumes. */
     @Query("SELECT MIN(message_id) FROM chat_messages WHERE chat_id_hex = :chatIdHex")
     suspend fun getOldestMessageId(chatIdHex: String): Long?
+
+    /**
+     * The lowest server-assigned message id stored for [chatIdHex], or `null` when there is none.
+     * Pending sends (negative ids) are excluded: a stored id of 1 is the chat's first message.
+     */
+    @Query("SELECT MIN(message_id) FROM chat_messages WHERE chat_id_hex = :chatIdHex AND message_id >= 1")
+    suspend fun getOldestServerMessageId(chatIdHex: String): Long?
+
+    /**
+     * The newest stored row below [pageOldest] whose event sequence [heldCursor] covers, the stored
+     * history a newest page can anchor its gap on. An event sequence of 0 is never vouched.
+     */
+    @Query(
+        "SELECT message_id, event_sequence FROM chat_messages WHERE chat_id_hex = :chatIdHex " +
+            "AND message_id >= 1 AND message_id < :pageOldest " +
+            "AND event_sequence > 0 AND event_sequence <= :heldCursor " +
+            "ORDER BY message_id DESC LIMIT 1"
+    )
+    suspend fun getNewestVouchedBelow(chatIdHex: String, pageOldest: Long, heldCursor: Long): StoredMessageRow?
+
+    /** The newest stored server row below [pageOldest], vouched or not. */
+    @Query(
+        "SELECT message_id, event_sequence FROM chat_messages WHERE chat_id_hex = :chatIdHex " +
+            "AND message_id >= 1 AND message_id < :pageOldest " +
+            "ORDER BY message_id DESC LIMIT 1"
+    )
+    suspend fun getNewestBelow(chatIdHex: String, pageOldest: Long): StoredMessageRow?
+
+    /** Deletes [chatIdHex]'s server rows with ids in `fromId until untilId`. Pending sends stay. */
+    @Query(
+        "DELETE FROM chat_messages WHERE chat_id_hex = :chatIdHex " +
+            "AND message_id >= MAX(:fromId, 1) AND message_id < :untilId"
+    )
+    suspend fun deleteIdRange(chatIdHex: String, fromId: Long, untilId: Long)
 
     /**
      * The newest message that still has content — tombstones skipped, and so is a message whose

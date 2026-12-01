@@ -485,7 +485,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             }
 
             is ChatAction.RefreshReactionIds -> {
-                viewModel.dispatchEvent(ChatViewModel.Event.RefreshReactionIds(action.messageIds))
+                viewModel.dispatchEvent(ChatViewModel.Event.RefreshReactionIds(action.messageIds, action.newestWindow))
             }
 
             // Keyboard first, so the confirm sheet or the balance modal rises over a settled chat.

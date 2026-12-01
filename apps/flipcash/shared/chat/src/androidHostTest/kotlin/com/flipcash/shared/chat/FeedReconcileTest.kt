@@ -194,6 +194,23 @@ class FeedReconcileTest {
         }
 
     @Test
+    fun `a foreground after a stop during the launch sync fetches again`() =
+        runTest(testDispatchers.dispatcher) {
+            loggedIn { subject ->
+                // The stop clears the heads, so the launch read in flight records none and a
+                // trailing fetch brings them back.
+                subject.onStop(mockk<LifecycleOwner>(relaxed = true))
+                subject.onStart(mockk<LifecycleOwner>(relaxed = true))
+                runCurrent()
+                groupGate.complete(Unit)
+                runCurrent()
+
+                coVerify(exactly = 2) { chatController.getDmChatFeed(ChatType.CONTACT_DM, any()) }
+                coVerify(exactly = 2) { groupFeedDelegate.fetchGroupFeed() }
+            }
+        }
+
+    @Test
     fun `a push during an in-flight sync queues exactly one trailing fetch`() = runTest(testDispatchers.dispatcher) {
         loggedIn { subject ->
             subject.refreshFeed()

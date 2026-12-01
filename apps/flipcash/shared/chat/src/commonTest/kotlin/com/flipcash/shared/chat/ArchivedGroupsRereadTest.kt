@@ -111,7 +111,7 @@ class ArchivedGroupsRereadTest {
 
             coVerify { controller.getGroupChatFeed(match { it.token == secondPage }, ChatFolder.ARCHIVED) }
             coVerify { feedDelegate.writeFeed(listOf(group(first), group(second))) }
-            coVerify { messagingDelegate.loadMessages(first) }
-            coVerify { messagingDelegate.loadMessages(second) }
+            coVerify { messagingDelegate.loadNewestPage(first, any()) }
+            coVerify { messagingDelegate.loadNewestPage(second, any()) }
         }
 }

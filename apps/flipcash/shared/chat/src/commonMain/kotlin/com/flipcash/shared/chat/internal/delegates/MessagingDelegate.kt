@@ -22,6 +22,7 @@ import com.flipcash.app.persistence.sources.ChatMemberDataSource
 import com.flipcash.app.persistence.sources.ChatMessageDataSource
 import com.flipcash.app.persistence.sources.ChatMetadataDataSource
 import com.flipcash.app.persistence.sources.IncomingMessageOpener
+import com.flipcash.app.persistence.sources.inChatTransaction
 import com.flipcash.services.chat.MessageEncryption
 import com.flipcash.app.persistence.sources.mediator.ChatMessageRemoteMediator
 import com.flipcash.services.controllers.ChatController
@@ -45,6 +46,7 @@ import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.services.models.DeleteMessageError
 import com.flipcash.services.models.EditMessageError
 import com.flipcash.services.models.GetChatError
+import com.flipcash.services.models.GetMessagesError
 import com.flipcash.services.models.QueryOptions
 import com.flipcash.services.models.UserProfile
 import com.flipcash.shared.chat.ChatHydration
@@ -56,6 +58,9 @@ import com.flipcash.shared.chat.PinnedMessages
 import com.flipcash.shared.chat.UnreadBoundary
 import com.flipcash.shared.chat.internal.ChatStateHolder
 import com.flipcash.shared.chat.internal.OutgoingEncryption
+import com.flipcash.shared.chat.internal.StoredRow
+import com.flipcash.shared.chat.internal.seatNewestPage
+import com.flipcash.shared.chat.internal.storedNewestBelowPage
 import com.flipcash.shared.chat.media.ChatMediaText
 import com.flipcash.shared.chat.replacingText
 import com.flipcash.services.user.UserManager
@@ -69,7 +74,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -222,22 +226,36 @@ class MessagingDelegate @Inject constructor(
     }
 
     override suspend fun loadHistoryThrough(chatId: ChatId, messageId: Long): Boolean {
-        if (messageDataSource.getMessage(chatId, messageId) != null) return true
-        var oldest = messageDataSource.oldestMessageId(chatId)
+        // A row under an open gap is stored but not shown, and the rows above it are not contiguous
+        // with it, so paging back starts at the gap's upper bound.
+        val gap = messageDataSource.historyGap(chatId)
+        val underGap = gap != null && messageId < gap.beforeId
+        if (!underGap && messageDataSource.getMessage(chatId, messageId) != null) return true
+        var oldest = gap?.beforeId ?: messageDataSource.oldestMessageId(chatId)
         var loaded = 0
         while (loaded < MAX_HISTORY_LOAD) {
             // Already past it: the target is older than what is stored and was never sent back.
             if (oldest != null && oldest <= messageId) return false
+            val below = oldest
             val page = messagingController.getMessages(
                 chatId,
                 QueryOptions(
                     limit = HISTORY_PAGE_SIZE,
-                    token = oldest?.toPagingToken(),
+                    token = below?.toPagingToken(),
                     descending = true,
                 ),
-            ).getOrNull() ?: return false
-            if (page.isEmpty()) return false
-            messageDataSource.upsert(chatId, page)
+            ).getOrElse { error ->
+                // Nothing below: an open gap there closes, as paging back closes it.
+                if (error is GetMessagesError.NotFound && below != null) {
+                    messageDataSource.storeOlderPage(chatId, below, emptyList())
+                }
+                return false
+            }
+            if (page.isEmpty()) {
+                if (below != null) messageDataSource.storeOlderPage(chatId, below, emptyList())
+                return false
+            }
+            messageDataSource.storeOlderPage(chatId, below, page)
             loaded += page.size
             if (page.any { it.messageId <= messageId }) {
                 return messageDataSource.getMessage(chatId, messageId) != null
@@ -343,26 +361,58 @@ class MessagingDelegate @Inject constructor(
             .distinctUntilChanged()
     }
 
-    private val newestPageLoaded = MutableSharedFlow<ChatId>(extraBufferCapacity = 16)
+    /** [chatId]'s stored event-log cursor; 0 means its transcript was never loaded. */
+    internal suspend fun cursor(chatId: ChatId): Long = metadataDataSource.getLatestEventSequence(chatId)
 
-    override fun newestPageLoads(): Flow<ChatId> = newestPageLoaded
+    /** The ids of [chatId]'s newest [limit] stored messages, newest first. */
+    internal suspend fun newestMessageIds(chatId: ChatId, limit: Int): List<Long> =
+        messageDataSource.getNewestMessageIds(chatId, limit)
 
-    override suspend fun loadMessages(chatId: ChatId) {
+    /**
+     * Fetches and stores [chatId]'s newest page. Only for a chat never loaded (cursor 0) and for a
+     * delta the server answered with `ResetRequired`; every other load goes through the cursor rule
+     * in [com.flipcash.shared.chat.ChatCoordinator.loadMessages].
+     *
+     * @param beforeStore gets the page's message ids before they are stored, so whatever the
+     *   store's change notification wakes up already sees them.
+     * @return whether the page was stored.
+     */
+    internal suspend fun loadNewestPage(chatId: ChatId, beforeStore: (List<Long>) -> Unit = {}): Boolean =
         messagingController.getMessages(chatId)
             .onSuccess { messages ->
-                messageDataSource.upsert(chatId, messages)
-
-                // Seat the event-log cursor at the newest page's frontier. It is what marks this
-                // transcript as fetched, and it lets a following catch-up resume from head and
-                // append genuinely newer messages instead of re-pulling the whole history from
-                // sequence 0. Only ever advanced — a page older than the cursor must not rewind it.
-                // One write, and one that changes nothing when this page has nothing newer than
-                // what the feed already stored: the list rebuilds only for a real change.
+                beforeStore(messages.map { it.messageId })
+                val prepared = messageDataSource.prepare(mapOf(chatId to messages))
                 val head = messages.maxOfOrNull { it.eventSequence } ?: 0L
-                metadataDataSource.applyCatchUp(chatId, head, messages.maxByOrNull { it.messageId })
-                newestPageLoaded.tryEmit(chatId)
+                inChatTransaction {
+                    // Read before the cursor moves and in the same transaction as the writes: the
+                    // cursor held before this page is what vouches for the rows under it.
+                    val heldCursor = metadataDataSource.getLatestEventSequence(chatId)
+                    val pageOldest = messages.filter { it.messageId >= 1 }.minOfOrNull { it.messageId }
+                    val gap = pageOldest?.let { oldest ->
+                        val rows = messageDataSource.storedRowsBelow(chatId, oldest, heldCursor)
+                            .map { StoredRow(it.messageId, it.eventSequence) }
+                        seatNewestPage(storedNewestBelowPage(rows, heldCursor, oldest), oldest, head, heldCursor).gap
+                    }
+                    messageDataSource.writePrepared(prepared)
+                    if (gap != null) {
+                        messageDataSource.openHistoryGap(chatId, gap.after, gap.before)
+                    } else if (pageOldest != null) {
+                        // A page reaching the rows under an open gap fills it.
+                        val open = messageDataSource.historyGap(chatId)
+                        if (open != null && pageOldest <= open.afterId + 1) messageDataSource.closeHistoryGap(chatId)
+                    }
+
+                    // Seat the event-log cursor at the newest page's frontier. It is what marks this
+                    // transcript as fetched, and it lets a following catch-up resume from head and
+                    // append genuinely newer messages instead of re-pulling the whole history from
+                    // sequence 0. Only ever advanced — a page older than the cursor must not rewind it.
+                    // One write, and one that changes nothing when this page has nothing newer than
+                    // what the feed already stored: the list rebuilds only for a real change.
+                    metadataDataSource.applyCatchUp(chatId, head, messages.maxByOrNull { it.messageId })
+                }
+                messageDataSource.afterWrite(prepared)
             }
-    }
+            .isSuccess
 
     override suspend fun applyPushedMessage(chatId: ChatId, message: ChatMessage) {
         // A push can start the process, and its chat sync runs before soft login opens the per-user

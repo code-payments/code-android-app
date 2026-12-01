@@ -11,7 +11,10 @@ import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatHydration
 import com.flipcash.shared.chat.ChatMembership
+import com.flipcash.shared.chat.ChatMessageCall
 import com.flipcash.shared.chat.ChatState
+import com.flipcash.shared.chat.ChatSyncPlan
+import com.flipcash.shared.chat.ChatSyncTrigger
 import com.flipcash.shared.chat.FeaturedGroupsStore
 import com.flipcash.shared.payments.TipPaymentDelegate
 import com.getcode.manager.BottomBarManager
@@ -61,7 +64,7 @@ class ChatOpenTranscriptTest {
         coEvery { getPinnedMessages(any()) } returns Result.failure(IllegalStateException("no pins in this test"))
         every { observeMediaSendProgress() } returns kotlinx.coroutines.flow.emptyFlow()
         // No load ever lands unless a test emits one.
-        every { newestPageLoads() } returns MutableSharedFlow()
+        every { transcriptCatchUps() } returns MutableSharedFlow()
     }
     private val tipPaymentDelegate = mockk<TipPaymentDelegate>(relaxed = true)
     private val transactionController = mockk<TransactionController>(relaxed = true)
@@ -120,6 +123,7 @@ class ChatOpenTranscriptTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { chatCoordinator.loadMessages(any()) }
+        coVerify(exactly = 0) { chatCoordinator.syncChat(any(), any(), any()) }
     }
 
     @Test
@@ -151,7 +155,8 @@ class ChatOpenTranscriptTest {
         createViewModel().dispatchEvent(openChat)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { chatCoordinator.loadMessages(chatId) }
+        coVerify(exactly = 1) { chatCoordinator.syncChat(chatId, ChatSyncTrigger.Open, any()) }
+        coVerify(exactly = 0) { chatCoordinator.loadMessages(any()) }
     }
 
     @Test
@@ -163,7 +168,8 @@ class ChatOpenTranscriptTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { chatCoordinator.refreshViewerState(chatId) }
-        coVerify(exactly = 1) { chatCoordinator.loadMessages(chatId) }
+        coVerify(exactly = 1) { chatCoordinator.syncChat(chatId, ChatSyncTrigger.Open, any()) }
+        coVerify(exactly = 0) { chatCoordinator.loadMessages(any()) }
     }
 
     @Test
@@ -173,7 +179,8 @@ class ChatOpenTranscriptTest {
         createViewModel().dispatchEvent(openChat)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { chatCoordinator.loadMessages(chatId) }
+        coVerify(exactly = 1) { chatCoordinator.syncChat(chatId, ChatSyncTrigger.Open, any()) }
+        coVerify(exactly = 0) { chatCoordinator.loadMessages(any()) }
     }
 
     @Test
@@ -183,7 +190,8 @@ class ChatOpenTranscriptTest {
         createViewModel().dispatchEvent(openChat)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { chatCoordinator.loadMessages(chatId) }
+        coVerify(exactly = 1) { chatCoordinator.syncChat(chatId, ChatSyncTrigger.Open, any()) }
+        coVerify(exactly = 0) { chatCoordinator.loadMessages(any()) }
     }
 
     @Test
@@ -257,10 +265,10 @@ class ChatOpenTranscriptTest {
     }
 
     @Test
-    fun `the badge cutoff is recorded after the first successful newest-page load, not on open`() = runTest {
+    fun `the badge cutoff is recorded once the transcript first catches up, not on open`() = runTest {
         val loads = MutableSharedFlow<ChatId>(extraBufferCapacity = 8)
         var newestInbound: Long? = null
-        every { chatCoordinator.newestPageLoads() } returns loads
+        every { chatCoordinator.transcriptCatchUps() } returns loads
         coEvery { chatCoordinator.hydrateChat(chatId) } returns ChatHydration.Stored
         coEvery { chatCoordinator.selfReadPointer(chatId) } returns null
         coEvery { chatCoordinator.newestInboundId(chatId) } coAnswers { newestInbound }
@@ -288,5 +296,137 @@ class ChatOpenTranscriptTest {
         loads.emit(chatId)
         advanceUntilIdle()
         assertEquals(12L, viewModel.stateFlow.value.newestInboundIdAtOpen)
+    }
+
+    @Test
+    fun `an open that needs no call records the badge cutoff from the catch-up it reports itself`() = runTest {
+        // No replay, as in the coordinator: a catch-up nobody is waiting for is gone.
+        val loads = MutableSharedFlow<ChatId>(extraBufferCapacity = 8)
+        every { chatCoordinator.transcriptCatchUps() } returns loads
+        coEvery { chatCoordinator.hydrateChat(chatId) } returns ChatHydration.Stored
+        coEvery { chatCoordinator.selfReadPointer(chatId) } returns null
+        coEvery { chatCoordinator.newestInboundId(chatId) } returns 12
+        // A current chat: the plan makes no call and the catch-up goes out inside syncChat.
+        coEvery { chatCoordinator.syncChat(chatId, ChatSyncTrigger.Open, any()) } coAnswers {
+            thirdArg<(ChatSyncPlan) -> Unit>().invoke(ChatSyncPlan(ChatMessageCall.None, refreshReactions = true))
+            loads.tryEmit(chatId)
+        }
+
+        val viewModel = createViewModel()
+        viewModel.dispatchEvent(openChat)
+        advanceUntilIdle()
+
+        assertEquals(12L, viewModel.stateFlow.value.newestInboundIdAtOpen)
+    }
+
+    private fun openPlanned(plan: ChatSyncPlan) {
+        coEvery { chatCoordinator.hydrateChat(chatId) } returns ChatHydration.Stored
+        coEvery { chatCoordinator.syncChat(chatId, ChatSyncTrigger.Open, any()) } coAnswers {
+            thirdArg<(ChatSyncPlan) -> Unit>().invoke(plan)
+        }
+    }
+
+    private val window = ChatViewModel.Event.RefreshReactionIds(listOf(3L, 2L, 1L), newestWindow = true)
+
+    @Test
+    fun `a never-loaded chat drops the opening window's reaction ask, since its newest page carries them`() = runTest {
+        openPlanned(ChatSyncPlan(ChatMessageCall.NewestPage, refreshReactions = false))
+
+        val viewModel = createViewModel()
+        viewModel.dispatchEvent(openChat)
+        advanceUntilIdle()
+        viewModel.dispatchEvent(window)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { chatCoordinator.refreshReactions(any(), any()) }
+    }
+
+    @Test
+    fun `only the first window ask is dropped, so a resume still refreshes`() = runTest {
+        openPlanned(ChatSyncPlan(ChatMessageCall.NewestPage, refreshReactions = false))
+
+        val viewModel = createViewModel()
+        viewModel.dispatchEvent(openChat)
+        advanceUntilIdle()
+        viewModel.dispatchEvent(window)
+        viewModel.dispatchEvent(window)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { chatCoordinator.refreshReactions(chatId, listOf(3L, 2L, 1L)) }
+    }
+
+    @Test
+    fun `a page served from Room is still refreshed on a never-loaded open`() = runTest {
+        openPlanned(ChatSyncPlan(ChatMessageCall.NewestPage, refreshReactions = false))
+
+        val viewModel = createViewModel()
+        viewModel.dispatchEvent(openChat)
+        advanceUntilIdle()
+        viewModel.dispatchEvent(ChatViewModel.Event.RefreshReactionIds(listOf(9L), newestWindow = false))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { chatCoordinator.refreshReactions(chatId, listOf(9L)) }
+    }
+
+    @Test
+    fun `a current chat's open keeps the window's reaction ask`() = runTest {
+        openPlanned(ChatSyncPlan(ChatMessageCall.None, refreshReactions = true))
+
+        val viewModel = createViewModel()
+        viewModel.dispatchEvent(openChat)
+        advanceUntilIdle()
+        viewModel.dispatchEvent(window)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { chatCoordinator.refreshReactions(chatId, listOf(3L, 2L, 1L)) }
+    }
+
+    @Test
+    fun `a window ask that lands before the plan waits for it`() = runTest {
+        var publish: ((ChatSyncPlan) -> Unit)? = null
+        coEvery { chatCoordinator.hydrateChat(chatId) } returns ChatHydration.Stored
+        coEvery { chatCoordinator.syncChat(chatId, ChatSyncTrigger.Open, any()) } coAnswers {
+            publish = thirdArg()
+            awaitCancellation()
+        }
+
+        val viewModel = createViewModel()
+        viewModel.dispatchEvent(openChat)
+        advanceUntilIdle()
+        viewModel.dispatchEvent(window)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { chatCoordinator.refreshReactions(any(), any()) }
+
+        publish!!.invoke(ChatSyncPlan(ChatMessageCall.Delta(after = 4), refreshReactions = true))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { chatCoordinator.refreshReactions(chatId, listOf(3L, 2L, 1L)) }
+    }
+
+    @Test
+    fun `an open the server has no record of still lets the window ask through`() = runTest {
+        coEvery { chatCoordinator.hydrateChat(chatId) } returns ChatHydration.Absent
+
+        val viewModel = createViewModel()
+        viewModel.dispatchEvent(openChat)
+        advanceUntilIdle()
+        viewModel.dispatchEvent(window)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { chatCoordinator.refreshReactions(chatId, listOf(3L, 2L, 1L)) }
+    }
+
+    @Test
+    fun `a sync that returns without planning still lets the window ask through`() = runTest {
+        // The relaxed coordinator's syncChat returns without calling onPlanned.
+        coEvery { chatCoordinator.hydrateChat(chatId) } returns ChatHydration.Stored
+
+        val viewModel = createViewModel()
+        viewModel.dispatchEvent(openChat)
+        advanceUntilIdle()
+        viewModel.dispatchEvent(window)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { chatCoordinator.refreshReactions(chatId, listOf(3L, 2L, 1L)) }
     }
 }

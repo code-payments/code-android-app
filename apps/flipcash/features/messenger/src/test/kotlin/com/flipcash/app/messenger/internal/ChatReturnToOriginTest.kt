@@ -60,7 +60,7 @@ class ChatReturnToOriginTest {
         coEvery { getPinnedMessages(any()) } returns Result.failure(IllegalStateException("no pins in this test"))
         every { observeMediaSendProgress() } returns kotlinx.coroutines.flow.emptyFlow()
         // No load ever lands unless a test emits one.
-        every { newestPageLoads() } returns MutableSharedFlow()
+        every { transcriptCatchUps() } returns MutableSharedFlow()
     }
     private val tipPaymentDelegate = mockk<TipPaymentDelegate>(relaxed = true)
     private val transactionController = mockk<TransactionController>(relaxed = true)

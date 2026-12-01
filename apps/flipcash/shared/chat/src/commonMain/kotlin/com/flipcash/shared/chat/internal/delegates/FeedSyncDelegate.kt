@@ -598,10 +598,11 @@ class FeedSyncDelegate @Inject constructor(
 
     /** Standalone DM sync: fetch, write, then the post-write steps. See [syncFeed]. */
     internal suspend fun performFeedSync() {
+        val headGeneration = stateHolder.heads.currentGeneration
         fetchFeed()
             .onSuccess { chats ->
                 writeFeed(chats)
-                onFeedCommitted(chats)
+                onFeedCommitted(chats, headGeneration)
             }
             .onFailure { onFeedFailed(it) }
     }
@@ -623,7 +624,13 @@ class FeedSyncDelegate @Inject constructor(
     }
 
     /** What follows a successful write of [chats]: the synced state and the catch-up work. */
-    internal suspend fun onFeedCommitted(chats: List<ChatMetadata>) {
+    /**
+     * @param headGeneration the held heads' generation read before the feed was fetched, so a
+     *   feed read that a resync or a backgrounding outlived holds no heads.
+     */
+    internal suspend fun onFeedCommitted(chats: List<ChatMetadata>, headGeneration: Long) {
+        // Before the catch-up below, so an open racing it sees each chat's head.
+        for (chat in chats) stateHolder.heads.record(chat.chatId, chat.latestEventSequence, headGeneration)
         stateHolder.update { it.copy(feedSyncState = FeedSyncState.Synced) }
         fetchLeftoverReadStamps()
         trace(tag = TAG, message = "Feed synced: ${chats.size} chats", type = TraceType.Process)

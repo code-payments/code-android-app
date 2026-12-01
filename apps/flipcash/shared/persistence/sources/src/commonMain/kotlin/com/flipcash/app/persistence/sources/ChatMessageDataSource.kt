@@ -4,6 +4,8 @@ import androidx.paging.PagingSource
 import com.flipcash.app.persistence.inTransaction
 import com.flipcash.app.persistence.FlipcashDatabase
 import com.flipcash.app.persistence.dao.ChatMessageDao
+import com.flipcash.app.persistence.dao.StoredMessageRow
+import com.flipcash.app.persistence.entities.ChatHistoryGapEntity
 import com.flipcash.app.persistence.entities.ChatMessageEntity
 import com.flipcash.app.persistence.sources.mapper.chat.ChatEntityMapper
 import com.flipcash.services.chat.MessageEncryption
@@ -92,6 +94,8 @@ class ChatMessageDataSource @Inject constructor(
 
     override suspend fun clear() {
         db?.chatMessageDao()?.deleteAll()
+        // A gap describes stored rows; with none left it would only hide the next page's history.
+        db?.chatHistoryGapDao()?.deleteAll()
     }
 
     // endregion
@@ -185,6 +189,10 @@ class ChatMessageDataSource @Inject constructor(
     suspend fun getLatestMessageId(chatId: ChatId): Long? =
         db?.chatMessageDao()?.getNewestMessageId(mapper.chatIdHex(chatId))
 
+    /** The ids of the newest [limit] stored server messages in [chatId], newest first. */
+    suspend fun getNewestMessageIds(chatId: ChatId, limit: Int): List<Long> =
+        db?.chatMessageDao()?.getNewestMessageIds(mapper.chatIdHex(chatId), limit).orEmpty()
+
     /** The locally-stored copy of a single message, or `null` if this device has never seen it. */
     suspend fun getMessage(chatId: ChatId, messageId: Long): ChatMessage? =
         db?.chatMessageDao()?.getMessage(mapper.chatIdHex(chatId), messageId)?.let { toChatMessage(it) }
@@ -192,6 +200,86 @@ class ChatMessageDataSource @Inject constructor(
     /** The lowest message id stored for [chatId], or `null` when none is. */
     suspend fun oldestMessageId(chatId: ChatId): Long? =
         db?.chatMessageDao()?.getOldestMessageId(mapper.chatIdHex(chatId))
+
+    /** The lowest server message id stored for [chatId], pending sends skipped, or `null` when none is. */
+    suspend fun oldestServerMessageId(chatId: ChatId): Long? =
+        db?.chatMessageDao()?.getOldestServerMessageId(mapper.chatIdHex(chatId))
+
+    // region history gap
+
+    /** The hole recorded under [chatId]'s newest page, or `null` when its stored history is unbroken. */
+    suspend fun historyGap(chatId: ChatId): ChatHistoryGapEntity? =
+        db?.chatHistoryGapDao()?.get(mapper.chatIdHex(chatId))
+
+    /**
+     * The stored rows below [pageOldest] that decide where a newest page's hole starts: the newest
+     * one [heldCursor] vouches for and the newest of any kind. Those two are all the lower bound
+     * reads, so the rest of the transcript stays on disk.
+     */
+    suspend fun storedRowsBelow(chatId: ChatId, pageOldest: Long, heldCursor: Long): List<StoredMessageRow> {
+        val dao = db?.chatMessageDao() ?: return emptyList()
+        val hex = mapper.chatIdHex(chatId)
+        return listOfNotNull(
+            dao.getNewestVouchedBelow(hex, pageOldest, heldCursor),
+            dao.getNewestBelow(hex, pageOldest),
+        ).distinct()
+    }
+
+    /**
+     * Records the hole `after + 1 until before` under a newest page. A hole already open keeps its
+     * lower bound and takes the new upper bound, and the stored rows between its old upper bound and
+     * [before] are dropped: they now sit inside one hole, which is all a chat tracks. Joins a
+     * transaction the caller already holds.
+     */
+    suspend fun openHistoryGap(chatId: ChatId, after: Long, before: Long) {
+        val database = db ?: return
+        val hex = mapper.chatIdHex(chatId)
+        database.inTransaction {
+            val gaps = database.chatHistoryGapDao()
+            val open = gaps.get(hex)
+            if (open != null) database.chatMessageDao().deleteIdRange(hex, open.beforeId, before)
+            gaps.upsert(ChatHistoryGapEntity(hex, afterId = open?.afterId ?: after, beforeId = before))
+        }
+    }
+
+    /** Closes [chatId]'s hole, for a newest page that reaches the stored rows under it. */
+    suspend fun closeHistoryGap(chatId: ChatId) {
+        db?.chatHistoryGapDao()?.delete(mapper.chatIdHex(chatId))
+    }
+
+    /**
+     * Stores an older page fetched below [requestedBefore] and moves [chatId]'s hole with it, in one
+     * transaction so the read floor never shows the page's rows under a stale bound.
+     *
+     * Only a fetch made below the hole's current upper bound moves it; one made before a newer page
+     * moved the hole up stores its rows and leaves the hole alone. A page reaching the rows under the
+     * hole closes it. A page with nothing below the hole closes it too and drops the rows under it: the
+     * server holds no message below [requestedBefore], so the stored ones there are no longer vouched
+     * for.
+     */
+    suspend fun storeOlderPage(chatId: ChatId, requestedBefore: Long?, messages: List<ChatMessage>) {
+        val database = db ?: return
+        val hex = mapper.chatIdHex(chatId)
+        val prepared = prepare(mapOf(chatId to messages))
+        database.inTransaction {
+            writePrepared(prepared)
+            val gaps = database.chatHistoryGapDao()
+            val gap = gaps.get(hex)?.takeIf { it.beforeId == requestedBefore } ?: return@inTransaction
+            // Only ids below the hole count: a page with none there is an empty answer.
+            val pageOldest = messages.filter { it.messageId in 1 until gap.beforeId }.minOfOrNull { it.messageId }
+            when {
+                pageOldest == null -> {
+                    database.chatMessageDao().deleteIdRange(hex, fromId = 1, untilId = gap.beforeId)
+                    gaps.delete(hex)
+                }
+                pageOldest <= gap.afterId + 1 -> gaps.delete(hex)
+                else -> gaps.upsert(gap.copy(beforeId = pageOldest))
+            }
+        }
+        afterWrite(prepared)
+    }
+
+    // endregion
 
     /** How far back [messageId] sits from the newest message in [chatId], or `null` if unknown. */
     suspend fun distanceFromNewest(chatId: ChatId, messageId: Long): Int? {

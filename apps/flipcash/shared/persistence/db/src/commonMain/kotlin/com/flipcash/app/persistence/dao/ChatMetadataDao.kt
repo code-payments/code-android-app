@@ -334,7 +334,14 @@ interface ChatMetadataDao {
     @Query("UPDATE chat_metadata SET last_message_id = :messageId WHERE chat_id_hex = :chatIdHex")
     suspend fun updateLastMessageId(chatIdHex: String, messageId: Long)
 
-    @Query("UPDATE chat_metadata SET latest_event_sequence = :sequence WHERE chat_id_hex = :chatIdHex")
+    /**
+     * Raises the chat's cursor to [sequence], never lowers it. The stream reads the cursor before
+     * it writes, so a catch-up that lands between the two must not be undone.
+     */
+    @Query(
+        "UPDATE chat_metadata SET latest_event_sequence = MAX(latest_event_sequence, :sequence) " +
+            "WHERE chat_id_hex = :chatIdHex"
+    )
     suspend fun updateLatestEventSequence(chatIdHex: String, sequence: Long)
 
     @Query("SELECT latest_event_sequence FROM chat_metadata WHERE chat_id_hex = :chatIdHex")

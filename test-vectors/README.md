@@ -41,6 +41,7 @@ impl must reproduce the fixtures before the native duplicates are deleted.
 | `reactions.json` | `:libs:emojis` + `:apps:flipcash:shared:chat` → `testDebugUnitTest` (host JVM); `drawability` via `:libs:emojis` androidTest → `connectedAndroidTest`. Read in place, no per-module copy. Canonical in the orchestrator (#17), not regenerated here | `FlipcashCoreVectors` → xcodebuild on iOS Simulator (copy of the orchestrator fixture) |
 | `reaction-boost-split.json` | `:apps:flipcash:shared:payments` → `testDebugUnitTest` (host JVM). Read in place, no per-module copy. Canonical in the orchestrator (`docs/reaction-boost-split`), not regenerated here | iOS copy of the orchestrator fixture |
 | `unread_count.json` | `:apps:flipcash:shared:chat` → `testAndroidHostTest` (host JVM, `UnreadCountVectorsTest`). Read in place, no per-module copy. Canonical in the orchestrator (#143), not regenerated here | iOS copy of the orchestrator fixture |
+| `chat_open_sync.json` | `:apps:flipcash:shared:chat` → `testAndroidHostTest` (host JVM, `ChatOpenSyncVectorsTest`). Read in place, no per-module copy. Canonical in the orchestrator (#147), not regenerated here | iOS copy of the orchestrator fixture |
 
 Why the iOS split: **ed25519** lives in the standalone `CodeCurves` C package → host `swift test`.
 Everything else (**base58**, and later derivation/bonding curve) lives in **FlipcashCore**, whose

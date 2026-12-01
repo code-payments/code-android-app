@@ -200,6 +200,17 @@ class ChatMetadataDaoTest {
     }
 
     @Test
+    fun `updateLatestEventSequence never lowers the cursor`() = runTest {
+        dao.upsert(entity())
+        dao.updateLatestEventSequence(CHAT_HEX, 12)
+
+        // A stream write computed from a cursor read before a catch-up moved it to 12.
+        dao.updateLatestEventSequence(CHAT_HEX, 7)
+
+        assertEquals(12L, dao.getLatestEventSequence(CHAT_HEX))
+    }
+
+    @Test
     fun `upsert refreshes the server-owned columns`() = runTest {
         dao.upsert(entity(chatType = "CONTACT_DM", lastActivityEpochMs = 1_000, lastMessageId = 1))
 

@@ -444,23 +444,12 @@ interface MessagingOperations {
      */
     fun observeOldestEncryptedMessageId(chatId: ChatId): Flow<Long?>
 
-    /** Fetches the full message history for [chatId] from the server and persists locally. */
-    suspend fun loadMessages(chatId: ChatId)
-
-    /**
-     * Emits a chat's id each time a load of its newest page succeeds and has been stored, whichever
-     * path performed it (the open, the feed sync, a push, an outside reader). Never replays and
-     * emits nothing for a failed load, so a collector started before the load sees only the loads
-     * that happen after it.
-     */
-    fun newestPageLoads(): Flow<ChatId>
-
     /**
      * Persists a message the server delivered inside a push payload, without an RPC.
      *
      * Idempotent on `eventSequence`: a copy that is not newer than the stored row is
-     * dropped, so re-delivery of the same push and a following [loadMessages] converge
-     * on the same transcript.
+     * dropped, so re-delivery of the same push and a following [ChatCoordinator.loadMessages]
+     * converge on the same transcript.
      */
     suspend fun applyPushedMessage(chatId: ChatId, message: ChatMessage)
 
@@ -701,6 +690,28 @@ interface ChatCoordinator :
     ChatMediaSending {
     /** Full observable snapshot of chat state (feed, typing, reactions, active chat). */
     val state: StateFlow<ChatState>
+
+    /**
+     * Brings [chatId]'s stored transcript up to its server head by its cursor: the newest page for
+     * a chat never loaded (cursor 0), otherwise `GetDelta` from the cursor. A chat already loaded
+     * never gets a newest page here, since its stored messages are the older part of that page.
+     */
+    suspend fun loadMessages(chatId: ChatId)
+
+    /**
+     * Brings the chat on screen up to date for [trigger], making the message call [planChatSync]
+     * picks from its cursor and its held feed head. [onPlanned] gets the plan before that call
+     * is made, so the screen can act on it while the call is in flight.
+     */
+    suspend fun syncChat(chatId: ChatId, trigger: ChatSyncTrigger, onPlanned: (ChatSyncPlan) -> Unit = {})
+
+    /**
+     * Emits a chat's id each time its stored transcript is caught up with the server: a newest
+     * page stored, a `GetDelta` that reached the head, or a [syncChat] that needed no call. Any
+     * path counts (an open, the feed sync, a push, an outside reader). Never replays and emits
+     * nothing for a failed load, so a collector started before the load sees only what follows.
+     */
+    fun transcriptCatchUps(): Flow<ChatId>
 
     /**
      * Closes connections, cancels jobs, and drops in-memory state.

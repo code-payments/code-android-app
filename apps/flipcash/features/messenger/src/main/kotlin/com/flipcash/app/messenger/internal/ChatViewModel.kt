@@ -119,6 +119,7 @@ import com.flipcash.shared.chat.ChatDraftSnapshot
 import com.flipcash.shared.chat.ChatDraftStore
 import com.flipcash.shared.chat.ChatHydration
 import com.flipcash.shared.chat.ChatMembership
+import com.flipcash.shared.chat.ChatSyncTrigger
 import com.flipcash.shared.chat.FeaturedGroupsStore
 import com.flipcash.shared.chat.GroupRosters
 import com.flipcash.shared.chat.HostLobbies
@@ -1209,7 +1210,10 @@ internal class ChatViewModel @AssistedInject constructor(
          * for — see [ReactionRefreshPlanner] and the [ChatAction.RefreshReactionIds] that carries
          * this down from `MessageList`. Not a reader gesture, so it changes no visible state.
          */
-        data class RefreshReactionIds(val messageIds: List<Long>) : Event
+        data class RefreshReactionIds(
+            val messageIds: List<Long>,
+            val newestWindow: Boolean = false,
+        ) : Event
 
         /**
          * The reader tapped a cash voucher in this transcript, naming the link.
@@ -1278,6 +1282,14 @@ internal class ChatViewModel @AssistedInject constructor(
      * opened by id is in state from the moment the open is dispatched, before that work has run.
      */
     private var openedChatId: ChatId? = null
+
+    /**
+     * Whether the opening newest-window reaction ask should reach the coordinator, answered by
+     * the open's sync plan. A chat with nothing stored loads its newest page, which already
+     * carries those reactions, so its plan says no. Taken by the first window ask after an open,
+     * so the asks `MessageList` repeats on resume still go through.
+     */
+    private var openingWindowAsk: CompletableDeferred<Boolean>? = null
 
     /**
      * Where the transcript's page caches collect. Off main, so the first page's load and mapping
@@ -2451,23 +2463,37 @@ internal class ChatViewModel @AssistedInject constructor(
         dispatchEvent(Event.ArrivalCutoffRecorded(cutoff))
     }
 
-    private suspend fun openTranscript(chatId: ChatId) {
-        when (val hydration = chatCoordinator.hydrateChat(chatId)) {
-            ChatHydration.Stored -> coroutineScope {
-                // Its own GetChat, writing only the grant columns: the transcript need not wait.
-                launch { chatCoordinator.refreshViewerState(chatId) }
-                chatCoordinator.loadMessages(chatId)
+    /**
+     * Brings the opened chat's transcript up to date and answers [windowAsk] with whether its
+     * plan refreshes reactions. An open that never plans (no record, a group the viewer is
+     * outside of, a failure) answers yes, so the window ask is never held for good.
+     */
+    private suspend fun openTranscript(chatId: ChatId, windowAsk: CompletableDeferred<Boolean>) {
+        val sync: suspend () -> Unit = {
+            chatCoordinator.syncChat(chatId, ChatSyncTrigger.Open) { plan ->
+                windowAsk.complete(plan.refreshReactions)
             }
-            ChatHydration.Unavailable -> chatCoordinator.loadMessages(chatId)
-            ChatHydration.Absent -> dispatchEvent(Event.ChatNotFound)
-            is ChatHydration.Fetched -> {
-                val membership = hydration.membership
-                if (membership.metadata.type == ChatType.GROUP) {
-                    dispatchEvent(Event.OnGroupResolved(membership))
-                } else {
-                    chatCoordinator.loadMessages(chatId)
+        }
+        try {
+            when (val hydration = chatCoordinator.hydrateChat(chatId)) {
+                ChatHydration.Stored -> coroutineScope {
+                    // Its own GetChat, writing only the grant columns: the transcript need not wait.
+                    launch { chatCoordinator.refreshViewerState(chatId) }
+                    sync()
+                }
+                ChatHydration.Unavailable -> sync()
+                ChatHydration.Absent -> dispatchEvent(Event.ChatNotFound)
+                is ChatHydration.Fetched -> {
+                    val membership = hydration.membership
+                    if (membership.metadata.type == ChatType.GROUP) {
+                        dispatchEvent(Event.OnGroupResolved(membership))
+                    } else {
+                        sync()
+                    }
                 }
             }
+        } finally {
+            windowAsk.complete(true)
         }
     }
 
@@ -2523,14 +2549,17 @@ internal class ChatViewModel @AssistedInject constructor(
                     featuredGroups.peek(chatId)
                         ?.takeIf { chatCoordinator.observeMetadata(chatId).first() == null }
                         ?.let { dispatchEvent(Event.OnGroupResolved(ChatMembership(metadata = it, isMember = null))) }
-                    // Subscribed before any load can start, so the first one to land is not missed.
-                    // Whichever path loads the newest page (this open, the feed sync, an outside
-                    // reader's load) ends the wait; a load that fails or is skipped does not.
+                    // Subscribed before any load can start, so the first catch-up is not missed.
+                    // Whichever path catches the transcript up (this open's newest page or delta,
+                    // an open that needed no call, the feed sync, an outside reader's load) ends
+                    // the wait; a load that fails does not.
                     viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        chatCoordinator.newestPageLoads().first { it == chatId }
+                        chatCoordinator.transcriptCatchUps().first { it == chatId }
                         recordArrivalCutoff(chatId)
                     }
-                    viewModelScope.launch { openTranscript(chatId) }
+                    val windowAsk = CompletableDeferred<Boolean>()
+                    openingWindowAsk = windowAsk
+                    viewModelScope.launch { openTranscript(chatId, windowAsk) }
                     // A feed row has no cover, so fetch it now rather than when the group's
                     // profile opens: the profile would otherwise draw an empty cover through GetChat.
                     viewModelScope.launch {
@@ -3110,15 +3139,20 @@ internal class ChatViewModel @AssistedInject constructor(
 
         // See ReactionRefreshPlanner and MessageList's reaction-refresh effects: the transcript
         // computes which ids need a refresh (the newest window on open/resume, Room-sourced pages
-        // as they page in) and hands the batch down here — this just forwards it to the
-        // coordinator. No reducer case: nothing about visible state changes from this.
+        // as they page in) and hands the batch down here — this forwards it to the coordinator,
+        // except the first window ask after an open whose plan loads the newest page, which
+        // carries those reactions already. No reducer case: nothing visible changes from this.
         eventFlow.filterIsInstance<Event.RefreshReactionIds>()
             .onEach { event ->
                 val chatId = stateFlow.value.chatId ?: return@onEach
                 if (event.messageIds.isEmpty()) return@onEach
+                val windowAsk = if (event.newestWindow) openingWindowAsk.also { openingWindowAsk = null } else null
                 // Launched: offline the RPC doesn't return, and waiting on it here holds up every
                 // event after it on the shared bus.
-                viewModelScope.launch { chatCoordinator.refreshReactions(chatId, event.messageIds) }
+                viewModelScope.launch {
+                    if (windowAsk?.await() == false) return@launch
+                    chatCoordinator.refreshReactions(chatId, event.messageIds)
+                }
             }
             .launchIn(viewModelScope)
 

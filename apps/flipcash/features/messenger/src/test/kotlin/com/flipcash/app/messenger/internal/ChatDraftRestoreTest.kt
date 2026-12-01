@@ -59,7 +59,7 @@ class ChatDraftRestoreTest {
     private val chatCoordinator = mockk<ChatCoordinator>(relaxed = true) {
         coEvery { getPinnedMessages(any()) } returns Result.failure(IllegalStateException("no pins in this test"))
         every { observeMediaSendProgress() } returns emptyFlow()
-        every { newestPageLoads() } returns MutableSharedFlow()
+        every { transcriptCatchUps() } returns MutableSharedFlow()
         coEvery { hydrateChat(any()) } returns ChatHydration.Absent
     }
     private val contactCoordinator = mockk<ContactCoordinator>(relaxed = true)
