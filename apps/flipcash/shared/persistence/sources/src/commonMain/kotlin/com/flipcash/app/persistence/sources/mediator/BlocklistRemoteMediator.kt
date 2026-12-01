@@ -12,16 +12,13 @@ import com.flipcash.services.controllers.ProfileController
 import com.flipcash.services.models.PagingToken
 import com.flipcash.services.models.QueryOptions
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 /**
  * Drives the offline-first blocklist: fetches server pages via [BlocklistController], resolves each
- * blocked user's display profile via [ProfileController] (the blocklist endpoint returns only id +
- * timestamp), and writes them into Room ([dataSource]) where the [BlockedUserDao] paging source is
- * the single source of truth the UI observes.
+ * page's display profiles in one [ProfileController.getProfilesForUsers] batch (the blocklist
+ * endpoint returns only id + timestamp), and writes them into Room ([dataSource]) where the
+ * [BlockedUserDao] paging source is the single source of truth the UI observes.
  *
  * The server cursor ([PagingToken]) is opaque and not derivable from the last row, so it's held in
  * memory across APPENDs and reset on REFRESH. A fresh Pager therefore re-runs REFRESH from page 1
@@ -58,15 +55,11 @@ class BlocklistRemoteMediator(
             ).getOrElse { return MediatorResult.Error(it) }
 
             withContext(Dispatchers.IO) {
-                // Resolve display profiles for this page in parallel — the endpoint gives us only ids.
-                val resolved = coroutineScope {
-                    page.users.map { blocked ->
-                        async {
-                            val profile = profileController.getProfileForUser(blocked.userId).getOrNull()
-                            ResolvedBlockedUser(blocked, profile)
-                        }
-                    }.awaitAll()
-                }
+                // Resolve display profiles for this page in one batch — the endpoint gives us only
+                // ids. A user the batch did not return gets a null profile, which leaves their
+                // cached name and avatar as they were.
+                val profiles = profileController.getProfilesForUsers(page.users.map { it.userId }).found
+                val resolved = page.users.map { blocked -> ResolvedBlockedUser(blocked, profiles[blocked.userId]) }
 
                 // REFRESH replaces the list atomically (single Room invalidation) so the UI never
                 // sees an empty table between clearing old rows and inserting the fresh page.

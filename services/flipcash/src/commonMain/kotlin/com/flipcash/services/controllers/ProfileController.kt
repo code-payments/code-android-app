@@ -2,6 +2,7 @@ package com.flipcash.services.controllers
 
 import com.flipcash.services.models.GetUserProfileError
 import com.flipcash.services.models.LinkingToken
+import com.flipcash.services.models.ProfileBatch
 import com.flipcash.services.models.ProfileIdentifier
 import com.flipcash.services.models.SocialAccount
 import com.flipcash.services.models.SocialAccountLinkRequest
@@ -88,16 +89,52 @@ class ProfileController @Inject constructor(
     }
 
     /**
-     * Fetches the public profiles of up to 100 users in one call. See
-     * [ProfileRepository.getProfiles] for which fields come back and how the result is ordered.
+     * Fetches the public profiles of [userIds] in as few `GetProfiles` calls as the server's
+     * [MAX_PROFILES_PER_CALL] limit allows. A repeated id is asked for once. Chunks go out one
+     * after another, and a failed chunk fails only its own ids.
+     *
+     * The profiles are partial (see [ProfileRepository.getProfiles]), so a caller that caches them
+     * writes only the name, username and avatar. A screen that shows the bio, social accounts,
+     * cover picture or DM fee reads them with [getProfileForUser].
      */
     suspend fun getProfilesForUsers(
-        userIds: List<ID>,
-    ): Result<List<UserProfile>> {
-        val owner = userManager.accountCluster?.authority?.keyPair
-            ?: return Result.failure(Throwable("No account cluster in UserManager"))
+        userIds: Collection<ID>,
+    ): ProfileBatch {
+        val requested = userIds.distinct()
+        if (requested.isEmpty()) return ProfileBatch.Empty
 
-        return repository.getProfiles(userIds, owner)
+        val owner = userManager.accountCluster?.authority?.keyPair
+        if (owner == null) {
+            trace(
+                tag = TAG,
+                message = "No account cluster in UserManager; ${requested.size} profiles not fetched",
+                type = TraceType.Silent,
+            )
+            return ProfileBatch(found = emptyMap(), missing = emptyList(), failed = requested)
+        }
+
+        val found = LinkedHashMap<ID, UserProfile>()
+        val missing = mutableListOf<ID>()
+        val failed = mutableListOf<ID>()
+        requested.chunked(MAX_PROFILES_PER_CALL).forEach { chunk ->
+            trace(
+                tag = TAG,
+                message = "GetProfiles for ${chunk.size} users",
+                type = TraceType.Silent,
+            )
+            repository.getProfiles(chunk, owner)
+                .onSuccess { profiles ->
+                    // The response leaves unknown users out, so it does not line up with the
+                    // chunk by index.
+                    val byId = profiles.associateBy { it.userId }
+                    chunk.forEach { id ->
+                        val profile = byId[id]
+                        if (profile != null) found[id] = profile else missing += id
+                    }
+                }
+                .onFailure { failed += chunk }
+        }
+        return ProfileBatch(found = found, missing = missing, failed = failed)
     }
 
     suspend fun setDisplayName(
@@ -235,5 +272,12 @@ class ProfileController @Inject constructor(
         val owner = userManager.accountCluster?.authority?.keyPair
             ?: return Result.failure(Throwable("No account cluster in UserManager"))
         return repository.unlinkSocialAccount(request, owner)
+    }
+
+    companion object {
+        /** The most user ids one `GetProfiles` request may carry. */
+        const val MAX_PROFILES_PER_CALL = 100
+
+        private const val TAG = "Profile"
     }
 }

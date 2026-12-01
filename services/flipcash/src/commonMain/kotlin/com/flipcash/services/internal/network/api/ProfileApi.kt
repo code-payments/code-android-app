@@ -23,14 +23,20 @@ import dev.bmcreations.protovalidate.orThrow
 import io.grpc.ManagedChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 @Singleton
-internal class ProfileApi @Inject constructor(
-    @FlipcashManagedChannel
+internal class ProfileApi(
     managedChannel: ManagedChannel,
+    private val batchDeadline: Duration,
 ) : GrpcApi(managedChannel) {
+
+    @Inject
+    constructor(@FlipcashManagedChannel managedChannel: ManagedChannel) : this(managedChannel, BATCH_DEADLINE)
 
     private val api = ProfileGrpcKt.ProfileCoroutineStub(managedChannel)
         .withWaitForReady()
@@ -74,8 +80,12 @@ internal class ProfileApi @Inject constructor(
 
         request.validate().orThrow()
 
+        // Callers keep one batch in flight, so a batch that waits for a channel that never becomes
+        // ready (offline) holds back every user asked for after it. The deadline turns that wait
+        // into a failure their backoff can act on.
         return withContext(Dispatchers.IO) {
-            api.getProfiles(request)
+            api.withDeadlineAfter(batchDeadline.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                .getProfiles(request)
         }
     }
 
@@ -261,5 +271,9 @@ internal class ProfileApi @Inject constructor(
         return withContext(Dispatchers.IO) {
             api.unlinkSocialAccount(apiRequest)
         }
+    }
+
+    private companion object {
+        val BATCH_DEADLINE = 15.seconds
     }
 }

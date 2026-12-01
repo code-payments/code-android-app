@@ -1,7 +1,9 @@
 package com.flipcash.app.persistence.sources
 
 import com.flipcash.app.persistence.FlipcashDatabase
+import com.flipcash.app.persistence.dao.UserProfileDao
 import com.flipcash.app.persistence.entities.toSerialized
+import com.flipcash.app.persistence.inTransaction
 import com.flipcash.app.persistence.sources.mapper.toDomain
 import com.flipcash.services.models.UserProfile
 import com.getcode.opencode.model.core.ID
@@ -46,7 +48,25 @@ class UserProfileDataSource @Inject constructor() {
      * [observeProfiles] re-emits and consumers (e.g. the transaction list) resolve the row live.
      */
     suspend fun store(userId: ID, profile: UserProfile) {
-        db?.userProfileDao()?.upsertNameAndAvatar(
+        db?.userProfileDao()?.storeNameAndAvatar(userId, profile)
+    }
+
+    /**
+     * [store] for every entry of [profiles] in one transaction, so [observeProfiles] re-emits once
+     * for the batch rather than once per profile. Writes the same three columns, so a partial
+     * profile from `GetProfiles` leaves the rest of each cached row as it was.
+     */
+    suspend fun storeAll(profiles: Map<ID, UserProfile>) {
+        if (profiles.isEmpty()) return
+        val database = db ?: return
+        database.inTransaction {
+            val dao = database.userProfileDao()
+            profiles.forEach { (userId, profile) -> dao.storeNameAndAvatar(userId, profile) }
+        }
+    }
+
+    private suspend fun UserProfileDao.storeNameAndAvatar(userId: ID, profile: UserProfile) {
+        upsertNameAndAvatar(
             userIdHex = userId.hexEncodedString(),
             displayName = profile.displayName,
             profilePicture = profile.profilePicture,

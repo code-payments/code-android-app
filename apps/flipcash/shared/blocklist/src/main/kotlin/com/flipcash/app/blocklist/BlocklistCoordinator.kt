@@ -16,9 +16,6 @@ import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.getcode.opencode.model.core.ID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -97,16 +94,11 @@ class BlocklistCoordinator @Inject constructor(
      */
     suspend fun refresh(): Result<Unit> = runCatching {
         val page = blocklistController.getBlocklist(QueryOptions()).getOrThrow()
-        val resolved = coroutineScope {
-            page.users.map { blocked ->
-                async {
-                    ResolvedBlockedUser(
-                        blocked = blocked,
-                        profile = profileController.getProfileForUser(blocked.userId).getOrNull(),
-                    )
-                }
-            }.awaitAll()
-        }
-        dataSource.replaceAll(resolved)
+        // One batch for the page. A user the batch did not return (left out, or its call failed)
+        // gets a null profile, which leaves their cached name and avatar as they were.
+        val profiles = profileController.getProfilesForUsers(page.users.map { it.userId }).found
+        dataSource.replaceAll(
+            page.users.map { blocked -> ResolvedBlockedUser(blocked, profiles[blocked.userId]) }
+        )
     }
 }
