@@ -3,6 +3,8 @@ package com.flipcash.app.messenger.internal.link
 import com.flipcash.services.controllers.ChatController
 import com.flipcash.services.controllers.ChatMessagingController
 import com.flipcash.app.persistence.sources.UserProfileDataSource
+import com.flipcash.libs.coroutines.DispatcherProvider
+import com.flipcash.services.controllers.ProfileBatchLoader
 import com.flipcash.services.controllers.ProfileController
 import com.flipcash.services.models.GetChatError
 import com.flipcash.services.models.GetMessageError
@@ -25,6 +27,8 @@ import com.flipcash.shared.chat.models.LinkCard
 import com.flipcash.shared.chat.ui.forViewer
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.core.ID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 
@@ -52,12 +56,19 @@ internal class MessageLinkLookup @Inject constructor(
     private val chats: ChatCoordinator,
     private val chatController: ChatController,
     private val messaging: ChatMessagingController,
-    private val profiles: ProfileController,
+    profiles: ProfileController,
     private val knownProfiles: UserProfileDataSource,
     private val userManager: UserManager,
     private val groups: GroupLinkLookup,
     private val exchange: Exchange,
+    dispatchers: DispatcherProvider,
 ) {
+    /**
+     * [LinkCardResolver] looks up each card in its own coroutine, so the authors of the cards on
+     * screen that no cache names go out together in one GetProfiles call.
+     */
+    private val authors = ProfileBatchLoader(profiles, CoroutineScope(dispatchers.IO + SupervisorJob()))
+
     suspend operator fun invoke(card: LinkCard.Message): Result<LinkCard.Message.State> = runCatching {
         val stored = chats.observeMetadata(card.chatId).first()
         if (stored?.isMember == true) {
@@ -183,7 +194,7 @@ internal class MessageLinkLookup @Inject constructor(
      */
     private suspend fun name(userId: ID): String? =
         knownProfiles.getCachedProfile(userId)?.displayLabel()
-            ?: profiles.getProfileForUser(userId).getOrNull()
+            ?: authors.load(userId)
                 ?.also { knownProfiles.store(userId, it) }
                 ?.displayLabel()
 

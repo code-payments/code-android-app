@@ -28,12 +28,19 @@ import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
+import com.flipcash.libs.coroutines.TestDispatcherProvider
+import com.flipcash.services.models.ProfileBatch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import java.io.IOException
 import java.util.UUID
@@ -51,12 +58,12 @@ class MessageLinkLookupTest {
     private val senderId = UUID.fromString("8cec60c8-afbb-88a8-96fe-64cc825f5322").bytes
     private val sentAt = Instant.fromEpochSeconds(1_760_000_000)
 
-    private fun card(chatId: ChatId = groupId, isGroup: Boolean = true) = LinkCard.Message(
-        url = "https://app.flipcash.com/chat/x/m/42",
+    private fun card(chatId: ChatId = groupId, isGroup: Boolean = true, messageId: Long = 42) = LinkCard.Message(
+        url = "https://app.flipcash.com/chat/x/m/$messageId",
         start = 0,
         end = 10,
         chatId = chatId,
-        messageId = 42,
+        messageId = messageId,
         isGroup = isGroup,
     )
 
@@ -90,9 +97,11 @@ class MessageLinkLookupTest {
         content: MessageContent = MessageContent.Text("gm"),
         redacted: Boolean = false,
         reactions: ReactionSummary? = null,
+        messageId: Long = 42,
+        sender: List<Byte> = senderId,
     ) = ChatMessage(
-        messageId = 42,
-        senderId = senderId,
+        messageId = messageId,
+        senderId = sender,
         content = listOf(content),
         timestamp = sentAt,
         unreadSeq = 0,
@@ -113,7 +122,8 @@ class MessageLinkLookupTest {
         },
     )
 
-    private fun lookup(deps: Deps) = MessageLinkLookup(
+    /** Runs the author batch on the test's scheduler, so its 50 ms window passes in virtual time. */
+    private fun TestScope.lookup(deps: Deps) = MessageLinkLookup(
         chats = deps.chats,
         chatController = deps.chatController,
         messaging = deps.messaging,
@@ -122,7 +132,11 @@ class MessageLinkLookupTest {
         userManager = mock<UserManager> { on { accountId } doReturn myId },
         groups = deps.groups,
         exchange = deps.exchange,
+        dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler)),
     )
+
+    private fun found(vararg profiles: Pair<List<Byte>, UserProfile>) =
+        ProfileBatch(found = profiles.toMap(), missing = emptyList(), failed = emptyList())
 
     private fun stored(metadata: ChatMetadata?, isMember: Boolean?): ChatCoordinator = mock {
         on { observeMetadata(any()) } doReturn flowOf(metadata?.let { ChatMembership(it, isMember) })
@@ -166,8 +180,8 @@ class MessageLinkLookupTest {
             .thenReturn(Result.success(chat()))
         org.mockito.kotlin.whenever(deps.messaging.getMessage(groupId, 42, ViewMode.FULL_OR_REDACTED))
             .thenReturn(Result.success(message(content = MessageContent.Text("•••"), redacted = true)))
-        org.mockito.kotlin.whenever(deps.profiles.getProfileForUser(any()))
-            .thenReturn(Result.success(profile("Ada")))
+        org.mockito.kotlin.whenever(deps.profiles.getProfilesForUsers(any()))
+            .thenReturn(found(senderId to profile("Ada")))
 
         val state = lookup(deps)(card()).getOrThrow()
 
@@ -188,7 +202,32 @@ class MessageLinkLookupTest {
         val state = lookup(deps)(card()).getOrThrow()
 
         assertEquals("Ted", assertIs<LinkCard.Message.State.Gated>(state).message.author)
-        org.mockito.kotlin.verify(deps.profiles, org.mockito.kotlin.never()).getProfileForUser(any())
+        org.mockito.kotlin.verify(deps.profiles, org.mockito.kotlin.never()).getProfilesForUsers(any())
+    }
+
+    @Test
+    fun `five cards by five authors the app has not met cost one GetProfiles call`() = runTest {
+        val authors = (1..5).map { n -> List(16) { n.toByte() } }
+        val deps = Deps(chats = stored(null, isMember = null))
+        org.mockito.kotlin.whenever(deps.chatController.getChat(groupId, ViewMode.REDACTED))
+            .thenReturn(Result.success(chat(members = emptyList())))
+        authors.forEachIndexed { i, author ->
+            org.mockito.kotlin.whenever(deps.messaging.getMessage(groupId, i + 1L, ViewMode.FULL_OR_REDACTED))
+                .thenReturn(Result.success(message(messageId = i + 1L, sender = author)))
+        }
+        org.mockito.kotlin.whenever(deps.profiles.getProfilesForUsers(any()))
+            .thenReturn(found(*authors.mapIndexed { i, author -> author to profile("Author $i") }.toTypedArray()))
+        val lookup = lookup(deps)
+
+        val states = authors.indices.map { i -> async { lookup(card(messageId = i + 1L)) } }.awaitAll()
+
+        assertEquals(
+            authors.indices.map { "Author $it" },
+            states.map { assertIs<LinkCard.Message.State.Gated>(it.getOrThrow()).message.author },
+        )
+        verify(deps.profiles, times(1)).getProfilesForUsers(any())
+        verify(deps.profiles).getProfilesForUsers(authors)
+        verify(deps.profiles, never()).getProfileForUser(any())
     }
 
     @Test
@@ -198,8 +237,8 @@ class MessageLinkLookupTest {
             .thenReturn(Result.success(chat()))
         org.mockito.kotlin.whenever(deps.messaging.getMessage(groupId, 42, ViewMode.FULL_OR_REDACTED))
             .thenReturn(Result.success(message(content = MessageContent.Media(emptyList(), caption = null), redacted = true)))
-        org.mockito.kotlin.whenever(deps.profiles.getProfileForUser(any()))
-            .thenReturn(Result.success(profile("Ada")))
+        org.mockito.kotlin.whenever(deps.profiles.getProfilesForUsers(any()))
+            .thenReturn(found(senderId to profile("Ada")))
 
         val state = lookup(deps)(card()).getOrThrow()
 
@@ -228,8 +267,8 @@ class MessageLinkLookupTest {
         val deps = Deps(chats = stored(chat(isPrivate = true), isMember = false))
         org.mockito.kotlin.whenever(deps.chatController.getChat(groupId, ViewMode.REDACTED))
             .thenReturn(Result.success(chat(isPrivate = true)))
-        org.mockito.kotlin.whenever(deps.profiles.getProfileForUser(any()))
-            .thenReturn(Result.success(profile("Ada")))
+        org.mockito.kotlin.whenever(deps.profiles.getProfilesForUsers(any()))
+            .thenReturn(found(senderId to profile("Ada")))
 
         val state = lookup(deps)(card()).getOrThrow()
 
@@ -243,8 +282,8 @@ class MessageLinkLookupTest {
         val deps = Deps(chats = stored(chat(isPrivate = true), isMember = null))
         org.mockito.kotlin.whenever(deps.chatController.getChat(groupId, ViewMode.REDACTED))
             .thenReturn(Result.success(chat(isPrivate = true)))
-        org.mockito.kotlin.whenever(deps.profiles.getProfileForUser(any()))
-            .thenReturn(Result.failure(IOException()))
+        org.mockito.kotlin.whenever(deps.profiles.getProfilesForUsers(any()))
+            .thenReturn(ProfileBatch(found = emptyMap(), missing = emptyList(), failed = listOf(senderId)))
 
         val state = lookup(deps)(card()).getOrThrow()
 
