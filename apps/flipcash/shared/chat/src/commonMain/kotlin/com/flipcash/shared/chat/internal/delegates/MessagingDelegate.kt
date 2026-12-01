@@ -69,7 +69,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -343,13 +342,26 @@ class MessagingDelegate @Inject constructor(
             .distinctUntilChanged()
     }
 
-    private val newestPageLoaded = MutableSharedFlow<ChatId>(extraBufferCapacity = 16)
+    /** [chatId]'s stored event-log cursor; 0 means its transcript was never loaded. */
+    internal suspend fun cursor(chatId: ChatId): Long = metadataDataSource.getLatestEventSequence(chatId)
 
-    override fun newestPageLoads(): Flow<ChatId> = newestPageLoaded
+    /** The ids of [chatId]'s newest [limit] stored messages, newest first. */
+    internal suspend fun newestMessageIds(chatId: ChatId, limit: Int): List<Long> =
+        messageDataSource.getNewestMessageIds(chatId, limit)
 
-    override suspend fun loadMessages(chatId: ChatId) {
+    /**
+     * Fetches and stores [chatId]'s newest page. Only for a chat never loaded (cursor 0) and for a
+     * delta the server answered with `ResetRequired`; every other load goes through the cursor rule
+     * in [com.flipcash.shared.chat.ChatCoordinator.loadMessages].
+     *
+     * @param beforeStore gets the page's message ids before they are stored, so whatever the
+     *   store's change notification wakes up already sees them.
+     * @return whether the page was stored.
+     */
+    internal suspend fun loadNewestPage(chatId: ChatId, beforeStore: (List<Long>) -> Unit = {}): Boolean =
         messagingController.getMessages(chatId)
             .onSuccess { messages ->
+                beforeStore(messages.map { it.messageId })
                 messageDataSource.upsert(chatId, messages)
 
                 // Seat the event-log cursor at the newest page's frontier. It is what marks this
@@ -360,9 +372,8 @@ class MessagingDelegate @Inject constructor(
                 // what the feed already stored: the list rebuilds only for a real change.
                 val head = messages.maxOfOrNull { it.eventSequence } ?: 0L
                 metadataDataSource.applyCatchUp(chatId, head, messages.maxByOrNull { it.messageId })
-                newestPageLoaded.tryEmit(chatId)
             }
-    }
+            .isSuccess
 
     override suspend fun applyPushedMessage(chatId: ChatId, message: ChatMessage) {
         // A push can start the process, and its chat sync runs before soft login opens the per-user

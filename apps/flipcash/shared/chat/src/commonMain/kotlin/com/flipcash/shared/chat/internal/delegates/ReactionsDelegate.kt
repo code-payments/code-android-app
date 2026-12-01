@@ -95,8 +95,30 @@ class ReactionsDelegate @Inject constructor(
         if (call != null) sendCall(chatId, messageId, state, call)
     }
 
+    // Ids of messages that came with a newest page, per chat. The page carries each message's
+    // reactions as of the read, so a refresh asked for them right after it would read them again.
+    private val carriedLock = Any()
+    private val carried = HashMap<ChatId, MutableSet<Long>>()
+
+    /** Marks [messageIds] as stored with their reactions, so [refreshReactions] skips them. */
+    internal fun markCarried(chatId: ChatId, messageIds: List<Long>) {
+        synchronized(carriedLock) { carried.getOrPut(chatId) { HashSet() }.addAll(messageIds) }
+    }
+
+    /**
+     * Forgets what [markCarried] marked for [chatId], or for every chat when it is `null`: a sync
+     * that asks for reactions again, or a gap in which they may have changed.
+     */
+    internal fun forgetCarried(chatId: ChatId? = null) {
+        synchronized(carriedLock) { if (chatId == null) carried.clear() else carried.remove(chatId) }
+    }
+
     override suspend fun refreshReactions(chatId: ChatId, messageIds: List<Long>): Result<Unit> {
-        val summaries = messagingController.getReactionSummariesByIds(chatId, messageIds)
+        val wanted = synchronized(carriedLock) {
+            carried[chatId]?.let { held -> messageIds.filterNot { it in held } }
+        } ?: messageIds
+        if (wanted.isEmpty()) return Result.success(Unit)
+        val summaries = messagingController.getReactionSummariesByIds(chatId, wanted)
             .getOrElse { return Result.failure(it) }
         // Persisted and published as one batch: a write and an overlay update per message would
         // re-page and re-map the open transcript once per message in the window.
@@ -128,6 +150,7 @@ class ReactionsDelegate @Inject constructor(
     fun clearAll() {
         liveStates.clear()
         localVersion.value = 0
+        forgetCarried()
     }
 
     /**

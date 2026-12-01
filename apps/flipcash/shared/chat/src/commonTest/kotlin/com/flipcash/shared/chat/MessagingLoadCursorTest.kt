@@ -55,7 +55,7 @@ class MessagingLoadCursorTest {
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
         coEvery { metadataDataSource.getLatestEventSequence(chatId) } returns 0
 
-        delegateWith(messagingController, metadataDataSource).loadMessages(chatId)
+        delegateWith(messagingController, metadataDataSource).loadNewestPage(chatId)
 
         coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 9, match { it.messageId == 2L }) }
     }
@@ -68,7 +68,7 @@ class MessagingLoadCursorTest {
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
         coEvery { metadataDataSource.getLatestEventSequence(chatId) } returns 9
 
-        delegateWith(messagingController, metadataDataSource).loadMessages(chatId)
+        delegateWith(messagingController, metadataDataSource).loadNewestPage(chatId)
 
         // The rewind guard is the write's own (ChatMetadataCatchUpTest); what matters here is that
         // the catch-up is one write and never the three separate ones that each invalidated the list.
@@ -85,7 +85,7 @@ class MessagingLoadCursorTest {
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
         coEvery { metadataDataSource.getLatestEventSequence(chatId) } returns 0
 
-        delegateWith(messagingController, metadataDataSource).loadMessages(chatId)
+        delegateWith(messagingController, metadataDataSource).loadNewestPage(chatId)
 
         coVerify(exactly = 1) { metadataDataSource.applyCatchUp(chatId, 0, null) }
         coVerify(exactly = 0) { metadataDataSource.updateLatestEventSequence(chatId, any()) }

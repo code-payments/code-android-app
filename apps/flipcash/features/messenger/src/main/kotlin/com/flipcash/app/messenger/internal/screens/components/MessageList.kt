@@ -453,7 +453,7 @@ internal fun MessageList(
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 snapshotFlow { initialLoadComplete }.first { it }
                 val ids = ReactionRefreshPlanner.initialWindow(messages.newestFirstMessageIds())
-                if (ids.isNotEmpty()) onAction(ChatAction.RefreshReactionIds(ids))
+                if (ids.isNotEmpty()) onAction(ChatAction.RefreshReactionIds(ids, newestWindow = true))
             }
         }
 

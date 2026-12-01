@@ -17,6 +17,10 @@ import com.flipcash.shared.chat.PaymentRequests
 import com.flipcash.shared.chat.RosterUpdateSink
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatDraftStore
+import com.flipcash.shared.chat.ChatMessageCall
+import com.flipcash.shared.chat.ChatSyncPlan
+import com.flipcash.shared.chat.ChatSyncTrigger
+import com.flipcash.shared.chat.planChatSync
 import com.flipcash.shared.chat.ChatState
 import com.flipcash.shared.chat.DmChatResolver
 import com.flipcash.shared.chat.EventStreamOperations
@@ -45,6 +49,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
@@ -77,7 +83,8 @@ import kotlin.time.Duration.Companion.seconds
  * **What lives here (and why):**
  * - **Event routing** — each delegate exposes a `Flow<Event>` (backed by a `Channel`);
  *   the `init` block collects both and dispatches cross-delegate calls (e.g.
- *   feed-delegate's `DeltaSyncNeeded` → `eventStreamDelegate.performDeltaSync`,
+ *   feed-delegate's `DeltaSyncNeeded` → `eventStreamDelegate.performDeltaSync`, a feed's
+ *   `LoadMessages` → [loadMessages], the stream's reset `LoadMessages` → the newest page,
  *   event-stream-delegate's `SyncFeedRequested` → [syncFeeds]).
  *   All cross-delegate wiring is visible in one place.
  * - **Feed composition** — the conversation list is [FeedSyncDelegate]'s DM feeds plus
@@ -129,6 +136,9 @@ class RealChatCoordinator @Inject constructor(
         private const val TAG = "ChatCoordinator"
         private val FEED_READ_WAIT = 3.seconds
         private val FEED_PAIR_WAIT = 2.seconds
+
+        /** How many of the newest stored messages a reconnect asks reactions for. */
+        private const val RECONNECT_REACTION_WINDOW = 60
     }
 
     // Recreated on re-login: [reset] cancels [supervisorJob] on logout, which would
@@ -187,7 +197,7 @@ class RealChatCoordinator @Inject constructor(
         followArchiveJob?.cancel()
         followArchiveJob = scope.launch { eventStreamDelegate.followArchiveWhileVisible() }
         eventStreamDelegate.open()
-        eventStreamDelegate.startHeartbeat(::resync)
+        eventStreamDelegate.startHeartbeat { resync(ChatSyncTrigger.Reconnect) }
     }
 
     /** Follows the archive while it is on screen; one per session. */
@@ -213,9 +223,9 @@ class RealChatCoordinator @Inject constructor(
             .onEach { event ->
                 when (event) {
                     is FeedSyncDelegate.Event.LoadMessages ->
-                        messagingDelegate.loadMessages(event.chatId)
+                        loadMessages(event.chatId)
                     is FeedSyncDelegate.Event.DeltaSyncNeeded ->
-                        eventStreamDelegate.performDeltaSync(event.chatId)
+                        deltaToHead(event.chatId, join = false)
                     is FeedSyncDelegate.Event.ReadPointerUnreported ->
                         messagingDelegate.reportReadPointer(event.chatId, event.messageId)
                     // Marks the end of the backfill; nothing routes on it.
@@ -228,8 +238,10 @@ class RealChatCoordinator @Inject constructor(
                 when (event) {
                     is EventStreamDelegate.Event.SyncFeedRequested ->
                         syncFeeds(fresh = true)
+                    // Sent only when a delta answered `ResetRequired`: the cursor is no longer
+                    // one the server can resume from, so the cursor rule would ask again.
                     is EventStreamDelegate.Event.LoadMessages ->
-                        messagingDelegate.loadMessages(event.chatId)
+                        newestPage(event.chatId)
                     is EventStreamDelegate.Event.RosterChanged -> {
                         groupFeedDelegate.applyRosterChanges(event.chatId, event.changes)
                         rosterUpdates.apply(event.chatId, event.changes)
@@ -247,17 +259,22 @@ class RealChatCoordinator @Inject constructor(
             .onEach { event ->
                 when (event) {
                     is GroupFeedDelegate.Event.LoadMessages ->
-                        messagingDelegate.loadMessages(event.chatId)
+                        loadMessages(event.chatId)
                     is GroupFeedDelegate.Event.DeltaSyncNeeded ->
-                        eventStreamDelegate.performDeltaSync(event.chatId)
+                        deltaToHead(event.chatId, join = false)
                 }
             }.launchIn(scope)
 
         // A group back from the archive: while it was archived the stream carried none of its
         // events unless it followed the archive, so the window it missed is fetched from the
         // latest sequence held.
+        // The head held for it may predate the archive too, so it is dropped until the delta
+        // reaches the current one.
         archiveStore.unarchivedGroups()
-            .onEach { eventStreamDelegate.performDeltaSync(it) }
+            .onEach {
+                stateHolder.heads.forget(it)
+                deltaToHead(it, join = false)
+            }
             .launchIn(scope)
 
         // `map { it.connected }` before `distinctUntilChanged`: [NetworkState] also carries signal
@@ -275,7 +292,7 @@ class RealChatCoordinator @Inject constructor(
             .filter { foregrounded.value }
             .onEach {
                 trace(tag = TAG, message = "Network connected, re-syncing chat feed", type = TraceType.Process)
-                resync()
+                resync(ChatSyncTrigger.Reconnect)
                 eventStreamDelegate.open()
             }
             .launchIn(scope)
@@ -317,9 +334,9 @@ class RealChatCoordinator @Inject constructor(
         scope.launch {
             if (cluster.value != null) {
                 trace(tag = TAG, message = "Lifecycle resumed, syncing chat feed", type = TraceType.Process)
-                resync()
+                resync(ChatSyncTrigger.Resume)
                 eventStreamDelegate.open()
-                eventStreamDelegate.startHeartbeat(::resync)
+                eventStreamDelegate.startHeartbeat { resync(ChatSyncTrigger.Reconnect) }
             }
         }
     }
@@ -330,11 +347,80 @@ class RealChatCoordinator @Inject constructor(
         messagingDelegate.setActiveChatId(null)
         eventStreamDelegate.stopHeartbeat()
         eventStreamDelegate.close()
+        // The stream is about to stop carrying events, so no head heard so far stays current.
+        stateHolder.heads.clear()
+        reactionsDelegate.forgetCarried()
     }
 
     // endregion
 
     // region ChatCoordinator
+
+    private val caughtUp = MutableSharedFlow<ChatId>(extraBufferCapacity = 16)
+
+    override fun transcriptCatchUps(): Flow<ChatId> = caughtUp
+
+    override suspend fun loadMessages(chatId: ChatId) {
+        if (messagingDelegate.cursor(chatId) <= 0) newestPage(chatId) else deltaToHead(chatId, join = false)
+    }
+
+    override suspend fun syncChat(chatId: ChatId, trigger: ChatSyncTrigger, onPlanned: (ChatSyncPlan) -> Unit) {
+        val plan = planChatSync(trigger, cursor = messagingDelegate.cursor(chatId), feedHead = heldHead(chatId))
+        trace(tag = TAG, message = "Sync $chatId on $trigger: ${plan.call}", type = TraceType.Process)
+        onPlanned(plan)
+        // A plan that asks for reactions again lets them through for what a newest page carried.
+        if (plan.refreshReactions) reactionsDelegate.forgetCarried(chatId)
+        when (plan.call) {
+            ChatMessageCall.None -> caughtUp.tryEmit(chatId)
+            // An open or a resume joins a delta in flight; a reconnect follows a gap that one
+            // may have started before.
+            is ChatMessageCall.Delta -> {
+                val reached = deltaToHead(chatId, join = trigger != ChatSyncTrigger.Reconnect)
+                if (reached && trigger == ChatSyncTrigger.Reconnect) refreshNewestReactions(chatId)
+            }
+            ChatMessageCall.NewestPage -> newestPage(chatId)
+        }
+    }
+
+    /**
+     * The head [planChatSync] may trust for [chatId]: none while the stream is down, since events
+     * since are not heard, and none for an archived chat, whose events the stream may not carry.
+     */
+    private fun heldHead(chatId: ChatId): Long? {
+        if (!eventStreamDelegate.isStreamActive) return null
+        if (chatId in stateHolder.current.archived) return null
+        return stateHolder.heads[chatId]
+    }
+
+    /** @return whether the page was stored. */
+    private suspend fun newestPage(chatId: ChatId): Boolean {
+        // Marked before the store, since the store's change notification is what asks for the
+        // reactions of messages that just landed, and this page carried them.
+        val stored = messagingDelegate.loadNewestPage(chatId) { ids -> reactionsDelegate.markCarried(chatId, ids) }
+        if (stored) caughtUp.tryEmit(chatId)
+        return stored
+    }
+
+    /**
+     * @param join whether a delta already in flight for [chatId] is enough, rather than one more
+     *   after it.
+     * @return whether the delta reached the server's head.
+     */
+    private suspend fun deltaToHead(chatId: ChatId, join: Boolean): Boolean {
+        val reached = if (join) eventStreamDelegate.joinDeltaSync(chatId) else eventStreamDelegate.performDeltaSync(chatId)
+        if (reached) caughtUp.tryEmit(chatId)
+        return reached
+    }
+
+    /**
+     * A reconnect has no screen asking for the chat's newest reactions (a resume does, as the
+     * transcript comes back on screen), and the stream did not carry the ones added while it was
+     * down.
+     */
+    private suspend fun refreshNewestReactions(chatId: ChatId) {
+        val ids = messagingDelegate.newestMessageIds(chatId, RECONNECT_REACTION_WINDOW)
+        if (ids.isNotEmpty()) reactionsDelegate.refreshReactions(chatId, ids)
+    }
 
     /**
      * Overrides the [FeedOperations] delegation, which would otherwise refresh the DM half alone.
@@ -393,9 +479,14 @@ class RealChatCoordinator @Inject constructor(
      * For a stream coming back after a gap: what it missed is not replayed, so the feeds and the
      * hosted lobbies are fetched again. A lobby's LobbyUpdates arrive only on the stream.
      */
-    private fun resync() {
-        syncFeeds()
+    private fun resync(trigger: ChatSyncTrigger) {
+        // No head heard before the gap is known to be current. Fresh, since a feed read in flight
+        // started before the clear and now records nothing.
+        stateHolder.heads.clear()
+        reactionsDelegate.forgetCarried()
+        syncFeeds(fresh = true)
         scope.launch { lobbyUpdates.reload() }
+        stateHolder.current.activeChat?.let { chatId -> scope.launch { syncChat(chatId, trigger) } }
     }
 
     private fun syncFeeds(fresh: Boolean = false) {
@@ -420,6 +511,8 @@ class RealChatCoordinator @Inject constructor(
      * hold the other back: the one in hand is written, and the slow one follows when it arrives.
      */
     private suspend fun reconcileFeeds() = coroutineScope {
+        // Before the fetch: a clear that lands while it runs makes the heads it reads unheld.
+        val headGeneration = stateHolder.heads.currentGeneration
         val dm = async { feedDelegate.fetchFeed() }
         val groups = async { groupFeedDelegate.fetchGroupFeed() }
         withTimeoutOrNull(FEED_PAIR_WAIT) {
@@ -437,25 +530,31 @@ class RealChatCoordinator @Inject constructor(
         // Written together even when one half is missing or empty; a failed half contributes
         // nothing and cannot take the other down.
         feedDelegate.writeFeed(first)
-        dmChats?.let { feedDelegate.onFeedCommitted(it) }
-        groupChats?.let { groupFeedDelegate.requestCatchUp(it) }
+        dmChats?.let { feedDelegate.onFeedCommitted(it, headGeneration) }
+        groupChats?.let { commitGroupFeed(it, headGeneration) }
 
         if (!dm.isCompleted) {
             dm.await().onSuccess {
                 feedDelegate.writeFeed(it)
-                feedDelegate.onFeedCommitted(it)
+                feedDelegate.onFeedCommitted(it, headGeneration)
             }.onFailure { feedDelegate.onFeedFailed(it) }
         }
         if (!groups.isCompleted) {
             groups.await()?.let {
                 feedDelegate.writeFeed(it)
-                groupFeedDelegate.requestCatchUp(it)
+                commitGroupFeed(it, headGeneration)
             }
         }
 
         if (archivedSnapshotPending && readArchivedSnapshot()) archivedSnapshotPending = false
         // After the archived read, so the first upload can skip what the server already holds.
         archiveStore.flush()
+    }
+
+    /** Holds each group's head, before the catch-up, so an open racing it sees the head. */
+    private suspend fun commitGroupFeed(chats: List<ChatMetadata>, headGeneration: Long) {
+        for (chat in chats) stateHolder.heads.record(chat.chatId, chat.latestEventSequence, headGeneration)
+        groupFeedDelegate.requestCatchUp(chats)
     }
 
     /**

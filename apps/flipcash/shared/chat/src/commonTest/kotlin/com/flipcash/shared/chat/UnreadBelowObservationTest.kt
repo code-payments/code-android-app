@@ -99,16 +99,12 @@ class UnreadBelowObservationTest {
     }
 
     @Test
-    fun `a failed load of the newest page does not announce a landing, a later success does`() = runTest {
-        delegate.newestPageLoads().test {
-            coEvery { messagingController.getMessages(chatId) } returns Result.failure(IllegalStateException("offline"))
-            delegate.loadMessages(chatId)
-            expectNoEvents()
+    fun `a newest page reports whether it was stored`() = runTest {
+        coEvery { messagingController.getMessages(chatId) } returns Result.failure(IllegalStateException("offline"))
+        assertFalse(delegate.loadNewestPage(chatId))
 
-            coEvery { messagingController.getMessages(chatId) } returns Result.success(emptyList())
-            delegate.loadMessages(chatId)
-            assertEquals(chatId, awaitItem())
-        }
+        coEvery { messagingController.getMessages(chatId) } returns Result.success(emptyList())
+        assertTrue(delegate.loadNewestPage(chatId))
     }
 
     @Test

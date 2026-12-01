@@ -104,6 +104,16 @@ class ChatMessageDaoTest {
     }
 
     @Test
+    fun `getNewestMessageIds gives the chat's server ids newest first, without a pending send`() = runTest {
+        dao.upsert(listOf(text(1, "one"), text(2, "two"), text(3, "three")))
+        dao.upsert(pending("sending"))
+        dao.upsert(text(9, "elsewhere").copy(chatIdHex = OTHER_HEX))
+
+        assertEquals(listOf(3L, 2L, 1L), dao.getNewestMessageIds(CHAT_HEX, limit = 5))
+        assertEquals(listOf(3L, 2L), dao.getNewestMessageIds(CHAT_HEX, limit = 2))
+    }
+
+    @Test
     fun `getLatestVisible is null once every message is deleted`() = runTest {
         dao.upsert(listOf(text(1, "one"), text(2, "two")))
         dao.upsert(listOf(tombstone(1), tombstone(2)))

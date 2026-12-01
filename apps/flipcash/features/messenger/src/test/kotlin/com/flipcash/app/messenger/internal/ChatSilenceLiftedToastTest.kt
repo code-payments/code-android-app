@@ -69,7 +69,7 @@ class ChatSilenceLiftedToastTest {
         coEvery { getPinnedMessages(any()) } returns Result.failure(IllegalStateException("no pins in this test"))
         every { observeMediaSendProgress() } returns kotlinx.coroutines.flow.emptyFlow()
         // No load ever lands unless a test emits one.
-        every { newestPageLoads() } returns MutableSharedFlow()
+        every { transcriptCatchUps() } returns MutableSharedFlow()
     }
     private val toasts = mockk<SystemToastController>(relaxed = true)
     private val tipPaymentDelegate = mockk<TipPaymentDelegate>(relaxed = true)

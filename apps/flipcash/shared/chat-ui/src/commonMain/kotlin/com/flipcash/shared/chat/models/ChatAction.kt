@@ -167,9 +167,13 @@ sealed interface ChatAction {
      * Asks the coordinator to refresh reaction state for [messageIds] — the transcript's own
      * refresh-on-paging hook (see `ReactionRefreshPlanner`), not a reader gesture. The transcript
      * decides when and which ids; this only carries the request down to the viewmodel that owns
-     * the coordinator.
+     * the coordinator. [newestWindow] marks the newest-window ask made on open and resume, which
+     * the viewmodel drops once when the open loaded a newest page that already carried them.
      */
-    data class RefreshReactionIds(val messageIds: List<Long>) : ChatAction
+    data class RefreshReactionIds(
+        val messageIds: List<Long>,
+        val newestWindow: Boolean = false,
+    ) : ChatAction
 }
 
 typealias ChatActionHandler = (ChatAction) -> Unit

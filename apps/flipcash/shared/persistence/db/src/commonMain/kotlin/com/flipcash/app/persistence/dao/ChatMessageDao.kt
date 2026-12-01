@@ -93,6 +93,10 @@ interface ChatMessageDao {
     @Query("SELECT MAX(message_id) FROM chat_messages WHERE chat_id_hex = :chatIdHex AND message_id > 0")
     suspend fun getNewestMessageId(chatIdHex: String): Long?
 
+    /** The ids of the newest [limit] server messages in [chatIdHex], newest first. */
+    @Query("SELECT message_id FROM chat_messages WHERE chat_id_hex = :chatIdHex AND message_id > 0 ORDER BY message_id DESC LIMIT :limit")
+    suspend fun getNewestMessageIds(chatIdHex: String, limit: Int): List<Long>
+
     /** The lowest message id stored for [chatIdHex], where paging back toward older history resumes. */
     @Query("SELECT MIN(message_id) FROM chat_messages WHERE chat_id_hex = :chatIdHex")
     suspend fun getOldestMessageId(chatIdHex: String): Long?
