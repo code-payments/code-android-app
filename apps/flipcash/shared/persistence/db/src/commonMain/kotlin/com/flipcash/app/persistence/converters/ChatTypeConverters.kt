@@ -304,7 +304,23 @@ data class MessagePointerSerialized(
     val userIdHex: String,
     val value: Long,
     val timestampEpochSeconds: Long = 0L,
+    // The unread_seq of the message at [value], when the server recorded one (READ pointers
+    // only) or the client advanced to a message it stores. Null means absent; 0 is a real value.
+    // Rows written before this field decode as null.
+    val unreadSeq: Long? = null,
 )
+
+/**
+ * The copy of one pointer a member row keeps when [copy] arrives over [held].
+ *
+ * A pointer's value and its [unreadSeq][MessagePointerSerialized.unreadSeq] are one state: a
+ * copy further ahead replaces both, so a copy without `unreadSeq` clears the held one, and a
+ * copy that isn't further ahead is ignored whole, however late it is or whatever it carries.
+ * Pointers only move forward on either side, so this never rewinds a local advance the server
+ * hasn't seen yet. Held to `test-vectors/unread_count.json`'s `merge` cases.
+ */
+fun mergePointer(held: MessagePointerSerialized?, copy: MessagePointerSerialized): MessagePointerSerialized =
+    if (held == null || copy.value > held.value) copy else held
 
 @Serializable
 data class UserProfileSerialized(

@@ -112,9 +112,11 @@ class UnreadTableTest {
     fun `pointer's message not stored is unread by an unknown count`() =
         assertEquals(null, count(newest = 9, selfPointer = 4, stamps = { null }, type = ChatType.CONTACT_DM))
 
+    // unread_count.json "pointer behind, latest does not count (own send)": nothing past the
+    // pointer counts, so the chat reads as read, as on iOS.
     @Test
-    fun `newest not unread-eligible is unread by an unknown count`() =
-        assertEquals(null, count(newest = 9, selfPointer = 4, newestSeq = 4, stamps = { 4 }, type = ChatType.CONTACT_DM))
+    fun `newest not unread-eligible counts zero`() =
+        assertEquals(0, count(newest = 9, selfPointer = 4, newestSeq = 4, stamps = { 4 }, type = ChatType.CONTACT_DM))
 
     @Test
     fun `read chats count zero whatever the stamps say`() =

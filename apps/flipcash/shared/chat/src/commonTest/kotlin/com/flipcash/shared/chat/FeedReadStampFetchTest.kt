@@ -64,7 +64,7 @@ class FeedReadStampFetchTest {
         unreadSeq = messageId,
     )
 
-    private val members = listOf(
+    private fun members(pointerUnreadSeq: Long?) = listOf(
         ChatMember(
             userId = selfId,
             userProfile = UserProfile.Empty,
@@ -74,13 +74,18 @@ class FeedReadStampFetchTest {
                     userId = selfId,
                     value = readPointer,
                     timestamp = Instant.fromEpochSeconds(1_000),
+                    unreadSeq = pointerUnreadSeq,
                 ),
             ),
         ),
         ChatMember(userId = otherId, userProfile = UserProfile.Empty, pointers = emptyList()),
     )
 
-    private inner class Harness(storedStamp: Long?, var fetch: () -> Result<ChatMessage>) {
+    private inner class Harness(
+        storedStamp: Long?,
+        var fetch: () -> Result<ChatMessage>,
+        pointerUnreadSeq: Long? = null,
+    ) {
         private val entities = MutableSharedFlow<List<ChatMetadataEntity>>(replay = 1)
             .apply { tryEmit(listOf(entity)) }
 
@@ -113,7 +118,7 @@ class FeedReadStampFetchTest {
                 }
             },
             memberDataSource = mockk<ChatMemberDataSource>(relaxed = true).also {
-                every { it.observeAll() } returns flowOf(mapOf(chatHex to members))
+                every { it.observeAll() } returns flowOf(mapOf(chatHex to members(pointerUnreadSeq)))
             },
             stateHolder = ChatStateHolder().apply {
                 update { it.copy(feedSyncState = FeedSyncState.Synced) }
@@ -144,6 +149,15 @@ class FeedReadStampFetchTest {
         val harness = Harness(storedStamp = 5, fetch = { error("not fetched") })
 
         assertEquals(4, harness.count(this))
+        coVerify(exactly = 0) { harness.messagingController.getMessage(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a pointer carrying its unread_seq is counted without its message`() = runTest {
+        val harness = Harness(storedStamp = null, fetch = { error("not fetched") }, pointerUnreadSeq = 5)
+
+        assertEquals(4, harness.count(this))
+        assertEquals(4, harness.rebuild(this))
         coVerify(exactly = 0) { harness.messagingController.getMessage(any(), any(), any()) }
     }
 

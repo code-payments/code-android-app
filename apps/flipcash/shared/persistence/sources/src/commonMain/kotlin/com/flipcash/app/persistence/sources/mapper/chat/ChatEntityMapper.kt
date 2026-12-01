@@ -383,6 +383,9 @@ class ChatEntityMapper @Inject constructor() {
     fun pointerSerialized(pointer: MessagePointer): MessagePointerSerialized =
         pointer.toSerialized()
 
+    fun pointer(serialized: MessagePointerSerialized): MessagePointer =
+        serialized.toDomain()
+
     fun pointersToJson(pointers: List<MessagePointerSerialized>): String =
         kotlinx.serialization.json.Json.encodeToString(pointers)
 
@@ -565,6 +568,7 @@ private fun MessagePointer.toSerialized(): MessagePointerSerialized = MessagePoi
     userIdHex = userId.hexEncodedString(),
     value = value,
     timestampEpochSeconds = timestamp.epochSeconds,
+    unreadSeq = unreadSeq,
 )
 
 private fun MessagePointerSerialized.toDomain(): MessagePointer = MessagePointer(
@@ -572,6 +576,7 @@ private fun MessagePointerSerialized.toDomain(): MessagePointer = MessagePointer
     userId = userIdHex.hexToIdExt(),
     value = value,
     timestamp = Instant.fromEpochSeconds(timestampEpochSeconds),
+    unreadSeq = unreadSeq,
 )
 
 private fun ChatRules.toSerialized(): ChatRulesSerialized = ChatRulesSerialized(

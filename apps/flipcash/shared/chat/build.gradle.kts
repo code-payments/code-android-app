@@ -40,7 +40,8 @@ kotlin {
             implementation(libs.androidx.paging.runtime)
             implementation(libs.androidx.lifecycle.process)
         }
-        // reactions.json is read from the repo's canonical test-vectors/ rather than copied in.
+        // reactions.json and unread_count.json are read from the repo's canonical test-vectors/
+        // rather than copied in.
         commonTest {
             resources.srcDir(rootProject.file("test-vectors"))
             dependencies {

@@ -2,6 +2,7 @@ package com.flipcash.app.persistence.sources
 
 import com.flipcash.app.persistence.inTransaction
 import com.flipcash.app.persistence.FlipcashDatabase
+import com.flipcash.app.persistence.converters.mergePointer
 import com.flipcash.app.persistence.sources.mapper.chat.ChatEntityMapper
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
@@ -67,6 +68,29 @@ class ChatMemberDataSource @Inject constructor(
         db?.chatMemberDao()
             ?.getMember(mapper.chatIdHex(chatId), mapper.userIdHex(selfId))
             ?.let { self -> mapper.pointers(self).firstOrNull { it.type == PointerType.READ }?.value ?: 0L }
+
+    /**
+     * The READ pointer [selfId]'s row in each chat of [incoming] will hold once that chat's server
+     * copy is written over it: the row's own pointer merged with the copy by [mergePointer], the
+     * rule the write applies. Null for a chat where neither has one. An equal or older copy is
+     * ignored whole, so a result can be the held pointer, with or without the stamp the copy
+     * carries. One read covers every chat.
+     */
+    suspend fun selfReadPointersAfterWrite(
+        selfId: ID,
+        incoming: Map<ChatId, MessagePointer?>,
+    ): Map<ChatId, MessagePointer?> {
+        if (incoming.isEmpty()) return emptyMap()
+        val held = db?.chatMemberDao()
+            ?.getMembersForUser(mapper.userIdHex(selfId))
+            .orEmpty()
+            .associate { row -> row.chatIdHex to row.pointersJson?.firstOrNull { it.type == PointerType.READ.name } }
+        return incoming.mapValues { (chatId, copy) ->
+            val own = held[mapper.chatIdHex(chatId)]
+            val kept = if (copy == null) own else mergePointer(own, mapper.pointerSerialized(copy))
+            kept?.let(mapper::pointer)
+        }
+    }
 
     /**
      * [getSelfReadPointerOrNull] as a stream, so the pointer the read reporter advances is the one

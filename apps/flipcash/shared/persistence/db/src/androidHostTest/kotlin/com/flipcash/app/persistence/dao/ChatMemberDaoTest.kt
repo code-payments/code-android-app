@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.flipcash.app.persistence.FlipcashDatabase
+import com.flipcash.app.persistence.converters.ChatTypeConverters
 import com.flipcash.app.persistence.converters.MessagePointerSerialized
 import com.flipcash.app.persistence.entities.ChatMemberEntity
 import kotlinx.coroutines.test.runTest
@@ -137,6 +138,82 @@ class ChatMemberDaoTest {
 
         assertNull(dao.getMember(CHAT_HEX, OTHER_HEX))
         assertEquals(9L, dao.getMember(CHAT_HEX, SELF_HEX)?.pointersJson?.single()?.value)
+    }
+
+    // A READ pointer carries the unread_seq of the message it names, and the row keeps the two as
+    // one state (test-vectors/unread_count.json `merge`).
+
+    private fun stampedPointer(value: Long, unreadSeq: Long?) =
+        readPointer(value).copy(unreadSeq = unreadSeq)
+
+    private suspend fun storedRead() =
+        dao.getMember(CHAT_HEX, SELF_HEX)?.pointersJson?.single { it.type == "READ" }
+
+    @Test
+    fun `upsert stores the pointer's unread_seq, a real 0 included`() = runTest {
+        dao.upsert(member(stampedPointer(5, unreadSeq = 0)))
+
+        assertEquals(stampedPointer(5, unreadSeq = 0), storedRead())
+    }
+
+    @Test
+    fun `upsert of a further copy without unread_seq clears the held one`() = runTest {
+        dao.upsert(member(stampedPointer(5, unreadSeq = 3)))
+
+        dao.upsert(member(stampedPointer(8, unreadSeq = null)))
+
+        assertEquals(stampedPointer(8, unreadSeq = null), storedRead())
+    }
+
+    @Test
+    fun `upsert of an equal copy keeps the held pointer whole, stamp or not`() = runTest {
+        dao.upsert(member(stampedPointer(5, unreadSeq = null)))
+
+        dao.upsert(member(stampedPointer(5, unreadSeq = 3)))
+
+        assertEquals(stampedPointer(5, unreadSeq = null), storedRead())
+    }
+
+    @Test
+    fun `upsert of an older copy keeps the held pointer whole`() = runTest {
+        dao.upsert(member(stampedPointer(8, unreadSeq = 6)))
+
+        dao.upsert(member(stampedPointer(5, unreadSeq = 3)))
+
+        assertEquals(stampedPointer(8, unreadSeq = 6), storedRead())
+    }
+
+    @Test
+    fun `advancePointer sets the value and unread_seq together`() = runTest {
+        dao.upsert(member(stampedPointer(5, unreadSeq = 3)))
+
+        dao.advancePointer(CHAT_HEX, SELF_HEX, stampedPointer(9, unreadSeq = 7))
+
+        assertEquals(stampedPointer(9, unreadSeq = 7), storedRead())
+    }
+
+    @Test
+    fun `advancePointer to the held value leaves its unread_seq`() = runTest {
+        dao.advancePointer(CHAT_HEX, SELF_HEX, stampedPointer(9, unreadSeq = 7))
+
+        dao.advancePointer(CHAT_HEX, SELF_HEX, stampedPointer(9, unreadSeq = null))
+
+        assertEquals(stampedPointer(9, unreadSeq = 7), storedRead())
+    }
+
+    @Test
+    fun `a pointer stored before unread_seq existed decodes without one`() {
+        val converters = ChatTypeConverters()
+
+        val old = converters.fromMessagePointerList(
+            """[{"type":"READ","userIdHex":"$SELF_HEX","value":5,"timestampEpochSeconds":0}]""",
+        )
+
+        assertEquals(listOf(stampedPointer(5, unreadSeq = null)), old)
+        assertEquals(
+            listOf(stampedPointer(5, unreadSeq = 0)),
+            converters.fromMessagePointerList(converters.toMessagePointerList(listOf(stampedPointer(5, unreadSeq = 0)))),
+        )
     }
 
     private companion object {
