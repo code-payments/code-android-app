@@ -69,10 +69,10 @@
     "**/local.properties",
     "**/google-services.json",
     "keystores/**",
-    "key/**",
-    "apps/flipcash/app/key/**",
+    "key/",
     "**/serviceAccount.json",
-    "**/.env*"
+    "**/.env*",
+    "*.env.*"
   ],
   "defaults": {
     "on_unavailable": "claude",
