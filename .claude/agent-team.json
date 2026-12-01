@@ -68,6 +68,10 @@
     "**/*.pem",
     "**/local.properties",
     "**/google-services.json",
+    "keystores/**",
+    "key/**",
+    "apps/flipcash/app/key/**",
+    "**/serviceAccount.json",
     "**/.env*"
   ],
   "defaults": {
