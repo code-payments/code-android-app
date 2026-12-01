@@ -104,17 +104,17 @@ class PaymentRequestsHydrateTest {
     }
 
     @Test
-    fun `a store that never answers holds the first emission for HYDRATE_WAIT and no longer`() = runTest {
+    fun `a store that never answers holds the first emission for 250 ms and no longer`() = runTest {
         coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
         val requests = requests()
 
         val started = currentTime
         assertEquals(emptyList(), requests.inChat(chatId).first())
-        assertEquals(PaymentRequests.HYDRATE_WAIT.inWholeMilliseconds, currentTime - started)
+        assertEquals(250, currentTime - started)
     }
 
     @Test
-    fun `opening stored text that never answers holds the first emission for HYDRATE_WAIT and no longer`() = runTest {
+    fun `opening stored text that never answers holds the first emission for 250 ms and no longer`() = runTest {
         val sealed = PaymentRequestText.Encrypted(
             PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305, ByteArray(24) { 7 }, ByteArray(40) { 9 },
         )
@@ -124,7 +124,7 @@ class PaymentRequestsHydrateTest {
 
         val started = currentTime
         assertEquals(emptyList(), requests.inChat(chatId).first())
-        assertEquals(PaymentRequests.HYDRATE_WAIT.inWholeMilliseconds, currentTime - started)
+        assertEquals(250, currentTime - started)
     }
 
     @Test

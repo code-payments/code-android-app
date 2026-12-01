@@ -39,7 +39,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The payment requests the viewer has seen, by id, each the newest copy fetched.
@@ -437,9 +437,11 @@ class PaymentRequests @Inject constructor(
         /**
          * How long a reader of a chat waits for its stored requests before going on without them.
          * The transcript's first draw waits on it, so a stored card draws filled instead of filling
-         * in after the first frame; a read still running then merges when it lands.
+         * in after the first frame; a read still running then merges when it lands. Kept short, as
+         * on iOS: the transcript draws nothing while it waits, and a card that misses it draws its
+         * placeholder.
          */
-        val HYDRATE_WAIT = 1.seconds
+        val HYDRATE_WAIT = 250.milliseconds
 
         /**
          * [held] with [update]'s payer changes applied, by version (L is the list's, V the update's):
