@@ -1942,14 +1942,22 @@ internal class ChatViewModel @AssistedInject constructor(
      * The marked-paid and closed events of the chat's stored requests. They have no message, so
      * they join the transcript in [messages]' separator pass and never reach [mappedMessages],
      * which is what read receipts, jumps and the presenter read.
+     *
+     * Requests are made only in groups, so a direct chat skips them: [PaymentRequests.inChat]
+     * holds its first emission for the stored requests, and the transcript waits on it.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val requestNoticeInputs: Flow<RequestNoticeInputs> =
-        stateFlow.mapNotNull { it.chatId }.distinctUntilChanged().flatMapLatest { chatId ->
-            combine(
-                paymentRequests.inChat(chatId).map { requestEvents(it, chatId) }.distinctUntilChanged(),
-                senderProfiles,
-            ) { events, profiles -> RequestNoticeInputs(chatId, events, profiles) }
+        stateFlow.mapNotNull { state ->
+            val chatId = state.chatId ?: return@mapNotNull null
+            chatId to (state.chatType == ChatType.CONTACT_DM || state.chatType == ChatType.TIP_DM)
+        }.distinctUntilChanged().flatMapLatest { (chatId, direct) ->
+            val events = if (direct) {
+                flowOf(emptyList<RequestEvent>())
+            } else {
+                paymentRequests.inChat(chatId).map { requestEvents(it, chatId) }.distinctUntilChanged()
+            }
+            combine(events, senderProfiles) { events, profiles -> RequestNoticeInputs(chatId, events, profiles) }
         }
 
     /**
