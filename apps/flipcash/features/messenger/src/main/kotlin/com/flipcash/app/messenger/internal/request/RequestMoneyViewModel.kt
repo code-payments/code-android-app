@@ -54,6 +54,7 @@ import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 import javax.inject.Inject
+import kotlin.math.roundToLong
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -192,7 +193,9 @@ internal class RequestMoneyViewModel @Inject constructor(
     fun amountEntered() {
         val entered = amountDelegate.state.value.enteredAmount
         if (entered <= 0.0) return
-        val amount = Fiat(entered, currency)
+        // Rounded, not truncated: 2.01 as a Double is 2.00999…, and a share a quark short of a whole
+        // cent is rejected as Invalid Shares (a collection's as Invalid Amount).
+        val amount = Fiat(quarks = (entered * Fiat.MULTIPLIER).roundToLong(), currencyCode = currency)
         if (_state.value.collections) return confirmCollection(amount)
         val viewerId = userManager.accountId ?: return
         val chatId = _state.value.chatId ?: return
