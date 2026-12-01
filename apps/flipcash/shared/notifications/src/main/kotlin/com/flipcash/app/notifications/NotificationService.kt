@@ -64,6 +64,7 @@ import com.google.firebase.messaging.RemoteMessage
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -272,12 +273,21 @@ class NotificationService : FirebaseMessagingService(),
                     val decided = post?.let { applyArchiveOrPost(it) }
                     if (decided != null && channel != null) {
                         val (resolvedTitle, resolvedBody) = coroutineScope {
-                            val body = async {
-                                decided.body?.let {
-                                    applySubstitutions(it, decided.payload?.bodySubstitutions.orEmpty())
-                                }
+                            val titleSubstitutions = decided.payload?.titleSubstitutions.orEmpty()
+                            val bodySubstitutions = decided.payload?.bodySubstitutions.orEmpty()
+                            // One lookup for every user the title and body name, so a user named
+                            // in both costs one fetch and the uncached ones share one call.
+                            val userNames = async {
+                                resolveSubstitutionUserNames(
+                                    substitutions = titleSubstitutions + bodySubstitutions,
+                                    cachedName = userProfileDataSource::getCachedDisplayName,
+                                    fetch = profileController::getProfilesForUsers,
+                                )
                             }
-                            applySubstitutions(decided.title, decided.payload?.titleSubstitutions.orEmpty()) to
+                            val body = async {
+                                decided.body?.let { applySubstitutions(it, bodySubstitutions, userNames) }
+                            }
+                            applySubstitutions(decided.title, titleSubstitutions, userNames) to
                                 body.await()
                         }
                         postNotification(
@@ -688,34 +698,35 @@ class NotificationService : FirebaseMessagingService(),
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }
 
-    private suspend fun resolveSubstitution(substitution: Substitution): String {
+    /**
+     * A user-id substitution reads its name from [userNames], the push's shared lookup from
+     * [resolveSubstitutionUserNames]; a user it couldn't name gets the server's fallback.
+     */
+    private suspend fun resolveSubstitution(
+        substitution: Substitution,
+        userNames: Deferred<Map<ID, String>>,
+    ): String {
         return when (substitution) {
             is Substitution.Phone -> {
                 contactResolver.resolveName(substitution.phoneNumber, substitution.fallback)
             }
             is Substitution.UserId -> {
-                resolveUserDisplayName(substitution.userId) ?: substitution.fallback
+                userNames.await()[substitution.userId] ?: substitution.fallback
             }
         }
     }
 
     /**
-     * Resolves [userId] to a display name, cache-first: the normalized `user_profiles` table is
-     * fast and works offline (ideal for rendering a push), and we only fall back to a network
-     * profile lookup when the user isn't cached. Returns null when neither resolves.
+     * Phone substitutions resolve concurrently with the user-name lookup; the placeholders are
+     * then replaced in index order, as before.
      */
-    private suspend fun resolveUserDisplayName(userId: ID): String? =
-        userProfileDataSource.getCachedDisplayName(userId)
-            ?: profileController.getProfileForUser(userId).getOrNull()
-                ?.displayName?.takeIf { it.isNotBlank() }
-
-    /**
-     * Each substitution resolves on its own (a cache miss is a profile fetch), so they resolve
-     * concurrently; the placeholders are then replaced in index order, as before.
-     */
-    private suspend fun applySubstitutions(text: String, substitutions: List<Substitution>): String {
+    private suspend fun applySubstitutions(
+        text: String,
+        substitutions: List<Substitution>,
+        userNames: Deferred<Map<ID, String>>,
+    ): String {
         val resolved = coroutineScope {
-            substitutions.map { async { resolveSubstitution(it) } }.awaitAll()
+            substitutions.map { async { resolveSubstitution(it, userNames) } }.awaitAll()
         }
         var result = text
         for ((index, value) in resolved.withIndex()) {
