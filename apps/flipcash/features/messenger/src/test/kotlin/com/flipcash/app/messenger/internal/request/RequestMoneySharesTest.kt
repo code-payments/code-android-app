@@ -3,6 +3,7 @@ package com.flipcash.app.messenger.internal.request
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.services.chat.GroupContentCrypto
+import com.flipcash.services.models.CreatePaymentRequestError
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.paymentrequest.NewCollectionRequest
@@ -28,7 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import kotlin.test.assertEquals
 
-/** What Create is sent: the amount the keypad shows. */
+/** What Create is sent: the amount the keypad shows, for the members still in the group. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RequestMoneySharesTest {
 
@@ -106,5 +107,30 @@ class RequestMoneySharesTest {
         vm.send()
 
         assertEquals(2_010_000L, (sent.single() as NewCollectionRequest).amount.quarks)
+    }
+
+    @Test
+    fun `after Invalid Shares, the retry leaves out the member the reloaded roster no longer has`() {
+        coEvery { requests.create(capture(sent), any()) } returns
+            Result.failure(CreatePaymentRequestError.InvalidShares()) andThen
+            Result.success(mockk(relaxed = true))
+        val vm = viewModel()
+        vm.amountDelegate.onNumber(5)
+        vm.amountEntered()
+        vm.requestConfirm()
+        // Member 3 leaves after the draft is built; the reload after the rejection is the first to see it.
+        coEvery { rosters.load(chatId) } answers {
+            val members = listOf(member(1), member(2))
+            roster.value = mapOf(chatId to members)
+            Result.success(members)
+        }
+        vm.send()
+
+        vm.requestConfirm()
+        vm.send()
+
+        val (first, retry) = sent.map { (it as NewSplitRequest).shares.map { share -> share.userId } }
+        assertEquals(listOf(viewer, listOf<Byte>(2), listOf<Byte>(3)), first)
+        assertEquals(listOf(viewer, listOf<Byte>(2)), retry)
     }
 }

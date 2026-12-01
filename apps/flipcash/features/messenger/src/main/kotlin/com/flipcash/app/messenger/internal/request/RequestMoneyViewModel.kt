@@ -367,7 +367,11 @@ internal class RequestMoneyViewModel @Inject constructor(
             is CreatePaymentRequestError.Denied -> R.string.error_description_requestDenied
             is CreatePaymentRequestError.InvalidEndsAt -> R.string.error_description_requestEndsAt
             is CreatePaymentRequestError.InvalidShares -> {
-                rosters.load(chatId)
+                // Select People lists only the reloaded roster, so a member who left can't be
+                // unchecked there; drop them from the draft or every retry names them again.
+                rosters.load(chatId).onSuccess { roster ->
+                    _state.update { it.copy(draft = it.draft?.keeping(roster)) }
+                }
                 R.string.error_description_requestShares
             }
             is CreatePaymentRequestError.InvalidCurrency -> R.string.error_description_requestCurrency
