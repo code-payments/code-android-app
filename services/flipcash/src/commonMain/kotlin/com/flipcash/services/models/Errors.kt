@@ -1147,7 +1147,9 @@ sealed class CreatePaymentRequestError(
     class EncryptionNotAllowed : CreatePaymentRequestError("Encryption not allowed")
     class EncryptionRequired : CreatePaymentRequestError("Encryption required")
     class InvalidEndsAt : CreatePaymentRequestError("Invalid end time")
-    class InvalidShares : CreatePaymentRequestError("Invalid shares")
+    // A share names a non-member or a duplicate, or isn't a whole number, at least one, of the currency's
+    // minimum unit. Not reported: the request flow reloads the roster and shows its own message, as iOS does.
+    class InvalidShares : CreatePaymentRequestError("Invalid shares"), UnreportedError
     class InvalidCurrency : CreatePaymentRequestError("Invalid currency")
     // A collection's amount is not a whole number, at least one, of the currency's minimum transfer value.
     class InvalidAmount : CreatePaymentRequestError("Invalid amount")

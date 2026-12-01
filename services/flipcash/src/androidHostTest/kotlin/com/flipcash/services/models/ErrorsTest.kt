@@ -326,4 +326,13 @@ class ErrorsTest {
     fun `LeaveChatError NotFound has expected message`() {
         assertEquals("Not found", LeaveChatError.NotFound().message)
     }
+
+    // -- CreatePaymentRequestError --
+
+    @Test
+    fun `CreatePaymentRequestError InvalidShares is not reported`() {
+        // The request flow reloads the roster and asks the creator to choose again, as iOS does.
+        assertIs<CodeServerError>(CreatePaymentRequestError.InvalidShares())
+        assertIs<UnreportedError>(CreatePaymentRequestError.InvalidShares())
+    }
 }
