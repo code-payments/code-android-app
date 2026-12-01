@@ -59,14 +59,14 @@ class FeedReadStampHoldTest {
         unreadSeq = unreadSeq,
     )
 
-    private fun chat(chatId: ChatId, read: MessagePointer) = ChatMetadata(
+    private fun chat(chatId: ChatId, read: MessagePointer, newest: ChatMessage = message(9)) = ChatMetadata(
         chatId = chatId,
         type = ChatType.GROUP,
         members = listOf(
             ChatMember(userId = selfId, userProfile = UserProfile.Empty, pointers = listOf(read)),
             ChatMember(userId = otherId, userProfile = UserProfile.Empty, pointers = emptyList()),
         ),
-        lastMessage = message(9),
+        lastMessage = newest,
         lastActivity = Instant.fromEpochSeconds(2_000),
     )
 
@@ -108,6 +108,19 @@ class FeedReadStampHoldTest {
         val harness = Harness()
 
         harness.delegate.writeFeed(chatIds.map { chat(it, readPointer(5, unreadSeq = 5)) })
+
+        assertEquals(0L, currentTime)
+        coVerify(exactly = 0) { harness.messagingController.getMessage(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a dot chat whose pointer carries unread_seq writes without a lookup or a wait`() = runTest {
+        // Unread by ids (9 is past 5) but not by stamps: the newest message doesn't count, so the
+        // row shows a dot. Its count is known from the pointer's own stamp, so nothing is fetched.
+        val harness = Harness()
+        val notCounting = message(9).copy(unreadSeq = 5)
+
+        harness.delegate.writeFeed(listOf(chat(chatIds[0], readPointer(5, unreadSeq = 5), newest = notCounting)))
 
         assertEquals(0L, currentTime)
         coVerify(exactly = 0) { harness.messagingController.getMessage(any(), any(), any()) }

@@ -34,7 +34,7 @@ data class ChatState(
 
 data class ChatSummary(
     val metadata: ChatMetadata,
-    /** Messages past the viewer's READ pointer: 0 when read, null when unread by an unknown count. */
+    /** Messages past the viewer's READ pointer: 0 when read, null when unread with no number to show (a dot). */
     val unreadCount: Int?,
     /** The viewer marked the chat as unread. Kept apart from [unreadCount], which stays the real count. */
     val markedUnread: Boolean = false,

@@ -315,12 +315,18 @@ data class MessagePointerSerialized(
  *
  * A pointer's value and its [unreadSeq][MessagePointerSerialized.unreadSeq] are one state: a
  * copy further ahead replaces both, so a copy without `unreadSeq` clears the held one, and a
- * copy that isn't further ahead is ignored whole, however late it is or whatever it carries.
- * Pointers only move forward on either side, so this never rewinds a local advance the server
- * hasn't seen yet. Held to `test-vectors/unread_count.json`'s `merge` cases.
+ * copy behind is ignored whole, however late it is. A copy at the same message only fills an
+ * `unreadSeq` the held pointer lacks, which is how a pointer stored before the server recorded
+ * the field picks it up without waiting to move; it never replaces one already held. Pointers
+ * only move forward on either side, so this never rewinds a local advance the server hasn't seen
+ * yet. Held to `test-vectors/unread_count.json`'s `merge` cases.
  */
-fun mergePointer(held: MessagePointerSerialized?, copy: MessagePointerSerialized): MessagePointerSerialized =
-    if (held == null || copy.value > held.value) copy else held
+fun mergePointer(held: MessagePointerSerialized?, copy: MessagePointerSerialized): MessagePointerSerialized = when {
+    held == null || copy.value > held.value -> copy
+    copy.value == held.value && held.unreadSeq == null && copy.unreadSeq != null ->
+        held.copy(unreadSeq = copy.unreadSeq)
+    else -> held
+}
 
 @Serializable
 data class UserProfileSerialized(

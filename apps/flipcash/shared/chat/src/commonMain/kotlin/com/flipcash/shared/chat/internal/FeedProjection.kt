@@ -98,14 +98,13 @@ internal fun countUnread(
 
 /**
  * How many messages past the signed-in user's READ pointer the chat holds: 0 when it's read, null
- * when it's unread but the number can't be known. [countUnread] does the counting; this decides
- * which message it counts up to.
+ * when it's unread but shows no number. [countUnread] does the counting; this decides which message
+ * it counts up to, and whether the chat is unread at all.
  *
- * The chat is read when the newest visible message is the user's own. A group's roster is paged:
- * the members the device holds are a slice, and the signed-in user's own row may not be in it.
- * Falling back to no pointer there would mark every group unread until the slice caught up, so an
- * absent self row means "not known yet" for a group. On a DM both members always arrive together,
- * so absence means nothing has been read.
+ * Unread is decided by message ids, the number by stamps, and the two can disagree: a newest
+ * message that doesn't count toward unread sits past the pointer with no stamp past it. The chat
+ * then shows a dot with no number (null), as iOS does, while the number itself stays the shared
+ * vector's 0. A stamp that can't be found yet shows the same dot.
  */
 internal fun unreadCount(
     metadata: ChatMetadata,
@@ -113,24 +112,57 @@ internal fun unreadCount(
     basis: UnreadBasis? = null,
     unreadSeqAt: (messageId: Long) -> Long?,
 ): Int? {
-    if (metadata.type == ChatType.GROUP && metadata.members.none { it.userId == selfId }) return 0
-
-    // The preview and the unread check part ways on a share payment the viewer did not receive: it
-    // is the row's preview and never unread.
-    val lastMessage = (if (basis != null) basis.latest else metadata.lastMessage) ?: return 0
-    if (lastMessage.senderId == selfId) return 0
+    val latest = countedLatest(metadata, selfId, basis) ?: return 0
+    val pointer = countedReadPointer(metadata, selfId)
+    if (latest.messageId <= (pointer?.value ?: 0L)) return 0
 
     val counted = countUnread(
-        latestId = lastMessage.messageId,
-        latestUnreadSeq = lastMessage.unreadSeq,
-        pointer = selfReadPointer(metadata, selfId),
+        latestId = latest.messageId,
+        latestUnreadSeq = latest.unreadSeq,
+        pointer = pointer,
         unreadSeqAt = unreadSeqAt,
-    ) ?: return null
-    if (counted == 0L) return 0
+    )
+    if (counted == null || counted == 0L) return null
     // The message being counted is itself past the pointer, so at least one is unread whatever the
     // stamps say about the share payments between.
     return (counted.toInt() - (basis?.uncounted ?: 0)).coerceAtLeast(1)
 }
+
+/**
+ * The READ pointer whose message's stamp [unreadCount] has to look up, or null when it needs none:
+ * the chat is unread by its ids and its pointer carries no stamp of its own ([UnreadRule.LookedUpStamp]).
+ * What the feed fetches for. iOS's `watermarkNeedingStamp` decides the same way.
+ */
+internal fun readPointerNeedingStamp(metadata: ChatMetadata, selfId: ID?, basis: UnreadBasis?): Long? {
+    val latest = countedLatest(metadata, selfId, basis) ?: return null
+    val pointer = countedReadPointer(metadata, selfId) ?: return null
+    return pointer.value.takeIf { unreadRule(latest.messageId, pointer) == UnreadRule.LookedUpStamp }
+}
+
+/**
+ * The newest message the unread check reads, or null when the chat can't be unread.
+ *
+ * The chat is read when the newest visible message is the user's own. A group's roster is paged:
+ * the members the device holds are a slice, and the signed-in user's own row may not be in it.
+ * Falling back to no pointer there would mark every group unread until the slice caught up, so an
+ * absent self row means "not known yet" for a group, and reads as read. On a DM both members always
+ * arrive together, so absence means nothing has been read.
+ *
+ * The preview and the unread check part ways on a share payment the viewer did not receive: it is
+ * the row's preview and never unread, so [basis] names the message to read instead.
+ */
+private fun countedLatest(metadata: ChatMetadata, selfId: ID?, basis: UnreadBasis?): ChatMessage? {
+    if (metadata.type == ChatType.GROUP && metadata.members.none { it.userId == selfId }) return null
+    val latest = (if (basis != null) basis.latest else metadata.lastMessage) ?: return null
+    return latest.takeIf { it.senderId != selfId }
+}
+
+/**
+ * The signed-in user's READ pointer as the count reads it. A pointer at message 0 names no message,
+ * so it counts as no pointer rather than a stamp to look up, as on iOS.
+ */
+private fun countedReadPointer(metadata: ChatMetadata, selfId: ID?): MessagePointer? =
+    selfReadPointer(metadata, selfId)?.takeIf { it.value > 0 }
 
 /**
  * What the unread check reads when it can't read the preview: a chat whose unread range holds share

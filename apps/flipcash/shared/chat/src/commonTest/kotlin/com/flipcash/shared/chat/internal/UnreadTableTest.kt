@@ -17,7 +17,8 @@ import kotlin.time.Instant
  * The shared unread table, which iOS encodes too. Unread means the newest visible message is past
  * the viewer's READ pointer and someone else sent it. A group with no self row is not unread, since
  * its roster is paged; a DM with no self row has read nothing. The count is the newest message's
- * unreadSeq less the stamp on the pointer's message, and null when that stamp can't be known.
+ * unreadSeq less the stamp on the pointer's message. A chat unread by its ids whose count is 0, or
+ * whose pointer's stamp can't be known, is null: a dot with no number, as on iOS.
  */
 class UnreadTableTest {
 
@@ -76,6 +77,34 @@ class UnreadTableTest {
         return unreadCount(metadata, selfId, basis?.invoke(metadata.lastMessage), stamps)
     }
 
+    /** The count when the self READ pointer carries its own stamp; any lookup fails the test. */
+    private fun countWithPointerStamp(newest: Long, selfPointer: Long, pointerSeq: Long, newestSeq: Long, type: ChatType): Int? {
+        val self = member(selfId, selfPointer).let { m -> m.copy(pointers = m.pointers.map { it.copy(unreadSeq = pointerSeq) }) }
+        return unreadCount(metadata(newest, newestSeq, type, listOf(member(otherId), self)), selfId, null) {
+            error("looked up message $it")
+        }
+    }
+
+    /** The count when the self row is held but carries no READ pointer. */
+    private fun countWithSelfRowNoPointer(newest: Long, newestSeq: Long, type: ChatType): Int? =
+        unreadCount(metadata(newest, newestSeq, type, listOf(member(otherId), member(selfId))), selfId, null) {
+            error("looked up message $it")
+        }
+
+    private fun metadata(newest: Long, newestSeq: Long, type: ChatType, members: List<ChatMember>) = ChatMetadata(
+        chatId = ChatId("aabbccdd"),
+        type = type,
+        members = members,
+        lastMessage = ChatMessage(
+            messageId = newest,
+            senderId = otherId,
+            content = listOf(MessageContent.Text("m$newest")),
+            timestamp = Instant.fromEpochSeconds(newest),
+            unreadSeq = newestSeq,
+        ),
+        lastActivity = Instant.fromEpochSeconds(2_000),
+    )
+
     @Test
     fun `newest from someone else past the pointer`() =
         assertEquals(true, unread(newest = 5, selfPointer = 4, type = ChatType.CONTACT_DM))
@@ -112,11 +141,57 @@ class UnreadTableTest {
     fun `pointer's message not stored is unread by an unknown count`() =
         assertEquals(null, count(newest = 9, selfPointer = 4, stamps = { null }, type = ChatType.CONTACT_DM))
 
-    // unread_count.json "pointer behind, latest does not count (own send)": nothing past the
-    // pointer counts, so the chat reads as read, as on iOS.
+    // unread_count.json "pointer behind, latest does not count (own send)": the vector's count is 0,
+    // but the newest message is past the pointer, so the chat shows a dot with no number, as on iOS.
     @Test
-    fun `newest not unread-eligible counts zero`() =
-        assertEquals(0, count(newest = 9, selfPointer = 4, newestSeq = 4, stamps = { 4 }, type = ChatType.CONTACT_DM))
+    fun `newest not unread-eligible shows a dot`() =
+        assertEquals(null, count(newest = 9, selfPointer = 4, newestSeq = 4, stamps = { 4 }, type = ChatType.CONTACT_DM))
+
+    // unread_count.json "stale latest never goes below 0": the count clamps to 0 and the dot stays.
+    @Test
+    fun `newest stamped behind the pointer's message shows a dot`() =
+        assertEquals(null, count(newest = 9, selfPointer = 4, newestSeq = 3, stamps = { 4 }, type = ChatType.CONTACT_DM))
+
+    // unread_count.json "no pointer, nothing counting yet": a DM with no pointer has read nothing.
+    @Test
+    fun `DM with no pointer and nothing counting shows a dot`() =
+        assertEquals(null, count(newest = 9, selfPointer = null, newestSeq = 0, type = ChatType.CONTACT_DM))
+
+    @Test
+    fun `newest carried by the pointer's own stamp shows a dot without a lookup`() =
+        assertEquals(
+            null,
+            countWithPointerStamp(newest = 9, selfPointer = 4, pointerSeq = 4, newestSeq = 4, type = ChatType.CONTACT_DM),
+        )
+
+    @Test
+    fun `a pointer at message 0 counts as no pointer`() =
+        assertEquals(
+            5,
+            count(newest = 8, selfPointer = 0, newestSeq = 5, stamps = { error("looked up message $it") }, type = ChatType.CONTACT_DM),
+        )
+
+    // The Android-only layers, each with a newest message that would otherwise show the dot.
+    @Test
+    fun `group with no self row shows no dot`() =
+        assertEquals(0, count(newest = 9, selfPointer = null, newestSeq = 0, type = ChatType.GROUP))
+
+    @Test
+    fun `group with a self row but no pointer shows a dot`() =
+        assertEquals(null, countWithSelfRowNoPointer(newest = 9, newestSeq = 0, type = ChatType.GROUP))
+
+    @Test
+    fun `own newest message shows no dot`() =
+        assertEquals(0, count(newest = 9, fromSelf = true, selfPointer = 4, newestSeq = 4, stamps = { 4 }, type = ChatType.GROUP))
+
+    @Test
+    fun `newest that counts past a share payment shows a dot when its stamp isn't past the pointer`() =
+        assertEquals(
+            null,
+            count(newest = 6, selfPointer = 3, stamps = { 3 }, type = ChatType.GROUP) { preview ->
+                UnreadBasis(latest = preview?.copy(messageId = 5, unreadSeq = 3), uncounted = 0)
+            },
+        )
 
     @Test
     fun `read chats count zero whatever the stamps say`() =
