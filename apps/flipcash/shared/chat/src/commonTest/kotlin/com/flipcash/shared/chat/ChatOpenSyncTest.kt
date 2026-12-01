@@ -30,7 +30,10 @@ import com.flipcash.shared.chat.internal.delegates.GroupFeedDelegate
 import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
 import com.flipcash.shared.chat.internal.delegates.ReactionsDelegate
 import com.flipcash.shared.chat.testing.TestDispatchers
+import com.getcode.utils.network.ConnectionType
 import com.getcode.utils.network.NetworkConnectivityListener
+import com.getcode.utils.network.NetworkState
+import com.getcode.utils.network.SignalStrength
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -115,6 +118,7 @@ class ChatOpenSyncTest {
     private val reactionsDelegate = mockk<ReactionsDelegate>(relaxed = true)
     private val updates = Channel<ChatUpdate>(Channel.UNLIMITED)
     private val resumes = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    private val networkState = MutableStateFlow(NetworkState.Default)
     private val unarchived = MutableSharedFlow<ChatId>(extraBufferCapacity = 4)
     private lateinit var eventStreamDelegate: EventStreamDelegate
     private lateinit var coordinator: RealChatCoordinator
@@ -161,6 +165,10 @@ class ChatOpenSyncTest {
         val userManager = mockk<UserManager>(relaxed = true)
         every { userManager.accountId } returns listOf<Byte>(1, 2, 3)
         val memberDataSource = mockk<ChatMemberDataSource>(relaxed = true)
+        // The list's first read from disk, which sign-in waits on before its sync. Answered at
+        // once, as a device's is, so the sync starts in the order it does there.
+        every { metadataDataSource.observeAll() } returns flowOf(emptyList())
+        every { memberDataSource.observeAll() } returns flowOf(emptyMap())
         val chatController = mockk<ChatController>(relaxed = true)
         coEvery { chatController.getDmChatFeed(any(), any(), any()) } returns
             Result.failure(RuntimeException("not needed"))
@@ -178,7 +186,7 @@ class ChatOpenSyncTest {
             exchange = mockk(relaxed = true),
         )
         val networkObserver = mockk<NetworkConnectivityListener>(relaxed = true)
-        every { networkObserver.state } returns MutableStateFlow(com.getcode.utils.network.NetworkState.Default)
+        every { networkObserver.state } returns networkState
 
         coordinator = RealChatCoordinator(
             feedDelegate = FeedSyncDelegate(
@@ -543,6 +551,52 @@ class ChatOpenSyncTest {
                 assertEquals(listOf(9L), deltaFrom)
                 assertEquals(0, newestPages)
                 coVerify(exactly = 1) { reactionsDelegate.refreshReactions(chat, listOf(7L, 8L)) }
+            }
+        }
+
+    @Test
+    fun `signing in on a connected network does not catch the chat on screen up again`() =
+        runTest(testDispatchers.dispatcher) {
+            coEvery { messageDataSource.getNewestMessageIds(chat, any()) } returns listOf(7L, 8L)
+            // The group feed answers at once with the head the chat is already caught up to.
+            groupFeedGate = CompletableDeferred(Unit)
+            networkState.value = NetworkState(true, SignalStrength.Good, ConnectionType.Wifi)
+            cursor = 9
+            // A cold launch from a notification reaches the foreground, and puts the chat on
+            // screen, before sign-in.
+            coordinator.onStart(mockk(relaxed = true))
+            coordinator.setActiveChatId(chat)
+            runCurrent()
+            signedIn {
+                // The network was up before sign-in, so nothing reconnected.
+                advanceTimeBy(2.seconds)
+                runCurrent()
+
+                assertEquals(emptyList(), deltaFrom)
+                assertEquals(9L, stateHolder.heads[chat])
+                coVerify(exactly = 0) { reactionsDelegate.refreshReactions(chat, any()) }
+                // The feed is still read again once the stream is open: sign-in's read ran
+                // before it, and the stream's first open is not a resume.
+                coVerify(exactly = 2) { groupFeedDelegate.fetchGroupFeed(any()) }
+            }
+        }
+
+    @Test
+    fun `a network that comes back catches the chat on screen up`() =
+        runTest(testDispatchers.dispatcher) {
+            coordinator.onStart(mockk(relaxed = true))
+            runCurrent()
+            signedIn {
+                coordinator.setActiveChatId(chat)
+                cursor = 9
+                holdHead(9)
+                deltaFrom.clear()
+
+                networkState.value = NetworkState(true, SignalStrength.Good, ConnectionType.Wifi)
+                advanceTimeBy(2.seconds)
+                runCurrent()
+
+                assertEquals(listOf(9L), deltaFrom)
             }
         }
 

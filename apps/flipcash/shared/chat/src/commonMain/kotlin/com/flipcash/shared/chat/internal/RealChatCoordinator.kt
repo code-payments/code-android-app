@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
@@ -282,19 +283,30 @@ class RealChatCoordinator @Inject constructor(
         // `map { it.connected }` before `distinctUntilChanged`: [NetworkState] also carries signal
         // strength and connection type, which a cellular radio reports every few seconds, so
         // de-duplicating the whole state let every signal wobble through as a fresh "reconnect"
-        // and re-synced the feed on a connection that never dropped.
+        // and re-synced the feed on a connection that never dropped. Indexed per sign-in, since
+        // the state a session starts with is not a reconnect.
         networkObserverJob = cluster.filterNotNull()
-            .flatMapLatest { networkObserver.state.map { state -> state.connected } }
-            .distinctUntilChanged()
-            .filter { it }
+            .flatMapLatest {
+                networkObserver.state.map { state -> state.connected }.distinctUntilChanged().withIndex()
+            }
+            .filter { it.value }
             .debounce(1.seconds)
             // Read after the debounce, so the answer is the lifecycle state this reconnect would
             // actually act in. A reconnect that lands while backgrounded is dropped rather than
             // deferred: [onStart] already syncs and reopens, so nothing is lost by ignoring it.
             .filter { foregrounded.value }
-            .onEach {
-                trace(tag = TAG, message = "Network connected, re-syncing chat feed", type = TraceType.Process)
-                resync(ChatSyncTrigger.Reconnect)
+            .onEach { connected ->
+                if (connected.index == 0) {
+                    // Connected since sign-in, so nothing was missed and the heads [launch] read
+                    // still hold. The feed is read once more because its first read ran before
+                    // the stream opened, and the stream's first activation is not a resume.
+                    trace(tag = TAG, message = "Network connected at sign-in, syncing chat feed", type = TraceType.Process)
+                    syncFeeds()
+                    scope.launch { lobbyUpdates.reload() }
+                } else {
+                    trace(tag = TAG, message = "Network connected, re-syncing chat feed", type = TraceType.Process)
+                    resync(ChatSyncTrigger.Reconnect)
+                }
                 eventStreamDelegate.open()
             }
             .launchIn(scope)
