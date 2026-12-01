@@ -1,0 +1,194 @@
+{
+  "algorithm": "chat-open-sync",
+  "source": "flipcash2-client-protocol c81c710: messaging.v1 Message.reactions, GetDelta, GetMessages",
+  "note": "cursor is the chat's stored event-log cursor (0 = never loaded). feedHead is the chat's latest_event_sequence as held from the feed or stream; null means not known. sync.expected.call is newestPage, delta or none; deltaAfter is the GetDelta cursor. seat ids are message ids in message order; gap bounds are exclusive.",
+  "sync": [
+    {
+      "name": "never loaded, open",
+      "trigger": "open",
+      "cursor": 0,
+      "feedHead": 40,
+      "expected": {
+        "call": "newestPage",
+        "refreshReactions": false
+      }
+    },
+    {
+      "name": "never loaded, head unknown",
+      "trigger": "open",
+      "cursor": 0,
+      "feedHead": null,
+      "expected": {
+        "call": "newestPage",
+        "refreshReactions": false
+      }
+    },
+    {
+      "name": "never loaded, resume",
+      "trigger": "resume",
+      "cursor": 0,
+      "feedHead": 40,
+      "expected": {
+        "call": "newestPage",
+        "refreshReactions": false
+      }
+    },
+    {
+      "name": "current, open",
+      "trigger": "open",
+      "cursor": 40,
+      "feedHead": 40,
+      "expected": {
+        "call": "none",
+        "refreshReactions": true
+      }
+    },
+    {
+      "name": "held head behind cursor, open",
+      "trigger": "open",
+      "cursor": 41,
+      "feedHead": 40,
+      "expected": {
+        "call": "none",
+        "refreshReactions": true
+      }
+    },
+    {
+      "name": "behind by one, open",
+      "trigger": "open",
+      "cursor": 40,
+      "feedHead": 41,
+      "expected": {
+        "call": "delta",
+        "deltaAfter": 40,
+        "refreshReactions": true
+      }
+    },
+    {
+      "name": "behind by many, open",
+      "trigger": "open",
+      "cursor": 40,
+      "feedHead": 900,
+      "expected": {
+        "call": "delta",
+        "deltaAfter": 40,
+        "refreshReactions": true
+      }
+    },
+    {
+      "name": "head unknown, open",
+      "trigger": "open",
+      "cursor": 40,
+      "feedHead": null,
+      "expected": {
+        "call": "delta",
+        "deltaAfter": 40,
+        "refreshReactions": true
+      }
+    },
+    {
+      "name": "current, resume",
+      "trigger": "resume",
+      "cursor": 40,
+      "feedHead": 40,
+      "expected": {
+        "call": "delta",
+        "deltaAfter": 40,
+        "refreshReactions": true
+      }
+    },
+    {
+      "name": "behind, resume",
+      "trigger": "resume",
+      "cursor": 40,
+      "feedHead": 45,
+      "expected": {
+        "call": "delta",
+        "deltaAfter": 40,
+        "refreshReactions": true
+      }
+    },
+    {
+      "name": "current, reconnect",
+      "trigger": "reconnect",
+      "cursor": 40,
+      "feedHead": 40,
+      "expected": {
+        "call": "delta",
+        "deltaAfter": 40,
+        "refreshReactions": true
+      }
+    },
+    {
+      "name": "behind, reconnect",
+      "trigger": "reconnect",
+      "cursor": 40,
+      "feedHead": 45,
+      "expected": {
+        "call": "delta",
+        "deltaAfter": 40,
+        "refreshReactions": true
+      }
+    }
+  ],
+  "seat": [
+    {
+      "name": "nothing stored",
+      "storedNewest": null,
+      "pageOldest": 101,
+      "pageNewest": 150,
+      "cursor": 0,
+      "expected": {
+        "gap": null,
+        "cursor": 150
+      }
+    },
+    {
+      "name": "page overlaps stored",
+      "storedNewest": 120,
+      "pageOldest": 101,
+      "pageNewest": 150,
+      "cursor": 120,
+      "expected": {
+        "gap": null,
+        "cursor": 150
+      }
+    },
+    {
+      "name": "page starts right after stored",
+      "storedNewest": 100,
+      "pageOldest": 101,
+      "pageNewest": 150,
+      "cursor": 100,
+      "expected": {
+        "gap": null,
+        "cursor": 150
+      }
+    },
+    {
+      "name": "page leaves a hole",
+      "storedNewest": 80,
+      "pageOldest": 101,
+      "pageNewest": 150,
+      "cursor": 80,
+      "expected": {
+        "gap": {
+          "after": 80,
+          "before": 101
+        },
+        "cursor": 150
+      }
+    },
+    {
+      "name": "page older than stored",
+      "storedNewest": 160,
+      "pageOldest": 101,
+      "pageNewest": 150,
+      "cursor": 160,
+      "expected": {
+        "gap": null,
+        "cursor": 160
+      }
+    }
+  ]
+}
