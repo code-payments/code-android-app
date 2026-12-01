@@ -12,6 +12,8 @@ import com.flipcash.services.controllers.EventStreamingController
 import com.flipcash.services.models.GetDeltaError
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMessage
+import com.flipcash.services.models.chat.ChatMetadata
+import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.ChatEvent
 import com.flipcash.services.models.chat.ChatMutation
 import com.flipcash.services.models.chat.ChatUpdate
@@ -24,6 +26,7 @@ import com.flipcash.shared.chat.internal.RealChatCoordinator
 import com.flipcash.shared.chat.internal.delegates.DmChatResolverDelegate
 import com.flipcash.shared.chat.internal.delegates.EventStreamDelegate
 import com.flipcash.shared.chat.internal.delegates.FeedSyncDelegate
+import com.flipcash.shared.chat.internal.delegates.GroupFeedDelegate
 import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
 import com.flipcash.shared.chat.internal.delegates.ReactionsDelegate
 import com.flipcash.shared.chat.testing.TestDispatchers
@@ -79,6 +82,30 @@ class ChatOpenSyncTest {
 
     /** When set, GetDelta answers with this failure instead of reaching the head. */
     private var deltaFailure: Throwable? = null
+
+    /**
+     * When set, the group feed read waits for this and then lists the chat at sequence 9.
+     * Otherwise it lists nothing.
+     */
+    private var groupFeedGate: CompletableDeferred<Unit>? = null
+    private val groupFeedDelegate = mockk<GroupFeedDelegate>(relaxed = true) {
+        every { events } returns emptyFlow()
+        coEvery { fetchGroupFeed(any()) } coAnswers {
+            groupFeedGate?.let { gate ->
+                gate.await()
+                listOf(
+                    ChatMetadata(
+                        chatId = chat,
+                        type = ChatType.GROUP,
+                        members = emptyList(),
+                        lastMessage = null,
+                        lastActivity = Instant.fromEpochSeconds(1000),
+                        latestEventSequence = 9,
+                    ),
+                )
+            }
+        }
+    }
 
     private val stateHolder = ChatStateHolder()
     private val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
@@ -182,7 +209,7 @@ class ChatOpenSyncTest {
                 analytics = mockk(relaxed = true),
                 senderResolver = mockk(relaxed = true),
             ),
-            groupFeedDelegate = mockk(relaxed = true) { every { events } returns emptyFlow() },
+            groupFeedDelegate = groupFeedDelegate,
             reactionsDelegate = reactionsDelegate,
             stateHolder = stateHolder,
             draftStore = mockk(relaxed = true),
@@ -473,6 +500,27 @@ class ChatOpenSyncTest {
                 assertEquals(listOf(9L), deltaFrom)
                 assertEquals(0, newestPages)
                 assertNull(stateHolder.heads[offScreen], "a resync forgets every held head")
+            }
+        }
+
+    @Test
+    fun `a foreground during the launch sync keeps the heads it reads`() =
+        runTest(testDispatchers.dispatcher) {
+            cursor = 9
+            groupFeedGate = CompletableDeferred()
+            signedIn {
+                // The launch sync is still waiting on the group feed. No stop came before this
+                // start, so there is no gap for the sync to have missed.
+                coordinator.onStart(mockk(relaxed = true))
+                runCurrent()
+                groupFeedGate?.complete(Unit)
+                runCurrent()
+
+                coVerify(exactly = 1) { groupFeedDelegate.fetchGroupFeed(any()) }
+                assertEquals(9L, stateHolder.heads[chat])
+                assertEquals(ChatMessageCall.None, open().call)
+                assertEquals(emptyList(), deltaFrom)
+                assertEquals(0, newestPages)
             }
         }
 

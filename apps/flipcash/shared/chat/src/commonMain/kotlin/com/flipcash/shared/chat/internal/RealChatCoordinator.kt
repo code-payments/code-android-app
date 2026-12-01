@@ -189,7 +189,9 @@ class RealChatCoordinator @Inject constructor(
         // answers delays the sync rather than cancelling it.
         withTimeoutOrNull(FEED_READ_WAIT) { stateHolder.state.first { it.feed != null } }
         archivedSnapshotPending = true
+        val launchGeneration = stateHolder.heads.currentGeneration
         syncFeeds()
+        launchSync = feedSyncJob?.let { LaunchSync(it, launchGeneration) }
         // Encrypted messages a previous session couldn't open, and any stored before this version
         // could open them at all. A chat's own writes retry it too; this reaches the chats that
         // don't get one.
@@ -325,6 +327,22 @@ class RealChatCoordinator @Inject constructor(
     @Volatile
     private var feedSyncRerun = false
 
+    /** The feed sync [launch] started, and the head generation current when it did. */
+    private class LaunchSync(val job: Job, val headGeneration: Long)
+
+    @Volatile
+    private var launchSync: LaunchSync? = null
+
+    /**
+     * True while the launch's feed sync is still running and no head has been cleared since it
+     * started. A start then follows no stop or reconnect the sync could have missed, so it shares
+     * the sync rather than clearing the heads and fetching again.
+     */
+    private fun inLaunchSync(): Boolean {
+        val sync = launchSync ?: return false
+        return sync.job.isActive && stateHolder.heads.currentGeneration == sync.headGeneration
+    }
+
     override fun onStart(owner: LifecycleOwner) {
         foregrounded.value = true
         backgroundedActiveChat?.let {
@@ -334,7 +352,14 @@ class RealChatCoordinator @Inject constructor(
         scope.launch {
             if (cluster.value != null) {
                 trace(tag = TAG, message = "Lifecycle resumed, syncing chat feed", type = TraceType.Process)
-                resync(ChatSyncTrigger.Resume)
+                if (inLaunchSync()) {
+                    // The launch's first foreground: no gap since the launch sync began, so it
+                    // is joined and the heads it reads are kept.
+                    syncFeeds()
+                    scope.launch { lobbyUpdates.reload() }
+                } else {
+                    resync(ChatSyncTrigger.Resume)
+                }
                 eventStreamDelegate.open()
                 eventStreamDelegate.startHeartbeat { resync(ChatSyncTrigger.Reconnect) }
             }
@@ -600,6 +625,7 @@ class RealChatCoordinator @Inject constructor(
         eventStreamDelegate.close()
         feedSyncJob?.cancel()
         feedSyncJob = null
+        launchSync = null
         followArchiveJob?.cancel()
         followArchiveJob = null
         feedDelegate.cancelJobs()
