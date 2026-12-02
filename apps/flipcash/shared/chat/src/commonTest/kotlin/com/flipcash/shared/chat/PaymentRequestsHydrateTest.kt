@@ -23,6 +23,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -240,6 +241,35 @@ class PaymentRequestsHydrateTest {
     fun `the poll goes to the network when the store never answers`() = runTest {
         coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
         val fetched = request(version = 2)
+        val requests = requests(fetched = listOf(fetched))
+
+        assertTrue(requests.loadChat(chatId).isSuccess)
+        assertEquals(fetched, requests.state.value[id])
+    }
+
+    @Test
+    fun `the poll fetches at once and merges the fetch after the store's wait`() = runTest {
+        coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
+        val requests = requests()
+        val fetchedAt = mutableListOf<Long>()
+        coEvery { controller.getChatPaymentRequests(any(), any(), any()) } coAnswers {
+            fetchedAt += currentTime
+            Result.success(PaymentRequestPage(emptyList(), null, false))
+        }
+
+        assertTrue(requests.loadChat(chatId).isSuccess)
+        assertEquals(listOf(0L, 0L), fetchedAt)
+        assertEquals(250, currentTime)
+    }
+
+    @Test
+    fun `a fetch that returns before the stored read still merges after it`() = runTest {
+        coEvery { store.inChat(chatId) } coAnswers {
+            delay(100)
+            listOf(stored)
+        }
+        // Same version, so whichever copy merges last is the one held.
+        val fetched = request(text = PaymentRequestText.Plain("Dinner", "Tacos and drinks"))
         val requests = requests(fetched = listOf(fetched))
 
         assertTrue(requests.loadChat(chatId).isSuccess)

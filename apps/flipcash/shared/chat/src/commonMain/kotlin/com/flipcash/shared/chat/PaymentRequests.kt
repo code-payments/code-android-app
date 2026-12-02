@@ -128,10 +128,8 @@ class PaymentRequests @Inject constructor(
      * doesn't fail the load.
      */
     suspend fun loadChat(chatId: ChatId): Result<Unit> = runCatching {
-        // Stored copies first, so none of them lands after, and over, a fresher fetched one. A store
-        // that doesn't answer in time is left for the next reader rather than holding up the fetch.
-        withTimeoutOrNull(HYDRATE_WAIT) { hydrate(chatId) }
-        // The two sections are separate first pages; either failing cancels the other.
+        // The two sections are separate first pages; either failing cancels the other. Both go out
+        // before the stored read rather than after it, which on a chat open ran out its wait.
         val (open, resolved) = coroutineScope {
             val open = async {
                 controller.getChatPaymentRequests(chatId, PaymentRequestSection.OPEN, QueryOptions(limit = OPEN_PAGE))
@@ -141,6 +139,9 @@ class PaymentRequests @Inject constructor(
                 controller.getChatPaymentRequests(chatId, PaymentRequestSection.RESOLVED, QueryOptions(limit = RESOLVED_PAGE))
                     .getOrThrow()
             }
+            // Stored copies merge first, so none of them lands after, and over, a fresher fetched
+            // one. A store that doesn't answer in time is left for the next reader.
+            withTimeoutOrNull(HYDRATE_WAIT) { hydrate(chatId) }
             open.await() to resolved.await()
         }
         ingest(open.paymentRequests + resolved.paymentRequests)
