@@ -28,6 +28,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -130,6 +131,21 @@ class BlobStorageControllerStreamFirstTest {
         assertEquals(0L, testScheduler.currentTime)
         coVerify(exactly = 0) { repository.getBlobs(any(), any(), any()) }
     }
+
+    @Test
+    fun `a verdict in hand before the stream drops settles the wait without reading GetBlobs`() =
+        runTest(UnconfinedTestDispatcher()) {
+            coEvery { repository.completeExternalUpload(any(), any()) } coAnswers {
+                verdicts.settled(BlobVerdict.Ready(blobId))
+                stream.value = false
+                Result.success(BlobStatus.PROCESSING)
+            }
+
+            val result = controller().uploadChatMedia(byteArrayOf(1), "image/jpeg")
+
+            assertEquals(blobId, result.getOrNull())
+            coVerify(exactly = 0) { repository.getBlobs(any(), any(), any()) }
+        }
 
     @Test
     fun `a rejection from the stream fails the wait with its reason`() = runTest {

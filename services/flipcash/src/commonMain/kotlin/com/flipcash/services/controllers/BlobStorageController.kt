@@ -321,7 +321,10 @@ class BlobStorageController @Inject constructor(
         retry: Boolean,
         poll: Poll,
     ): Result<BlobId> = try {
-        coroutineScope {
+        // A verdict already in hand settles it before a poll can start on another thread.
+        if (watch.verdict.isCompleted) {
+            watch.verdict.await().toResult().also { traceSettled(poll, by = "stream", it) }
+        } else coroutineScope {
             val polled = async {
                 if (retry) {
                     traceFallback(poll, "retry")
