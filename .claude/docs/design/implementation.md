@@ -1,5 +1,10 @@
 # Design implementation notes: Android
 
+> **Work in progress.** This is a base for Android's full design pass, which is still TBD. It holds
+> only the critic's Android checks and what the critique skill needs to run here. The per-rule
+> mapping to tokens and components that iOS's notes carry, and a `components.md` catalog, are not
+> written yet.
+
 What the `flipcash-design` plugin's agents and skills need from this repo. The rules live in the
 plugin (`docs/design-standard.md`, `docs/design-decisions.md`, `docs/lenses/`). Install the plugin
 as `CLAUDE.md` describes.
