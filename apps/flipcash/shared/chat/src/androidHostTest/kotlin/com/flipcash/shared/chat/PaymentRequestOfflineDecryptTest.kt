@@ -24,6 +24,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.models.paymentrequest.Share
 import com.flipcash.services.models.paymentrequest.Split
+import com.flipcash.shared.chat.testing.InlineDispatchers
 import com.getcode.chatcipher.EncryptedPayload
 import com.getcode.ed25519kmp.KeyPair
 import com.getcode.opencode.model.core.ID
@@ -133,7 +134,7 @@ class PaymentRequestOfflineDecryptTest {
         coEvery { controller.getChatPaymentRequests(any(), any(), any()) } returns
             if (online) Result.success(PaymentRequestPage(listOf(request()), null, false))
             else Result.failure(IOException("offline"))
-        return PaymentRequests(controller, crypto, paymentStore)
+        return PaymentRequests(controller, crypto, paymentStore, InlineDispatchers)
     }
 
     @Test

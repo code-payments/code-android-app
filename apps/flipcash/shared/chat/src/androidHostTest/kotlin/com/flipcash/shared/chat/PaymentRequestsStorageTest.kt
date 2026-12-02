@@ -18,6 +18,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.models.paymentrequest.PaymentRequestUpdate
 import com.flipcash.services.models.paymentrequest.Share
 import com.flipcash.services.models.paymentrequest.Split
+import com.flipcash.shared.chat.testing.InlineDispatchers
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import io.mockk.coEvery
@@ -85,7 +86,7 @@ class PaymentRequestsStorageTest {
     private fun requests(network: Result<PaymentRequestPage>): PaymentRequests {
         val controller = mockk<PaymentRequestController>()
         coEvery { controller.getChatPaymentRequests(any(), any(), any()) } returns network
-        return PaymentRequests(controller, crypto, store)
+        return PaymentRequests(controller, crypto, store, InlineDispatchers)
     }
 
     private fun page(vararg requests: PaymentRequest) = Result.success(PaymentRequestPage(requests.toList(), null, false))
@@ -153,7 +154,7 @@ class PaymentRequestsStorageTest {
         coEvery { controller.getChatPaymentRequests(any(), any(), any()) } returns page(request(version = 6))
         coEvery { controller.getPayers(id, PayerSection.PAID, any()) } returnsMany
             versions.map { Result.success(PayerPage(emptyList(), null, false, it)) }
-        return PaymentRequests(controller, crypto, store) to controller
+        return PaymentRequests(controller, crypto, store, InlineDispatchers) to controller
     }
 
     @Test

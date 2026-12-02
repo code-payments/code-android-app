@@ -16,6 +16,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequestDetails
 import com.flipcash.services.models.paymentrequest.PaymentRequestPage
 import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.models.paymentrequest.PaymentRequestText
+import com.flipcash.shared.chat.testing.InlineDispatchers
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import io.mockk.coEvery
@@ -89,7 +90,7 @@ class PaymentRequestsMissingTest {
 
     private val found = Result.success(PaymentRequestDetails(collection, paymentIntentId = null))
 
-    private fun requests() = PaymentRequests(controller, crypto, store)
+    private fun requests() = PaymentRequests(controller, crypto, store, InlineDispatchers)
 
     private fun PaymentRequests.card() =
         requestCardState(state.value[id], id in missing.value, chatId, creator, collections = true)
