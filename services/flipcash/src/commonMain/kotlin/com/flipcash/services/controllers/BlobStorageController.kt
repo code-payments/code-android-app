@@ -18,6 +18,7 @@ import com.flipcash.services.repository.BlobStorageRepository
 import com.flipcash.services.user.UserManager
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.utils.base58
+import com.getcode.utils.trace
 import kotlinx.coroutines.delay
 import javax.inject.Inject
 import kotlin.time.Duration
@@ -254,6 +255,11 @@ class BlobStorageController @Inject constructor(
         repeat(CHAT_MEDIA_POLL_BUDGET) { poll ->
             foreground.awaitForeground()
 
+            trace(
+                tag = "BlobStorageController",
+                message = "GetBlobs poll for chat media",
+                metadata = { "poll" to "${poll + 1}/$CHAT_MEDIA_POLL_BUDGET" },
+            )
             val polled = repository.getBlobs(listOf(blobId), owner, BlobAccessContext.Owned)
             val denied = polled.exceptionOrNull() as? GetBlobsError.Denied
             if (denied != null) return Result.failure(denied)

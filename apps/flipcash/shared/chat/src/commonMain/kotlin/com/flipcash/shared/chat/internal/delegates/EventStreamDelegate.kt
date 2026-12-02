@@ -30,7 +30,9 @@ import com.flipcash.shared.chat.EventSequenceTracker
 import com.flipcash.shared.chat.EventStreamOperations
 import com.flipcash.shared.chat.LiveCashArrival
 import com.flipcash.shared.chat.LiveCashSink
+import com.flipcash.shared.chat.media.BlobVerdictSink
 import com.flipcash.shared.chat.media.PhotoArrivalSink
+import com.flipcash.shared.chat.media.toVerdict
 import com.flipcash.shared.chat.media.mayHoldPhoto
 import com.flipcash.shared.chat.alerts.ActorBoostTotals
 import com.flipcash.shared.chat.alerts.ReactionActorProfiles
@@ -130,6 +132,7 @@ class EventStreamDelegate @Inject constructor(
     private val liveCash: LiveCashSink = LiveCashSink.None,
     private val photoArrivals: PhotoArrivalSink = PhotoArrivalSink.None,
     private val archiveStore: ChatArchiveStore = ChatArchiveStore.None,
+    private val blobVerdicts: BlobVerdictSink = BlobVerdictSink.None,
 ) : EventStreamOperations {
 
 
@@ -189,6 +192,8 @@ class EventStreamDelegate @Inject constructor(
 
     private var scope: CoroutineScope? = null
     private var eventStreamCollectJob: Job? = null
+    // Its own job, so a blob update never waits behind a chat update's sync.
+    private var blobUpdateCollectJob: Job? = null
     private var heartbeatJob: Job? = null
     private val typingTracker = TypingIndicatorTracker(stateHolder)
 
@@ -292,6 +297,8 @@ class EventStreamDelegate @Inject constructor(
     internal fun close() {
         eventStreamCollectJob?.cancel()
         eventStreamCollectJob = null
+        blobUpdateCollectJob?.cancel()
+        blobUpdateCollectJob = null
         eventStreamingController.close()
     }
 
@@ -639,6 +646,23 @@ class EventStreamDelegate @Inject constructor(
         if (eventStreamCollectJob?.isActive != true) {
             eventStreamCollectJob = scope.launch {
                 eventStreamingController.chatUpdates.collect { applyUpdate(it) }
+            }
+        }
+        if (blobUpdateCollectJob?.isActive != true) {
+            blobUpdateCollectJob = scope.launch {
+                eventStreamingController.blobUpdates.collect { update ->
+                    update.blobs.forEach { state ->
+                        // A verdict carries the id and outcome only: the READY metadata's download
+                        // URL expires and must not be kept.
+                        try {
+                            blobVerdicts.settled(state.toVerdict())
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            trace(tag = TAG, message = "Blob verdict failed", error = e)
+                        }
+                    }
+                }
             }
         }
     }
