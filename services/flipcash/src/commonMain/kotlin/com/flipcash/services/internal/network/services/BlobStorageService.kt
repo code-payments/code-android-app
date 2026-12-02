@@ -113,7 +113,8 @@ internal class BlobStorageService @Inject constructor(
                         RpcBlobStorageService.GetBlobsResponse.Result.OK ->
                             Result.success(
                                 // Drop non-terminal blobs (toBlobState → null) so a still-processing
-                                // id resolves to an empty list and the caller keeps polling.
+                                // id resolves to an empty list and the caller keeps polling. READY
+                                // is kept with or without metadata.
                                 if (response.hasBlobs()) response.blobs.blobsList.mapNotNull { it.toBlobState() }
                                 else emptyList()
                             )
