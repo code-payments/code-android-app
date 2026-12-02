@@ -126,6 +126,7 @@ import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.shared.common.ui.profile.PrefetchProfileCover
 import com.flipcash.app.messenger.internal.request.ChatRequestsViewModel
 import com.flipcash.app.messenger.internal.request.rememberPaymentRequestCards
+import com.flipcash.app.messenger.internal.request.requestCardsChatId
 import com.flipcash.app.messenger.internal.request.rememberRequestDeck
 import com.flipcash.app.messenger.internal.request.DeckPlacement
 import com.flipcash.app.messenger.internal.request.ExpandedRequests
@@ -511,7 +512,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     val moderation = hiltViewModel<MemberModerationViewModel>()
     val requestCards = rememberPaymentRequestCards(
         viewModel = requestsViewModel,
-        chatId = state.chatId.takeIf { state.chatType == ChatType.GROUP },
+        chatId = requestCardsChatId(state),
         onOpen = { chatId, id -> keyboard.hideIfVisible { navigator.push(ChatStep.RequestDetails(chatId, id.base58)) } },
     )
 

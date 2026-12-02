@@ -102,6 +102,10 @@ fun PaymentRequest.collectionTitle(): String? {
     return stringResource(Res.string.label_requestEachAmount, each.requestText())
 }
 
+// What each placeholder line holds while its text loads. An empty caption line measured 2dp taller
+// than one holding text, so a placeholder shrank when its card filled in; a space measures as text.
+private const val PlaceholderLine = " "
+
 /** The paid fraction as a thin bar; grey once the request has ended. */
 @Composable
 fun RequestProgressBar(fraction: Float, ended: Boolean, modifier: Modifier = Modifier) {
@@ -218,7 +222,7 @@ fun PaymentRequestCardContent(
                         modifier = detailModifier,
                     )
                     Text(
-                        text = title.orEmpty(),
+                        text = if (loading) PlaceholderLine else title.orEmpty(),
                         style = titleStyle,
                         color = titleColor,
                         maxLines = 2,
@@ -229,7 +233,7 @@ fun PaymentRequestCardContent(
             }
         }
         Text(
-            text = request?.takeUnless { loading }?.progressText().orEmpty(),
+            text = if (loading) PlaceholderLine else request?.progressText().orEmpty(),
             style = if (leadsWithPaid) titleStyle else progressStyle,
             color = if (leadsWithPaid) titleColor else progressColor,
             modifier = if (loading) Modifier.width(160.dp).shimmer(RoundedCornerShape(4.dp)) else amountsModifier,
@@ -248,7 +252,7 @@ fun PaymentRequestCardContent(
             horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
         ) {
             Text(
-                text = status.orEmpty(),
+                text = if (loading) PlaceholderLine else status.orEmpty(),
                 style = quietStyle,
                 color = CodeTheme.colors.textSecondary,
                 modifier = if (loading) Modifier.width(100.dp).shimmer(RoundedCornerShape(4.dp)) else detailModifier,

@@ -221,8 +221,8 @@ class CollectionCardTest {
         composeTestRule.onNodeWithText("\$", useUnmergedTree = true).assertExists()
         assertDrawnIn(captionStyle, "Request")
         // The blank title, progress and status lines keep the styles, and so the heights, they
-        // shipped with.
-        val blanks = composeTestRule.onAllNodesWithText("", useUnmergedTree = true)
+        // shipped with. Each holds a space, which measures as a line of text.
+        val blanks = composeTestRule.onAllNodesWithText(" ", useUnmergedTree = true)
         blanks.assertCountEquals(3)
         listOf(titleStyle, progressStyle, captionStyle).forEachIndexed { line, style ->
             assertDrawnIn(style, blanks[line], "blank line $line")

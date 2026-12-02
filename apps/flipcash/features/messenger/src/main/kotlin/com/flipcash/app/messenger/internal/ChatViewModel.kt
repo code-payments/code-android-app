@@ -414,10 +414,18 @@ internal class ChatViewModel @AssistedInject constructor(
         val waitingPin: WaitingPin? = null,
         // The kind of DM this conversation is, resolved from the fast local contact lookup ahead of
         // the participant's server profile (which resolves over the network for tip DMs). Starts
-        // UNKNOWN and settles to CONTACT_DM / TIP_DM as soon as the chat opens; the send button and
-        // bottom bar read it to render the correct (condensed vs expanded) presentation immediately
-        // instead of flashing the expanded white pill while a tip profile loads.
+        // UNKNOWN and settles to CONTACT_DM / TIP_DM as soon as the chat opens; a group or tip DM in
+        // the feed has it from the first state. The send button and bottom bar read it to render
+        // the correct (condensed vs expanded) presentation immediately instead of flashing the
+        // expanded white pill while a tip profile loads.
         val chatType: ChatType = ChatType.UNKNOWN,
+        /**
+         * The kind of the chat's row in the in-memory feed when it opened, or null with no row. A
+         * chat without one, as one opened from a notification before the feed loads, can stay
+         * [ChatType.UNKNOWN] until Room or the network says what it is. A contact DM's row says it
+         * is a DM while [chatType] waits on the contact lookup.
+         */
+        val feedType: ChatType? = null,
         /** Whether [E2eePolicy] says this chat's messages are end-to-end encrypted. */
         val isEncrypted: Boolean = false,
         val chatInputState: TextFieldState = TextFieldState(),
@@ -967,7 +975,8 @@ internal class ChatViewModel @AssistedInject constructor(
     )
 
     sealed interface Event {
-        data class OnChatOpened(val identifier: ChatIdentifier) : Event
+        /** [feedType]: the kind of the chat's row in the in-memory feed when it opened, null with no row. */
+        data class OnChatOpened(val identifier: ChatIdentifier, val feedType: ChatType? = null) : Event
         data class OnContactFound(val contact: DeviceContact): Event
         data class OnTipUserResolved(val userId: ID, val profile: UserProfile): Event
         data object OnTipDmDetected : Event
@@ -1631,18 +1640,30 @@ internal class ChatViewModel @AssistedInject constructor(
      * Opens the chat [identifier] names, from [init], so the state the screen first reads already
      * has it.
      *
-     * A group already in the feed is drawn from the feed row in the same update, so the first
-     * frame has its name and picture instead of a placeholder, and the transcript starts on its
-     * sender profiles without waiting for Room to emit the stored metadata. The feed only holds
-     * chats you are in, so the membership is known. Room's emission replaces the seed as usual.
+     * A chat already in the feed takes its kind from the feed row in the same update. A group is
+     * drawn from the row, so the first frame has its name and picture instead of a placeholder,
+     * and the transcript starts on its sender profiles without waiting for Room to emit the stored
+     * metadata. The feed only holds chats you are in, so the membership is known. A tip DM is one
+     * from the first frame, so its transcript doesn't wait on the contact lookup. Room's emission
+     * and the lookup replace the seed as usual.
+     *
+     * A contact DM isn't seeded. This screen calls a DM a contact DM only when a device contact
+     * backs it, and without one the lookup makes it a tip DM, so seeding either kind could flip it.
      */
     private fun openChat(identifier: ChatIdentifier) {
-        if (identifier is ChatIdentifier.ByChatId && stateFlow.value.subject == null) {
-            chatCoordinator.state.value.feed
-                ?.firstOrNull { it.chatId == identifier.chatId && it.type == ChatType.GROUP }
-                ?.let { dispatchEvent(Event.OnGroupResolved(ChatMembership(metadata = it, isMember = true))) }
+        val row = (identifier as? ChatIdentifier.ByChatId)?.let { id ->
+            chatCoordinator.state.value.feed?.firstOrNull { it.chatId == id.chatId }
         }
-        dispatchEvent(Event.OnChatOpened(identifier))
+        if (row != null && stateFlow.value.subject == null) {
+            when (row.type) {
+                ChatType.GROUP -> dispatchEvent(Event.OnGroupResolved(ChatMembership(metadata = row, isMember = true)))
+                // A tip DM's id hashes under its own domain, so no device contact maps to it and
+                // the lookup lands on the same kind.
+                ChatType.TIP_DM -> dispatchEvent(Event.OnTipDmDetected)
+                ChatType.CONTACT_DM, ChatType.UNKNOWN -> Unit
+            }
+        }
+        dispatchEvent(Event.OnChatOpened(identifier, feedType = row?.type))
     }
 
     /**
@@ -1997,14 +2018,25 @@ internal class ChatViewModel @AssistedInject constructor(
      * The marked-paid and closed events of the chat's stored requests. They have no message, so
      * they join the transcript in [messages]' separator pass and never reach [mappedMessages],
      * which is what read receipts, jumps and the presenter read.
+     *
+     * Requests are made only in groups, so a direct chat skips them: [PaymentRequests.inChat]
+     * holds its first emission for the stored requests, and the transcript waits on it. A contact
+     * DM's feed row says it is direct while its kind waits on the contact lookup, so its first page
+     * doesn't wait on the lookup or the read.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val requestNoticeInputs: Flow<RequestNoticeInputs> =
-        stateFlow.mapNotNull { it.chatId }.distinctUntilChanged().flatMapLatest { chatId ->
-            combine(
-                paymentRequests.inChat(chatId).map { requestEvents(it, chatId) }.distinctUntilChanged(),
-                senderProfiles,
-            ) { events, profiles -> RequestNoticeInputs(chatId, events, profiles) }
+        stateFlow.mapNotNull { state ->
+            val chatId = state.chatId ?: return@mapNotNull null
+            chatId to (state.chatType == ChatType.CONTACT_DM || state.chatType == ChatType.TIP_DM ||
+                state.feedType == ChatType.CONTACT_DM)
+        }.distinctUntilChanged().flatMapLatest { (chatId, direct) ->
+            val events = if (direct) {
+                flowOf(emptyList<RequestEvent>())
+            } else {
+                paymentRequests.inChat(chatId).map { requestEvents(it, chatId) }.distinctUntilChanged()
+            }
+            combine(events, senderProfiles) { events, profiles -> RequestNoticeInputs(chatId, events, profiles) }
         }
 
     /**

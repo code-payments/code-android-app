@@ -4,6 +4,7 @@ import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.flipcash.app.contacts.ContactCoordinator
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.chat.ChatIdentifier
+import com.flipcash.app.messenger.internal.request.requestCardsChatId
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ChatType
@@ -29,9 +30,15 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -262,6 +269,64 @@ class ChatOpenTranscriptTest {
         runCurrent()
 
         assertNull(viewModel.stateFlow.value.subject)
+    }
+
+    private fun feedRow(type: ChatType) = mockk<ChatMetadata>(relaxed = true) {
+        every { this@mockk.chatId } returns this@ChatOpenTranscriptTest.chatId
+        every { this@mockk.type } returns type
+    }
+
+    @Test
+    fun `a tip DM in the feed has its kind as soon as it opens`() = runTest {
+        every { chatCoordinator.state } returns MutableStateFlow(ChatState(feed = listOf(feedRow(ChatType.TIP_DM))))
+        // Nothing that could say what the chat is answers.
+        coEvery { contactCoordinator.lookupContactByDmChatId(any()) } coAnswers { awaitCancellation() }
+        every { chatCoordinator.observeMetadata(chatId) } returns flow { awaitCancellation() }
+        coEvery { chatCoordinator.hydrateChat(chatId) } coAnswers { awaitCancellation() }
+
+        val viewModel = createViewModel(ChatIdentifier.ByChatId(chatId))
+
+        // Read before anything runs: the first frame composes from this.
+        val state = viewModel.stateFlow.value
+        assertEquals(ChatType.TIP_DM, state.chatType)
+        assertEquals(chatId, state.chatId)
+        assertNull(requestCardsChatId(state))
+    }
+
+    @Test
+    fun `a tip DM in the feed never reads as unknown while its kind resolves`() = runTest {
+        every { chatCoordinator.state } returns MutableStateFlow(ChatState(feed = listOf(feedRow(ChatType.TIP_DM))))
+        // The lookup reads Room, so it answers after the first frame.
+        coEvery { contactCoordinator.lookupContactByDmChatId(any()) } coAnswers {
+            delay(10)
+            null
+        }
+        coEvery { chatCoordinator.hydrateChat(chatId) } returns fetched(ChatType.TIP_DM)
+
+        val viewModel = createViewModel(ChatIdentifier.ByChatId(chatId))
+        val seen = mutableListOf<Pair<ChatType, ChatId?>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.stateFlow.map { it.chatType to requestCardsChatId(it) }.distinctUntilChanged().toList(seen)
+        }
+        advanceUntilIdle()
+
+        // An unknown kind would draw its request widgets as cards for a frame, then as unsupported.
+        assertEquals(listOf(ChatType.TIP_DM to null), seen)
+    }
+
+    @Test
+    fun `a contact DM in the feed draws no request cards while its kind resolves`() = runTest {
+        every { chatCoordinator.state } returns MutableStateFlow(ChatState(feed = listOf(feedRow(ChatType.CONTACT_DM))))
+        // Only the contact lookup can say it is a contact DM; until it answers the kind is unknown.
+        coEvery { contactCoordinator.lookupContactByDmChatId(any()) } coAnswers { awaitCancellation() }
+        coEvery { chatCoordinator.hydrateChat(chatId) } coAnswers { awaitCancellation() }
+
+        val viewModel = createViewModel(ChatIdentifier.ByChatId(chatId))
+        runCurrent()
+
+        val state = viewModel.stateFlow.value
+        assertEquals(ChatType.UNKNOWN, state.chatType)
+        assertNull(requestCardsChatId(state))
     }
 
     @Test

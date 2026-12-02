@@ -11,16 +11,30 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.shared.chat.ui.request.PaymentRequestCards
 import com.getcode.opencode.model.core.ID
 import kotlin.time.Instant
 
 /**
- * The transcript's payment request cards for a group chat, and the poll that keeps them current
- * while the chat is on screen with the app in the foreground. Null [chatId] (a DM, or a chat still
- * resolving) polls nothing and draws request widgets as unsupported.
+ * The chat whose request widgets draw as cards: a group, or a chat whose kind is still unknown with
+ * no feed row to give it, as one opened from a notification before the feed loads. That one draws as
+ * a group until Room says what it is, as iOS draws it, so a stored card is filled on the first frame
+ * instead of unsupported until GROUP lands. A chat in the feed has its kind at open, except a
+ * contact DM, which waits on the contact lookup and draws no cards meanwhile.
+ */
+internal fun requestCardsChatId(state: ChatViewModel.State): ChatId? =
+    state.chatId?.takeIf {
+        state.chatType == ChatType.GROUP || (state.chatType == ChatType.UNKNOWN && state.feedType == null)
+    }
+
+/**
+ * The transcript's payment request cards for the chat [requestCardsChatId] names, and the poll that
+ * keeps them current while the chat is on screen with the app in the foreground. Null [chatId] (a
+ * DM, or a contact DM still resolving) polls nothing and draws request widgets as unsupported.
  */
 @Composable
 internal fun rememberPaymentRequestCards(
