@@ -408,8 +408,9 @@ interface MessagingOperations {
     /**
      * Rereads a stored group's moderation grants from the server; does nothing for any other chat.
      * A chat stored before the moderation columns existed holds no grant until something else
-     * moves, which hides the host's Silence and Remove, so the screen calls this on open. It writes
-     * only the grant columns, so it can run alongside [loadMessages].
+     * moves, which hides the host's Silence and Remove, so the screen calls this on open. The same
+     * read writes the cover when it holds one, as [refreshCover] would. It writes only the grant
+     * and cover columns, so it can run alongside [loadMessages].
      */
     suspend fun refreshViewerState(chatId: ChatId)
 

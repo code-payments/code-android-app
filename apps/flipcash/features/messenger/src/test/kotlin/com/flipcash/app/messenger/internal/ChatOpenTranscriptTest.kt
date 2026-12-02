@@ -45,6 +45,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.util.UUID
+import kotlin.time.Instant
 
 /**
  * Which chat opens fetch a transcript. A DM opened on its derived id before either side has written
@@ -170,6 +171,29 @@ class ChatOpenTranscriptTest {
         coVerify(exactly = 1) { chatCoordinator.refreshViewerState(chatId) }
         coVerify(exactly = 1) { chatCoordinator.syncChat(chatId, ChatSyncTrigger.Open, any()) }
         coVerify(exactly = 0) { chatCoordinator.loadMessages(any()) }
+    }
+
+    /**
+     * `refreshViewerState` and `refreshCover` each make a GetChat. A stored group from the feed has
+     * no cover, and its open used to make both; the grants refresh now writes the cover too.
+     */
+    @Test
+    fun `opening a stored group without a cover reads the chat once`() = runTest {
+        val group = ChatMetadata(
+            chatId = chatId,
+            type = ChatType.GROUP,
+            members = emptyList(),
+            lastMessage = null,
+            lastActivity = Instant.fromEpochSeconds(1_000),
+        )
+        every { chatCoordinator.observeMetadata(chatId) } returns flowOf(ChatMembership(metadata = group, isMember = true))
+        coEvery { chatCoordinator.hydrateChat(chatId) } returns ChatHydration.Stored
+
+        createViewModel().dispatchEvent(openChat)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { chatCoordinator.refreshViewerState(chatId) }
+        coVerify(exactly = 0) { chatCoordinator.refreshCover(any()) }
     }
 
     @Test
