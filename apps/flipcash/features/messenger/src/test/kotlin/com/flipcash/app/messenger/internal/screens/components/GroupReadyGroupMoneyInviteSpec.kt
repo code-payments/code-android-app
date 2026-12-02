@@ -22,7 +22,6 @@ import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
-import com.flipcash.app.messenger.internal.TypingConstraints
 import com.flipcash.app.messenger.internal.withSeparators
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.theme.FlipcashThemeWrapper
@@ -85,7 +84,6 @@ class GroupReadyGroupMoneyInviteSpec {
         subject = group(memberCount),
         chatType = ChatType.GROUP,
         resolveState = ChatViewModel.ResolveState.Resolved,
-        typingConstraints = TypingConstraints(enabled = true, resolved = true),
     )
 
     /** One message from the sole member: the card stays up after they post, and the list is non-empty. */

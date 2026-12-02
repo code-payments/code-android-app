@@ -302,9 +302,7 @@ internal fun UserControlBottomBar(
             //
             // Tracks how far open the keyboard is rather than springing on a keyboard up/down flag, so
             // the bar changes size in step with the keyboard's own motion: not ahead of it (a flag that
-            // flips as the hide starts), and not after it (one that waits for the hide to finish). The
-            // composer appearing at all (typingConstraints resolving a frame after the bar is revealed)
-            // doesn't move anything, since nothing here animates on its own.
+            // flips as the hide starts), and not after it (one that waits for the hide to finish).
             val keyboardOpen = keyboardOpenFraction()
             val hasComposer = state.typingConstraints.enabled
             val sideInset = composerSideInset(hasComposer, keyboardOpen)
@@ -352,12 +350,14 @@ internal fun UserControlBottomBar(
                         }
                         .padding(vertical = composerBarVerticalPadding)
                         .navigationBarsPadding()
-                        // typingConstraints.enabled starts false and only resolves a frame or two after
-                        // open, once Room confirms whether the chat has a cash message. Rendering the
-                        // default false layout first showed a full-width "Send $" button that then
-                        // scaled down to the pill + input box. Hold the bar invisible (but measured, so
-                        // the message list keeps correct padding) until resolved, then reveal the final
-                        // layout directly — no visible full-width state, no resize.
+                        // For a contact DM, typingConstraints.enabled starts false and resolves once Room
+                        // confirms whether the chat has a cash message. Rendering the default false
+                        // layout first showed a full-width "Send $" button that then scaled down to the
+                        // pill + input box. Hold the bar invisible (but measured, so the message list
+                        // keeps correct padding) until resolved, then reveal the final layout directly.
+                        // A group or tip DM is resolved as soon as its subject is known
+                        // ([ChatViewModel.State.composerAlwaysOpen]), so its bar measures in its final
+                        // form from the first frame and the rows above it do not move.
                         //
                         // The chat kind starts UNKNOWN and, for tip DMs, SendCashButton would otherwise
                         // read a not-yet-resolved chat as a non-tip chat and show the white expanded pill

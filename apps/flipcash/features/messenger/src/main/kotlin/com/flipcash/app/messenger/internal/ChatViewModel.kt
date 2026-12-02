@@ -275,9 +275,11 @@ import kotlinx.coroutines.withContext
 
 data class TypingConstraints(
     val enabled: Boolean = false,
-    // False until the async typing-enabled query (does this chat have a cash message?) has
-    // answered at least once. The bottom bar keeps its layout invisible until this is true so it
-    // never renders the default full-width state and then snaps to the resolved pill + input.
+    // False until the chat's answer is known: from its subject for a chat whose composer is
+    // always open (see [ChatViewModel.State.composerAlwaysOpen]), otherwise once the typing flow
+    // (does this chat have a cash message?) has answered. The bottom bar keeps its layout
+    // invisible until this is true so it never renders the default full-width state and then
+    // snaps to the resolved pill + input.
     val resolved: Boolean = false,
     val interval: Duration = 3.seconds,
     val timeout: Duration = 5.seconds,
@@ -430,7 +432,8 @@ internal class ChatViewModel @AssistedInject constructor(
          */
         val groupSend: GroupSendState? = null,
         val isSelfTyping: Boolean = false,
-        val typingConstraints: TypingConstraints = TypingConstraints(),
+        /** What the typing flow last reported. Read [typingConstraints], which also answers from the subject. */
+        val reportedTyping: TypingConstraints = TypingConstraints(),
         val token: Token? = null,
         val limits: Limits? = null,
         val isAnonymous: Boolean = false,
@@ -792,6 +795,29 @@ internal class ChatViewModel @AssistedInject constructor(
          */
         val showsJoinRequestsAnchor: Boolean
             get() = isLobbyHost && joinRequests.isNotEmpty() && selection == null && editing == null
+
+        /**
+         * Whether the composer is open whatever the transcript holds. A group's own rules say who
+         * may post, and [GroupAccess] has already applied them: one that reaches the composer at
+         * all is [GroupAccess.Membered], and one that has not shows the gate bar instead. A tip DM
+         * only exists once it has been paid. A contact DM waits for a payment to be exchanged.
+         */
+        val composerAlwaysOpen: Boolean
+            get() = subject is ChatSubject.Group || chatType == ChatType.TIP_DM
+
+        /**
+         * Whether the composer is open, and whether that is known yet. For a chat whose composer is
+         * [always open][composerAlwaysOpen] the answer is known with the subject, which a group in
+         * the feed has before its first frame. The typing flow reports the same answer about half
+         * a second later on a device; read from it, the bar changed form under rows already drawn
+         * from disk and moved every one of them.
+         */
+        val typingConstraints: TypingConstraints
+            get() = if (composerAlwaysOpen) {
+                reportedTyping.copy(enabled = true, resolved = true)
+            } else {
+                reportedTyping
+            }
 
         /** See [ViewerSlice.silence]. */
         val silence: SilenceState?
@@ -2993,16 +3019,12 @@ internal class ChatViewModel @AssistedInject constructor(
             .onEach { dispatchEvent(Event.TypingAvatarsUpdated(it)) }
             .launchIn(viewModelScope)
 
-        // A contact DM opens its composer once a payment has been exchanged. A tip DM has no such
-        // wait: the payment that creates it is made from the profile, so the chat only exists
-        // once it has been paid, and it opens ready to type. A group has no exchange to wait for
-        // either: its own rules say who may post, and [GroupAccess] has already applied them — a
-        // group that reaches the composer at all is [GroupAccess.Membered], and one that has not
-        // is showing the gate bar instead.
+        // A contact DM opens its composer once a payment has been exchanged. A tip DM and a group
+        // have no such wait ([State.composerAlwaysOpen]); State answers for them from the subject,
+        // and this only records the same answer.
         combine(
             stateFlow.mapNotNull { it.chatId }.distinctUntilChanged(),
-            stateFlow.map { it.subject is ChatSubject.Group || it.chatType == ChatType.TIP_DM }
-                .distinctUntilChanged(),
+            stateFlow.map { it.composerAlwaysOpen }.distinctUntilChanged(),
             ::Pair,
         )
             .flatMapLatest { (chatId, alwaysOpen) ->

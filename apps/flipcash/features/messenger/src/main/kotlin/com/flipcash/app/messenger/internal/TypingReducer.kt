@@ -13,7 +13,7 @@ internal fun reduceTyping(event: Event): (State) -> State =
         Event.OnSelfTypingStopped -> { state -> state.copy(isSelfTyping = false) }
         is Event.TypingEnabled -> { state ->
             state.copy(
-                typingConstraints = state.typingConstraints.copy(
+                reportedTyping = state.reportedTyping.copy(
                     enabled = event.enabled,
                     resolved = true,
                 )
