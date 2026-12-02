@@ -70,6 +70,7 @@ internal val signedMessageAdapters: Map<String, ProtoAdapter<*>> = mapOf(
     "flipcash.kyc.coinbase.v1.SubmitKycRequest" to com.codeinc.flipcash.wire.kyc.coinbase.v1.SubmitKycRequest.ADAPTER,
     "flipcash.messaging.v1.AddReactionRequest" to com.codeinc.flipcash.wire.messaging.v1.AddReactionRequest.ADAPTER,
     "flipcash.messaging.v1.AdvancePointerRequest" to com.codeinc.flipcash.wire.messaging.v1.AdvancePointerRequest.ADAPTER,
+    "flipcash.messaging.v1.BatchAdvancePointerRequest" to com.codeinc.flipcash.wire.messaging.v1.BatchAdvancePointerRequest.ADAPTER,
     "flipcash.messaging.v1.DeleteMessageRequest" to com.codeinc.flipcash.wire.messaging.v1.DeleteMessageRequest.ADAPTER,
     "flipcash.messaging.v1.EditMessageRequest" to com.codeinc.flipcash.wire.messaging.v1.EditMessageRequest.ADAPTER,
     "flipcash.messaging.v1.GetCashMessageReturnStatusRequest" to com.codeinc.flipcash.wire.messaging.v1.GetCashMessageReturnStatusRequest.ADAPTER,
