@@ -17,9 +17,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -27,8 +29,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventStreamingControllerTest {
@@ -358,6 +362,70 @@ class EventStreamingControllerTest {
         assertEquals(1, failures)
     }
 
+    @Test
+    fun `a chat update from the open stream is delivered`() = runTest {
+        stubOwner()
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+
+        repository.lastOnEvent!!.invoke(chatUpdate())
+
+        assertNotNull(withTimeoutOrNull(1.seconds) { controller.chatUpdates.first() })
+    }
+
+    @Test
+    fun `a chat update from a closed stream is dropped`() = runTest {
+        stubOwner()
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        val onEvent = repository.lastOnEvent!!
+        controller.close()
+
+        onEvent(chatUpdate())
+
+        assertNull(withTimeoutOrNull(1.seconds) { controller.chatUpdates.first() })
+    }
+
+    @Test
+    fun `a chat update from a replaced stream is dropped`() = runTest {
+        stubOwner()
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        controller.open(scope)
+        val oldOnEvent = repository.lastOnEvent!!
+        controller.close()
+        controller.open(scope)
+
+        oldOnEvent(chatUpdate())
+
+        assertNull(withTimeoutOrNull(1.seconds) { controller.chatUpdates.first() })
+    }
+
+    @Test
+    fun `a blob update from a closed stream is dropped`() = runTest {
+        stubOwner()
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        val onBlobUpdate = repository.lastOnBlobUpdate!!
+        controller.close()
+
+        onBlobUpdate(BlobUpdate(blobs = emptyList()))
+
+        assertNull(withTimeoutOrNull(1.seconds) { controller.blobUpdates.first() })
+    }
+
+    @Test
+    fun `discarding pending updates empties both queues`() = runTest {
+        stubOwner()
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        repository.lastOnEvent!!.invoke(chatUpdate())
+        repository.lastOnBlobUpdate!!.invoke(BlobUpdate(blobs = emptyList()))
+        controller.close()
+
+        controller.discardPendingUpdates()
+
+        assertNull(withTimeoutOrNull(1.seconds) { controller.chatUpdates.first() })
+        assertNull(withTimeoutOrNull(1.seconds) { controller.blobUpdates.first() })
+    }
+
+    private fun chatUpdate() = ChatUpdate(chatId = ChatId("aabbccdd"))
+
     // endregion
 }
 
@@ -376,6 +444,10 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
         private set
     var lastOnStreamActivated: (() -> Unit)? = null
         private set
+    var lastOnEvent: ((ChatUpdate) -> Unit)? = null
+        private set
+    var lastOnBlobUpdate: ((BlobUpdate) -> Unit)? = null
+        private set
     var lastScope: CoroutineScope? = null
         private set
 
@@ -391,6 +463,8 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
     ): EventStreamReference {
         lastOnStreamStarted = onStreamStarted
         lastOnStreamActivated = onStreamActivated
+        lastOnEvent = onEvent
+        lastOnBlobUpdate = onBlobUpdate
         lastScope = scope
         lastOnFollowArchiveAck = onFollowArchiveAck
         lastOnError = onError

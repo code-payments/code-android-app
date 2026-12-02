@@ -531,6 +531,10 @@ class EventStreamDelegate @Inject constructor(
         // The controller holds the follow across streams; the next account starts not following.
         archiveVisible.value = false
         eventStreamingController.setFollowArchive(false)
+        // Updates this account's stream queued that its collector never took. Teardown has closed
+        // the stream by now, so nothing refills the queue; left there, the next account's
+        // collector would apply them to the next account's database.
+        eventStreamingController.discardPendingUpdates()
     }
 
     private val archiveVisible = MutableStateFlow(false)

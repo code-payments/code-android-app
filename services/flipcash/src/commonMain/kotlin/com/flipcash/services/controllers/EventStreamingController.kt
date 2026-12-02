@@ -128,13 +128,22 @@ class EventStreamingController @Inject constructor(
         openedRef = repository.openEventStream(
             scope = scope,
             owner = owner,
+            // A closed or replaced stream can still hand over an update it had in flight. The
+            // queues outlive the session, so one accepted after close() could reach the next
+            // account's collector.
             onEvent = { update ->
-                trace("EventStreamingController: Received chat update, events=${update.events.size}")
-                _chatUpdates.trySend(update)
+                synchronized(lock) {
+                    if (streamRef !== openedRef) return@synchronized
+                    trace("EventStreamingController: Received chat update, events=${update.events.size}")
+                    _chatUpdates.trySend(update)
+                }
             },
             onBlobUpdate = { update ->
-                trace("EventStreamingController: Received blob update, blobs=${update.blobs.size}")
-                _blobUpdates.trySend(update)
+                synchronized(lock) {
+                    if (streamRef !== openedRef) return@synchronized
+                    trace("EventStreamingController: Received blob update, blobs=${update.blobs.size}")
+                    _blobUpdates.trySend(update)
+                }
             },
             onStreamStarted = { sender ->
                 synchronized(lock) {
@@ -178,5 +187,16 @@ class EventStreamingController @Inject constructor(
         streamRef?.destroy()
         streamRef = null
         followSender = null
+    }
+
+    /**
+     * Drops updates the collector has not taken yet. For the end of a session only, after [close]:
+     * the queues outlive the session that filled them, and the next account's collector would
+     * apply what is left. A close for backgrounding or a reconnect keeps them, because the same
+     * session's collector takes them when it starts again.
+     */
+    fun discardPendingUpdates() = synchronized(lock) {
+        while (_chatUpdates.tryReceive().isSuccess) Unit
+        while (_blobUpdates.tryReceive().isSuccess) Unit
     }
 }
