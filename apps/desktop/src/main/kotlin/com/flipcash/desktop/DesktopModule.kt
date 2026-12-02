@@ -16,7 +16,9 @@ import com.flipcash.services.chat.GroupKeyEnvelopeStore
 import com.flipcash.services.chat.ChatKeySource
 import com.flipcash.services.chat.GroupKeySource
 import com.flipcash.services.controllers.ChatController
+import com.flipcash.shared.chat.media.BlobVerdictSink
 import com.flipcash.shared.chat.media.ChatMediaLocation
+import com.flipcash.shared.chat.media.ChatMediaUploads
 import com.flipcash.shared.chat.media.DirectoryChatMediaLocation
 import com.flipcash.shared.chat.media.ImageLoaderSentImageCache
 import com.flipcash.shared.chat.media.PhotoArrivalSink
@@ -138,6 +140,10 @@ object DesktopModule {
     /** Desktop draws a photo when its chat is open and does not download one ahead of that. */
     @Provides
     fun photoArrivals(): PhotoArrivalSink = PhotoArrivalSink.None
+
+    /** The stream's blob verdicts settle desktop's photo chips as they do Android's. */
+    @Provides
+    fun blobVerdicts(uploads: ChatMediaUploads): BlobVerdictSink = uploads
 
     @Provides
     @Singleton

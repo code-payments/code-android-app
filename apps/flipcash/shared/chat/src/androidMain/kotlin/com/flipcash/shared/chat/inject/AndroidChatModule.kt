@@ -5,7 +5,9 @@ import com.flipcash.shared.chat.AppForeground
 import com.flipcash.shared.chat.ChatNotifications
 import com.flipcash.shared.chat.internal.AndroidAppForeground
 import com.flipcash.shared.chat.internal.AndroidChatNotifications
+import com.flipcash.shared.chat.media.BlobVerdictSink
 import com.flipcash.shared.chat.media.ChatMediaLocation
+import com.flipcash.shared.chat.media.ChatMediaUploads
 import com.flipcash.shared.chat.media.ChatPhotoPrefetcher
 import com.flipcash.shared.chat.media.CoilPhotoPrefetchPlatform
 import com.flipcash.shared.chat.media.CoilSentImageCache
@@ -52,4 +54,9 @@ abstract class AndroidChatModule {
     internal abstract fun bindPhotoArrivalSink(
         impl: ChatPhotoPrefetcher
     ): PhotoArrivalSink
+
+    @Binds
+    internal abstract fun bindBlobVerdictSink(
+        impl: ChatMediaUploads
+    ): BlobVerdictSink
 }

@@ -10,15 +10,22 @@ import com.flipcash.app.blob.ImageCodec
 import com.flipcash.app.blob.PickedPhoto
 import com.flipcash.app.blob.PickedPhotos
 import com.flipcash.libs.coroutines.DispatcherProvider
+import com.flipcash.services.models.BlobRejectedException
 import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.internal.OutgoingEncryption
 import com.flipcash.shared.chat.internal.sealing
+import com.getcode.utils.TraceType
+import com.getcode.utils.trace
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -92,7 +99,7 @@ class ChatMediaUploads internal constructor(
     private val scope: CoroutineScope,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val keepImage: (cacheKey: String, file: File) -> Unit = { _, _ -> },
-) {
+) : BlobVerdictSink {
     @Inject
     internal constructor(
         location: ChatMediaLocation,
@@ -131,6 +138,8 @@ class ChatMediaUploads internal constructor(
     private class Encoded(val width: Int, val height: Int, val blurhash: String?)
 
     private val entries = HashMap<String, Entry>()
+    // Chips in Processing, by the blob they wait on. Guarded by itself.
+    private val awaiting = HashMap<BlobId, CompletableDeferred<BlobVerdict>>()
     private val states = MutableStateFlow<Map<String, ChatMediaUploadState>>(emptyMap())
 
     /**
@@ -247,6 +256,58 @@ class ChatMediaUploads internal constructor(
         launch(entry)
     }
 
+    /**
+     * Settles the chip waiting on [verdict]'s blob, if one is. A verdict for a blob no chip is
+     * waiting on (another device's upload, a chip already settled or removed) is dropped.
+     */
+    override fun settled(verdict: BlobVerdict) {
+        val waiter = synchronized(awaiting) { awaiting[verdict.blobId] } ?: return
+        waiter.complete(verdict)
+    }
+
+    /**
+     * Waits for the server to finish [stored]: the stream's verdict or the GetBlobs poll, whichever
+     * lands first. The poll keeps its cadence, so a verdict the stream never delivers still heals.
+     */
+    private suspend fun finalize(entry: Entry, stored: UploadedPhoto) {
+        val pushed = CompletableDeferred<BlobVerdict>()
+        // Registered before the first poll, so a verdict that lands while it is in flight is kept.
+        synchronized(awaiting) { awaiting[stored.blobId] = pushed }
+        try {
+            coroutineScope {
+                val polled = async { blobs.awaitChatMediaReady(stored.blobId) }
+                val (outcome, source) = select {
+                    polled.onAwait { it to "poll" }
+                    pushed.onAwait { verdict ->
+                        when (verdict) {
+                            is BlobVerdict.Ready -> Result.success(verdict.blobId)
+                            is BlobVerdict.Rejected -> Result.failure(BlobRejectedException(verdict.rejection))
+                        } to "stream"
+                    }
+                }
+                polled.cancel()
+                trace(
+                    tag = "ChatMediaUploads",
+                    message = "Photo finalized",
+                    metadata = {
+                        "chip" to entry.id
+                        "source" to source
+                        "ready" to outcome.isSuccess
+                    },
+                    type = TraceType.Process,
+                )
+                outcome.fold(
+                    onSuccess = { set(entry.id, ChatMediaUploadState.Uploaded(stored)) },
+                    onFailure = { fail(entry, it, stored) },
+                )
+            }
+        } finally {
+            synchronized(awaiting) {
+                if (awaiting[stored.blobId] === pushed) awaiting.remove(stored.blobId)
+            }
+        }
+    }
+
     private fun launch(entry: Entry) {
         entry.job = scope.launch { run(entry) }
     }
@@ -265,10 +326,7 @@ class ChatMediaUploads internal constructor(
                 ?: store(entry)
                 ?: return
             set(entry.id, ChatMediaUploadState.Processing(stored))
-            blobs.awaitChatMediaReady(stored.blobId).fold(
-                onSuccess = { set(entry.id, ChatMediaUploadState.Uploaded(stored)) },
-                onFailure = { fail(entry, it, stored) },
-            )
+            finalize(entry, stored)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
