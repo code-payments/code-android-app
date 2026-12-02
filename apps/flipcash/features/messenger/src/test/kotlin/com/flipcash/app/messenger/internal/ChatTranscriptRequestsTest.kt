@@ -6,12 +6,15 @@ import androidx.paging.LoadStates
 import androidx.paging.PagingData
 import androidx.paging.testing.asSnapshot
 import com.flipcash.app.core.MainCoroutineRule
+import com.flipcash.app.core.chat.ChatIdentifier
+import com.flipcash.app.messenger.internal.request.requestCardsChatId
 import com.flipcash.app.persistence.sources.PaymentRequestDataSource
 import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.controllers.PaymentRequestController
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.ChatMetadata
+import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.services.models.paymentrequest.PaymentRequest
@@ -22,6 +25,7 @@ import com.flipcash.services.models.paymentrequest.Share
 import com.flipcash.services.models.paymentrequest.Split
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatMembership
+import com.flipcash.shared.chat.ChatState
 import com.flipcash.shared.chat.PaymentRequests
 import com.flipcash.shared.chat.RequestCardState
 import com.flipcash.shared.chat.UnreadBoundary
@@ -38,7 +42,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.currentTime
@@ -54,7 +61,7 @@ import kotlin.time.Instant
  * The transcript lays out the first page it gets. A request stored on disk must be in that page,
  * with its closed row in place and its card's data held, so nothing fills in after the first frame
  * and moves the rows around it. A direct chat holds no requests, so its first page doesn't wait
- * for them.
+ * for them. A chat opened before anything says what it is draws its request widgets as a group's.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatTranscriptRequestsTest {
@@ -159,6 +166,43 @@ class ChatTranscriptRequestsTest {
             "the request's card",
         )
         // The card reads the held request; it is held by the time the page lands.
+        val card = requestCardState(paymentRequests.state.value[requestId], missing = false, chatId, creator)
+        assertEquals(RequestCardState.Ready(closed, "Dinner"), card)
+    }
+
+    @Test
+    fun `a group opened from a notification draws its stored card on the first frame`() = runTest(mainCoroutineRule.dispatcher) {
+        coEvery { store.inChat(chatId) } coAnswers {
+            delay(100)
+            listOf(closed)
+        }
+        // The feed isn't read yet, and nothing that could say the chat is a group answers.
+        every { chatCoordinator.state } returns MutableStateFlow(ChatState())
+        every { chatCoordinator.observeMetadata(chatId) } returns flow { awaitCancellation() }
+        coEvery { chatCoordinator.hydrateChat(chatId) } coAnswers { awaitCancellation() }
+        every { chatCoordinator.transcriptCatchUps() } returns MutableSharedFlow()
+        val vm = chatViewModel(
+            dispatcher = mainCoroutineRule.dispatcher,
+            chatCoordinator = chatCoordinator,
+            contactCoordinator = mockk(relaxed = true) {
+                coEvery { lookupContactByDmChatId(any()) } coAnswers { awaitCancellation() }
+            },
+            paymentRequests = paymentRequests,
+            identifier = ChatIdentifier.ByChatId(chatId),
+        )
+
+        val rows = flowOf(vm.messages.first()).asSnapshot()
+
+        // Still unknown: it draws as a group meanwhile, so the widget is a card, not unsupported.
+        val state = vm.stateFlow.value
+        assertEquals(ChatType.UNKNOWN, state.chatType)
+        assertEquals(chatId, requestCardsChatId(state))
+        val notice = rows.filterIsInstance<ChatListItem.RequestNotice>().single()
+        assertTrue(notice.kind is ChatListItem.RequestNotice.Kind.Closed, "closed row, got ${notice.kind}")
+        assertTrue(
+            rows.filterIsInstance<ChatListItem.ContentBubble>().any { it.content == widget.content.single() },
+            "the request's card",
+        )
         val card = requestCardState(paymentRequests.state.value[requestId], missing = false, chatId, creator)
         assertEquals(RequestCardState.Ready(closed, "Dinner"), card)
     }
