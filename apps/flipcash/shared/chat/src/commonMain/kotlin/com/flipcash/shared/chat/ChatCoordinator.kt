@@ -571,6 +571,13 @@ interface MessagingOperations {
     /** Marks [chatId] as fully read (advances pointer to the latest message). */
     suspend fun markAsRead(chatId: ChatId): Result<Unit>
 
+    /**
+     * Marks each of [chatIds] fully read as [markAsRead] does, with one BatchAdvancePointer call
+     * per 100 chats instead of one call per chat. Returns each chat's result; a chat with no
+     * message to read is skipped and absent.
+     */
+    suspend fun markChatsAsRead(chatIds: Collection<ChatId>): Map<ChatId, Result<Unit>>
+
     /** Notifies the server of the user's typing state in [chatId]. */
     suspend fun notifyTyping(chatId: ChatId, typingState: TypingState): Result<Unit>
 

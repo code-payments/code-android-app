@@ -608,6 +608,14 @@
             "wireDefaultOrderDiffers": false,
             "wireDefaultSignedOrderDiffers": false
         },
+        "flipcash.messaging.v1.BatchAdvancePointerRequest": {
+            "authTag": 10,
+            "unsigned": "0a0e0a050a030a0b0c10011a030896010a0e0a050a030a0b0c10011a03089601",
+            "signature": "fd19d44bd1408929e8b86b8e5eea05729fe2586ee02ef3bcc09c3db525562172e6d4acb7267be3fd705008048d46b94fcfa1a62470ce7942d3e978d75dc1a40c",
+            "signed": "0a0e0a050a030a0b0c10011a030896010a0e0a050a030a0b0c10011a03089601526a0a680a220a2079b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad04966412420a40fd19d44bd1408929e8b86b8e5eea05729fe2586ee02ef3bcc09c3db525562172e6d4acb7267be3fd705008048d46b94fcfa1a62470ce7942d3e978d75dc1a40c",
+            "wireDefaultOrderDiffers": false,
+            "wireDefaultSignedOrderDiffers": false
+        },
         "flipcash.messaging.v1.DeleteMessageRequest": {
             "authTag": 10,
             "unsigned": "0a050a030a0b0c1203089601189601",

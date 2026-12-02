@@ -8,6 +8,7 @@ import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.Emoji
 import com.flipcash.services.models.chat.EmojiReaction
 import com.flipcash.services.models.chat.MessageContent
+import com.flipcash.services.models.chat.PointerAdvance
 import com.flipcash.services.models.chat.PointerType
 import com.flipcash.services.models.chat.Reactor
 import com.flipcash.services.models.chat.ReactionSummary
@@ -158,6 +159,121 @@ class ChatMessagingControllerTest {
 
         assertTrue(result.isFailure)
         assertSame(cause, result.exceptionOrNull())
+    }
+
+    // endregion
+
+    // region advancePointers
+
+    private fun chat(seed: Int) = ChatId(ByteArray(32) { seed.toByte() })
+
+    // A1
+    @Test
+    fun `advancePointers collapses the same chat and pointer type to its highest value`() = runTest {
+        stubOwner()
+        val a = chat(1)
+        val b = chat(2)
+
+        controller.advancePointers(
+            listOf(
+                PointerAdvance(a, PointerType.READ, 5),
+                PointerAdvance(b, PointerType.READ, 3),
+                PointerAdvance(a, PointerType.READ, 9),
+                PointerAdvance(a, PointerType.READ, 7),
+            )
+        )
+
+        assertEquals(
+            listOf(listOf(PointerAdvance(a, PointerType.READ, 9), PointerAdvance(b, PointerType.READ, 3))),
+            repository.batchAdvancePointerCalls,
+        )
+    }
+
+    // A1
+    @Test
+    fun `advancePointers keeps READ and DELIVERED for the same chat as separate entries`() = runTest {
+        stubOwner()
+        val a = chat(1)
+
+        controller.advancePointers(
+            listOf(PointerAdvance(a, PointerType.DELIVERED, 8), PointerAdvance(a, PointerType.READ, 6))
+        )
+
+        assertEquals(
+            listOf(listOf(PointerAdvance(a, PointerType.DELIVERED, 8), PointerAdvance(a, PointerType.READ, 6))),
+            repository.batchAdvancePointerCalls,
+        )
+    }
+
+    // A1
+    @Test
+    fun `advancePointers chunks at 100`() = runTest {
+        stubOwner()
+        val advances = List(250) { PointerAdvance(chat(it), PointerType.READ, it.toLong() + 1) }
+
+        val results = controller.advancePointers(advances)
+
+        assertEquals(listOf(100, 100, 50), repository.batchAdvancePointerCalls.map { it.size })
+        assertEquals(advances, repository.batchAdvancePointerCalls.flatten())
+        assertEquals(250, results.size)
+        assertTrue(results.values.all { it.isSuccess })
+    }
+
+    // A2: a failed chunk fails only its own entries, and later chunks still go out.
+    @Test
+    fun `advancePointers fails a failed chunk's entries and still sends the next chunk`() = runTest {
+        stubOwner()
+        val advances = List(250) { PointerAdvance(chat(it), PointerType.READ, it.toLong() + 1) }
+        val cause = RuntimeException("unavailable")
+        var call = 0
+        repository.batchAdvancePointerResult = { chunk ->
+            call++
+            if (call == 2) Result.failure(cause) else Result.success(chunk.map { Result.success(Unit) })
+        }
+
+        val results = controller.advancePointers(advances)
+
+        assertEquals(3, repository.batchAdvancePointerCalls.size)
+        advances.forEachIndexed { index, advance ->
+            val result = results.getValue(advance)
+            if (index in 100 until 200) assertSame(cause, result.exceptionOrNull()) else assertTrue(result.isSuccess)
+        }
+    }
+
+    // A2
+    @Test
+    fun `advancePointers returns each entry's own result`() = runTest {
+        stubOwner()
+        val ok = PointerAdvance(chat(1), PointerType.READ, 4)
+        val denied = PointerAdvance(chat(2), PointerType.READ, 5)
+        val cause = RuntimeException("denied")
+        repository.batchAdvancePointerResult = { Result.success(listOf(Result.success(Unit), Result.failure(cause))) }
+
+        val results = controller.advancePointers(listOf(ok, denied))
+
+        assertTrue(results.getValue(ok).isSuccess)
+        assertSame(cause, results.getValue(denied).exceptionOrNull())
+    }
+
+    @Test
+    fun `advancePointers sends nothing for no advances`() = runTest {
+        stubOwner()
+
+        val results = controller.advancePointers(emptyList())
+
+        assertTrue(results.isEmpty())
+        assertTrue(repository.batchAdvancePointerCalls.isEmpty())
+    }
+
+    @Test
+    fun `advancePointers without an owner fails every entry and sends nothing`() = runTest {
+        every { userManager.accountCluster } returns null
+        val advance = PointerAdvance(chat(1), PointerType.READ, 4)
+
+        val results = controller.advancePointers(listOf(advance))
+
+        assertIs<IllegalStateException>(results.getValue(advance).exceptionOrNull())
+        assertTrue(repository.batchAdvancePointerCalls.isEmpty())
     }
 
     // endregion
@@ -656,6 +772,15 @@ private class FakeChatMessagingRepository : ChatMessagingRepository {
     override suspend fun advancePointer(owner: Ed25519.KeyPair, chatId: ChatId, pointerType: PointerType, messageId: Long): Result<Unit> {
         lastChatId = chatId; lastPointerType = pointerType; lastMessageId = messageId
         return advancePointerResult
+    }
+
+    var batchAdvancePointerResult: (List<PointerAdvance>) -> Result<List<Result<Unit>>> =
+        { advances -> Result.success(advances.map { Result.success(Unit) }) }
+    val batchAdvancePointerCalls: MutableList<List<PointerAdvance>> = mutableListOf()
+
+    override suspend fun batchAdvancePointer(owner: Ed25519.KeyPair, advances: List<PointerAdvance>): Result<List<Result<Unit>>> {
+        batchAdvancePointerCalls += advances
+        return batchAdvancePointerResult(advances)
     }
 
     override suspend fun notifyIsTyping(owner: Ed25519.KeyPair, chatId: ChatId, state: TypingState): Result<Unit> {

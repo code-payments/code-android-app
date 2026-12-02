@@ -8,6 +8,7 @@ import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.Emoji
 import com.flipcash.services.models.chat.EmojiReaction
 import com.flipcash.services.models.chat.MessageContent
+import com.flipcash.services.models.chat.PointerAdvance
 import com.flipcash.services.models.chat.PointerType
 import com.flipcash.services.models.chat.ReactionSummary
 import com.flipcash.services.models.chat.Reactor
@@ -124,6 +125,19 @@ interface ChatMessagingRepository {
         pointerType: PointerType,
         messageId: Long,
     ): Result<Unit>
+
+    /**
+     * Moves every pointer in [advances] in one BatchAdvancePointer call. [advances] holds 1 to 100
+     * entries; callers with more chunk them (see
+     * [com.flipcash.services.controllers.ChatMessagingController.advancePointers]).
+     *
+     * The outer result is the call; on success the inner results line up with [advances], each
+     * mapped as [advancePointer] maps its single result.
+     */
+    suspend fun batchAdvancePointer(
+        owner: KeyPair,
+        advances: List<PointerAdvance>,
+    ): Result<List<Result<Unit>>>
 
     suspend fun notifyIsTyping(
         owner: KeyPair,

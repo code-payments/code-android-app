@@ -324,11 +324,13 @@ class ChatListSelectionTest {
     // Spec case 9's count reaches the event.
     @Test
     fun `Read All reports how many chats it changed`() = runTest(mainCoroutineRule.dispatcher) {
-        val (actions, _) = actions(listOf(summary(1, unread = 2), summary(2, marked = true), summary(3)))
+        val (actions, coordinator) = actions(listOf(summary(1, unread = 2), summary(2, marked = true), summary(3)))
 
         actions.readAll()
 
         assertEquals(listOf(ChatEvents.readAll(count = 2)), analytics.events)
+        coVerify(exactly = 1) { coordinator.markChatsAsRead(listOf(id(1))) }
+        coVerify(exactly = 0) { coordinator.markAsRead(any()) }
     }
 
     // Spec case 18: a chat still in Requests is in neither list, so no read action reaches it.
@@ -342,6 +344,7 @@ class ChatListSelectionTest {
 
         coVerify(exactly = 0) { marks.mark(any()) }
         coVerify(exactly = 0) { coordinator.markAsRead(any()) }
+        coVerify(exactly = 0) { coordinator.markChatsAsRead(any()) }
         assertTrue(analytics.events.isEmpty())
         assertNull(actions.summaries(listOf(requested)).firstOrNull())
     }

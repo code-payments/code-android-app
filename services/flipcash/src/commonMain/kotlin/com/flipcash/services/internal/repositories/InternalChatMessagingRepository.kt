@@ -11,6 +11,7 @@ import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.Emoji
 import com.flipcash.services.models.chat.EmojiReaction
 import com.flipcash.services.models.chat.MessageContent
+import com.flipcash.services.models.chat.PointerAdvance
 import com.flipcash.services.models.chat.PointerType
 import com.flipcash.services.models.chat.ReactionSummary
 import com.flipcash.services.models.chat.TypingState
@@ -161,6 +162,15 @@ internal class InternalChatMessagingRepository(
         messageId: Long,
     ): Result<Unit> = service.advancePointer(owner, chatId, pointerType, messageId)
         .onFailure { ErrorUtils.handleError(it) }
+
+    // A failed call is reported once; on success each failed entry is reported as its own single
+    // advancePointer failure would be.
+    override suspend fun batchAdvancePointer(
+        owner: KeyPair,
+        advances: List<PointerAdvance>,
+    ): Result<List<Result<Unit>>> = service.batchAdvancePointer(owner, advances)
+        .onFailure { ErrorUtils.handleError(it) }
+        .onSuccess { results -> results.forEach { result -> result.onFailure { ErrorUtils.handleError(it) } } }
 
     override suspend fun notifyIsTyping(
         owner: KeyPair,

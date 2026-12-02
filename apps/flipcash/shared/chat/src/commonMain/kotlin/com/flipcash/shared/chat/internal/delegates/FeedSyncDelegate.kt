@@ -122,10 +122,11 @@ class FeedSyncDelegate @Inject constructor(
         data class DeltaSyncNeeded(val chatId: ChatId, val head: Long) : Event
 
         /**
-         * The client's own READ pointer for [chatId] is ahead of the copy the feed just returned,
-         * so the server never took the advance. The consumer re-reports [messageId].
+         * The client's own READ pointer is ahead of the copy the feed just returned for each chat
+         * in [pointers], so the server never took those advances. The consumer re-reports each
+         * chat's message id. Sent at most once per sync, before that sync's catch-up events.
          */
-        data class ReadPointerUnreported(val chatId: ChatId, val messageId: Long) : Event
+        data class ReadPointersUnreported(val pointers: Map<ChatId, Long>) : Event
 
         /**
          * Emitted last by every successful sync, after any catch-up above it.
@@ -485,8 +486,8 @@ class FeedSyncDelegate @Inject constructor(
     }
 
     /**
-     * Emits [Event.ReadPointerUnreported] when the stored READ pointer for [chat] is ahead of the
-     * one the feed just returned.
+     * The stored READ pointer for [chat] when it is ahead of the one the feed just returned, or
+     * null when the server already has it.
      *
      * A read is written locally the moment the message is on screen and reported to the server
      * afterwards, and nothing retries a report that fails. The local pointer survives — the member
@@ -494,7 +495,7 @@ class FeedSyncDelegate @Inject constructor(
      * leaving every other device and the pushes this one receives treating the chat as unread. A
      * feed payload is the server's own copy, so the sync is where they can be compared.
      */
-    private suspend fun reportUnreportedRead(chat: ChatMetadata, selfId: ID) {
+    private suspend fun unreportedRead(chat: ChatMetadata, selfId: ID): Long? {
         val server = chat.members
             .firstOrNull { it.userId == selfId }
             ?.pointers
@@ -505,9 +506,7 @@ class FeedSyncDelegate @Inject constructor(
         // Read after the merge above, so this is max(local, server): ahead of `server` only when
         // a local advance never reached it.
         val local = memberDataSource.getSelfReadPointer(chat.chatId, selfId)
-        if (local > server) {
-            _events.send(Event.ReadPointerUnreported(chat.chatId, local))
-        }
+        return local.takeIf { it > server }
     }
 
     private suspend fun buildFeedFromDb(
@@ -637,10 +636,17 @@ class FeedSyncDelegate @Inject constructor(
         trace(tag = TAG, message = "Feed synced: ${chats.size} chats", type = TraceType.Process)
 
         val selfId = userManager.accountId
+        val ordered = catchUpOrder(chats)
 
-        for (chat in catchUpOrder(chats)) {
-            if (selfId != null) reportUnreportedRead(chat, selfId)
+        // One event for the whole sync, so the re-reports go out as one batched call.
+        if (selfId != null) {
+            val unreported = buildMap {
+                for (chat in ordered) unreportedRead(chat, selfId)?.let { put(chat.chatId, it) }
+            }
+            if (unreported.isNotEmpty()) _events.send(Event.ReadPointersUnreported(unreported))
+        }
 
+        for (chat in ordered) {
             // The applied cursor, not the presence of messages, is what says whether a
             // transcript was ever pulled: the write above persists each chat's last-message
             // preview, so "has messages" is true for nearly every chat in a feed the client

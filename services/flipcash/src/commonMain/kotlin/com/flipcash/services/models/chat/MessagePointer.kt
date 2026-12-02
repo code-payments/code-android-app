@@ -14,6 +14,16 @@ data class MessagePointer(
     val unreadSeq: Long? = null,
 )
 
+/**
+ * One pointer move in a BatchAdvancePointer call: the [type] pointer in [chatId] moves to
+ * [messageId]. The server takes DELIVERED and READ only.
+ */
+data class PointerAdvance(
+    val chatId: ChatId,
+    val type: PointerType,
+    val messageId: Long,
+)
+
 enum class PointerType {
     UNKNOWN,
     SENT,

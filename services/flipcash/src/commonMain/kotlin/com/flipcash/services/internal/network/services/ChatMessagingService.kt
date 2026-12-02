@@ -30,6 +30,7 @@ import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.EmojiReaction
 import com.flipcash.services.models.chat.Emoji
 import com.flipcash.services.models.chat.MessageContent
+import com.flipcash.services.models.chat.PointerAdvance
 import com.flipcash.services.models.chat.PointerType
 import com.flipcash.services.models.chat.ReactionSummary
 import com.flipcash.services.models.chat.Reactor
@@ -191,13 +192,41 @@ internal class ChatMessagingService @Inject constructor(
         return runCatching {
             api.advancePointer(owner, chatId, pointerType, messageId)
         }.foldWithSuppression(
+            onSuccess = { response -> response.result.toAdvanceResult() },
+            onFailure = { cause ->
+                Result.failure(cause.toValidationOrElse { AdvancePointerError.Other(cause = it) })
+            }
+        )
+    }
+
+    /**
+     * Moves every pointer in [advances] in one call.
+     *
+     * The outer result is the call. It fails when the call throws, when the batch result is not OK,
+     * or when the server returns a different number of results than [advances]; `results` is not
+     * read in any of those cases. On success the inner results line up with [advances], and each is
+     * mapped exactly as [advancePointer] maps its single result.
+     */
+    suspend fun batchAdvancePointer(
+        owner: KeyPair,
+        advances: List<PointerAdvance>,
+    ): Result<List<Result<Unit>>> {
+        return runCatching {
+            api.batchAdvancePointer(owner, advances)
+        }.foldWithSuppression(
             onSuccess = { response ->
-                when (response.result) {
-                    RpcMessagingService.AdvancePointerResponse.Result.OK -> Result.success(Unit)
-                    RpcMessagingService.AdvancePointerResponse.Result.DENIED -> Result.failure(AdvancePointerError.Denied())
-                    RpcMessagingService.AdvancePointerResponse.Result.MESSAGE_NOT_FOUND -> Result.failure(AdvancePointerError.MessageNotFound())
-                    RpcMessagingService.AdvancePointerResponse.Result.UNRECOGNIZED -> Result.failure(AdvancePointerError.Unrecognized())
-                    else -> Result.failure(AdvancePointerError.Other())
+                when {
+                    response.result != RpcMessagingService.BatchAdvancePointerResponse.Result.OK ->
+                        Result.failure(AdvancePointerError.Unrecognized())
+                    response.resultsCount != advances.size ->
+                        Result.failure(
+                            AdvancePointerError.Other(
+                                IllegalStateException(
+                                    "BatchAdvancePointer returned ${response.resultsCount} results for ${advances.size} advances"
+                                )
+                            )
+                        )
+                    else -> Result.success(response.resultsList.map { it.toAdvanceResult() })
                 }
             },
             onFailure = { cause ->
@@ -205,6 +234,15 @@ internal class ChatMessagingService @Inject constructor(
             }
         )
     }
+
+    private fun RpcMessagingService.AdvancePointerResponse.Result.toAdvanceResult(): Result<Unit> =
+        when (this) {
+            RpcMessagingService.AdvancePointerResponse.Result.OK -> Result.success(Unit)
+            RpcMessagingService.AdvancePointerResponse.Result.DENIED -> Result.failure(AdvancePointerError.Denied())
+            RpcMessagingService.AdvancePointerResponse.Result.MESSAGE_NOT_FOUND -> Result.failure(AdvancePointerError.MessageNotFound())
+            RpcMessagingService.AdvancePointerResponse.Result.UNRECOGNIZED -> Result.failure(AdvancePointerError.Unrecognized())
+            else -> Result.failure(AdvancePointerError.Other())
+        }
 
     suspend fun notifyIsTyping(
         owner: KeyPair,

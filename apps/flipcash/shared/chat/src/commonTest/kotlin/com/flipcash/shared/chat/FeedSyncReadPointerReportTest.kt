@@ -43,21 +43,11 @@ class FeedSyncReadPointerReportTest {
     private val selfId = listOf<Byte>(1, 2, 3)
     private val chatId = ChatId("aabbccdd")
 
-    private fun member(pointer: Long) = ChatMember(
-        userId = selfId,
-        userProfile = UserProfile.Empty,
-        pointers = listOf(
-            MessagePointer(
-                type = PointerType.READ,
-                userId = selfId,
-                value = pointer,
-                timestamp = Instant.fromEpochSeconds(1_000),
-            )
-        ),
-    )
+    /** Each chat's READ pointer: the server's copy in the feed, and the one stored locally. */
+    private data class Pointers(val server: Long, val local: Long)
 
-    private class Harness(serverPointer: Long, localPointer: Long, selfId: List<Byte>, chatId: ChatId) {
-        val chats = listOf(
+    private class Harness(pointers: Map<ChatId, Pointers>, selfId: List<Byte>) {
+        val chats = pointers.map { (chatId, pointer) ->
             ChatMetadata(
                 chatId = chatId,
                 type = ChatType.TIP_DM,
@@ -69,7 +59,7 @@ class FeedSyncReadPointerReportTest {
                             MessagePointer(
                                 type = PointerType.READ,
                                 userId = selfId,
-                                value = serverPointer,
+                                value = pointer.server,
                                 timestamp = Instant.fromEpochSeconds(1_000),
                             )
                         ),
@@ -78,10 +68,10 @@ class FeedSyncReadPointerReportTest {
                 lastMessage = null,
                 lastActivity = Instant.fromEpochSeconds(1_000),
             )
-        )
+        }
 
         val memberDataSource = mockk<ChatMemberDataSource>(relaxed = true).also { source ->
-            coEvery { source.getSelfReadPointer(any(), any()) } returns localPointer
+            coEvery { source.getSelfReadPointer(any(), any()) } answers { pointers.getValue(firstArg()).local }
         }
 
         val chatController = mockk<ChatController>(relaxed = true).also { controller ->
@@ -115,24 +105,51 @@ class FeedSyncReadPointerReportTest {
 
     @Test
     fun `a read the server never took is re-reported`() = runTest {
-        val events = Harness(serverPointer = 3, localPointer = 9, selfId = selfId, chatId = chatId)
-            .sync(this)
+        val events = Harness(mapOf(chatId to Pointers(server = 3, local = 9)), selfId).sync(this)
 
         assertEquals(
-            listOf(FeedSyncDelegate.Event.ReadPointerUnreported(chatId, 9)),
-            events.filterIsInstance<FeedSyncDelegate.Event.ReadPointerUnreported>(),
+            listOf(FeedSyncDelegate.Event.ReadPointersUnreported(mapOf(chatId to 9L))),
+            events.filterIsInstance<FeedSyncDelegate.Event.ReadPointersUnreported>(),
             "the local pointer is ahead of the server's, so the advance never landed",
         )
     }
 
     @Test
     fun `a read the server already has is not re-reported`() = runTest {
-        val events = Harness(serverPointer = 9, localPointer = 9, selfId = selfId, chatId = chatId)
-            .sync(this)
+        val events = Harness(mapOf(chatId to Pointers(server = 9, local = 9)), selfId).sync(this)
 
         assertTrue(
-            events.none { it is FeedSyncDelegate.Event.ReadPointerUnreported },
+            events.none { it is FeedSyncDelegate.Event.ReadPointersUnreported },
             "the server is level with the client; there is nothing to report",
         )
+    }
+
+    // A4: one event per sync, so the consumer sends one batched call instead of one per chat.
+    @Test
+    fun `every read the server never took goes out in one event, before the catch-up`() = runTest {
+        val behind = ChatId("11aa")
+        val level = ChatId("22bb")
+        val alsoBehind = ChatId("33cc")
+        val events = Harness(
+            mapOf(
+                behind to Pointers(server = 3, local = 9),
+                level to Pointers(server = 9, local = 9),
+                alsoBehind to Pointers(server = 1, local = 4),
+            ),
+            selfId,
+        ).sync(this)
+
+        val reports = events.filterIsInstance<FeedSyncDelegate.Event.ReadPointersUnreported>()
+        assertEquals(
+            listOf(FeedSyncDelegate.Event.ReadPointersUnreported(mapOf(behind to 9L, alsoBehind to 4L))),
+            reports,
+        )
+        val reportAt = events.indexOf(reports.single())
+        val firstCatchUp = events.indexOfFirst {
+            it is FeedSyncDelegate.Event.LoadMessages || it is FeedSyncDelegate.Event.DeltaSyncNeeded
+        }
+        assertTrue(firstCatchUp >= 0, "each never-fetched chat still loads")
+        assertTrue(reportAt < firstCatchUp, "the re-report goes out before the catch-up loads")
+        assertTrue(reportAt < events.indexOf(FeedSyncDelegate.Event.CatchUpComplete))
     }
 }
