@@ -31,6 +31,8 @@ class FakeEventStreamingRepository : EventStreamingRepository {
         val onEvent: (ChatUpdate) -> Unit,
         val onBlobUpdate: (BlobUpdate) -> Unit,
         val onError: (Throwable) -> Unit,
+        val onStreamActivated: () -> Unit,
+        val onStreamDropped: () -> Unit,
     ) {
         /** The reference's own job: every attempt and timer of this stream runs under it. */
         val job: Job get() = ref.coroutineScope.coroutineContext.job
@@ -64,12 +66,15 @@ class FakeEventStreamingRepository : EventStreamingRepository {
         onStreamStarted: (sendFollowArchive: FollowArchiveSender) -> Unit,
         onFollowArchiveAck: (seq: Long) -> Unit,
         onStreamActivated: () -> Unit,
+        onStreamDropped: () -> Unit,
     ): EventStreamReference {
         val dispatcher = attemptDispatcher
         // The caller's job either way, so cancelling the caller's scope still reaches the stream.
         val ref = EventStreamReference(if (dispatcher != null) scope + dispatcher else scope, "fake")
         synchronized(lock) {
-            _opened += OpenedStream(scope, ref, onEvent, onBlobUpdate, onError)
+            _opened += OpenedStream(
+                scope, ref, onEvent, onBlobUpdate, onError, onStreamActivated, onStreamDropped,
+            )
         }
         if (dispatcher != null) {
             openBidirectionalStream(

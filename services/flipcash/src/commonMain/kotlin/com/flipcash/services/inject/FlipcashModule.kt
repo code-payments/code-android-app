@@ -14,6 +14,8 @@ import com.flipcash.services.internal.domain.TextModerationResponseMapper
 import com.flipcash.services.internal.domain.UserProfileMapper
 import com.flipcash.services.internal.domain.ChatMetadataMapper
 import com.flipcash.services.BlobUploader
+import com.flipcash.services.EventStreamLiveness
+import com.flipcash.services.controllers.EventStreamingController
 import com.flipcash.services.ForegroundGate
 import com.flipcash.services.internal.network.HttpBlobUploader
 import com.flipcash.services.internal.network.services.AccountService
@@ -137,6 +139,12 @@ object FlipcashModule {
     internal fun providesBlobStorageRepository(
         service: BlobStorageService,
     ): BlobStorageRepository = InternalBlobStorageRepository(service)
+
+    @Provides
+    @JvmName("providesEventStreamLiveness")
+    fun providesEventStreamLiveness(
+        controller: EventStreamingController,
+    ): EventStreamLiveness = controller
 
     @Provides
     @JvmName("providesBlobUploader")

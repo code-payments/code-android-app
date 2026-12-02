@@ -40,6 +40,7 @@ internal class EventStreamingService @Inject constructor(
         onStreamStarted: (sendFollowArchive: FollowArchiveSender) -> Unit = {},
         onFollowArchiveAck: (seq: Long) -> Unit = {},
         onStreamActivated: () -> Unit = {},
+        onStreamDropped: () -> Unit = {},
     ): EventStreamReference {
         trace(tag = "event-stream", message = "Opening stream.")
         val streamReference = EventStreamReference(scope, "event-streaming")
@@ -54,7 +55,7 @@ internal class EventStreamingService @Inject constructor(
         streamReference.coroutineScope.launch {
             openStream(
                 scope, owner, streamReference, onEvent, onBlobUpdate, onError,
-                onStreamStarted, onFollowArchiveAck, onStreamActivated,
+                onStreamStarted, onFollowArchiveAck, onStreamActivated, onStreamDropped,
             )
         }
 
@@ -71,6 +72,7 @@ internal class EventStreamingService @Inject constructor(
         onStreamStarted: (sendFollowArchive: FollowArchiveSender) -> Unit,
         onFollowArchiveAck: (seq: Long) -> Unit,
         onStreamActivated: () -> Unit,
+        onStreamDropped: () -> Unit,
     ) {
         openBidirectionalStream(
             streamRef = streamRef,
@@ -92,6 +94,7 @@ internal class EventStreamingService @Inject constructor(
             maxReconnectDelayMs = 30_000L,
             onError = { onError(it) },
             onStreamActivated = onStreamActivated,
+            onReconnectAttempt = { _, _ -> onStreamDropped() },
             // Right after Params on every attempt, so a reconnect can restore following.
             onInitialRequestSent = { sendRequest ->
                 onStreamStarted { follow, seq ->

@@ -12,8 +12,8 @@ import com.flipcash.services.repository.FakeEventStreamingRepository
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.internal.ChatStateHolder
 import com.flipcash.shared.chat.internal.delegates.EventStreamDelegate
-import com.flipcash.shared.chat.media.BlobVerdict
-import com.flipcash.shared.chat.media.BlobVerdictSink
+import com.flipcash.services.models.chat.BlobVerdict
+import com.flipcash.services.controllers.BlobVerdictSink
 import io.mockk.confirmVerified
 import io.mockk.every
 import io.mockk.mockk

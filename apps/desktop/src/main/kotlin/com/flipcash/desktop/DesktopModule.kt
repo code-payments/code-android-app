@@ -15,10 +15,10 @@ import com.flipcash.app.persistence.sources.IncomingMessageOpener
 import com.flipcash.services.chat.GroupKeyEnvelopeStore
 import com.flipcash.services.chat.ChatKeySource
 import com.flipcash.services.chat.GroupKeySource
+import com.flipcash.services.controllers.BlobVerdictSink
+import com.flipcash.services.controllers.BlobVerdicts
 import com.flipcash.services.controllers.ChatController
-import com.flipcash.shared.chat.media.BlobVerdictSink
 import com.flipcash.shared.chat.media.ChatMediaLocation
-import com.flipcash.shared.chat.media.ChatMediaUploads
 import com.flipcash.shared.chat.media.DirectoryChatMediaLocation
 import com.flipcash.shared.chat.media.ImageLoaderSentImageCache
 import com.flipcash.shared.chat.media.PhotoArrivalSink
@@ -141,9 +141,9 @@ object DesktopModule {
     @Provides
     fun photoArrivals(): PhotoArrivalSink = PhotoArrivalSink.None
 
-    /** The stream's blob verdicts settle desktop's photo chips as they do Android's. */
+    /** The stream's blob verdicts go to the blob waits, as they do on Android. */
     @Provides
-    fun blobVerdicts(uploads: ChatMediaUploads): BlobVerdictSink = uploads
+    fun blobVerdicts(verdicts: BlobVerdicts): BlobVerdictSink = verdicts
 
     @Provides
     @Singleton
