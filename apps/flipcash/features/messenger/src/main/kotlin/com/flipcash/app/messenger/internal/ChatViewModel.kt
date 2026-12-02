@@ -90,6 +90,7 @@ import com.flipcash.services.models.TipOrigin
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.chat.WrongKeyChats
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.LobbyMember
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.ChatMessage
@@ -1652,9 +1653,7 @@ internal class ChatViewModel @AssistedInject constructor(
      * backs it, and without one the lookup makes it a tip DM, so seeding either kind could flip it.
      */
     private fun openChat(identifier: ChatIdentifier) {
-        val row = (identifier as? ChatIdentifier.ByChatId)?.let { id ->
-            chatCoordinator.state.value.feed?.firstOrNull { it.chatId == id.chatId }
-        }
+        val row = openedRow
         if (row != null && stateFlow.value.subject == null) {
             when (row.type) {
                 ChatType.GROUP -> dispatchEvent(Event.OnGroupResolved(ChatMembership(metadata = row, isMember = true)))
@@ -1665,6 +1664,15 @@ internal class ChatViewModel @AssistedInject constructor(
             }
         }
         dispatchEvent(Event.OnChatOpened(identifier, feedType = row?.type))
+    }
+
+    /**
+     * The chat-list row of the chat [identifier] names, read from memory once, as the screen opens,
+     * or null when the feed does not hold it. [openChat] draws the first frame from it, and the
+     * speaker check of a group starts from it.
+     */
+    private val openedRow: ChatMetadata? = (identifier as? ChatIdentifier.ByChatId)?.let { id ->
+        chatCoordinator.state.value.feed?.firstOrNull { it.chatId == id.chatId }
     }
 
     /**
@@ -2908,12 +2916,24 @@ internal class ChatViewModel @AssistedInject constructor(
 
         // The speaker rules, read from the chat's metadata for every chat type: the Flipcash welcome
         // chat is a DM that carries a `never` rule. A chat without rules, as most DMs are, speaks.
+        //
+        // A group opened from its chat-list row starts from [openedRow], which is in memory. The
+        // stored metadata comes from Room, and its first value reaches this collector only after
+        // the open's main-thread work, over a second on a cold start. The stored value follows the
+        // row: one that agrees is dropped below, one that differs cancels the row's check. A DM
+        // still waits for the stored metadata.
         stateFlow.mapNotNull { it.chatId }
             .distinctUntilChanged()
-            .flatMapLatest { chatCoordinator.observeMetadata(it) }
-            // The creator rides along with the rules: a `creator` rule is met by comparing the viewer
-            // to it, and the same metadata carries both.
-            .map { it?.metadata?.let { metadata -> metadata.rules to metadata.creator } }
+            .flatMapLatest { chatId ->
+                // The creator rides along with the rules: a `creator` rule is met by comparing the
+                // viewer to it, and the same metadata carries both.
+                val stored = chatCoordinator.observeMetadata(chatId)
+                    .map { it?.metadata?.let { metadata -> metadata.rules to metadata.creator } }
+                openedRow
+                    ?.takeIf { it.chatId == chatId && it.type == ChatType.GROUP }
+                    ?.let { row -> stored.onStart { emit(row.rules to row.creator) } }
+                    ?: stored
+            }
             .distinctUntilChanged()
             .flatMapLatest { rulesAndCreator ->
                 val rules = rulesAndCreator?.first

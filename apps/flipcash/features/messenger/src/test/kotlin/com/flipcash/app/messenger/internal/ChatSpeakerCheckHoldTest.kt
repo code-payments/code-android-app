@@ -18,7 +18,6 @@ import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatHydration
 import com.flipcash.shared.chat.ChatMembership
-import com.flipcash.shared.chat.ChatState
 import com.flipcash.shared.payments.TipPaymentDelegate
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionController
@@ -189,15 +188,6 @@ class ChatSpeakerCheckHoldTest {
         assertEquals(empty, state.groupRules)
         assertFalse(state.speakerBlockResolved)
         assertTrue(state.composerRevealed)
-    }
-
-    @Test
-    fun `the composer shows at the wait when the stored metadata never answers`() = runTest {
-        // Drawn from the feed row, as a group the viewer is in opens; Room never emits.
-        every { chatCoordinator.state } returns MutableStateFlow(ChatState(feed = listOf(group(staffOnly))))
-        every { chatCoordinator.observeMetadata(chatId) } returns MutableSharedFlow()
-
-        assertHeldUntilTheWait(openGroup(ChatIdentifier.ByChatId(chatId)))
     }
 
     @Test
