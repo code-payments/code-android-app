@@ -1,6 +1,7 @@
 package com.flipcash.shared.chat
 
 import com.flipcash.app.persistence.sources.PaymentRequestDataSource
+import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.models.chat.IdempotencyKey
 import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.controllers.PaymentRequestController
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -59,6 +61,7 @@ class PaymentRequests @Inject constructor(
     private val controller: PaymentRequestController,
     private val crypto: GroupContentCrypto,
     private val store: PaymentRequestDataSource,
+    private val dispatchers: DispatcherProvider,
 ) : PaymentRequestUpdateSink {
     private val requests = MutableStateFlow<Map<ID, PaymentRequest>>(emptyMap())
 
@@ -356,27 +359,33 @@ class PaymentRequests @Inject constructor(
      *
      * A caller that arrives during the read waits for it and returns once the requests are in the
      * map. A read cancelled before it lands leaves the chat for the next caller to load.
+     *
+     * The read, the rows' decoding and the opening run on [DispatcherProvider.IO]. The first caller
+     * is usually the chat screen on the main thread, where the rows queued behind the chat's first
+     * frames before they decoded.
      */
     private suspend fun hydrate(chatId: ChatId) {
         if (chatId in hydrated.value) return
         val lock = hydrateLocks.updateAndGet { if (chatId in it) it else it + (chatId to Mutex()) }.getValue(chatId)
         lock.withLock {
             if (chatId in hydrated.value) return
-            val stored = storeCatching { store.inChat(chatId) }
-            if (stored != null) {
-                requests.update { held -> stored.fold(held, ::merge) }
-                coroutineScope {
-                    stored.filter { it.split?.text is PaymentRequestText.Encrypted }.forEach { request ->
-                        launch {
-                            val opened = open(request, localOnly = true)
-                            if (opened.split?.text !is PaymentRequestText.Encrypted) {
-                                requests.update { held -> merge(held, opened) }
+            withContext(dispatchers.IO) {
+                val stored = storeCatching { store.inChat(chatId) }
+                if (stored != null) {
+                    requests.update { held -> stored.fold(held, ::merge) }
+                    coroutineScope {
+                        stored.filter { it.split?.text is PaymentRequestText.Encrypted }.forEach { request ->
+                            launch {
+                                val opened = open(request, localOnly = true)
+                                if (opened.split?.text !is PaymentRequestText.Encrypted) {
+                                    requests.update { held -> merge(held, opened) }
+                                }
                             }
                         }
                     }
                 }
+                hydrated.update { it.plusElement(chatId) }
             }
-            hydrated.update { it.plusElement(chatId) }
         }
     }
 

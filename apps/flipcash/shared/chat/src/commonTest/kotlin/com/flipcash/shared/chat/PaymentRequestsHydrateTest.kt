@@ -1,6 +1,7 @@
 package com.flipcash.shared.chat
 
 import com.flipcash.app.persistence.sources.PaymentRequestDataSource
+import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.controllers.PaymentRequestController
 import com.flipcash.services.models.chat.ChatId
@@ -10,23 +11,30 @@ import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.models.paymentrequest.Share
 import com.flipcash.services.models.paymentrequest.Split
+import com.flipcash.shared.chat.testing.TestDispatchers
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
@@ -78,10 +86,13 @@ class PaymentRequestsHydrateTest {
         coEvery { crypto.openPaymentRequestText(any(), any(), any(), any()) } coAnswers { awaitCancellation() }
     }
 
-    private fun requests(fetched: List<PaymentRequest> = emptyList()): PaymentRequests {
+    private fun TestScope.requests(
+        fetched: List<PaymentRequest> = emptyList(),
+        dispatchers: DispatcherProvider = TestDispatchers(testScheduler),
+    ): PaymentRequests {
         coEvery { controller.getChatPaymentRequests(any(), any(), any()) } returns
             Result.success(PaymentRequestPage(fetched, null, false))
-        return PaymentRequests(controller, crypto, store)
+        return PaymentRequests(controller, crypto, store, dispatchers)
     }
 
     @Test
@@ -164,6 +175,34 @@ class PaymentRequestsHydrateTest {
         val started = currentTime
         assertEquals(text, requests.inChat(chatId).first().single().split?.text)
         assertEquals(0, currentTime - started)
+    }
+
+    @Test
+    fun `the stored read and the opening of its text run on IO, not on the reader's dispatcher`() = runTest {
+        val io = StandardTestDispatcher(testScheduler, name = "io")
+        val elsewhere = StandardTestDispatcher(testScheduler, name = "main/default")
+        val dispatchers = object : DispatcherProvider {
+            override val IO: CoroutineDispatcher = io
+            override val Main: CoroutineDispatcher = elsewhere
+            override val Default: CoroutineDispatcher = elsewhere
+        }
+        // The store decodes its rows inside inChat, so where inChat runs is where they decode.
+        var readOn: ContinuationInterceptor? = null
+        var openedOn: ContinuationInterceptor? = null
+        coEvery { store.inChat(chatId) } coAnswers {
+            readOn = currentCoroutineContext()[ContinuationInterceptor]
+            listOf(request(text = sealed))
+        }
+        coEvery { crypto.openPaymentRequestText(chatId, any(), sealed, true) } coAnswers {
+            openedOn = currentCoroutineContext()[ContinuationInterceptor]
+            Result.success(PaymentRequestText.Plain("Dinner", "Tacos"))
+        }
+        val requests = requests(dispatchers = dispatchers)
+
+        requests.inChat(chatId).first()
+
+        assertSame<ContinuationInterceptor?>(io, readOn)
+        assertSame<ContinuationInterceptor?>(io, openedOn)
     }
 
     @Test

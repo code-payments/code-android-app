@@ -9,6 +9,7 @@ import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.messenger.internal.request.requestCardsChatId
 import com.flipcash.app.persistence.sources.PaymentRequestDataSource
+import com.flipcash.libs.coroutines.TestDispatcherProvider
 import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.controllers.PaymentRequestController
 import com.flipcash.services.models.chat.ChatId
@@ -128,6 +129,7 @@ class ChatTranscriptRequestsTest {
         },
         crypto = mockk<GroupContentCrypto>(relaxed = true),
         store = store,
+        dispatchers = TestDispatcherProvider(mainCoroutineRule.dispatcher),
     )
 
     private fun viewModel() = chatViewModel(
