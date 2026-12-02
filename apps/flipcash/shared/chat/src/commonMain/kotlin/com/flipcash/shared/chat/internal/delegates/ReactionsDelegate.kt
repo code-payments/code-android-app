@@ -95,10 +95,14 @@ class ReactionsDelegate @Inject constructor(
         if (call != null) sendCall(chatId, messageId, state, call)
     }
 
-    // Ids of messages that came with a newest page, per chat. The page carries each message's
-    // reactions as of the read, so a refresh asked for them right after it would read them again.
+    // Ids of messages whose reactions were read since the last forget, per chat: a newest page
+    // carries them, and a refresh reads them. The stream keeps them current after that, so a
+    // refresh asked for them again would read the same reactions.
     private val carriedLock = Any()
     private val carried = HashMap<ChatId, MutableSet<Long>>()
+
+    // Bumped by each forget, so a read that started before one is not marked as current.
+    private var carriedGeneration = 0L
 
     /** Marks [messageIds] as stored with their reactions, so [refreshReactions] skips them. */
     internal fun markCarried(chatId: ChatId, messageIds: List<Long>) {
@@ -106,17 +110,26 @@ class ReactionsDelegate @Inject constructor(
     }
 
     /**
-     * Forgets what [markCarried] marked for [chatId], or for every chat when it is `null`: a sync
-     * that asks for reactions again, or a gap in which they may have changed.
+     * Forgets what [markCarried] and [refreshReactions] marked for [chatId], or for every chat when
+     * it is `null`: a sync that asks for reactions again, or a gap in which they may have changed.
      */
     internal fun forgetCarried(chatId: ChatId? = null) {
-        synchronized(carriedLock) { if (chatId == null) carried.clear() else carried.remove(chatId) }
+        synchronized(carriedLock) {
+            carriedGeneration++
+            if (chatId == null) carried.clear() else carried.remove(chatId)
+        }
     }
 
+    /**
+     * Reads the reactions of the [messageIds] not yet carried, and marks them carried once stored.
+     * The transcript asks for its newest window on every resume, and only a forget (the app going
+     * to the background, a reconnect, a sync that asks again) lets the same ids be read twice.
+     */
     override suspend fun refreshReactions(chatId: ChatId, messageIds: List<Long>): Result<Unit> {
-        val wanted = synchronized(carriedLock) {
-            carried[chatId]?.let { held -> messageIds.filterNot { it in held } }
-        } ?: messageIds
+        val (wanted, generation) = synchronized(carriedLock) {
+            val held = carried[chatId]
+            (if (held == null) messageIds else messageIds.filterNot { it in held }) to carriedGeneration
+        }
         if (wanted.isEmpty()) return Result.success(Unit)
         val summaries = messagingController.getReactionSummariesByIds(chatId, wanted)
             .getOrElse { return Result.failure(it) }
@@ -129,6 +142,9 @@ class ReactionsDelegate @Inject constructor(
         }
         persist(chatId, confirmed)
         localVersion.update { it + 1 }
+        synchronized(carriedLock) {
+            if (carriedGeneration == generation) carried.getOrPut(chatId) { HashSet() }.addAll(wanted)
+        }
         return Result.success(Unit)
     }
 

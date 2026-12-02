@@ -23,7 +23,7 @@ internal fun reduceChatOpen(event: Event): (State) -> State =
                     )
                 // Known without a lookup, so the transcript, boundary and the rest keyed
                 // on it start now rather than once the open handler gets to ChatFound.
-                is ChatIdentifier.ByChatId -> state.copy(chatId = id.chatId)
+                is ChatIdentifier.ByChatId -> state.copy(chatId = id.chatId, feedType = event.feedType)
                 is ChatIdentifier.ByUser -> error(ROUTED_TO_PROFILE)
             }
         }
@@ -75,6 +75,7 @@ internal fun reduceChatOpen(event: Event): (State) -> State =
             speakerBlocksReactions = event.block?.reactionsBlocked == true,
             speakerBlockResolved = true,
         ) }
+        Event.OnSpeakerCheckTimedOut -> { state -> state.copy(speakerCheckTimedOut = true) }
         Event.JoinChat -> { state ->
             state.copy(joinProgress = LoadingSuccessState(loading = true))
         }

@@ -275,9 +275,11 @@ import kotlinx.coroutines.withContext
 
 data class TypingConstraints(
     val enabled: Boolean = false,
-    // False until the async typing-enabled query (does this chat have a cash message?) has
-    // answered at least once. The bottom bar keeps its layout invisible until this is true so it
-    // never renders the default full-width state and then snaps to the resolved pill + input.
+    // False until the chat's answer is known: from its subject for a chat whose composer is
+    // always open (see [ChatViewModel.State.composerAlwaysOpen]), otherwise once the typing flow
+    // (does this chat have a cash message?) has answered. The bottom bar keeps its layout
+    // invisible until this is true so it never renders the default full-width state and then
+    // snaps to the resolved pill + input.
     val resolved: Boolean = false,
     val interval: Duration = 3.seconds,
     val timeout: Duration = 5.seconds,
@@ -412,10 +414,18 @@ internal class ChatViewModel @AssistedInject constructor(
         val waitingPin: WaitingPin? = null,
         // The kind of DM this conversation is, resolved from the fast local contact lookup ahead of
         // the participant's server profile (which resolves over the network for tip DMs). Starts
-        // UNKNOWN and settles to CONTACT_DM / TIP_DM as soon as the chat opens; the send button and
-        // bottom bar read it to render the correct (condensed vs expanded) presentation immediately
-        // instead of flashing the expanded white pill while a tip profile loads.
+        // UNKNOWN and settles to CONTACT_DM / TIP_DM as soon as the chat opens; a group or tip DM in
+        // the feed has it from the first state. The send button and bottom bar read it to render
+        // the correct (condensed vs expanded) presentation immediately instead of flashing the
+        // expanded white pill while a tip profile loads.
         val chatType: ChatType = ChatType.UNKNOWN,
+        /**
+         * The kind of the chat's row in the in-memory feed when it opened, or null with no row. A
+         * chat without one, as one opened from a notification before the feed loads, can stay
+         * [ChatType.UNKNOWN] until Room or the network says what it is. A contact DM's row says it
+         * is a DM while [chatType] waits on the contact lookup.
+         */
+        val feedType: ChatType? = null,
         /** Whether [E2eePolicy] says this chat's messages are end-to-end encrypted. */
         val isEncrypted: Boolean = false,
         val chatInputState: TextFieldState = TextFieldState(),
@@ -430,7 +440,8 @@ internal class ChatViewModel @AssistedInject constructor(
          */
         val groupSend: GroupSendState? = null,
         val isSelfTyping: Boolean = false,
-        val typingConstraints: TypingConstraints = TypingConstraints(),
+        /** What the typing flow last reported. Read [typingConstraints], which also answers from the subject. */
+        val reportedTyping: TypingConstraints = TypingConstraints(),
         val token: Token? = null,
         val limits: Limits? = null,
         val isAnonymous: Boolean = false,
@@ -600,6 +611,11 @@ internal class ChatViewModel @AssistedInject constructor(
          * "not known yet", not "nothing in the way", which is what [cashCardTap] needs to tell apart.
          */
         val speakerBlockResolved: Boolean = false,
+        /**
+         * Whether the speaker check went unanswered for [SPEAKER_CHECK_WAIT], so the composer is no
+         * longer held for it. See [composerRevealed].
+         */
+        val speakerCheckTimedOut: Boolean = false,
         /**
          * The gate's Join button, same shape as [sendProgress]. Membership arrives from the roster
          * rather than from the join's own reply, so without this the button would sit unchanged for
@@ -793,6 +809,50 @@ internal class ChatViewModel @AssistedInject constructor(
         val showsJoinRequestsAnchor: Boolean
             get() = isLobbyHost && joinRequests.isNotEmpty() && selection == null && editing == null
 
+        /**
+         * Whether the composer is open whatever the transcript holds. A group's own rules say who
+         * may post, and [GroupAccess] has already applied them: one that reaches the composer at
+         * all is [GroupAccess.Membered], and one that has not shows the gate bar instead. A tip DM
+         * only exists once it has been paid. A contact DM waits for a payment to be exchanged.
+         */
+        val composerAlwaysOpen: Boolean
+            get() = subject is ChatSubject.Group || chatType == ChatType.TIP_DM
+
+        /**
+         * Whether the composer is open, and whether that is known yet. For a chat whose composer is
+         * [always open][composerAlwaysOpen] the answer is known with the subject, which a group in
+         * the feed has before its first frame. The typing flow reports the same answer about half
+         * a second later on a device; read from it, the bar changed form under rows already drawn
+         * from disk and moved every one of them.
+         */
+        val typingConstraints: TypingConstraints
+            get() = if (composerAlwaysOpen) {
+                reportedTyping.copy(enabled = true, resolved = true)
+            } else {
+                reportedTyping
+            }
+
+        /**
+         * Whether the composer is drawn, not only measured. It waits for [typingConstraints] and for
+         * the chat kind, so a contact or tip DM reveals in its final form, and for as long as
+         * [composerHeldForSpeakerCheck].
+         */
+        val composerRevealed: Boolean
+            get() = typingConstraints.resolved && chatType != ChatType.UNKNOWN && !composerHeldForSpeakerCheck
+
+        /**
+         * Whether a group with speaker or listener requirements is still waiting on its speaker
+         * check. Until [speakerBlockResolved], a null [speakerBlock] means not checked yet, and a
+         * member the rules keep from speaking would see the composer before the gate took its place.
+         * The wait is bounded: after [SPEAKER_CHECK_WAIT] without an answer, [speakerCheckTimedOut]
+         * lets the composer show, and a block that lands later still swaps the gate in. Rules with
+         * no requirement block no one, so they hold nothing.
+         */
+        val composerHeldForSpeakerCheck: Boolean
+            get() = (subject as? ChatSubject.Group)?.rules
+                ?.let { it.listener.isNotEmpty() || it.speaker.isNotEmpty() } == true &&
+                !speakerBlockResolved && !speakerCheckTimedOut
+
         /** See [ViewerSlice.silence]. */
         val silence: SilenceState?
             get() = viewer.silence
@@ -915,7 +975,8 @@ internal class ChatViewModel @AssistedInject constructor(
     )
 
     sealed interface Event {
-        data class OnChatOpened(val identifier: ChatIdentifier) : Event
+        /** [feedType]: the kind of the chat's row in the in-memory feed when it opened, null with no row. */
+        data class OnChatOpened(val identifier: ChatIdentifier, val feedType: ChatType? = null) : Event
         data class OnContactFound(val contact: DeviceContact): Event
         data class OnTipUserResolved(val userId: ID, val profile: UserProfile): Event
         data object OnTipDmDetected : Event
@@ -932,6 +993,9 @@ internal class ChatViewModel @AssistedInject constructor(
         /** The gate re-decided, because membership, the rules, or the balance moved. */
         data class OnGroupAccessResolved(val access: GroupAccess) : Event
         data class OnSpeakerBlockResolved(val block: SpeakerBlock?) : Event
+
+        /** The speaker check went unanswered for [SPEAKER_CHECK_WAIT]; the composer stops waiting. */
+        data object OnSpeakerCheckTimedOut : Event
 
         /** The gate's "Join Chat" button. */
         data object JoinChat : Event
@@ -1287,7 +1351,8 @@ internal class ChatViewModel @AssistedInject constructor(
      * Whether the opening newest-window reaction ask should reach the coordinator, answered by
      * the open's sync plan. A chat with nothing stored loads its newest page, which already
      * carries those reactions, so its plan says no. Taken by the first window ask after an open,
-     * so the asks `MessageList` repeats on resume still go through.
+     * so the asks `MessageList` repeats on resume reach the coordinator, which skips ids it has
+     * read since the app last went to the background.
      */
     private var openingWindowAsk: CompletableDeferred<Boolean>? = null
 
@@ -1576,18 +1641,30 @@ internal class ChatViewModel @AssistedInject constructor(
      * Opens the chat [identifier] names, from [init], so the state the screen first reads already
      * has it.
      *
-     * A group already in the feed is drawn from the feed row in the same update, so the first
-     * frame has its name and picture instead of a placeholder, and the transcript starts on its
-     * sender profiles without waiting for Room to emit the stored metadata. The feed only holds
-     * chats you are in, so the membership is known. Room's emission replaces the seed as usual.
+     * A chat already in the feed takes its kind from the feed row in the same update. A group is
+     * drawn from the row, so the first frame has its name and picture instead of a placeholder,
+     * and the transcript starts on its sender profiles without waiting for Room to emit the stored
+     * metadata. The feed only holds chats you are in, so the membership is known. A tip DM is one
+     * from the first frame, so its transcript doesn't wait on the contact lookup. Room's emission
+     * and the lookup replace the seed as usual.
+     *
+     * A contact DM isn't seeded. This screen calls a DM a contact DM only when a device contact
+     * backs it, and without one the lookup makes it a tip DM, so seeding either kind could flip it.
      */
     private fun openChat(identifier: ChatIdentifier) {
-        if (identifier is ChatIdentifier.ByChatId && stateFlow.value.subject == null) {
-            chatCoordinator.state.value.feed
-                ?.firstOrNull { it.chatId == identifier.chatId && it.type == ChatType.GROUP }
-                ?.let { dispatchEvent(Event.OnGroupResolved(ChatMembership(metadata = it, isMember = true))) }
+        val row = (identifier as? ChatIdentifier.ByChatId)?.let { id ->
+            chatCoordinator.state.value.feed?.firstOrNull { it.chatId == id.chatId }
         }
-        dispatchEvent(Event.OnChatOpened(identifier))
+        if (row != null && stateFlow.value.subject == null) {
+            when (row.type) {
+                ChatType.GROUP -> dispatchEvent(Event.OnGroupResolved(ChatMembership(metadata = row, isMember = true)))
+                // A tip DM's id hashes under its own domain, so no device contact maps to it and
+                // the lookup lands on the same kind.
+                ChatType.TIP_DM -> dispatchEvent(Event.OnTipDmDetected)
+                ChatType.CONTACT_DM, ChatType.UNKNOWN -> Unit
+            }
+        }
+        dispatchEvent(Event.OnChatOpened(identifier, feedType = row?.type))
     }
 
     /**
@@ -1942,14 +2019,25 @@ internal class ChatViewModel @AssistedInject constructor(
      * The marked-paid and closed events of the chat's stored requests. They have no message, so
      * they join the transcript in [messages]' separator pass and never reach [mappedMessages],
      * which is what read receipts, jumps and the presenter read.
+     *
+     * Requests are made only in groups, so a direct chat skips them: [PaymentRequests.inChat]
+     * holds its first emission for the stored requests, and the transcript waits on it. A contact
+     * DM's feed row says it is direct while its kind waits on the contact lookup, so its first page
+     * doesn't wait on the lookup or the read.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val requestNoticeInputs: Flow<RequestNoticeInputs> =
-        stateFlow.mapNotNull { it.chatId }.distinctUntilChanged().flatMapLatest { chatId ->
-            combine(
-                paymentRequests.inChat(chatId).map { requestEvents(it, chatId) }.distinctUntilChanged(),
-                senderProfiles,
-            ) { events, profiles -> RequestNoticeInputs(chatId, events, profiles) }
+        stateFlow.mapNotNull { state ->
+            val chatId = state.chatId ?: return@mapNotNull null
+            chatId to (state.chatType == ChatType.CONTACT_DM || state.chatType == ChatType.TIP_DM ||
+                state.feedType == ChatType.CONTACT_DM)
+        }.distinctUntilChanged().flatMapLatest { (chatId, direct) ->
+            val events = if (direct) {
+                flowOf(emptyList<RequestEvent>())
+            } else {
+                paymentRequests.inChat(chatId).map { requestEvents(it, chatId) }.distinctUntilChanged()
+            }
+            combine(events, senderProfiles) { events, profiles -> RequestNoticeInputs(chatId, events, profiles) }
         }
 
     /**
@@ -2477,7 +2565,9 @@ internal class ChatViewModel @AssistedInject constructor(
         try {
             when (val hydration = chatCoordinator.hydrateChat(chatId)) {
                 ChatHydration.Stored -> coroutineScope {
-                    // Its own GetChat, writing only the grant columns: the transcript need not wait.
+                    // Its own GetChat, writing only the grant and cover columns: the transcript
+                    // need not wait. A feed row has no cover, and this read fills it before the
+                    // group's profile opens.
                     launch { chatCoordinator.refreshViewerState(chatId) }
                     sync()
                 }
@@ -2560,14 +2650,6 @@ internal class ChatViewModel @AssistedInject constructor(
                     val windowAsk = CompletableDeferred<Boolean>()
                     openingWindowAsk = windowAsk
                     viewModelScope.launch { openTranscript(chatId, windowAsk) }
-                    // A feed row has no cover, so fetch it now rather than when the group's
-                    // profile opens: the profile would otherwise draw an empty cover through GetChat.
-                    viewModelScope.launch {
-                        val metadata = chatCoordinator.observeMetadata(chatId).firstOrNull()?.metadata
-                        if (metadata?.type == ChatType.GROUP && metadata.coverPicture == null) {
-                            chatCoordinator.refreshCover(chatId)
-                        }
-                    }
                     chatCoordinator.dismissNotifications(chatId)
                 } else {
                     // No existing chat means no messages yet, so typing stays disabled. The
@@ -2850,6 +2932,19 @@ internal class ChatViewModel @AssistedInject constructor(
             .onEach { dispatchEvent(Event.OnSpeakerBlockResolved(it)) }
             .launchIn(viewModelScope)
 
+        // Bounds the composer's hold on the speaker check above. Any of its sources can stall
+        // (Room, balances, flags, rates), and a hidden composer with no gate in its place leaves
+        // the viewer nothing to act on.
+        stateFlow.map { it.composerHeldForSpeakerCheck }
+            .distinctUntilChanged()
+            .filter { it }
+            .onEach {
+                withTimeoutOrNull(SPEAKER_CHECK_WAIT) {
+                    stateFlow.first { state -> !state.composerHeldForSpeakerCheck }
+                } ?: dispatchEvent(Event.OnSpeakerCheckTimedOut)
+            }
+            .launchIn(viewModelScope)
+
         // Observe member identity — if the other member loses identity (e.g. unlinked
         // their phone), mark the chat as read-only. Gated by chat type through the same rule the
         // feed filters on, so a tip DM — addressed by user id, named by handle — is never
@@ -2993,16 +3088,12 @@ internal class ChatViewModel @AssistedInject constructor(
             .onEach { dispatchEvent(Event.TypingAvatarsUpdated(it)) }
             .launchIn(viewModelScope)
 
-        // A contact DM opens its composer once a payment has been exchanged. A tip DM has no such
-        // wait: the payment that creates it is made from the profile, so the chat only exists
-        // once it has been paid, and it opens ready to type. A group has no exchange to wait for
-        // either: its own rules say who may post, and [GroupAccess] has already applied them — a
-        // group that reaches the composer at all is [GroupAccess.Membered], and one that has not
-        // is showing the gate bar instead.
+        // A contact DM opens its composer once a payment has been exchanged. A tip DM and a group
+        // have no such wait ([State.composerAlwaysOpen]); State answers for them from the subject,
+        // and this only records the same answer.
         combine(
             stateFlow.mapNotNull { it.chatId }.distinctUntilChanged(),
-            stateFlow.map { it.subject is ChatSubject.Group || it.chatType == ChatType.TIP_DM }
-                .distinctUntilChanged(),
+            stateFlow.map { it.composerAlwaysOpen }.distinctUntilChanged(),
             ::Pair,
         )
             .flatMapLatest { (chatId, alwaysOpen) ->
@@ -4709,6 +4800,9 @@ internal class ChatViewModel @AssistedInject constructor(
         /** The longest the first draw of a transcript waits for saved link previews to load. */
         val PREVIEWS_WAIT = 300.milliseconds
 
+        /** The longest a group's composer stays hidden waiting for the speaker check. */
+        val SPEAKER_CHECK_WAIT = 2.seconds
+
         /**
          * How often a visible claimable voucher is re-asked about.
          *
@@ -4746,6 +4840,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 is Event.OnRuleCurrencyResolved,
                 is Event.OnGroupAccessResolved,
                 is Event.OnSpeakerBlockResolved,
+                Event.OnSpeakerCheckTimedOut,
                 Event.JoinChat,
                 is Event.JoinStateUpdated,
                 is Event.OnEncryptionResolved,

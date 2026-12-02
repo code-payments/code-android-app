@@ -11,6 +11,8 @@ kotlin {
         commonMain.dependencies {
             api(project(":services:flipcash"))
             implementation(project(":libs:encryption:chat-cipher"))
+            // FakeEventStreamingRepository returns EventStreamReference, which names proto types.
+            implementation(libs.flipcash2.client.protocol)
         }
     }
 }

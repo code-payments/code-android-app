@@ -32,9 +32,14 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The payment requests the viewer has seen, by id, each the newest copy fetched.
@@ -84,17 +89,26 @@ class PaymentRequests @Inject constructor(
 
     private val hydrated = MutableStateFlow<Set<ChatId>>(emptySet())
 
+    // One per chat: readers that open a chat together wait for one read of its stored requests.
+    private val hydrateLocks = MutableStateFlow<Map<ChatId, Mutex>>(emptyMap())
+
     /**
-     * The held requests made in [chatId], in no particular order; its stored ones are loaded first.
+     * The held requests made in [chatId], in no particular order.
      *
-     * Text this device holds the key for is open in the first emission. Text that needs the key
-     * fetched opens alongside, not before it: offline that fetch waits for a connection instead of
-     * failing, and the chat's transcript waits on this flow, so waiting here kept a private group's
-     * messages from drawing offline.
+     * The first emission waits for the stored requests, up to [HYDRATE_WAIT], even when another
+     * reader started the read; a read that runs longer merges when it lands. Text this device holds
+     * the key for is open in the first emission. Text that needs the key fetched opens alongside,
+     * not before it: offline that fetch waits for a connection instead of failing, and the chat's
+     * transcript waits on this flow, so waiting here kept a private group's messages from drawing
+     * offline.
      */
     fun inChat(chatId: ChatId): Flow<List<PaymentRequest>> = channelFlow {
-        hydrate(chatId)
-        launch { openHeld { it.chatId == chatId } }
+        val stored = launch { hydrate(chatId) }
+        withTimeoutOrNull(HYDRATE_WAIT) { stored.join() }
+        launch {
+            stored.join()
+            openHeld { it.chatId == chatId }
+        }
         requests.map { all -> all.values.filter { it.chatId == chatId } }.distinctUntilChanged().collect { send(it) }
     }
 
@@ -111,8 +125,9 @@ class PaymentRequests @Inject constructor(
      * doesn't fail the load.
      */
     suspend fun loadChat(chatId: ChatId): Result<Unit> = runCatching {
-        // Stored copies first, so none of them lands after, and over, a fresher fetched one.
-        hydrate(chatId)
+        // Stored copies first, so none of them lands after, and over, a fresher fetched one. A store
+        // that doesn't answer in time is left for the next reader rather than holding up the fetch.
+        withTimeoutOrNull(HYDRATE_WAIT) { hydrate(chatId) }
         // The two sections are separate first pages; either failing cancels the other.
         val (open, resolved) = coroutineScope {
             val open = async {
@@ -333,18 +348,36 @@ class PaymentRequests @Inject constructor(
     suspend fun clearStored() = store.clear()
 
     /**
-     * Loads [chatId]'s stored requests into the map, once per session. Their text is opened only
-     * with a key this device holds; what that leaves sealed, [openHeld] opens. They merge like
+     * Loads [chatId]'s stored requests into the map, once per session. Each lands as stored, then
+     * its text is opened in place, only with a key this device holds, so one whose text is slow to
+     * open doesn't hold back the rest; what that leaves sealed, [openHeld] opens. They merge like
      * fetched copies, so a newer one already held stays, and they are not written back. A store
      * that fails leaves the map as it was.
+     *
+     * A caller that arrives during the read waits for it and returns once the requests are in the
+     * map. A read cancelled before it lands leaves the chat for the next caller to load.
      */
     private suspend fun hydrate(chatId: ChatId) {
-        var first = false
-        hydrated.update { held -> first = chatId !in held; held.plusElement(chatId) }
-        if (!first) return
-        val stored = storeCatching { store.inChat(chatId) } ?: return
-        val opened = stored.map { open(it, localOnly = true) }
-        requests.update { held -> opened.fold(held, ::merge) }
+        if (chatId in hydrated.value) return
+        val lock = hydrateLocks.updateAndGet { if (chatId in it) it else it + (chatId to Mutex()) }.getValue(chatId)
+        lock.withLock {
+            if (chatId in hydrated.value) return
+            val stored = storeCatching { store.inChat(chatId) }
+            if (stored != null) {
+                requests.update { held -> stored.fold(held, ::merge) }
+                coroutineScope {
+                    stored.filter { it.split?.text is PaymentRequestText.Encrypted }.forEach { request ->
+                        launch {
+                            val opened = open(request, localOnly = true)
+                            if (opened.split?.text !is PaymentRequestText.Encrypted) {
+                                requests.update { held -> merge(held, opened) }
+                            }
+                        }
+                    }
+                }
+            }
+            hydrated.update { it.plusElement(chatId) }
+        }
     }
 
     private suspend fun hydrate(id: ID) {
@@ -410,6 +443,15 @@ class PaymentRequests @Inject constructor(
         const val RESOLVED_PAGE = 20
         const val PAYER_PAGE = 100
         const val MAX_PAYER_PAGES = 5
+
+        /**
+         * How long a reader of a chat waits for its stored requests before going on without them.
+         * The transcript's first draw waits on it, so a stored card draws filled instead of filling
+         * in after the first frame; a read still running then merges when it lands. Kept short, as
+         * on iOS: the transcript draws nothing while it waits, and a card that misses it draws its
+         * placeholder.
+         */
+        val HYDRATE_WAIT = 250.milliseconds
 
         /**
          * [held] with [update]'s payer changes applied, by version (L is the list's, V the update's):

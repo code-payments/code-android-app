@@ -20,6 +20,7 @@ import com.flipcash.shared.chat.internal.delegates.DmChatResolverDelegate
 import com.flipcash.shared.chat.internal.delegates.EventStreamDelegate
 import com.flipcash.shared.chat.internal.delegates.FeedSyncDelegate
 import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
+import com.flipcash.shared.chat.media.ChatMediaSending
 import com.getcode.utils.network.ConnectionType
 import com.getcode.utils.network.NetworkConnectivityListener
 import com.getcode.utils.network.NetworkState
@@ -27,6 +28,7 @@ import com.getcode.utils.network.SignalStrength
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,13 +36,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -70,15 +76,22 @@ class ChatCoordinatorLifecycleStreamTest {
     /** Counts reloads: updates the stream dropped while down are only recovered by refetching. */
     private class RecordingLobbies : LobbyUpdateSink {
         var reloads = 0
+        // Runs inside teardown, between its account cleanup steps.
+        var onClear: () -> Unit = {}
         override fun apply(chatId: ChatId, updates: List<LobbyUpdate>) = Unit
+        override fun clear() = onClear()
         override suspend fun reload() {
             reloads++
         }
     }
 
     private val lobbies = RecordingLobbies()
+    private lateinit var stateHolder: ChatStateHolder
     private lateinit var eventStreamingController: EventStreamingController
     private var opens = 0
+    private var reconciles = 0
+    // While set, the send sweep at the start of a login waits on it.
+    private var sweepGate: CompletableDeferred<Unit>? = null
     private lateinit var networkObserver: FakeNetworkObserver
     private lateinit var coordinator: RealChatCoordinator
     private lateinit var testDispatchers: TestDispatchers
@@ -105,9 +118,10 @@ class ChatCoordinatorLifecycleStreamTest {
 
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
         val messageDataSource = mockk<ChatMessageDataSource>(relaxed = true)
+        coEvery { messageDataSource.failInterruptedSends() } coAnswers { sweepGate?.await(); Unit }
         val memberDataSource = mockk<ChatMemberDataSource>(relaxed = true)
         val messagingController = mockk<ChatMessagingController>(relaxed = true)
-        val stateHolder = ChatStateHolder()
+        stateHolder = ChatStateHolder()
 
         networkObserver = FakeNetworkObserver()
         testDispatchers = TestDispatchers(TestCoroutineScheduler())
@@ -160,6 +174,11 @@ class ChatCoordinatorLifecycleStreamTest {
             groupFeedDelegate = mockk(relaxed = true),
             reactionsDelegate = mockk(relaxed = true),
             lobbyUpdates = lobbies,
+            mediaSender = object : ChatMediaSending by ChatMediaSending.None {
+                override suspend fun reconcilePendingMedia() {
+                    reconciles++
+                }
+            },
         )
     }
 
@@ -279,5 +298,81 @@ class ChatCoordinatorLifecycleStreamTest {
 
             assertEquals(4, opens)
             assertEquals(reloadsBefore + 1, lobbies.reloads)
+        }
+
+    /**
+     * A login runs on a scope that outlives the session, so a logout can land while it waits on
+     * the feed read. When the wait ends, the login belongs to a session that no longer exists and
+     * must not open a stream for it.
+     */
+    @Test
+    fun `a login that resumes after teardown opens no stream`() =
+        runTest(testDispatchers.dispatcher) {
+            val login = launch { coordinator.onUserLoggedIn(mockk(relaxed = true)) }
+            runCurrent()
+            // Waiting on the feed read, which never answers here.
+            assertTrue(login.isActive)
+
+            coordinator.teardown()
+            advanceTimeBy(4.seconds)
+            runCurrent()
+
+            assertFalse(login.isActive)
+            assertEquals(0, opens)
+        }
+
+    /**
+     * The same for a login that resumes while teardown is still running. Teardown cleared the
+     * account's state before it cancelled the session, so a login that resumed between the two
+     * found its session current and opened a stream for it. Here the feed read answers from inside
+     * the lobby clear, one of those cleanup steps, and the login resumes there.
+     */
+    @Test
+    fun `a login that resumes during teardown opens no stream`() =
+        runTest(testDispatchers.dispatcher) {
+            // Unconfined, so the login resumes inside the call that answers its wait.
+            val login = launch(UnconfinedTestDispatcher(testScheduler)) {
+                coordinator.onUserLoggedIn(mockk(relaxed = true))
+            }
+            runCurrent()
+            // Waiting on the feed read, which never answers on its own here.
+            assertTrue(login.isActive)
+            lobbies.onClear = { stateHolder.update { it.copy(feed = emptyList()) } }
+
+            coordinator.teardown()
+
+            assertFalse(login.isActive)
+            assertEquals(0, opens)
+        }
+
+    /**
+     * The same for a logout during the send sweep the login starts with. The feed-wait check above
+     * would still keep the stream shut, but the login's work in between runs on whichever session
+     * is current when the sweep returns, and by then that can be the next account's.
+     */
+    @Test
+    fun `a login that resumes after teardown does no work in the next session`() =
+        runTest(testDispatchers.dispatcher) {
+            val sweep = CompletableDeferred<Unit>()
+            sweepGate = sweep
+            val stale = launch { coordinator.onUserLoggedIn(mockk(relaxed = true)) }
+            runCurrent()
+            // Waiting on the sweep.
+            assertTrue(stale.isActive)
+
+            coordinator.teardown()
+            sweepGate = null
+            val next = launch { coordinator.onUserLoggedIn(mockk(relaxed = true)) }
+            advanceTimeBy(4.seconds)
+            runCurrent()
+            assertFalse(next.isActive)
+
+            sweep.complete(Unit)
+            runCurrent()
+            coordinator.teardown()
+
+            // The next login's own reconcile and stream, and nothing from the first.
+            assertEquals(1, reconciles)
+            assertEquals(1, opens)
         }
 }

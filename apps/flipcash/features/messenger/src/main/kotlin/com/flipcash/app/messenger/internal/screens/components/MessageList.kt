@@ -440,9 +440,10 @@ internal fun MessageList(
         //    repeatOnLifecycle(STARTED) pattern (see initLinkCardFreshness) but anchored to this
         //    screen's own lifecycle owner rather than the process one, because the id list this
         //    needs only exists in this composition's LazyPagingItems snapshot. Each restart of the
-        //    block re-asks for the same 60 newest ids — refreshing an id twice is a no-op for the
-        //    coordinator, and re-asking is exactly the point: a reader who backgrounded the app is
-        //    the one case an overlay update could have been missed.
+        //    block re-asks for the same 60 newest ids. The coordinator skips ids it has read since
+        //    the app last went to the background or the stream last reconnected, so a resume after
+        //    a real background reads them again (the one case an overlay update could have been
+        //    missed), and a resume while the app stayed in the foreground reads nothing.
         // 2. Older pages, as they page in from Room. `messages.loadState.mediator?.append` tells
         //    apart a page the RemoteMediator just pulled over the network — already current, no
         //    ask needed — from one the pager served out of the local cache, which may be showing

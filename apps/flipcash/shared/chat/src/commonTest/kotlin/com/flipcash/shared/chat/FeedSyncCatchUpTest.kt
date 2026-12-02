@@ -157,7 +157,7 @@ class FeedSyncCatchUpTest {
 
         assertEquals(
             listOf(
-                FeedSyncDelegate.Event.DeltaSyncNeeded(chatId),
+                FeedSyncDelegate.Event.DeltaSyncNeeded(chatId, head = 99),
                 FeedSyncDelegate.Event.CatchUpComplete,
             ),
             events,

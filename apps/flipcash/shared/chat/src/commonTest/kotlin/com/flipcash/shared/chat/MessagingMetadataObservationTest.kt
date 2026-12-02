@@ -11,6 +11,7 @@ import com.flipcash.services.models.GetChatError
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ChatType
+import com.flipcash.services.models.chat.MediaItem
 import com.flipcash.services.models.chat.RosterSummary
 import com.flipcash.services.models.chat.ViewerState
 import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
@@ -221,6 +222,67 @@ class MessagingMetadataObservationTest {
             subject.refreshViewerState(chatId)
 
             coVerify(exactly = 1) { metadataDataSource.updateModerationGrants(chatId, canSilence = true, canBan = false) }
+            coVerify(exactly = 0) { metadataDataSource.updateCoverPicture(any(), any()) }
+        }
+
+    /**
+     * A feed row carries no cover, so the open's one GetChat writes the cover beside the grants.
+     * Before, the screen read the chat a second time through `refreshCover` for it.
+     */
+    @Test
+    fun `refreshViewerState writes the cover from the same GetChat`() =
+        runTest(dispatchers.dispatcher) {
+            val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true) {
+                coEvery { getChatType(chatId) } returns ChatType.GROUP
+            }
+            val cover = MediaItem(renditions = emptyList())
+            val grants = ViewerState(
+                permissions = ViewerState.Permissions(
+                    moderation = ViewerState.ModerationPermissions(canSilence = true, canBan = false),
+                ),
+            )
+            val chatController = mockk<ChatController>(relaxed = true) {
+                coEvery { getChat(chatId) } returns
+                    Result.success(metadata(memberCount = 3).copy(viewerState = grants, coverPicture = cover))
+            }
+
+            val subject = delegate(
+                metadataDataSource = metadataDataSource,
+                memberDataSource = mockk(relaxed = true),
+                messageDataSource = mockk(relaxed = true),
+                chatController = chatController,
+            )
+
+            subject.refreshViewerState(chatId)
+
+            coVerify(exactly = 1) { chatController.getChat(chatId) }
+            coVerify(exactly = 1) { metadataDataSource.updateModerationGrants(chatId, canSilence = true, canBan = false) }
+            coVerify(exactly = 1) { metadataDataSource.updateCoverPicture(chatId, cover) }
+        }
+
+    /** An answer without moderation grants still carries the cover. */
+    @Test
+    fun `refreshViewerState writes the cover when the answer has no grants`() =
+        runTest(dispatchers.dispatcher) {
+            val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true) {
+                coEvery { getChatType(chatId) } returns ChatType.GROUP
+            }
+            val cover = MediaItem(renditions = emptyList())
+            val chatController = mockk<ChatController>(relaxed = true) {
+                coEvery { getChat(chatId) } returns Result.success(metadata(memberCount = 3).copy(coverPicture = cover))
+            }
+
+            val subject = delegate(
+                metadataDataSource = metadataDataSource,
+                memberDataSource = mockk(relaxed = true),
+                messageDataSource = mockk(relaxed = true),
+                chatController = chatController,
+            )
+
+            subject.refreshViewerState(chatId)
+
+            coVerify(exactly = 0) { metadataDataSource.updateModerationGrants(any(), any(), any()) }
+            coVerify(exactly = 1) { metadataDataSource.updateCoverPicture(chatId, cover) }
         }
 
     @Test
