@@ -18,6 +18,7 @@ right tool so you (or an agent) don't reinvent work the repo already automates.
 | Assess the blast radius of a dependency bump | `dependency-impact` | agent |
 | Review a Dependabot PR for breaking changes | `/dep-review` | skill |
 | Review a PR (or local changes) for quality & arch consistency | `pr-reviewer` | agent |
+| Review a UI, motion or haptics change against the House Standard | `/flipcash-design:critique` | plugin skill |
 | Find untested code and scaffold tests | `test-gap-finder` | agent |
 | Map a `versionCode` to its commit / CI run | `/build-lookup` | skill |
 | Deobfuscate a release stack trace | `/r8-mapping` | skill |

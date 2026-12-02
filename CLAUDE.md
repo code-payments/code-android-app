@@ -87,6 +87,10 @@ The feature plugin automatically includes `:libs:logging`, `:ui:core`, `:ui:comp
 - **Dark mode only**: App forces `MODE_NIGHT_YES`
 - **Mode state lives at screen level**: drive mode transitions (select, edit) from screen-level state. A composable whose structure changes with the mode rebuilds its children and drops their running transitions (the chat list's select circle lost its slide-in this way).
 
+## Design review
+
+The House Standard and the `critique`, `design-spec` and `walkthrough` skills come from [`code-payments/flipcash-design`](https://github.com/code-payments/flipcash-design). `.claude/settings.json` registers its marketplace once you trust this folder; install it once per machine with `claude plugin install flipcash-design@flipcash-design --scope local`, then run the skills as `/flipcash-design:<skill>`. Every worktree of this repo loads that install, and `--scope project` would rewrite the tracked `.claude/settings.json`. To review a UI, motion or haptics change, run `/flipcash-design:critique`; the Android checks it adds are in `.claude/docs/design/implementation.md`.
+
 ## Definition of Done
 
 A code change is done when the touched modules' unit tests pass and `./gradlew :apps:flipcash:app:compileDebugKotlin` succeeds.
