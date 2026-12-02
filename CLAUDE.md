@@ -95,6 +95,8 @@ The House Standard and the `critique`, `design-spec` and `walkthrough` skills co
 
 A code change is done when the touched modules' unit tests pass and `./gradlew :apps:flipcash:app:compileDebugKotlin` succeeds.
 
+A change that touches UI, motion or haptics is also done only after `/flipcash-design:critique` runs on it and each finding is fixed or answered with a reason.
+
 Tests for gestures and pointer input replay the sequence a finger makes on the device, such as a partial reveal followed by a full swipe. A semantics action or a single fling can pass while the real gesture fails: the leading swipe's reset and the desktop peek toggle both did.
 
 After editing a build script, run one of its tasks with the configuration cache on before any `--no-configuration-cache` run. A run with the cache off says nothing about whether the script is cache-compatible.
