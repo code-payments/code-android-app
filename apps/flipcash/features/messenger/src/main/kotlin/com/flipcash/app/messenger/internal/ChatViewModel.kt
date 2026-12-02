@@ -1287,7 +1287,8 @@ internal class ChatViewModel @AssistedInject constructor(
      * Whether the opening newest-window reaction ask should reach the coordinator, answered by
      * the open's sync plan. A chat with nothing stored loads its newest page, which already
      * carries those reactions, so its plan says no. Taken by the first window ask after an open,
-     * so the asks `MessageList` repeats on resume still go through.
+     * so the asks `MessageList` repeats on resume reach the coordinator, which skips ids it has
+     * read since the app last went to the background.
      */
     private var openingWindowAsk: CompletableDeferred<Boolean>? = null
 

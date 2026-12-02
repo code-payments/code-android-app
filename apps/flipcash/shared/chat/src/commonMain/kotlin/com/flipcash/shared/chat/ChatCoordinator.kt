@@ -211,6 +211,10 @@ interface ReactionOperations {
      * Fetches confirmed reaction summaries for [messageIds] from the server and merges them into
      * both the persisted store and [observeChatReactions] — for a page of messages that just
      * entered view without one already arriving via the event stream or the initial load.
+     *
+     * Skips ids already read since the app last went to the background, the stream last came back
+     * after a gap, or an open's sync last asked for this chat's reactions, including ids a newest
+     * page carried: the stream keeps them current.
      */
     suspend fun refreshReactions(chatId: ChatId, messageIds: List<Long>): Result<Unit>
 

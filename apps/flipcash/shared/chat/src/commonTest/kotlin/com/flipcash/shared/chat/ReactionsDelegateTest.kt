@@ -164,6 +164,61 @@ class ReactionsDelegateTest {
     }
 
     /**
+     * The transcript asks for its newest window each time it is resumed, and a resume while the app
+     * stayed in the foreground leaves the stream up. The stream keeps the reactions current, so the
+     * repeat ask reads nothing.
+     */
+    @Test
+    fun `a second ask for the same ids reads nothing`() = runTest {
+        coEvery { messagingController.getReactionSummariesByIds(chatId, any()) } returns Result.success(emptyList())
+
+        delegate.refreshReactions(chatId, listOf(1L, 2L))
+        delegate.refreshReactions(chatId, listOf(1L, 2L))
+
+        coVerify(exactly = 1) { messagingController.getReactionSummariesByIds(chatId, any()) }
+    }
+
+    /** Going to the background forgets what was read, and the ask on return reads again. */
+    @Test
+    fun `an ask after a forget reads again`() = runTest {
+        coEvery { messagingController.getReactionSummariesByIds(chatId, any()) } returns Result.success(emptyList())
+
+        delegate.refreshReactions(chatId, listOf(1L, 2L))
+        delegate.forgetCarried()
+        delegate.refreshReactions(chatId, listOf(1L, 2L))
+
+        coVerify(exactly = 2) { messagingController.getReactionSummariesByIds(chatId, listOf(1L, 2L)) }
+    }
+
+    /** A read that was in flight when the app went to the background may predate a change. */
+    @Test
+    fun `a read in flight across a forget is not kept`() = runTest {
+        val answer = CompletableDeferred<Result<List<ReactionSummary>>>()
+        coEvery { messagingController.getReactionSummariesByIds(chatId, any()) } coAnswers { answer.await() }
+
+        val first = launch { delegate.refreshReactions(chatId, listOf(1L)) }
+        yield()
+        delegate.forgetCarried()
+        answer.complete(Result.success(emptyList()))
+        first.join()
+        delegate.refreshReactions(chatId, listOf(1L))
+
+        coVerify(exactly = 2) { messagingController.getReactionSummariesByIds(chatId, listOf(1L)) }
+    }
+
+    /** A failed read leaves the ids to the next ask. */
+    @Test
+    fun `an ask after a failed read reads again`() = runTest {
+        coEvery { messagingController.getReactionSummariesByIds(chatId, any()) } returns
+            Result.failure(RuntimeException("offline"))
+
+        delegate.refreshReactions(chatId, listOf(1L))
+        delegate.refreshReactions(chatId, listOf(1L))
+
+        coVerify(exactly = 2) { messagingController.getReactionSummariesByIds(chatId, listOf(1L)) }
+    }
+
+    /**
      * After relaunch, a confirmed self-reaction lives only in Room — [ChatStateHolder]'s in-memory
      * overlay is empty. Tapping that emoji must still compute a REMOVE, not an ADD: `snapshot` has
      * to seed the fresh [com.flipcash.shared.chat.reactions.ReactionState] from the stored summary,

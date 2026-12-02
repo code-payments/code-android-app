@@ -530,6 +530,15 @@ class ChatOpenSyncTest {
             assertNull(stateHolder.heads[chat])
         }
 
+    /** The stream drops in the background, so the newest window's ask on return reads again. */
+    @Test
+    fun `going to the background forgets which reactions were read`() =
+        runTest(testDispatchers.dispatcher) {
+            coordinator.onStop(mockk<LifecycleOwner>(relaxed = true))
+
+            coVerify(exactly = 1) { reactionsDelegate.forgetCarried(null) }
+        }
+
     @Test
     fun `a stream event raises the chat's held head`() =
         runTest(testDispatchers.dispatcher) {
