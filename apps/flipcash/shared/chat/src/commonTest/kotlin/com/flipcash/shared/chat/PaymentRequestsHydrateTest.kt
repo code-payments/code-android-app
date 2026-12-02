@@ -19,13 +19,18 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -124,6 +129,26 @@ class PaymentRequestsHydrateTest {
 
         assertEquals(listOf(stored), transcript.await())
         poll.join()
+    }
+
+    @Test
+    fun `a reader waiting on the stored read doesn't wait for the first caller's thread to come back`() = runTest {
+        val read = CompletableDeferred<List<PaymentRequest>>()
+        coEvery { store.inChat(chatId) } coAnswers { read.await() }
+        val requests = requests()
+        // The first caller's dispatcher never runs again once it suspends, like a main thread busy
+        // with the chat's first frames.
+        val busy = CoroutineScope(Job() + StandardTestDispatcher(TestCoroutineScheduler()))
+        busy.launch(start = CoroutineStart.UNDISPATCHED) { requests.loadChat(chatId) }
+
+        val started = currentTime
+        val transcript = async { requests.inChat(chatId).first() }
+        runCurrent()
+        read.complete(listOf(stored))
+
+        assertEquals(listOf(stored), transcript.await())
+        assertEquals(0, currentTime - started)
+        busy.cancel()
     }
 
     @Test

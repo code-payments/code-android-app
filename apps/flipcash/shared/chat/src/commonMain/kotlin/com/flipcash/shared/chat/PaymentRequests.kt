@@ -362,14 +362,15 @@ class PaymentRequests @Inject constructor(
      *
      * The read, the rows' decoding and the opening run on [DispatcherProvider.IO]. The first caller
      * is usually the chat screen on the main thread, where the rows queued behind the chat's first
-     * frames before they decoded.
+     * frames before they decoded. The lock is taken and released there too: released on the main
+     * thread, it waited for those frames, and every caller waiting on it ran out its wait.
      */
     private suspend fun hydrate(chatId: ChatId) {
         if (chatId in hydrated.value) return
         val lock = hydrateLocks.updateAndGet { if (chatId in it) it else it + (chatId to Mutex()) }.getValue(chatId)
-        lock.withLock {
-            if (chatId in hydrated.value) return
-            withContext(dispatchers.IO) {
+        withContext(dispatchers.IO) {
+            lock.withLock {
+                if (chatId in hydrated.value) return@withLock
                 val stored = storeCatching { store.inChat(chatId) }
                 if (stored != null) {
                     requests.update { held -> stored.fold(held, ::merge) }
