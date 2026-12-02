@@ -220,4 +220,33 @@ class ChatTranscriptRequestsTest {
         page.await()
         assertEquals(0, currentTime - started)
     }
+
+    @Test
+    fun `a contact DM in the feed doesn't wait for stored requests while its lookup runs`() = runTest(mainCoroutineRule.dispatcher) {
+        coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
+        val row = mockk<ChatMetadata>(relaxed = true) {
+            every { this@mockk.chatId } returns this@ChatTranscriptRequestsTest.chatId
+            every { type } returns ChatType.CONTACT_DM
+        }
+        every { chatCoordinator.state } returns MutableStateFlow(ChatState(feed = listOf(row)))
+        // The lookup that says which kind of DM it is, and anything else that could, never answers.
+        every { chatCoordinator.observeMetadata(chatId) } returns flow { awaitCancellation() }
+        coEvery { chatCoordinator.hydrateChat(chatId) } coAnswers { awaitCancellation() }
+        every { chatCoordinator.transcriptCatchUps() } returns MutableSharedFlow()
+        val started = currentTime
+        val vm = chatViewModel(
+            dispatcher = mainCoroutineRule.dispatcher,
+            chatCoordinator = chatCoordinator,
+            contactCoordinator = mockk(relaxed = true) {
+                coEvery { lookupContactByDmChatId(any()) } coAnswers { awaitCancellation() }
+            },
+            paymentRequests = paymentRequests,
+            identifier = ChatIdentifier.ByChatId(chatId),
+        )
+
+        vm.messages.first()
+
+        assertEquals(ChatType.UNKNOWN, vm.stateFlow.value.chatType)
+        assertEquals(0, currentTime - started)
+    }
 }

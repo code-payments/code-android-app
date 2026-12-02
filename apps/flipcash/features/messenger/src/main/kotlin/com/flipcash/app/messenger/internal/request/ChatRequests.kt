@@ -28,7 +28,7 @@ import kotlin.time.Instant
  */
 internal fun requestCardsChatId(state: ChatViewModel.State): ChatId? =
     state.chatId?.takeIf {
-        state.chatType == ChatType.GROUP || (state.chatType == ChatType.UNKNOWN && !state.inFeed)
+        state.chatType == ChatType.GROUP || (state.chatType == ChatType.UNKNOWN && state.feedType == null)
     }
 
 /**

@@ -418,11 +418,12 @@ internal class ChatViewModel @AssistedInject constructor(
         // expanded white pill while a tip profile loads.
         val chatType: ChatType = ChatType.UNKNOWN,
         /**
-         * Whether the chat had a row in the in-memory feed when it opened. A chat without one, as
-         * one opened from a notification before the feed loads, can stay [ChatType.UNKNOWN] until
-         * Room or the network says what it is.
+         * The kind of the chat's row in the in-memory feed when it opened, or null with no row. A
+         * chat without one, as one opened from a notification before the feed loads, can stay
+         * [ChatType.UNKNOWN] until Room or the network says what it is. A contact DM's row says it
+         * is a DM while [chatType] waits on the contact lookup.
          */
-        val inFeed: Boolean = false,
+        val feedType: ChatType? = null,
         /** Whether [E2eePolicy] says this chat's messages are end-to-end encrypted. */
         val isEncrypted: Boolean = false,
         val chatInputState: TextFieldState = TextFieldState(),
@@ -922,8 +923,8 @@ internal class ChatViewModel @AssistedInject constructor(
     )
 
     sealed interface Event {
-        /** [inFeed]: the chat had a row in the in-memory feed when it opened. */
-        data class OnChatOpened(val identifier: ChatIdentifier, val inFeed: Boolean = false) : Event
+        /** [feedType]: the kind of the chat's row in the in-memory feed when it opened, null with no row. */
+        data class OnChatOpened(val identifier: ChatIdentifier, val feedType: ChatType? = null) : Event
         data class OnContactFound(val contact: DeviceContact): Event
         data class OnTipUserResolved(val userId: ID, val profile: UserProfile): Event
         data object OnTipDmDetected : Event
@@ -1607,7 +1608,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 ChatType.CONTACT_DM, ChatType.UNKNOWN -> Unit
             }
         }
-        dispatchEvent(Event.OnChatOpened(identifier, inFeed = row != null))
+        dispatchEvent(Event.OnChatOpened(identifier, feedType = row?.type))
     }
 
     /**
@@ -1964,13 +1965,16 @@ internal class ChatViewModel @AssistedInject constructor(
      * which is what read receipts, jumps and the presenter read.
      *
      * Requests are made only in groups, so a direct chat skips them: [PaymentRequests.inChat]
-     * holds its first emission for the stored requests, and the transcript waits on it.
+     * holds its first emission for the stored requests, and the transcript waits on it. A contact
+     * DM's feed row says it is direct while its kind waits on the contact lookup, so its first page
+     * doesn't wait on the lookup or the read.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val requestNoticeInputs: Flow<RequestNoticeInputs> =
         stateFlow.mapNotNull { state ->
             val chatId = state.chatId ?: return@mapNotNull null
-            chatId to (state.chatType == ChatType.CONTACT_DM || state.chatType == ChatType.TIP_DM)
+            chatId to (state.chatType == ChatType.CONTACT_DM || state.chatType == ChatType.TIP_DM ||
+                state.feedType == ChatType.CONTACT_DM)
         }.distinctUntilChanged().flatMapLatest { (chatId, direct) ->
             val events = if (direct) {
                 flowOf(emptyList<RequestEvent>())
