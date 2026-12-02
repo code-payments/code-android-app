@@ -185,6 +185,7 @@ class EventStreamDelegate @Inject constructor(
     private val deltaSyncLock = Any()
     private val deltaSyncs = mutableMapOf<ChatId, Deferred<Boolean>>()
     private val deltaSyncReruns = mutableSetOf<ChatId>()
+    private val deltaSyncTargets = mutableMapOf<ChatId, Long>()
 
     private var scope: CoroutineScope? = null
     private var eventStreamCollectJob: Job? = null
@@ -380,12 +381,12 @@ class EventStreamDelegate @Inject constructor(
      * catch-up costs observers a few invalidations rather than one per batch. A stream that fails,
      * drops or times out keeps what it delivered, and the next sync resumes from that checkpoint.
      *
-     * Feed catch-up, the group feed, unarchive, gap fill and the archived-group catch-up each call
-     * this on their own coroutine, so one chat has at most one sync in flight and callers wait
-     * for it. A call that lands mid-sync gets one more sync after it, from the cursor it reached,
-     * because the one in flight read its cursor before that call. The sync runs on the delegate's
-     * scope, so a caller that is cancelled, such as a rescheduled gap fill, stops waiting
-     * without cancelling the `GetDelta` the others share.
+     * Unarchive, gap fill, a reconnect, `loadMessages` and the archived-group catch-up each call
+     * this on their own coroutine, so one chat has at most one sync in flight and callers wait for it. A call that
+     * lands mid-sync gets one more sync after it, from the cursor it reached, because the one in
+     * flight read its cursor before that call. The sync runs on the delegate's scope, so a caller
+     * that is cancelled, such as a rescheduled gap fill, stops waiting without cancelling the
+     * `GetDelta` the others share.
      */
     internal suspend fun performDeltaSync(chatId: ChatId): Boolean = sharedDeltaSync(chatId, rerun = true)
 
@@ -398,18 +399,31 @@ class EventStreamDelegate @Inject constructor(
      */
     internal suspend fun joinDeltaSync(chatId: ChatId): Boolean = sharedDeltaSync(chatId, rerun = false)
 
+    /**
+     * [performDeltaSync] for a feed's catch-up, which knows the [head] it has to reach. A sync
+     * already in flight is joined, and one more runs after it only when it stops short of [head].
+     * A feed landing while an open's GetDelta runs makes no second GetDelta for the same window.
+     *
+     * @return whether the sync reached the server's head.
+     */
+    internal suspend fun deltaSyncTo(chatId: ChatId, head: Long): Boolean =
+        sharedDeltaSync(chatId, rerun = false, head = head)
+
     /** Whether the stream is up, so a head it raised is current. */
     internal val isStreamActive: Boolean
         get() = eventStreamingController.isStreamActive
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun sharedDeltaSync(chatId: ChatId, rerun: Boolean): Boolean {
+    private suspend fun sharedDeltaSync(chatId: ChatId, rerun: Boolean, head: Long? = null): Boolean {
         // Before initialize there is no scope to share a sync on.
-        val scope = scope ?: return deltaSync(chatId)
+        val scope = scope ?: return deltaSync(chatId).reachedHead
         val run = synchronized(deltaSyncLock) {
-            deltaSyncs[chatId]?.also { if (rerun) deltaSyncReruns += chatId }
-                ?: scope.async(start = CoroutineStart.LAZY) { deltaSyncLoop(chatId) }
-                    .also { deltaSyncs[chatId] = it }
+            deltaSyncs[chatId]?.also {
+                if (rerun) deltaSyncReruns += chatId
+                // Only a sync already in flight gets a target: a new one reads its cursor now.
+                if (head != null) deltaSyncTargets[chatId] = maxOf(head, deltaSyncTargets[chatId] ?: head)
+            } ?: scope.async(start = CoroutineStart.LAZY) { deltaSyncLoop(chatId) }
+                .also { deltaSyncs[chatId] = it }
         }
         run.start()
         // Joined, not awaited: a sync cancelled by [clearAll] or failed is a sync that did not
@@ -423,26 +437,34 @@ class EventStreamDelegate @Inject constructor(
         try {
             while (true) {
                 synchronized(deltaSyncLock) { deltaSyncReruns -= chatId }
-                val reachedHead = deltaSync(chatId)
+                val outcome = deltaSync(chatId)
                 // Checked and released in one step, so a call that lands after this either
                 // triggers the rerun or starts a sync of its own.
                 val again = synchronized(deltaSyncLock) {
-                    (chatId in deltaSyncReruns).also { if (!it) deltaSyncs.remove(chatId) }
+                    val short = deltaSyncTargets.remove(chatId)?.let { outcome.cursor < it } ?: false
+                    (short || chatId in deltaSyncReruns).also { if (!it) deltaSyncs.remove(chatId) }
                 }
-                if (!again) return reachedHead
+                if (!again) return outcome.reachedHead
             }
         } finally {
             synchronized(deltaSyncLock) {
                 if (deltaSyncs[chatId] === self) {
                     deltaSyncs.remove(chatId)
                     deltaSyncReruns -= chatId
+                    deltaSyncTargets -= chatId
                 }
             }
         }
     }
 
-    /** @return whether the sync reached the server's head. */
-    private suspend fun deltaSync(chatId: ChatId): Boolean {
+    /**
+     * @property reachedHead whether the sync reached the server's head.
+     * @property cursor the applied cursor the sync left: the head when it got there, else the
+     *   last checkpoint it wrote.
+     */
+    private class DeltaSyncOutcome(val reachedHead: Boolean, val cursor: Long)
+
+    private suspend fun deltaSync(chatId: ChatId): DeltaSyncOutcome {
         // Before the read: a clear that lands while this runs makes the head it reaches unheld.
         val headGeneration = stateHolder.heads.currentGeneration
         val afterSequence = metadataDataSource.getLatestEventSequence(chatId)
@@ -491,11 +513,12 @@ class EventStreamDelegate @Inject constructor(
 
         val latest = head
         if (completed && failure == null && latest != null) {
-            flush(maxOf(latest, checkpoint))
+            val reached = maxOf(latest, checkpoint)
+            flush(reached)
             sequenceTracker.resetTo(chatId, latest)
             stateHolder.heads.record(chatId, latest, headGeneration)
             trace(tag = TAG, message = "Delta sync complete: $applied messages, sequence $latest", type = TraceType.Process)
-            return true
+            return DeltaSyncOutcome(reachedHead = true, cursor = reached)
         }
 
         // Every batch received before the stream stopped was whole; keep them, and resume from
@@ -515,7 +538,7 @@ class EventStreamDelegate @Inject constructor(
             else ->
                 trace(tag = TAG, message = "Delta sync for $chatId stopped at sequence $checkpoint after $applied messages", type = TraceType.Error)
         }
-        return false
+        return DeltaSyncOutcome(reachedHead = false, cursor = checkpoint)
     }
 
     internal fun clearAll() {

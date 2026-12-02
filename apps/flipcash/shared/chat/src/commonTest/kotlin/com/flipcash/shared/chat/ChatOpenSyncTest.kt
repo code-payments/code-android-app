@@ -15,6 +15,8 @@ import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.ChatEvent
+import com.flipcash.services.models.chat.ChatFeedPage
+import com.flipcash.services.models.chat.ChatFolder
 import com.flipcash.services.models.chat.ChatMutation
 import com.flipcash.services.models.chat.ChatUpdate
 import com.flipcash.services.models.chat.MessageContent
@@ -110,6 +112,13 @@ class ChatOpenSyncTest {
         }
     }
 
+    /**
+     * When set, the inbox contact DM feed waits for [dmFeedGate] and then lists the chat at this
+     * sequence. Otherwise the DM feed read fails.
+     */
+    private var dmFeedHead: Long? = null
+    private var dmFeedGate: CompletableDeferred<Unit>? = null
+
     private val stateHolder = ChatStateHolder()
     private val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
     private val messagingController = mockk<ChatMessagingController>(relaxed = true)
@@ -170,8 +179,23 @@ class ChatOpenSyncTest {
         every { metadataDataSource.observeAll() } returns flowOf(emptyList())
         every { memberDataSource.observeAll() } returns flowOf(emptyMap())
         val chatController = mockk<ChatController>(relaxed = true)
-        coEvery { chatController.getDmChatFeed(any(), any(), any()) } returns
-            Result.failure(RuntimeException("not needed"))
+        coEvery { chatController.getDmChatFeed(any(), any(), any()) } coAnswers {
+            val head = dmFeedHead
+            if (head == null || firstArg<ChatType>() != ChatType.CONTACT_DM || thirdArg<ChatFolder>() != ChatFolder.INBOX) {
+                Result.failure(RuntimeException("not needed"))
+            } else {
+                dmFeedGate?.await()
+                val listed = ChatMetadata(
+                    chatId = chat,
+                    type = ChatType.CONTACT_DM,
+                    members = emptyList(),
+                    lastMessage = null,
+                    lastActivity = Instant.fromEpochSeconds(1000),
+                    latestEventSequence = head,
+                )
+                Result.success(ChatFeedPage(chats = listOf(listed), pagingToken = null, hasMore = false))
+            }
+        }
 
         eventStreamDelegate = EventStreamDelegate(
             eventStreamingController = eventStreamingController,
@@ -394,6 +418,51 @@ class ChatOpenSyncTest {
             opening.join()
 
             assertEquals(listOf(9L), deltaFrom, "one GetDelta, shared")
+        }
+
+    /**
+     * The other order: the open's GetDelta is in flight when the feed lands with the chat's head.
+     * The feed's catch-up wants that head, and the delta in flight reaches it.
+     */
+    @Test
+    fun `a feed catch-up that lands during an open's GetDelta waits for it`() =
+        runTest(testDispatchers.dispatcher) {
+            cursor = 9
+            holdDelta = CompletableDeferred()
+            dmFeedHead = 12
+            dmFeedGate = CompletableDeferred()
+            signedIn {
+                val opening = launch { open() }
+                runCurrent()
+                dmFeedGate?.complete(Unit)
+                runCurrent()
+                holdDelta?.complete(Unit)
+                opening.join()
+                runCurrent()
+
+                assertEquals(listOf(9L), deltaFrom, "the open's GetDelta reached the feed's head")
+                assertEquals(12L, stateHolder.heads[chat])
+            }
+        }
+
+    @Test
+    fun `a feed catch-up past where an open's GetDelta ends asks again from there`() =
+        runTest(testDispatchers.dispatcher) {
+            cursor = 9
+            holdDelta = CompletableDeferred()
+            dmFeedHead = 15
+            dmFeedGate = CompletableDeferred()
+            signedIn {
+                val opening = launch { open() }
+                runCurrent()
+                dmFeedGate?.complete(Unit)
+                runCurrent()
+                holdDelta?.complete(Unit)
+                opening.join()
+                runCurrent()
+
+                assertEquals(listOf(9L, 12L), deltaFrom, "the open's GetDelta stopped at 12, short of 15")
+            }
         }
 
     @Test
