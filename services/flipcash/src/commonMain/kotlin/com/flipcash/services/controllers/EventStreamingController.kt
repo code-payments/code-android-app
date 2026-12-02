@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.isActive
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -101,6 +102,15 @@ class EventStreamingController @Inject constructor(
             return true
         }
 
+        // A caller that resumed after its session ended still holds that session's cancelled
+        // scope. A stream opened on it never runs and never reports an error, so its ref would sit
+        // here and the next session's open would skip as "already open". Checked before the
+        // drains below, so a refused open leaves a real failure signal queued.
+        if (!scope.isActive) {
+            trace("EventStreamingController: Scope is cancelled, not opening stream")
+            return false
+        }
+
         // A pending failure or resume describes the stream being replaced here. Left queued, a
         // failure would wake the supervisor against the new stream before it has had a chance to
         // connect, and a resume would re-sync what this open's caller has just synced.
@@ -118,13 +128,22 @@ class EventStreamingController @Inject constructor(
         openedRef = repository.openEventStream(
             scope = scope,
             owner = owner,
+            // A closed or replaced stream can still hand over an update it had in flight. The
+            // queues outlive the session, so one accepted after close() could reach the next
+            // account's collector.
             onEvent = { update ->
-                trace("EventStreamingController: Received chat update, events=${update.events.size}")
-                _chatUpdates.trySend(update)
+                synchronized(lock) {
+                    if (streamRef !== openedRef) return@synchronized
+                    trace("EventStreamingController: Received chat update, events=${update.events.size}")
+                    _chatUpdates.trySend(update)
+                }
             },
             onBlobUpdate = { update ->
-                trace("EventStreamingController: Received blob update, blobs=${update.blobs.size}")
-                _blobUpdates.trySend(update)
+                synchronized(lock) {
+                    if (streamRef !== openedRef) return@synchronized
+                    trace("EventStreamingController: Received blob update, blobs=${update.blobs.size}")
+                    _blobUpdates.trySend(update)
+                }
             },
             onStreamStarted = { sender ->
                 synchronized(lock) {
@@ -168,5 +187,16 @@ class EventStreamingController @Inject constructor(
         streamRef?.destroy()
         streamRef = null
         followSender = null
+    }
+
+    /**
+     * Drops updates the collector has not taken yet. For the end of a session only, after [close]:
+     * the queues outlive the session that filled them, and the next account's collector would
+     * apply what is left. A close for backgrounding or a reconnect keeps them, because the same
+     * session's collector takes them when it starts again.
+     */
+    fun discardPendingUpdates() = synchronized(lock) {
+        while (_chatUpdates.tryReceive().isSuccess) Unit
+        while (_blobUpdates.tryReceive().isSuccess) Unit
     }
 }
