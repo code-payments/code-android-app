@@ -20,6 +20,7 @@ import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.Emoji
 import com.flipcash.services.models.chat.MessageContent
+import com.flipcash.services.models.chat.PointerAdvance
 import com.flipcash.services.models.chat.PointerType
 import com.flipcash.services.models.chat.TypingState
 import com.flipcash.services.models.chat.ViewMode
@@ -163,6 +164,30 @@ internal class ChatMessagingApi @Inject constructor(
 
         return withContext(Dispatchers.IO) {
             api.advancePointer(request)
+        }
+    }
+
+    suspend fun batchAdvancePointer(
+        owner: KeyPair,
+        advances: List<PointerAdvance>,
+    ): RpcMessagingService.BatchAdvancePointerResponse {
+        val request = RpcMessagingService.BatchAdvancePointerRequest.newBuilder()
+            .addAllAdvances(
+                advances.map { advance ->
+                    RpcMessagingService.BatchAdvancePointerRequest.Advance.newBuilder()
+                        .setChatId(advance.chatId.asChatId())
+                        .setPointerType(advance.type.asPointerType())
+                        .setNewValue(MessagingModel.MessageId.newBuilder().setValue(advance.messageId))
+                        .build()
+                }
+            )
+            .apply { setAuth(authenticate(owner)) }
+            .build()
+
+        request.validate().orThrow()
+
+        return withContext(Dispatchers.IO) {
+            api.batchAdvancePointer(request)
         }
     }
 

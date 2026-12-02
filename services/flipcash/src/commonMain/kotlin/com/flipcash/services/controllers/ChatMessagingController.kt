@@ -8,6 +8,7 @@ import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.Emoji
 import com.flipcash.services.models.chat.EmojiReaction
 import com.flipcash.services.models.chat.MessageContent
+import com.flipcash.services.models.chat.PointerAdvance
 import com.flipcash.services.models.chat.PointerType
 import com.flipcash.services.models.chat.ReactionSummary
 import com.flipcash.services.models.chat.TypingState
@@ -174,6 +175,7 @@ class ChatMessagingController @Inject constructor(
     companion object {
         private const val MESSAGE_ID_BATCH_LIMIT = 100
         private const val REACTORS_PAGE_SIZE_LIMIT = 100
+        internal const val POINTER_BATCH_LIMIT = 100
     }
 
     suspend fun advancePointer(
@@ -185,6 +187,33 @@ class ChatMessagingController @Inject constructor(
         return repository.advancePointer(owner, chatId, pointerType, messageId)
     }
 
+    /**
+     * Moves every pointer in [advances] with BatchAdvancePointer.
+     *
+     * Entries for the same chat and pointer type collapse to the highest message id, and what is
+     * left goes out in chunks of at most [POINTER_BATCH_LIMIT]. Advances are independent, so a chunk
+     * that fails gives each of its entries that failure and the next chunk still goes out.
+     *
+     * Returns one result per collapsed advance, keyed by it, in first-seen order. Empty input sends
+     * nothing.
+     */
+    suspend fun advancePointers(
+        advances: Collection<PointerAdvance>,
+    ): Map<PointerAdvance, Result<Unit>> {
+        val collapsed = collapsePointerAdvances(advances)
+        if (collapsed.isEmpty()) return emptyMap()
+        val owner = runCatching { requireOwner() }
+            .getOrElse { cause -> return collapsed.associateWith { Result.failure(cause) } }
+        val results = LinkedHashMap<PointerAdvance, Result<Unit>>(collapsed.size)
+        for (chunk in collapsed.chunked(POINTER_BATCH_LIMIT)) {
+            repository.batchAdvancePointer(owner, chunk).fold(
+                onSuccess = { perEntry -> chunk.zip(perEntry).forEach { (advance, result) -> results[advance] = result } },
+                onFailure = { cause -> chunk.forEach { advance -> results[advance] = Result.failure(cause) } },
+            )
+        }
+        return results
+    }
+
     suspend fun notifyIsTyping(
         chatId: ChatId,
         state: TypingState,
@@ -193,3 +222,11 @@ class ChatMessagingController @Inject constructor(
         return repository.notifyIsTyping(owner, chatId, state)
     }
 }
+
+/**
+ * Collapses [advances] to one entry per chat and pointer type, holding the highest message id, in
+ * the order each chat and type first appears. The server keeps the higher value for a pointer
+ * anyway; collapsing here only saves the duplicate entries.
+ */
+internal fun collapsePointerAdvances(advances: Collection<PointerAdvance>): List<PointerAdvance> =
+    advances.groupBy { it.chatId to it.type }.values.map { group -> group.maxBy { it.messageId } }

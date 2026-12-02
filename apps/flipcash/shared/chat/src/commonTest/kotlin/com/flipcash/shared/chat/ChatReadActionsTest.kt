@@ -41,8 +41,17 @@ class ChatReadActionsTest {
         markedUnread = marked,
     )
 
+    /** Every chat whose READ advanced, through either path. */
     private val advanced = mutableListOf<ChatId>()
-    private fun actions(marks: FakeMarks) = ChatReadActions(marks) { advanced += it }
+
+    /** One entry per coordinator call: a single mark's chat, or a batched mark's chats. */
+    private val calls = mutableListOf<List<ChatId>>()
+
+    private fun actions(marks: FakeMarks) = ChatReadActions(
+        marks = marks,
+        advanceRead = { advanced += it; calls.add(listOf(it)) },
+        advanceReads = { advanced += it; calls.add(it) },
+    )
 
     // 1
     @Test
@@ -96,6 +105,23 @@ class ChatReadActionsTest {
         assertEquals(2, plan.count)
     }
 
+    // A4: one coordinator call for the whole list, not one per unread chat.
+    @Test
+    fun `read all advances every unread chat in one call`() = runTest {
+        val main = listOf(chat(a, 2), chat(b, 0, marked = true), chat(c, 1), chat(e, null))
+
+        actions(FakeMarks(setOf(b))).readAll(main)
+
+        assertEquals(listOf(listOf(a, c, e)), calls)
+    }
+
+    @Test
+    fun `read all with nothing unread makes no call`() = runTest {
+        actions(FakeMarks(setOf(b))).readAll(listOf(chat(b, 0, marked = true), chat(c, 0)))
+
+        assertEquals(emptyList(), calls)
+    }
+
     @Test
     fun `read all counts a chat that is both unread and marked once`() {
         assertEquals(1, readAllPlan(listOf(chat(a, 2, marked = true))).count)
@@ -116,6 +142,31 @@ class ChatReadActionsTest {
         assertEquals(ChatReadToggle.MarkRead, toggle)
         assertEquals(listOf(a), advanced)
         assertEquals(emptySet(), marks.marked.value)
+    }
+
+    // A4: one coordinator call for the selection, not one per unread chat.
+    @Test
+    fun `selection mark as read advances every unread selected chat in one call`() = runTest {
+        val marks = FakeMarks(setOf(b))
+
+        actions(marks).toggle(listOf(chat(a, 1), chat(b, 0, marked = true), chat(c, 0), chat(e, 4)))
+
+        assertEquals(listOf(listOf(a, e)), calls)
+        assertEquals(emptySet(), marks.marked.value)
+    }
+
+    @Test
+    fun `selection mark as read on marked chats with nothing unread makes no call`() = runTest {
+        actions(FakeMarks(setOf(b))).toggle(listOf(chat(b, 0, marked = true)))
+
+        assertEquals(emptyList(), calls)
+    }
+
+    @Test
+    fun `swipe mark as read stays a single call`() = runTest {
+        actions(FakeMarks()).markRead(chat(a, 2))
+
+        assertEquals(listOf(listOf(a)), calls)
     }
 
     @Test

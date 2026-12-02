@@ -229,8 +229,8 @@ class RealChatCoordinator @Inject constructor(
                         loadMessages(event.chatId)
                     is FeedSyncDelegate.Event.DeltaSyncNeeded ->
                         deltaToHead(event.chatId, join = false)
-                    is FeedSyncDelegate.Event.ReadPointerUnreported ->
-                        messagingDelegate.reportReadPointer(event.chatId, event.messageId)
+                    is FeedSyncDelegate.Event.ReadPointersUnreported ->
+                        messagingDelegate.reportReadPointers(event.pointers)
                     // Marks the end of the backfill; nothing routes on it.
                     FeedSyncDelegate.Event.CatchUpComplete -> Unit
                 }

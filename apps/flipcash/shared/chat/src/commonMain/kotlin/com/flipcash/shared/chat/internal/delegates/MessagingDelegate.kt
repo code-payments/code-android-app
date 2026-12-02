@@ -39,6 +39,7 @@ import com.flipcash.services.models.chat.PinSummary
 import com.flipcash.services.models.PagingToken
 import com.flipcash.services.models.chat.MessagePointer
 import com.flipcash.services.models.chat.MuteState
+import com.flipcash.services.models.chat.PointerAdvance
 import com.flipcash.services.models.chat.PointerType
 import com.flipcash.services.models.chat.TypingState
 import com.flipcash.services.models.chat.ViewerState
@@ -72,6 +73,7 @@ import com.getcode.utils.hexEncodedString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,6 +85,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
@@ -717,7 +720,15 @@ class MessagingDelegate @Inject constructor(
         val selfId = userManager.accountId ?: return Result.failure(
             IllegalStateException("No account")
         )
+        recordReadLocally(chatId, selfId, messageId)
+        return messagingController.advancePointer(chatId, PointerType.READ, messageId)
+    }
 
+    /**
+     * The local half of a read: the received analytics for the messages the pointer crosses, then
+     * the stored READ pointer. The remote half is the AdvancePointer call, single or batched.
+     */
+    private suspend fun recordReadLocally(chatId: ChatId, selfId: ID, messageId: Long) {
         // Report before the write, while the previous pointer is still readable.
         // Crossing the pointer is the only moment a message is unambiguously
         // "received" by the user rather than merely delivered to the device.
@@ -734,39 +745,70 @@ class MessagingDelegate @Inject constructor(
             unreadSeq = messageDataSource.getUnreadSeq(metadataDataSource.chatIdHex(chatId), messageId),
         )
         memberDataSource.updatePointers(chatId, pointer)
-
-        return messagingController.advancePointer(chatId, PointerType.READ, messageId)
     }
 
     /**
-     * Re-sends a READ pointer the server never took, without touching the local copy or the
-     * analytics that go with a genuine read — both already happened when the message was seen.
+     * Re-sends READ pointers the server never took, one per chat in [pointers], in one batched
+     * call, without touching the local copy or the analytics that go with a genuine read — both
+     * already happened when the message was seen.
      */
-    internal suspend fun reportReadPointer(chatId: ChatId, messageId: Long) {
-        messagingController.advancePointer(chatId, PointerType.READ, messageId)
-            .onFailure {
+    internal suspend fun reportReadPointers(pointers: Map<ChatId, Long>) {
+        val advances = pointers.map { (chatId, messageId) -> PointerAdvance(chatId, PointerType.READ, messageId) }
+        messagingController.advancePointers(advances).forEach { (advance, result) ->
+            result.onFailure {
                 trace(
                     tag = TAG,
-                    message = "Re-reporting read pointer $messageId failed",
+                    message = "Re-reporting read pointer ${advance.messageId} failed",
                     type = TraceType.Error,
                     error = it,
                 )
             }
+        }
     }
 
     override suspend fun markAsRead(chatId: ChatId): Result<Unit> {
-        // The highest stored id, tombstones included — the feed's own `lastMessage` skips them so
-        // the list can preview the last message with content, and reading it here would park the
-        // pointer below a deleted message and leave the chat permanently unread. Highest by id, not
-        // newest by timestamp: the unread count compares ids, so a timestamp pick lands short.
-        val messageId = messageDataSource.getLatestMessageId(chatId)
-            ?: stateHolder.current.feed
-                ?.firstOrNull { it.chatId == chatId }
-                ?.lastMessage?.messageId
-            ?: return Result.success(Unit)
+        val messageId = latestReadableMessageId(chatId) ?: return Result.success(Unit)
         return advanceReadPointer(chatId, messageId)
             .also { dismissNotifications(chatId) }
     }
+
+    override suspend fun markChatsAsRead(chatIds: Collection<ChatId>): Map<ChatId, Result<Unit>> {
+        val targets = chatIds.distinct().mapNotNull { chatId ->
+            latestReadableMessageId(chatId)?.let { chatId to it }
+        }
+        if (targets.isEmpty()) return emptyMap()
+
+        val selfId = userManager.accountId
+        val results: Map<ChatId, Result<Unit>> = if (selfId == null) {
+            val failure = Result.failure<Unit>(IllegalStateException("No account"))
+            targets.associate { (chatId, _) -> chatId to failure }
+        } else {
+            coroutineScope {
+                targets.map { (chatId, messageId) -> launch { recordReadLocally(chatId, selfId, messageId) } }
+            }
+            messagingController.advancePointers(
+                targets.map { (chatId, messageId) -> PointerAdvance(chatId, PointerType.READ, messageId) }
+            ).mapKeys { (advance, _) -> advance.chatId }
+        }
+
+        targets.forEach { (chatId, _) -> dismissNotifications(chatId) }
+        return results
+    }
+
+    /**
+     * The message id that marking [chatId] read moves its READ pointer to, or null when the chat
+     * has nothing to read.
+     *
+     * The highest stored id, tombstones included — the feed's own `lastMessage` skips them so
+     * the list can preview the last message with content, and reading it here would park the
+     * pointer below a deleted message and leave the chat permanently unread. Highest by id, not
+     * newest by timestamp: the unread count compares ids, so a timestamp pick lands short.
+     */
+    private suspend fun latestReadableMessageId(chatId: ChatId): Long? =
+        messageDataSource.getLatestMessageId(chatId)
+            ?: stateHolder.current.feed
+                ?.firstOrNull { it.chatId == chatId }
+                ?.lastMessage?.messageId
 
     override suspend fun notifyTyping(chatId: ChatId, typingState: TypingState): Result<Unit> {
         return messagingController.notifyIsTyping(chatId, typingState)
