@@ -171,6 +171,10 @@ class RealChatCoordinator @Inject constructor(
             scope = CoroutineScope(dispatchers.IO + supervisorJob)
             wireDelegateRouting()
         }
+        // The session this login is for. Teardown cancels it and the next login replaces it, but
+        // this function runs on the caller's scope, which outlives both, so it checks the session
+        // after each suspension below before doing more work for it.
+        val session = supervisorJob
         this.cluster.value = cluster
         feedDelegate.initialize(scope)
         eventStreamDelegate.initialize(scope)
@@ -181,6 +185,7 @@ class RealChatCoordinator @Inject constructor(
         // becoming retryable. It also repairs rows an older version stored under a shared client
         // id, which crash the transcript. See [MessagingDelegate.recoverInterruptedSends].
         messagingDelegate.recoverInterruptedSends()
+        if (!isCurrent(session)) return
         // After the sweep, which leaves a stored photo sending; this resumes it.
         scope.launch { mediaSender.reconcilePendingMedia() }
         feedDelegate.observeFeedFromDb()
@@ -189,6 +194,9 @@ class RealChatCoordinator @Inject constructor(
         // on every core while the Room reads waited to run). Bounded, so a read that never
         // answers delays the sync rather than cancelling it.
         withTimeoutOrNull(FEED_READ_WAIT) { stateHolder.state.first { it.feed != null } }
+        // A logout during the wait leaves the stream opened below on a dead scope, where it never
+        // runs and still blocks the next account's open as "already connected".
+        if (!isCurrent(session)) return
         archivedSnapshotPending = true
         val launchGeneration = stateHolder.heads.currentGeneration
         syncFeeds()
@@ -201,6 +209,12 @@ class RealChatCoordinator @Inject constructor(
         followArchiveJob = scope.launch { eventStreamDelegate.followArchiveWhileVisible() }
         eventStreamDelegate.open()
         eventStreamDelegate.startHeartbeat { resync(ChatSyncTrigger.Reconnect) }
+    }
+
+    private fun isCurrent(session: Job): Boolean {
+        if (supervisorJob === session && session.isActive) return true
+        trace(tag = TAG, message = "Session ended during login; stopping", type = TraceType.Process)
+        return false
     }
 
     /** Follows the archive while it is on screen; one per session. */
