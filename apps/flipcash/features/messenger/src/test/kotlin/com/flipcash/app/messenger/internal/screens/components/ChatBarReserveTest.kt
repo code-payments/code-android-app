@@ -27,6 +27,7 @@ import com.flipcash.app.messenger.internal.withSeparators
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMetadata
+import com.flipcash.services.models.chat.ChatRuleRequirement
 import com.flipcash.services.models.chat.ChatRules
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.shared.chat.ChatMembership
@@ -98,6 +99,7 @@ class ChatBarReserveTest {
 
     /** The typing flow's answer for a group, which lands about half a second after the rows on a device. */
     private val typingResolved = ChatViewModel.Event.TypingEnabled(true)
+    private val staffOnly = ChatRules(listener = emptyList(), speaker = listOf(ChatRuleRequirement.Staff))
 
     /** The newest message's bounds. It sits on the bar, since the transcript fills the screen. */
     private val newestRow: Rect
@@ -279,7 +281,7 @@ class ChatBarReserveTest {
     fun `a group with speaker rules holds its composer hidden but measured until they are checked`() {
         // Until the balance and staff flag are read, a member the rules keep from speaking would see
         // the composer before the gate took its place.
-        val opened = openedFromFeed(rules = mockk(relaxed = true))
+        val opened = openedFromFeed(rules = staffOnly)
         assertFalse(opened.composerRevealed)
 
         val state = mutableStateOf(opened)
@@ -288,6 +290,20 @@ class ChatBarReserveTest {
 
         assertEquals(setOf(drawn), positionsAfter(state, checked, typingResolved))
         assertTrue(state.value.composerRevealed)
+    }
+
+    @Test
+    fun `a speaker check that runs out of time shows the composer without moving rows`() {
+        val state = mutableStateOf(openedFromFeed(rules = staffOnly))
+        val drawn = host(state)
+
+        assertEquals(setOf(drawn), positionsAfter(state, ChatViewModel.Event.OnSpeakerCheckTimedOut, typingResolved))
+        assertTrue(state.value.composerRevealed)
+    }
+
+    @Test
+    fun `a group whose rules hold no requirement shows its composer from the first frame`() {
+        assertTrue(openedFromFeed(rules = ChatRules(listener = emptyList(), speaker = emptyList())).composerRevealed)
     }
 
     private object Unresolved : LinkCardResolution {

@@ -75,6 +75,7 @@ internal fun reduceChatOpen(event: Event): (State) -> State =
             speakerBlocksReactions = event.block?.reactionsBlocked == true,
             speakerBlockResolved = true,
         ) }
+        Event.OnSpeakerCheckTimedOut -> { state -> state.copy(speakerCheckTimedOut = true) }
         Event.JoinChat -> { state ->
             state.copy(joinProgress = LoadingSuccessState(loading = true))
         }

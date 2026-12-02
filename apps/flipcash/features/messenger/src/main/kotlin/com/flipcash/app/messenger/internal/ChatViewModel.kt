@@ -604,6 +604,11 @@ internal class ChatViewModel @AssistedInject constructor(
          */
         val speakerBlockResolved: Boolean = false,
         /**
+         * Whether the speaker check went unanswered for [SPEAKER_CHECK_WAIT], so the composer is no
+         * longer held for it. See [composerRevealed].
+         */
+        val speakerCheckTimedOut: Boolean = false,
+        /**
          * The gate's Join button, same shape as [sendProgress]. Membership arrives from the roster
          * rather than from the join's own reply, so without this the button would sit unchanged for
          * the whole round trip and read as dead — which is what it looked like before it had one.
@@ -821,14 +826,24 @@ internal class ChatViewModel @AssistedInject constructor(
 
         /**
          * Whether the composer is drawn, not only measured. It waits for [typingConstraints] and for
-         * the chat kind, so a contact or tip DM reveals in its final form. A group with speaker rules
-         * also waits for [speakerBlockResolved]: until then a null [speakerBlock] means not checked
-         * yet, and a member the rules keep from speaking would see the composer before the gate
-         * took its place.
+         * the chat kind, so a contact or tip DM reveals in its final form, and for as long as
+         * [composerHeldForSpeakerCheck].
          */
         val composerRevealed: Boolean
-            get() = typingConstraints.resolved && chatType != ChatType.UNKNOWN &&
-                ((subject as? ChatSubject.Group)?.rules == null || speakerBlockResolved)
+            get() = typingConstraints.resolved && chatType != ChatType.UNKNOWN && !composerHeldForSpeakerCheck
+
+        /**
+         * Whether a group with speaker or listener requirements is still waiting on its speaker
+         * check. Until [speakerBlockResolved], a null [speakerBlock] means not checked yet, and a
+         * member the rules keep from speaking would see the composer before the gate took its place.
+         * The wait is bounded: after [SPEAKER_CHECK_WAIT] without an answer, [speakerCheckTimedOut]
+         * lets the composer show, and a block that lands later still swaps the gate in. Rules with
+         * no requirement block no one, so they hold nothing.
+         */
+        val composerHeldForSpeakerCheck: Boolean
+            get() = (subject as? ChatSubject.Group)?.rules
+                ?.let { it.listener.isNotEmpty() || it.speaker.isNotEmpty() } == true &&
+                !speakerBlockResolved && !speakerCheckTimedOut
 
         /** See [ViewerSlice.silence]. */
         val silence: SilenceState?
@@ -969,6 +984,9 @@ internal class ChatViewModel @AssistedInject constructor(
         /** The gate re-decided, because membership, the rules, or the balance moved. */
         data class OnGroupAccessResolved(val access: GroupAccess) : Event
         data class OnSpeakerBlockResolved(val block: SpeakerBlock?) : Event
+
+        /** The speaker check went unanswered for [SPEAKER_CHECK_WAIT]; the composer stops waiting. */
+        data object OnSpeakerCheckTimedOut : Event
 
         /** The gate's "Join Chat" button. */
         data object JoinChat : Event
@@ -2887,6 +2905,26 @@ internal class ChatViewModel @AssistedInject constructor(
             .onEach { dispatchEvent(Event.OnSpeakerBlockResolved(it)) }
             .launchIn(viewModelScope)
 
+        // Bounds the composer's hold on the speaker check above. Any of its sources can stall
+        // (Room, balances, flags, rates), and a hidden composer with no gate in its place leaves
+        // the viewer nothing to act on.
+        stateFlow.map { it.composerHeldForSpeakerCheck }
+            .distinctUntilChanged()
+            .filter { it }
+            .onEach {
+                withTimeoutOrNull(SPEAKER_CHECK_WAIT) {
+                    stateFlow.first { state -> !state.composerHeldForSpeakerCheck }
+                } ?: run {
+                    trace(
+                        tag = "ChatViewModel",
+                        message = "Speaker rules unchecked after $SPEAKER_CHECK_WAIT; showing the composer",
+                        type = TraceType.Log,
+                    )
+                    dispatchEvent(Event.OnSpeakerCheckTimedOut)
+                }
+            }
+            .launchIn(viewModelScope)
+
         // Observe member identity — if the other member loses identity (e.g. unlinked
         // their phone), mark the chat as read-only. Gated by chat type through the same rule the
         // feed filters on, so a tip DM — addressed by user id, named by handle — is never
@@ -4742,6 +4780,9 @@ internal class ChatViewModel @AssistedInject constructor(
         /** The longest the first draw of a transcript waits for saved link previews to load. */
         val PREVIEWS_WAIT = 300.milliseconds
 
+        /** The longest a group's composer stays hidden waiting for the speaker check. */
+        val SPEAKER_CHECK_WAIT = 2.seconds
+
         /**
          * How often a visible claimable voucher is re-asked about.
          *
@@ -4779,6 +4820,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 is Event.OnRuleCurrencyResolved,
                 is Event.OnGroupAccessResolved,
                 is Event.OnSpeakerBlockResolved,
+                Event.OnSpeakerCheckTimedOut,
                 Event.JoinChat,
                 is Event.JoinStateUpdated,
                 is Event.OnEncryptionResolved,
