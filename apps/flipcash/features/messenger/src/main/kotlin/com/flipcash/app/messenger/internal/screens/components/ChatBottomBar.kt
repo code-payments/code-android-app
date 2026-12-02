@@ -97,7 +97,6 @@ import com.flipcash.app.messenger.internal.screens.profile.GateFunding
 import com.flipcash.features.messenger.R
 import com.getcode.ui.components.toast.ToastBottomClearance
 import com.getcode.ui.components.toast.ToastHorizontalInset
-import com.flipcash.services.models.chat.ChatType
 import com.flipcash.shared.chat.models.ChatActionHandler
 import com.flipcash.services.models.chat.ChatRuleRequirement
 import com.getcode.theme.CodeTheme
@@ -302,9 +301,7 @@ internal fun UserControlBottomBar(
             //
             // Tracks how far open the keyboard is rather than springing on a keyboard up/down flag, so
             // the bar changes size in step with the keyboard's own motion: not ahead of it (a flag that
-            // flips as the hide starts), and not after it (one that waits for the hide to finish). The
-            // composer appearing at all (typingConstraints resolving a frame after the bar is revealed)
-            // doesn't move anything, since nothing here animates on its own.
+            // flips as the hide starts), and not after it (one that waits for the hide to finish).
             val keyboardOpen = keyboardOpenFraction()
             val hasComposer = state.typingConstraints.enabled
             val sideInset = composerSideInset(hasComposer, keyboardOpen)
@@ -352,12 +349,14 @@ internal fun UserControlBottomBar(
                         }
                         .padding(vertical = composerBarVerticalPadding)
                         .navigationBarsPadding()
-                        // typingConstraints.enabled starts false and only resolves a frame or two after
-                        // open, once Room confirms whether the chat has a cash message. Rendering the
-                        // default false layout first showed a full-width "Send $" button that then
-                        // scaled down to the pill + input box. Hold the bar invisible (but measured, so
-                        // the message list keeps correct padding) until resolved, then reveal the final
-                        // layout directly — no visible full-width state, no resize.
+                        // For a contact DM, typingConstraints.enabled starts false and resolves once Room
+                        // confirms whether the chat has a cash message. Rendering the default false
+                        // layout first showed a full-width "Send $" button that then scaled down to the
+                        // pill + input box. Hold the bar invisible (but measured, so the message list
+                        // keeps correct padding) until resolved, then reveal the final layout directly.
+                        // A group or tip DM is resolved as soon as its subject is known
+                        // ([ChatViewModel.State.composerAlwaysOpen]), so its bar measures in its final
+                        // form from the first frame and the rows above it do not move.
                         //
                         // The chat kind starts UNKNOWN and, for tip DMs, SendCashButton would otherwise
                         // read a not-yet-resolved chat as a non-tip chat and show the white expanded pill
@@ -366,11 +365,10 @@ internal fun UserControlBottomBar(
                         // chatType resolves from a local contact lookup, not the network profile, so this
                         // adds no perceptible delay; a tip chat whose identity never resolves flips to the
                         // deactivated bar instead, so this can't hide it forever.
-                        .alpha(
-                            if (state.typingConstraints.resolved &&
-                                state.chatType != ChatType.UNKNOWN
-                            ) 1f else 0f
-                        ),
+                        //
+                        // A group with speaker rules is held until they are checked, so a member they
+                        // keep from speaking never sees the composer before the gate takes its place.
+                        .alpha(if (state.composerRevealed) 1f else 0f),
                     targetState = state.typingConstraints.enabled,
                     // The layout only ever changes on the initial async resolution, which is hidden by
                     // the alpha gate above, so snap rather than crossfade. The SendCashButton's own
