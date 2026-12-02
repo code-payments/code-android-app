@@ -33,12 +33,17 @@ import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -150,6 +155,37 @@ class ChatSessionSwitchTest {
             assertEquals(2, repository.opened.size)
             coVerify(exactly = 0) { messageDataSource.upsert(chatId, any()) }
             assertNull(withTimeoutOrNull(1.seconds) { eventStreamingController.blobUpdates.first() })
+        }
+
+    /**
+     * The same for the failure signal. Teardown cancels the session before it closes the stream,
+     * so a stream attempt still waiting on its first send can end before close() runs: the
+     * reconnect loop reports the cancellation, and the controller drops that stream and queues a
+     * failure for it. The queue outlives the session, and the next session's supervisor would take
+     * that failure for its own stream going down and reopen it.
+     */
+    @Test
+    fun `a failure from the last session's stream does not reopen the next one`() =
+        runTest(testDispatchers.dispatcher) {
+            // The real reconnect loop, run inline, so it reports inside teardown's cancel.
+            repository.attemptDispatcher = UnconfinedTestDispatcher(testScheduler)
+            coordinator.onUserLoggedIn(mockk(relaxed = true))
+            val firstStream = repository.opened.single()
+
+            coordinator.teardown()
+
+            assertIs<CancellationException>(repository.errors.single())
+            assertFalse(eventStreamingController.isConnected)
+            assertFalse(firstStream.job.isActive)
+
+            coordinator.onUserLoggedIn(mockk(relaxed = true))
+            // Short of the heartbeat's tick, so only a failure signal could wake it.
+            advanceTimeBy(5.seconds)
+            runCurrent()
+            coordinator.teardown()
+
+            // The next login's stream, and no reopen of it.
+            assertEquals(2, repository.opened.size)
         }
 
     private fun messageUpdate(): ChatUpdate {

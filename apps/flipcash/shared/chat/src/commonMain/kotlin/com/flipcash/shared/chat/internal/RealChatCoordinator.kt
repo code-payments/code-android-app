@@ -648,6 +648,10 @@ class RealChatCoordinator @Inject constructor(
 
     override suspend fun teardown() {
         eventStreamDelegate.stopHeartbeat()
+        // Before the cleanup below: a login for this session runs on its caller's scope and checks
+        // the session after each wait, so one that resumed during the cleanup found it current and
+        // opened a stream for it.
+        supervisorJob.cancel()
         eventStreamDelegate.close()
         feedSyncJob?.cancel()
         feedSyncJob = null
@@ -665,7 +669,6 @@ class RealChatCoordinator @Inject constructor(
         paymentRequests?.clear()
         hostInvites?.clear()
         cluster.value = null
-        supervisorJob.cancel()
         // Opened photos outlive the session in the image loader, which every account shares. This
         // touches disk; the session runs teardown on its IO scope.
         imageCache.clear()

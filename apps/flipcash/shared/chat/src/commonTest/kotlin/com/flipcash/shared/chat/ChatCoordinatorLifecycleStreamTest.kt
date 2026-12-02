@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -75,13 +76,17 @@ class ChatCoordinatorLifecycleStreamTest {
     /** Counts reloads: updates the stream dropped while down are only recovered by refetching. */
     private class RecordingLobbies : LobbyUpdateSink {
         var reloads = 0
+        // Runs inside teardown, between its account cleanup steps.
+        var onClear: () -> Unit = {}
         override fun apply(chatId: ChatId, updates: List<LobbyUpdate>) = Unit
+        override fun clear() = onClear()
         override suspend fun reload() {
             reloads++
         }
     }
 
     private val lobbies = RecordingLobbies()
+    private lateinit var stateHolder: ChatStateHolder
     private lateinit var eventStreamingController: EventStreamingController
     private var opens = 0
     private var reconciles = 0
@@ -116,7 +121,7 @@ class ChatCoordinatorLifecycleStreamTest {
         coEvery { messageDataSource.failInterruptedSends() } coAnswers { sweepGate?.await(); Unit }
         val memberDataSource = mockk<ChatMemberDataSource>(relaxed = true)
         val messagingController = mockk<ChatMessagingController>(relaxed = true)
-        val stateHolder = ChatStateHolder()
+        stateHolder = ChatStateHolder()
 
         networkObserver = FakeNetworkObserver()
         testDispatchers = TestDispatchers(TestCoroutineScheduler())
@@ -311,6 +316,30 @@ class ChatCoordinatorLifecycleStreamTest {
             coordinator.teardown()
             advanceTimeBy(4.seconds)
             runCurrent()
+
+            assertFalse(login.isActive)
+            assertEquals(0, opens)
+        }
+
+    /**
+     * The same for a login that resumes while teardown is still running. Teardown cleared the
+     * account's state before it cancelled the session, so a login that resumed between the two
+     * found its session current and opened a stream for it. Here the feed read answers from inside
+     * the lobby clear, one of those cleanup steps, and the login resumes there.
+     */
+    @Test
+    fun `a login that resumes during teardown opens no stream`() =
+        runTest(testDispatchers.dispatcher) {
+            // Unconfined, so the login resumes inside the call that answers its wait.
+            val login = launch(UnconfinedTestDispatcher(testScheduler)) {
+                coordinator.onUserLoggedIn(mockk(relaxed = true))
+            }
+            runCurrent()
+            // Waiting on the feed read, which never answers on its own here.
+            assertTrue(login.isActive)
+            lobbies.onClear = { stateHolder.update { it.copy(feed = emptyList()) } }
+
+            coordinator.teardown()
 
             assertFalse(login.isActive)
             assertEquals(0, opens)
