@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.isActive
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -99,6 +100,15 @@ class EventStreamingController @Inject constructor(
         if (streamRef != null) {
             trace("EventStreamingController: Stream already open, skipping")
             return true
+        }
+
+        // A caller that resumed after its session ended still holds that session's cancelled
+        // scope. A stream opened on it never runs and never reports an error, so its ref would sit
+        // here and the next session's open would skip as "already open". Checked before the
+        // drains below, so a refused open leaves a real failure signal queued.
+        if (!scope.isActive) {
+            trace("EventStreamingController: Scope is cancelled, not opening stream")
+            return false
         }
 
         // A pending failure or resume describes the stream being replaced here. Left queued, a

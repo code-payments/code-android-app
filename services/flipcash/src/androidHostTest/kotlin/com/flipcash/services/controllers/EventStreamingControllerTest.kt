@@ -15,6 +15,8 @@ import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -23,7 +25,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EventStreamingControllerTest {
@@ -316,6 +321,44 @@ class EventStreamingControllerTest {
     }
 
     // endregion
+
+    // region Session end
+
+    private fun deadScope(): CoroutineScope =
+        CoroutineScope(Dispatchers.Unconfined + Job()).also { it.cancel() }
+
+    @Test
+    fun `open on a cancelled scope opens nothing and stays disconnected`() = runTest {
+        stubOwner()
+
+        // A login that resumes after its session was torn down still holds that session's scope.
+        assertFalse(controller.open(deadScope()))
+        assertFalse(controller.isConnected)
+        assertEquals(0, repository.openCount)
+
+        // The next session's open is not blocked by the refused one.
+        val live = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        assertTrue(controller.open(live))
+        assertEquals(1, repository.openCount)
+        assertSame(live, repository.lastScope)
+    }
+
+    @Test
+    fun `a refused open leaves a pending stream failure queued`() = runTest {
+        stubOwner()
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        repository.lastOnError!!.invoke(RuntimeException("stream ended"))
+
+        controller.open(deadScope())
+
+        var failures = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            controller.streamFailures.collect { failures++ }
+        }
+        assertEquals(1, failures)
+    }
+
+    // endregion
 }
 
 private class FakeEventStreamingRepository : EventStreamingRepository {
@@ -333,6 +376,8 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
         private set
     var lastOnStreamActivated: (() -> Unit)? = null
         private set
+    var lastScope: CoroutineScope? = null
+        private set
 
     override fun openEventStream(
         scope: CoroutineScope,
@@ -346,6 +391,7 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
     ): EventStreamReference {
         lastOnStreamStarted = onStreamStarted
         lastOnStreamActivated = onStreamActivated
+        lastScope = scope
         lastOnFollowArchiveAck = onFollowArchiveAck
         lastOnError = onError
         // Widen the controller's check-then-act window so an unsynchronized
