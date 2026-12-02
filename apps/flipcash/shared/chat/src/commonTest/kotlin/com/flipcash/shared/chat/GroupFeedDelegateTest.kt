@@ -150,7 +150,7 @@ class GroupFeedDelegateTest {
 
         subject.performGroupFeedSync()
 
-        assertEquals(GroupFeedDelegate.Event.DeltaSyncNeeded(chatId), subject.events.first())
+        assertEquals(GroupFeedDelegate.Event.DeltaSyncNeeded(chatId, head = 9), subject.events.first())
     }
 
     @Test

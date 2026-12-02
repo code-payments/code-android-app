@@ -118,7 +118,7 @@ class FeedSyncBackfillTest {
 
         assertEquals(
             listOf(
-                FeedSyncDelegate.Event.DeltaSyncNeeded(ChatId(CHAT_HEX)),
+                FeedSyncDelegate.Event.DeltaSyncNeeded(ChatId(CHAT_HEX), head = 12),
                 FeedSyncDelegate.Event.CatchUpComplete,
             ),
             events,

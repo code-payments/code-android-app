@@ -1351,7 +1351,8 @@ internal class ChatViewModel @AssistedInject constructor(
      * Whether the opening newest-window reaction ask should reach the coordinator, answered by
      * the open's sync plan. A chat with nothing stored loads its newest page, which already
      * carries those reactions, so its plan says no. Taken by the first window ask after an open,
-     * so the asks `MessageList` repeats on resume still go through.
+     * so the asks `MessageList` repeats on resume reach the coordinator, which skips ids it has
+     * read since the app last went to the background.
      */
     private var openingWindowAsk: CompletableDeferred<Boolean>? = null
 
@@ -2564,7 +2565,9 @@ internal class ChatViewModel @AssistedInject constructor(
         try {
             when (val hydration = chatCoordinator.hydrateChat(chatId)) {
                 ChatHydration.Stored -> coroutineScope {
-                    // Its own GetChat, writing only the grant columns: the transcript need not wait.
+                    // Its own GetChat, writing only the grant and cover columns: the transcript
+                    // need not wait. A feed row has no cover, and this read fills it before the
+                    // group's profile opens.
                     launch { chatCoordinator.refreshViewerState(chatId) }
                     sync()
                 }
@@ -2647,14 +2650,6 @@ internal class ChatViewModel @AssistedInject constructor(
                     val windowAsk = CompletableDeferred<Boolean>()
                     openingWindowAsk = windowAsk
                     viewModelScope.launch { openTranscript(chatId, windowAsk) }
-                    // A feed row has no cover, so fetch it now rather than when the group's
-                    // profile opens: the profile would otherwise draw an empty cover through GetChat.
-                    viewModelScope.launch {
-                        val metadata = chatCoordinator.observeMetadata(chatId).firstOrNull()?.metadata
-                        if (metadata?.type == ChatType.GROUP && metadata.coverPicture == null) {
-                            chatCoordinator.refreshCover(chatId)
-                        }
-                    }
                     chatCoordinator.dismissNotifications(chatId)
                 } else {
                     // No existing chat means no messages yet, so typing stays disabled. The

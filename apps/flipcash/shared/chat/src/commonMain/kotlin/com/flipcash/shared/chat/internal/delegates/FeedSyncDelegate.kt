@@ -114,11 +114,12 @@ class FeedSyncDelegate @Inject constructor(
     sealed interface Event {
         data class LoadMessages(val chatId: ChatId) : Event
         /**
-         * The chat's applied cursor is behind the feed's head. The consumer reads that cursor from
+         * The chat's applied cursor is behind the feed's [head]. The consumer reads that cursor from
          * `chat_metadata` itself: a feed sync never writes it (see `ChatMetadataDao.upsert`), so
-         * the row still holds what the client has actually applied.
+         * the row still holds what the client has actually applied. [head] is what the catch-up
+         * has to reach, so a sync already in flight that reaches it is enough.
          */
-        data class DeltaSyncNeeded(val chatId: ChatId) : Event
+        data class DeltaSyncNeeded(val chatId: ChatId, val head: Long) : Event
 
         /**
          * The client's own READ pointer for [chatId] is ahead of the copy the feed just returned,
@@ -652,7 +653,7 @@ class FeedSyncDelegate @Inject constructor(
                 cursor <= 0L -> _events.send(Event.LoadMessages(chat.chatId))
                 // Fetched, but the server has moved on: stream the missed window.
                 chat.latestEventSequence > cursor ->
-                    _events.send(Event.DeltaSyncNeeded(chat.chatId))
+                    _events.send(Event.DeltaSyncNeeded(chat.chatId, chat.latestEventSequence))
             }
         }
 

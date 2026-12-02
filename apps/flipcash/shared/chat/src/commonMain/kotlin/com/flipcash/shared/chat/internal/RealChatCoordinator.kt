@@ -84,7 +84,7 @@ import kotlin.time.Duration.Companion.seconds
  * **What lives here (and why):**
  * - **Event routing** — each delegate exposes a `Flow<Event>` (backed by a `Channel`);
  *   the `init` block collects both and dispatches cross-delegate calls (e.g.
- *   feed-delegate's `DeltaSyncNeeded` → `eventStreamDelegate.performDeltaSync`, a feed's
+ *   feed-delegate's `DeltaSyncNeeded` → `eventStreamDelegate.deltaSyncTo`, a feed's
  *   `LoadMessages` → [loadMessages], the stream's reset `LoadMessages` → the newest page,
  *   event-stream-delegate's `SyncFeedRequested` → [syncFeeds]).
  *   All cross-delegate wiring is visible in one place.
@@ -228,7 +228,7 @@ class RealChatCoordinator @Inject constructor(
                     is FeedSyncDelegate.Event.LoadMessages ->
                         loadMessages(event.chatId)
                     is FeedSyncDelegate.Event.DeltaSyncNeeded ->
-                        deltaToHead(event.chatId, join = false)
+                        catchUpTo(event.chatId, event.head)
                     is FeedSyncDelegate.Event.ReadPointerUnreported ->
                         messagingDelegate.reportReadPointer(event.chatId, event.messageId)
                     // Marks the end of the backfill; nothing routes on it.
@@ -264,7 +264,7 @@ class RealChatCoordinator @Inject constructor(
                     is GroupFeedDelegate.Event.LoadMessages ->
                         loadMessages(event.chatId)
                     is GroupFeedDelegate.Event.DeltaSyncNeeded ->
-                        deltaToHead(event.chatId, join = false)
+                        catchUpTo(event.chatId, event.head)
                 }
             }.launchIn(scope)
 
@@ -447,6 +447,11 @@ class RealChatCoordinator @Inject constructor(
         val reached = if (join) eventStreamDelegate.joinDeltaSync(chatId) else eventStreamDelegate.performDeltaSync(chatId)
         if (reached) caughtUp.tryEmit(chatId)
         return reached
+    }
+
+    /** A feed's catch-up to [head]: a delta in flight that reaches it is enough. */
+    private suspend fun catchUpTo(chatId: ChatId, head: Long) {
+        if (eventStreamDelegate.deltaSyncTo(chatId, head)) caughtUp.tryEmit(chatId)
     }
 
     /**

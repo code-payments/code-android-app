@@ -184,11 +184,17 @@ class MessagingDelegate @Inject constructor(
      * existed would therefore keep no grant until something unrelated moved, hiding the host's
      * Silence and Remove. Reading the chat again on open fills them. They are written outside the
      * version gate, which would drop a read whose version the row already holds.
+     *
+     * The same read carries the cover, which a row from the feed lacks, so it is written here
+     * rather than through a second GetChat.
      */
     override suspend fun refreshViewerState(chatId: ChatId) {
         if (metadataDataSource.getChatType(chatId) != ChatType.GROUP) return
-        val moderation = chatController.getChat(chatId).getOrNull()?.viewerState?.permissions?.moderation ?: return
-        metadataDataSource.updateModerationGrants(chatId, moderation.canSilence, moderation.canBan)
+        val chat = chatController.getChat(chatId).getOrNull() ?: return
+        chat.viewerState?.permissions?.moderation?.let { moderation ->
+            metadataDataSource.updateModerationGrants(chatId, moderation.canSilence, moderation.canBan)
+        }
+        chat.coverPicture?.let { metadataDataSource.updateCoverPicture(chatId, it) }
     }
 
     override fun observeMessages(chatId: ChatId): Flow<List<ChatMessage>> {

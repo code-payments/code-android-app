@@ -69,7 +69,7 @@ class GroupFeedDelegate @Inject constructor(
          * of its transcript. Same contract as
          * [FeedSyncDelegate.Event.DeltaSyncNeeded][FeedSyncDelegate.Event.DeltaSyncNeeded].
          */
-        data class DeltaSyncNeeded(val chatId: ChatId) : Event
+        data class DeltaSyncNeeded(val chatId: ChatId, val head: Long) : Event
     }
 
     private val _events = Channel<Event>(Channel.UNLIMITED)
@@ -134,7 +134,8 @@ class GroupFeedDelegate @Inject constructor(
             val cursor = metadataDataSource.getLatestEventSequence(chat.chatId)
             when {
                 cursor <= 0L -> _events.send(Event.LoadMessages(chat.chatId))
-                chat.latestEventSequence > cursor -> _events.send(Event.DeltaSyncNeeded(chat.chatId))
+                chat.latestEventSequence > cursor ->
+                    _events.send(Event.DeltaSyncNeeded(chat.chatId, chat.latestEventSequence))
             }
         }
     }
