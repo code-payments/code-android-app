@@ -64,6 +64,7 @@ class FakeEventStreamingRepository : EventStreamingRepository {
         onStreamStarted: (sendFollowArchive: FollowArchiveSender) -> Unit,
         onFollowArchiveAck: (seq: Long) -> Unit,
         onStreamActivated: () -> Unit,
+        onStreamDropped: () -> Unit,
     ): EventStreamReference {
         val dispatcher = attemptDispatcher
         // The caller's job either way, so cancelling the caller's scope still reaches the stream.

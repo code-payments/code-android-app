@@ -1,13 +1,13 @@
 // kmp-audit: a Hilt module that binds the Android implementations of chat's platform interfaces.
 package com.flipcash.shared.chat.inject
 
+import com.flipcash.services.controllers.BlobVerdictSink
+import com.flipcash.services.controllers.BlobVerdicts
 import com.flipcash.shared.chat.AppForeground
 import com.flipcash.shared.chat.ChatNotifications
 import com.flipcash.shared.chat.internal.AndroidAppForeground
 import com.flipcash.shared.chat.internal.AndroidChatNotifications
-import com.flipcash.shared.chat.media.BlobVerdictSink
 import com.flipcash.shared.chat.media.ChatMediaLocation
-import com.flipcash.shared.chat.media.ChatMediaUploads
 import com.flipcash.shared.chat.media.ChatPhotoPrefetcher
 import com.flipcash.shared.chat.media.CoilPhotoPrefetchPlatform
 import com.flipcash.shared.chat.media.CoilSentImageCache
@@ -55,8 +55,9 @@ abstract class AndroidChatModule {
         impl: ChatPhotoPrefetcher
     ): PhotoArrivalSink
 
+    // The stream's blob verdicts go to the blob waits, which BlobStorageController runs.
     @Binds
     internal abstract fun bindBlobVerdictSink(
-        impl: ChatMediaUploads
+        impl: BlobVerdicts
     ): BlobVerdictSink
 }

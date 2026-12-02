@@ -1,6 +1,7 @@
 package com.flipcash.services.controllers
 
 import com.flipcash.services.BlobUploader
+import com.flipcash.services.EventStreamLiveness
 import com.flipcash.services.ForegroundGate
 import com.flipcash.services.internal.extensions.withoutJpegMetadata
 import com.flipcash.services.models.BlobNotReadyException
@@ -12,6 +13,7 @@ import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.models.chat.BlobMetadata
 import com.flipcash.services.models.chat.BlobState
+import com.flipcash.services.models.chat.BlobVerdict
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.blob.UploadReservation
 import com.flipcash.services.repository.BlobStorageRepository
@@ -19,7 +21,12 @@ import com.flipcash.services.user.UserManager
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.utils.base58
 import com.getcode.utils.trace
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -32,17 +39,32 @@ import kotlin.time.Duration.Companion.seconds
  * [getUploadPolicy] up front to filter selection and validate size before uploading.
  *
  * Photos for a chat use [uploadChatMedia] or, when sealed for the chat, [uploadSealed].
+ *
+ * Every wait for READY listens to the event stream's verdict first, through [BlobVerdicts], and
+ * polls GetBlobs only as a fallback (see [finalize]).
  */
 class BlobStorageController @Inject constructor(
     private val repository: BlobStorageRepository,
     private val uploader: BlobUploader,
     private val userManager: UserManager,
     private val foreground: ForegroundGate,
+    private val verdicts: BlobVerdicts = BlobVerdicts(),
+    private val liveness: EventStreamLiveness = EventStreamLiveness.Down,
 ) {
 
     companion object {
+        private const val TAG = "BlobStorageController"
+
         private val POLL_INTERVAL = 500.milliseconds
         private val POLL_TIMEOUT = 30.seconds
+        private val POLL_BUDGET = (POLL_TIMEOUT / POLL_INTERVAL).toInt()
+
+        /**
+         * How long a wait listens to a live event stream alone before it also polls GetBlobs. The
+         * stream reports READY and REJECTED as they happen, so a poll inside this window would
+         * only repeat what the stream is about to say.
+         */
+        internal val STREAM_GRACE = 3.seconds
 
         // Chat media finalizes slower than an avatar (moderation, and for sealed bytes nothing to
         // transcode), and a user may background the app mid-send. So it polls on a poll budget
@@ -122,10 +144,25 @@ class BlobStorageController @Inject constructor(
         return store(bytes, mimeType, reservation, owner, onProgress)
     }
 
-    /** Waits for a stored chat photo to finalize. See [awaitReadyChatMedia] for the polling rules. */
+    /**
+     * Waits for a stored chat photo to finalize, by the event stream first and by
+     * [CHAT_MEDIA_POLL_BUDGET] GetBlobs polls as the fallback (see [finalize]).
+     *
+     * Right after this controller stored the blob, the watch opened for it is still waiting here.
+     * Without one, this is a retry of a blob stored earlier, whose verdict the stream may already
+     * have sent: the wait reads GetBlobs once up front.
+     */
     suspend fun awaitChatMediaReady(blobId: BlobId): Result<BlobId> {
-        val owner = owner() ?: return noAccount()
-        return awaitReadyChatMedia(blobId, owner)
+        val parked = verdicts.claim(blobId)
+        val owner = owner() ?: run {
+            parked?.close()
+            return noAccount()
+        }
+        return finalize(
+            watch = parked ?: verdicts.watch(blobId),
+            retry = parked == null,
+            poll = chatMediaPoll(blobId, owner),
+        )
     }
 
     /**
@@ -185,13 +222,24 @@ class BlobStorageController @Inject constructor(
         owner: Ed25519.KeyPair,
         onProgress: ((Long, Long) -> Unit)?,
     ): Result<BlobId> {
-        uploader.upload(bytes, mimeType, reservation.target, onProgress)
-            .getOrElse { return Result.failure(it) }
+        // Watch before the bytes go up: storage can finish the blob, and the stream report it,
+        // before completeExternalUpload returns. Parked for the wait once the bytes are stored;
+        // closed on any other way out.
+        val watch = verdicts.watch(reservation.blobId)
+        var parked = false
+        try {
+            uploader.upload(bytes, mimeType, reservation.target, onProgress)
+                .getOrElse { return Result.failure(it) }
 
-        // Advisory — the storage-completion event finalizes the blob even if this is skipped/fails.
-        repository.completeExternalUpload(reservation.blobId, owner)
+            // Advisory — the storage-completion event finalizes the blob even if this is skipped/fails.
+            repository.completeExternalUpload(reservation.blobId, owner)
 
-        return Result.success(reservation.blobId)
+            verdicts.park(watch)
+            parked = true
+            return Result.success(reservation.blobId)
+        } finally {
+            if (!parked) watch.close()
+        }
     }
 
     /**
@@ -221,56 +269,165 @@ class BlobStorageController @Inject constructor(
         }
     }
 
+    /** The generic wait [upload] uses: [POLL_BUDGET] polls [POLL_INTERVAL] apart, as fallback. */
     private suspend fun awaitReady(blobId: BlobId, owner: Ed25519.KeyPair): Result<BlobId> {
-        var elapsed: Duration = Duration.ZERO
-        while (elapsed < POLL_TIMEOUT) {
-            // A single-id query resolves to at most one blob, so first() is the one we asked for.
-            val blob = repository.getBlobs(listOf(blobId), owner, BlobAccessContext.Owned)
-                .getOrElse { return Result.failure(it) }
-                .firstOrNull()
-
-            when (blob) {
-                is BlobState.Ready -> return Result.success(blobId)
-                is BlobState.Rejected -> return Result.failure(BlobRejectedException(blob.reason))
-                // null — still pending/processing (non-terminal states resolve to null); keep polling.
-                null -> {
-                    delay(POLL_INTERVAL)
-                    elapsed += POLL_INTERVAL
-                }
-            }
-        }
-        return Result.failure(BlobNotReadyException())
+        val parked = verdicts.claim(blobId)
+        return finalize(
+            watch = parked ?: verdicts.watch(blobId),
+            retry = parked == null,
+            poll = Poll(
+                blobId = blobId,
+                owner = owner,
+                path = "upload",
+                budget = POLL_BUDGET,
+                interval = POLL_INTERVAL,
+                gated = false,
+                // Any failed read ends the wait, as it did before the stream reported verdicts.
+                fails = { true },
+            ),
+        )
     }
 
     /**
-     * Chat-media finalization: [CHAT_MEDIA_POLL_BUDGET] polls [CHAT_MEDIA_POLL_INTERVAL] apart,
-     * each one waiting for the app to be foregrounded first. The budget counts polls, not time, so
-     * a backgrounded app doesn't spend it.
+     * Chat-media polling: [CHAT_MEDIA_POLL_BUDGET] polls [CHAT_MEDIA_POLL_INTERVAL] apart, each one
+     * waiting for the app to be foregrounded first. The budget counts polls, not time, so a
+     * backgrounded app doesn't spend it.
      *
      * A poll that fails in transit is swallowed and still counts — the next one may get through. A
-     * denial is not transient and ends it. An id the server hasn't finished (or doesn't report a
-     * status for) is processing.
+     * denial is not transient and ends it.
      */
-    private suspend fun awaitReadyChatMedia(blobId: BlobId, owner: Ed25519.KeyPair): Result<BlobId> {
-        repeat(CHAT_MEDIA_POLL_BUDGET) { poll ->
-            foreground.awaitForeground()
+    private fun chatMediaPoll(blobId: BlobId, owner: Ed25519.KeyPair) = Poll(
+        blobId = blobId,
+        owner = owner,
+        path = "chat media",
+        budget = CHAT_MEDIA_POLL_BUDGET,
+        interval = CHAT_MEDIA_POLL_INTERVAL,
+        gated = true,
+        fails = { it is GetBlobsError.Denied },
+    )
 
-            trace(
-                tag = "BlobStorageController",
-                message = "GetBlobs poll for chat media",
-                metadata = { "poll" to "${poll + 1}/$CHAT_MEDIA_POLL_BUDGET" },
-            )
-            val polled = repository.getBlobs(listOf(blobId), owner, BlobAccessContext.Owned)
-            val denied = polled.exceptionOrNull() as? GetBlobsError.Denied
-            if (denied != null) return Result.failure(denied)
-
-            when (val blob = polled.getOrNull()?.firstOrNull()) {
-                is BlobState.Ready -> return Result.success(blobId)
-                is BlobState.Rejected -> return Result.failure(BlobRejectedException(blob.reason))
-                null -> if (poll < CHAT_MEDIA_POLL_BUDGET - 1) delay(CHAT_MEDIA_POLL_INTERVAL)
+    /**
+     * Waits for [watch]'s blob to finalize. The event stream's verdict settles it whenever it
+     * arrives. GetBlobs [poll]s run only as a fallback:
+     * - with the stream down, they start right away;
+     * - with it live, they start after [STREAM_GRACE], or as soon as it drops within that time.
+     *
+     * A [retry] (no watch was open while the blob was stored, so its verdict may have been missed)
+     * first reads GetBlobs once; that read counts toward the poll budget. Both race the verdict, so
+     * a read that hangs, or waits on the foreground, never holds back a verdict that arrives.
+     */
+    private suspend fun finalize(
+        watch: BlobVerdicts.Watch,
+        retry: Boolean,
+        poll: Poll,
+    ): Result<BlobId> = try {
+        // A verdict already in hand settles it before a poll can start on another thread.
+        if (watch.verdict.isCompleted) {
+            watch.verdict.await().toResult().also { traceSettled(poll, by = "stream", it) }
+        } else coroutineScope {
+            val polled = async {
+                if (retry) {
+                    traceFallback(poll, "retry")
+                    poll.next()?.let { return@async it }
+                }
+                traceFallback(poll, fallbackReason())
+                poll.rest()
+            }
+            // select prefers the first clause, so a verdict that is in hand wins a tie.
+            select {
+                watch.verdict.onAwait { verdict ->
+                    polled.cancel()
+                    verdict.toResult().also { traceSettled(poll, by = "stream", it) }
+                }
+                polled.onAwait { result -> result.also { traceSettled(poll, by = "poll", it) } }
             }
         }
-        return Result.failure(BlobNotReadyException())
+    } finally {
+        watch.close()
+    }
+
+    /** Why the fallback poll is starting: the stream is down, dropped, or stayed silent. */
+    private suspend fun fallbackReason(): String {
+        if (!liveness.live.value) return "stream down"
+        return withTimeoutOrNull(STREAM_GRACE) {
+            liveness.live.first { !it }
+            "stream down"
+        } ?: "grace elapsed"
+    }
+
+    private fun traceFallback(poll: Poll, reason: String) = trace(
+        tag = TAG,
+        message = "Fallback poll started",
+        metadata = {
+            "blob" to poll.blobId.bytes.base58
+            "path" to poll.path
+            "reason" to reason
+        },
+    )
+
+    private fun traceSettled(poll: Poll, by: String, result: Result<BlobId>) = trace(
+        tag = TAG,
+        message = "Blob settled",
+        metadata = {
+            "blob" to poll.blobId.bytes.base58
+            "path" to poll.path
+            "by" to by
+            "outcome" to when (val error = result.exceptionOrNull()) {
+                null -> "ready"
+                is BlobRejectedException -> "rejected"
+                is BlobNotReadyException -> "not ready"
+                else -> "failed: ${error::class.simpleName}"
+            }
+        },
+    )
+
+    private fun BlobVerdict.toResult(): Result<BlobId> = when (this) {
+        is BlobVerdict.Ready -> Result.success(blobId)
+        is BlobVerdict.Rejected -> Result.failure(BlobRejectedException(rejection))
+    }
+
+    /** GetBlobs reads for one wait, counted against [budget] across [next] and [rest]. */
+    private inner class Poll(
+        val blobId: BlobId,
+        private val owner: Ed25519.KeyPair,
+        val path: String,
+        private val budget: Int,
+        private val interval: Duration,
+        // Wait for the app to be foregrounded before each read.
+        private val gated: Boolean,
+        // Whether a failed read ends the wait; otherwise it counts and the next read follows.
+        private val fails: (Throwable) -> Boolean,
+    ) {
+        private var reads = 0
+
+        /** One read: the wait's outcome when it settles, or null while the blob is still pending. */
+        suspend fun next(): Result<BlobId>? {
+            if (gated) foreground.awaitForeground()
+            reads++
+            trace(
+                tag = TAG,
+                message = "GetBlobs poll for $path",
+                metadata = { "poll" to "$reads/$budget" },
+            )
+            val polled = repository.getBlobs(listOf(blobId), owner, BlobAccessContext.Owned)
+            polled.exceptionOrNull()?.let { if (fails(it)) return Result.failure(it) }
+
+            // A single-id query resolves to at most one blob. Pending and processing resolve to null.
+            return when (val blob = polled.getOrNull()?.firstOrNull()) {
+                is BlobState.Ready -> Result.success(blobId)
+                is BlobState.Rejected -> Result.failure(BlobRejectedException(blob.reason))
+                null -> null
+            }
+        }
+
+        /** Reads [interval] apart until the blob settles or the budget is spent. */
+        suspend fun rest(): Result<BlobId> {
+            while (reads < budget) {
+                if (reads > 0) delay(interval)
+                next()?.let { return it }
+            }
+            return Result.failure(BlobNotReadyException())
+        }
     }
 
     private fun owner(): Ed25519.KeyPair? = userManager.accountCluster?.authority?.keyPair

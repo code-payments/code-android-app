@@ -1,8 +1,4 @@
-package com.flipcash.shared.chat.media
-
-import com.flipcash.services.models.chat.BlobId
-import com.flipcash.services.models.chat.BlobRejection
-import com.flipcash.services.models.chat.BlobState
+package com.flipcash.services.models.chat
 
 /**
  * How the server finished a blob the user uploaded, as the event stream reported it: the id and the
@@ -18,19 +14,7 @@ sealed interface BlobVerdict {
 }
 
 /** [BlobState] without its metadata. */
-internal fun BlobState.toVerdict(): BlobVerdict = when (this) {
+fun BlobState.toVerdict(): BlobVerdict = when (this) {
     is BlobState.Ready -> BlobVerdict.Ready(id)
     is BlobState.Rejected -> BlobVerdict.Rejected(id, reason)
-}
-
-/**
- * Where the event stream reports a blob reaching READY or REJECTED. Delivery is best-effort: a
- * receiver still polls GetBlobs, and drops a verdict for a blob it isn't waiting on.
- */
-fun interface BlobVerdictSink {
-    fun settled(verdict: BlobVerdict)
-
-    companion object {
-        val None = BlobVerdictSink { }
-    }
 }

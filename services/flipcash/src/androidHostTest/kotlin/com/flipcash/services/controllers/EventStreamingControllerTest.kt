@@ -326,6 +326,70 @@ class EventStreamingControllerTest {
 
     // endregion
 
+    // region Liveness
+
+    @Test
+    fun `the stream is live from its first response until it drops`() = runTest {
+        stubOwner()
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        // Opened but not yet answered: nothing can arrive on it.
+        assertFalse(controller.live.value)
+
+        repository.lastOnStreamActivated!!.invoke()
+        assertTrue(controller.live.value)
+
+        repository.lastOnStreamDropped!!.invoke()
+        assertFalse(controller.live.value)
+
+        // The reconnect loop brought it back.
+        repository.lastOnStreamActivated!!.invoke()
+        assertTrue(controller.live.value)
+    }
+
+    @Test
+    fun `a stream that fails for good is not live`() = runTest {
+        stubOwner()
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        repository.lastOnStreamActivated!!.invoke()
+
+        repository.lastOnError!!.invoke(RuntimeException("stream ended"))
+
+        assertFalse(controller.live.value)
+    }
+
+    @Test
+    fun `a closed stream is not live`() = runTest {
+        stubOwner()
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        repository.lastOnStreamActivated!!.invoke()
+
+        controller.close()
+
+        assertFalse(controller.live.value)
+    }
+
+    @Test
+    fun `a replaced stream cannot change liveness`() = runTest {
+        stubOwner()
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        controller.open(scope)
+        val oldActivated = repository.lastOnStreamActivated!!
+        val oldDropped = repository.lastOnStreamDropped!!
+        val oldError = repository.lastOnError!!
+        controller.close()
+        controller.open(scope)
+
+        oldActivated.invoke()
+        assertFalse(controller.live.value)
+
+        repository.lastOnStreamActivated!!.invoke()
+        oldDropped.invoke()
+        oldError.invoke(RuntimeException("old stream ended"))
+        assertTrue(controller.live.value)
+    }
+
+    // endregion
+
     // region Session end
 
     private fun deadScope(): CoroutineScope =
@@ -444,6 +508,8 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
         private set
     var lastOnStreamActivated: (() -> Unit)? = null
         private set
+    var lastOnStreamDropped: (() -> Unit)? = null
+        private set
     var lastOnEvent: ((ChatUpdate) -> Unit)? = null
         private set
     var lastOnBlobUpdate: ((BlobUpdate) -> Unit)? = null
@@ -460,9 +526,11 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
         onStreamStarted: (sendFollowArchive: FollowArchiveSender) -> Unit,
         onFollowArchiveAck: (seq: Long) -> Unit,
         onStreamActivated: () -> Unit,
+        onStreamDropped: () -> Unit,
     ): EventStreamReference {
         lastOnStreamStarted = onStreamStarted
         lastOnStreamActivated = onStreamActivated
+        lastOnStreamDropped = onStreamDropped
         lastOnEvent = onEvent
         lastOnBlobUpdate = onBlobUpdate
         lastScope = scope

@@ -20,5 +20,8 @@ interface EventStreamingRepository {
         // Once per stream attempt, on its first response. A second call on one stream means the
         // reconnect loop brought it back after it dropped.
         onStreamActivated: () -> Unit = {},
+        // Each time an attempt ends and the reconnect loop retries. Until the next
+        // [onStreamActivated] the stream delivers nothing.
+        onStreamDropped: () -> Unit = {},
     ): EventStreamReference
 }

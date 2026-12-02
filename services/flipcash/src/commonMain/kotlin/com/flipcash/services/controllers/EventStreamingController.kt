@@ -1,5 +1,6 @@
 package com.flipcash.services.controllers
 
+import com.flipcash.services.EventStreamLiveness
 import com.flipcash.services.internal.network.services.EventStreamReference
 import com.flipcash.services.internal.network.services.FollowArchiveSender
 import com.flipcash.services.models.chat.BlobUpdate
@@ -12,7 +13,10 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import javax.inject.Inject
@@ -22,7 +26,7 @@ import javax.inject.Singleton
 class EventStreamingController @Inject constructor(
     private val repository: EventStreamingRepository,
     private val userManager: UserManager,
-) {
+) : EventStreamLiveness {
     private val _chatUpdates = Channel<ChatUpdate>(capacity = Channel.UNLIMITED)
     val chatUpdates: Flow<ChatUpdate> = _chatUpdates.receiveAsFlow()
 
@@ -92,6 +96,14 @@ class EventStreamingController @Inject constructor(
         sender(follow, followSequencer.next(follow))
     }
 
+    private val _live = MutableStateFlow(false)
+
+    /**
+     * True while the current stream's attempt is connected: from its first response until the
+     * attempt drops, the stream fails, or [close]. Only the current stream moves it.
+     */
+    override val live: StateFlow<Boolean> = _live.asStateFlow()
+
     val isConnected: Boolean get() = synchronized(lock) { streamRef != null }
 
     val isStreamActive: Boolean get() = synchronized(lock) { streamRef?.isActive == true }
@@ -122,6 +134,7 @@ class EventStreamingController @Inject constructor(
             return false
         }
 
+        _live.value = false
         lateinit var openedRef: EventStreamReference
         // Attempts of this stream that have connected. Guarded by [lock].
         var activations = 0
@@ -156,7 +169,14 @@ class EventStreamingController @Inject constructor(
             onStreamActivated = {
                 synchronized(lock) {
                     if (streamRef !== openedRef) return@synchronized
+                    _live.value = true
                     if (activations++ > 0) _streamResumes.trySend(Unit)
+                }
+            },
+            onStreamDropped = {
+                synchronized(lock) {
+                    if (streamRef !== openedRef) return@synchronized
+                    _live.value = false
                 }
             },
             onFollowArchiveAck = { seq ->
@@ -174,6 +194,7 @@ class EventStreamingController @Inject constructor(
                     if (streamRef === openedRef) {
                         streamRef = null
                         followSender = null
+                        _live.value = false
                         _streamFailures.trySend(Unit)
                     }
                 }
@@ -187,6 +208,7 @@ class EventStreamingController @Inject constructor(
         streamRef?.destroy()
         streamRef = null
         followSender = null
+        _live.value = false
     }
 
     /**

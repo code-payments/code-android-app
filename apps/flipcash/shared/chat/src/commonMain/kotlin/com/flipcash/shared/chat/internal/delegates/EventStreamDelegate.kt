@@ -30,9 +30,9 @@ import com.flipcash.shared.chat.EventSequenceTracker
 import com.flipcash.shared.chat.EventStreamOperations
 import com.flipcash.shared.chat.LiveCashArrival
 import com.flipcash.shared.chat.LiveCashSink
-import com.flipcash.shared.chat.media.BlobVerdictSink
+import com.flipcash.services.controllers.BlobVerdictSink
 import com.flipcash.shared.chat.media.PhotoArrivalSink
-import com.flipcash.shared.chat.media.toVerdict
+import com.flipcash.services.models.chat.toVerdict
 import com.flipcash.shared.chat.media.mayHoldPhoto
 import com.flipcash.shared.chat.alerts.ActorBoostTotals
 import com.flipcash.shared.chat.alerts.ReactionActorProfiles
