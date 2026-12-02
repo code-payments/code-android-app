@@ -2914,14 +2914,7 @@ internal class ChatViewModel @AssistedInject constructor(
             .onEach {
                 withTimeoutOrNull(SPEAKER_CHECK_WAIT) {
                     stateFlow.first { state -> !state.composerHeldForSpeakerCheck }
-                } ?: run {
-                    trace(
-                        tag = "ChatViewModel",
-                        message = "Speaker rules unchecked after $SPEAKER_CHECK_WAIT; showing the composer",
-                        type = TraceType.Log,
-                    )
-                    dispatchEvent(Event.OnSpeakerCheckTimedOut)
-                }
+                } ?: dispatchEvent(Event.OnSpeakerCheckTimedOut)
             }
             .launchIn(viewModelScope)
 
