@@ -16,9 +16,12 @@ sealed class BlobState(
     val id: BlobId,
     val status: BlobStatus,
 ) {
+    // READY is final on its status alone. The server is documented to always set metadata
+    // alongside it, but a READY blob without metadata still finishes the upload; null here
+    // only means there is nothing to refresh a stored copy with.
     class Ready(
         id: BlobId,
-        val metadata: BlobMetadata,
+        val metadata: BlobMetadata?,
     ) : BlobState(id, BlobStatus.READY)
     class Rejected(
         id: BlobId,

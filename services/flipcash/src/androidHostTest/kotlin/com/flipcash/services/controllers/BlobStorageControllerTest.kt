@@ -8,7 +8,9 @@ import com.flipcash.services.models.BlobRejectedException
 import com.flipcash.services.models.blob.UploadReservation
 import com.flipcash.services.models.blob.UploadTarget
 import com.flipcash.services.models.ModerationResult
+import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.BlobId
+import com.flipcash.services.models.chat.BlobMetadata
 import com.flipcash.services.models.chat.BlobRejection
 import com.flipcash.services.models.chat.BlobState
 import com.flipcash.services.models.chat.BlobStatus
@@ -17,6 +19,7 @@ import com.flipcash.services.repository.BlobStorageRepository
 import com.flipcash.services.user.UserManager
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.utils.base58
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -196,6 +199,34 @@ class BlobStorageControllerTest {
         assertEquals(blobId, result.getOrNull())
         assertContentEquals(stripped, uploadedBytes.captured)
         assertEquals(stripped.size.toLong(), sizes.single())
+    }
+
+    @Test
+    fun `refreshMetadata returns only READY blobs that carry metadata`() = runTest {
+        stubOwner()
+        val withMetadata = BlobId(ByteArray(16) { 2 })
+        val withoutMetadata = BlobId(ByteArray(16) { 3 })
+        val metadata = BlobMetadata(
+            mimeType = "image/jpeg",
+            sizeBytes = 48_213,
+            downloadUrl = "https://blobs.example/b1",
+            image = null,
+        )
+        coEvery { repository.getBlobs(any(), any(), any()) } returns Result.success(
+            listOf(
+                BlobState.Ready(withMetadata, metadata),
+                // Final for an upload, but nothing to replace a stored copy's metadata with.
+                BlobState.Ready(withoutMetadata, metadata = null),
+                rejectedBlob(),
+            )
+        )
+
+        val refreshed = controller.refreshMetadata(
+            listOf(withMetadata, withoutMetadata, blobId),
+            BlobAccessContext.Owned,
+        )
+
+        assertEquals(mapOf(withMetadata.bytes.base58 to metadata), refreshed.getOrNull())
     }
 
     @Test

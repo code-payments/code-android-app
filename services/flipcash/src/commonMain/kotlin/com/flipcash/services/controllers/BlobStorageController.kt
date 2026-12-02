@@ -248,8 +248,9 @@ class BlobStorageController @Inject constructor(
      * any metadata that has been held a while (persisted profile pictures, chat media) needs this
      * before its URL can be fetched again.
      *
-     * Returns only the ids that came back READY, keyed by base58 blob id — ids still processing or
-     * rejected are simply absent, leaving the caller's existing metadata in place.
+     * Returns only the ids that came back READY with metadata, keyed by base58 blob id — ids still
+     * processing, rejected, or READY without metadata are simply absent, leaving the caller's
+     * existing metadata in place.
      *
      * [context] names the surface the blobs are being read from. It is what authorizes ids the
      * caller does not own — another user's avatar resolves only through
@@ -265,7 +266,8 @@ class BlobStorageController @Inject constructor(
         val owner = owner() ?: return noAccount()
         return repository.getBlobs(blobIds, owner, context).map { blobs ->
             blobs.filterIsInstance<BlobState.Ready>()
-                .associate { it.id.bytes.base58 to it.metadata }
+                .mapNotNull { ready -> ready.metadata?.let { ready.id.bytes.base58 to it } }
+                .toMap()
         }
     }
 

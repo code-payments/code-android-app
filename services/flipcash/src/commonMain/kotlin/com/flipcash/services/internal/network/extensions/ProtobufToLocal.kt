@@ -805,16 +805,17 @@ internal fun EventModel.BlobUpdate.toBlobUpdate(): BlobUpdate {
 }
 
 /**
- * Maps a proto blob to its terminal [BlobState], or null while non-terminal. The sealed model only
- * represents the two outcomes clients act on — READY (metadata populated) and REJECTED (reason
- * present); PENDING/PROCESSING/UNKNOWN carry no client-facing payload, so they collapse to null
- * (callers keep polling / waiting for the next update).
+ * Maps a proto blob to its terminal [BlobState], or null while non-terminal. The status alone
+ * decides, per the cross-platform `blob_status.json` vectors: READY is final with or without
+ * metadata, REJECTED is final with or without a reason, and PENDING/PROCESSING/UNKNOWN (including a
+ * status this client doesn't know) collapse to null, so callers keep polling / waiting for the next
+ * update.
  */
 internal fun com.codeinc.flipcash.gen.blob.v1.Model.Blob.toBlobState(): BlobState? {
     val blobId = BlobId(id.value.toByteArray())
     return when (status.toBlobStatus()) {
         BlobStatus.READY ->
-            if (hasMetadata()) BlobState.Ready(blobId, metadata.toBlobMetadata()) else null
+            BlobState.Ready(blobId, if (hasMetadata()) metadata.toBlobMetadata() else null)
         BlobStatus.REJECTED ->
             BlobState.Rejected(blobId, if (hasRejection()) rejection.toBlobRejection() else UNKNOWN_REJECTION)
         BlobStatus.UNKNOWN,
