@@ -97,7 +97,6 @@ import com.flipcash.app.messenger.internal.screens.profile.GateFunding
 import com.flipcash.features.messenger.R
 import com.getcode.ui.components.toast.ToastBottomClearance
 import com.getcode.ui.components.toast.ToastHorizontalInset
-import com.flipcash.services.models.chat.ChatType
 import com.flipcash.shared.chat.models.ChatActionHandler
 import com.flipcash.services.models.chat.ChatRuleRequirement
 import com.getcode.theme.CodeTheme
@@ -366,11 +365,10 @@ internal fun UserControlBottomBar(
                         // chatType resolves from a local contact lookup, not the network profile, so this
                         // adds no perceptible delay; a tip chat whose identity never resolves flips to the
                         // deactivated bar instead, so this can't hide it forever.
-                        .alpha(
-                            if (state.typingConstraints.resolved &&
-                                state.chatType != ChatType.UNKNOWN
-                            ) 1f else 0f
-                        ),
+                        //
+                        // A group with speaker rules is held until they are checked, so a member they
+                        // keep from speaking never sees the composer before the gate takes its place.
+                        .alpha(if (state.composerRevealed) 1f else 0f),
                     targetState = state.typingConstraints.enabled,
                     // The layout only ever changes on the initial async resolution, which is hidden by
                     // the alpha gate above, so snap rather than crossfade. The SendCashButton's own

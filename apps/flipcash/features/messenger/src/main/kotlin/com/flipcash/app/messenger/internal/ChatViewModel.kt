@@ -819,6 +819,17 @@ internal class ChatViewModel @AssistedInject constructor(
                 reportedTyping
             }
 
+        /**
+         * Whether the composer is drawn, not only measured. It waits for [typingConstraints] and for
+         * the chat kind, so a contact or tip DM reveals in its final form. A group with speaker rules
+         * also waits for [speakerBlockResolved]: until then a null [speakerBlock] means not checked
+         * yet, and a member the rules keep from speaking would see the composer before the gate
+         * took its place.
+         */
+        val composerRevealed: Boolean
+            get() = typingConstraints.resolved && chatType != ChatType.UNKNOWN &&
+                ((subject as? ChatSubject.Group)?.rules == null || speakerBlockResolved)
+
         /** See [ViewerSlice.silence]. */
         val silence: SilenceState?
             get() = viewer.silence

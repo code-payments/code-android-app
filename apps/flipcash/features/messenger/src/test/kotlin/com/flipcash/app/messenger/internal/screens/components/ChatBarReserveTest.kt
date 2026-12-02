@@ -27,6 +27,7 @@ import com.flipcash.app.messenger.internal.withSeparators
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMetadata
+import com.flipcash.services.models.chat.ChatRules
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.shared.chat.ChatMembership
 import com.flipcash.shared.chat.GroupAccess
@@ -52,6 +53,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
@@ -78,18 +81,18 @@ class ChatBarReserveTest {
             ChatViewModel.stateReducer(event, UnreadDividerLifetime.UntilClose)(state)
         }
 
-    private fun membership(isMember: Boolean) = ChatMembership(
+    private fun membership(isMember: Boolean, rules: ChatRules?) = ChatMembership(
         metadata = mockk<ChatMetadata>(relaxed = true) {
             every { this@mockk.chatId } returns this@ChatBarReserveTest.chatId
-            every { rules } returns null
+            every { this@mockk.rules } returns rules
             every { rosterSummary.memberCount } returns 3L
         },
         isMember = isMember,
     )
 
     /** What the view model dispatches when it opens a group the feed holds: the row, then the open. */
-    private fun openedFromFeed(isMember: Boolean = true) = ChatViewModel.State().after(
-        ChatViewModel.Event.OnGroupResolved(membership(isMember)),
+    private fun openedFromFeed(isMember: Boolean = true, rules: ChatRules? = null) = ChatViewModel.State().after(
+        ChatViewModel.Event.OnGroupResolved(membership(isMember, rules)),
         ChatViewModel.Event.OnChatOpened(ChatIdentifier.ByChatId(chatId)),
     )
 
@@ -265,6 +268,26 @@ class ChatBarReserveTest {
         withBar.value = false
         settle()
         assertEquals(drawn, newestRow)
+    }
+
+    @Test
+    fun `a group with no speaker rules shows its composer from the first frame`() {
+        assertTrue(openedFromFeed().composerRevealed)
+    }
+
+    @Test
+    fun `a group with speaker rules holds its composer hidden but measured until they are checked`() {
+        // Until the balance and staff flag are read, a member the rules keep from speaking would see
+        // the composer before the gate took its place.
+        val opened = openedFromFeed(rules = mockk(relaxed = true))
+        assertFalse(opened.composerRevealed)
+
+        val state = mutableStateOf(opened)
+        val drawn = host(state)
+        val checked = ChatViewModel.Event.OnSpeakerBlockResolved(block = null)
+
+        assertEquals(setOf(drawn), positionsAfter(state, checked, typingResolved))
+        assertTrue(state.value.composerRevealed)
     }
 
     private object Unresolved : LinkCardResolution {
