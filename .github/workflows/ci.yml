@@ -41,6 +41,9 @@ jobs:
     name: Unit tests
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
+    # Passing runs take 17-25 min. A hung runner otherwise holds the job for GitHub's 6 h limit
+    # (run 46946252722 lost its runner after 59 min).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
