@@ -36,6 +36,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-24.04 # ruby/setup-ruby has no Ruby 2.7 build for ubuntu-26.04
+    # Passing runs take ~35 min. Without a bound a hung runner holds the job for GitHub's 6 h limit
+    # (run 46758646294 did), and the release job waits on it.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:

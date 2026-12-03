@@ -19,11 +19,16 @@ platform :android do
   desc "Runs all the tests for Flipcash"
     lane :flipcash_tests do
       gradle(
-        task: "generateEmojiList kotlinStorePackageLock jsNodeTest flipcashTestDebug :apps:flipcash:app:lintDebug",
+        task: "generateEmojiList kotlinStorePackageLock jsNodeTest flipcashTestDebug",
         properties: {
           "skipCoverage" => ENV.fetch("SKIP_COVERAGE", "false")
         }
       )
+      # Lint runs in a fresh daemon. In the deploy workflow's single capped (4 GB) daemon it stalled
+      # after the tests, at :apps:flipcash:shared:chat's lintAnalyze tasks, until the 6 h job limit
+      # (runs 46758646294 and 47020516691). ci.yml's separate Lint job passes in minutes.
+      sh("cd .. && ./gradlew --stop")
+      gradle(task: ":apps:flipcash:app:lintDebug")
     end
 
   desc "Run the Maestro E2E suite on a booted emulator (default tag: smoke)"
