@@ -2,7 +2,6 @@ package com.flipcash.app.messenger.internal.screens.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -13,10 +12,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.constrainHeight
 import androidx.paging.compose.LazyPagingItems
 import com.flipcash.shared.chat.models.ChatListItem
@@ -24,14 +23,14 @@ import com.flipcash.shared.chat.models.ChatListItem
 /**
  * Keeps the message a long-press has put in focus where the user left it while the keyboard is up.
  *
- * The conversation is inset by `Modifier.imePadding()`, so opening the keyboard shortens the
- * transcript's viewport from the bottom. The list is `reverseLayout`, i.e. anchored to the bottom,
- * so every row rides up by the keyboard height — far enough that a message part-way up the thread
- * leaves the top of the screen the moment the keyboard opens over it.
+ * Opening the keyboard lifts the input bar, and the transcript's bottom padding grows with it (see
+ * [ComposerInsets]). The list is `reverseLayout`, i.e. anchored to the bottom, so every row rides
+ * up by the keyboard height — far enough that a message part-way up the thread leaves the top of
+ * the screen the moment the keyboard opens over it.
  *
- * The pin hands the list back exactly the height the keyboard took, letting it overflow behind the
- * keyboard: bottom-anchored content then moves down by the same amount it was pushed up and the
- * focused row lands back where it started. [slack] caps that at the room the row had above the
+ * The pin measures the list taller by exactly the padding the keyboard added, letting it overflow
+ * past the bottom of the screen: bottom-anchored content then moves down by the same amount it was
+ * pushed up and the focused row lands back where it started. [slack] caps that at the room the row had above the
  * composer, so a message that was already sitting near the bar rides up with the bar rather than
  * being buried under the keyboard.
  *
@@ -39,8 +38,8 @@ import com.flipcash.shared.chat.models.ChatListItem
  * but it also comes up if the composer is tapped while the selection bar is showing, and a selected
  * message pushed off the top is the same message lost from under the buttons acting on it.
  *
- * The compensation is read in the layout pass ([holdFocusedMessageInPlace]), the same phase
- * `imePadding` resolves in, so the two move together across the IME animation. A counter-scroll
+ * The compensation is read in the layout pass ([holdFocusedMessageInPlace]), the same phase the
+ * list reads its bottom padding in, so the two move together across the IME animation. A counter-scroll
  * driven from an effect would be a frame behind it the whole way down.
  */
 @Stable
@@ -48,10 +47,10 @@ internal class FocusPin {
     var active by mutableStateOf(false)
         private set
 
-    /** Bottom inset at the moment the focus began; only growth beyond this has to be cancelled. */
-    private var imeAtStart by mutableIntStateOf(0)
-
-    /** The list's own bottom padding at the moment the focus began; see [compensation]. */
+    /**
+     * The list's bottom padding at the moment the focus began; only growth beyond this has to be
+     * cancelled. See [compensation].
+     */
     private var bottomPadAtStart by mutableIntStateOf(0)
 
     /**
@@ -65,8 +64,7 @@ internal class FocusPin {
     /** What the pin is still handing back after a focus ends, on its way to nothing. See [release]. */
     private val unwind = Animatable(0f)
 
-    suspend fun arm(imeBottom: Int, bottomPad: Int, slackPx: Int) {
-        imeAtStart = imeBottom
+    suspend fun arm(bottomPad: Int, slackPx: Int) {
         bottomPadAtStart = bottomPad
         slack = slackPx.coerceAtLeast(0)
         active = true
@@ -87,8 +85,8 @@ internal class FocusPin {
      * transcript a keyboard's worth of history later, when the keyboard closes and the height comes
      * back with the scroll offset still carrying it.
      */
-    suspend fun release(imeBottom: Int, bottomPad: Int) {
-        val carried = compensation(imeBottom, bottomPad).toFloat()
+    suspend fun release(bottomPad: Int) {
+        val carried = compensation(bottomPad).toFloat()
         // Ordered so the measured height never changes across the handover: still the same number,
         // read from the other branch.
         unwind.snapTo(carried)
@@ -99,17 +97,14 @@ internal class FocusPin {
     /**
      * Extra height the list needs right now to hold the focused row still, in px.
      *
-     * Two things move the row when the keyboard opens, and both are measured from the start of the
-     * focus. The keyboard shortens the list, lifting the bottom-anchored content by its height. The
-     * input bar the list is padded for gets shorter at the same time: it is inside the scaffold's
-     * `imePadding`, and its own `navigationBarsPadding` subtracts insets already consumed there, so
-     * the navigation bar it was padding for goes to zero the moment the keyboard covers it. Less
-     * bottom padding drops the content back down by that much. Handing back the sum of the two
-     * cancels both; correcting only for the keyboard leaves the row sitting a navigation bar low.
+     * The list's [bottomPad] covers the input bar and how far the keyboard has lifted it, so its
+     * growth since the start of the focus is exactly how far the bottom-anchored content has been
+     * pushed up. That growth is not just the keyboard's height: the bar gives back the part of the
+     * navigation bar it sank into as the keyboard covers it.
      */
-    fun compensation(imeBottom: Int, bottomPad: Int): Int =
+    fun compensation(bottomPad: Int): Int =
         if (active) {
-            ((imeBottom - imeAtStart) + (bottomPad - bottomPadAtStart)).coerceIn(0, slack)
+            (bottomPad - bottomPadAtStart).coerceIn(0, slack)
         } else {
             unwind.value.toInt()
         }
@@ -130,11 +125,10 @@ internal fun rememberFocusPin(
     listState: LazyListState,
     messages: LazyPagingItems<ChatListItem>,
     focusedMessageId: Long?,
-    imeInsets: WindowInsets,
-    bottomPadPx: Int,
+    bottomPadPx: () -> Int,
 ): FocusPin {
     val pin = remember { FocusPin() }
-    val density = LocalDensity.current
+    val currentBottomPadPx by rememberUpdatedState(bottomPadPx)
 
     LaunchedEffect(focusedMessageId) {
         if (focusedMessageId != null) {
@@ -144,12 +138,11 @@ internal fun rememberFocusPin(
             // composer, so that distance is the gap between the row and the bar.
             val row = listState.layoutInfo.rowFor(messages, focusedMessageId)
             pin.arm(
-                imeBottom = imeInsets.getBottom(density),
-                bottomPad = bottomPadPx,
+                bottomPad = currentBottomPadPx(),
                 slackPx = row?.offset ?: 0,
             )
         } else if (pin.active) {
-            pin.release(imeInsets.getBottom(density), bottomPadPx)
+            pin.release(currentBottomPadPx())
         }
     }
 
@@ -158,16 +151,16 @@ internal fun rememberFocusPin(
 
 /**
  * Measures the transcript [FocusPin.compensation] px taller than it reports, so its bottom-anchored
- * content extends behind the keyboard instead of being pushed up by it. The overflow is only ever
- * the strip the keyboard covers, so nothing lands where it can be seen.
+ * content extends past the bottom of the screen instead of being pushed up by the keyboard. The
+ * overflow is only ever padding the keyboard added, so nothing lands where it can be seen.
+ * [bottomPadPx] is read here, while measuring, so the list and the pin see the same frame.
  */
 internal fun Modifier.holdFocusedMessageInPlace(
     pin: FocusPin,
-    imeInsets: WindowInsets,
-    bottomPadPx: Int,
+    bottomPadPx: () -> Int,
 ): Modifier =
     layout { measurable, constraints ->
-        val extra = pin.compensation(imeInsets.getBottom(this), bottomPadPx)
+        val extra = pin.compensation(bottomPadPx())
         val placeable = measurable.measure(
             constraints.copy(
                 minHeight = constraints.minHeight + extra,

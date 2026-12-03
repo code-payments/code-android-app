@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
@@ -55,11 +54,14 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -137,6 +139,7 @@ internal fun UserControlBottomBar(
     onAction: ChatActionHandler,
     dispatch: (ChatViewModel.Event) -> Unit,
     topBarHeight: Dp = 0.dp,
+    insets: ComposerInsets = rememberComposerInsets(),
 ) {
     if (state.isAnonymous) {
         DeactivatedChatBottomBar()
@@ -260,13 +263,18 @@ internal fun UserControlBottomBar(
     val context = LocalContext.current
     LaunchedEffect(Unit) { deleteLeftoverCaptures(context) }
 
-    LaunchedEffect(keyboard.visible) {
-        if (!keyboard.visible) {
-            // Back with the keyboard up goes to the keyboard, not the menu: closing the keyboard
-            // closes the menu with it rather than leaving it floating over the bar. The camera card
-            // stays: asking for the camera permission takes the keyboard down for a moment.
-            if (attachPhase == AttachPhase.Menu) attachPhase = AttachPhase.Collapsed
-            dispatch(ChatViewModel.Event.OnStopMessageInput)
+    // Collected rather than keyed on: a key read here would recompose the whole bar on the first
+    // frame of every keyboard animation.
+    val latestDispatch by rememberUpdatedState(dispatch)
+    LaunchedEffect(keyboard) {
+        snapshotFlow { keyboard.visible }.collect { visible ->
+            if (!visible) {
+                // Back with the keyboard up goes to the keyboard, not the menu: closing the keyboard
+                // closes the menu with it rather than leaving it floating over the bar. The camera
+                // card stays: asking for the camera permission takes the keyboard down for a moment.
+                if (attachPhase == AttachPhase.Menu) attachPhase = AttachPhase.Collapsed
+                latestDispatch(ChatViewModel.Event.OnStopMessageInput)
+            }
         }
     }
 
@@ -297,24 +305,21 @@ internal fun UserControlBottomBar(
         ) {
             // Compact at rest: with the keyboard down the composer sits narrower and a little lower, into
             // the navigation bar's inset, and opens out to the normal margins as the keyboard comes up.
-            // Only once there is a composer; the full-width Send Cash button keeps its width.
-            //
-            // Tracks how far open the keyboard is rather than springing on a keyboard up/down flag, so
-            // the bar changes size in step with the keyboard's own motion: not ahead of it (a flag that
-            // flips as the hide starts), and not after it (one that waits for the hide to finish).
-            val keyboardOpen = keyboardOpenFraction()
+            // Only once there is a composer; the full-width Send Cash button keeps its width. The
+            // margins and the drop follow the keyboard frame by frame through [insets], read while
+            // laying out, so the bar does not recompose as the keyboard moves.
             val hasComposer = state.typingConstraints.enabled
-            val sideInset = composerSideInset(hasComposer, keyboardOpen)
-            val composerInsets = rememberComposerInsets()
-            val restingDrop = if (hasComposer) lerp(CodeTheme.dimens.staticGrid.x2, 0.dp, keyboardOpen) else 0.dp
-            // The part of the navigation bar's inset the keyboard isn't covering, so the bar only sinks
-            // into it once the keyboard has cleared it.
-            val restingRoom = WindowInsets.navigationBars.exclude(WindowInsets.ime)
+            DisposableEffect(insets, hasComposer) {
+                insets.sinksIntoNavigation = hasComposer
+                onDispose { insets.sinksIntoNavigation = false }
+            }
             // Toasts rest above the composer and as wide as its row, rather than the tab bar's. The
             // bar's measured height includes the padding above the composer, which the host's own
-            // gap replaces.
+            // gap replaces. The host reads the row's margin while laying out, so the toast widens and
+            // narrows with the composer through the keyboard's frames without recomposing.
+            val density = LocalDensity.current
             ToastBottomClearance((buttonHeight - composerBarVerticalPadding).coerceAtLeast(0.dp))
-            ToastHorizontalInset(sideInset)
+            ToastHorizontalInset { with(insets) { sidePx(hasComposer) } }
             ChatUpdateToast(enabled = hasComposer)
             Box {
                 // The transcript runs under the bar and dissolves into the background here, from the
@@ -325,10 +330,18 @@ internal fun UserControlBottomBar(
                 // its children, so a height read back from the previous frame held the bar one frame
                 // taller whenever it shrank. The scaffold bottom-aligns the bar from that height, so the
                 // composer stepped off its rest position and back as a card above it left.
+                //
+                // The bar keeps its resting height whatever the keyboard does and reaches behind it
+                // while it is up, so the fade is cut to the part above the keyboard.
                 val fadeColor = CodeTheme.colors.background
                 Box(
                     modifier = Modifier
                         .matchParentSize()
+                        .layout { measurable, constraints ->
+                            val height = with(insets) { fadeHeightPx(constraints.maxHeight) }
+                            val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                            layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, 0) }
+                        }
                         .drawWithGradient(
                             brush = { startY, endY -> composerFade(fadeColor, startY, endY) },
                             startY = { 0f },
@@ -337,11 +350,12 @@ internal fun UserControlBottomBar(
                 AnimatedContent(
                     modifier = Modifier
                         .measured { buttonHeight = it.height }
-                        // Reports itself shorter by the drop and lets the controls run past its bottom
-                        // edge, so the bar sits that far into the navigation bar's inset and the
-                        // transcript's bottom padding (measured from this height) follows it down.
+                        // Reports itself shorter by the resting drop and lets the controls run past its
+                        // bottom edge, so at rest the bar sits that far into the navigation bar's inset.
+                        // The height stays the same while the keyboard moves: the screen lifts the bar
+                        // by [ComposerInsets.liftPx], which gives the drop back as the keyboard opens.
                         .layout { measurable, constraints ->
-                            val drop = restingDrop.roundToPx().coerceAtMost(restingRoom.getBottom(this))
+                            val drop = with(insets) { restDropPx(insets.sinksIntoNavigation) }
                             val placeable = measurable.measure(constraints)
                             layout(placeable.width, (placeable.height - drop).coerceAtLeast(0)) {
                                 placeable.place(0, 0)
@@ -389,16 +403,21 @@ internal fun UserControlBottomBar(
                         // that is very likely scrolled off screen.
                         val accessories = composerAccessories(state, canType)
                         val divider = CodeTheme.dimens.border
+                        // The keyboard's share of the screen, at the end it is held at or headed for
+                        // rather than frame by frame: the cap changes once per show or hide.
+                        val keyboardLift = with(density) { with(insets) { heldLiftPx() }.toDp() }
                         val mentionRows = mentionRowCap(
                             replyOpen = accessories.any { it is ComposerAccessory.Reply },
-                            // What the transcript and the list share: the screen less the top bar and
-                            // the rest of this bar (the reply strip, input row and their padding).
-                            roomAboveComposer = screenHeight - topBarHeight - (buttonHeight - mentionListHeight),
+                            // What the transcript and the list share: the screen less the top bar, the
+                            // keyboard and the rest of this bar (the reply strip, input row and their
+                            // padding).
+                            roomAboveComposer = screenHeight - topBarHeight -
+                                (buttonHeight + keyboardLift - mentionListHeight),
                             listHeight = { rows -> mentionListHeight(rows, divider) },
                         )
                         ComposerAccessoryStack(
                             accessories = accessories,
-                            sideInset = sideInset,
+                            sidePadding = Modifier.composerSidePadding(insets, hasComposer),
                             mentionRows = mentionRows,
                             hazeState = hazeState,
                             dispatch = dispatch,
@@ -430,13 +449,13 @@ internal fun UserControlBottomBar(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = sideInset),
+                                    .composerSidePadding(insets, hasComposer),
                             ) { if (state.editing != null) cancelEdit() else sendCash() }
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .composerSidePadding(composerInsets, hasComposer),
+                                .composerSidePadding(insets, hasComposer),
                         ) {
                             if (canType) {
                                 val linkCard = state.composerLink
@@ -696,39 +715,128 @@ internal val composerBarVerticalPadding: Dp
     @Composable get() = CodeTheme.dimens.staticGrid.x3
 
 /**
- * The margin either side of the bar. Compact at rest once there is a composer, opening out to the
- * normal inset as the keyboard ([keyboardOpen], 0 to 1) comes up. The `$` button's trailing edge sits
- * this far from the screen edge. Composition-phase: the accessory cards use it; the input row and the
- * jump-to-bottom button use [ComposerInsets] instead, which is read while laying out.
- */
-@Composable
-internal fun composerSideInset(hasComposer: Boolean, keyboardOpen: Float): Dp {
-    val compactInset = CodeTheme.dimens.staticGrid.x6.coerceAtLeast(CodeTheme.dimens.inset)
-    return if (hasComposer) lerp(compactInset, CodeTheme.dimens.inset, keyboardOpen) else CodeTheme.dimens.inset
-}
-
-/**
- * The composer's side margin, readable in the layout phase. The bar's input row and the
- * jump-to-bottom button both place from this one value, so a keyboard animation frame moves them
- * together instead of each picking it up through its own recomposition.
+ * Where the composer sits as the keyboard moves, readable in the layout and draw phases.
+ *
+ * The screen is not inset by the keyboard: the bar keeps one height whatever the keyboard does and
+ * is lifted by [liftPx] instead, and the transcript's bottom padding grows by the same amount. A
+ * keyboard frame then moves the bar, the list's content and the jump-to-bottom button by placement
+ * and measurement alone, with nothing recomposing; an inset that shrank the screen changed the
+ * scaffold's constraints every frame, which recomposed the bar and the transcript with it.
+ *
+ * Every value here reads the keyboard at the call site's phase, so read them while laying out or
+ * drawing, never in composition, or the reader recomposes on every frame of the animation.
  */
 @Stable
 internal class ComposerInsets(
     private val ime: WindowInsets,
     private val imeSource: WindowInsets,
     private val imeTarget: WindowInsets,
+    private val navigation: WindowInsets,
     private val compact: Dp,
     private val normal: Dp,
+    private val restDrop: Dp,
 ) {
-    /** The margin in px, with the keyboard's animation state read at the call site's phase. */
-    fun Density.sidePx(hasComposer: Boolean): Int {
-        if (!hasComposer) return normal.roundToPx()
+    /**
+     * Whether the bar on screen is the composer, which sinks [restDrop] into the navigation bar's
+     * inset while the keyboard is down. Set by the composer while it is composed; the gate and
+     * deactivated bars sit on the inset instead.
+     */
+    var sinksIntoNavigation by mutableStateOf(false)
+
+    /**
+     * How far open the keyboard is, from 0 (down) to 1 (fully up), following its show and hide
+     * animations frame by frame. The bar changes in step with the keyboard's own motion this way:
+     * not ahead of it (a flag that flips as the hide starts), and not after it (one that waits for
+     * the hide to finish).
+     */
+    fun Density.openFraction(): Float {
         val now = ime.getBottom(this)
         val full = maxOf(imeSource.getBottom(this), imeTarget.getBottom(this), now)
-        val open = if (full <= 0) 0f else now.toFloat() / full
-        return lerp(compact, normal, open).roundToPx()
+        return if (full <= 0) 0f else now.toFloat() / full
+    }
+
+    /**
+     * The margin either side of the bar, in px. Compact at rest once there is a composer, opening
+     * out to the normal inset as the keyboard comes up. The `$` button's trailing edge sits this far
+     * from the screen edge.
+     */
+    fun Density.sidePx(hasComposer: Boolean): Int {
+        if (!hasComposer) return normal.roundToPx()
+        return lerp(compact, normal, openFraction()).roundToPx()
+    }
+
+    /** How far the composer reports itself shorter than its controls, at rest. */
+    fun Density.restDropPx(hasComposer: Boolean): Int =
+        if (hasComposer) minOf(restDrop.roundToPx(), navigation.getBottom(this)) else 0
+
+    /**
+     * How far the composer sits into the navigation bar's inset right now: [restDrop] with the
+     * keyboard down, none with it up, and never more than the part of the inset the keyboard isn't
+     * covering, so the bar only sinks into it once the keyboard has cleared it.
+     */
+    fun Density.dropPx(hasComposer: Boolean): Int {
+        if (!hasComposer) return 0
+        val uncovered = (navigation.getBottom(this) - ime.getBottom(this)).coerceAtLeast(0)
+        return minOf(lerp(restDrop, 0.dp, openFraction()).roundToPx(), uncovered)
+    }
+
+    /** How far the bar is lifted off its resting place right now, in px. See [composerLiftPx]. */
+    fun Density.liftPx(): Int = composerLiftPx(
+        ime = ime.getBottom(this),
+        navigation = navigation.getBottom(this),
+        restDrop = restDropPx(sinksIntoNavigation),
+        drop = dropPx(sinksIntoNavigation),
+    )
+
+    /**
+     * How much of a bar [barHeight] px tall, lifted by [liftPx], is above the keyboard. The bar
+     * keeps its resting height, so while the keyboard is up it reaches down behind it.
+     */
+    fun Density.fadeHeightPx(barHeight: Int): Int =
+        (barHeight + liftPx() - ime.getBottom(this)).coerceIn(0, barHeight)
+
+    /**
+     * How far the bar and the content it covers reach up from the bottom of the screen: the bar's
+     * resting [barHeight] plus its [liftPx]. The transcript pads its bottom by this much.
+     */
+    fun Density.coveredPx(barHeight: Int): Int = barHeight + liftPx()
+
+    /** The keyboard's height right now, in px. */
+    fun Density.keyboardPx(): Int = ime.getBottom(this)
+
+    /**
+     * The lift the bar has with the keyboard fully up, or with it down once it is closing or closed:
+     * the larger end of the current animation, so a closing keyboard still counts until it is gone.
+     * Changes when an animation starts or ends rather than every frame, so it can be read in
+     * composition.
+     */
+    @OptIn(ExperimentalLayoutApi::class)
+    fun Density.heldLiftPx(): Int {
+        val held = maxOf(imeSource.getBottom(this), imeTarget.getBottom(this))
+        val restDrop = restDropPx(sinksIntoNavigation)
+        return composerLiftPx(
+            ime = held,
+            navigation = navigation.getBottom(this),
+            restDrop = restDrop,
+            drop = if (held > 0) 0 else restDrop,
+        )
     }
 }
+
+/**
+ * How far the bar is lifted off the bottom of the screen, in px.
+ *
+ * The bar reports its resting height: its controls, its padding and the whole navigation bar's
+ * inset, less the [restDrop] it sinks into that inset. Above the keyboard it needs the keyboard's
+ * height instead of the navigation bar's, so the lift is how far the keyboard rises past the
+ * navigation bar, plus whatever of the resting drop the bar has given back ([restDrop] − [drop]).
+ *
+ * The bar then sits exactly where it sat when the screen was inset by the keyboard: there it was
+ * pushed up by [ime] and padded for the uncovered part of the navigation bar, `max(navigation − ime,
+ * 0)`, less [drop]. Resting height plus lift comes to the same total.
+ */
+internal fun composerLiftPx(ime: Int, navigation: Int, restDrop: Int, drop: Int): Int =
+    maxOf(ime, navigation) - navigation + restDrop - drop
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -736,10 +844,23 @@ internal fun rememberComposerInsets(): ComposerInsets {
     val ime = WindowInsets.ime
     val source = WindowInsets.imeAnimationSource
     val target = WindowInsets.imeAnimationTarget
+    val navigation = WindowInsets.navigationBars
     val compact = CodeTheme.dimens.staticGrid.x6.coerceAtLeast(CodeTheme.dimens.inset)
     val normal = CodeTheme.dimens.inset
-    return remember(ime, source, target, compact, normal) { ComposerInsets(ime, source, target, compact, normal) }
+    val restDrop = CodeTheme.dimens.staticGrid.x2
+    return remember(ime, source, target, navigation, compact, normal, restDrop) {
+        ComposerInsets(ime, source, target, navigation, compact, normal, restDrop)
+    }
 }
+
+/** Places the bar [ComposerInsets.liftPx] above its resting place, resolved while placing. */
+internal fun Modifier.liftedWithKeyboard(insets: ComposerInsets): Modifier =
+    layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) {
+            placeable.place(0, -with(insets) { liftPx() })
+        }
+    }
 
 /** Horizontal padding of [ComposerInsets.sidePx], resolved while laying out. */
 internal fun Modifier.composerSidePadding(insets: ComposerInsets, hasComposer: Boolean): Modifier =
@@ -771,21 +892,4 @@ internal fun Modifier.alignedToDollarColumn(
     layout(placeable.width, placeable.height) {
         placeable.place(if (layoutDirection == LayoutDirection.Rtl) end else -end, 0)
     }
-}
-
-/**
- * How far open the keyboard is, from 0 (down) to 1 (fully up), following its show and hide
- * animations frame by frame.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun keyboardOpenFraction(): Float {
-    val density = LocalDensity.current
-    val now = WindowInsets.ime.getBottom(density)
-    val full = maxOf(
-        WindowInsets.imeAnimationSource.getBottom(density),
-        WindowInsets.imeAnimationTarget.getBottom(density),
-        now,
-    )
-    return if (full <= 0) 0f else now.toFloat() / full
 }

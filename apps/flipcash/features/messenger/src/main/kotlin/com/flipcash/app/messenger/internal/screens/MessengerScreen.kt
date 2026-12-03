@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -40,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +97,8 @@ import com.flipcash.app.messenger.internal.pins.PinBar
 import com.flipcash.app.messenger.internal.screens.components.ReturnToChatChip
 import com.flipcash.app.messenger.internal.screens.components.MessageList
 import com.flipcash.app.messenger.internal.screens.components.UserControlBottomBar
+import com.flipcash.app.messenger.internal.screens.components.liftedWithKeyboard
+import com.flipcash.app.messenger.internal.screens.components.rememberComposerInsets
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.BlurredContent
@@ -578,12 +580,15 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // The top bar's trailing slot, where the expanded deck puts its close button.
     var deckCloseAnchor by remember { mutableStateOf<Rect?>(null) }
 
+    // The bottom bar rides the keyboard by a placement offset and the list's bottom padding
+    // follows it at layout, so a keyboard frame never changes the scaffold's constraints and
+    // recomposes neither the bars nor the transcript.
+    val composerInsets = rememberComposerInsets()
+
     RequestDeckLayout(modifier = Modifier.fillMaxSize()) {
     CodeScaffold(
-        // The input bar rides the keyboard; the message list is inset by it either way.
         // The expanded request deck raises its cards over the whole screen, the bars included.
         modifier = Modifier
-            .imePadding()
             .chatBackdrop(behind = deckExpanded, animationSpec = deckBackdropSpec(deckExpanded)),
         // The list runs the full height and passes under both bars, each of which fades it out
         // against the background at its own edge.
@@ -741,7 +746,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             // as its rows are, and a tap on it dismisses the selection as a tap on them does. An
             // edit raises a message too, but it is the composer doing the editing, so it stays sharp.
             val behindBackdrop = state.selection != null && state.editing == null
-            Box {
+            Box(modifier = Modifier.liftedWithKeyboard(composerInsets)) {
                 Box(modifier = Modifier.chatBackdrop(behind = behindBackdrop)) {
                     UserControlBottomBar(
                         state = state,
@@ -749,6 +754,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                         onAction = chatActionHandler,
                         dispatch = viewModel::dispatchEvent,
                         topBarHeight = barHeight,
+                        insets = composerInsets,
                     )
                 }
                 if (behindBackdrop) {
@@ -765,6 +771,16 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             }
         },
     ) { overlapPadding ->
+        // The bar's top edge: its resting height plus however far the keyboard has lifted it.
+        val transcriptDensity = LocalDensity.current
+        val barRestHeight = overlapPadding.calculateBottomPadding()
+        val transcriptBottomPx: () -> Int = remember(transcriptDensity, barRestHeight, composerInsets) {
+            {
+                with(transcriptDensity) {
+                    with(composerInsets) { coveredPx(barRestHeight.roundToPx()) }
+                }
+            }
+        }
         // The transcript and the info card go behind a blur together, because they are one surface
         // to the reader: legible metadata over an unreadable conversation would be the gate half
         // open. The title bar stays sharp — it is how a non-member knows what they are looking at.
@@ -792,7 +808,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                             .chatPhotoTranscript(
                                 sources = photoSources,
                                 top = barHeight,
-                                bottom = overlapPadding.calculateBottomPadding(),
+                                bottomPx = transcriptBottomPx,
                             ),
                         state = state,
                         contentPadding = overlapPadding,
@@ -825,6 +841,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                                 }
                             }
                         },
+                        composerInsets = composerInsets,
                     )
                 }
             }
@@ -890,7 +907,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             requestPayState.open ||
             deckExpanded,
     )
-    ChatCashBillEffect(viewModel = viewModel, nothingOnTop = nothingOnTop, keyboardUp = keyboard.visible)
+    ChatCashBillEffect(viewModel = viewModel, nothingOnTop = nothingOnTop, keyboardUp = { keyboard.visible })
 
     openPhoto?.let { opened ->
         // The bubble the photo opened from is a snapshot; the strip highlights the live picks.
