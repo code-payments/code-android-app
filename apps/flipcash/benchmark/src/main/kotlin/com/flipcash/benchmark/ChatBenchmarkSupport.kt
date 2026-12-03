@@ -6,6 +6,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.Until
+import org.junit.Assume.assumeTrue
 
 /**
  * Navigation shared by the chat frame-timing benchmarks.
@@ -24,12 +25,15 @@ internal object ChatBenchmark {
     const val OPEN_TIMEOUT = 15_000L
     const val MESSAGE_LIST = "chat_message_list"
 
+    /** Skips the test, rather than failing it, when no chat is named, so a whole-module run still passes. */
     val chatTitle: String
-        get() = requireNotNull(
-            InstrumentationRegistry.getArguments().getString("CHAT_TITLE")
+        get() {
+            val title = InstrumentationRegistry.getArguments().getString("CHAT_TITLE")
                 ?.replace('_', ' ')
-                ?.takeIf { it.isNotBlank() },
-        ) { "Pass the chat to open as the CHAT_TITLE instrumentation argument" }
+                ?.takeIf { it.isNotBlank() }
+            assumeTrue("Pass the chat to open as the CHAT_TITLE instrumentation argument", title != null)
+            return title!!
+        }
 }
 
 /**
