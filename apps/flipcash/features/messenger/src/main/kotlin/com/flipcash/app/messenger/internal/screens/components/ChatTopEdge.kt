@@ -10,14 +10,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.ceil
+import kotlin.math.min
 import android.graphics.BlendMode as AndroidBlendMode
 import android.graphics.Color as AndroidColor
 
@@ -125,8 +132,14 @@ internal object ChatTopEdge {
     }
 
     /**
-     * Blurs the top [height] of whatever this is applied to, easing back to sharp over that
-     * distance — the counterpart of iOS's `topEdgeEffect.style = .soft`.
+     * Blurs the top [hold] of whatever this is applied to, easing back to sharp over [BlurTail]
+     * — the counterpart of iOS's `topEdgeEffect.style = .soft`.
+     *
+     * Only a band at the top goes through the effect. A `RenderEffect` renders its whole layer
+     * offscreen and filters every pixel of it, so on the transcript itself the GPU blurred and
+     * masked the full screen each frame to change only the band. Instead the content is recorded
+     * once and drawn twice: as it is below the band's edge, and above it through the effect, in a
+     * layer only as tall as the band.
      *
      * `RenderEffect` arrived in API 31, so below that the fade is on its own. That is the same
      * trade the platform makes elsewhere, and the fade alone still keeps an amount out of the status
@@ -141,10 +154,30 @@ internal object ChatTopEdge {
         val radiusPx = with(density) { BlurRadius.toPx() }
         if (holdPx <= 0f || radiusPx <= 0f) return this
         val effect = remember(holdPx, tailPx, radiusPx) { softTopEdgeEffect(holdPx, tailPx, radiusPx) }
+        val content = rememberGraphicsLayer()
+        val band = rememberGraphicsLayer()
+        // Whole pixels, so the two clips below meet without a seam or an overlap. Past hold + tail
+        // the effect hands the content back untouched, so rounding up changes nothing.
+        val edgePx = ceil(holdPx + tailPx)
+        // The blurred copy just above the edge reads content from below it. Without that content
+        // in the band, the blur would clamp to the band's bottom row there instead. Android turns a
+        // radius into a sigma of 0.577 r + 0.5 and the kernel reaches three sigma, under 2 r.
+        val bandPx = edgePx + ceil(2f * radiusPx)
         return graphicsLayer {
-            renderEffect = effect
             // The blur samples beyond the layer without this, dragging the bars' pixels inward.
             clip = true
+        }.drawWithContent {
+            val bandHeight = min(bandPx, size.height).toInt()
+            if (bandHeight <= 0) {
+                drawContent()
+                return@drawWithContent
+            }
+            content.record { this@drawWithContent.drawContent() }
+            band.clip = true
+            band.renderEffect = effect
+            band.record(size = IntSize(size.width.toInt(), bandHeight)) { drawLayer(content) }
+            clipRect(top = edgePx) { drawLayer(content) }
+            clipRect(bottom = edgePx) { drawLayer(band) }
         }
     }
 
