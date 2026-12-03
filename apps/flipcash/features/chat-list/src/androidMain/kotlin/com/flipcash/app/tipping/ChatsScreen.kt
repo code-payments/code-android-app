@@ -3,6 +3,7 @@ package com.flipcash.app.tipping
 
 import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import com.flipcash.app.tipping.internal.components.ChatListMoreButton
 import com.flipcash.app.tipping.internal.components.ChatSelectionTopBar
 import com.flipcash.app.tipping.internal.components.SelectionArchiveAction
@@ -24,6 +25,7 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.chat.ChatIdentifier
+import com.flipcash.app.core.data.isLoading
 import com.flipcash.app.tipping.internal.HiltChatsViewModel
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_undo
@@ -70,6 +72,11 @@ fun ChatsScreen() {
             }
         }
     }
+
+    // Under the Group Money shell a signed-in cold launch lands here, so this tab reports the launch
+    // fully drawn once the list leaves Loading: rows, or the empty state (a failed sync shows as
+    // empty). With an empty cache that waits for the first feed sync. Only the first report counts.
+    ReportDrawnWhen { !state.chats.isLoading() }
 
     // Close or system back leaves select mode; deselecting the last row does not.
     BackHandler(enabled = state.isSelecting) { viewModel.endSelection() }
