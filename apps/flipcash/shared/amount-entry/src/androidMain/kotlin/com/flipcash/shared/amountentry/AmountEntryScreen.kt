@@ -17,6 +17,7 @@ import com.flipcash.app.core.ui.LargeAmountField
 import com.flipcash.app.core.ui.ConfirmationStyle
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.SlideToConfirm
+import com.getcode.ui.core.drawnMarker
 import com.getcode.ui.theme.ButtonState
 import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
@@ -88,7 +89,15 @@ fun AmountEntryScreen(
         AmountWithKeypad(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                // Timed by the screen-open benchmark: the amount reads with its currency symbol.
+                .then(
+                    if (delegateState.currency.selected != null) {
+                        Modifier.drawnMarker("amount_entry_content")
+                    } else {
+                        Modifier
+                    },
+                ),
             decimalPlaces = delegateState.currency.fractionUnits,
             accessory = accessory,
             onNumberPressed = { controller.onNumber(it) },

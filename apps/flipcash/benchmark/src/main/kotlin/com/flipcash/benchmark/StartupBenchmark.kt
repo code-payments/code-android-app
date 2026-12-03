@@ -2,6 +2,7 @@ package com.flipcash.benchmark
 
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
+import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingLegacyMetric
 import androidx.benchmark.macro.StartupTimingMetric
@@ -14,6 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+@OptIn(ExperimentalMetricApi::class)
 @RunWith(AndroidJUnit4::class)
 @LargeTest
 class StartupBenchmark {
@@ -44,18 +46,24 @@ class StartupBenchmark {
         rule.measureRepeated(
             packageName = "com.flipcash.app.android",
             // Legacy reads the ActivityManager logcat lines; StartupTimingMetric reads the
-            // trace and is the one that reports timeToFullDisplayMs.
-            metrics = listOf(StartupTimingMetric(), StartupTimingLegacyMetric()),
+            // trace and reports timeToFullDisplayMs when the app calls reportFullyDrawn.
+            // LaunchContentMetric times launch to the first Groups row from its draw marker.
+            metrics = listOf(
+                StartupTimingMetric(),
+                StartupTimingLegacyMetric(),
+                LaunchContentMetric("launchToChatList", content = "chat_list_row"),
+            ),
             compilationMode = compilationMode,
             iterations = 5,
             startupMode = StartupMode.COLD,
         ) {
             pressHome()
             startActivityAndWait()
-            // startActivityAndWait returns at first display. Without this the trace can stop
-            // before the wallet reports fully drawn and TTFD goes missing. Bounded, so a launch
-            // that lands somewhere else (logged out) costs one timeout rather than hanging.
-            device.wait(Until.hasObject(By.res("wallet_content")), FULL_DISPLAY_TIMEOUT)
+            // startActivityAndWait returns at first display. A signed-in cold launch opens on
+            // Groups, so wait for its chat rows; without this the trace can stop before the list
+            // draws. Bounded, so a launch that lands somewhere else (logged out) costs one timeout
+            // rather than hanging.
+            device.wait(Until.hasObject(By.res("send_contact_row")), FULL_DISPLAY_TIMEOUT)
         }
     }
 

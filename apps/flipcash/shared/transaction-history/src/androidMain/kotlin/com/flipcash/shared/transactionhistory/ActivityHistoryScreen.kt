@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -24,6 +25,7 @@ import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.TopScrollEdge
+import com.getcode.ui.core.drawnMarker
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.theme.ScaffoldBarPlacement
 import dev.chrisbanes.haze.hazeSource
@@ -60,6 +62,7 @@ fun ActivityHistoryScreen() {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("activity_history_list")
                     .hazeSource(hazeState),
                 state = listState,
                 contentPadding = PaddingValues(
@@ -75,7 +78,7 @@ fun ActivityHistoryScreen() {
                     val item = items[index] ?: return@items
                     ActivityFeedRow(
                         item = item,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().drawnMarker("activity_row"),
                         onClick = { scope.launch { navigator.push(viewModel.routeFor(item)) } },
                     )
                 }

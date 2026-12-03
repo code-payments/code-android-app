@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.getcode.ui.core.drawnMarker
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,6 +55,7 @@ fun ChatListRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("send_contact_row")
+                .drawnMarker("chat_list_row")
                 .then(
                     if (onLongClick != null) {
                         Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick)

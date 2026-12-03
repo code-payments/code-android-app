@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.outlined.MicOff
+import com.getcode.ui.core.drawnMarker
 import dev.chrisbanes.haze.HazeState
 import androidx.compose.ui.text.style.TextAlign
 import kotlin.time.Duration.Companion.minutes
@@ -220,7 +221,8 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
                     .verticalScroll(scrollState)
                     // At least a screen tall, so a short page can hold Leave Chat to the bottom.
                     .heightIn(min = maxHeight)
-                    .padding(bottom = clearance),
+                    .padding(bottom = clearance)
+                    .then(if (group != null && namesReady) Modifier.drawnMarker("group_profile_content") else Modifier),
             ) {
                 ProfileHeader(
                     cover = group?.coverPicture,

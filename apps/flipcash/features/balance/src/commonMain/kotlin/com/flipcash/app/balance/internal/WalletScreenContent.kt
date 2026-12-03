@@ -79,6 +79,7 @@ import com.flipcash.shared.transactionhistory.recentActivitySection
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.TopScrollEdge
+import com.getcode.ui.core.drawnMarker
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.theme.ScaffoldBarPlacement
@@ -265,7 +266,8 @@ private fun WalletBody(
         // condition as ReportDrawnWhenSeam above, so the trace stays open exactly as long as the report.
         modifier = listModifier
             .fillMaxSize()
-            .testTag("wallet_content"),
+            .testTag("wallet_content")
+            .drawnMarker("wallet_content"),
         contentPadding = PaddingValues(
             top = listTop,
             start = CodeTheme.dimens.inset,

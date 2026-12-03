@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
+import com.getcode.ui.core.drawnMarker
 import com.getcode.navigation.results.NavResultKey
 import com.getcode.navigation.results.NavigationRetVal
 import java.lang.reflect.ParameterizedType
@@ -33,6 +34,9 @@ enum class NavMetadataKeys(val key: String, ) {
  * ([screenRootTag], e.g. `AppRoute.Menu.Settings` → `settings_screen`); pass an explicit
  * [testTag] only when a route needs an id that differs from its type name.
  *
+ * The same box writes a `Drawn:<tag>` trace section on its first frame ([drawnMarker]), which the
+ * screen-open benchmarks time a route by.
+ *
  * Keeping the tag here — at the one place every route is registered — means screen-root
  * test anchors live in a single file and can't drift out of sync with the screens.
  *
@@ -46,7 +50,7 @@ inline fun <reified T : NavKey> EntryProviderScope<NavKey>.annotatedEntry(
     noinline content: @Composable (T) -> Unit
 ) {
     val resolvedTag = testTag ?: screenRootTag(T::class.simpleName)
-    val tagged: @Composable (T) -> Unit = { key -> Box(Modifier.testTag(resolvedTag)) { content(key) } }
+    val tagged: @Composable (T) -> Unit = { key -> Box(Modifier.testTag(resolvedTag).drawnMarker(resolvedTag)) { content(key) } }
     entry(metadata = T::class.metadata() + metadata, content = tagged)
 }
 

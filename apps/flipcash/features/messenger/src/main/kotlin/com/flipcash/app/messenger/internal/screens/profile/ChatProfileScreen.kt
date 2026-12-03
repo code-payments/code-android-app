@@ -64,6 +64,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.BottomScrollEdge
 import com.getcode.ui.components.CircularIconButton
+import com.getcode.ui.core.drawnMarker
 import com.getcode.ui.theme.CodeScaffold
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -163,7 +164,8 @@ internal fun PersonProfileScreen(
                     .verticalScroll(scrollState)
                     // At least a screen tall, so a short page can hold the encryption note to the bottom.
                     .heightIn(min = maxHeight)
-                    .padding(bottom = clearance),
+                    .padding(bottom = clearance)
+                    .then(if (state.participant != null) Modifier.drawnMarker("profile_content") else Modifier),
             ) {
                 ProfileHeader(
                     cover = person?.profile?.coverPicture,

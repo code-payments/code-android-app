@@ -29,6 +29,11 @@ class ChatMessageRemoteMediator(
     override suspend fun load(
         loadType: LoadType,
         state: PagingState<Int, ChatMessageEntity>,
+    ): MediatorResult = tracePageLoad("chat", loadType) { loadPage(loadType, state) }
+
+    private suspend fun loadPage(
+        loadType: LoadType,
+        state: PagingState<Int, ChatMessageEntity>,
     ): MediatorResult {
         return try {
             val before: Long? = when (loadType) {

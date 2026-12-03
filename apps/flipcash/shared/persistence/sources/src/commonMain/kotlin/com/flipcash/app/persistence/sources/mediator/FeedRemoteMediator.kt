@@ -29,6 +29,11 @@ class FeedRemoteMediator(
     override suspend fun load(
         loadType: LoadType,
         state: PagingState<Int, MessageEntity>
+    ): MediatorResult = tracePageLoad("feed", loadType) { loadPage(loadType, state) }
+
+    private suspend fun loadPage(
+        loadType: LoadType,
+        state: PagingState<Int, MessageEntity>
     ): MediatorResult {
         return try {
             val loadKey = when (loadType) {
