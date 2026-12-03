@@ -164,7 +164,7 @@ internal object ChatTopEdge {
         // radius into a sigma of 0.577 r + 0.5 and the kernel reaches three sigma, under 2 r.
         val bandPx = edgePx + ceil(2f * radiusPx)
         return graphicsLayer {
-            // The blur samples beyond the layer without this, dragging the bars' pixels inward.
+            // Keeps both copies, and any row drawing past the list, inside the list's bounds.
             clip = true
         }.drawWithContent {
             val bandHeight = min(bandPx, size.height).toInt()
@@ -173,6 +173,7 @@ internal object ChatTopEdge {
                 return@drawWithContent
             }
             content.record { this@drawWithContent.drawContent() }
+            // The blur samples beyond the layer without this, dragging the bars' pixels inward.
             band.clip = true
             band.renderEffect = effect
             band.record(size = IntSize(size.width.toInt(), bandHeight)) { drawLayer(content) }
