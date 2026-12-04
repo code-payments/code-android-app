@@ -31,12 +31,11 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.minus
 import com.getcode.navigation.flow.flowSharedViewModel
 import com.getcode.navigation.flow.rememberFlowNavigator
+import com.getcode.ui.components.button.FlipcashButton
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -76,7 +75,7 @@ internal fun InfoScreenContent(
         modifier = Modifier
             .padding(horizontal = CodeTheme.dimens.inset),
         bottomBar = {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -85,7 +84,6 @@ internal fun InfoScreenContent(
                         bottom = CodeTheme.dimens.grid.x3
                     ),
                 text = stringResource(R.string.action_getStarted),
-                buttonState = ButtonState.Filled,
                 onClick = onGetStarted,
             )
         }
