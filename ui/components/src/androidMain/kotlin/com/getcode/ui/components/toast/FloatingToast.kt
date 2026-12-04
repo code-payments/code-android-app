@@ -108,7 +108,6 @@ fun FloatingToast(
                 Text(
                     text = actionLabel,
                     style = CodeTheme.typography.textSmall,
-                    fontWeight = FontWeight.Bold,
                     color = CodeTheme.colors.textMain,
                     modifier = Modifier
                         .clip(CircleShape)

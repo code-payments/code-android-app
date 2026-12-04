@@ -347,9 +347,14 @@ class CashBubbleLinesTest {
         assertEquals("~$0.33 each".length, each.end)
         assertEquals(FontWeight.Medium, each.item.fontWeight)
         assertEquals(0.5.em, each.item.fontSize)
-        // No family of its own: " each" takes the amount's Avenir, whose Medium is the Medium face.
+        // No family of its own: " each" takes the amount's Roboto, whose Medium is a true 500 instance.
         assertNull(each.item.fontFamily)
-        assertEquals(mediumFace(codeTypography.displayMedium.fontFamily), themeR.font.avenir_next_medium)
+        val medium = mediumFont(codeTypography.displayMedium.fontFamily)
+        assertEquals(themeR.font.roboto_variable, medium.resId)
+        assertEquals(
+            listOf("wght" to 500f),
+            medium.variationSettings.settings.map { it.axisName to it.toVariationValue(null) },
+        )
 
         val tilde = text.spanStyles.single { it.start == 0 }
         assertEquals(1, tilde.end)
@@ -358,10 +363,9 @@ class CashBubbleLinesTest {
         assertNull(tilde.item.fontWeight)
     }
 
-    /** The font resource [family] draws for FontWeight.Medium. */
-    private fun mediumFace(family: FontFamily?): Int =
+    /** The upright font [family] draws for FontWeight.Medium. */
+    private fun mediumFont(family: FontFamily?): ResourceFont =
         (family as FontListFontFamily).fonts
             .filterIsInstance<ResourceFont>()
             .single { it.weight == FontWeight.Medium && it.style == FontStyle.Normal }
-            .resId
 }

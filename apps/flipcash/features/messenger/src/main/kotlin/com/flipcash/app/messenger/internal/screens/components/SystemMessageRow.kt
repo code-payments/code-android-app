@@ -91,8 +91,8 @@ private fun linkedText(
 
 /**
  * The system row's text style, shared with the request rows that read as system rows. Centred in
- * each 18sp line box, as iOS does with its baseline offset: the default proportional split sits the
- * glyphs high, off the glyph's centre.
+ * each 16sp line box, as iOS does with its baseline offset: the default proportional split gives
+ * the ascent most of the extra line, which sits the glyphs off their centre.
  */
 @Composable
 internal fun systemRowTextStyle(): TextStyle = CodeTheme.typography.caption.copy(

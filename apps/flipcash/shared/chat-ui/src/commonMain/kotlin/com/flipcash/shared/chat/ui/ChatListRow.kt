@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.getcode.ui.core.drawnMarker
 import org.jetbrains.compose.resources.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import com.getcode.theme.CodeTheme
@@ -72,7 +71,8 @@ fun ChatListRow(
         ) {
             avatar()
 
-            Column(modifier = Modifier.weight(1f)) {
+            // 2dp between title and subtitle, as iOS's RecipientRow stacks them.
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
@@ -104,8 +104,9 @@ fun ChatListRow(
 
 /**
  * The chat's unread count in a pill beside the timestamp (node 10329:8245): dark text on the
- * indicator colour, 18dp tall, a circle for one digit and widening for more. A null [count] is
- * unread by a number that can't be known, and draws a plain dot rather than a guess.
+ * indicator colour, 18dp tall at the default font scale, a circle for one digit and widening for
+ * more. A null [count] is unread by a number that can't be known, and draws a plain dot rather
+ * than a guess.
  */
 @Composable
 fun UnreadBadge(count: Int?, modifier: Modifier = Modifier) {
@@ -122,15 +123,11 @@ fun UnreadBadge(count: Int?, modifier: Modifier = Modifier) {
         count = count,
         color = CodeTheme.colors.unreadIndicator,
         contentColor = CodeTheme.colors.backgroundMain,
-        // Literal 4dp: `staticGrid.x1` is 5dp, and `grid.x1` scales with window width.
-        contentPadding = PaddingValues(horizontal = 4.dp),
-        // Fixed rather than padded: Avenir's 12sp line is ~16dp and doesn't shrink for a smaller
-        // line height, so vertical padding lands at 20dp instead of the design's 18.
-        height = 18.dp,
-        textStyle = CodeTheme.typography.caption.copy(
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.06).em,
-        ),
+        // Literal 4dp: `staticGrid.x1` is 5dp, and `grid.x1` scales with window width. Padded, not
+        // fixed: a single line draws at the face's own height (~14dp for Roboto 12sp), and 2dp
+        // above and below makes the design's 18. It grows with the font scale instead of clipping.
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+        textStyle = CodeTheme.typography.textHeading.copy(letterSpacing = (-0.06).em),
     )
 }
 

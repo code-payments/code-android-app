@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.LocalTextStyle
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -54,8 +55,9 @@ internal fun Digit(
             if (visible) {
                 Text(
                     text = text,
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                     fontSize = fontSize,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = color
                 )
             } else {

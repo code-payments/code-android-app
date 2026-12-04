@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -104,7 +103,7 @@ fun ChatQuotePanel(
         ) {
             Text(
                 text = quote.authorName,
-                style = CodeTheme.typography.caption.copy(fontWeight = FontWeight.Bold),
+                style = CodeTheme.typography.textHeading,
                 color = name,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

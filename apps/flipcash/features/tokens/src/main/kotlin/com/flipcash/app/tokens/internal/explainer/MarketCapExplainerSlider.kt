@@ -180,7 +180,7 @@ internal fun MarketCapExplainerSlider(
             val textMeasurer = rememberTextMeasurer()
             val todayText = stringResource(R.string.label_marketCapTickToday)
             val regular = CodeTheme.typography.textSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            val bold = regular.copy(fontWeight = FontWeight.Bold)
+            val bold = regular.copy(fontWeight = FontWeight.SemiBold)
             val shown = ticks.filter { it.isToday || it.labelVisible }
             val texts = shown.map { if (it.isToday) todayText else tickLabel(it) }
             val totalWidthPx = with(density) { maxWidth.toPx() }

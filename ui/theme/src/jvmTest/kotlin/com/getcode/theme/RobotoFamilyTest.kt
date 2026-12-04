@@ -1,0 +1,111 @@
+package com.getcode.theme
+
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.renderComposeScene
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontListFontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.platform.PlatformFont
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * The bundled Roboto on desktop: the same variable file Android packages, pinned to a true wght
+ * instance at 400, 500 and 600. Drawn with Skia, each weight is its own instance, and a request
+ * above 600 draws the 600 instance rather than a synthesized bold.
+ */
+class RobotoFamilyTest {
+
+    private val fonts = (PlatformFonts.roboto as FontListFontFamily).fonts.map { it as PlatformFont }
+
+    @Test
+    fun `each weight is a wght instance of the variable file, upright and italic`() {
+        assertEquals(
+            listOf(FontStyle.Normal, FontStyle.Italic).flatMap { style ->
+                listOf(400, 500, 600).map { Triple(style, it, "roboto_variable.ttf") }
+            },
+            fonts.map { Triple(it.style, it.weight.weight, it.identity.substringBefore('-')) },
+        )
+        fonts.forEach { font ->
+            val axes = font.variationSettings.settings.associate { it.axisName to it.toVariationValue(null) }
+            val italic = if (font.style == FontStyle.Italic) mapOf("ital" to 1f) else emptyMap()
+            assertEquals(mapOf("wght" to font.weight.weight.toFloat()) + italic, axes, font.identity)
+        }
+    }
+
+    @Test
+    fun `every content role draws in the bundled Roboto at 400, 500 or 600`() {
+        codeTypography.roles().forEach { (name, style) ->
+            assertEquals(PlatformFonts.roboto, style.fontFamily, name)
+            assertTrue(style.fontWeight?.weight in setOf(400, 500, 600), "$name: ${style.fontWeight}")
+        }
+    }
+
+    @Test
+    fun `400, 500 and 600 draw distinct instances, heavier each step`() {
+        val regular = draw(FontWeight.Normal)
+        val medium = draw(FontWeight.Medium)
+        val semiBold = draw(FontWeight.SemiBold)
+
+        assertTrue(regular.width < medium.width && medium.width < semiBold.width, "widths ${listOf(regular, medium, semiBold).map { it.width }}")
+        assertTrue(regular.ink < medium.ink && medium.ink < semiBold.ink, "ink ${listOf(regular, medium, semiBold).map { it.ink }}")
+    }
+
+    @Test
+    fun `a bold request draws the 600 instance, not a synthesized bold`() {
+        val semiBold = draw(FontWeight.SemiBold)
+        val bold = draw(FontWeight.Bold)
+
+        assertEquals(semiBold.width, bold.width)
+        assertContentEquals(semiBold.alpha, bold.alpha)
+    }
+
+    @Test
+    fun `a light request draws the 400 instance`() {
+        assertContentEquals(draw(FontWeight.Normal).alpha, draw(FontWeight.Light).alpha)
+    }
+
+    @Test
+    fun `italic draws the italic instance`() {
+        assertFalse(draw(FontWeight.Normal).alpha.contentEquals(draw(FontWeight.Normal, FontStyle.Italic).alpha))
+    }
+
+    private class Drawn(val width: Float, val alpha: IntArray) {
+        val ink: Long get() = alpha.fold(0L) { sum, a -> sum + a }
+    }
+
+    // Drawn in an off-screen scene, which also sets up Compose's Skia text outside a window.
+    private fun draw(weight: FontWeight, style: FontStyle = FontStyle.Normal): Drawn {
+        var width = 0f
+        val image = renderComposeScene(width = 1200, height = 80, density = Density(1f)) {
+            BasicText(
+                text = SAMPLE,
+                style = TextStyle(
+                    fontFamily = PlatformFonts.roboto,
+                    fontWeight = weight,
+                    fontStyle = style,
+                    fontSize = 32.sp,
+                    color = Color.Black,
+                ),
+                softWrap = false,
+                onTextLayout = { width = it.multiParagraph.intrinsics.maxIntrinsicWidth },
+            )
+        }
+        val pixels = image.toComposeImageBitmap().toPixelMap()
+        val alpha = IntArray(pixels.width * pixels.height) { (pixels[it % pixels.width, it / pixels.width].alpha * 255).toInt() }
+        return Drawn(width, alpha)
+    }
+
+    private companion object {
+        const val SAMPLE = "Hamburgefonstiv \$1,234.56"
+    }
+}

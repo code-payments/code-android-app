@@ -395,7 +395,7 @@ private fun CaptionBubble(
             Text(
                 text = laidOut,
                 inlineContent = inlineContent,
-                style = CodeTheme.typography.textMessage,
+                style = CodeTheme.typography.textBody,
                 color = if (redacted) {
                     redactedTextColor(CodeTheme.colors.textMain)
                 } else {

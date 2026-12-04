@@ -26,13 +26,13 @@ internal fun NormalizedPrefixText(
     // Measure amountPrefix
     val measureResult = measurer.measure(
         text = amountPrefix,
-        style = textStyle.copy(fontSize = textSize, fontWeight = FontWeight.Bold)
+        style = textStyle.copy(fontSize = textSize, fontWeight = FontWeight.SemiBold)
     )
 
     // Measure USD symbol as reference
     val usdResult = measurer.measure(
         text = "$",
-        style = textStyle.copy(fontSize = textSize, fontWeight = FontWeight.Bold)
+        style = textStyle.copy(fontSize = textSize, fontWeight = FontWeight.SemiBold)
     )
 
     // Get heights
@@ -48,7 +48,7 @@ internal fun NormalizedPrefixText(
             // Actual amountPrefix with constrained height
             Text(
                 text = amountPrefix,
-                style = textStyle.copy(fontSize = textSize, fontWeight = FontWeight.Bold, color = color),
+                style = textStyle.copy(fontSize = textSize, fontWeight = FontWeight.SemiBold, color = color),
                 modifier = Modifier.height(with (LocalDensity.current) { targetHeight.toDp() })
             )
             // Rest of the content (digits, etc.)

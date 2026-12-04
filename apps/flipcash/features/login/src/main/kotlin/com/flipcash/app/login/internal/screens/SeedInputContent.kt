@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -131,8 +130,7 @@ private fun SeedInputContent(
                     Text(
                         text = state.wordCount.toString(),
                         color = CodeTheme.colors.textSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = CodeTheme.typography.textHeading,
                     )
 
                     if (state.isValid) {

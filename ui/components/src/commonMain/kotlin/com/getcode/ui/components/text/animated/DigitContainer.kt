@@ -4,6 +4,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.material.LocalTextStyle
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -46,8 +47,9 @@ fun DigitContainer(
             // Reference digit to determine height
             Text(
                 text = "0",
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                 fontSize = textSize,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.requiredSize(0.dp) // Invisible, for measurement
             )
             // First digit

@@ -171,7 +171,7 @@ fun ChatQuoteContent(
             if (quote.authorName.isNotEmpty()) {
                 Text(
                     text = quote.authorName,
-                    style = CodeTheme.typography.caption.copy(fontWeight = FontWeight.Bold),
+                    style = CodeTheme.typography.textHeading,
                     color = name,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
