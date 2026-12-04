@@ -261,6 +261,8 @@ internal fun RequestDetailsScreen(
         onPickCollectionCurrency = viewModel::pickCollectionCurrency,
         funding = fundingUi,
         onAddAndPay = viewModel.onAddAndPay,
+        onDepositUsdc = viewModel::depositUsdc,
+        onCancelPaymentMethod = viewModel::cancelPaymentMethod,
     )
     // A deposit that lands while the payer is back on the request shows its bill here. Putting it in
     // the wallet leaves them on the request, where the next Pay plans again against the new balance.
@@ -594,7 +596,7 @@ internal fun MemberAvatar(member: ChatMember?, modifier: Modifier) {
     }
 }
 
-private fun firstName(name: String): String = name.trim().substringBefore(' ').ifEmpty { name }
+internal fun firstName(name: String): String = name.trim().substringBefore(' ').ifEmpty { name }
 
 /** A collection's Pay, with the minimum top-up's footnote under it when there is one (frame 2.1). */
 @Composable

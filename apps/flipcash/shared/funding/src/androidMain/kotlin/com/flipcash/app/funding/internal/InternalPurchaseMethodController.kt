@@ -17,6 +17,7 @@ import com.flipcash.app.funding.PurchaseMethodSelection
 import com.flipcash.app.funding.PurchaseMethodState
 import com.flipcash.app.funding.PurchasePurpose
 import com.flipcash.app.funding.coinbaseOnRampAvailable
+import com.flipcash.app.funding.coinbaseOnRampOff
 import com.flipcash.app.tokens.core.ReservesBalanceProvider
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.internal.model.thirdparty.OnRampProvider
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -79,10 +81,13 @@ class InternalPurchaseMethodController @Inject constructor(
                 .map { it.supportedOnRampProviders.effectiveValue }
                 .map { it.contains(OnRampProvider.Coinbase(OnRampType.Virtual)) },
             featureFlags.observe(FeatureFlag.ForceOnrampOff),
-        ) { serverOffers, forceOff ->
-            coinbaseOnRampAvailable(serverOffers, forceOff, isDebug = BuildFlags.isDebug)
-        }.onEach { coinbaseAvailable ->
-            _state.update { it.copy(coinbaseOnRampAvailable = coinbaseAvailable) }
+            userManager.state.map { it.flags != null }.distinctUntilChanged(),
+        ) { serverOffers, forceOff, flagsResolved ->
+            val isDebug = BuildFlags.isDebug
+            coinbaseOnRampAvailable(serverOffers, forceOff, isDebug) to
+                coinbaseOnRampOff(flagsResolved, serverOffers, forceOff, isDebug)
+        }.onEach { (coinbaseAvailable, coinbaseOff) ->
+            _state.update { it.copy(coinbaseOnRampAvailable = coinbaseAvailable, coinbaseOnRampOff = coinbaseOff) }
         }.launchIn(scope)
 
         combine(

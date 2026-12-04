@@ -5,6 +5,8 @@ import com.getcode.opencode.model.financial.LocalFiat
 
 data class PurchaseMethodState(
     val coinbaseOnRampAvailable: Boolean = false,
+    /** The onramp is known to be off: false until the flags resolve (see [coinbaseOnRampOff]). */
+    val coinbaseOnRampOff: Boolean = false,
     val reservesBalance: LocalFiat = LocalFiat.Zero,
     val preferredProvider: OnRampProvider.Defined? = null,
     val canUseOtherWallets: Boolean = false,

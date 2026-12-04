@@ -36,4 +36,22 @@ class OnRampAvailabilityTest {
             }
         }
     }
+
+    @Test
+    fun `the onramp is not known to be off before the flags resolve`() {
+        assertFalse(coinbaseOnRampOff(flagsResolved = false, serverOffers = false, forceOff = false, isDebug = true))
+        assertFalse(coinbaseOnRampOff(flagsResolved = false, serverOffers = false, forceOff = false, isDebug = false))
+    }
+
+    @Test
+    fun `the onramp is off once the flags resolve without it`() {
+        assertTrue(coinbaseOnRampOff(flagsResolved = true, serverOffers = false, forceOff = false, isDebug = false))
+        assertFalse(coinbaseOnRampOff(flagsResolved = true, serverOffers = true, forceOff = false, isDebug = false))
+    }
+
+    @Test
+    fun `force off counts in a debug build without the flags and never in release`() {
+        assertTrue(coinbaseOnRampOff(flagsResolved = false, serverOffers = true, forceOff = true, isDebug = true))
+        assertFalse(coinbaseOnRampOff(flagsResolved = true, serverOffers = true, forceOff = true, isDebug = false))
+    }
 }

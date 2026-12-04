@@ -90,6 +90,10 @@ internal class RequestPayViewModel @Inject constructor(
 
     fun onVerified(verified: Boolean) = flow.onVerified(verified)
 
+    fun depositUsdc() = flow.depositUsdc()
+
+    fun cancelPaymentMethod() = flow.cancelPaymentMethod()
+
     /** The chat's members by id, for the creator's name and avatar on the sheet. */
     val members: StateFlow<Map<ID, ChatMember>> = combine(chatId, rosters.state) { id, all ->
         all[id].orEmpty().associateBy { it.userId }

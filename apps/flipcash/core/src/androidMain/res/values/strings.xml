@@ -2380,4 +2380,9 @@
     <!-- The bill when a deposit lands. -->
     <string name="title_depositUsdcYouDeposited">You deposited</string>
     <string name="action_depositUsdcPutInWallet">Put in Wallet</string>
+    <!-- Select Payment Method: a request the balances can't cover and the onramp can't top up. -->
+    <string name="title_selectPaymentMethod">Select Payment Method</string>
+    <string name="label_depositUsdcRowSubtitle">From a wallet or exchange</string>
+    <string name="action_payAnotherWay">Pay Another Way</string>
+    <string name="label_payAnotherWayRowSubtitle">Message %1$s privately to arrange payment</string>
 </resources>

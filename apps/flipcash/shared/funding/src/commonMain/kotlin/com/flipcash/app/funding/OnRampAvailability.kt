@@ -10,3 +10,13 @@ package com.flipcash.app.funding
  */
 fun coinbaseOnRampAvailable(serverOffers: Boolean, forceOff: Boolean, isDebug: Boolean): Boolean =
     if (isDebug && forceOff) false else serverOffers
+
+/**
+ * Whether the onramp is known to be off, which is what asks a payer who is short for a USDC deposit
+ * in place of a Google Pay top-up. Not the same as `!coinbaseOnRampAvailable`: that is also true
+ * before the server's flags have loaded, and a payer whose onramp is on must not be sent to a
+ * deposit by that default. [flagsResolved] is whether the server's flags (or their cached copy) have
+ * been read; a debug build's [forceOff] counts without them.
+ */
+fun coinbaseOnRampOff(flagsResolved: Boolean, serverOffers: Boolean, forceOff: Boolean, isDebug: Boolean): Boolean =
+    if (isDebug && forceOff) true else flagsResolved && !serverOffers

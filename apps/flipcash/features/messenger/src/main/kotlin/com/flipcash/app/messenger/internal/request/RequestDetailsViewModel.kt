@@ -270,6 +270,8 @@ internal class RequestDetailsViewModel @Inject constructor(
     fun confirmPay() = payFlow.confirm()
 
     fun presentDeposit() = payFlow.presentDeposit()
+    fun depositUsdc() = payFlow.depositUsdc()
+    fun cancelPaymentMethod() = payFlow.cancelPaymentMethod()
 
     fun showOptions() = setSheet(Sheet.Options)
 
