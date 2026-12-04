@@ -29,8 +29,8 @@ import com.flipcash.core.R as CoreR
 import com.flipcash.features.menu.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.utils.KeepScreenOn
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -134,7 +134,7 @@ internal fun CardOverlay(
             )
         }
 
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -143,7 +143,7 @@ internal fun CardOverlay(
                 .padding(bottom = CodeTheme.dimens.grid.x4)
                 .graphicsLayer { alpha = fade }
                 .then(if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier),
-            buttonState = ButtonState.Subtle,
+            style = FlipcashButtonStyle.TextLink,
             onClick = { closing = true },
             text = stringResource(CoreR.string.description_chatMediaClose),
         )
