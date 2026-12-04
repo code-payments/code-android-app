@@ -212,7 +212,8 @@ private enum class ButtonPhase { Idle, Loading, Success }
 /**
  * Every [FlipcashButton] draws through here, and here alone decides whether a tap reaches
  * [onClick]: never while [isLoading] or [isSuccess]. [contentColor], when specified, replaces the
- * style's enabled label colour (the deprecated `CodeButton`'s `textColor`).
+ * style's enabled label colour: a destructive dialog action's error label, and the deprecated
+ * `CodeButton`'s `textColor`.
  */
 @Composable
 internal fun FlipcashButtonCore(

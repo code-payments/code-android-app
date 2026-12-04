@@ -4,9 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -15,8 +13,8 @@ import androidx.compose.ui.res.stringResource
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.biometrics.BiometricsState
 import com.getcode.ui.biometrics.R
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
 
 @Composable
 fun BiometricsBlockingView(
@@ -36,12 +34,10 @@ fun BiometricsBlockingView(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                CodeButton(
+                FlipcashButton(
                     onClick = { state.request() },
                     text = stringResource(id = R.string.action_unlockCode),
-                    contentPadding = PaddingValues(),
-                    shape = CircleShape,
-                    buttonState = ButtonState.Filled
+                    size = FlipcashButtonSize.Compact,
                 )
             }
         }
