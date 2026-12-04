@@ -31,9 +31,8 @@ import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.ChoiceRow
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import androidx.compose.material.icons.outlined.MicOff
+import com.getcode.ui.components.button.FlipcashButton
 import kotlin.time.Instant
 
 /**
@@ -112,12 +111,11 @@ internal fun MemberSheetContent(
             }
         }
 
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = CodeTheme.dimens.grid.x1),
             text = stringResource(R.string.action_viewProfile),
-            buttonState = ButtonState.Filled,
             onClick = onViewProfile,
         )
 

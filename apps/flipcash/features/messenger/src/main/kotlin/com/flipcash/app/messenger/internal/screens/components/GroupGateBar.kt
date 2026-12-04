@@ -24,7 +24,7 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.solana.keys.Mint
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.White05
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.view.LoadingSuccessState
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -101,7 +101,7 @@ internal fun GroupGateBar(
                 onAction = onAction,
             )
         } else {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.fillMaxWidth(),
                 text = stringResource(R.string.action_joinChat),
                 // Membership comes back through the roster, not through the join's reply, so the
@@ -229,7 +229,7 @@ private fun BuyButton(
         name != null -> stringResource(R.string.action_buyMoreToken, name)
         else -> stringResource(R.string.action_buyMore)
     }
-    CodeButton(
+    FlipcashButton(
         modifier = Modifier.fillMaxWidth(),
         text = text,
         onClick = {

@@ -82,8 +82,8 @@ import com.getcode.theme.White
 import com.getcode.theme.White05
 import com.getcode.theme.White10
 import com.getcode.ui.components.SlidingChipRow
-import com.getcode.ui.theme.CodeButton
 import com.flipcash.shared.chat.ui.media.rememberReducedMotion
+import com.getcode.ui.components.button.FlipcashButton
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import java.time.LocalDate
@@ -144,7 +144,7 @@ internal fun TimeToPaySheet(
             )
             DayGrid(sheet, reducedMotion, onChoose = { sheet = sheet.chooseDay(it) })
             TimeRow(time = sheet.time, onClick = { pickingTime = true })
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.fillMaxWidth(),
                 text = stringResource(R.string.action_done),
                 onClick = { onChoose(sheet.toDeadline()) },

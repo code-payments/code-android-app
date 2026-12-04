@@ -29,8 +29,7 @@ import com.flipcash.features.messenger.R
 import com.flipcash.services.models.UserProfile
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 
 /**
  * One person on the details sheet: who they are, their profile when it has resolved, and who to
@@ -97,10 +96,9 @@ internal fun GroupSendDetailsSheet(
                 }
             }
         }
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.fillMaxWidth(),
             text = stringResource(R.string.action_groupSendDetailsClose),
-            buttonState = ButtonState.Filled,
             onClick = onClose,
         )
     }

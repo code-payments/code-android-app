@@ -51,6 +51,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.util.resources.LocalResources
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,8 +76,6 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -291,7 +291,7 @@ private fun RequestHistoryContent(
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
         ) {
             item {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = CodeTheme.dimens.grid.x3)
@@ -410,7 +410,7 @@ private fun RequestSummaryContent(
             )
         },
         bottomBar = {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -575,16 +575,16 @@ private fun ConfirmSendSheet(title: String, sending: Boolean, onSend: () -> Unit
                 style = CodeTheme.typography.textMedium,
                 color = CodeTheme.colors.textSecondary,
             )
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.fillMaxWidth().testTag("request_confirm_send"),
                 text = stringResource(R.string.action_sendRequest),
                 isLoading = sending,
                 onClick = onSend,
             )
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.fillMaxWidth(),
                 text = stringResource(R.string.action_cancel),
-                buttonState = ButtonState.Subtle,
+                style = FlipcashButtonStyle.TextLink,
                 enabled = !sending,
                 onClick = onDismiss,
             )

@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -35,9 +34,9 @@ import com.flipcash.shared.chat.RequestAge
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.flipcash.shared.common.ui.profile.chatterName
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
 import com.getcode.ui.components.chat.ChatInputDefaults
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.hazeBlur
@@ -115,13 +114,9 @@ internal fun JoinRequestsAnchor(
         }
 
         // Approve's capsule on Join Requests. The card is the target, so this one only shows where.
-        CodeButton(
+        FlipcashButton(
             text = stringResource(R.string.action_review),
-            buttonState = ButtonState.Filled,
-            shape = CircleShape,
-            style = CodeTheme.typography.textSmall,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-            overrideContentPadding = true,
+            size = FlipcashButtonSize.Compact,
             onClick = onReview,
         )
     }

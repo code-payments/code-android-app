@@ -75,8 +75,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.White10
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.SlideToConfirm
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.flipcash.app.messenger.internal.swipepay.LocalSwipePayCurrencyPicker
@@ -370,13 +369,12 @@ private fun CollectionShortAction(
         verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
     ) {
         CollectionShortLine(shortBy = short.shortBy, onDetails = onDetails)
-        CodeButton(
+        FlipcashButton(
             text = short.addButton,
             modifier = Modifier.fillMaxWidth().testTag("request_pay_add"),
             isLoading = swipePay.progress.loading,
             isSuccess = swipePay.progress.success,
             enabled = swipePay.progress.isIdle,
-            buttonState = ButtonState.Filled,
             onClick = onAddAndPay,
         )
         Text(

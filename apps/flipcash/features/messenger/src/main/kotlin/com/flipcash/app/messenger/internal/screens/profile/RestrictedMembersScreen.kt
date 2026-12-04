@@ -42,8 +42,9 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.EmptyState
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.util.formatLocalized
 
@@ -180,15 +181,12 @@ internal fun RestrictedRow(
                 )
             }
         }
-        CodeButton(
+        FlipcashButton(
             text = stringResource(if (kind == RestrictedKind.Silenced) R.string.action_unsilence else R.string.action_unban),
-            buttonState = ButtonState.Filled10,
+            style = FlipcashButtonStyle.Subtle,
             enabled = !isWorking,
             isLoading = isWorking,
-            shape = CircleShape,
-            style = CodeTheme.typography.textSmall,
-            contentPadding = PillPadding,
-            overrideContentPadding = true,
+            size = FlipcashButtonSize.Compact,
             onClick = onAction,
         )
     }

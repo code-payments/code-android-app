@@ -14,9 +14,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flipcash.features.messenger.R
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.flipcash.app.theme.FlipcashPreview
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 
 /**
  * Node 12846:259 (4d). The invite link handed the viewer a key that failed its checks, so the
@@ -46,10 +46,10 @@ internal fun WrongKeyBanner(
             style = CodeTheme.typography.caption,
             color = CodeTheme.colors.textSecondary,
         )
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.fillMaxWidth().padding(top = CodeTheme.dimens.grid.x2),
             text = stringResource(R.string.action_leaveGroup),
-            buttonState = ButtonState.Bordered,
+            style = FlipcashButtonStyle.Subtle,
             onClick = onLeave,
         )
     }

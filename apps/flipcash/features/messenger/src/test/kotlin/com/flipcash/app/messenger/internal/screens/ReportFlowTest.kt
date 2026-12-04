@@ -23,6 +23,7 @@ import com.flipcash.features.messenger.R
 import com.flipcash.reporting.ReportDescription
 import com.flipcash.reporting.ReportReason
 import com.flipcash.app.theme.FlipcashPreview
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.view.LoadingSuccessState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -261,12 +262,9 @@ class ReportFlowTest {
         assertNoNavControl("action_close")
     }
 
-    // `CodeButton` draws its spinner in the content colour and its checkmark in a hardcoded white,
-    // and picks the content colour from `enabled` rather than from `isLoading`/`isSuccess`. Left
-    // enabled, a Filled button keeps its white background and the checkmark is white on white.
-    // Every other confirm button in the app pairs the two — `enabled = <can submit> &&
-    // progress.isIdle` — and that pairing is what these hold in place. `CodeButton` also wires
-    // `clickable` to the raw `enabled`, so without it the button keeps taking presses as well.
+    // A report in flight or landed must not take a second press. FlipcashButton refuses presses
+    // while it is loading or succeeding, and every confirm button in the app also pairs the two
+    // — `enabled = <can submit> && progress.isIdle`. These hold both in place.
     @Test
     fun `the reason button stops taking presses while the report is sending`() {
         showReasons(LoadingSuccessState(loading = true))
