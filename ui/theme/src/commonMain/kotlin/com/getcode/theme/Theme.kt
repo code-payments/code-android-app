@@ -120,11 +120,13 @@ internal val CodeDefaultColorScheme = ColorScheme(
 
 /**
  * The root of the design system: provides [colorScheme] to [CodeTheme.colors] and, through the
- * Material 3 bridge, to every M3 component; [typography] and the dimensions to [CodeTheme].
+ * Material 3 bridge, to every M3 component; [darkColorScheme] to [LocalDarkColorScheme];
+ * [typography] and the dimensions to [CodeTheme].
  */
 @Composable
 fun DesignSystem(
     colorScheme: ColorScheme = CodeDefaultColorScheme,
+    darkColorScheme: ColorScheme = if (colorScheme.isDark) colorScheme else CodeDefaultColorScheme,
     typography: CodeTypography = codeTypography,
     content: @Composable () -> Unit
 ) {
@@ -145,6 +147,7 @@ fun DesignSystem(
                         // Full opacity in both appearances, matching iOS; M2 would otherwise pick
                         // 0.87 from the content colour.
                         LocalContentAlpha provides 1f,
+                        LocalDarkColorScheme provides darkColorScheme,
                     ) {
                         content()
                     }
@@ -689,6 +692,12 @@ fun ColorScheme.toMaterial3(): Material3ColorScheme {
 val LocalCodeColors = staticCompositionLocalOf<ColorScheme> {
     error("No ColorPalette provided")
 }
+
+/**
+ * The dark appearance's scheme, whichever appearance is showing. A surface in a module that can't
+ * see the app's schemes and that stays dark in both appearances passes it to [ProvideColorScheme].
+ */
+val LocalDarkColorScheme = staticCompositionLocalOf { CodeDefaultColorScheme }
 
 /**
  * A Material [Colors] implementation which sets all colors to [debugColor] to discourage usage of

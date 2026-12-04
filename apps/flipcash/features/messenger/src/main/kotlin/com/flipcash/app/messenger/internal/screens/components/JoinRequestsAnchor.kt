@@ -116,7 +116,7 @@ internal fun JoinRequestsAnchor(
         // Approve's capsule on Join Requests. The card is the target, so this one only shows where.
         FlipcashButton(
             text = stringResource(R.string.action_review),
-            size = FlipcashButtonSize.Compact,
+            size = FlipcashButtonSize.Pill,
             onClick = onReview,
         )
     }

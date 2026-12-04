@@ -384,7 +384,7 @@ private fun FixButton(fix: Fix, enabled: Boolean, onFix: (Fix) -> Unit) {
                 else -> R.string.action_fix
             },
         ),
-        size = FlipcashButtonSize.Compact,
+        size = FlipcashButtonSize.Pill,
         enabled = enabled,
         onClick = { onFix(fix) },
     )

@@ -1,5 +1,6 @@
 package com.getcode.ui.components.button
 
+import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
@@ -24,10 +25,12 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -65,8 +68,12 @@ sealed interface FlipcashButtonStyle {
     data class Icon(val icon: CentralIcon) : FlipcashButtonStyle
 }
 
-/** A capsule's height: [Regular] is 56 dp and [Compact] 40 dp. Text links and icon buttons ignore it. */
-enum class FlipcashButtonSize { Regular, Compact }
+/**
+ * A capsule's size: [Regular] is 56 dp and [Compact] 40 dp, both labelled in `textMedium`; [Pill] is
+ * iOS's `JoinRequestCapsuleStyle`, a 32 dp capsule labelled in `textSmall` for an action inline in a
+ * list row. Text links and icon buttons ignore it.
+ */
+enum class FlipcashButtonSize { Regular, Compact, Pill }
 
 /**
  * A house button with a one-line [text] label that shrinks to 80% before it ellipsizes. While
@@ -154,9 +161,18 @@ fun FlipcashButton(
 /** The colours and label style each [FlipcashButtonStyle] draws with. */
 object FlipcashButtonDefaults {
 
-    /** The label's text style for every style. */
+    /** The label's text style for every style at the regular and compact sizes. */
     val labelStyle: TextStyle
         @Composable get() = CodeTheme.typography.textMedium
+
+    /** The label's text style at [size]: `textSmall` on a pill, [labelStyle] otherwise. */
+    @Composable
+    fun labelStyle(size: FlipcashButtonSize): TextStyle = when (size) {
+        FlipcashButtonSize.Regular,
+        FlipcashButtonSize.Compact,
+        -> labelStyle
+        FlipcashButtonSize.Pill -> CodeTheme.typography.textSmall
+    }
 
     /** The container and label colours of [style], enabled and disabled, from the theme's slots. */
     @Composable
@@ -241,10 +257,14 @@ internal fun FlipcashButtonCore(
     val styleColors = FlipcashButtonDefaults.colors(style)
     val colors = if (contentColor.isSpecified) styleColors.copy(contentColor = contentColor) else styleColors
     val body: @Composable RowScope.() -> Unit = {
-        ProvideTextStyle(FlipcashButtonDefaults.labelStyle) {
-            PhasedContent(phase, style, content)
+        val labelStyle = FlipcashButtonDefaults.labelStyle(size)
+        CompositionLocalProvider(LocalButtonLabelStyle provides labelStyle) {
+            ProvideTextStyle(labelStyle) {
+                PhasedContent(phase, style, content)
+            }
         }
     }
+    val capsulePadding = if (size == FlipcashButtonSize.Pill) PillPadding else CapsulePadding
     when (style) {
         FlipcashButtonStyle.Filled,
         FlipcashButtonStyle.Filled05,
@@ -255,7 +275,7 @@ internal fun FlipcashButtonCore(
             shape = CircleShape,
             colors = colors,
             elevation = null,
-            contentPadding = CapsulePadding,
+            contentPadding = capsulePadding,
             content = body,
         )
 
@@ -266,7 +286,7 @@ internal fun FlipcashButtonCore(
             shape = CircleShape,
             colors = colors,
             elevation = null,
-            contentPadding = CapsulePadding,
+            contentPadding = capsulePadding,
             content = body,
         )
 
@@ -304,13 +324,13 @@ private fun PhasedContent(
     content: @Composable RowScope.() -> Unit,
 ) {
     val transition = updateTransition(phase, label = "FlipcashButton phase")
-    val labelAlpha by transition.animateFloat(transitionSpec = { tween() }, label = "label") {
+    val labelAlpha by transition.animateFloat(transitionSpec = { PhaseFade }, label = "label") {
         if (it == ButtonPhase.Idle) 1f else 0f
     }
-    val spinnerAlpha by transition.animateFloat(transitionSpec = { tween() }, label = "spinner") {
+    val spinnerAlpha by transition.animateFloat(transitionSpec = { PhaseFade }, label = "spinner") {
         if (it == ButtonPhase.Loading) 1f else 0f
     }
-    val checkAlpha by transition.animateFloat(transitionSpec = { tween() }, label = "check") {
+    val checkAlpha by transition.animateFloat(transitionSpec = { PhaseFade }, label = "check") {
         if (it == ButtonPhase.Success) 1f else 0f
     }
     Box(contentAlignment = Alignment.Center) {
@@ -348,7 +368,7 @@ private fun PhasedContent(
 /** A one-line label that shrinks to 80% before it ellipsizes. */
 @Composable
 internal fun ButtonLabel(text: String) {
-    val style = FlipcashButtonDefaults.labelStyle
+    val style = LocalButtonLabelStyle.current ?: FlipcashButtonDefaults.labelStyle
     Text(
         text = text,
         style = style,
@@ -361,7 +381,7 @@ internal fun ButtonLabel(text: String) {
 /** A one-line styled label that shrinks to 80% before it ellipsizes. */
 @Composable
 internal fun ButtonLabel(text: AnnotatedString, inlineContent: Map<String, InlineTextContent>) {
-    val style = FlipcashButtonDefaults.labelStyle
+    val style = LocalButtonLabelStyle.current ?: FlipcashButtonDefaults.labelStyle
     Text(
         text = text,
         style = style,
@@ -382,14 +402,25 @@ private val FlipcashButtonSize.height
     get() = when (this) {
         FlipcashButtonSize.Regular -> ButtonMetrics.Height
         FlipcashButtonSize.Compact -> ButtonMetrics.CompactHeight
+        FlipcashButtonSize.Pill -> ButtonMetrics.PillHeight
     }
 
+/** The label style [ButtonLabel] draws in, provided by [FlipcashButtonCore] for the button's size. */
+private val LocalButtonLabelStyle = staticCompositionLocalOf<TextStyle?> { null }
+
 private val CapsulePadding = PaddingValues(horizontal = ButtonMetrics.HorizontalInset)
+private val PillPadding = PaddingValues(horizontal = ButtonMetrics.PillInset)
 
 // iOS's IconButtonStyle: an 18pt glyph 10pt from the label, padded 12 by 10.
 private val IconPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
 private val IconSize = 18.dp
 private val IconSpacing = 10.dp
+
+/**
+ * The label, spinner and check cross-fade: an ease-out, the motion lens's curve for a fade, inside
+ * its 0.17 to 0.45 s range. iOS's `ButtonStateLabel` swaps them under the caller's animation.
+ */
+private val PhaseFade = tween<Float>(durationMillis = 200, easing = EaseOut)
 
 /** The spinner's and the check's size. */
 private val StateGlyphSize = 20.dp

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -175,9 +176,10 @@ private fun InviteNotice(title: String, body: String, onBack: () -> Unit) {
                     color = CodeTheme.colors.textSecondary,
                     textAlign = TextAlign.Center,
                 )
+                // A lone secondary stays subtle, full width as on iOS.
                 FlipcashButton(
-                    modifier = Modifier.padding(top = CodeTheme.dimens.grid.x2),
-                    style = FlipcashButtonStyle.TextLink,
+                    modifier = Modifier.fillMaxWidth().padding(top = CodeTheme.dimens.grid.x2),
+                    style = FlipcashButtonStyle.Subtle,
                     text = stringResource(R.string.action_ok),
                     onClick = onBack,
                 )

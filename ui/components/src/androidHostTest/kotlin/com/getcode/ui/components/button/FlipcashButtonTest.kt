@@ -148,13 +148,14 @@ class FlipcashButtonTest {
     }
 
     @Test
-    fun `capsules are 56 dp, compact ones 40 dp and text links 48 dp`() {
+    fun `capsules are 56 dp, compact ones 40 dp, pills 32 dp and text links 48 dp`() {
         composeTestRule.setContent {
             DesignSystem {
                 Column(Modifier.width(320.dp)) {
                     FlipcashButton("a", Modifier.fillMaxWidth().testTag("filled")) {}
                     FlipcashButton("b", Modifier.fillMaxWidth().testTag("subtle"), style = FlipcashButtonStyle.Subtle) {}
                     FlipcashButton("c", Modifier.testTag("compact"), size = FlipcashButtonSize.Compact) {}
+                    FlipcashButton("e", Modifier.testTag("pill"), style = FlipcashButtonStyle.Subtle, size = FlipcashButtonSize.Pill) {}
                     FlipcashButton("d", Modifier.fillMaxWidth().testTag("link"), style = FlipcashButtonStyle.TextLink) {}
                 }
             }
@@ -162,6 +163,7 @@ class FlipcashButtonTest {
         composeTestRule.onNodeWithTag("filled").assertHeightIsEqualTo(ButtonMetrics.Height)
         composeTestRule.onNodeWithTag("subtle").assertHeightIsEqualTo(ButtonMetrics.Height)
         composeTestRule.onNodeWithTag("compact").assertHeightIsEqualTo(ButtonMetrics.CompactHeight)
+        composeTestRule.onNodeWithTag("pill").assertHeightIsEqualTo(ButtonMetrics.PillHeight)
         composeTestRule.onNodeWithTag("link").assertHeightIsEqualTo(ButtonMetrics.TextLinkHeight)
     }
 

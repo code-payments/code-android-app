@@ -56,6 +56,8 @@ import com.getcode.manager.BottomBarCheckbox
 import com.getcode.manager.BottomBarManager
 import com.getcode.manager.SelectedBottomBarAction
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalDarkColorScheme
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.theme.White
 import com.getcode.ui.components.Modal
 import com.getcode.ui.components.button.ButtonLabel
@@ -305,105 +307,121 @@ fun BottomBarView(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2)) {
-                val okText = AnnotatedString(stringResource(R.string.action_ok))
-                val actions by remember(bottomBarMessage.actions) {
-                    derivedStateOf {
-                        bottomBarMessage.actions.map {
-                            if (it.text.toString() == OK_DESCRIPTOR && !it.isUser) {
-                                it.copy(text = okText) // ensure localized
-                            } else {
-                                it
+            // A banner fill stays saturated in both appearances under the White title, so its
+            // buttons draw in the dark scheme too: a white capsule and white text links.
+            val actionColors = if (bottomBarMessage.type.staysDark) LocalDarkColorScheme.current else CodeTheme.colors
+            ProvideColorScheme(actionColors) {
+                Column(verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2)) {
+                    val okText = AnnotatedString(stringResource(R.string.action_ok))
+                    val actions by remember(bottomBarMessage.actions) {
+                        derivedStateOf {
+                            bottomBarMessage.actions.map {
+                                if (it.text.toString() == OK_DESCRIPTOR && !it.isUser) {
+                                    it.copy(text = okText) // ensure localized
+                                } else {
+                                    it
+                                }
                             }
                         }
                     }
-                }
 
-                actions.fastForEachIndexed { index, action ->
-                    val actionContent = action.content
-                    if (actionContent != null) {
-                        // v2 card row: title + subtitle + trailing icon on its own surface, spread
-                        // full-width. (A content-slot FlipcashButton centres its body, so it can't
-                        // lay a left title against a right-edge icon.)
-                        Row(
+                    actions.fastForEachIndexed { index, action ->
+                        val actionContent = action.content
+                        if (actionContent != null) {
+                            // v2 card row: title + subtitle + trailing icon on its own surface, spread
+                            // full-width. (A content-slot FlipcashButton centres its body, so it can't
+                            // lay a left title against a right-edge icon.)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .addIf(action.testTag != null) {
+                                        Modifier.testTag(action.testTag!!)
+                                    }
+                                    .pressable(enabled = action.enabled, shape = CodeTheme.shapes.medium) {
+                                        action.onClick()
+                                        onClose(SelectedBottomBarAction(index.takeIf { action.isUser } ?: -1))
+                                    }
+                                    .background(CodeTheme.colors.actionSecondary)
+                                    .padding(CodeTheme.dimens.grid.x3),
+                                horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                actionContent()
+                            }
+                            return@fastForEachIndexed
+                        }
+                        val destructive = when (bottomBarMessage.type) {
+                            BottomBarManager.BottomBarMessageType.ERROR,
+                            BottomBarManager.BottomBarMessageType.DESTRUCTIVE -> true
+                            BottomBarManager.BottomBarMessageType.DEFAULT,
+                            BottomBarManager.BottomBarMessageType.WARNING,
+                            BottomBarManager.BottomBarMessageType.INFO,
+                            BottomBarManager.BottomBarMessageType.SUCCESS -> false
+                        }
+                        FlipcashButtonCore(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .addIf(action.testTag != null) {
                                     Modifier.testTag(action.testTag!!)
                                 }
-                                .pressable(enabled = action.enabled, shape = CodeTheme.shapes.medium) {
-                                    action.onClick()
-                                    onClose(SelectedBottomBarAction(index.takeIf { action.isUser } ?: -1))
-                                }
-                                .background(CodeTheme.colors.actionSecondary)
-                                .padding(CodeTheme.dimens.grid.x3),
-                            horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            actionContent()
-                        }
-                        return@fastForEachIndexed
-                    }
-                    val destructive = when (bottomBarMessage.type) {
-                        BottomBarManager.BottomBarMessageType.ERROR,
-                        BottomBarManager.BottomBarMessageType.DESTRUCTIVE -> true
-                        BottomBarManager.BottomBarMessageType.DEFAULT,
-                        BottomBarManager.BottomBarMessageType.WARNING,
-                        BottomBarManager.BottomBarMessageType.INFO,
-                        BottomBarManager.BottomBarMessageType.SUCCESS -> false
-                    }
-                    FlipcashButtonCore(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .addIf(action.testTag != null) {
-                                Modifier.testTag(action.testTag!!)
-                            }
-                            .addIf(index == actions.lastIndex) {
-                                Modifier.padding(
-                                    bottom = when (action.style) {
-                                        BottomBarManager.BottomBarButtonStyle.Filled -> CodeTheme.dimens.grid.x2
-                                        BottomBarManager.BottomBarButtonStyle.Filled50 -> CodeTheme.dimens.grid.x2
-                                        BottomBarManager.BottomBarButtonStyle.Outlined -> CodeTheme.dimens.grid.x2
-                                        BottomBarManager.BottomBarButtonStyle.Text -> 0.dp
-                                    }
-                                )
+                                .addIf(index == actions.lastIndex) {
+                                    Modifier.padding(
+                                        bottom = when (action.style) {
+                                            BottomBarManager.BottomBarButtonStyle.Filled -> CodeTheme.dimens.grid.x2
+                                            BottomBarManager.BottomBarButtonStyle.Filled50 -> CodeTheme.dimens.grid.x2
+                                            BottomBarManager.BottomBarButtonStyle.Outlined -> CodeTheme.dimens.grid.x2
+                                            BottomBarManager.BottomBarButtonStyle.Text -> 0.dp
+                                        }
+                                    )
+                                },
+                            onClick = {
+                                action.onClick()
+                                onClose(SelectedBottomBarAction(index.takeIf { action.isUser } ?: -1))
                             },
-                        onClick = {
-                            action.onClick()
-                            onClose(SelectedBottomBarAction(index.takeIf { action.isUser } ?: -1))
-                        },
-                        style = when (action.style) {
-                            BottomBarManager.BottomBarButtonStyle.Filled -> FlipcashButtonStyle.Filled
-                            BottomBarManager.BottomBarButtonStyle.Filled50,
-                            BottomBarManager.BottomBarButtonStyle.Outlined -> FlipcashButtonStyle.Subtle
-                            BottomBarManager.BottomBarButtonStyle.Text -> FlipcashButtonStyle.TextLink
-                        },
-                        size = FlipcashButtonSize.Regular,
-                        enabled = action.enabled,
-                        isLoading = false,
-                        isSuccess = false,
-                        // iOS's destructive dialog action: the filled capsule keeps the error label.
-                        contentColor = if (destructive && action.style == BottomBarManager.BottomBarButtonStyle.Filled) {
-                            CodeTheme.colors.error
-                        } else {
-                            Color.Unspecified
-                        },
-                    ) {
-                        ButtonLabel(action.text, action.inlineContentMap)
+                            style = when (action.style) {
+                                BottomBarManager.BottomBarButtonStyle.Filled -> FlipcashButtonStyle.Filled
+                                BottomBarManager.BottomBarButtonStyle.Filled50,
+                                BottomBarManager.BottomBarButtonStyle.Outlined -> FlipcashButtonStyle.Subtle
+                                BottomBarManager.BottomBarButtonStyle.Text -> FlipcashButtonStyle.TextLink
+                            },
+                            size = FlipcashButtonSize.Regular,
+                            enabled = action.enabled,
+                            isLoading = false,
+                            isSuccess = false,
+                            // iOS's destructive dialog action: the filled capsule keeps the error label.
+                            contentColor = if (destructive && action.style == BottomBarManager.BottomBarButtonStyle.Filled) {
+                                CodeTheme.colors.error
+                            } else {
+                                Color.Unspecified
+                            },
+                        ) {
+                            ButtonLabel(action.text, action.inlineContentMap)
+                        }
                     }
-                }
-                if (bottomBarMessage.showCancel) {
-                    FlipcashButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = stringResource(R.string.action_cancel),
-                        style = FlipcashButtonStyle.TextLink,
-                        onClick = { onClose(SelectedBottomBarAction(-1)) },
-                    )
+                    if (bottomBarMessage.showCancel) {
+                        FlipcashButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            text = stringResource(R.string.action_cancel),
+                            style = FlipcashButtonStyle.TextLink,
+                            onClick = { onClose(SelectedBottomBarAction(-1)) },
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+/** Whether the type's fill is a saturated banner in both appearances, under the bar's White title. */
+private val BottomBarManager.BottomBarMessageType.staysDark: Boolean
+    get() = when (this) {
+        BottomBarManager.BottomBarMessageType.ERROR,
+        BottomBarManager.BottomBarMessageType.DESTRUCTIVE,
+        BottomBarManager.BottomBarMessageType.INFO,
+        BottomBarManager.BottomBarMessageType.WARNING -> true
+        BottomBarManager.BottomBarMessageType.DEFAULT,
+        BottomBarManager.BottomBarMessageType.SUCCESS -> false
+    }
 
 @Composable
 private fun BottomBarManager.BottomBarMessageType.backgroundColor(): Color = when (this) {

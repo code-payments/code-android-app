@@ -186,7 +186,7 @@ internal fun RestrictedRow(
             style = FlipcashButtonStyle.Subtle,
             enabled = !isWorking,
             isLoading = isWorking,
-            size = FlipcashButtonSize.Compact,
+            size = FlipcashButtonSize.Pill,
             onClick = onAction,
         )
     }
