@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.getcode.ui.components.button.FlipcashButton
 import org.jetbrains.compose.resources.stringResource
 import com.flipcash.app.userflags.FieldEditor
 import com.flipcash.app.userflags.internal.EditableEntry
@@ -26,7 +27,6 @@ import com.flipcash.app.userflags.internal.UserFlagsViewModel
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.TextInput
 import androidx.compose.foundation.clickable
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeCheckbox
 import com.getcode.ui.theme.CodeRadioButton
 
@@ -61,7 +61,7 @@ internal fun <T> TextInputContent(
     }
 
     Spacer(Modifier.height(CodeTheme.dimens.grid.x3))
-    CodeButton(
+    FlipcashButton(
         onClick = {
             parsed?.let { dispatch(UserFlagsViewModel.Event.UpdateFlag(entry.field, it)) }
             onDismiss()
@@ -112,7 +112,7 @@ internal fun <T> MultiSelectContent(
     }
 
     Spacer(Modifier.height(CodeTheme.dimens.grid.x3))
-    CodeButton(
+    FlipcashButton(
         onClick = {
             dispatch(UserFlagsViewModel.Event.UpdateFlag(entry.field, selected.toList()))
             onDismiss()
@@ -153,7 +153,7 @@ internal fun <T> SingleSelectContent(
     }
 
     Spacer(Modifier.height(CodeTheme.dimens.grid.x3))
-    CodeButton(
+    FlipcashButton(
         onClick = {
             dispatch(UserFlagsViewModel.Event.UpdateFlag(entry.field, selected))
             onDismiss()
