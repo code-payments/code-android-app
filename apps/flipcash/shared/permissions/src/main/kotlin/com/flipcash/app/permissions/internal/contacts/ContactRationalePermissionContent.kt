@@ -4,13 +4,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,8 +32,8 @@ import com.getcode.opencode.compose.ExchangeStub
 import com.getcode.opencode.compose.LocalExchange
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.BulletRow
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
 import com.getcode.ui.theme.CodeScaffold
 
 
@@ -56,10 +54,9 @@ fun ContactRationaleContent(simplified: Boolean = false) {
                     .padding(bottom = CodeTheme.dimens.grid.x3),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                CodeButton(
+                FlipcashButton(
                     onClick = { context.launchAppSettings() },
                     text = stringResource(R.string.action_allowContactAccessInSettings),
-                    buttonState = ButtonState.Filled,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = CodeTheme.dimens.inset)
@@ -155,12 +152,10 @@ private fun SimplifiedContactRationaleContent() {
                     textAlign = TextAlign.Center,
                 )
             }
-            CodeButton(
+            FlipcashButton(
                 onClick = { context.launchAppSettings() },
                 text = stringResource(R.string.action_settings),
-                buttonState = ButtonState.Filled,
-                contentPadding = PaddingValues(),
-                shape = CircleShape,
+                size = FlipcashButtonSize.Compact,
             )
         }
     }

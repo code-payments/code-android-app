@@ -12,8 +12,8 @@ import com.flipcash.shared.permissions.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.util.permissions.PermissionHandle
 import com.getcode.util.resources.LocalResources
 
@@ -29,16 +29,15 @@ internal fun NotificationPermissionBottomBar(
             .padding(bottom = CodeTheme.dimens.grid.x3),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        CodeButton(
+        FlipcashButton(
             onClick = { permission.launch() },
             text = stringResource(R.string.action_ok),
-            buttonState = ButtonState.Filled,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = CodeTheme.dimens.inset),
         )
 
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = CodeTheme.dimens.grid.x2)
@@ -63,7 +62,7 @@ internal fun NotificationPermissionBottomBar(
                 )
             },
             text = stringResource(R.string.action_notNow),
-            buttonState = ButtonState.Subtle,
+            style = FlipcashButtonStyle.TextLink,
         )
     }
 }
