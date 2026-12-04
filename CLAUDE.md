@@ -97,6 +97,8 @@ A code change is done when the touched modules' unit tests pass and `./gradlew :
 
 A change that touches UI, motion or haptics is also done only after `/flipcash-design:critique` runs on it and each finding is fixed or answered with a reason.
 
+A bug fix adds a regression test that fails before the fix and passes after it. If the bug only reproduces on a device, the report says so and names the Loupe check that stands in for the test.
+
 Tests for gestures and pointer input replay the sequence a finger makes on the device, such as a partial reveal followed by a full swipe. A semantics action or a single fling can pass while the real gesture fails: the leading swipe's reset and the desktop peek toggle both did.
 
 After editing a build script, run one of its tasks with the configuration cache on before any `--no-configuration-cache` run. A run with the cache off says nothing about whether the script is cache-compatible.
@@ -104,6 +106,19 @@ After editing a build script, run one of its tasks with the configuration cache 
 Before writing a fix for a failed dependency download, get the failing request's HTTP status and URL from the log (Gradle prints them as `Could not GET '<url>'. Received status code <n>`). #2040 moved Robolectric's jar downloads into Gradle without knowing why they failed; the cause was a Maven Central 429, and the same download failed again from Gradle. A build change that adds or moves downloads is not done until the workflows that run the affected tasks pass from an empty cache. The `Flipcash2 tests (cold cache)` check does that for the test tasks of Flipcash2's `test` job, not its lint, on PRs that touch build scripts or version files.
 
 A timeout bounds the whole operation its budget covers (a receiver's `goAsync` window, a locked sheet), and its tests make each await in it never answer, the last one included. A notification reply's first bound covered its sign-in wait but not the send after it, so an offline reply still spun past the receiver's window.
+
+## Pipeline
+
+Cross-platform work is coordinated from `code-payments/flipcash-client-orchestrator`, whose
+`docs/pipeline.md` sets the stages a change passes before its PR opens: verify, then parity when
+the change exists on both apps, hotspot-check when it touches shared logic (key derivation, curve
+math, transaction and intent building, Ed25519, Base58, amount models), then review. A session here
+does not load that file, so a brief from its `/route` lists the stages to run. Without a brief,
+verify the change and review it before opening a PR. Review may be skipped only when the whole diff
+is copy, a flag flip or config, and the report says so.
+
+End the report with one line per stage entered, `stage: <from> → <to>`, naming the skip rule for
+any skipped stage, e.g. `stage: verify → open PR (review skipped: config-only)`.
 
 ## Namespaces
 
