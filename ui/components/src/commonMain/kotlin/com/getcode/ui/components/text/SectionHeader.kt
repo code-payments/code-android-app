@@ -7,6 +7,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.getcode.theme.CodeTheme
 
+/**
+ * A small secondary title over a list the caller pads itself. A group of `ListRow`s takes
+ * `ListSectionTitle` instead, which carries the rows' margin and spacing.
+ */
 @Composable
 fun SectionHeader(title: String, modifier: Modifier = Modifier) {
     Text(

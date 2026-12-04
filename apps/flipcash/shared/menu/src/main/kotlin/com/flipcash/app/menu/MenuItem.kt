@@ -20,6 +20,12 @@ sealed interface MenuItem<T> {
 
     val showBetaIndicator: Boolean get() = isStaffOnly
 
+    /** Whether a tap pushes a screen, and so the row draws a chevron. Off for a row that acts in place. */
+    val showsChevron: Boolean get() = true
+
+    /** Whether the row's action destroys something, and so draws its title and icon in the error colour. */
+    val isDestructive: Boolean get() = false
+
     val featureFlag: FeatureFlag<*>?
 }
 

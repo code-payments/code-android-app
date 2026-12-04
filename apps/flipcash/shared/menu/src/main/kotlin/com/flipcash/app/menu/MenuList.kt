@@ -1,10 +1,7 @@
 package com.flipcash.app.menu
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -12,9 +9,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.BetaIndicator
-import com.getcode.ui.components.ListItem
+import com.getcode.ui.components.ListRow
+import com.getcode.ui.components.ListRowDefaults
+import com.getcode.ui.components.ListRowIcon
+import com.getcode.ui.components.ListRowTone
 import com.getcode.ui.core.verticalScrollStateGradient
 import com.getcode.ui.utils.sheetResignmentBehavior
 
@@ -45,14 +44,18 @@ fun <T> MenuList(
             item { header() }
         }
         items(items, key = { it.id }, contentType = { it }) { item ->
-            // [itemModifier] wraps the whole row rather than riding on ListItem's own modifier:
-            // ListItem emits its divider as a sibling of the row, so a modifier handed to the row
-            // alone would leave the divider behind (visibly, for callers fading the list out).
-            Column(modifier = Modifier.animateItem().then(itemModifier)) {
-                ListItem(item = item, showChevron = showChevrons) {
-                    onItemClick(item)
-                }
-            }
+            ListRow(
+                title = item.name,
+                modifier = Modifier.animateItem().then(itemModifier),
+                tone = item.tone,
+                showDivider = item != items.last(),
+                onClick = { onItemClick(item) },
+                leading = { ListRowIcon(item.icon) },
+                trailing = {
+                    if (item.showBetaIndicator) BetaIndicator()
+                    if (showChevrons && item.showsChevron) ListRowDefaults.Chevron()
+                },
+            )
         }
 
         if (footer != null) {
@@ -94,20 +97,19 @@ fun <T> MenuList(
             item { header() }
         }
         items(items, key = { it.id }, contentType = { it }) { item ->
-            ListItem(
-                headline = item.name,
-                icon = item.icon,
+            ListRow(
+                title = item.name,
                 modifier = Modifier.animateItem(),
                 enabled = isItemEnabled(item),
-                supportingText = supportingTextFor(item),
+                subtitle = supportingTextFor(item),
+                tone = item.tone,
+                showDivider = item != items.last(),
                 onClick = { onItemClick(item) },
-                endSlot = {
+                leading = { ListRowIcon(item.icon) },
+                trailing = {
                     // The badge stays this overload's job so a staff row is marked the same way
                     // whether or not the caller supplies its own trailing content.
-                    if (item.showBetaIndicator) {
-                        BetaIndicator()
-                        Spacer(Modifier.width(CodeTheme.dimens.grid.x2))
-                    }
+                    if (item.showBetaIndicator) BetaIndicator()
                     endSlot(item)
                 },
             )
@@ -118,19 +120,5 @@ fun <T> MenuList(
     }
 }
 
-@Composable
-private fun <T> ListItem(
-    modifier: Modifier = Modifier,
-    item: MenuItem<T>,
-    showChevron: Boolean = false,
-    onClick: () -> Unit
-) {
-    ListItem(
-        headline = item.name,
-        icon = item.icon,
-        modifier = modifier,
-        onClick = onClick,
-        showChevron = showChevron,
-        showBetaIndicator = item.showBetaIndicator,
-    )
-}
+private val MenuItem<*>.tone: ListRowTone
+    get() = if (isDestructive) ListRowTone.Destructive else ListRowTone.Standard

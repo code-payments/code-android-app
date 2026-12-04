@@ -94,6 +94,7 @@ import com.flipcash.app.core.util.abbreviated
 import com.flipcash.core.R
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.ui.ChatListRow
+import com.flipcash.shared.chat.ui.ChatListRowMetrics
 import com.flipcash.shared.chat.ui.ChatRowSubtitle
 import com.flipcash.shared.chat.ui.ChatRowTrailing
 import com.flipcash.shared.chat.ui.ConversationReference
@@ -482,10 +483,10 @@ private fun LazyListScope.chatRows(
 ) {
     items(chats, key = { "chat-${it.chatId}" }) { chat ->
         ChatListRow(
-            avatar = { ChatAvatar(chat, Modifier.requiredSize(CodeTheme.dimens.staticGrid.x9)) },
+            avatar = { ChatAvatar(chat, Modifier.requiredSize(ChatListRowMetrics.avatarSize)) },
             title = {
                 RowTitle(chat.name.orEmpty())
-                ChatRowTrailing(lastActivity = chat.lastActivity, unreadCount = 0, canOpen = false)
+                ChatRowTrailing(lastActivity = chat.lastActivity, unreadCount = 0)
             },
             subtitle = {
                 ChatRowSubtitle(
@@ -517,10 +518,10 @@ private fun LazyListScope.messageRows(
             else -> result.hit.text
         }
         ChatListRow(
-            avatar = { ChatAvatar(chat, Modifier.requiredSize(CodeTheme.dimens.staticGrid.x9)) },
+            avatar = { ChatAvatar(chat, Modifier.requiredSize(ChatListRowMetrics.avatarSize)) },
             title = {
                 RowTitle(chat.name.orEmpty())
-                ChatRowTrailing(lastActivity = result.hit.timestamp, unreadCount = 0, canOpen = false)
+                ChatRowTrailing(lastActivity = result.hit.timestamp, unreadCount = 0)
             },
             subtitle = { SubtitleText(text) },
             showDivider = false,

@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -37,9 +35,11 @@ import com.getcode.libs.biometrics.Biometrics
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.BetaIndicator
 import com.getcode.ui.components.BottomScrollEdge
-import com.getcode.ui.components.ListItem
-import com.getcode.ui.components.ListItemDefaults
-import com.getcode.ui.components.text.SectionHeader
+import com.getcode.ui.components.ListRow
+import com.getcode.ui.components.ListRowDefaults
+import com.getcode.ui.components.ListRowIcon
+import com.getcode.ui.components.ListRowTone
+import com.getcode.ui.components.ListSectionTitle
 import kotlinx.coroutines.launch
 
 @Composable
@@ -118,8 +118,9 @@ internal fun SettingsScreen(
     }
 }
 
+/** The Settings list itself: a titled group of rows per section, then the version card when it isn't pinned. */
 @Composable
-private fun SettingsScreenContent(
+internal fun SettingsScreenContent(
     state: SettingsViewModel.State,
     dispatch: (SettingsViewModel.Event) -> Unit,
     listState: LazyListState,
@@ -158,36 +159,34 @@ private fun SettingsScreenContent(
     ) {
         state.sections.forEach { section ->
             item(key = section.title, contentType = "header") {
-                SectionHeader(
-                    title = stringResource(section.title).uppercase(),
-                    modifier = Modifier.padding(horizontal = CodeTheme.dimens.grid.x5),
-                )
+                ListSectionTitle(stringResource(section.title))
             }
             items(section.items, key = { it.id }, contentType = { "row" }) { item ->
                 val isBiometrics = item == RequireBiometrics
-                ListItem(
-                    headline = item.name,
-                    icon = item.icon,
-                    modifier = Modifier,
+                ListRow(
+                    title = item.name,
                     // Only the biometrics row can be inert, and only when the hardware has nothing
                     // enrolled.
                     enabled = !isBiometrics || state.biometricsAvailable,
-                    supportingText = state.biometricsDescription
+                    // The reason the row is inert is read whole, so it wraps.
+                    subtitle = state.biometricsDescription
                         ?.takeIf { isBiometrics }
                         ?.let { stringResource(it) },
+                    subtitleMaxLines = Int.MAX_VALUE,
+                    tone = if (item.isDestructive) ListRowTone.Destructive else ListRowTone.Standard,
+                    // The last row of a section closes it without a line, as on iOS.
+                    showDivider = item != section.items.last(),
+                    toggled = state.biometricsRequired.takeIf { isBiometrics },
                     onClick = { if (isBiometrics) toggleBiometrics() else dispatch(item.action) },
-                    endSlot = {
-                        if (item.showBetaIndicator) {
-                            BetaIndicator()
-                            Spacer(Modifier.width(CodeTheme.dimens.grid.x2))
-                        }
-                        if (isBiometrics) {
-                            ListItemDefaults.Toggle(
+                    leading = { ListRowIcon(item.icon) },
+                    trailing = {
+                        if (item.showBetaIndicator) BetaIndicator()
+                        when {
+                            isBiometrics -> ListRowDefaults.Toggle(
                                 checked = state.biometricsRequired,
                                 enabled = state.biometricsAvailable,
                             )
-                        } else {
-                            ListItemDefaults.Chevron()
+                            item.showsChevron -> ListRowDefaults.Chevron()
                         }
                     },
                 )
