@@ -31,8 +31,7 @@ import com.getcode.opencode.model.financial.TokenWithBalance
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.White05
 import com.getcode.theme.bolded
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 import kotlin.math.roundToInt
 
@@ -67,14 +66,13 @@ private fun TokenSellReceiptScreen(
                     textAlign = TextAlign.Center,
                 )
 
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding()
                         .padding(bottom = CodeTheme.dimens.grid.x3),
                     text = stringResource(R.string.action_sell),
-                    buttonState = ButtonState.Filled,
                     isLoading = state.sellProgress.loading,
                     isSuccess = state.sellProgress.success,
                     enabled = !state.sellProgress.success,
