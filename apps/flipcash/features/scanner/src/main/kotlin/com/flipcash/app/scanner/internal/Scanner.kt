@@ -51,13 +51,13 @@ import com.getcode.media.StaticImageResult
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.Black50
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.components.toast.LocalFloatingToastHost
 import com.getcode.ui.biometrics.LocalBiometricsState
 import com.getcode.ui.core.noRippleClickable
 import com.getcode.ui.scanner.CodeScanner
 import com.getcode.ui.scanner.NoCamerasAvailableException
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.utils.KeepScreenOn
 import com.getcode.util.vibration.LocalVibrator
@@ -385,9 +385,9 @@ private fun StillImageScanOverlay(onCancel: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x6),
         ) {
             CodeCircularProgressIndicator()
-            CodeButton(
+            FlipcashButton(
                 text = stringResource(R.string.action_cancel),
-                buttonState = ButtonState.Filled50,
+                style = FlipcashButtonStyle.Subtle,
                 onClick = onCancel,
             )
         }

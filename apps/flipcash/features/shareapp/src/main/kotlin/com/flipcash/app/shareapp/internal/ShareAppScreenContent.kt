@@ -38,10 +38,9 @@ import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.BlurredContent
 import com.getcode.ui.components.SelectionContainer
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.rememberSelectionState
 import com.getcode.ui.core.longClickable
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import kotlinx.coroutines.launch
 
@@ -82,9 +81,8 @@ internal fun ShareAppScreenContent() {
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier.fillMaxWidth(),
-                    buttonState = ButtonState.Filled,
                     text = stringResource(id = R.string.action_share),
                     onClick = {
                         composeScope.launch {
