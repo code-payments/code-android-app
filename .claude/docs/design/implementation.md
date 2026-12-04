@@ -1,23 +1,131 @@
 # Design implementation notes: Android
 
-> **Work in progress.** This is a base for Android's full design pass, which is still TBD. It holds
-> only the critic's Android checks and what the critique skill needs to run here. The per-rule
-> mapping to tokens and components that iOS's notes carry, and a `components.md` catalog, are not
-> written yet.
-
 What the `flipcash-design` plugin's agents and skills need from this repo. The rules live in the
 plugin (`docs/design-standard.md`, `docs/design-decisions.md`, `docs/lenses/`). Install the plugin
-as `CLAUDE.md` describes.
+as `CLAUDE.md` describes. The component catalog is `components.md` beside this file.
 
 Screens are under `apps/flipcash/features/`; the shared UI library is `ui/components`, `ui/theme`
 and `ui/core` (see `docs/architecture/07-design-system.md`).
 
+The redesign lands as a stack of `android-handoff/NN-*` branches. Where a rule below names a PR
+number, it means that branch; until it merges, the rule describes what is coming, not the code.
+
+## Engineering rules for design review
+
+The critic flags these, and the carpenter follows them.
+
+### Light mode: colours only through slots
+
+From PR 16 the app follows the system appearance, so a colour that does not come from
+`CodeTheme.colors` is wrong in one of the two.
+
+- No `Color.White`, `Color.Black`, `WhiteNN`/`BlackNN` constants (`White10`, `Black40`, …) or raw
+  hex (`Color(0x…)`) outside `ui/theme` and `apps/flipcash/shared/theme`. `Color.Transparent` and
+  `Color.Unspecified` are fine.
+- A translucent white maps to the fill slot it stands for (`fillSubtle`, `fillControl`,
+  `fillSelected`, `backgroundRow`), never to black at the same alpha.
+- Exempt: surfaces that stay dark in both appearances, which PR 02 wraps in
+  `ProvideColorScheme(FlipcashDarkColors)` (the scanner, gold bar, tip card, received funds, the
+  payment-request card, `TimeToPaySheet`, the group card, the chat camera and media viewer, the
+  access key), and the exporters that render them.
+- Check a diff with:
+  ```bash
+  git diff origin/code/cash... -U0 -- '*.kt' ':!ui/theme/**' ':!apps/flipcash/shared/theme/**' \
+    | grep -nE '^\+.*(Color\.(White|Black)\b|Color\(0x|\b(White|Black)[0-9]{2}\b)'
+  ```
+- PR 15 sweeps the existing literals and adds a lint rule for this.
+
+### minSdk 29, and Material 3 Expressive only where stable
+
+- **Stable APIs only.** No `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`. An Expressive
+  component is used only where it is stable in the stack its source set compiles against: Jetpack
+  material3 from the Compose BOM (`compose-bom` in `gradle/libs.versions.toml`) for androidMain,
+  Compose Multiplatform material3 (`compose-multiplatform-material3`) for commonMain. Otherwise use
+  the plain M3 component with Flipcash springs and shapes. The existing `ModalBottomSheet` opt-ins
+  stay.
+- **Nothing the design depends on needs more than API 29.** Anything above 29 is an enhancement,
+  with a fallback that still carries the design:
+  - no dynamic colour;
+  - blur (`Modifier.blur`, `RenderEffect`, API 31) only over a scrim or tonal surface that reads
+    without it;
+  - no AGSL `RuntimeShader` (API 33);
+  - predictive back as an enhancement, `BackHandler` below;
+  - haptic constants above API 29 have a Compose fallback;
+  - the display corner radius from `WindowInsets.getRoundedCorner` (API 31) has a fixed fallback
+    below 31 and on desktop;
+  - status-bar icon appearance goes through `WindowInsetsControllerCompat`.
+- **No `android.os.Build` in commonMain.** Desktop compiles it.
+- Check a diff with the grep below, then read each `SDK_INT` gate for an `else` that draws the
+  design:
+  ```bash
+  git diff origin/code/cash... -U0 -- '*.kt' \
+    | grep -nE '^\+.*(ExperimentalMaterial3ExpressiveApi|dynamic(Light|Dark)ColorScheme|RuntimeShader|Build\.VERSION)'
+  ```
+
 ## Agents: what the plugin's agents read here
+
+### Surveyor
+
+- **Screen folders:** `apps/flipcash/features/*/`.
+- **UI folders:** `ui/components`, `ui/core`, `ui/theme`, `ui/resources`, `apps/flipcash/core-ui`,
+  `apps/flipcash/shared/common-ui`, `apps/flipcash/shared/chat-ui`, `apps/flipcash/shared/theme`,
+  `apps/flipcash/shared/bills`, the app shell
+  `apps/flipcash/app/src/main/kotlin/com/flipcash/app/internal/ui/`, and the sheet and scrim scenes
+  under `ui/navigation/src/*/kotlin/com/getcode/navigation/` (`scenes/`, `scrim/`).
+  `.github/CODEOWNERS` lists the same UI paths.
+- **Locate:** `git grep -n 'fun <Name>(' -- '*.kt'`; consumers:
+  `git grep -n '<Name>(' -- apps ui ':!*Test.kt'`.
+- **Value greps** on the files:
+  - colour: `Color\(0x|Color\.(White|Black)|\b(White|Black)[0-9]{2}\b|\.copy\(alpha`
+  - size: `[0-9.]+\.(dp|sp)\b`
+  - type: `TextStyle\(|fontSize|FontWeight`
+  - shape: `RoundedCornerShape\(|CircleShape`
+  - motion: `spring\(|tween\(|keyframes|animate[A-Z]\w*AsState|AnimatedVisibility|AnimatedContent|updateTransition|Animatable`
+  - haptics: `LocalVibrator|LocalHapticFeedback|performHapticFeedback`
+- **Tokens:** `CodeTheme.colors.*`, `CodeTheme.typography.*`, `CodeTheme.dimens.*`,
+  `CodeTheme.shapes.*` and its extensions in `ui/theme/.../Shape.kt`, the specs in `ChatAnimations`,
+  and drawable resources. The `WhiteNN`/`BlackNN` constants count as **literals**: they do not
+  change with the appearance.
+- **Previews:** `@Preview` with `@PreviewWrapper(FlipcashThemeWrapper::class)`
+  (`apps/flipcash/shared/theme/.../FlipcashPreview.kt`). `FlipcashPreview {}` is deprecated.
+  Parameter providers are in `ui/components/src/androidMain/.../utils/PreviewParameters.kt`.
+- **Range:** `git log <from>..origin/code/cash --format='%h %s' -- <folders>`.
+
+### Carpenter
+
+- **Rule docs:** `CLAUDE.md`, `docs/architecture/07-design-system.md`, and the engineering rules
+  above.
+- **New shared component:** in `ui/components`, in `src/commonMain` unless it needs an Android API
+  (then `src/androidMain`). It gets a KDoc contract, a `@Preview` wrapped in
+  `FlipcashThemeWrapper`, and a row in `components.md`.
+- **Build:**
+  ```bash
+  ./gradlew :apps:flipcash:app:compileDebugKotlin
+  # also when the touched src/commonMain module is a dependency of :apps:desktop
+  ./gradlew :apps:desktop:compileKotlin
+  ```
+  `:apps:desktop:compileKotlin` compiles only the modules in the desktop app's dependency graph.
+  Check the `project(...)` lines in `apps/desktop/build.gradle.kts`, or for transitive ones
+  `./gradlew :apps:desktop:dependencies --configuration runtimeClasspath | grep project`. A
+  commonMain module outside that graph is covered by `compileDebugKotlin`.
+- **Narrowest test:** `./gradlew :<module>:testAndroidHostTest --tests '<Class>'` for a module
+  with `src/commonMain` or `src/androidMain`; `./gradlew :<module>:testDebugUnitTest --tests '<Class>'`
+  otherwise.
+- **Named springs:** a chat spring lives in `ChatAnimations` with a comment naming its iOS spring.
+  Change both together, and the motion block of the plugin's `tokens/design-tokens.json` in a PR
+  there.
+- **Off limits:** money and amount logic (`apps/flipcash/shared/payments`,
+  `apps/flipcash/shared/amount-entry` outside its screen, amount formatting); navigation structure
+  (routes, `CodeNavigator`, `Router`); the cash bill chain (`apps/flipcash/shared/bills`,
+  `CustomSwipeToDismiss`); build configuration (`*.gradle.kts`, `build-logic/`, `gradle/`), CI
+  (`.github/`), Fastlane, the manifest; `.claude/`. A brief that needs one of these becomes a
+  conversation with Brandon.
 
 ### Critic
 
-- **No catalog fallback.** This repo has no `components.md` yet; judge reuse against
-  `ui/components`.
+- **Catalog:** `components.md` beside this file. It is a skeleton: judge reuse against it and
+  `ui/components`, and treat a planned row as not built yet.
+- **Engineering rules:** the two sections above.
 - **Android checks**, on top of the lenses:
   - Spring and tween specs follow the motion lens, not one-off values.
   - Haptics go through `LocalVibrator` or `LocalHapticFeedback`, one per event, and never fire from
@@ -38,3 +146,17 @@ and `ui/core` (see `docs/architecture/07-design-system.md`).
 - **Base branch:** `origin/code/cash`. This repo has no `main`.
 - **Lens triggers:** `motion.md` also when the diff touches haptics (`LocalVibrator`,
   `LocalHapticFeedback`); its rule 17 and its Haptics specifics cover them.
+
+### Walkthrough
+
+- **Main:** `origin/code/cash`. PRs are squash-merged, so one commit is one PR and its `(#N)` is
+  the number.
+- **Punch list:** `.claude/plans/<YYYY-MM-DD>-walkthrough.md`. `.claude/plans/` is gitignored, so
+  the file stays on the machine that ran it; on another machine, pass `--since`.
+- **Folders:** the Surveyor's screen and UI folders.
+- **Version bump:** `git log origin/code/cash --format='%h %s' --grep='update Flipcash versioning' -1`.
+- **Engineer for defects:** Brandon.
+- **Build, run, screenshot:** needs the Android SDK; without it, run with `--no-build`. On a machine
+  with it: `./gradlew :apps:flipcash:app:installDebug`, then `adb exec-out screencap -p > <file>`.
+  The desktop app renders the wallet off-screen with `./gradlew :apps:desktop:snapshot -Pout=<file>`
+  (`-Pscreen=link` for the link screen).
