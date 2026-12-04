@@ -128,19 +128,30 @@ object AppBarDefaults {
         }
     }
 
-    /** Trailing "+" — a title bar's create action (e.g. starting a new chat). */
+    /**
+     * Trailing "+" — a title bar's create action (e.g. starting a new chat). A non-null
+     * [containerColor] draws a solid filled circle (no glass, no rim) with the icon in [contentColor].
+     * It takes precedence over [hazeState], which is ignored while it is set.
+     */
     @Composable
-    fun Add(modifier: Modifier = Modifier, hazeState: HazeState? = null, onClick: () -> Unit) {
+    fun Add(
+        modifier: Modifier = Modifier,
+        hazeState: HazeState? = null,
+        containerColor: Color? = null,
+        contentColor: Color = Color.White,
+        onClick: () -> Unit,
+    ) {
         CircularIconButton(
             modifier = modifier,
             hazeState = hazeState,
+            containerColor = containerColor,
             onClick = onClick,
             testTag = "action_add"
         ) { size ->
             Icon(
                 imageVector = Icons.Outlined.Add,
                 contentDescription = "",
-                tint = Color.White,
+                tint = contentColor,
                 modifier = Modifier.requiredSize(size),
             )
         }

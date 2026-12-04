@@ -55,6 +55,7 @@ import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.features.messenger.R
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.rememberDynamicAccent
 import com.getcode.ui.core.addIf
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -87,7 +88,11 @@ internal fun RowScope.SendCashButton(
     val isGroupChat = state.chatType == ChatType.GROUP
     val isTyping = canType || isGroupChat
     // Group Money's group composer (frames 1-06, 1-08, node 13729:670) fills the condensed "$" with
-    // the theme's blue and drops the rim: it is the group's one money action.
+    // the device's wallpaper accent (the theme's blue below API 31) and drops the rim: it is the group's one money action.
+    val (accent, onAccent) = rememberDynamicAccent(
+        fallbackAccent = CodeTheme.colors.badgeFocus,
+        fallbackOnAccent = CodeTheme.colors.onAction,
+    )
     val blue = isTyping && isGroupChat && LocalNavBarShell.current == NavBarShell.GroupMoney
 
     // Colors ease slowly and independently of the width/label so the fill change reads as one calm
@@ -102,7 +107,7 @@ internal fun RowScope.SendCashButton(
         if (hasSettled) tween(durationMillis = 350) else snap()
     val backgroundColor by animateColorAsState(
         targetValue = when {
-            blue -> CodeTheme.colors.badgeFocus
+            blue -> accent
             isTyping -> ChatInputDefaults.ContainerColor
             else -> Color.White
         },
@@ -111,7 +116,7 @@ internal fun RowScope.SendCashButton(
     )
     val contentColor by animateColorAsState(
         targetValue = when {
-            blue -> CodeTheme.colors.onAction
+            blue -> onAccent
             isTyping -> CodeTheme.colors.textMain
             else -> Color.Black
         },
