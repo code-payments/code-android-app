@@ -18,8 +18,13 @@ desktop app; androidMain pieces do not.
 ```
 I need a button
 ├── It commits money → SlideToConfirm
-├── It is the screen's next step → CodeButton(buttonState = ButtonState.Filled)
-├── It is a text-only secondary or link → CodeButton(buttonState = ButtonState.Subtle)
+├── It is the screen's next step → FlipcashButton(style = Filled), one per screen
+├── It is a secondary action → FlipcashButton(style = Subtle)
+├── It reads as one more card in a stack → FlipcashButton(style = Filled05)
+├── It is a help or escape link under the buttons → FlipcashButton(style = TextLink)
+├── It is a short action with a leading glyph → FlipcashButton(style = Icon(CentralIcon.x))
+├── It is an inline pill in a row → FlipcashButton(size = Compact)
+├── It is a custom tap target that is not a button → Modifier.pressable
 ├── It is a round icon in a bar or over content → CircularIconButton, or an AppBarDefaults control in a title bar
 └── It is a chip → CodeChip (a label), FilterChip (selectable), SlidingChipRow (presets)
 
@@ -41,8 +46,8 @@ I need a list item
 
 | Component | File | Use when | Notes |
 |---|---|---|---|
-| `CodeButton` | `A/theme/CodeButton.kt` | any titled button | `ButtonState` `Filled`, `Filled50`, `Filled20`, `Filled10`, `Filled05`, `BgBlur20`, `Bordered`, `Subtle`; `isLoading` / `isSuccess` through `ButtonContentState`. Becomes a deprecated shim in 05 |
-| `CodeButtonSpacer` | `A/theme/CodeButton.kt` | holding a button's height where none shows | an empty, disabled `Subtle` button |
+| `FlipcashButton`, `FlipcashButtonStyle`, `FlipcashButtonSize`, `FlipcashButtonDefaults` | `C/components/button/FlipcashButton.kt` | any titled button | Styles `Filled` (`action` / `textAction`), `Subtle` (`actionSecondary` / `textMain`), `Filled05` (`action` 5% / `textMain`), `TextLink` (no fill, `textMain` 60%, 48 dp box), `Icon(CentralIcon)` (18 dp glyph, hugs). M3 `Button` / `FilledTonalButton` / `TextButton` in a `CircleShape`, bounded M3 ripple, M3's 48 dp touch target. Sizes `Regular` 56 dp, `Compact` 40 dp. Disabled: fill at 10% (`Filled`), label `textMain` 20% (`TextLink` 30%). One-line label, shrinks to 0.8× (`TextAutoSize.StepBased`) then ellipsizes. `isLoading` shows a `textSecondary` spinner and `isSuccess` a `textMain` Central check, both over the disabled look; **neither ever calls `onClick`, whatever `enabled` says** (the gate is in `FlipcashButtonCore`, pinned by `FlipcashButtonTest`). Hugs its label: pass `fillMaxWidth()` for a full-width button |
+| `CodeButton`, `ButtonState`, `CodeButtonSpacer` | `A/theme/CodeButton.kt` | nothing new: deprecated | A shim over `FlipcashButton`: `Filled`→`Filled`, `Filled05`→`Filled05`, `Subtle`→`TextLink`, `Filled10`/`Filled20`/`Filled50`/`BgBlur20`/`Bordered`→`Subtle`; `overrideContentPadding` → `Compact`; `shape`, `contentPadding`, `style` and `sizeKey` ignored; `textColor` still replaces the enabled label colour. `ButtonState.colors()` returns the mapped style's colours as M2 `ButtonColors`. `CodeButtonSpacer` is an empty disabled text link |
 | `CircularIconButton` | `A/components/CircularIconButton.kt` | a round icon-only button | glass over a `hazeState` when one is passed |
 | `SlideToConfirm`, `SlideToConfirmDefaults` | `A/components/SlideToConfirm.kt` | the irreversible money commit | loading, success, disabled. Internals rebuilt in 12, signature unchanged |
 | `CodeToggleSwitch` | `C/theme/CodeSwitch.kt` | an on/off setting | becomes an M3 Switch in 08 |
@@ -144,6 +149,7 @@ I need a list item
 | `Modifier.fadingEdge`, `verticalScrollStateGradient` | `ui/core/.../Modifier.kt` | fading content at a scroll edge |
 | `rememberAnimationScale`, `scaled` | `ui/core/src/androidMain/.../AnimationScale.kt` | reading the animator duration scale (0 = reduce motion) |
 | `Modifier.addIf` | `ui/core/.../Modifier.kt` | a modifier applied on a condition |
+| `Modifier.pressable` | `ui/core/.../Modifier.kt` | a custom tap target that is not a `FlipcashButton`: the theme's bounded ripple clipped to a shape, a role, and half opacity while disabled (iOS `.pressable` without the scale) |
 
 ### ui/theme: tokens
 
@@ -153,6 +159,7 @@ I need a list item
 | `CodeTheme.typography` (`CodeTypography`) | `ui/theme/.../Type.kt` | content text: iOS `AppFonts` roles at the same sizes (display, screen title, `textXL`…`textSmall`, `textMessage`, `textBody`, `textHeading`, caption, `accessKey`, keyboard, plus Android's link roles) in the bundled variable Roboto at 400, 500 or 600; the display roles set `tnum` |
 | `MaterialTheme.typography` (M3) | `ui/theme/.../Type.kt` (`material3Typography`), set by the bridge in `Theme.kt` | chrome only: M3 components (app bars, sheets, menus, snackbars, M3 buttons, dialogs) take the M3 type scale in the same Roboto |
 | `CodeTheme.dimens` (`grid.x1`…, `inset`) | `ui/theme/.../Dimens.kt` | spacing |
+| `ButtonMetrics` | `ui/theme/.../Dimens.kt` | the buttons' fixed dp: `Height` 56, `CompactHeight` 40, `TextLinkHeight` 48, `Gap` 12, `HorizontalInset` 20, `MinimumScaleFactor` 0.8; held to the tokens by `ButtonTokenConformanceTest` |
 | `CodeTheme.shapes` and `tiny`, `extraSmall`, `extraLarge`, `xxl` | `ui/theme/.../Shape.kt` | corner radii |
 | `ProvideColorScheme` | `ui/theme/.../Theme.kt` | swapping the scheme for a subtree, M3 included; `ProvideColorScheme(FlipcashDarkColors)` keeps a surface dark in both appearances |
 | `Modifier.dropShadow` | `ui/theme/.../DropShadow.kt` | a shadow |
@@ -174,7 +181,6 @@ Not in the code yet. Each PR moves its rows into the catalog above.
 | PR | Component | Where | Replaces |
 |---|---|---|---|
 | 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
-| 05 | `FlipcashButton` (`Filled`, `Subtle`, `TextLink`, `Filled05`, `Icon`), `ButtonMetrics`, `Modifier.pressable` | `ui/components` commonMain, `ui/core` | `CodeButton` (kept as a deprecated shim). 56 dp, 40 dp compact; ripple only |
 | 06 | `Modifier.bottomEdgePadding()`, `bottomEdgePaddingUnderTextLink()` | `ui/core` | `navigationBarsPadding()` plus a grid padding |
 | 07 | Floating tab bar restyled tonal; M3 `TopAppBar` wrapper; a collapsing large title on every tab home | `core-ui`, `ui/components` | `floatingGlass` on the bar; `AppBarWithTitle`, `AppBarWithLargeTitle` |
 | 08 | `ListRow`, `ListRowMetrics`, `ListSectionTitle` | `ui/components` commonMain | `ListItem`, `SectionHeader` |

@@ -92,7 +92,10 @@ class ThemeBridgeScreenshotTest {
     @Test
     fun segmentedControlLabelShowsOnItsSegment_light() = segmentedControlLabelShowsOnItsSegment(dark = false)
 
-    /** CodeButton provides only M2's content colour unless it also sets M3's; M3 Text reads M3's. */
+    /**
+     * CodeButton provides only M2's content colour unless it also sets M3's; M3 Text reads M3's. The
+     * filled capsule takes `action`: white in dark, black in light.
+     */
     private fun codeButtonLabelShowsOnItsFill(dark: Boolean) {
         val pixels = capture(dark, "code_button") {
             CodeButton(
@@ -104,7 +107,7 @@ class ThemeBridgeScreenshotTest {
             }
         }
         val fill = pixels[pixels.width / 8, pixels.height / 2]
-        assertNear("button fill", Color.White, fill)
+        assertNear("button fill", scheme(dark).action, fill)
         assertLabelShows("button label", pixels, fill)
     }
 

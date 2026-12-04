@@ -1,0 +1,415 @@
+package com.getcode.ui.components.button
+
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.getcode.theme.ButtonMetrics
+import com.getcode.theme.CodeTheme
+import com.getcode.theme.DesignSystem
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.ui.theme.CodeCircularProgressIndicator
+import com.getcode.util.resources.icons.CentralIcon
+
+/** The house button styles, iOS's `.filled`, `.subtle`, `.textLink`, `.filled05` and `.icon`. */
+@Immutable
+sealed interface FlipcashButtonStyle {
+    /** The screen's next step: an `action` capsule with a `textAction` label. One per screen. */
+    data object Filled : FlipcashButtonStyle
+
+    /** A secondary action: an `actionSecondary` capsule with a `textMain` label. */
+    data object Subtle : FlipcashButtonStyle
+
+    /** A help or escape link: no fill, `textMain` at 60%, in a 48 dp tap box. */
+    data object TextLink : FlipcashButtonStyle
+
+    /** An action that reads as one more card: `action` at 5% with a `textMain` label. */
+    data object Filled05 : FlipcashButtonStyle
+
+    /** A leading Central [icon] beside the label in an `actionSecondary` capsule that hugs both. */
+    data class Icon(val icon: CentralIcon) : FlipcashButtonStyle
+}
+
+/** A capsule's height: [Regular] is 56 dp and [Compact] 40 dp. Text links and icon buttons ignore it. */
+enum class FlipcashButtonSize { Regular, Compact }
+
+/**
+ * A house button with a one-line [text] label that shrinks to 80% before it ellipsizes. While
+ * [isLoading] it shows a spinner and while [isSuccess] a check, and in both it never calls
+ * [onClick], whatever [enabled] says. It is as wide as its label; pass `Modifier.fillMaxWidth()`
+ * for a full-width button.
+ */
+@Composable
+fun FlipcashButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: FlipcashButtonStyle = FlipcashButtonStyle.Filled,
+    size: FlipcashButtonSize = FlipcashButtonSize.Regular,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    isSuccess: Boolean = false,
+    onClick: () -> Unit,
+) {
+    FlipcashButtonCore(
+        onClick = onClick,
+        modifier = modifier,
+        style = style,
+        size = size,
+        enabled = enabled,
+        isLoading = isLoading,
+        isSuccess = isSuccess,
+    ) {
+        ButtonLabel(text)
+    }
+}
+
+/** [FlipcashButton] with a styled [text] label and its [inlineContent]. */
+@Composable
+fun FlipcashButton(
+    text: AnnotatedString,
+    modifier: Modifier = Modifier,
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
+    style: FlipcashButtonStyle = FlipcashButtonStyle.Filled,
+    size: FlipcashButtonSize = FlipcashButtonSize.Regular,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    isSuccess: Boolean = false,
+    onClick: () -> Unit,
+) {
+    FlipcashButtonCore(
+        onClick = onClick,
+        modifier = modifier,
+        style = style,
+        size = size,
+        enabled = enabled,
+        isLoading = isLoading,
+        isSuccess = isSuccess,
+    ) {
+        ButtonLabel(text, inlineContent)
+    }
+}
+
+/**
+ * [FlipcashButton] with its own [content], drawn in the label's colour and text style. The content
+ * sizes itself: it gets no one-line shrink.
+ */
+@Composable
+fun FlipcashButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: FlipcashButtonStyle = FlipcashButtonStyle.Filled,
+    size: FlipcashButtonSize = FlipcashButtonSize.Regular,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    isSuccess: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    FlipcashButtonCore(
+        onClick = onClick,
+        modifier = modifier,
+        style = style,
+        size = size,
+        enabled = enabled,
+        isLoading = isLoading,
+        isSuccess = isSuccess,
+        content = content,
+    )
+}
+
+/** The colours and label style each [FlipcashButtonStyle] draws with. */
+object FlipcashButtonDefaults {
+
+    /** The label's text style for every style. */
+    val labelStyle: TextStyle
+        @Composable get() = CodeTheme.typography.textMedium
+
+    /** The container and label colours of [style], enabled and disabled, from the theme's slots. */
+    @Composable
+    fun colors(style: FlipcashButtonStyle): ButtonColors {
+        val colors = CodeTheme.colors
+        val disabledLabel = colors.textMain.copy(alpha = DISABLED_LABEL_ALPHA)
+        return when (style) {
+            FlipcashButtonStyle.Filled -> ButtonDefaults.buttonColors(
+                containerColor = colors.action,
+                contentColor = colors.textAction,
+                disabledContainerColor = colors.action.copy(alpha = DISABLED_FILL_ALPHA),
+                disabledContentColor = disabledLabel,
+            )
+
+            FlipcashButtonStyle.Filled05 -> {
+                val fill = colors.action.copy(alpha = FILLED05_ALPHA)
+                ButtonDefaults.buttonColors(
+                    containerColor = fill,
+                    contentColor = colors.textMain,
+                    disabledContainerColor = fill,
+                    disabledContentColor = disabledLabel,
+                )
+            }
+
+            FlipcashButtonStyle.Subtle,
+            is FlipcashButtonStyle.Icon,
+            -> ButtonDefaults.filledTonalButtonColors(
+                containerColor = colors.actionSecondary,
+                contentColor = colors.textMain,
+                disabledContainerColor = colors.actionSecondary,
+                disabledContentColor = disabledLabel,
+            )
+
+            FlipcashButtonStyle.TextLink -> ButtonDefaults.textButtonColors(
+                containerColor = Color.Transparent,
+                contentColor = colors.textMain.copy(alpha = TEXT_LINK_ALPHA),
+                disabledContainerColor = Color.Transparent,
+                disabledContentColor = colors.textMain.copy(alpha = TEXT_LINK_DISABLED_ALPHA),
+            )
+        }
+    }
+
+    // iOS's opacities: FilledButtonStyle, SubtleButtonStyle and TextLinkButtonStyle.
+    private const val DISABLED_FILL_ALPHA = 0.1f
+    private const val DISABLED_LABEL_ALPHA = 0.2f
+    private const val FILLED05_ALPHA = 0.05f
+    private const val TEXT_LINK_ALPHA = 0.6f
+    private const val TEXT_LINK_DISABLED_ALPHA = 0.3f
+}
+
+private enum class ButtonPhase { Idle, Loading, Success }
+
+/**
+ * Every [FlipcashButton] draws through here, and here alone decides whether a tap reaches
+ * [onClick]: never while [isLoading] or [isSuccess]. [contentColor], when specified, replaces the
+ * style's enabled label colour (the deprecated `CodeButton`'s `textColor`).
+ */
+@Composable
+internal fun FlipcashButtonCore(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    style: FlipcashButtonStyle,
+    size: FlipcashButtonSize,
+    enabled: Boolean,
+    isLoading: Boolean,
+    isSuccess: Boolean,
+    contentColor: Color = Color.Unspecified,
+    content: @Composable RowScope.() -> Unit,
+) {
+    // The click gate. Disabling the M3 button stops taps, drops the ripple and reports the button
+    // disabled to TalkBack; the guarded callback also stops a click action invoked on the node.
+    val acceptsClicks = enabled && !isLoading && !isSuccess
+    val currentAcceptsClicks by rememberUpdatedState(acceptsClicks)
+    val currentOnClick by rememberUpdatedState(onClick)
+    val gatedOnClick = remember { { if (currentAcceptsClicks) currentOnClick() } }
+    val phase = when {
+        isLoading -> ButtonPhase.Loading
+        isSuccess -> ButtonPhase.Success
+        else -> ButtonPhase.Idle
+    }
+    val styleColors = FlipcashButtonDefaults.colors(style)
+    val colors = if (contentColor.isSpecified) styleColors.copy(contentColor = contentColor) else styleColors
+    val body: @Composable RowScope.() -> Unit = {
+        ProvideTextStyle(FlipcashButtonDefaults.labelStyle) {
+            PhasedContent(phase, style, content)
+        }
+    }
+    when (style) {
+        FlipcashButtonStyle.Filled,
+        FlipcashButtonStyle.Filled05,
+        -> Button(
+            onClick = gatedOnClick,
+            modifier = modifier.height(size.height),
+            enabled = acceptsClicks,
+            shape = CircleShape,
+            colors = colors,
+            elevation = null,
+            contentPadding = CapsulePadding,
+            content = body,
+        )
+
+        FlipcashButtonStyle.Subtle -> FilledTonalButton(
+            onClick = gatedOnClick,
+            modifier = modifier.height(size.height),
+            enabled = acceptsClicks,
+            shape = CircleShape,
+            colors = colors,
+            elevation = null,
+            contentPadding = CapsulePadding,
+            content = body,
+        )
+
+        is FlipcashButtonStyle.Icon -> FilledTonalButton(
+            onClick = gatedOnClick,
+            modifier = modifier,
+            enabled = acceptsClicks,
+            shape = CircleShape,
+            colors = colors,
+            elevation = null,
+            contentPadding = IconPadding,
+            content = body,
+        )
+
+        FlipcashButtonStyle.TextLink -> TextButton(
+            onClick = gatedOnClick,
+            modifier = modifier.height(ButtonMetrics.TextLinkHeight),
+            enabled = acceptsClicks,
+            shape = CircleShape,
+            colors = colors,
+            contentPadding = CapsulePadding,
+            content = body,
+        )
+    }
+}
+
+/**
+ * The label, with the spinner and the check faded over it. The label stays laid out (invisible)
+ * while either shows, so the button keeps its width.
+ */
+@Composable
+private fun PhasedContent(
+    phase: ButtonPhase,
+    style: FlipcashButtonStyle,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val transition = updateTransition(phase, label = "FlipcashButton phase")
+    val labelAlpha by transition.animateFloat(transitionSpec = { tween() }, label = "label") {
+        if (it == ButtonPhase.Idle) 1f else 0f
+    }
+    val spinnerAlpha by transition.animateFloat(transitionSpec = { tween() }, label = "spinner") {
+        if (it == ButtonPhase.Loading) 1f else 0f
+    }
+    val checkAlpha by transition.animateFloat(transitionSpec = { tween() }, label = "check") {
+        if (it == ButtonPhase.Success) 1f else 0f
+    }
+    Box(contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier.graphicsLayer { alpha = labelAlpha },
+            horizontalArrangement = Arrangement.spacedBy(IconSpacing, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (style is FlipcashButtonStyle.Icon) {
+                FlipcashIcon(style.icon, size = IconSize)
+            }
+            content()
+        }
+        if (transition.currentState == ButtonPhase.Loading || transition.targetState == ButtonPhase.Loading) {
+            CodeCircularProgressIndicator(
+                modifier = Modifier
+                    .size(StateGlyphSize)
+                    .graphicsLayer { alpha = spinnerAlpha },
+                color = CodeTheme.colors.textSecondary,
+                strokeWidth = CodeTheme.dimens.thickBorder,
+            )
+        }
+        if (transition.currentState == ButtonPhase.Success || transition.targetState == ButtonPhase.Success) {
+            // textMain, not the label colour: the button draws disabled while it succeeds.
+            FlipcashIcon(
+                icon = CentralIcon.checkmark1,
+                modifier = Modifier.graphicsLayer { alpha = checkAlpha },
+                size = StateGlyphSize,
+                tint = CodeTheme.colors.textMain,
+            )
+        }
+    }
+}
+
+/** A one-line label that shrinks to 80% before it ellipsizes. */
+@Composable
+internal fun ButtonLabel(text: String) {
+    val style = FlipcashButtonDefaults.labelStyle
+    Text(
+        text = text,
+        style = style,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        autoSize = labelAutoSize(style),
+    )
+}
+
+/** A one-line styled label that shrinks to 80% before it ellipsizes. */
+@Composable
+internal fun ButtonLabel(text: AnnotatedString, inlineContent: Map<String, InlineTextContent>) {
+    val style = FlipcashButtonDefaults.labelStyle
+    Text(
+        text = text,
+        style = style,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        inlineContent = inlineContent,
+        autoSize = labelAutoSize(style),
+    )
+}
+
+private fun labelAutoSize(style: TextStyle): TextAutoSize = TextAutoSize.StepBased(
+    minFontSize = style.fontSize * ButtonMetrics.MinimumScaleFactor,
+    maxFontSize = style.fontSize,
+    stepSize = 0.5.sp,
+)
+
+private val FlipcashButtonSize.height
+    get() = when (this) {
+        FlipcashButtonSize.Regular -> ButtonMetrics.Height
+        FlipcashButtonSize.Compact -> ButtonMetrics.CompactHeight
+    }
+
+private val CapsulePadding = PaddingValues(horizontal = ButtonMetrics.HorizontalInset)
+
+// iOS's IconButtonStyle: an 18pt glyph 10pt from the label, padded 12 by 10.
+private val IconPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+private val IconSize = 18.dp
+private val IconSpacing = 10.dp
+
+/** The spinner's and the check's size. */
+private val StateGlyphSize = 20.dp
+
+@Preview
+@Composable
+private fun FlipcashButtonPreview() {
+    DesignSystem {
+        Column(
+            modifier = Modifier.padding(ButtonMetrics.HorizontalInset),
+            verticalArrangement = Arrangement.spacedBy(ButtonMetrics.Gap),
+        ) {
+            FlipcashButton("Next", Modifier.fillMaxWidth()) {}
+            FlipcashButton("Next", Modifier.fillMaxWidth(), isLoading = true) {}
+            FlipcashButton("Next", Modifier.fillMaxWidth(), isSuccess = true) {}
+            FlipcashButton("Next", Modifier.fillMaxWidth(), enabled = false) {}
+            FlipcashButton("Cancel", Modifier.fillMaxWidth(), style = FlipcashButtonStyle.Subtle) {}
+            FlipcashButton("View Details", Modifier.fillMaxWidth(), style = FlipcashButtonStyle.Filled05) {}
+            FlipcashButton("Accept", size = FlipcashButtonSize.Compact) {}
+            FlipcashButton("Share", style = FlipcashButtonStyle.Icon(CentralIcon.shareOs)) {}
+            FlipcashButton("Can't Find Your Access Key?", Modifier.fillMaxWidth(), style = FlipcashButtonStyle.TextLink) {}
+        }
+    }
+}
