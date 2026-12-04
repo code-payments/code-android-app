@@ -93,7 +93,7 @@ wire = "7.2.2"
 # because it loads its metadata from the AAR's assets rather than from a static instance.
 lib-phone-number-port = "9.0.40"
 zxing = "3.5.4"
-ktor = "3.6.1"
+ktor = "3.6.2"
 java-keyring = "1.0.4"
 qrose = "1.3.1"
 
