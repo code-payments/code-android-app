@@ -19,29 +19,34 @@ import com.flipcash.app.core.ui.buildNotifyButtonLabel
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.services.internal.model.thirdparty.OnRampProvider
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 
 
 @Composable
 private fun Buttons() {
-    val states = ButtonState.entries
-    for (state in states) {
+    val styles = listOf(
+        "Filled" to FlipcashButtonStyle.Filled,
+        "Subtle" to FlipcashButtonStyle.Subtle,
+        "Filled05" to FlipcashButtonStyle.Filled05,
+        "TextLink" to FlipcashButtonStyle.TextLink,
+    )
+    for ((name, style) in styles) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.weight(1f),
                 onClick = {},
-                text = state.name,
-                buttonState = state,
+                text = name,
+                style = style,
             )
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.weight(1f),
                 onClick = {},
-                text = state.name,
-                buttonState = state,
+                text = name,
+                style = style,
                 enabled = false,
             )
         }
@@ -50,20 +55,18 @@ private fun Buttons() {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.weight(1f),
             onClick = {},
             text = "Loading",
-            buttonState = ButtonState.Filled,
             enabled = false,
             isLoading = true,
         )
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.weight(1f),
             onClick = {},
             text = "Success",
             enabled = false,
-            buttonState = ButtonState.Filled,
             isSuccess = true,
         )
     }
@@ -74,12 +77,11 @@ private fun Buttons() {
             provider = OnRampProvider.Phantom,
         )
     ) {
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.fillMaxWidth(),
             onClick = {},
             text = first,
             inlineContent = second,
-            buttonState = ButtonState.Filled,
         )
     }
 
@@ -90,31 +92,29 @@ private fun Buttons() {
             isEnabled = false,
         )
     ) {
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.fillMaxWidth(),
             onClick = {},
             enabled = false,
             text = first,
             inlineContent = second,
-            buttonState = ButtonState.Filled,
         )
     }
 
     with(buildNotifyButtonLabel()) {
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.fillMaxWidth(),
             onClick = {},
             enabled = false,
             text = first,
             inlineContent = second,
-            buttonState = ButtonState.Filled,
         )
     }
 }
 
 @Preview
 @Composable
-private fun CodeButtonPreviewsOnBackground() {
+private fun ButtonPreviewsOnBackground() {
     FlipcashPreview {
         Column(
             modifier = Modifier
@@ -129,7 +129,7 @@ private fun CodeButtonPreviewsOnBackground() {
 
 @Preview
 @Composable
-private fun CodeButtonPreviewsOnBrandLight() {
+private fun ButtonPreviewsOnBrandLight() {
     FlipcashPreview {
         Column(
             modifier = Modifier
@@ -144,7 +144,7 @@ private fun CodeButtonPreviewsOnBrandLight() {
 
 @Preview
 @Composable
-private fun CodeButtonPreviewsOnSuccess() {
+private fun ButtonPreviewsOnSuccess() {
     FlipcashPreview {
         Column(
             modifier = Modifier
@@ -159,7 +159,7 @@ private fun CodeButtonPreviewsOnSuccess() {
 
 @Preview
 @Composable
-private fun CodeButtonPreviewsOnImage() {
+private fun ButtonPreviewsOnImage() {
     FlipcashPreview {
         Column(
             modifier = Modifier
