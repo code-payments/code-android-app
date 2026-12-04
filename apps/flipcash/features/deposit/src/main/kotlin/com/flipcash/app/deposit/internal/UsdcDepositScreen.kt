@@ -23,6 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
@@ -95,9 +99,13 @@ internal fun UsdcDepositContent(
                     .padding(horizontal = CodeTheme.dimens.inset)
                     .padding(bottom = CodeTheme.dimens.grid.x2)
                     .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
             ) {
                 CodeButton(
-                    modifier = Modifier.fillMaxWidth(),
+                    // The label swaps to "Address Copied": say so to a screen reader too.
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                     buttonState = ButtonState.Filled,
                     text = stringResource(
                         if (state.isCopied) {
@@ -188,7 +196,7 @@ private fun AddressCard(address: String, onCopy: () -> Unit) {
     Column(
         modifier = Modifier
             .cardSurface()
-            .clickable(onClick = onCopy)
+            .clickable(role = Role.Button, onClick = onCopy)
             .padding(CodeTheme.dimens.grid.x4),
         verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
     ) {

@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
@@ -99,7 +100,7 @@ internal fun PendingDmContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onSend)
+                        .clickable(role = Role.Button, onClick = onSend)
                         .padding(horizontal = CodeTheme.dimens.inset, vertical = CodeTheme.dimens.grid.x2),
                     contentAlignment = Alignment.CenterEnd,
                 ) {

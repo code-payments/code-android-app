@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
@@ -118,7 +119,7 @@ private fun MethodRow(
             .fillMaxWidth()
             .clip(CodeTheme.shapes.medium)
             .background(CodeTheme.colors.surfaceVariant)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(CodeTheme.dimens.grid.x4),
         verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
     ) {
