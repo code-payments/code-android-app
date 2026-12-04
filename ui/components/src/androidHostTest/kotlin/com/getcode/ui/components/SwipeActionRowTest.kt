@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -287,6 +290,55 @@ class SwipeActionRowTest {
         assertEquals(revealWidth.value, opened().value, 2f)
         assert(innerRed() > 0.95f) { "after release the inner action should be opaque, red ${innerRed()}" }
         assertEquals(0, trailingFired)
+    }
+
+    // A Members row is 60dp, shorter than the pill, gap and label stacked: the pill gives up height
+    // so the label ends inside the row rather than under the next one; a taller row keeps the
+    // full-height pill.
+    @Test
+    fun `a labelled action in a short row keeps its label inside the row`() {
+        var rowHeight by mutableStateOf(60.dp)
+        var labelHeight = 0.dp
+        var gap = 0.dp
+        var circle = 0.dp
+        composeTestRule.setContent {
+            DesignSystem {
+                val density = LocalDensity.current
+                val measurer = rememberTextMeasurer()
+                val style = CodeTheme.typography.caption
+                labelHeight = with(density) { measurer.measure(SHORT_LABEL, style, maxLines = 1).size.height.toDp() }
+                gap = CodeTheme.dimens.grid.x1
+                circle = CodeTheme.dimens.staticGrid.x10
+                Box(Modifier.width(360.dp)) {
+                    SwipeActionRow(
+                        actions = listOf(
+                            SwipeAction(background = Color.Gray, onTriggered = {}, label = SHORT_LABEL) {
+                                Box(Modifier.fillMaxSize().semantics { contentDescription = INNER })
+                            },
+                        ),
+                        initiallyRevealed = true,
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(rowHeight).testTag(ROW))
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        fun check(expectedPill: Dp) {
+            val row = composeTestRule.onNodeWithTag(ROW).getUnclippedBoundsInRoot()
+            // Unmerged: the slot's click target merges the pill's node into the full-height slot.
+            val pill = composeTestRule.onNodeWithContentDescription(INNER, useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            assert(pill.top >= row.top) { "pill top ${pill.top} is above the row's ${row.top}" }
+            val labelBottom = pill.bottom + gap + labelHeight
+            assert(labelBottom <= row.bottom + 1.dp) { "label ends at $labelBottom, below the row's ${row.bottom}" }
+            assertEquals(expectedPill.value, (pill.bottom - pill.top).value, 1f)
+        }
+        check(expectedPill = 60.dp - gap - labelHeight)
+
+        rowHeight = 80.dp
+        composeTestRule.waitForIdle()
+        check(expectedPill = circle)
     }
 
     private companion object {

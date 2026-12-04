@@ -1,0 +1,15 @@
+Fonts in src/androidMain/res/font/. Android packages them as resources; desktop reads the same
+files from the classpath. Each file also carries its copyright and licence in its name table.
+
+roboto_variable.ttf
+  Roboto 3.015, variable (wght 100-900, wdth 75-100, ital 0-1): the file Android 12 and later
+  ship as /system/fonts/Roboto-Regular.ttf, taken unmodified from Android Studio's layoutlib.
+  Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)
+  Licensed under the SIL Open Font License, Version 1.1; the full text is in OFL.txt beside this file.
+  Roboto is a trademark of Google.
+
+roboto_mono_variable.ttf
+  Roboto Mono 3.000, variable (wght 100-700).
+  Copyright 2015 The Roboto Mono Project Authors (https://github.com/googlefonts/robotomono)
+  Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
+  Roboto Mono is a trademark of Google.

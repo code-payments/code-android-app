@@ -24,7 +24,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.getcode.ui.components.FlipcashIcon
@@ -73,7 +72,7 @@ data class TokenBalanceRowStyling(
 
 @Composable
 fun rememberTokenBalanceRowStyling(
-    nameTextStyle: TextStyle = CodeTheme.typography.screenTitle.copy(fontWeight = FontWeight.Bold),
+    nameTextStyle: TextStyle = CodeTheme.typography.screenTitle,
     balanceDisplayStyle: TokenBalanceStyle = TokenBalanceStyle.Large(),
     iconSize: Dp = CodeTheme.dimens.staticGrid.x6,
     selectionStyle: TokenSelectionStyle = TokenSelectionStyle.None,

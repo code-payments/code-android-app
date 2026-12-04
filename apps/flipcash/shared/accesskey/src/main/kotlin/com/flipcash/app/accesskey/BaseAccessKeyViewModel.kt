@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import androidx.core.graphics.applyCanvas
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
@@ -356,10 +355,9 @@ abstract class BaseAccessKeyViewModel(
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         textPaint.color = color
         textPaint.textSize = sizePx.toFloat()
-        textPaint.typeface = Typeface.create(
-            resources.getFont(themeR.font.avenir_next_demi),
-            Typeface.BOLD
-        )
+        // The variable Roboto at a true 600, like the app's type; a BOLD style would fake-bold it.
+        textPaint.typeface = resources.getFont(themeR.font.roboto_variable)
+        textPaint.fontVariationSettings = "'wght' 600"
 
         val bounds1 = android.graphics.Rect()
         textPaint.getTextBounds(text, 0, text.length, bounds1)

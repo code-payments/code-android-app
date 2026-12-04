@@ -55,7 +55,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import org.jetbrains.compose.resources.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
@@ -521,8 +520,7 @@ private fun CashVoucher(
                     if (amount != null) {
                         AnimatedNumberText(
                             value = amount,
-                            style = CodeTheme.typography.displaySmall
-                                .copy(fontWeight = FontWeight.Bold),
+                            style = CodeTheme.typography.displaySmall,
                             color = LinkCardDefaults.INK,
                             constraintMode = ConstraintMode.AutoSize(
                                 minimum = CodeTheme.typography.textMedium,

@@ -35,6 +35,22 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   ```
 - PR 15 sweeps the existing literals and adds a lint rule for this.
 
+### Type: a role, three weights, the bundled face
+
+- Content text starts from a `CodeTheme.typography` role; chrome (M3 components) takes
+  `MaterialTheme.typography`, which the bridge sets to the M3 scale in the same Roboto.
+- Weights are 400, 500 and 600 only. No `FontWeight.Bold`/`W700`: the family has no 700, so a
+  bold request draws 600. `bolded()` is 600.
+- A `TextStyle(...)` built without a role names no family and draws the system face, which an OEM
+  can replace (and desktop draws its OS sans). Copy a role instead.
+- Amounts set `fontFeatureSettings = "tnum"` (the display roles and the keypad's digits already
+  do). `nonScaledSp` is for the cash bill only.
+- Check a diff with:
+  ```bash
+  git diff origin/code/cash... -U0 -- '*.kt' ':!ui/theme/**' \
+    | grep -nE '^\+.*(FontWeight\.(Bold|ExtraBold|Black|W[789]00)|\bTextStyle\(|nonScaledSp)'
+  ```
+
 ### minSdk 29, and Material 3 Expressive only where stable
 
 - **Stable APIs only.** No `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`. An Expressive
@@ -125,7 +141,7 @@ From PR 16 the app follows the system appearance, so a colour that does not come
 
 - **Catalog:** `components.md` beside this file. It is a skeleton: judge reuse against it and
   `ui/components`, and treat a planned row as not built yet.
-- **Engineering rules:** the two sections above.
+- **Engineering rules:** the three sections above.
 - **Android checks**, on top of the lenses:
   - Spring and tween specs follow the motion lens, not one-off values.
   - Haptics go through `LocalVibrator` or `LocalHapticFeedback`, one per event, and never fire from

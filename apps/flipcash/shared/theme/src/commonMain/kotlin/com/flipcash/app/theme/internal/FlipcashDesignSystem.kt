@@ -3,7 +3,6 @@ package com.flipcash.app.theme.internal
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import com.getcode.theme.BetaIndicator
 import com.getcode.theme.BrandAccent
 import com.getcode.theme.BrandDark
@@ -11,6 +10,7 @@ import com.getcode.theme.BrandMuted
 import com.getcode.theme.BrandOverlay
 import com.getcode.theme.Bubble
 import com.getcode.theme.ChatColors
+import com.getcode.theme.CodeTypography
 import com.getcode.theme.ColorScheme
 import com.getcode.theme.DesignSystem
 import com.getcode.theme.Error
@@ -265,6 +265,9 @@ val FlipcashLightColors: ColorScheme = run {
     )
 }
 
+/** Flipcash's content type roles: the design system's, which match iOS `AppFonts`. */
+internal val FlipcashTypography: CodeTypography = codeTypography
+
 /** The Flipcash design system in the dark or the light appearance. */
 @Composable
 internal fun Flipcash2DesignSystem(
@@ -273,10 +276,7 @@ internal fun Flipcash2DesignSystem(
 ) {
     DesignSystem(
         colorScheme = if (darkTheme) FlipcashDarkColors else FlipcashLightColors,
-        // override code type system to make screen title's slightly bigger
-        typography = codeTypography.copy(
-            screenTitle = codeTypography.displayExtraSmall.copy(fontWeight = FontWeight.SemiBold)
-        ),
+        typography = FlipcashTypography,
         content = content
     )
 }

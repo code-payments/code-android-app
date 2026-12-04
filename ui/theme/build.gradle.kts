@@ -29,6 +29,10 @@ kotlin {
             implementation(libs.androidx.core)
             implementation(libs.androidx.activity)
         }
+        getByName("androidHostTest").dependencies {
+            // RobotoFamilyTest draws each weight with Android's real text stack.
+            implementation(libs.robolectric)
+        }
         // Desktop reads the same font files Android packages from res/font.
         jvmMain.get().resources.srcDir("src/androidMain/res")
     }

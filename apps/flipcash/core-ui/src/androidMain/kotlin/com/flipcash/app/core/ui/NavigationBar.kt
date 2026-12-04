@@ -130,8 +130,9 @@ fun NavigationBar(
     val itemPadding = CodeTheme.dimens.staticGrid.x1
     val indicatorOverhang = CodeTheme.dimens.staticGrid.x2
     // The design sets the name in Demi 10 on a 12pt line (node 10599:65384). caption is the
-    // theme's smallest type token; its 18sp line would leave the name floating in slack under the
-    // glyph, so the name takes the font's own line height instead.
+    // theme's smallest type token; its 16sp line would leave the name floating in slack under the
+    // glyph, so the name takes the font's own line height instead (~14 for Roboto at 12sp; Compose
+    // won't set a single line shorter than the font's height).
     val labelStyle = CodeTheme.typography.caption.copy(lineHeight = TextUnit.Unspecified)
     val selectedIndex = order.indexOf(state.selectedTab)
         .takeIf { it >= 0 && it <= order.lastIndex }

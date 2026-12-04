@@ -399,7 +399,7 @@ internal fun AmountTextAnimated(
                 .padding(end = CodeTheme.dimens.grid.x3),
             text = amountSuffix.ifEmpty { " " },
             fontSize = textSize,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Clip,
             softWrap = false,
