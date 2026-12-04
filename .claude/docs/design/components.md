@@ -196,6 +196,20 @@ I need a list item
 | `ProvideColorScheme` | `ui/theme/.../Theme.kt` | swapping the scheme for a subtree, M3 included; `ProvideColorScheme(FlipcashDarkColors)` keeps a surface dark in both appearances; a module that can't see `FlipcashDarkColors` passes `LocalDarkColorScheme.current` |
 | `Modifier.dropShadow` | `ui/theme/.../DropShadow.kt` | a shadow |
 
+### ui/theme: the Bleed page colour
+
+A page coloured from an image (a cover), as iOS's `Theme/Bleed`. The engine is in
+`ui/theme/src/commonMain/.../theme/bleed/`; no screen uses it yet (PR 14 adopts it).
+
+| Piece | File | Notes |
+|---|---|---|
+| `ProvideBleedPalette(key, image, settings, cache) { }` | `bleed/ProvideBleedPalette.kt` | wraps a page: extracts `image`'s bottom-edge colour off the main thread, caches it under `key` (a blob id, changed whenever the pixels do) and provides the palette. Until the colour resolves, the last colour it resolved (or the placeholder), then a 0.25 s ease-out fade that keeps its length with animations off; a switch to an already-cached key and an appearance change apply at once, as on iOS |
+| `BleedPalette.current` | `bleed/BleedPalette.kt` | inside the provider, the page's colours: `background`, `primaryText`, `secondaryStyle`, `tertiaryStyle`, `bodyStyle`, `controlSecondaryStyle` (text on a `controlTint` card or pill), `hairline`, `controlTint`, `controlLabel`, plus flat `secondaryText`/`bodyText`. Outside one, the scheme's own page (`placeholder`). `LocalBleedPalette` is null outside a provider; read `BleedPalette.current` instead |
+| `BleedTextStyle` | `bleed/BleedTextStyle.kt` | a text colour and whether it is vibrant: draw with its `blendMode` (`BlendMode.Plus`, iOS's plus-lighter). Vibrant runs only on the dark page, and only drawn straight onto it: inside an offscreen layer use the palette's flat colours |
+| `BleedSettings` | `bleed/BleedSettings.kt` | the palette's inputs for the dark and light page; `Default` is the shared tokens' `bleed.settings` (held by `BleedTokenConformanceTest`) |
+| `BleedColorCache` | `bleed/BleedColorCache.kt` | colours by blob id for the process, and memoized palettes; `Shared` is the default |
+| `EasedStops.fade(color, start, end, count)` | `bleed/EasedStops.kt` | smootherstep stops for `Brush.verticalGradient`, the melt from a cover into its page (iOS `BleedFade` uses 14) |
+
 ## Outside the ui modules
 
 Pieces the agents will meet that live elsewhere:
@@ -217,4 +231,3 @@ Not in the code yet. Each PR moves its rows into the catalog above.
 | PR | Component | Where | Replaces |
 |---|---|---|---|
 | 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
-| 13 | Bleed engine, `LocalBleedPalette`, `BleedColorCache` | `ui/theme` commonMain `bleed/` | none |
