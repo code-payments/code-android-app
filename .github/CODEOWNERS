@@ -3,6 +3,10 @@
 # The last matching pattern wins. A pattern with no owner removes ownership.
 # Keep "area: ui" in .github/labeler.yml covering the same paths.
 
+# Everything under .github/, including workflows. The two lines below come
+# later and win for their own files.
+/.github/                                  @bmc08gt
+
 # This file and the PR template that carries the craft checklist
 /.github/CODEOWNERS                        @bmc08gt
 /.github/pull_request_template.md          @bmc08gt
