@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.Button
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.devicelink.DesktopLinkHost
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
 import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 
 /** What the desktop shows while linking: the QR code, then the code to compare with the phone. */
@@ -56,7 +56,7 @@ fun DesktopLinkScreen(state: DesktopLinkHost.State?, onRetry: () -> Unit, modifi
                 Title("Couldn't link")
                 Body(state.reason)
                 Spacer(Modifier.height(24.dp))
-                Button(onClick = onRetry) { Text("Try again") }
+                FlipcashButton(text = "Try again", onClick = onRetry)
             }
         }
     }

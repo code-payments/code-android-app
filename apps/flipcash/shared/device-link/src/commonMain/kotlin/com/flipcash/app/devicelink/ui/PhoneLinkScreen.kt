@@ -9,10 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.Button
 import androidx.compose.material.CircularProgressIndicator
-import androidx.compose.material.OutlinedButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -21,7 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.devicelink.PhoneLinkController
+import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 
 /**
  * The phone's "Link a Desktop" screen. [scanner] is the platform camera: it calls its argument with
@@ -57,22 +57,31 @@ fun PhoneLinkScreen(
                     Spacer(Modifier.height(24.dp))
                     Code(s.code)
                     Spacer(Modifier.height(32.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        OutlinedButton(onClick = controller::cancel) { Text("They don't match") }
-                        Spacer(Modifier.width(12.dp))
-                        Button(onClick = controller::confirm) { Text("Codes match") }
+                    // Equal halves, so a narrow screen can't squeeze the confirming button's label.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonMetrics.Gap)) {
+                        FlipcashButton(
+                            text = "They don't match",
+                            modifier = Modifier.weight(1f),
+                            style = FlipcashButtonStyle.Subtle,
+                            onClick = controller::cancel,
+                        )
+                        FlipcashButton(
+                            text = "Codes match",
+                            modifier = Modifier.weight(1f),
+                            onClick = controller::confirm,
+                        )
                     }
                 }
                 PhoneLinkController.State.Linked -> {
                     Title("Desktop linked")
                     Spacer(Modifier.height(24.dp))
-                    Button(onClick = onDone) { Text("Done") }
+                    FlipcashButton(text = "Done", onClick = onDone)
                 }
                 is PhoneLinkController.State.Failed -> {
                     Title("Couldn't link")
                     Body(s.reason)
                     Spacer(Modifier.height(24.dp))
-                    Button(onClick = controller::cancel) { Text("Scan again") }
+                    FlipcashButton(text = "Scan again", onClick = controller::cancel)
                 }
                 PhoneLinkController.State.Scanning -> Unit
             }
