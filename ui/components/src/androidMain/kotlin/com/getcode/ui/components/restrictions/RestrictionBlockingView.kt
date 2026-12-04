@@ -21,9 +21,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.R
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.RestrictionType
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 
 @Composable
 fun ContentRestrictedView(
@@ -87,13 +86,12 @@ fun ContentRestrictedView(
                 )
             )
         }
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .padding(bottom = CodeTheme.dimens.grid.x5),
             text = buttonText,
-            buttonState = ButtonState.Filled,
             onClick = { buttonAction() },
         )
     }

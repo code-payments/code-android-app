@@ -1,6 +1,7 @@
 package com.getcode.ui.components.toast
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
-import androidx.compose.material.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White
 import com.getcode.ui.components.glass.floatingGlass
 import dev.chrisbanes.haze.HazeState
 
@@ -93,7 +92,8 @@ fun FloatingToast(
         )
         if (actionLabel != null) {
             val interactionSource = remember { MutableInteractionSource() }
-            // The touch area is the toast's full height; the ripple stays on the visible pill.
+            // The touch area is the toast's full height; the theme's ripple stays on the visible
+            // pill. Its fill is actionSecondary, the slot nearest iOS's white at 12%.
             Box(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -111,14 +111,11 @@ fun FloatingToast(
                     color = CodeTheme.colors.textMain,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(ActionFill)
-                        .indication(interactionSource, ripple())
+                        .background(CodeTheme.colors.actionSecondary)
+                        .indication(interactionSource, LocalIndication.current)
                         .padding(horizontal = 16.dp, vertical = 7.dp),
                 )
             }
         }
     }
 }
-
-// No theme token sits at 12%; White10 is the nearest below it.
-private val ActionFill = White.copy(alpha = 0.12f)
