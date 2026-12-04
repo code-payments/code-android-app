@@ -121,6 +121,6 @@ fun `tapping button triggers action`() {
 
 - **Wrap with `DesignSystem { }`** — provides the app's theme, colors, typography, and dimensions.
 - **Use `MutableStateFlow` in fakes** — update `.value` to simulate state changes, then call `composeTestRule.waitForIdle()`.
-- **Loading spinners hide text** — `CodeButton` replaces text with a spinner during loading. Find the button by test tag or verify behavior after loading completes.
+- **A loading button keeps its label** — `FlipcashButton` fades a spinner (or a check) over a label that stays laid out, so `onNodeWithText` still finds it. Assert `assertIsNotEnabled()` and that a tap dispatches nothing, not `assertDoesNotExist()`.
 - **First run downloads Robolectric JARs** — subsequent runs are cached.
 - **Keep tests in `src/test/`** — these are local JVM tests, not `androidTest`.
