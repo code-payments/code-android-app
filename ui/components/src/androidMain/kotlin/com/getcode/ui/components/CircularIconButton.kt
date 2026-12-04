@@ -34,12 +34,17 @@ private val ButtonSize: Dp
 private val ButtonBackground = Color.White.copy(alpha = 0.1f)
 
 
+/**
+ * A circular icon button. A non-null [containerColor] draws a solid fill and takes precedence over
+ * [hazeState]: the haze blur and glass rim are skipped.
+ */
 @Composable
 fun CircularIconButton(
     modifier: Modifier = Modifier,
     imageSize: Dp = IconSize,
     buttonSize: Dp = ButtonSize,
     hazeState: HazeState? = null,
+    containerColor: Color? = null,
     enabled: Boolean = true,
     onClick: () -> Unit,
     testTag: String? = null,
@@ -48,7 +53,12 @@ fun CircularIconButton(
     // When a HazeState is supplied the button frosts whatever content scrolls beneath the app bar
     // (iOS "liquid glass"), matching the v2 nav pill; `clip` precedes `hazeBlur` so the blur is
     // bounded to the circle. Falls back to the flat translucent fill when no HazeState is supplied.
-    val fill = if (hazeState != null) {
+    // A solid containerColor replaces both the glass and the translucent fill: no haze, no rim.
+    val fill = if (containerColor != null) {
+        Modifier
+            .background(containerColor, CircleShape)
+            .clip(CircleShape)
+    } else if (hazeState != null) {
         val backdrop = CodeTheme.colors.background
         val glassBlurRadius = CodeTheme.dimens.grid.x4
         val glassTint = lerp(backdrop, Color.White, 0.18f)

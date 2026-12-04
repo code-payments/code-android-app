@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -94,17 +95,19 @@ class NewGroupFormGroupMoneyInviteSpec {
     }
 
     @Test
-    fun `group money Create is blue when enabled`() {
+    fun `group money Create takes the wallpaper accent when enabled`() {
         show(NavBarShell.GroupMoney, named)
 
-        assertTrue(close(BadgeFocus, createFill()), "Create fill ${hex(createFill())}, wanted ${hex(BadgeFocus.toArgb())}")
+        val accent = dynamicDarkColorScheme(composeRule.activity).primary
+        assertTrue(close(accent, createFill()), "Create fill ${hex(createFill())}, wanted ${hex(accent.toArgb())}")
     }
 
     @Test
-    fun `group money Create is not blue while disabled`() {
+    fun `group money Create is not accented while disabled`() {
         show(NavBarShell.GroupMoney, blank)
 
-        assertFalse(close(BadgeFocus, createFill()), "disabled Create should stay grey, was ${hex(createFill())}")
+        val accent = dynamicDarkColorScheme(composeRule.activity).primary
+        assertFalse(close(accent, createFill()), "disabled Create should stay grey, was ${hex(createFill())}")
     }
 
     @Test

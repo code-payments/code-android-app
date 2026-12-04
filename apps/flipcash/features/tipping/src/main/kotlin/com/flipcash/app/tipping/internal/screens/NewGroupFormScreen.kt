@@ -139,7 +139,7 @@ internal fun NewGroupFormContent(
 ) {
     val keyboard = rememberKeyboardController()
     // Group Money's form (frames 1-04, 1-05) asks only for a name: no "(Required)", no footnote, and
-    // a blue Create once the name is in.
+    // a Create filled with the wallpaper accent once the name is in.
     val groupMoney = LocalNavBarShell.current == NavBarShell.GroupMoney
 
     // A private group's form opens on its name with the keyboard up; the public form keeps its own.
@@ -166,7 +166,7 @@ internal fun NewGroupFormContent(
                     isLoading = state.processingState.loading,
                     isSuccess = state.processingState.success,
                     onClick = onCreate,
-                    blue = groupMoney,
+                    blueFallback = groupMoney,
                 )
             },
         )
@@ -240,8 +240,8 @@ internal fun NewGroupFormContent(
  * of its label. The label stays in the layout while that happens — the pill would otherwise shrink
  * to the width of a spinner and jump back.
  *
- * [blue] paints the enabled capsule the theme's blue with a white label instead of the wallpaper
- * accent: Group Money's Create (frame 1-05, node 13729:552) has no preview behind it to match.
+ * The enabled capsule takes the wallpaper accent. [blueFallback] (Group Money's Create, frame 1-05,
+ * node 13729:552) swaps the below-API-31 fallback from the theme's secondary to its blue.
  */
 @Composable
 private fun CreateAction(
@@ -249,10 +249,10 @@ private fun CreateAction(
     isLoading: Boolean,
     isSuccess: Boolean,
     onClick: () -> Unit,
-    blue: Boolean = false,
+    blueFallback: Boolean = false,
 ) {
     val (accent, onAccent) = rememberDynamicAccent(
-        fallbackAccent = CodeTheme.colors.secondary,
+        fallbackAccent = if (blueFallback) CodeTheme.colors.badgeFocus else CodeTheme.colors.secondary,
         fallbackOnAccent = CodeTheme.colors.onAction,
     )
 
@@ -261,12 +261,10 @@ private fun CreateAction(
     // that says the form has an end, so it stays visible while it is inert.
     val container = when {
         !enabled -> White10
-        blue -> CodeTheme.colors.badgeFocus
         else -> accent
     }
     val content = when {
         !enabled -> White50
-        blue -> CodeTheme.colors.onAction
         else -> onAccent
     }
 

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -204,11 +205,12 @@ class GroupReadyGroupMoneyInviteSpec {
     }
 
     @Test
-    fun `group money $ button is blue`() {
+    fun `group money $ button takes the wallpaper accent`() {
         showComposer(NavBarShell.GroupMoney)
 
         val fill = sendCashFill()
-        assertTrue(close(BadgeFocus, fill), "\$ fill ${hex(fill)}, wanted ${hex(BadgeFocus.toArgb())}")
+        val accent = dynamicDarkColorScheme(composeRule.activity).primary
+        assertTrue(close(accent, fill), "\$ fill ${hex(fill)}, wanted ${hex(accent.toArgb())}")
     }
 
     @Test
@@ -216,7 +218,7 @@ class GroupReadyGroupMoneyInviteSpec {
         showComposer(NavBarShell.Classic)
 
         val fill = sendCashFill()
-        assertFalse(close(BadgeFocus, fill), "classic \$ should not be blue, was ${hex(fill)}")
+        assertFalse(close(dynamicDarkColorScheme(composeRule.activity).primary, fill), "classic \$ should not be blue, was ${hex(fill)}")
     }
 
     /** The $ button's fill, read just inside its leading edge, clear of the glyph and the rim. */

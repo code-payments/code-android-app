@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.analytics.GroupType
@@ -33,6 +34,8 @@ import com.flipcash.core.resources.message_chatsArchived
 import com.flipcash.core.resources.title_tabChat
 import com.flipcash.core.resources.title_tabGroups
 import com.getcode.navigation.core.LocalCodeNavigator
+import com.getcode.theme.CodeTheme
+import com.getcode.theme.rememberDynamicAccent
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithLargeTitle
 import com.getcode.ui.components.AppBarWithTitle
@@ -173,7 +176,17 @@ internal fun ChatsAddAction() {
     val navigator = LocalCodeNavigator.current
     val analytics = rememberAnalytics()
     val shell = LocalNavBarShell.current
-    AppBarDefaults.Add {
+    // Group Money fills the circle with the device's wallpaper accent, as New Group's Create and the
+    // composer's `$` do; the theme blue below API 31. Classic keeps the default translucent circle.
+    val (accent, onAccent) = rememberDynamicAccent(
+        fallbackAccent = CodeTheme.colors.badgeFocus,
+        fallbackOnAccent = CodeTheme.colors.onAction,
+    )
+    val filled = shell == NavBarShell.GroupMoney
+    AppBarDefaults.Add(
+        containerColor = if (filled) accent else null,
+        contentColor = if (filled) onAccent else Color.White,
+    ) {
         when (shell) {
             NavBarShell.GroupMoney -> {
                 analytics.track(GroupEvents.newOpened(GroupType.PRIVATE))
