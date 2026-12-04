@@ -33,8 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.features.contact.verification.R
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.utils.replaceParam
@@ -55,13 +54,12 @@ private fun EmailMagicLinkScreenContent(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.navigationBars),
         bottomBar = {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
                     .padding(bottom = CodeTheme.dimens.grid.x3)
                     .imePadding(),
-                buttonState = ButtonState.Filled,
                 enabled = state.verifyingCode.isIdle,
                 isLoading = state.verifyingCode.loading,
                 isSuccess = state.verifyingCode.success,
