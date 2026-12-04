@@ -36,11 +36,12 @@ class ChatCashBillPresenterTest {
         nowMs: () -> Long,
         priced: Boolean = true,
         showResult: Boolean = true,
+        whilePricing: () -> Unit = {},
     ) = presentChatCashBill<String, String>(
         chatLabel = "chat",
         network = network,
         decide = { if (probe.decideOk) "share" else null },
-        build = { probe.built++; if (priced) "bill" else null },
+        build = { probe.built++; whilePricing(); if (priced) "bill" else null },
         show = { probe.shown += it; showResult },
         nowMs = nowMs,
         log = { probe.logs += it },
@@ -104,7 +105,31 @@ class ChatCashBillPresenterTest {
 
         assertEquals(false, result)
         assertEquals(emptyList(), probe.shown)
+        assertEquals(0, probe.built, "a declined bill is not priced")
         assertTrue(probe.logs.last().contains("reason=declined-after-wait"), probe.logs.toString())
+    }
+
+    @Test
+    fun connectivityDropsWhilePricing_dropsTheBillWithoutShowing() = runTest {
+        val probe = Probe()
+        val network = MutableStateFlow(state(true))
+        val shown = present(probe, network, { currentTime }, whilePricing = { network.value = state(false) })
+
+        assertFalse(shown)
+        assertEquals(1, probe.built)
+        // `show` is the session call that raises the offline dialog; it is never reached.
+        assertEquals(emptyList(), probe.shown)
+        assertTrue(probe.logs.last().contains("shown=false reason=no-connectivity-before-show"), probe.logs.toString())
+    }
+
+    @Test
+    fun theChatClosesWhilePricing_showsNoBill() = runTest {
+        val probe = Probe()
+        val shown = present(probe, MutableStateFlow(state(true)), { currentTime }, whilePricing = { probe.decideOk = false })
+
+        assertFalse(shown)
+        assertEquals(emptyList(), probe.shown)
+        assertTrue(probe.logs.last().contains("reason=declined-after-pricing"), probe.logs.toString())
     }
 
     @Test

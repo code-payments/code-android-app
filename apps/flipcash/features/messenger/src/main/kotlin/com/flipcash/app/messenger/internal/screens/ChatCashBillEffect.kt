@@ -15,6 +15,7 @@ import com.flipcash.app.messenger.internal.ChatCashBillSlot
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.session.LocalSessionController
 import com.flipcash.shared.chat.chatCashBillShare
+import com.flipcash.shared.chat.collectChatCashBillArrivals
 import com.flipcash.shared.chat.presentChatCashBill
 import com.getcode.utils.network.LocalNetworkObserver
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -58,8 +59,7 @@ internal fun ChatCashBillEffect(viewModel: ChatViewModel, nothingOnTop: Boolean,
     }
 
     LaunchedEffect(session, slot, viewModel) {
-        // Taken one at a time: while one is being priced, the next waits, then meets the slot.
-        viewModel.liveCashArrivals.collect { arrival ->
+        collectChatCashBillArrivals(viewModel.liveCashArrivals) { arrival ->
             fun decide() = chatCashBillShare(
                 flagOn = latestFlagOn,
                 openChat = viewModel.openChatId(),
