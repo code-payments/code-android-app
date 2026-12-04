@@ -3,8 +3,10 @@ package com.flipcash.app.purchase.internal
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.Text
@@ -29,10 +31,9 @@ import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.features.purchase.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
-import com.getcode.ui.theme.CodeButtonSpacer
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.util.getActivity
@@ -74,10 +75,9 @@ fun PurchaseAccountScreenContent(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1)
             ) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth(),
-                    buttonState = ButtonState.Filled,
                     enabled = state.hasProduct && !state.isPurchasePending,
                     isLoading = state.creatingAccount.loading && !state.isPurchasePending,
                     isSuccess = state.creatingAccount.success,
@@ -91,9 +91,8 @@ fun PurchaseAccountScreenContent(
                         dispatchEvent(PurchaseAccountViewModel.Event.BuyAccount(activity))
                     }
                 }
-                CodeButtonSpacer(
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                // Holds the text link's place that sibling screens show under their button.
+                Spacer(Modifier.height(ButtonMetrics.TextLinkHeight))
             }
         }
     ) { padding ->
