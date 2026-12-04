@@ -42,9 +42,9 @@ import com.flipcash.core.R
 import com.getcode.navigation.flow.flowSharedViewModel
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.text.AnimatedNumberText
 import com.getcode.ui.core.verticalScrollStateGradient
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
 import kotlinx.coroutines.flow.filterIsInstance
@@ -119,7 +119,7 @@ internal fun DescriptionSelectionContent(
                     }
                 }
 
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
