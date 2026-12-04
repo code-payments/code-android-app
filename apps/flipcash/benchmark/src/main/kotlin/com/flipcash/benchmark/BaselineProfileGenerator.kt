@@ -116,7 +116,7 @@ class BaselineProfileGenerator {
         discoveryJourney()
         chatJourney()
         walletJourney()
-        giveJourney()
+        sendJourney()
         menuJourney()
     }
 
@@ -285,30 +285,24 @@ class BaselineProfileGenerator {
         returnToScanner()
     }
 
-    private fun MacrobenchmarkScope.giveJourney() {
+    private fun MacrobenchmarkScope.sendJourney() {
         // There is no cash tab: giving is an action on a currency you hold, reached from that
         // currency's own info surface.
         openTab("nav_wallet", "wallet_screen")
         device.wait(Until.findObject(By.text("Float")), TIMEOUT)?.click()
         device.wait(Until.findObject(By.res("token_info_screen")), TIMEOUT)
         device.waitForIdle()
-        device.findObject(By.text("Give"))?.click()
+        device.findObject(By.text("Send"))?.click()
         device.wait(Until.findObject(By.res("keypad_dot")), TIMEOUT)
         device.waitForIdle()
 
-        // Pull out the smallest bill ($0.01) to warm the keypad + bill rendering, then
-        // Cancel to put it straight back — a self-reclaiming round-trip (net ~0).
-        // MONEY-SAFETY: smallest amount, immediate Cancel, never Share/Collect. If an
-        // iteration dies between Next and Cancel, the app reclaims the un-shared bill on
-        // the next relaunch.
+        // Type an amount to warm the keypad and amount field, then back out. Next is never
+        // pressed: it pulls a real bill out of the balance, and a profile run must not move money.
         device.findObject(By.res("keypad_dot"))?.click()
         device.findObject(By.res("keypad_0"))?.click()
         device.findObject(By.res("keypad_1"))?.click()
-        device.findObject(By.text("Next"))?.click()
-        device.wait(Until.findObject(By.res("cash_bill")), LOGIN_TIMEOUT)
         device.waitForIdle()
-        // Cancelling puts the bill back and pops to the currency it was given from.
-        device.findObject(By.text("Cancel"))?.click()
+        device.pressBack()
         device.wait(Until.findObject(By.res("token_info_screen")), TIMEOUT)
         device.waitForIdle()
 

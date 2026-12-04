@@ -80,6 +80,7 @@ import com.flipcash.shared.chat.ui.messageTimeOfDay
 import com.flipcash.services.models.chat.MessageContent
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
+import com.getcode.ui.core.drawnMarker
 import kotlin.time.Instant
 import com.flipcash.shared.chat.ui.rememberRendersBare
 import com.flipcash.shared.common.ui.ContactAvatar
@@ -272,6 +273,7 @@ internal fun MessageRow(
     Box(
         modifier = Modifier
             .padding(bottom = bottomSpacing)
+            .drawnMarker("message_row")
             .chatBackdrop(behind = !focused)
             // No row gestures while the backdrop is up: the rows are behind it, and a
             // press there would move the selection out from under the message the bar —

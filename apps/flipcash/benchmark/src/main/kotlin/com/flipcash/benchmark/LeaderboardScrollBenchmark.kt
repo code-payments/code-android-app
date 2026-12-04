@@ -8,6 +8,7 @@ import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.Until
@@ -16,13 +17,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Frame-timing benchmark for scrolling the Discover-tab token leaderboard — the screen
+ * Frame-timing benchmark for scrolling the currency leaderboard — the screen
  * that ANR'd on a low-end device (Bugsnag 6a46563b). Compares an unprofiled build against
  * one compiled from the baseline profile so the profile's effect on first-scroll jank is
  * measurable. Headline metric: P95 frameOverrunMs (negative = on time).
  *
  * Requires an already-authenticated device (run the BaselineProfileGenerator once, or
- * log in, first — the setup navigates from a cold launch to the Discover leaderboard).
+ * log in, first — the setup navigates from a cold launch to the leaderboard).
  * On an emulator, results are suppressed-but-runnable (see the module's suppressErrors);
  * report medians from a physical low-end device for real numbers.
  */
@@ -47,11 +48,20 @@ class LeaderboardScrollBenchmark {
             compilationMode = compilationMode,
             iterations = 5,
             setupBlock = {
-                pressHome()
+                // A fresh process every iteration, so each one is a first scroll of a list
+                // that just loaded, not a return to the last iteration's scroll position.
+                killProcess()
                 startActivityAndWait()
-                // Navigate to the Discover leaderboard (device must be authenticated).
-                device.wait(Until.findObject(By.text("Discover")), TIMEOUT)?.click()
-                device.wait(Until.findObject(By.res("discovery_leaderboard")), LIST_TIMEOUT)
+                // Group Money has no leaderboard tile on the wallet: it opens from the Money tab's
+                // profile button, then Settings (device must be signed in).
+                device.wait(Until.findObject(By.res("nav_wallet")), TIMEOUT)?.click()
+                device.wait(Until.hasObject(By.res("wallet_content")), LIST_TIMEOUT)
+                tap(By.res("money_profile"))
+                tap(By.res("you-settings"))
+                tap(By.text(LEADERBOARD))
+                checkNotNull(device.wait(Until.findObject(By.res("discovery_leaderboard")), LIST_TIMEOUT)) {
+                    "Leaderboard not shown"
+                }
                 device.waitForIdle()
             },
         ) {
@@ -60,6 +70,10 @@ class LeaderboardScrollBenchmark {
             repeat(3) { flingLeaderboard(Direction.UP) }
             repeat(3) { flingLeaderboard(Direction.DOWN) }
         }
+    }
+
+    private fun MacrobenchmarkScope.tap(selector: BySelector) {
+        checkNotNull(device.wait(Until.findObject(selector), TIMEOUT)) { "$selector not shown" }.click()
     }
 
     private fun MacrobenchmarkScope.flingLeaderboard(direction: Direction) {
@@ -77,5 +91,6 @@ class LeaderboardScrollBenchmark {
         private const val PACKAGE_NAME = "com.flipcash.app.android"
         private const val TIMEOUT = 5_000L
         private const val LIST_TIMEOUT = 15_000L
+        private const val LEADERBOARD = "Currency Leaderboard"
     }
 }
