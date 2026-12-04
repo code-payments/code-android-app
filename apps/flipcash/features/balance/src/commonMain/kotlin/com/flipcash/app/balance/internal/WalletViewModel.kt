@@ -11,6 +11,7 @@ import com.flipcash.shared.transactionhistory.TransactionListItem
 import com.flipcash.shared.transactionhistory.TransactionRouter
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.app.tokens.toMoneyPurpose
 import com.flipcash.app.tokens.WalletReveal
 import com.flipcash.app.tokens.WalletRevealCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
@@ -18,6 +19,7 @@ import com.flipcash.services.internal.model.thirdparty.OnRampProvider
 import com.flipcash.services.user.AuthState
 import com.flipcash.services.user.UserManager
 import com.flipcash.libs.coroutines.DispatcherProvider
+import com.getcode.opencode.model.financial.Rate
 import com.getcode.view.BaseViewModel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -131,6 +133,12 @@ open class WalletViewModel @Inject constructor(
         data class OpenScreen(val screen: AppRoute) : Event
         data class OpenTransaction(val item: TransactionListItem) : Event
         data object PresentDepositOptions: Event
+
+        /**
+         * Add Money on the Money tab: opens Deposit USDC directly, in the wallet's currency at
+         * [rate]. Every other Add Money entry keeps [PresentDepositOptions].
+         */
+        data class PresentMoneyDeposit(val rate: Rate) : Event
     }
 
     init {
@@ -179,6 +187,17 @@ open class WalletViewModel @Inject constructor(
             .mapNotNull {
                 analytics.track(AddMoneyEvents.opened(AddMoneySource.BALANCE))
                 purchaseMethodController.presentDepositOptions(popToRoot = true) }
+            .onEach { route -> dispatchEvent(Event.OpenScreen(route)) }
+            .launchIn(viewModelScope)
+
+        eventFlow
+            .filterIsInstance<Event.PresentMoneyDeposit>()
+            .mapNotNull { event ->
+                analytics.track(AddMoneyEvents.opened(AddMoneySource.BALANCE))
+                // A rate that can't be written as a fraction falls back to the picker, which needs none.
+                event.rate.toMoneyPurpose()?.let { AppRoute.Transfers.DepositUsdc(it) }
+                    ?: purchaseMethodController.presentDepositOptions(popToRoot = true)
+            }
             .onEach { route -> dispatchEvent(Event.OpenScreen(route)) }
             .launchIn(viewModelScope)
 
@@ -239,6 +258,7 @@ open class WalletViewModel @Inject constructor(
                     state.copy(transactions = event.transactions)
                 }
                 Event.PresentDepositOptions -> { state -> state }
+                is Event.PresentMoneyDeposit -> { state -> state }
                 is Event.OnActivityPreviewSizeChanged -> { state ->
                     state.copy(activityPreviewSize = event.rows)
                 }

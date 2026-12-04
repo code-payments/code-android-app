@@ -2,6 +2,7 @@ package com.flipcash.app.tokens
 
 import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Rate
 
 /**
  * The route payload for [this] suggestion: the figures as numbers and [usdRate] as the exact fraction
@@ -34,6 +35,16 @@ fun DepositUsdcPurpose.Request.toSuggestion(): UsdcDepositSuggestion = UsdcDepos
 /** The Money tab's payload, in [currency] at [usdRate]. */
 fun moneyPurpose(currency: CurrencyCode, usdRate: Rational): DepositUsdcPurpose.Money =
     DepositUsdcPurpose.Money(currencyCode = currency.name, rate = usdRate.toString())
+
+/**
+ * The Money tab's payload for the wallet's currency, or null when this rate can't be written as a
+ * fraction. USD is exactly 1/1; any other currency's rate is its per-dollar rate as a fraction.
+ */
+fun Rate.toMoneyPurpose(): DepositUsdcPurpose.Money? {
+    val usdRate = (if (currency == CurrencyCode.USD) Rational.parse("1") else Rational.fromDouble(fx))
+        ?: return null
+    return moneyPurpose(currency, usdRate)
+}
 
 /** The payload's currency, or null when the code is unknown. */
 fun DepositUsdcPurpose.currencyOrNull(): CurrencyCode? = CurrencyCode.tryValueOf(currencyCode)

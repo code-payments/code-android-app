@@ -1,6 +1,7 @@
 package com.flipcash.app.tokens
 
 import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Rate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -33,6 +34,23 @@ class DepositUsdcPurposeMappingTest {
         val purpose = moneyPurpose(CurrencyCode.USD, requireNotNull(Rational.parse("1")))
         assertEquals("1/1", purpose.rate)
         assertEquals(CurrencyCode.USD, purpose.currencyOrNull())
+    }
+
+    @Test
+    fun `a wallet rate becomes the Money payload`() {
+        val usd = requireNotNull(Rate(fx = 1.0, currency = CurrencyCode.USD).toMoneyPurpose())
+        assertEquals("USD", usd.currencyCode)
+        assertEquals("1/1", usd.rate)
+
+        val cad = requireNotNull(Rate(fx = 1.3712, currency = CurrencyCode.CAD).toMoneyPurpose())
+        assertEquals("CAD", cad.currencyCode)
+        assertEquals(Rational.parse("1.3712"), cad.usdRateOrNull())
+    }
+
+    @Test
+    fun `a rate that is no positive finite number gives no Money payload`() {
+        assertNull(Rate(fx = 0.0, currency = CurrencyCode.CAD).toMoneyPurpose())
+        assertNull(Rate(fx = Double.NaN, currency = CurrencyCode.CAD).toMoneyPurpose())
     }
 
     @Test
