@@ -39,6 +39,7 @@ import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.LobbyMember
 import com.flipcash.shared.chat.ui.ChatListRow
+import com.flipcash.shared.chat.ui.ChatListRowMetrics
 import com.flipcash.shared.chat.ui.ChatRowSubtitle
 import com.flipcash.shared.chat.ui.ChatRowTrailing
 import com.flipcash.shared.chat.ui.ConversationReference
@@ -61,7 +62,7 @@ internal fun TipChatRow(
     modifier: Modifier = Modifier,
     showDivider: Boolean = true,
     // Select mode: whether this row is picked, or null outside select mode. In it a circle leads
-    // the row, the content shifts right to make room, and the chevron goes (a tap toggles).
+    // the row and the content shifts right to make room.
     selected: Boolean? = null,
     // How far select mode's circle has slid in (0 to 1) and whether it is checked. The screen
     // drives both so the slide survives the row being rebuilt when select mode starts or ends, and
@@ -72,6 +73,8 @@ internal fun TipChatRow(
     onClick: () -> Unit,
 ) {
     val selectedTint = CodeTheme.colors.surfaceVariant
+    // Select mode's circle plus the gap after it ([SelectCircleSlot]): how far the content moves right.
+    val selectSlot = CodeTheme.dimens.staticGrid.x4 + CodeTheme.dimens.staticGrid.x3
     ChatListRow(
         modifier = modifier.drawWithContent {
             drawContent()
@@ -84,7 +87,7 @@ internal fun TipChatRow(
                 ContactAvatar(
                     modifier = Modifier
                         .testTag(AVATAR_TAG)
-                        .requiredSize(CodeTheme.dimens.staticGrid.x9)
+                        .requiredSize(ChatListRowMetrics.avatarSize)
                         .clip(CircleShape),
                     image = chat.image,
                     displayName = chat.name.orEmpty(),
@@ -119,7 +122,6 @@ internal fun TipChatRow(
             ChatRowTrailing(
                 lastActivity = chat.rowActivity,
                 unreadCount = chat.rowUnreadCount,
-                canOpen = selected == null,
             )
         },
         subtitle = {
@@ -147,6 +149,8 @@ internal fun TipChatRow(
             )
         },
         showDivider = showDivider,
+        // Starts where the title does, so it moves in with the content while the circle slides in.
+        dividerIndent = { selectSlot * circleReveal() },
         onLongClick = onLongClick,
         onClick = onClick,
     )

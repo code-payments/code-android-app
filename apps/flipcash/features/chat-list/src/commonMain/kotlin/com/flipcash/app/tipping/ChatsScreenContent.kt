@@ -29,7 +29,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.unit.dp
+import com.flipcash.shared.chat.ui.ChatListRowMetrics
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.ui.components.ListRowDefaults
+import com.getcode.ui.components.ListRowMetrics
+import com.getcode.util.resources.icons.CentralIcon
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.runtime.remember
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -410,12 +416,13 @@ internal fun ChatSwipeRow(
  * as a folder rather than one more chat; the count is the unread archived chats that aren't muted.
  */
 @Composable
-private fun ArchivedRow(count: Int, onClick: () -> Unit) {
+internal fun ArchivedRow(count: Int, onClick: () -> Unit) {
     val description = if (count > 0) {
         stringResource(Res.string.content_description_archivedUnread, count)
     } else {
         stringResource(Res.string.title_archived)
     }
+    // Secondary throughout: a way into a folder, quieter than the chats below it.
     val color = CodeTheme.colors.textSecondary
     Row(
         modifier = Modifier
@@ -427,22 +434,20 @@ private fun ArchivedRow(count: Int, onClick: () -> Unit) {
                 role = Role.Button
             }
             .testTag("archived_row")
-            .padding(vertical = CodeTheme.dimens.grid.x3)
-            .padding(start = CodeTheme.dimens.inset, end = CodeTheme.dimens.inset),
+            // The chat rows' insets plus iOS's 6 inside them: 20 above and below the label.
+            .padding(
+                horizontal = ChatListRowMetrics.horizontalPadding,
+                vertical = ChatListRowMetrics.verticalPadding + ArchivedRowExtraPadding,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
+        horizontalArrangement = Arrangement.spacedBy(ChatListRowMetrics.avatarGap),
     ) {
-        // Centred in the avatar column, so the label lines up with the chat names below.
+        // A chat avatar's width, so "Archived" starts where the chat titles below it do.
         Box(
-            modifier = Modifier.width(CodeTheme.dimens.staticGrid.x8),
+            modifier = Modifier.width(ChatListRowMetrics.avatarSize),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Archive,
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x5),
-            )
+            FlipcashIcon(icon = CentralIcon.archive, size = ArchivedRowIconSize, tint = color)
         }
         Text(
             modifier = Modifier.weight(1f),
@@ -450,20 +455,27 @@ private fun ArchivedRow(count: Int, onClick: () -> Unit) {
             style = CodeTheme.typography.textMedium,
             color = color,
         )
-        if (count > 0) {
-            Text(
-                text = count.toString(),
-                style = CodeTheme.typography.textSmall,
-                color = color,
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ListRowMetrics.trailingGap),
+        ) {
+            if (count > 0) {
+                Text(
+                    text = count.toString(),
+                    style = CodeTheme.typography.textSmall,
+                    color = color,
+                )
+            }
+            ListRowDefaults.Chevron()
         }
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = color,
-        )
     }
 }
+
+/** What the Archived row adds inside the chat rows' vertical inset (iOS ArchivedRow's 6). */
+private val ArchivedRowExtraPadding = 6.dp
+
+/** The Archived glyph's size (iOS ArchivedRow's `.iconSize(24)`). */
+private val ArchivedRowIconSize = 24.dp
 
 /** Every chat is archived: the message, centred in the space it is given (the list viewport). */
 @Composable

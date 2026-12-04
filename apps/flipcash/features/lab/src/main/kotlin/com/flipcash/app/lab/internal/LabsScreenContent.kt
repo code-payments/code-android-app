@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContactMail
 import androidx.compose.material.icons.filled.Token
 import androidx.compose.material.Surface
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.featureflags.isShownInLabs
@@ -38,9 +36,12 @@ import com.flipcash.app.featureflags.title
 import com.flipcash.features.lab.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.components.ListItem
-import com.getcode.ui.components.SettingsSwitchRow
-import com.getcode.ui.components.text.SectionHeader
+import com.getcode.ui.components.ListRow
+import com.getcode.ui.components.ListRowDefaults
+import com.getcode.ui.components.ListRowIcon
+import com.getcode.ui.components.ListRowMetrics
+import com.getcode.ui.components.rowDivider
+import com.getcode.ui.components.ListSectionTitle
 import com.getcode.ui.core.verticalScrollStateGradient
 import com.getcode.ui.theme.CodeSegmentedControl
 import com.getcode.ui.utils.sheetResignmentBehavior
@@ -84,52 +85,47 @@ internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boole
                     shape = CodeTheme.shapes.medium,
                     color = CodeTheme.colors.surfaceVariant,
                 ) {
-                    SettingsSwitchRow(
+                    ListRow(
                         title = stringResource(R.string.title_betaOverride),
                         subtitle = stringResource(R.string.subtitle_betaOverride),
-                        checked = betaOverride,
-                    ) {
-                        viewModel.disableBetaFeatures()
-                    }
+                        subtitleMaxLines = Int.MAX_VALUE,
+                        showDivider = false,
+                        toggled = betaOverride,
+                        onClick = { viewModel.disableBetaFeatures() },
+                    ) { ListRowDefaults.Toggle(checked = betaOverride) }
                 }
             }
         }
 
         if (showAllFlags) {
             item(contentType = "section_header") {
-                SectionHeader(
-                    modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
-                    title = stringResource(R.string.title_settingsSectionFeatures)
-                )
+                ListSectionTitle(stringResource(R.string.title_settingsSectionFeatures))
             }
         }
         items(betaFlags, key = { it.flag.key }, contentType = { "feature_flag" }) { feature ->
-            Column(modifier = Modifier.animateItem()) {
-                if (feature.flag.isOptionFlag) {
-                    SettingsOptionRow(
-                        title = feature.flag.title,
-                        subtitle = feature.flag.message.takeIf { showAllFlags },
-                        options = feature.flag.options,
-                        selectedOption = feature.selectedOption ?: feature.flag.defaultOption,
-                        onOptionSelected = { optionKey ->
-                            betaFlagsController.setOption(feature.flag, optionKey)
-                        },
-                    )
-                } else {
-                    SettingsSwitchRow(
-                        title = feature.flag.title,
-                        subtitle = feature.flag.message.takeIf { showAllFlags },
-                        checked = feature.enabled
-                    ) {
-                        betaFlagsController.set(feature.flag, !feature.enabled)
-                    }
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
-                    color = CodeTheme.colors.rowSeparator,
-                    thickness = 0.5.dp
+            val showDivider = feature != betaFlags.last()
+            if (feature.flag.isOptionFlag) {
+                SettingsOptionRow(
+                    modifier = Modifier.animateItem(),
+                    title = feature.flag.title,
+                    subtitle = feature.flag.message.takeIf { showAllFlags },
+                    options = feature.flag.options,
+                    selectedOption = feature.selectedOption ?: feature.flag.defaultOption,
+                    showDivider = showDivider,
+                    onOptionSelected = { optionKey ->
+                        betaFlagsController.setOption(feature.flag, optionKey)
+                    },
                 )
+            } else {
+                ListRow(
+                    modifier = Modifier.animateItem(),
+                    title = feature.flag.title,
+                    subtitle = feature.flag.message.takeIf { showAllFlags },
+                    subtitleMaxLines = Int.MAX_VALUE,
+                    showDivider = showDivider,
+                    toggled = feature.enabled,
+                    onClick = { betaFlagsController.set(feature.flag, !feature.enabled) },
+                ) { ListRowDefaults.Toggle(checked = feature.enabled) }
             }
         }
 
@@ -173,25 +169,19 @@ internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boole
 
         if (showAllFlags && isStaff) {
             item(contentType = "section_header") {
-                SectionHeader(
-                    modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
-                    title = stringResource(R.string.title_settingsSectionDeveloper)
-                )
+                ListSectionTitle(stringResource(R.string.title_settingsSectionDeveloper))
             }
             item(contentType = "list_item") {
-                ListItem(
-                    headline = stringResource(R.string.subtitle_settingsUserFlags),
-                    icon = rememberVectorPainter(Icons.Default.Token),
-                ) {
-                    navigator.navigate(AppRoute.UserFlags)
-                }
+                ListRow(
+                    title = stringResource(R.string.subtitle_settingsUserFlags),
+                    showDivider = false,
+                    onClick = { navigator.navigate(AppRoute.UserFlags) },
+                    leading = { ListRowIcon(rememberVectorPainter(Icons.Default.Token)) },
+                ) { ListRowDefaults.Chevron() }
             }
 
             item(contentType = "section_header") {
-                SectionHeader(
-                    modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
-                    title = stringResource(R.string.title_settingsSectionContracts)
-                )
+                ListSectionTitle(stringResource(R.string.title_settingsSectionContracts))
             }
 
             items(contractInfo(), key = { it.name }, contentType = { "contract_info" }) { info ->
@@ -207,18 +197,29 @@ private fun SettingsOptionRow(
     subtitle: String?,
     options: List<FlagOption>,
     selectedOption: String,
+    showDivider: Boolean,
     onOptionSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    // The ListRow beside it, with a segmented control under the text: the same margin, padding,
+    // title and divider, so a list mixing the two lines up.
+    val dividerColor = CodeTheme.colors.rowSeparator
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = CodeTheme.dimens.grid.x3)
-            .padding(vertical = CodeTheme.dimens.grid.x3),
+            .rowDivider(
+                color = dividerColor,
+                endInset = ListRowMetrics.dividerTrailingInset,
+                show = showDivider,
+            ) { ListRowMetrics.margin }
+            .padding(horizontal = ListRowMetrics.margin)
+            .padding(vertical = ListRowMetrics.verticalPadding),
+        verticalArrangement = Arrangement.spacedBy(ListRowMetrics.subtitleGap),
     ) {
         Text(
             text = title,
             color = CodeTheme.colors.textMain,
-            style = CodeTheme.typography.textMedium,
+            style = ListRowDefaults.titleStyle,
         )
         if (!subtitle.isNullOrEmpty()) {
             Text(

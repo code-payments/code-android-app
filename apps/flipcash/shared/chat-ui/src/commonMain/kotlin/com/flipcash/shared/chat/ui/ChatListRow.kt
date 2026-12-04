@@ -8,31 +8,59 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.getcode.ui.core.drawnMarker
 import org.jetbrains.compose.resources.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.components.Badge
+import com.getcode.ui.components.rowDivider
 import com.getcode.util.formatLocalized
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
 
+/**
+ * The metrics every conversation row shares (iOS `RecipientRowMetrics` and the row chrome around
+ * it), fixed dp so the chat list lines up with iOS on every window size. A row above the chats,
+ * such as Archived, lines up with them through [avatarSize] and [avatarGap].
+ */
+object ChatListRowMetrics {
+    /** The avatar's diameter. */
+    val avatarSize = 52.dp
+    /** The space between the avatar and the text. */
+    val avatarGap = 12.dp
+    /** Screen-edge inset on both sides. */
+    val horizontalPadding = 20.dp
+    /** Space above and below the row's content. */
+    val verticalPadding = 14.dp
+    /** Space between the title line and the subtitle. */
+    val subtitleGap = 3.dp
+    /** The least space between the title and the trailing time. */
+    val trailingGap = 12.dp
+    /** Space between the time and the unread dot. */
+    val accessoryGap = 6.dp
+    /** The unread dot's diameter. */
+    val unreadDotSize = 9.dp
+}
+
+/**
+ * A conversation row: [avatar], a title line ([title], which also carries the trailing time), a
+ * [subtitle] of up to two lines under it, and an optional [endAction] centred at the trailing
+ * edge. The hairline divider starts where the title does, past the avatar; [dividerIndent] moves it
+ * further in while something (select mode's circle) pushes the content right, and is read in the
+ * draw phase only.
+ */
 @Composable
 fun ChatListRow(
     avatar: @Composable () -> Unit,
@@ -40,112 +68,103 @@ fun ChatListRow(
     subtitle: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     showDivider: Boolean = true,
+    dividerIndent: () -> Dp = { 0.dp },
     endAction: @Composable () -> Unit = {},
     /** A long press, for the chat list's select mode. Null leaves the row a plain click target. */
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    Column(
+    val dividerColor = CodeTheme.colors.rowSeparator
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .background(CodeTheme.colors.backgroundMain)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("send_contact_row")
-                .drawnMarker("chat_list_row")
-                .then(
-                    if (onLongClick != null) {
-                        Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick)
-                    } else {
-                        Modifier.clickable(onClick = onClick)
-                    }
-                )
-                .padding(
-                    horizontal = CodeTheme.dimens.staticGrid.x4,
-                    vertical = CodeTheme.dimens.staticGrid.x3,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.staticGrid.x2),
-        ) {
-            avatar()
-
-            // 2dp between title and subtitle, as iOS's RecipientRow stacks them.
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
-                ) {
-                    title()
+            .rowDivider(
+                color = dividerColor,
+                endInset = ChatListRowMetrics.horizontalPadding,
+                show = showDivider,
+            ) {
+                ChatListRowMetrics.horizontalPadding +
+                    ChatListRowMetrics.avatarSize +
+                    ChatListRowMetrics.avatarGap +
+                    dividerIndent()
+            }
+            .testTag("send_contact_row")
+            .drawnMarker("chat_list_row")
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick)
+                } else {
+                    Modifier.clickable(onClick = onClick)
                 }
+            )
+            .padding(
+                horizontal = ChatListRowMetrics.horizontalPadding,
+                vertical = ChatListRowMetrics.verticalPadding,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ChatListRowMetrics.avatarGap),
+    ) {
+        avatar()
 
-                subtitle()
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(ChatListRowMetrics.subtitleGap),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ChatListRowMetrics.trailingGap),
+            ) {
+                title()
             }
 
-            endAction()
+            subtitle()
         }
-        if (showDivider) {
-            HorizontalDivider(
-                color = CodeTheme.colors.rowSeparator,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .padding(
-                        start = CodeTheme.dimens.staticGrid.x4 +
-                            CodeTheme.dimens.staticGrid.x9 +
-                            CodeTheme.dimens.staticGrid.x2,
-                        end = CodeTheme.dimens.staticGrid.x4,
-                    ),
-            )
-        }
+
+        endAction()
     }
 }
 
-/**
- * The chat's unread count in a pill beside the timestamp (node 10329:8245): dark text on the
- * indicator colour, 18dp tall at the default font scale, a circle for one digit and widening for
- * more. A null [count] is unread by a number that can't be known, and draws a plain dot rather
- * than a guess.
- */
+/** The unread marker beside a chat's time: a 9dp dot in the unread colour. */
 @Composable
-fun UnreadBadge(count: Int?, modifier: Modifier = Modifier) {
-    if (count == null) {
-        Box(
-            modifier = modifier
-                .size(CodeTheme.dimens.grid.x2)
-                .background(color = CodeTheme.colors.unreadIndicator, shape = CircleShape),
-        )
-        return
-    }
-    Badge(
-        modifier = modifier,
-        count = count,
-        color = CodeTheme.colors.unreadIndicator,
-        contentColor = CodeTheme.colors.backgroundMain,
-        // Literal 4dp: `staticGrid.x1` is 5dp, and `grid.x1` scales with window width. Padded, not
-        // fixed: a single line draws at the face's own height (~14dp for Roboto 12sp), and 2dp
-        // above and below makes the design's 18. It grows with the font scale instead of clipping.
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-        textStyle = CodeTheme.typography.textHeading.copy(letterSpacing = (-0.06).em),
+fun UnreadDot(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(ChatListRowMetrics.unreadDotSize)
+            .background(color = CodeTheme.colors.unreadIndicator, shape = CircleShape),
     )
 }
 
+/** Which form a chat's last activity takes in the list, by how many days ago it was. */
+internal enum class LastActivityForm { Time, Yesterday, Weekday, MonthDay }
+
+/**
+ * The time today, "Yesterday", a short weekday within the past week, and a short month and day
+ * before that, never with a year (iOS `formattedChatListTime`). [daysAgo] counts calendar days.
+ */
+internal fun lastActivityForm(daysAgo: Long): LastActivityForm = when (daysAgo) {
+    0L -> LastActivityForm.Time
+    1L -> LastActivityForm.Yesterday
+    in 2L..6L -> LastActivityForm.Weekday
+    else -> LastActivityForm.MonthDay
+}
+
+/** A chat's last activity for the chat list, formatted per [lastActivityForm] in the device's zone. */
 @Composable
 fun formatLastActivity(instant: Instant): String {
     val is24Hour = is24HourClock()
     val tz = TimeZone.currentSystemDefault()
     val todayDate = Clock.System.now().toLocalDateTime(tz).date
     val messageDate = instant.toLocalDateTime(tz).date
-    val dayDiff = todayDate.toEpochDays() - messageDate.toEpochDays()
 
-    val time = instant.formatLocalized("h:mm a", is24Hour = is24Hour, if24Hour = "H:mm")
-
-    return when {
-        dayDiff == 0L -> time
-        dayDiff == 1L -> stringResource(Res.string.label_chatReceipt_yesterday)
-        dayDiff in 2L..6L -> instant.formatLocalized("EEEE")
-        messageDate.year == todayDate.year -> instant.formatLocalized("MMM d")
-        else -> instant.formatLocalized("MMM d, yyyy")
+    return when (lastActivityForm(todayDate.toEpochDays() - messageDate.toEpochDays())) {
+        LastActivityForm.Time -> instant.formatLocalized(
+            "h:mm a",
+            is24Hour = is24Hour,
+            if24Hour = "H:mm",
+        )
+        LastActivityForm.Yesterday -> stringResource(Res.string.label_chatReceipt_yesterday)
+        LastActivityForm.Weekday -> instant.formatLocalized("EEE")
+        LastActivityForm.MonthDay -> instant.formatLocalized("MMM d")
     }
 }

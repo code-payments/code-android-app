@@ -42,10 +42,11 @@ I need a top bar
 I need chrome floating over the bottom of the screen → Modifier.floatingSurface (not floatingGlass)
 
 I need a list item
-├── A settings or menu row (chevron, spinner, toggle, disabled) → ListItem
+├── A settings, menu or picker row (icon, chevron, toggle, radio, destructive, disabled) → ListRow
+├── A conversation (avatar, title and time, two-line preview) → ChatListRow (apps/flipcash/shared/chat-ui)
 ├── One card that reads as a single choice → ChoiceRow
-├── A row with actions behind a swipe → SwipeActionRow
-└── A section title → SectionHeader
+├── A row with actions behind a swipe → SwipeActionRow, with a ListRow inside
+└── A section title → ListSectionTitle over ListRows; SectionHeader over anything else
 ```
 
 ## Catalog
@@ -58,7 +59,7 @@ I need a list item
 | `CodeButton`, `ButtonState`, `CodeButtonSpacer` | `A/theme/CodeButton.kt` | nothing new: deprecated | A shim over `FlipcashButton`: `Filled`→`Filled`, `Filled05`→`Filled05`, `Subtle`→`TextLink`, `Filled10`/`Filled20`/`Filled50`/`BgBlur20`/`Bordered`→`Subtle`; `overrideContentPadding` → `Compact`; `shape`, `contentPadding`, `style` and `sizeKey` ignored; `textColor` still replaces the enabled label colour. `ButtonState.colors()` returns the mapped style's colours as M2 `ButtonColors`. `CodeButtonSpacer` is an empty disabled text link |
 | `CircularIconButton` | `A/components/CircularIconButton.kt` | a round icon-only button | glass over a `hazeState` when one is passed |
 | `SlideToConfirm`, `SlideToConfirmDefaults` | `A/components/SlideToConfirm.kt` | the irreversible money commit | loading, success, disabled. Internals rebuilt in 12, signature unchanged |
-| `CodeToggleSwitch` | `C/theme/CodeSwitch.kt` | an on/off setting | becomes an M3 Switch in 08 |
+| `CodeToggleSwitch` | `C/theme/CodeSwitch.kt` | an on/off setting outside a row | an M3 `Switch`; in a row use `ListRowDefaults.Toggle` |
 | `CodeCheckbox` | `C/theme/CodeCheckbox.kt` | a tick box | |
 | `CodeRadioButton` | `C/theme/CodeRadioButton.kt` | one choice among several | |
 | `CodeSegmentedControl`, `SegmentedControl` | `C/theme/CodeSegmentedControl.kt`, `C/components/SegmentedControl.kt` | switching between a few views | |
@@ -82,11 +83,16 @@ I need a list item
 
 | Component | File | Use when | Notes |
 |---|---|---|---|
-| `ListItem`, `ListItemDefaults` | `C/components/ListItem.kt` | a settings or menu row | slot-based trailing content (chevron, spinner, badge); `enabled = false` dims it. Renamed `ListRow` in 08 |
-| `SettingsSwitchRow` | `A/components/SettingsSwitchRow.kt` | a settings row with a switch | |
-| `ChoiceRow` | `A/components/ChoiceRow.kt` | one rounded card that reads as a single choice | not `ListItem`, which draws a divider and no card |
+| `ListRow`, `ListRowTone` | `C/components/ListRow.kt` | a settings, menu or picker row | iOS `ListRow`. A 30 dp leading slot, a 16sp Medium title, an optional subtitle (one line unless `subtitleMaxLines`), a trailing `RowScope` (8 dp apart) centred in the row so a switch never grows it; min 60 dp, 20 margin and vertical padding, 12 gap. A bounded ripple across the full row. A hairline `rowSeparator` divider from the text start (62, or 20 with no leading slot) to 20 from the trailing edge; `showDivider = false` on a section's last row. `Destructive` draws title and icon in `textError`; `enabled = false` dims to 0.38 and swallows the tap. A button by default; `selected` makes it a radio target, `toggled` a switch target |
+| `ListRowMetrics` | `C/components/ListRow.kt` | lining anything up with a group of rows | fixed dp, the shared tokens' `metrics.listRow`: margin 20, minHeight 60, verticalPadding 20, leadingSlot 30, gap 12, subtitleGap 2, dividerTrailingInset 20, icon 20 at 0.5, flag 28 with a 1 dp ring, chevron 16 at 0.6, sectionTop 24, sectionBottom 0, section opacity 0.5 |
+| `ListRowIcon` | `C/components/ListRow.kt` | a row's leading glyph | a `CentralIcon` or a `Painter` at 20 dp in the title colour, half strength unless destructive |
+| `ListRowDefaults` | `C/components/ListRow.kt` | a row's trailing chevron or switch, its title style | `Chevron()` is Central `chevronRightMedium` 16 dp in `textSecondary` at 60% (also for a chevron outside a row); `Toggle()` is a display-only M3 `Switch` for a `toggled` row |
+| `Modifier.rowDivider` | `C/components/RowDivider.kt` | a row-like layout that is not a `ListRow` or `ChatListRow` but sits among them | the hairline divider both rows draw: `rowSeparator`, from a start (read in the draw phase, so it can animate) to an end inset, mirrored in RTL |
+| `ListSectionTitle` | `C/components/ListRow.kt` | the title over a group of `ListRow`s | `textSmall` in `textMain` at 50%, 20 margin, 24 above and 0 below, `heading()` semantics. Not uppercased |
+| `SettingsSwitchRow` | `A/components/SettingsSwitchRow.kt` | the user-flags editor only | Labs and Settings use `ListRow(toggled = …)` |
+| `ChoiceRow` | `A/components/ChoiceRow.kt` | one rounded card that reads as a single choice | not `ListRow`, which draws a divider and no card |
 | `SwipeActionRow` | `C/components/SwipeActionRow.kt` | actions revealed behind a row on swipe | one open row per group |
-| `SectionHeader` | `C/components/text/SectionHeader.kt` | a section title over a list | becomes `ListSectionTitle` in 08 |
+| `SectionHeader` | `C/components/text/SectionHeader.kt` | a section title over a list the caller pads itself | over `ListRow`s, use `ListSectionTitle` |
 | `BulletRow` | `C/components/BulletRow.kt` | an icon and one line in a list of short statements | |
 | `VerticalDivider` | `C/components/VerticalDivider.kt` | a vertical rule | |
 
@@ -184,6 +190,7 @@ Pieces the agents will meet that live elsewhere:
 - `ui/navigation/.../scenes/InWindowBottomSheet.kt`, `ModalBottomSheetSceneStrategy.kt`: the in-window sheet seam that trays sit on.
 - `libs/messaging/.../BottomBarManager.kt`, `TopBarManager.kt`: the dialog and banner seams.
 - `apps/flipcash/shared/chat-ui/.../ChatAnimations.kt`: the chat springs, each cross-referenced to its iOS spring.
+- `apps/flipcash/shared/chat-ui/.../ChatListRow.kt` and `ChatRowContent.kt`: the conversation row (iOS RecipientRow v2). `ChatListRowMetrics` (avatar 52, gap 12, insets 20/14, subtitle gap 3) is the column every conversation row and the Archived row share. `ChatRowTrailing` is the time (14sp Regular, `unreadIndicator` while unread) and an `UnreadDot` (9 dp), never a count: the Chats tab's badge carries it. `SubtitleText` is 14sp Regular at 0.16 tracking, two lines, cross-fading on change through `ChatAnimations.rowSubtitleFade` (200 ms easeInOut). `formatLastActivity` is the time today, Yesterday, a short weekday within the week, then a short month and day with no year.
 - `apps/flipcash/shared/theme/.../FlipcashPreview.kt`: `FlipcashThemeWrapper` for previews.
 
 ## Planned by the redesign stack
@@ -193,7 +200,6 @@ Not in the code yet. Each PR moves its rows into the catalog above.
 | PR | Component | Where | Replaces |
 |---|---|---|---|
 | 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
-| 08 | `ListRow`, `ListRowMetrics`, `ListSectionTitle` | `ui/components` commonMain | `ListItem`, `SectionHeader` |
 | 09 | `ChatStyle` | `apps/flipcash/shared/chat-ui` | per-file chat literals |
 | 10 | `Tray`, `TrayPage`, `TrayActionBar`, `TrayCloseButton`, `TrayIcon`, `TrayOptionRow`, `TrayFlow`, `TrayMetrics`, `TrayMotion`, `TrayStyle` | `ui/components/.../tray/` | a floating card on the in-window sheet seam, inset above the navigation bar and keyboard, its corners concentric with the display's |
 | 11 | Trays for every `BottomBarManager` message | `BottomBarContainer.kt` | the `BottomBarView` body; the manager API is unchanged |
