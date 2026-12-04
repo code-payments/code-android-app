@@ -30,7 +30,7 @@ import com.flipcash.services.models.chat.MediaItem
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.White05
-import com.getcode.ui.components.ListItemDefaults
+import com.getcode.ui.components.ListRowDefaults
 import com.getcode.ui.components.glass.floatingGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -196,6 +196,6 @@ fun FieldCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        ListItemDefaults.Chevron()
+        ListRowDefaults.Chevron()
     }
 }

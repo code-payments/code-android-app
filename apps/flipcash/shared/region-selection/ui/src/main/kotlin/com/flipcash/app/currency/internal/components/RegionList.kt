@@ -11,20 +11,18 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.flipcash.app.currency.internal.RegionListItem
 import com.getcode.opencode.model.financial.Currency
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.ListSectionTitle
 import com.getcode.ui.core.verticalScrollStateGradient
 import com.getcode.ui.utils.sheetResignmentBehavior
 
@@ -62,43 +60,30 @@ internal fun RegionList(
                 state = listState,
                 contentPadding = PaddingValues(top = topPadding),
             ) {
-                items(
+                itemsIndexed(
                     items,
-                    key = { item ->
+                    key = { _, item ->
                         when (item) {
                             is RegionListItem.RegionCurrencyItem -> item.currency.code
                             is RegionListItem.TitleItem -> item.text
                         }
                     },
-                ) { listItem ->
-                    val currencyCode = when (listItem) {
-                        is RegionListItem.RegionCurrencyItem -> listItem.currency.code
-                        else -> ""
-                    }
+                ) { index, listItem ->
+                    when (listItem) {
+                        is RegionListItem.TitleItem -> ListSectionTitle(
+                            title = listItem.text,
+                            modifier = Modifier.animateItem(),
+                        )
 
-                    Box(
-                        modifier = Modifier
-                            .animateItem()
-                            .fillMaxWidth()
-                            .height(if (listItem !is RegionListItem.TitleItem) 70.dp else 60.dp)
-                    ) {
-                        when (listItem) {
-                            is RegionListItem.TitleItem -> {
-                                GroupHeader(
-                                    modifier = Modifier.align(Alignment.BottomStart),
-                                    text = listItem.text
-                                )
-                            }
-
-                            is RegionListItem.RegionCurrencyItem -> {
-                                ListRowItem(
-                                    item = listItem,
-                                    isSelected = selected?.code.orEmpty() == currencyCode,
-                                    onRemoved = { onRemoved(listItem.currency) },
-                                ) {
-                                    onSelected(listItem.currency)
-                                }
-                            }
+                        is RegionListItem.RegionCurrencyItem -> ListRowItem(
+                            modifier = Modifier.animateItem(),
+                            item = listItem,
+                            isSelected = selected?.code.orEmpty() == listItem.currency.code,
+                            // The last region of a group closes it without a line, as on iOS.
+                            showDivider = items.getOrNull(index + 1) is RegionListItem.RegionCurrencyItem,
+                            onRemoved = { onRemoved(listItem.currency) },
+                        ) {
+                            onSelected(listItem.currency)
                         }
                     }
                 }

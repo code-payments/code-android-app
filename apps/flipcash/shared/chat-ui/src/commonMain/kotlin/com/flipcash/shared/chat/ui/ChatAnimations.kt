@@ -2,6 +2,7 @@ package com.flipcash.shared.chat.ui
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.LinearEasing
@@ -154,4 +155,8 @@ object ChatAnimations {
     val reactionChangeDp: SpringSpec<Dp> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 685f)
     val reactionChangeOffset: SpringSpec<IntOffset> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 685f)
     val reactionChangeSize: SpringSpec<IntSize> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 685f)
+
+    // A chat-list row's subtitle changing (the "Typing…" and last-message swap, a fresh preview) —
+    // iOS RecipientRow: .easeInOut(duration: 0.2). A cross-fade with no target to retarget mid-flight.
+    val rowSubtitleFade: TweenSpec<Float> = tween(durationMillis = 200, easing = EaseInOut)
 }

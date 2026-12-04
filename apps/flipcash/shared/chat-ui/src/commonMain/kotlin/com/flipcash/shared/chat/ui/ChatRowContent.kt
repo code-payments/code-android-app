@@ -1,69 +1,78 @@
 package com.flipcash.shared.chat.ui
 
 import com.flipcash.core.resources.Res
-import com.getcode.util.resources.ic_chevron_right
 import com.flipcash.core.resources.label_chat_preview_inviteToStart
 import com.flipcash.core.resources.label_chat_preview_noMessages
 import com.flipcash.core.resources.label_isTyping
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
-import org.jetbrains.compose.resources.painterResource
+import androidx.compose.ui.platform.testTag
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import com.getcode.theme.CodeTheme
 import kotlin.time.Instant
 
 /**
- * Trailing cluster of a chat row's title line — reusable by any conversation-style row
- * (contacts, tip chats, …): the last-activity timestamp, then an unread badge, or an
- * open-chevron when [canOpen] and there's nothing unread. A null [unreadCount] is unread by a
- * number that can't be known, and draws the badge without one.
- *
- * Relies on [UnreadBadge] and [formatLastActivity] from `ChatListRow`.
+ * Trailing cluster of a chat row's title line, reusable by any conversation-style row (contacts,
+ * tip chats, …): the last activity's time, in the unread colour and followed by an [UnreadDot]
+ * while the chat has unread messages. A null [unreadCount] is unread by a number that can't be
+ * known; the row shows no count either way (the Chats tab's badge carries it).
  */
 @Composable
-fun RowScope.ChatRowTrailing(
+fun ChatRowTrailing(
     lastActivity: Instant?,
     unreadCount: Int?,
-    canOpen: Boolean,
 ) {
-    if (lastActivity != null) {
-        val activityTextColor by animateColorAsState(
-            if (unreadCount != 0) CodeTheme.colors.unreadIndicator else CodeTheme.colors.textSecondary
-        )
-        Text(
-            text = formatLastActivity(lastActivity),
-            style = CodeTheme.typography.textSmall,
-            color = activityTextColor,
-        )
+    val hasUnread = unreadCount != 0
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ChatListRowMetrics.accessoryGap),
+    ) {
+        if (lastActivity != null) {
+            val activityTextColor by animateColorAsState(
+                if (hasUnread) CodeTheme.colors.unreadIndicator else CodeTheme.colors.textSecondary
+            )
+            Text(
+                text = formatLastActivity(lastActivity),
+                style = ChatRowTextStyles.time,
+                color = activityTextColor,
+                maxLines = 1,
+            )
+        }
+        if (hasUnread) {
+            UnreadDot(Modifier.testTag(UNREAD_DOT_TAG))
+        }
     }
+}
 
-    if (unreadCount != 0) {
-        // No start padding: the title row's spacing already puts the design's 4dp between the
-        // timestamp and the pill.
-        UnreadBadge(
-            modifier = Modifier.padding(end = CodeTheme.dimens.grid.x1),
-            count = unreadCount,
+/** Test tag on a chat row's [UnreadDot]. */
+const val UNREAD_DOT_TAG = "chat_row_unread_dot"
+
+/** The text styles of a conversation row's secondary lines. */
+object ChatRowTextStyles {
+    /** The subtitle and join-request lines: 14sp Regular with 0.16sp tracking (iOS RecipientRow v2). */
+    val secondary
+        @Composable get() = CodeTheme.typography.textSmall.copy(
+            fontWeight = FontWeight.Normal,
+            letterSpacing = 0.16.sp,
         )
-    } else if (canOpen) {
-        Icon(
-            modifier = Modifier.scale(0.6f),
-            painter = painterResource(com.getcode.util.resources.Res.drawable.ic_chevron_right),
-            contentDescription = null,
-            tint = CodeTheme.colors.textSecondary,
-        )
-    }
+
+    /** The trailing time: 14sp Regular, untracked (iOS RecipientRowAccessory). */
+    val time
+        @Composable get() = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.Normal)
 }
 
 /**
@@ -86,31 +95,47 @@ fun ChatRowSubtitle(
     awaitsInvites: Boolean = false,
     fallback: @Composable () -> Unit = {},
 ) {
-    when {
-        isTyping -> SubtitleText(stringResource(Res.string.label_isTyping))
-        !preview.isNullOrEmpty() -> SubtitleText(preview)
-        !hasMessages -> SubtitleText(
-            text = stringResource(
-                if (awaitsInvites) Res.string.label_chat_preview_inviteToStart
-                else Res.string.label_chat_preview_noMessages,
-            ),
-            // Italic marks it as the row talking about itself rather than quoting a message —
-            // the same distinction the tombstone bubble draws.
-            fontStyle = FontStyle.Italic,
-        )
-        else -> fallback()
+    // Cross-fades when it changes, notably the "Typing…" and last-message swap, and a fresh preview
+    // replacing the one before. A fade only, so it stays under reduced motion.
+    Crossfade(
+        targetState = SubtitleContent(isTyping, preview, hasMessages, awaitsInvites),
+        animationSpec = ChatAnimations.rowSubtitleFade,
+        label = "chat row subtitle",
+    ) { content ->
+        when {
+            content.isTyping -> SubtitleText(stringResource(Res.string.label_isTyping))
+            !content.preview.isNullOrEmpty() -> SubtitleText(content.preview)
+            !content.hasMessages -> SubtitleText(
+                text = stringResource(
+                    if (content.awaitsInvites) Res.string.label_chat_preview_inviteToStart
+                    else Res.string.label_chat_preview_noMessages,
+                ),
+                // Italic marks it as the row talking about itself rather than quoting a message —
+                // the same distinction the tombstone bubble draws.
+                fontStyle = FontStyle.Italic,
+            )
+            else -> fallback()
+        }
     }
 }
 
-/** Standard single-line secondary text used for chat/contact row subtitles. */
+/** What a chat row's subtitle shows; a change to it cross-fades the line. */
+private data class SubtitleContent(
+    val isTyping: Boolean,
+    val preview: String?,
+    val hasMessages: Boolean,
+    val awaitsInvites: Boolean,
+)
+
+/** Secondary text for chat and contact row subtitles: up to [maxLines] lines, then an ellipsis. */
 @Composable
-fun SubtitleText(text: String, fontStyle: FontStyle = FontStyle.Normal) {
+fun SubtitleText(text: String, fontStyle: FontStyle = FontStyle.Normal, maxLines: Int = 2) {
     Text(
         text = text,
-        style = CodeTheme.typography.textSmall,
+        style = ChatRowTextStyles.secondary,
         color = CodeTheme.colors.textSecondary,
         fontStyle = fontStyle,
-        maxLines = 1,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
     )
 }
@@ -134,7 +159,7 @@ fun JoinRequestSubtitle(request: String, preview: String?) {
                 }
             }
         },
-        style = CodeTheme.typography.textSmall,
+        style = ChatRowTextStyles.secondary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
