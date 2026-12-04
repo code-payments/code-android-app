@@ -73,7 +73,11 @@ class ChatPhotoSources {
      * The part of the chat its top and bottom bars do not cover, in the root's coordinates. A
      * bubble under a bar is drawn behind it, so the photo landing there is clipped to this.
      */
-    internal var transcript: Rect? = null
+    internal val transcript: Rect?
+        get() = transcriptBounds?.invoke()
+
+    /** Resolves [transcript] when it is read, so a bottom edge that follows the keyboard is current. */
+    internal var transcriptBounds: (() -> Rect)? = null
 
     /** The message whose bubble is covered by the overlay and drawn at zero alpha. */
     var hiddenId by mutableStateOf<Long?>(null)
@@ -148,20 +152,22 @@ internal class ChatPhotoLanding(
 
 /**
  * Reports the part of this chat its bars do not cover to [LocalChatPhotoSources]: these bounds
- * less [top] and [bottom]. Also draws the open photo's [ChatMediaFrame.handoff] share over the
+ * less [top] and [bottomPx]. [bottomPx] is read each time the bounds are, so it can follow the
+ * keyboard without recomposing or relaying out anything. Also draws the open photo's [ChatMediaFrame.handoff] share over the
  * transcript, so apply it inside any blur or haze the bars put on the transcript: the photo then
  * passes under them the way its bubble does.
  */
 @Composable
-fun Modifier.chatPhotoTranscript(sources: ChatPhotoSources, top: Dp, bottom: Dp): Modifier {
+fun Modifier.chatPhotoTranscript(sources: ChatPhotoSources, top: Dp, bottomPx: () -> Int): Modifier {
     val density = LocalDensity.current
     var origin = Offset.Zero
     return this
         .onGloballyPositioned {
             val bounds = it.boundsInRoot()
             origin = bounds.topLeft
-            with(density) {
-                sources.transcript = Rect(bounds.left, bounds.top + top.toPx(), bounds.right, bounds.bottom - bottom.toPx())
+            val topPx = with(density) { top.toPx() }
+            sources.transcriptBounds = {
+                Rect(bounds.left, bounds.top + topPx, bounds.right, bounds.bottom - bottomPx())
             }
         }
         .drawWithContent {
