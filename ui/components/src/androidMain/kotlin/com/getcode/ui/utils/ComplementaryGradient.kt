@@ -4,6 +4,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.getcode.model.ID
 import com.getcode.utils.sha512
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 private val resultMap: MutableMap<ID, Triple<Color, Color, Color>> = mutableMapOf()
 
@@ -12,6 +15,54 @@ fun generateComplementaryColorPalette(identifier: ID): Triple<Color, Color, Colo
     return resultMap.getOrPutIfNonNull(identifier) {
         generateGradientColors(hash.toList())
     }
+}
+
+/**
+ * A person's name colour in the light appearance: the palette's middle stop, darkened by
+ * [readableOnLightGround]. Null when [generateComplementaryColorPalette] is.
+ */
+fun generateLightNameColor(identifier: ID): Color? =
+    generateComplementaryColorPalette(identifier)?.second?.readableOnLightGround()
+
+/**
+ * This colour darkened until it reads on the light grounds a name sits on: scaled by 0.85 per step
+ * in gamma sRGB until it holds 4.5:1 against #CFCFCF, or ten steps have run. Scaling keeps the hue,
+ * so a person stays the same colour across appearances. iOS's `ComplementaryPalette.lightNameRGB`.
+ */
+fun Color.readableOnLightGround(): Color {
+    val (r, g, b) = darkenedForLightGround(red.toDouble(), green.toDouble(), blue.toDouble())
+    return Color(red = r.toFloat(), green = g.toFloat(), blue = b.toFloat(), alpha = alpha)
+}
+
+/** [readableOnLightGround]'s arithmetic on unrounded channels, as iOS runs it. */
+internal fun darkenedForLightGround(red: Double, green: Double, blue: Double): DoubleArray {
+    val ground = relativeLuminance(LIGHT_NAME_GROUND, LIGHT_NAME_GROUND, LIGHT_NAME_GROUND)
+    var r = red
+    var g = green
+    var b = blue
+    var steps = 0
+    while (contrast(relativeLuminance(r, g, b), ground) < NAME_MINIMUM_CONTRAST && steps < NAME_MAX_STEPS) {
+        r *= LIGHT_NAME_DARKEN
+        g *= LIGHT_NAME_DARKEN
+        b *= LIGHT_NAME_DARKEN
+        steps++
+    }
+    return doubleArrayOf(r, g, b)
+}
+
+/** sRGB #CFCFCF: a grey just under the darkest light ground a name is drawn on. */
+private const val LIGHT_NAME_GROUND = 0xCF / 255.0
+private const val LIGHT_NAME_DARKEN = 0.85
+private const val NAME_MINIMUM_CONTRAST = 4.5
+private const val NAME_MAX_STEPS = 10
+
+/** WCAG contrast ratio of two relative luminances. */
+internal fun contrast(a: Double, b: Double): Double = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+/** WCAG relative luminance of gamma sRGB channels in 0..1. */
+internal fun relativeLuminance(r: Double, g: Double, b: Double): Double {
+    fun linear(c: Double) = if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
 private fun generateGradientColors(bytes: List<Byte>): Triple<Color, Color, Color> {

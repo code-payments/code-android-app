@@ -59,7 +59,7 @@ fun ProfileStatsCard(
             modifier = Modifier
                 .width(CodeTheme.dimens.border)
                 .height(StatsDividerHeight)
-                .background(CodeTheme.colors.divider)
+                .background(CodeTheme.colors.rowSeparator)
         )
         Stat(
             modifier = Modifier.weight(1f).fillMaxHeight(),

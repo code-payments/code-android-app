@@ -142,13 +142,12 @@ I need a list item
 
 | Piece | File | Notes |
 |---|---|---|
-| `CodeTheme.colors` (`ColorScheme`) | `ui/theme/.../Theme.kt`, values in `Color.kt` | one dark scheme today. The Flipcash scheme is built in `apps/flipcash/shared/theme/.../FlipcashDesignSystem.kt` |
+| `CodeTheme.colors` (`ColorScheme`) | `ui/theme/.../Theme.kt`, values in `Color.kt` | the iOS role names. The Flipcash schemes, `FlipcashDarkColors` and `FlipcashLightColors`, are in `apps/flipcash/shared/theme/.../FlipcashDesignSystem.kt`; users get dark until PR 16, and debug builds pick one in Labs (Appearance) |
 | `CodeTheme.typography` (`CodeTypography`) | `ui/theme/.../Type.kt` | display, screen title, text, caption and link roles |
 | `CodeTheme.dimens` (`grid.x1`…, `inset`) | `ui/theme/.../Dimens.kt` | spacing |
 | `CodeTheme.shapes` and `tiny`, `extraSmall`, `extraLarge`, `xxl` | `ui/theme/.../Shape.kt` | corner radii |
-| `ProvideColorScheme` | `ui/theme/.../Theme.kt` | swapping the scheme for a subtree |
+| `ProvideColorScheme` | `ui/theme/.../Theme.kt` | swapping the scheme for a subtree, M3 included; `ProvideColorScheme(FlipcashDarkColors)` keeps a surface dark in both appearances |
 | `Modifier.dropShadow` | `ui/theme/.../DropShadow.kt` | a shadow |
-| `rememberDynamicAccent` | `ui/theme/src/androidMain/.../DynamicColor.kt` | deleted in 02; no dynamic colour |
 
 ## Outside the ui modules
 

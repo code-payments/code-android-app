@@ -12,12 +12,14 @@ import com.flipcash.app.bills.components.bills.GoldBar
 import com.flipcash.app.bills.components.cards.TipCard
 import com.flipcash.app.core.bill.Scannable
 import com.flipcash.app.theme.FlipcashThemeWrapper
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.services.models.UserProfile
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 
 @Composable
 fun ScannableRenderer(
@@ -31,26 +33,29 @@ fun ScannableRenderer(
     // non-tip-card scannables.
     tipCardWidth: Dp? = null,
 ) {
-    when (scannable) {
-        is Scannable.CashBill -> CashBill(
-            modifier = modifier,
-            payloadData = scannable.data,
-            amount = scannable.amount,
-            token = scannable.token
-        )
-        is Scannable.GoldBar -> GoldBar(
-            modifier = modifier.padding(horizontal = CodeTheme.dimens.inset),
-            payloadData = scannable.data,
-            amount = scannable.amount.underlyingTokenAmount,
-        )
-        is Scannable.TipCard -> {
-            TipCard(
+    // Bills and tip cards stay dark in both appearances.
+    ProvideColorScheme(FlipcashDarkColors) {
+        when (scannable) {
+            is Scannable.CashBill -> CashBill(
                 modifier = modifier,
                 payloadData = scannable.data,
-                user = scannable.user,
-                cardWidth = tipCardWidth,
-                contentAlignment = contentAlignment,
+                amount = scannable.amount,
+                token = scannable.token
             )
+            is Scannable.GoldBar -> GoldBar(
+                modifier = modifier.padding(horizontal = CodeTheme.dimens.inset),
+                payloadData = scannable.data,
+                amount = scannable.amount.underlyingTokenAmount,
+            )
+            is Scannable.TipCard -> {
+                TipCard(
+                    modifier = modifier,
+                    payloadData = scannable.data,
+                    user = scannable.user,
+                    cardWidth = tipCardWidth,
+                    contentAlignment = contentAlignment,
+                )
+            }
         }
     }
 }

@@ -60,7 +60,7 @@ fun ProfilePinnedActionBar(
     hazeState: HazeState? = null,
     onHeightChanged: (Dp) -> Unit = {},
 ) {
-    val background = CodeTheme.colors.background
+    val background = CodeTheme.colors.backgroundMain
     val material = HazeMaterials.ultraThin(containerColor = background)
 
     val density = LocalDensity.current

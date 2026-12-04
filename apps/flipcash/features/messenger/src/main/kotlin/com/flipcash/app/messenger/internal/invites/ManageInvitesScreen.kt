@@ -224,7 +224,7 @@ private fun InviteSection(
                 .background(White05),
         ) {
             invites.forEachIndexed { index, invite ->
-                if (index > 0) HorizontalDivider(color = CodeTheme.colors.divider)
+                if (index > 0) HorizontalDivider(color = CodeTheme.colors.rowSeparator)
                 InviteRow(
                     invite = invite,
                     isCurrent = current != null && current.invite.id == invite.invite.id,
@@ -399,7 +399,7 @@ internal fun InviteLinkActions(
             ChoiceRow(
                 label = stringResource(R.string.action_revokeLink),
                 icon = rememberVectorPainter(Icons.Outlined.Block),
-                contentColor = CodeTheme.colors.errorText,
+                contentColor = CodeTheme.colors.textError,
                 onClick = onRevoke,
             )
         }

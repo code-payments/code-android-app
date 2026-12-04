@@ -28,18 +28,20 @@ import com.flipcash.app.core.share.groupcard.GroupCardQr
 import com.flipcash.app.menu.internal.CardOverlay
 import com.flipcash.app.menu.internal.GroupCardViewModel
 import com.flipcash.core.R as CoreR
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 
 /**
  * A group's scan card, full screen, behind `AppRoute.Menu.GroupCard`: the group's picture and name
  * over a QR of its invite link. Presents and closes exactly like the profile card
  * ([CardOverlay]). The card grows with its content rather than holding the profile card's ratio,
- * and the avatar straddles its top edge.
+ * and the avatar straddles its top edge. The card stays dark in both appearances.
  */
 @Composable
-fun GroupCardScreen(route: AppRoute.Menu.GroupCard) {
+fun GroupCardScreen(route: AppRoute.Menu.GroupCard) = ProvideColorScheme(FlipcashDarkColors) {
     val viewModel = hiltViewModel<GroupCardViewModel, GroupCardViewModel.Factory>(
         creationCallback = { factory -> factory.create(route) },
     )
@@ -124,7 +126,7 @@ fun GroupCardScreen(route: AppRoute.Menu.GroupCard) {
                     .offset(y = -avatarSize / 2)
                     .size(avatarSize)
                     .clip(CircleShape)
-                    .background(CodeTheme.colors.background)
+                    .background(CodeTheme.colors.backgroundMain)
                     .padding(width * RingFraction)
                     .clip(CircleShape),
             ) {

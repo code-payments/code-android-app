@@ -59,7 +59,7 @@ internal fun TokenLeaderboard(
                 // Bottom edge only: the top edge blurs under the app bar (TopScrollEdge).
                 .verticalScrollStateGradient(
                     state,
-                    color = CodeTheme.colors.background,
+                    color = CodeTheme.colors.backgroundMain,
                     isLongGradient = true,
                     showAtStart = false,
                     showAtEnd = true,

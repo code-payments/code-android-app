@@ -75,7 +75,7 @@ fun ComposerReplyStrip(
     // grey lifted off it. `clip` must precede `hazeBlur` to bound the blur to the rounded rect.
     // Falls back to the flat stand-in the bar's other controls use when the host has no HazeState to
     // sample.
-    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.background)
+    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain)
     val ground = if (hazeState != null) {
         Modifier
             .hazeBlur(HazeInput.Sources(hazeState), material)
@@ -94,7 +94,7 @@ fun ComposerReplyStrip(
             .fillMaxWidth()
             .clip(shape)
             .then(ground)
-            .border(CodeTheme.dimens.border, CodeTheme.colors.divider, shape)
+            .border(CodeTheme.dimens.border, CodeTheme.colors.rowSeparator, shape)
             .heightIn(min = ComposerReplyStripDefaults.minHeight)
             .height(IntrinsicSize.Min)
             .padding(end = ComposerReplyStripDefaults.trailingPadding),
@@ -119,7 +119,7 @@ fun ComposerReplyStrip(
                 modifier = Modifier
                     .size(ComposerReplyStripDefaults.dismissDisc)
                     .background(
-                        CodeTheme.colors.textSecondary.copy(alpha = 0.35f),
+                        CodeTheme.colors.textMain.copy(alpha = 0.35f),
                         CircleShape,
                     ),
                 contentAlignment = Alignment.Center,

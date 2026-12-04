@@ -105,7 +105,7 @@ internal fun JumpToBottomButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val background = CodeTheme.colors.background
+    val background = CodeTheme.colors.backgroundMain
     val glass = chatGlassMaterial()
     // Held so the pill doesn't read "0" while it scales out.
     var lastCount by remember { mutableIntStateOf(unreadCount) }

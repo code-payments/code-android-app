@@ -33,6 +33,7 @@ import androidx.compose.material.ProvideTextStyle
 import androidx.compose.material.Text
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.material.ripple
+import androidx.compose.material3.LocalContentColor as M3LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
@@ -320,8 +321,11 @@ fun CodeButton(
             }
         }
 
+        val resolvedContentColor = colors.contentColor(enabled).value
+        // M3 content (Text, Icon) inside the button reads the M3 local, which the theme sets to textMain.
         CompositionLocalProvider(
-            LocalContentColor provides colors.contentColor(enabled).value,
+            LocalContentColor provides resolvedContentColor,
+            M3LocalContentColor provides resolvedContentColor,
             LocalAbsoluteElevation provides 0.dp,
         ) {
             Box(

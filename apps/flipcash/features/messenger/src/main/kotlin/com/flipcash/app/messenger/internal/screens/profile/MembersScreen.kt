@@ -194,7 +194,7 @@ internal fun MemberRow(
         modifier = Modifier
             .fillMaxWidth()
             // Opaque, so the swipe's actions behind the row show only where it has moved off them.
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
             .clickable(onClick = onOpen)
             .padding(horizontal = CodeTheme.dimens.inset, vertical = CodeTheme.dimens.grid.x2),
         verticalAlignment = Alignment.CenterVertically,

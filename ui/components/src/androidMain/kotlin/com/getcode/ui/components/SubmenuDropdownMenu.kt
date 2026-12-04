@@ -158,7 +158,7 @@ class SubmenuDropdownMenuScope internal constructor(
                 )
                 Folding(visible = open) {
                     Column {
-                        HorizontalDivider(color = CodeTheme.colors.divider)
+                        HorizontalDivider(color = CodeTheme.colors.rowSeparator)
                         content()
                     }
                 }

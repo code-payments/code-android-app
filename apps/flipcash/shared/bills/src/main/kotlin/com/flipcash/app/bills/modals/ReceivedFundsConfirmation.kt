@@ -13,8 +13,10 @@ import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.bill.Scannable
 import com.flipcash.app.core.ui.TokenIconWithName
 import com.flipcash.app.core.ui.inDisplayCurrency
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.shared.bills.R
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.theme.White
 import com.getcode.ui.components.Modal
 import com.getcode.ui.components.text.AmountArea
@@ -25,7 +27,7 @@ import com.getcode.ui.theme.CodeButton
 internal fun ReceivedFundsConfirmation(
     bill: Scannable.Payable,
     onClaim: () -> Unit,
-) {
+) = ProvideColorScheme(FlipcashDarkColors) {
     Modal {
         Text(
             style = CodeTheme.typography.textLarge.copy(

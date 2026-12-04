@@ -1,5 +1,6 @@
 package com.flipcash.shared.chat.ui.media
 
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.getcode.theme.CodeTheme
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -14,6 +15,7 @@ import com.flipcash.core.resources.description_chatMediaClose
 import com.flipcash.core.resources.description_chatMediaReactWith
 import com.flipcash.core.resources.description_chatMediaSave
 import com.flipcash.core.resources.label_chat_media_photo
+import com.getcode.theme.ProvideColorScheme
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.lerp
@@ -118,7 +120,7 @@ private const val DISMISS_DISTANCE_FRACTION = 0.2f
 private const val MIN_BACKGROUND_ALPHA = 0.2f
 
 /**
- * A full-screen photo.
+ * A full-screen photo, drawn in the dark appearance whatever the app's.
  *
  * Pinch zooms from 1× to 4× with the pan held inside the image's edges; a double tap goes to 2.5×
  * about the tapped point, or back to fit when already zoomed. The viewer opens with no chrome; a
@@ -178,7 +180,7 @@ fun ChatMediaViewer(
     interactive: Boolean = true,
     onPainter: ((Painter) -> Unit)? = null,
     chromeVisible: MutableState<Boolean> = remember { mutableStateOf(false) },
-) {
+) = ProvideColorScheme(FlipcashDarkColors) {
     val scope = rememberCoroutineScope()
     val dragY = remember { Animatable(0f) }
     val currentOnDismiss by rememberUpdatedState(onDismiss)
@@ -589,7 +591,7 @@ private fun ViewerPillButton(
 private fun ReactionGlyphs(emoji: List<String>, dimmed: Boolean) {
     val shown = if (emoji.size > 3) emoji.take(2) else emoji
     val count = shown.size + if (emoji.size > 3) 1 else 0
-    val backdrop = CodeTheme.colors.background
+    val backdrop = CodeTheme.colors.backgroundMain
     val ringTint = lerp(backdrop, Color.White, 0.18f)
     val chipTint = lerp(backdrop, Color.White, 0.32f)
     val chipSize = 28.dp

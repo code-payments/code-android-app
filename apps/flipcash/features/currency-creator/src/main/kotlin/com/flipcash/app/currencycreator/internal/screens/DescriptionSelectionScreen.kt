@@ -91,7 +91,7 @@ internal fun DescriptionSelectionContent(
                         state.remainingSpaceForDescription < 0
                     }
                     val textColor by animateColorAsState(
-                        if (isOverLimit) CodeTheme.colors.errorText else CodeTheme.colors.textSecondary
+                        if (isOverLimit) CodeTheme.colors.textError else CodeTheme.colors.textSecondary
                     )
 
                     AnimatedNumberText(
@@ -147,7 +147,7 @@ internal fun DescriptionSelectionContent(
                 .verticalScroll(scrollState)
                 .verticalScrollStateGradient(
                     scrollState = scrollState,
-                    color = CodeTheme.colors.background,
+                    color = CodeTheme.colors.backgroundMain,
                     isLongGradient = true
                 ),
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.inset),

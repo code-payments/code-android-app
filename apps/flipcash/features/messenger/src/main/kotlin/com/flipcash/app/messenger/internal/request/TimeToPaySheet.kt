@@ -33,7 +33,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.ripple
@@ -76,8 +75,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.flipcash.app.messenger.internal.request.NewRequestDraft.Deadline
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.features.messenger.R
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.theme.White
 import com.getcode.theme.White05
 import com.getcode.theme.White10
@@ -109,7 +110,7 @@ internal fun TimeToPaySheet(
     current: Deadline,
     onChoose: (Deadline) -> Unit,
     onDismiss: () -> Unit,
-) {
+) = ProvideColorScheme(FlipcashDarkColors) {
     val zone = remember { ZoneId.systemDefault() }
     var sheet by remember { mutableStateOf(TimeToPay.of(current, Clock.System.now(), zone)) }
     var pickingTime by remember { mutableStateOf(false) }
@@ -118,7 +119,7 @@ internal fun TimeToPaySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = CodeTheme.colors.background,
+        containerColor = CodeTheme.colors.backgroundMain,
     ) {
         Column(
             modifier = Modifier
@@ -406,7 +407,7 @@ private fun DayCell(
             TimeToPay.RangeCell.Mark.End -> lerp(CodeTheme.colors.textMain, Color.Black, cover)
             TimeToPay.RangeCell.Mark.Start -> White
             TimeToPay.RangeCell.Mark.None ->
-                if (enabled) CodeTheme.colors.textMain else CodeTheme.colors.textSecondary.copy(alpha = 0.5f)
+                if (enabled) CodeTheme.colors.textMain else CodeTheme.colors.textMain.copy(alpha = 0.5f)
         }
         val number = CodeTheme.typography.textMedium.let {
             if (mark == TimeToPay.RangeCell.Mark.None) it else it.copy(fontWeight = FontWeight.Bold)
@@ -513,7 +514,7 @@ private fun TimeDialog(initial: LocalTime, onPicked: (LocalTime) -> Unit, onDism
             modifier = Modifier
                 .clip(CodeTheme.shapes.large)
                 // surfaceVariant is translucent; lay it on the background so the sheet doesn't show through.
-                .background(CodeTheme.colors.background)
+                .background(CodeTheme.colors.backgroundMain)
                 .background(CodeTheme.colors.surfaceVariant)
                 .padding(CodeTheme.dimens.inset),
         ) {
@@ -568,37 +569,32 @@ private fun bestPattern(skeleton: String): String =
     android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton)
 
 /**
- * Material 3's pickers read `MaterialTheme`, which the app never sets up (it runs on Material 2).
- * This maps the app's colors and type onto it so the pickers look like the rest of the app.
+ * Material 3's pickers in the app's type. The colour bridge leaves their container roles at M3's
+ * baseline, so those take the app's slots here.
  */
 @Composable
 private fun PickerTheme(content: @Composable () -> Unit) {
     val colors = CodeTheme.colors
     val type = CodeTheme.typography
     MaterialTheme(
-        colorScheme = darkColorScheme(
+        colorScheme = MaterialTheme.colorScheme.copy(
             primary = colors.textMain,
-            onPrimary = colors.background,
+            onPrimary = colors.backgroundMain,
             primaryContainer = colors.textMain,
-            onPrimaryContainer = colors.background,
-            secondaryContainer = White10,
+            onPrimaryContainer = colors.backgroundMain,
+            secondaryContainer = colors.fillControl,
             onSecondaryContainer = colors.textMain,
-            tertiaryContainer = White10,
+            tertiaryContainer = colors.fillControl,
             onTertiaryContainer = colors.textMain,
-            background = colors.background,
-            onBackground = colors.textMain,
             surface = colors.surfaceVariant,
-            onSurface = colors.textMain,
-            surfaceVariant = White10,
+            surfaceVariant = colors.fillControl,
             onSurfaceVariant = colors.textMain,
             surfaceContainer = colors.surfaceVariant,
             surfaceContainerLow = colors.surfaceVariant,
             surfaceContainerHigh = colors.surfaceVariant,
-            surfaceContainerHighest = White10,
-            surfaceTint = Color.Transparent,
+            surfaceContainerHighest = colors.fillControl,
             outline = colors.border,
-            outlineVariant = colors.divider,
-            error = colors.errorText,
+            error = colors.textError,
         ),
         typography = Typography(
             displayLarge = type.displaySmall,

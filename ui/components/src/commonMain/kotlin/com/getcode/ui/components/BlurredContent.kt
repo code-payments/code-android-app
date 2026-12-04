@@ -27,7 +27,7 @@ fun BlurredContent(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     @IntRange(from = 0, to = 25) radius: Int = 25,
-    containerColor: Color = CodeTheme.colors.background,
+    containerColor: Color = CodeTheme.colors.backgroundMain,
     content: @Composable BoxScope.() -> Unit
 ) {
     // One value drives the radius and the layer's own opacity, because the material carries a tint

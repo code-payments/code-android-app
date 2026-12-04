@@ -304,7 +304,7 @@ fun CurrencyInfoExpansion(
                     alpha = bgAlpha()
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
-                .background(CodeTheme.colors.background),
+                .background(CodeTheme.colors.backgroundMain),
         )
 
         // Detail content. The nested-scroll connection turns top-overscroll into the pull-to-close;
@@ -442,7 +442,7 @@ fun CurrencyInfoExpansion(
                     .height(statusBar + appBarHeight * 0.6f)
                     .background(
                         Brush.verticalGradient(
-                            0f to CodeTheme.colors.background,
+                            0f to CodeTheme.colors.backgroundMain,
                             1f to Color.Transparent,
                         ),
                     ),

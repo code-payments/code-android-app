@@ -60,7 +60,7 @@ internal fun MentionSuggestionList(
     modifier: Modifier = Modifier,
 ) {
     val shape = CodeTheme.shapes.medium
-    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.background)
+    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain)
     val border = CodeTheme.dimens.border
     // Sized to the rows on show, up to [maxRows], and moved there on the reply spring. The count
     // changes as typing narrows the matches, and the cap changes when the reply strip opens or closes
@@ -91,7 +91,7 @@ internal fun MentionSuggestionList(
             .hazeBlur(HazeInput.Sources(hazeState), material)
             // The input field's own fill over the same glass, so card and field read as one surface.
             .background(ChatInputDefaults.ContainerColor)
-            .border(border, CodeTheme.colors.divider, shape)
+            .border(border, CodeTheme.colors.rowSeparator, shape)
             .height(height),
     ) {
         itemsIndexed(matches, key = { _, match -> match.userId.toString() }) { index, match ->
@@ -111,7 +111,7 @@ internal fun MentionSuggestionList(
                             .padding(start = MentionSuggestionListDefaults.dividerInset)
                             .fillMaxWidth()
                             .height(border)
-                            .background(CodeTheme.colors.divider),
+                            .background(CodeTheme.colors.rowSeparator),
                     )
                 }
                 MentionRow(match = match, onClick = { onSelect(match) })

@@ -23,7 +23,7 @@ import com.getcode.theme.UnreadDot
 fun NotificationDot(
     modifier: Modifier = Modifier,
     color: Color = UnreadDot,
-    ring: Color = CodeTheme.colors.background,
+    ring: Color = CodeTheme.colors.backgroundMain,
 ) {
     // The ring sits outside the fill: the dot plus a 2dp stroke.
     Box(

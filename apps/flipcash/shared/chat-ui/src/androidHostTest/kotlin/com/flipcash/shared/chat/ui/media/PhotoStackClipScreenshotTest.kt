@@ -69,7 +69,7 @@ class PhotoStackClipScreenshotTest {
             FlipcashTheme {
                 radiusDp = BubbleDefaults.cornerLarge.value
                 pose = photoStackPoses(look).single()
-                Box(Modifier.fillMaxSize().background(CodeTheme.colors.background).padding(24.dp)) {
+                Box(Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain).padding(24.dp)) {
                     ChatPhotoBubble(
                         isFromSelf = false,
                         maxWidth = 280.dp,

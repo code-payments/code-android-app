@@ -62,7 +62,7 @@ internal fun markReadSwipeAction(isUnread: Boolean, onTriggered: () -> Unit): Pa
         Icon(
             painter = painter,
             contentDescription = label,
-            tint = CodeTheme.colors.indicator,
+            tint = CodeTheme.colors.unreadIndicator,
             modifier = Modifier.requiredSize(CodeTheme.dimens.staticGrid.x5),
         )
     } to label

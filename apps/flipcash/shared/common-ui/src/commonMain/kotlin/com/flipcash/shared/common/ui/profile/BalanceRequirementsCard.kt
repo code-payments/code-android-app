@@ -153,7 +153,7 @@ private fun RowSeparator() {
         modifier = Modifier
             .fillMaxWidth()
             .height(CodeTheme.dimens.border)
-            .background(CodeTheme.colors.divider)
+            .background(CodeTheme.colors.rowSeparator)
     )
 }
 

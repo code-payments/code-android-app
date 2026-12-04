@@ -58,7 +58,6 @@ import com.getcode.navigation.results.NavResultStateRegistry
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.toFiat
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.rememberDynamicAccent
 import com.getcode.ui.core.unboundedClickable
 
 @Composable
@@ -169,17 +168,12 @@ private fun currencyCreatorEndContent(
     is CurrencyCreatorStep.BillCustomization -> {
         {
             val stepBar = LocalFlowStepBar.current
-            val (accent, onAccent) = rememberDynamicAccent(
-                fallbackAccent = CodeTheme.colors.secondary,
-                fallbackOnAccent = CodeTheme.colors.onAction,
-            )
-
             Text(
                 text = stringResource(R.string.action_next),
                 style = CodeTheme.typography.textMedium,
-                color = onAccent,
+                color = CodeTheme.colors.textAction,
                 modifier = Modifier
-                    .background(accent, shape = CircleShape)
+                    .background(CodeTheme.colors.action, shape = CircleShape)
                     .unboundedClickable {
                         stepBar.onEndAction?.invoke()
                     }

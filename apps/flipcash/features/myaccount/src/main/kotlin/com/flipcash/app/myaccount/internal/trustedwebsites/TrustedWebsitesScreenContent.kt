@@ -46,7 +46,7 @@ internal fun TrustedWebsitesScreenContent(
                         website = website,
                         onRemove = { onRemove(website.host) },
                     )
-                    HorizontalDivider(color = CodeTheme.colors.divider, thickness = 0.5.dp)
+                    HorizontalDivider(color = CodeTheme.colors.rowSeparator, thickness = 0.5.dp)
                 }
                 item(key = "footer") {
                     Text(
@@ -99,7 +99,7 @@ private fun TrustedWebsiteRow(
                 .padding(CodeTheme.dimens.grid.x1),
             text = stringResource(R.string.action_remove),
             style = CodeTheme.typography.textMedium,
-            color = CodeTheme.colors.errorText,
+            color = CodeTheme.colors.textError,
         )
     }
 }

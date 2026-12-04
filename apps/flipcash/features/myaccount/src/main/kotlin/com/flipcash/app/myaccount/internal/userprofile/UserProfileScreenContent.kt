@@ -184,7 +184,7 @@ internal fun UserProfileScreenContent(
                         }
                         if (index < entries.lastIndex) {
                             HorizontalDivider(
-                                color = CodeTheme.colors.divider,
+                                color = CodeTheme.colors.rowSeparator,
                                 thickness = 0.5.dp,
                             )
                         }
@@ -456,7 +456,7 @@ private fun CardRow(
 @Composable
 private fun Modifier.cardStyle(shape: Shape = CodeTheme.shapes.medium): Modifier {
     return this
-        .background(CodeTheme.colors.bannerThemed, shape)
+        .background(CodeTheme.colors.bannerSuccess, shape)
         .clip(shape)
         .fillMaxWidth()
 }

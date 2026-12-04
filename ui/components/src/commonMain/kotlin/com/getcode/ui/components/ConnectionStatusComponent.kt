@@ -33,7 +33,7 @@ fun ConnectionStatus(state: NetworkState, modifier: Modifier = Modifier) {
             !state.connected -> Text(
                 modifier = Modifier.align(Alignment.CenterVertically),
                 text = "No network connection",
-                color = CodeTheme.colors.errorText,
+                color = CodeTheme.colors.textError,
                 style = CodeTheme.typography.textMedium.copy(
                 textAlign = TextAlign.Center))
         }

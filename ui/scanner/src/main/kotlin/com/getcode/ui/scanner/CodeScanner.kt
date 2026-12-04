@@ -272,7 +272,7 @@ fun CodeScanner(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(CodeTheme.colors.background)
+                .background(CodeTheme.colors.backgroundMain)
         )
     }
 }

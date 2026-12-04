@@ -178,14 +178,14 @@ private fun HostBadge(modifier: Modifier = Modifier) {
         modifier = modifier
             .size(HostBadgeSize)
             .background(CodeTheme.colors.textMain, CircleShape)
-            .border(HostBadgeRing, CodeTheme.colors.background, CircleShape),
+            .border(HostBadgeRing, CodeTheme.colors.backgroundMain, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             modifier = Modifier.size(HostBadgeIconSize),
             imageVector = Icons.Outlined.WavingHand,
             contentDescription = null,
-            tint = CodeTheme.colors.background,
+            tint = CodeTheme.colors.backgroundMain,
         )
     }
 }

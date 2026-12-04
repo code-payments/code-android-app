@@ -160,7 +160,7 @@ internal fun IconSelectionContent(
                             transition = SharedTransition.CurrencyIcon,
                         )
                         .background(
-                            color = CodeTheme.colors.divider,
+                            color = CodeTheme.colors.rowSeparator,
                             shape = CircleShape,
                         ).clip(CircleShape)
                         .clickable {

@@ -80,7 +80,7 @@ internal fun AccountSelectionContent(
                         // at 10% as divider.
                         if (index < state.accounts.lastIndex) {
                             HorizontalDivider(
-                                color = CodeTheme.colors.divider,
+                                color = CodeTheme.colors.rowSeparator,
                                 thickness = 0.5.dp,
                             )
                         }

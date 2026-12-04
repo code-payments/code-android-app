@@ -118,7 +118,7 @@ internal fun ReasonSelectionContent(
                     .verticalScroll(scrollState)
                     .verticalScrollStateGradient(
                         scrollState = scrollState,
-                        color = CodeTheme.colors.background,
+                        color = CodeTheme.colors.backgroundMain,
                         isLongGradient = true,
                     )
                     .padding(horizontal = CodeTheme.dimens.inset)

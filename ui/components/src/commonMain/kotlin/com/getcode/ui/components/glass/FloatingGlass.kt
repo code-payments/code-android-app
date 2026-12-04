@@ -49,7 +49,7 @@ fun Modifier.floatingGlass(
     hazeState: HazeState?,
     shape: Shape = CircleShape,
 ): Modifier {
-    val backdrop = CodeTheme.colors.background
+    val backdrop = CodeTheme.colors.backgroundMain
     val glassTint = lerp(backdrop, Color.White, 0.18f)
     val fill = if (hazeState != null) {
         // The HazeBlurStyle builder is not a @Composable scope, so theme reads are hoisted above it.

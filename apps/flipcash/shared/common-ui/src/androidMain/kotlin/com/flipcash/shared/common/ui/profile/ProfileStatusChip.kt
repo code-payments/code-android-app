@@ -46,7 +46,7 @@ fun ProfileStatusChip(
             // Over a cover photo the 10% tint alone is unreadable; a dark backing sits under it.
             .then(
                 if (overCover) {
-                    Modifier.background(CodeTheme.colors.background.copy(alpha = 0.7f), CircleShape)
+                    Modifier.background(CodeTheme.colors.backgroundMain.copy(alpha = 0.7f), CircleShape)
                 } else {
                     Modifier
                 }

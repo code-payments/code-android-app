@@ -43,13 +43,13 @@ internal fun UnreadDividerRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
         ) {
-            HorizontalDivider(modifier = Modifier.weight(1f), color = CodeTheme.colors.divider)
+            HorizontalDivider(modifier = Modifier.weight(1f), color = CodeTheme.colors.rowSeparator)
             Text(
                 text = pluralStringResource(R.plurals.title_chatUnreadDivider, count, unreadCountLabel(count)),
                 style = CodeTheme.typography.caption,
                 color = CodeTheme.colors.textSecondary,
             )
-            HorizontalDivider(modifier = Modifier.weight(1f), color = CodeTheme.colors.divider)
+            HorizontalDivider(modifier = Modifier.weight(1f), color = CodeTheme.colors.rowSeparator)
         }
     }
 }

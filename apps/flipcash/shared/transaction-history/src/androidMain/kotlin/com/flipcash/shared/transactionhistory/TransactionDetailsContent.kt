@@ -75,7 +75,7 @@ fun TransactionDetailsContent(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(CodeTheme.colors.background),
+            .background(CodeTheme.colors.backgroundMain),
     ) {
         AppBarWithTitle(
             title = stringResource(R.string.title_txnDetails),

@@ -9,10 +9,6 @@ data class ScreenSizeDp(val widthDp: Int, val heightDp: Int)
 @Composable
 expect fun currentScreenSizeDp(): ScreenSizeDp
 
-/** Makes the status and navigation bars transparent where the platform has them. */
-@Composable
-internal expect fun TransparentSystemBars()
-
 internal expect object PlatformFonts {
     val avenir: FontFamily
     val robotoMono: FontFamily

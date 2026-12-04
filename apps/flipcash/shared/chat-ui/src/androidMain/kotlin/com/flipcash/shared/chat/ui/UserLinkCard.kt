@@ -96,7 +96,7 @@ internal fun UserLinkCard(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
             .addIf(backdrop != null) { Modifier.cropBehind(backdrop!!) }
             .background(Color.Black.copy(alpha = UserLinkCardDefaults.TINT_OPACITY))
             .border(CodeTheme.dimens.border, GroupInviteCardDefaults.STROKE, shape)

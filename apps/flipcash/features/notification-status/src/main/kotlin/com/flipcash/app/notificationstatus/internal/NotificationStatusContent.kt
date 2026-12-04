@@ -531,8 +531,8 @@ private fun StatusMark(status: CheckStatus, width: Dp = 16.dp, height: Dp = 24.d
         return
     }
     val (fill: Color, icon) = when (status) {
-        CheckStatus.Pass -> CodeTheme.colors.successText to Icons.Rounded.Check
-        CheckStatus.Warning -> CodeTheme.colors.warningText to Icons.Rounded.PriorityHigh
+        CheckStatus.Pass -> CodeTheme.colors.textSuccess to Icons.Rounded.Check
+        CheckStatus.Warning -> CodeTheme.colors.textWarning to Icons.Rounded.PriorityHigh
         CheckStatus.Fail -> CodeTheme.colors.error to Icons.Rounded.Close
         CheckStatus.Checking -> CodeTheme.colors.textSecondary to Icons.Rounded.Remove
     }
@@ -546,7 +546,7 @@ private fun StatusMark(status: CheckStatus, width: Dp = 16.dp, height: Dp = 24.d
             imageVector = icon,
             contentDescription = null,
             modifier = Modifier.size(width * 0.75f),
-            tint = CodeTheme.colors.background,
+            tint = CodeTheme.colors.backgroundMain,
         )
     }
 }

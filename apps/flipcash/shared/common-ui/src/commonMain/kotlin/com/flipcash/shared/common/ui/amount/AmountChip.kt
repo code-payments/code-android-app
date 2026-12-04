@@ -39,7 +39,7 @@ fun AmountChip(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        content(if (selected) CodeTheme.colors.background else CodeTheme.colors.textMain)
+        content(if (selected) CodeTheme.colors.backgroundMain else CodeTheme.colors.textMain)
     }
 }
 

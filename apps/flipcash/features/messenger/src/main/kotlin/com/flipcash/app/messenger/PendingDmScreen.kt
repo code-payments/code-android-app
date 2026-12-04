@@ -116,7 +116,7 @@ internal fun PendingDmContent(
                     Text(
                         text = stringResource(R.string.label_chatReceipt_notSent),
                         style = CodeTheme.typography.caption.copy(fontWeight = FontWeight.Bold),
-                        color = CodeTheme.colors.errorText,
+                        color = CodeTheme.colors.textError,
                     )
                 }
             }

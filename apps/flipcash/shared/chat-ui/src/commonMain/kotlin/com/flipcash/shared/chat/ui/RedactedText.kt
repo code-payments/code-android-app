@@ -21,7 +21,7 @@ internal fun Modifier.redactedText(): Modifier = if (canBlurRedactedText) {
     blur(REDACTED_TEXT_BLUR, BlurredEdgeTreatment.Unbounded).clearAndSetSemantics {}
 } else {
     // `blur` draws nothing below Android 12; cover the text with a solid block instead.
-    background(CodeTheme.colors.textSecondary.copy(alpha = 0.2f), RoundedCornerShape(4.dp))
+    background(CodeTheme.colors.fillSelected, RoundedCornerShape(4.dp))
         .clearAndSetSemantics {}
 }
 

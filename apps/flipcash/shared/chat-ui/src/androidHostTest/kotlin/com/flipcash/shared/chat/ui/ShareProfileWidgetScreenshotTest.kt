@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.shared.chat.models.LinkCard
 import com.getcode.theme.CodeTheme
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,9 +26,9 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * Renders the share-profile widget bubble to a PNG for
- * comparison with the design (node 10588:1979). Not an assertion test — it writes to
- * `build/screenshots/`.
+ * Renders the share-profile widget bubble to a PNG for comparison with the design (node
+ * 10588:1979), written to `build/screenshots/`, and checks that an enabled (white) button's label is
+ * drawn in a colour that shows against the button.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -60,7 +61,8 @@ class ShareProfileWidgetScreenshotTest {
     }
 
     @Test
-    fun rendersLookupFailed() = render("share_profile_widget_failed.png") {
+    // The failed lookup disables the button, which is no longer white, so there is no label check.
+    fun rendersLookupFailed() = render("share_profile_widget_failed.png", whiteButton = false) {
         PreviewShareProfileWidget(state = LinkCard.User.State.NotFound, username = "satoshi")
     }
 
@@ -69,14 +71,14 @@ class ShareProfileWidgetScreenshotTest {
         GroupReadyCardBubble(groupName = "Brothers", onInvite = {})
     }
 
-    private fun render(name: String, content: @Composable () -> Unit) {
+    private fun render(name: String, whiteButton: Boolean = true, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             FlipcashTheme {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(CodeTheme.colors.background)
+                        .background(CodeTheme.colors.backgroundMain)
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
@@ -93,5 +95,49 @@ class ShareProfileWidgetScreenshotTest {
         val file = File(outDir, name)
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${bitmap.width}x${bitmap.height})")
+
+        if (whiteButton) assertButtonLabelVisible(bitmap, name)
     }
+
+    /**
+     * Finds the white button as the rows holding a long run of white pixels, and requires dark label
+     * pixels inside it: a label drawn in the theme's white content colour leaves the button blank.
+     */
+    private fun assertButtonLabelVisible(bitmap: Bitmap, name: String) {
+        val minRun = bitmap.width / 3
+        var top = -1
+        var bottom = -1
+        var left = Int.MAX_VALUE
+        var right = -1
+        for (y in 0 until bitmap.height) {
+            var runStart = -1
+            for (x in 0..bitmap.width) {
+                val white = x < bitmap.width && luminance(bitmap.getPixel(x, y)) >= 245
+                if (white && runStart < 0) runStart = x
+                if (!white && runStart >= 0) {
+                    if (x - runStart >= minRun) {
+                        if (top < 0) top = y
+                        bottom = y
+                        left = minOf(left, runStart)
+                        right = maxOf(right, x - 1)
+                    }
+                    runStart = -1
+                }
+            }
+        }
+        assertTrue("$name: no white button found", top >= 0)
+
+        // Inset past the rounded corners, which show the card behind the button.
+        val inset = (bottom - top) / 4
+        var dark = 0
+        for (y in top + inset..bottom - inset) {
+            for (x in left + inset..right - inset) {
+                if (luminance(bitmap.getPixel(x, y)) < 100) dark++
+            }
+        }
+        assertTrue("$name: the button label is not visible against the button ($dark dark pixels)", dark > 50)
+    }
+
+    private fun luminance(argb: Int): Int =
+        (((argb shr 16) and 0xFF) * 299 + ((argb shr 8) and 0xFF) * 587 + (argb and 0xFF) * 114) / 1000
 }

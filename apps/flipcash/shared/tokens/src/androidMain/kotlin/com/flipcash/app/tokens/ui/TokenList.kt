@@ -133,7 +133,7 @@ fun TokenList(
                 )
                 .verticalScrollStateGradient(
                     scrollState = listState,
-                    color = CodeTheme.colors.background,
+                    color = CodeTheme.colors.backgroundMain,
                     isLongGradient = true,
                     showAtEndAlways = presentation.alwaysFadeEnd,
                     fadeSize = presentation.edgeFadeSize,
@@ -210,8 +210,8 @@ fun TokenList(
                         brush = Brush.verticalGradient(
                             colorStops = arrayOf(
                                 0f to Color.Transparent,
-                                0.3f to CodeTheme.colors.background,
-                                1f to CodeTheme.colors.background,
+                                0.3f to CodeTheme.colors.backgroundMain,
+                                1f to CodeTheme.colors.backgroundMain,
                             )
                         )
                     )

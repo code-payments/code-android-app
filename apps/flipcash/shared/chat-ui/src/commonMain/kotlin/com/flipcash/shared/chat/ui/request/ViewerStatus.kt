@@ -171,7 +171,7 @@ fun BoxScope.PaidBadge(glyph: Dp, ended: Boolean, paid: Boolean = true) {
     if (visibility <= 0f) return
     val badge = glyph * (10f / 26f)
     val ring = glyph * (1.5f / 26f)
-    val surface = CodeTheme.colors.surfaceVariant.compositeOver(CodeTheme.colors.background)
+    val surface = CodeTheme.colors.surfaceVariant.compositeOver(CodeTheme.colors.backgroundMain)
     Box(
         modifier = Modifier
             .align(Alignment.BottomEnd)

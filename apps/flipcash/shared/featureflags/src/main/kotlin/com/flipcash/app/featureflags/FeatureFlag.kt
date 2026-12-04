@@ -1,7 +1,9 @@
 package com.flipcash.app.featureflags
 
+import com.flipcash.app.featureflags.model.AppearanceOverride
 import com.flipcash.app.featureflags.model.BackgroundResetTimeout
 import com.flipcash.app.ksp.annotations.FeatureFlagMarker
+import com.flipcash.shared.flags.BuildConfig
 
 enum class FeatureTrack {
     /** Visible to all users including production. */
@@ -193,6 +195,23 @@ sealed interface FeatureFlag<T: Any> {
         override val persistLogOut: Boolean = false
     }
 
+    /**
+     * The appearance the app draws in: the system's, light or dark. Debug builds only; release builds
+     * never list it and stay dark. Kept through logout, as a device setting.
+     */
+    @FeatureFlagMarker
+    data object Appearance : FeatureFlag<AppearanceOverride> {
+        override val key: String = "appearance_override"
+        override val default = AppearanceOverride.Dark
+        override val launched: Boolean = false
+        override val visible: Boolean = BuildConfig.DEBUG
+        override val persistLogOut: Boolean = true
+        override val staffVisible: Boolean = true
+        override val onboarding: Boolean = true
+        override val options: List<FlagOption> = AppearanceOverride.entries
+            .map { FlagOption(it.name, it.label) }
+    }
+
     companion object {
         val entries: List<FeatureFlag<*>>
             get() = FeatureFlagEntries.entries
@@ -219,6 +238,7 @@ val FeatureFlag<*>.title: String
         FeatureFlag.ForceAccessKeySaveFailure -> "Force Access Key Save Failure"
         FeatureFlag.TreatAccessKeyBackupAsFunded -> "Treat Access Key Backup as Funded"
         FeatureFlag.CurrencySettingsRows -> "Currencies in Settings"
+        FeatureFlag.Appearance -> "Appearance"
     }
 
 val FeatureFlag<*>.message: String
@@ -236,6 +256,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.ForceAccessKeySaveFailure -> "When enabled, saving the Access Key to Photos from the backup prompt fails, so the save error can be checked."
         FeatureFlag.TreatAccessKeyBackupAsFunded -> "When enabled, the Access Key backup prompt counts this account as funded, so it can be checked without a balance."
         FeatureFlag.CurrencySettingsRows -> "When enabled, Settings lists Create Your Own Currency and Currency Leaderboard, which otherwise open only from the Currencies screen."
+        FeatureFlag.Appearance -> "Debug builds only. Draws the app in the system's appearance, light or dark. Surfaces that stay dark, and colours not yet on theme slots, stay dark"
     }
 
 /** Whether this flag exists in a build: [FeatureFlag.debugOnly] flags exist only in debug builds. */

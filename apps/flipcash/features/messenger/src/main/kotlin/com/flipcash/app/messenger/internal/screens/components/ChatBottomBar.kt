@@ -333,7 +333,7 @@ internal fun UserControlBottomBar(
                 //
                 // The bar keeps its resting height whatever the keyboard does and reaches behind it
                 // while it is up, so the fade is cut to the part above the keyboard.
-                val fadeColor = CodeTheme.colors.background
+                val fadeColor = CodeTheme.colors.backgroundMain
                 Box(
                     modifier = Modifier
                         .matchParentSize()

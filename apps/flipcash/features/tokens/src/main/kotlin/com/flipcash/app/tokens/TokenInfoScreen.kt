@@ -149,7 +149,7 @@ fun TokenInfoScreen(
                         .height(statusBarHeight + appBarHeight * 0.5f)
                         .background(
                             Brush.verticalGradient(
-                                0f to CodeTheme.colors.background,
+                                0f to CodeTheme.colors.backgroundMain,
                                 1f to Color.Transparent,
                             )
                         )

@@ -106,7 +106,7 @@ private fun PhoneCountrySelectionList(
 @Composable
 private fun Preview_CountrySelection() {
     FlipcashPreview {
-        Box(modifier = Modifier.fillMaxSize().background(CodeTheme.colors.background)) {
+        Box(modifier = Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
             PhoneCountrySelectionList(
                 availableLocales = listOf(
                     CountryLocale(

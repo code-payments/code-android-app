@@ -110,7 +110,7 @@ fun SharePickerScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
             .statusBarsPadding()
             .imePadding(),
     ) {
@@ -217,7 +217,7 @@ private fun SectionHeader(title: String) {
             style = CodeTheme.typography.textSmall,
             color = White50,
         )
-        HorizontalDivider(color = CodeTheme.colors.divider)
+        HorizontalDivider(color = CodeTheme.colors.rowSeparator)
     }
 }
 
@@ -280,7 +280,7 @@ private fun ShareTargetRow(chat: ConversationReference, selected: Boolean, onCli
                     contentDescription = null,
                 )
             }
-            HorizontalDivider(color = CodeTheme.colors.divider)
+            HorizontalDivider(color = CodeTheme.colors.rowSeparator)
         }
     }
 }
@@ -390,7 +390,7 @@ private fun ThumbnailStack(images: List<String>) {
                     .offset(x = (index * 5).dp, y = (3 - index * 3).dp)
                     .size(44.dp)
                     .clip(ThumbShape)
-                    .border(1.5.dp, CodeTheme.colors.background, ThumbShape),
+                    .border(1.5.dp, CodeTheme.colors.backgroundMain, ThumbShape),
             )
         }
         if (images.size > 1) {

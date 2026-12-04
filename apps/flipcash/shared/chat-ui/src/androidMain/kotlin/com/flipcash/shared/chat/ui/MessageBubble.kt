@@ -1118,7 +1118,7 @@ private fun SendBackFooter(
                     HorizontalDivider(
                         modifier = Modifier.testTag(SENT_BACK_DIVIDER_TAG),
                         thickness = CodeTheme.dimens.border,
-                        color = CodeTheme.colors.divider,
+                        color = CodeTheme.colors.rowSeparator,
                     )
                     Box(
                         modifier = Modifier
@@ -1173,14 +1173,14 @@ private fun SendBackActionRow(
         if (sending) {
             CodeCircularProgressIndicator(
                 modifier = Modifier.size(CodeTheme.dimens.grid.x4),
-                color = CodeTheme.colors.background,
+                color = CodeTheme.colors.backgroundMain,
                 strokeWidth = CodeTheme.dimens.thickBorder,
             )
         } else {
             Text(
                 text = stringResource(Res.string.action_sendBack),
                 style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = CodeTheme.colors.background,
+                color = CodeTheme.colors.backgroundMain,
             )
         }
     }

@@ -39,7 +39,7 @@ internal fun ListRowItem(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CodeTheme.colors.background)
+                .background(CodeTheme.colors.backgroundMain)
                 .selectable(
                     selected = isSelected,
                     enabled = item.currency.rate > 0,

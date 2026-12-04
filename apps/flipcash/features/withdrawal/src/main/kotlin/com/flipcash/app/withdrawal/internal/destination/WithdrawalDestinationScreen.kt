@@ -148,7 +148,7 @@ internal fun WithdrawalDestinationScreenContent(
                                     availability.isValid -> stringResource(id = R.string.subtitle_validAddress)
                                     else -> stringResource(R.string.error_title_invalidAddress)
                                 },
-                                color = if (availability.isValid) CodeTheme.colors.successText else CodeTheme.colors.errorText,
+                                color = if (availability.isValid) CodeTheme.colors.textSuccess else CodeTheme.colors.textError,
                                 style = CodeTheme.typography.caption
                             )
                         }
