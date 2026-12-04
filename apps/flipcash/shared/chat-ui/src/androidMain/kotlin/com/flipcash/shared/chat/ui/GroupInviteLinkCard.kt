@@ -1,6 +1,6 @@
 package com.flipcash.shared.chat.ui
 
-// kmp-audit: CodeButton and ButtonState live in :ui:components androidMain (RuntimeShader frosted glass)
+// kmp-audit: CodeButton kept this in androidMain; FlipcashButton is commonMain, so the button no longer does
 
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.label_chat_balanceRequirement
@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -58,9 +60,8 @@ import com.flipcash.services.models.chat.MediaItemRendition
 import com.flipcash.shared.chat.models.LinkCard
 import com.flipcash.shared.common.ui.BlurHash
 import com.flipcash.shared.common.ui.ContactAvatar
+import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 
 /**
  * A group invite, drawn from the group's header card at the top of its own transcript (node
@@ -205,7 +206,7 @@ private fun GroupLinkCardBody(
                 )
                 if (ctaLabel != null) {
                     Spacer(Modifier.height(GroupInviteCardDefaults.BUTTON_GAP))
-                    Spacer(Modifier.height(GroupInviteCardDefaults.BUTTON_HEIGHT))
+                    Spacer(Modifier.height(ButtonMetrics.CompactHeight))
                 }
             }
         }
@@ -300,26 +301,19 @@ private fun GroupLinkCardBody(
             Spacer(Modifier.weight(1f))
 
             if (resolved != null && ctaLabel != null) {
-                CodeButton(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(GroupInviteCardDefaults.BUTTON_HEIGHT),
+                FlipcashButton(
+                    modifier = Modifier.fillMaxWidth(),
                     text = ctaLabel,
-                    buttonState = ButtonState.Filled,
-                    overrideContentPadding = true,
-                    contentPadding = GroupInviteCardDefaults.NO_PADDING,
+                    size = FlipcashButtonSize.Compact,
                     enabled = onStart != null,
                     onClick = { onStart?.invoke() },
                 )
             } else if (resolved == null) {
-                CodeButton(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(GroupInviteCardDefaults.BUTTON_HEIGHT),
+                FlipcashButton(
+                    modifier = Modifier.fillMaxWidth(),
                     text = stringResource(Res.string.label_linkCard_groupUnavailable),
-                    buttonState = ButtonState.Filled20,
-                    overrideContentPadding = true,
-                    contentPadding = GroupInviteCardDefaults.NO_PADDING,
+                    style = FlipcashButtonStyle.Subtle,
+                    size = FlipcashButtonSize.Compact,
                     enabled = false,
                     onClick = {},
                 )
@@ -405,11 +399,6 @@ object GroupInviteCardDefaults {
 
     /** The least gap between the text and the button. */
     internal val BUTTON_GAP = 16.dp
-
-    /** iOS's compact button height. Android has no compact style, so the standard one is sized. */
-    internal val BUTTON_HEIGHT = 44.dp
-
-    internal val NO_PADDING = PaddingValues(0.dp)
 
     /**
      * 224dp of card across 328dp of usable width, the wallet deck's proportions. The transcript

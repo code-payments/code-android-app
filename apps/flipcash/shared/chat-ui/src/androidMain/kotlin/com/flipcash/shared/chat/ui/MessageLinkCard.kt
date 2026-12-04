@@ -1,6 +1,6 @@
 package com.flipcash.shared.chat.ui
 
-// kmp-audit: CodeButton and ButtonState live in :ui:components androidMain (RuntimeShader frosted glass)
+// kmp-audit: CodeButton kept this in androidMain; FlipcashButton is commonMain, so the button no longer does
 
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_buy
@@ -31,6 +31,8 @@ import com.flipcash.core.resources.label_messageLink_tipped
 import com.flipcash.core.resources.label_messageLink_you
 import com.flipcash.core.resources.subtitle_chatMemberCount
 import com.getcode.ui.components.FlipcashIcon
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
 import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -79,8 +81,6 @@ import com.flipcash.shared.chat.models.LinkCard.Message.State
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.flipcash.shared.common.ui.rememberBlurHashPainter
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 
@@ -412,14 +412,10 @@ private fun Footer(text: String?) {
 
 @Composable
 private fun CardButton(text: String, onClick: (() -> Unit)?) {
-    CodeButton(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(MessageLinkCardDefaults.BUTTON_HEIGHT),
+    FlipcashButton(
+        modifier = Modifier.fillMaxWidth(),
         text = text,
-        buttonState = ButtonState.Filled,
-        overrideContentPadding = true,
-        contentPadding = GroupInviteCardDefaults.NO_PADDING,
+        size = FlipcashButtonSize.Compact,
         enabled = onClick != null,
         onClick = { onClick?.invoke() },
     )
@@ -461,7 +457,6 @@ internal object MessageLinkCardDefaults {
     val THUMBNAIL = 56.dp
     val THUMBNAIL_RADIUS = 8.dp
     val BAR_HEIGHT = 10.dp
-    val BUTTON_HEIGHT = 44.dp
     val CHEVRON_SIZE = 16.dp
     const val BODY_LINES = 4
 

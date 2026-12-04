@@ -1,6 +1,6 @@
 package com.flipcash.shared.chat.ui
 
-// kmp-audit: renders CodeButton, which lives in :ui:components androidMain (RuntimeShader frosted glass)
+// kmp-audit: CodeButton kept this in androidMain; FlipcashButton is commonMain, so the button no longer does
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,8 +20,8 @@ import com.flipcash.core.resources.subtitle_groupReadyEmpty
 import com.flipcash.core.resources.title_groupReadyEmpty
 import com.flipcash.core.resources.title_invitePeople
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -55,10 +55,10 @@ fun GroupReadyEmptyState(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(CodeTheme.dimens.grid.x2))
-        CodeButton(
+        FlipcashButton(
             text = stringResource(Res.string.title_invitePeople),
-            buttonState = ButtonState.Filled,
             modifier = Modifier.fillMaxWidth(),
+            size = FlipcashButtonSize.Compact,
             onClick = onInvite,
         )
     }
