@@ -1,18 +1,18 @@
 package com.flipcash.shared.chat.ui
 
-// kmp-audit: CodeButton and ButtonState live in :ui:components androidMain (RuntimeShader frosted glass)
+// kmp-audit: CodeButton kept this in androidMain; FlipcashButton is commonMain, so the button no longer does
 
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_shareProfile
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
 import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -57,8 +57,6 @@ import com.getcode.theme.CodeTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import com.getcode.theme.White05
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 
 /**
  * The share-profile widget as it sits in a transcript. The widget carries only [username], which
@@ -284,18 +282,13 @@ internal fun WidgetCardBubble(
                     )
                 }
             }
-            CodeButton(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(CodeTheme.dimens.staticGrid.x11),
+            FlipcashButton(
+                modifier = Modifier.fillMaxWidth(),
                 onClick = { onClick?.invoke() },
                 enabled = onClick != null,
-                buttonState = ButtonState.Filled,
-                shape = RoundedCornerShape(ShareProfileWidgetDefaults.BUTTON_RADIUS),
-                overrideContentPadding = true,
-                contentPadding = PaddingValues(0.dp),
+                size = FlipcashButtonSize.Compact,
             ) {
-                // CodeButton stacks its content, so the pair needs a row of its own.
+                // A row of its own keeps the pair's 5dp gap; the button spaces its children by 10dp.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (buttonIcon != null) {
                         Icon(
@@ -325,7 +318,6 @@ internal object ShareProfileWidgetDefaults {
     val IDENTITY_WIDTH = 210.dp
     val AVATAR = 64.dp
     val SECTION_GAP = 18.dp
-    val BUTTON_RADIUS = 6.dp
     /** The button's Central glyph, the size iOS's card draws it. */
     val BUTTON_ICON = 20.dp
     val LINE_GAP = 2.dp
