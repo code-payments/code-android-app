@@ -26,9 +26,11 @@ import kotlinx.coroutines.flow.map
  *
  * The keyboard is not taken down here: the bill overlay clears focus as it presents. This only
  * remembers that it was up, and raises the composer's own input request once the bill is gone.
+ * [keyboardUp] is read only when a bill is asked for, so a keyboard toggle doesn't recompose the
+ * caller.
  */
 @Composable
-internal fun ChatCashBillEffect(viewModel: ChatViewModel, nothingOnTop: Boolean, keyboardUp: Boolean) {
+internal fun ChatCashBillEffect(viewModel: ChatViewModel, nothingOnTop: Boolean, keyboardUp: () -> Boolean) {
     val session = LocalSessionController.current ?: return
     val flagOn by LocalFeatureFlags.current.observe(FeatureFlag.ChatCashBill).collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -74,7 +76,7 @@ internal fun ChatCashBillEffect(viewModel: ChatViewModel, nothingOnTop: Boolean,
             // Pricing suspends, so what was on top of the chat a moment ago may not be now.
             if (decide() == null) return@collect
 
-            slot.onRequested(keyboardUp = latestKeyboardUp, nowMs = System.currentTimeMillis())
+            slot.onRequested(keyboardUp = latestKeyboardUp(), nowMs = System.currentTimeMillis())
             slot.onPresentResult(started = session.showBill(bill))
         }
     }

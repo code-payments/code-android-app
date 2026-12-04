@@ -2,15 +2,17 @@ package com.flipcash.app.messenger.internal.screens.components
 
 import android.view.View
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -39,6 +41,7 @@ import com.flipcash.shared.chat.models.ChatQuoteSnippet
 import com.flipcash.shared.chat.models.LinkCard
 import com.flipcash.shared.chat.models.LinkCardResolution
 import com.flipcash.shared.chat.models.SeparatorConfig
+import com.getcode.theme.CodeTheme
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.theme.ScaffoldBarPlacement
 import dev.chrisbanes.haze.HazeState
@@ -105,6 +108,14 @@ class ChatBarReserveTest {
     private val newestRow: Rect
         get() = composeRule.onAllNodesWithText(NEWEST).fetchSemanticsNodes().first().boundsInRoot
 
+    /** The input field's bounds. */
+    private val inputField: Rect
+        get() = composeRule.onAllNodesWithTag("chat_message_input").fetchSemanticsNodes().first().boundsInRoot
+
+    /** The theme's `grid.x2` in pixels and the hosting view, both from the last [host]. */
+    private var gridX2Px = 0
+    private var hostView: View? = null
+
     /**
      * Hosts [state] over a transcript longer than the screen, as a stored chat opens, and settles
      * it with a navigation bar of [navPx] and a keyboard of [imePx]. Returns the newest row's bounds.
@@ -131,22 +142,30 @@ class ChatBarReserveTest {
         var view: View? = null
         composeRule.setContent {
             view = LocalView.current
+            hostView = view
             FlipcashThemeWrapper().Wrap {
+                // As MessengerScreen lays it out: the bar rides the keyboard by an offset and the
+                // list follows it through the shared insets, with no keyboard padding on the scaffold.
+                val composerInsets = rememberComposerInsets()
+                gridX2Px = with(LocalDensity.current) { CodeTheme.dimens.grid.x2.roundToPx() }
                 CodeScaffold(
-                    modifier = Modifier.imePadding(),
                     barPlacement = ScaffoldBarPlacement.Overlay,
                     bottomBar = {
                         if (withBottomBar.value) {
-                            UserControlBottomBar(
-                                state = state.value,
-                                hazeState = remember { HazeState() },
-                                onAction = {},
-                                dispatch = {},
-                            )
+                            Box(modifier = Modifier.liftedWithKeyboard(composerInsets)) {
+                                UserControlBottomBar(
+                                    state = state.value,
+                                    hazeState = remember { HazeState() },
+                                    onAction = {},
+                                    dispatch = {},
+                                    insets = composerInsets,
+                                )
+                            }
                         }
                     },
                 ) { padding ->
                     MessageList(
+                        composerInsets = composerInsets,
                         contentPadding = padding,
                         state = state.value,
                         messages = paged.collectAsLazyPagingItems(),
@@ -235,6 +254,30 @@ class ChatBarReserveTest {
         val drawn = host(state, imePx = IME_PX)
 
         assertEquals(setOf(drawn), positionsAfter(state, typingResolved))
+    }
+
+    @Test
+    fun `with the keyboard up the newest message rides on the composer`() {
+        val state = mutableStateOf(openedFromFeed().after(typingResolved))
+        host(state)
+        val restingGap = inputField.top - newestRow.bottom
+
+        composeRule.runOnIdle {
+            ViewCompat.dispatchApplyWindowInsets(
+                hostView!!,
+                WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, NAV_PX))
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, IME_PX))
+                    .setVisible(WindowInsetsCompat.Type.ime(), true)
+                    .build(),
+            )
+        }
+        settle()
+
+        // The input clears the keyboard, and the newest message closes up by the x2 margin the
+        // composer gave up when it stopped resting into the navigation bar.
+        assertTrue(inputField.bottom <= hostView!!.height - IME_PX)
+        assertEquals(restingGap - gridX2Px, inputField.top - newestRow.bottom)
     }
 
     @Test

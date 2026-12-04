@@ -14,7 +14,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.Dp
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.mention.MentionSuggestionList
 import com.flipcash.shared.chat.MemberMatch
@@ -63,7 +62,7 @@ internal fun composerAccessories(state: ChatViewModel.State, canType: Boolean): 
 @Composable
 internal fun ComposerAccessoryStack(
     accessories: List<ComposerAccessory>,
-    sideInset: Dp,
+    sidePadding: Modifier,
     mentionRows: Int,
     hazeState: HazeState,
     dispatch: (ChatViewModel.Event) -> Unit,
@@ -82,7 +81,7 @@ internal fun ComposerAccessoryStack(
                 hazeState = hazeState,
                 onSelect = { dispatch(ChatViewModel.Event.PickMention(it)) },
                 modifier = mentionListModifier
-                    .padding(horizontal = sideInset)
+                    .then(sidePadding)
                     .padding(bottom = CodeTheme.dimens.grid.x2)
                     .testTag("composer_mention_list"),
             )
@@ -99,7 +98,7 @@ internal fun ComposerAccessoryStack(
                     modifier = Modifier
                         // Inset to the composer row's own margins, so the card's edges line up
                         // with the field it sits above, and narrows with it.
-                        .padding(horizontal = sideInset)
+                        .then(sidePadding)
                         .padding(bottom = CodeTheme.dimens.grid.x2)
                         .testTag("composer_reply_strip"),
                 )

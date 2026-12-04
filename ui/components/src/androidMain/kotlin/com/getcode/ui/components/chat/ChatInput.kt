@@ -415,8 +415,9 @@ fun ChatInput(
 
     val keyboard = rememberKeyboardController()
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(keyboard.visible) {
-        if (!keyboard.visible) focusManager.clearFocus(true)
+    // Collected, not keyed on, so a keyboard toggle doesn't recompose the field.
+    LaunchedEffect(keyboard, focusManager) {
+        snapshotFlow { keyboard.visible }.collect { visible -> if (!visible) focusManager.clearFocus(true) }
     }
 
     val shape = remember(header != null, metrics) { ComposerFieldShape(hasHeader = header != null, metrics = metrics) }
