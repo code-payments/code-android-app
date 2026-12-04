@@ -54,7 +54,7 @@ From PR 16 the app follows the system appearance, so a colour that does not come
 ### Buttons: FlipcashButton, and the gate stays in it
 
 - A titled button is a `FlipcashButton` (`ui/components` commonMain); `CodeButton` is a deprecated
-  shim from PR 05. A custom tap target that is not a button uses `Modifier.pressable`. Press
+  shim from PR 05 that no production code calls. A custom tap target that is not a button uses `Modifier.pressable`. Press
   feedback is the bounded ripple only: no scale, no M3 Expressive shape morph.
 - A money action passes its in-flight state as `isLoading` / `isSuccess`. The button never calls
   `onClick` in either, whatever `enabled` says; don't rebuild that gate at the call site, and
