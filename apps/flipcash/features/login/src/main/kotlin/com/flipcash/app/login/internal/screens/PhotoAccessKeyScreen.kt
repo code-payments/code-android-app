@@ -24,8 +24,7 @@ import com.flipcash.features.login.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -55,7 +54,7 @@ private fun AccessKeyInPhotos(
             )
         },
         bottomBar = {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
@@ -64,7 +63,6 @@ private fun AccessKeyInPhotos(
                     .padding(bottom = CodeTheme.dimens.grid.x3)
                     .navigationBarsPadding(),
                 text = stringResource(R.string.action_openPhotos),
-                buttonState = ButtonState.Filled,
                 onClick = openPhotos,
             )
         },
