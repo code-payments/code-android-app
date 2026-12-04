@@ -41,9 +41,8 @@ import com.getcode.opencode.model.financial.plus
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.White05
 import com.getcode.theme.bolded
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.view.LoadingSuccessState
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 
 /**
@@ -107,14 +106,13 @@ private fun SwapReceiptScreen(
                     textAlign = TextAlign.Center,
                 )
 
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding()
                         .padding(bottom = CodeTheme.dimens.grid.x3),
                     text = confirmLabel,
-                    buttonState = ButtonState.Filled,
                     isLoading = progress.loading,
                     isSuccess = progress.success,
                     enabled = !progress.success,
