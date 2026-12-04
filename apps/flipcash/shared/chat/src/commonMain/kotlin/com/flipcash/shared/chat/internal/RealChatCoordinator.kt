@@ -437,13 +437,13 @@ class RealChatCoordinator @Inject constructor(
                 if (reached && trigger == ChatSyncTrigger.Reconnect) {
                     // Written and stored: what a payment sent while the stream was down left behind
                     // may earn its bill. Open and resume never do.
-                    eventStreamDelegate.billRecovered(chatId)
+                    eventStreamDelegate.billRecovered(chatId, trigger.name)
                     refreshNewestReactions(chatId)
                 }
             }
             ChatMessageCall.NewestPage -> {
                 val stored = newestPage(chatId)
-                if (stored && trigger == ChatSyncTrigger.Reconnect) eventStreamDelegate.billRecovered(chatId)
+                if (stored && trigger == ChatSyncTrigger.Reconnect) eventStreamDelegate.billRecovered(chatId, trigger.name)
             }
         }
     }

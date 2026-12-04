@@ -871,6 +871,7 @@ class EventStreamDelegate @Inject constructor(
         val countedThrough = metadataDataSource.getAnalyticsCountedThrough(chatId)
         var highestCounted = countedThrough
 
+        val chatKind = metadataDataSource.getChatType(chatId).name
         for (msg in resolvedMessages) {
             // Decided for every message of the watched chat, including the viewer's own, so each is
             // decided once. This is not the analytics watermark below: that guards people.increment
@@ -883,6 +884,7 @@ class EventStreamDelegate @Inject constructor(
                     billable = msg.isBillableFor(selfId),
                 ),
                 storedBefore = msg.messageId !in insertedIds,
+                kind = chatKind,
             )
             if (msg.senderId == selfId) continue
             for (content in msg.content) {
@@ -967,14 +969,20 @@ class EventStreamDelegate @Inject constructor(
      *
      * Unlike the live path this does not credit the balance first; a catch-up never did.
      */
-    internal suspend fun billRecovered(chatId: ChatId) {
+    internal suspend fun billRecovered(chatId: ChatId, trigger: String) {
         val gate = stateHolder.billGate
-        val anchor = gate.anchorFor(chatId) ?: return
+        val kind = metadataDataSource.getChatType(chatId).name
+        val anchor = gate.anchorFor(chatId) ?: run {
+            gate.recover(chatId, emptyList(), trigger, kind)
+            return
+        }
         val selfId = userManager.accountId
         val stored = messageDataSource.getSince(chatId, anchor)
         val chosen = gate.recover(
             chatId,
             stored.map { BillCandidate(it.messageId, it.timestamp.toEpochMilliseconds(), it.isBillableFor(selfId)) },
+            trigger,
+            kind,
         ) ?: return
         val message = stored.firstOrNull { it.messageId == chosen } ?: return
         val cash = message.content.firstOrNull { it is MessageContent.Cash && it.receivedBy(selfId) != null }
@@ -988,7 +996,7 @@ class EventStreamDelegate @Inject constructor(
             delay(GAP_FILL_DELAY)
             if (!sequenceTracker.hasGap(chatId)) return@launch
             trace(tag = TAG, message = "Gap fill timeout: fetching delta for $chatId", type = TraceType.Process)
-            if (performDeltaSync(chatId)) billRecovered(chatId)
+            if (performDeltaSync(chatId)) billRecovered(chatId, trigger = "GapFill")
         }
         sequenceTracker.setGapFillJob(chatId, job)
     }
