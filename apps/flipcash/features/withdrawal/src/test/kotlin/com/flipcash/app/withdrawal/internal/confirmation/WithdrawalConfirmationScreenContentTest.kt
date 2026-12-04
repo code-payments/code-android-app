@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -34,6 +35,7 @@ import com.getcode.utils.network.LocalNetworkObserver
 import com.getcode.utils.network.NetworkObserverStub
 import com.getcode.view.LoadingSuccessState
 import androidx.test.core.app.ApplicationProvider
+import kotlin.test.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -155,9 +157,11 @@ class WithdrawalConfirmationScreenContentTest {
     @Test
     fun `withdraw not dispatched during loading`() {
         setScreen(testState(withdrawalState = LoadingSuccessState(loading = true)))
-        // During loading the button text is replaced with a spinner,
-        // so "Withdraw" text isn't rendered. Verify no event can be dispatched.
-        composeTestRule.onNodeWithText("Withdraw").assertDoesNotExist()
+        // The label stays laid out under the spinner, so the button keeps its width; the button
+        // itself refuses the tap.
+        composeTestRule.onNodeWithText("Withdraw").assertIsNotEnabled()
+        composeTestRule.onNodeWithText("Withdraw").performClick()
+        assertNull(lastEvent)
     }
 
     // ---------------------------------------------------------------

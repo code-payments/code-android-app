@@ -22,8 +22,7 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.solana.keys.Mint
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -47,10 +46,9 @@ internal fun UsdcWithdrawalInformationScreen() {
                     .padding(bottom = CodeTheme.dimens.grid.x2)
                     .navigationBarsPadding(),
             ) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth(),
-                    buttonState = ButtonState.Filled,
                     text = stringResource(R.string.action_next),
                 ) {
                     flowNavigator.navigateTo(WithdrawalStep.Amount(Mint.usdc))
