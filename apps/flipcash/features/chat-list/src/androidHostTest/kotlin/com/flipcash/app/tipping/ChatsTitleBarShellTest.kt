@@ -8,6 +8,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -15,7 +17,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import com.flipcash.app.analytics.LocalAnalytics
@@ -26,6 +28,7 @@ import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.tipping.internal.ChatsViewModel
+import com.flipcash.app.tipping.internal.components.ChatSelectionTopBar
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.shared.chat.ChatListProjection
@@ -33,9 +36,8 @@ import com.flipcash.shared.chat.ui.ConversationReference
 import com.getcode.navigation.core.CodeNavigator
 import com.getcode.navigation.core.EmptyCodeNavigator
 import com.getcode.navigation.core.LocalCodeNavigator
-import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarDefaults
-import com.getcode.ui.components.AppBarWithLargeTitle
+import com.getcode.ui.components.LargeTitleTopAppBar
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,6 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The chat list's title bar. The Groups tab has no "…" menu, so its
@@ -62,8 +65,6 @@ class ChatsTitleBarShellTest {
         onRootReached = {},
     )
 
-    private var inset = Dp.Unspecified
-
     private fun setContent(shell: NavBarShell, content: @androidx.compose.runtime.Composable () -> Unit) {
         composeRule.setContent {
             CompositionLocalProvider(
@@ -72,7 +73,6 @@ class ChatsTitleBarShellTest {
                 LocalAnalytics provides RecordingAnalytics(),
             ) {
                 FlipcashPreview {
-                    inset = CodeTheme.dimens.inset
                     content()
                 }
             }
@@ -94,11 +94,12 @@ class ChatsTitleBarShellTest {
     }
 
     @Test
-    fun `group money titles the list Groups, flush with the inset`() {
+    fun `group money titles the list Groups, on the large title's keyline`() {
         setBar(NavBarShell.GroupMoney)
 
+        // M3's 16dp keyline, where iOS's large title sits too.
         val title = composeRule.onNodeWithText("Groups").getBoundsInRoot()
-        assertEquals(inset, title.left)
+        assertEquals(16.dp, title.left)
         composeRule.onNodeWithText("Chat").assertDoesNotExist()
     }
 
@@ -118,7 +119,7 @@ class ChatsTitleBarShellTest {
                 }
                 // The bar MoneyTitleBar draws, with a control of Add's size at the end.
                 Box(Modifier.fillMaxSize()) {
-                    AppBarWithLargeTitle(title = "Money", endContent = { AppBarDefaults.Add {} })
+                    LargeTitleTopAppBar(title = "Money", scrollBehavior = null, actions = { AppBarDefaults.Add {} })
                 }
             }
         }
@@ -192,4 +193,63 @@ class ChatsTitleBarShellTest {
         }
     }
 
+    /**
+     * Select mode swaps the large title out for the selection bar, but the title's scroll behavior
+     * stays on the list. A drag up must scroll the rows from its first pixel rather than collapse a
+     * title that is no longer on screen.
+     */
+    @Test
+    fun `in select mode a drag up scrolls the list at once`() {
+        val many = (1..30).map { ConversationReference(chatId = id(it), title = "Group $it", isGroup = true) }
+        state = reduce(
+            ChatsViewModel.State(),
+            ChatsViewModel.Event.ChatsUpdated(
+                Loadable.Loaded(many),
+                ChatListProjection.Empty.copy(main = many.map { it.chatId.toString() }),
+            ),
+        )
+        var touchSlop = 0f
+        setContent(NavBarShell.GroupMoney) {
+            touchSlop = LocalViewConfiguration.current.touchSlop
+            ChatsScreenContent(
+                state = state,
+                onOpenArchived = {},
+                onOpenChat = {},
+                onMute = {},
+                onArchive = {},
+                onStartSelection = { state = reduce(state, ChatsViewModel.Event.SelectionStarted(it)) },
+                onToggleSelection = { state = reduce(state, ChatsViewModel.Event.SelectionToggled(it)) },
+                // As ChatsScreen wires it: the selection bar takes the large title's place.
+                topBar = { titleScroll ->
+                    ChatSelectionTopBar(
+                        selectionActions = if (state.isSelecting) state.selectionActions else null,
+                        onClose = {},
+                        label = "bar",
+                    ) {
+                        ChatsTitleBar(scrollBehavior = titleScroll)
+                    }
+                },
+            )
+        }
+        // The large title is up and open before select mode.
+        composeRule.onNodeWithTag("chat_list_title").assertExists()
+        longPress("Group 1")
+        composeRule.onNodeWithTag("chat_list_title").assertDoesNotExist()
+
+        val dy = 120f * composeRule.density.density
+        val before = composeRule.onNodeWithText("Group 6").getBoundsInRoot().top
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            val travel = -(dy + touchSlop)
+            repeat(40) { moveBy(Offset(0f, travel / 40), delayMillis = 16) }
+            // Held still before lifting: no fling.
+            repeat(10) { moveBy(Offset.Zero, delayMillis = 16) }
+            up()
+        }
+        composeRule.waitForIdle()
+
+        val moved = (before - composeRule.onNodeWithText("Group 6").getBoundsInRoot().top).value *
+            composeRule.density.density
+        assertTrue(kotlin.math.abs(moved - dy) <= 2f, "the rows moved ${moved}px of a ${dy}px drag")
+    }
 }

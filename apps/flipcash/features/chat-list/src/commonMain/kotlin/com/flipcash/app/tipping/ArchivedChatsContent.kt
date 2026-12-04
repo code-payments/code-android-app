@@ -53,6 +53,8 @@ internal fun ArchivedChatsContent(
     onStartSelection: (ChatId) -> Unit = {},
     onToggleSelection: (ChatId) -> Unit = {},
     onToggleRead: (ChatId) -> Unit = {},
+    // Select mode's actions, at the foot of the screen.
+    bottomBar: @Composable () -> Unit = {},
 ) {
     // One row open at a time, as on the Chats list.
     val revealGroup = rememberSwipeRevealGroup()
@@ -60,21 +62,25 @@ internal fun ArchivedChatsContent(
 
     CodeScaffold(
         topBar = topBar,
+        bottomBar = bottomBar,
     ) { padding ->
         // One list for the rows and the empty state alike, so unarchiving the last chat fades its
         // row out and the message in, rather than swapping the whole list for the message at once.
         val circles = rememberSelectCircles(selection)
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("archived_list"),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding()),
+            // Bottom clears select mode's actions bar, so the last row stays reachable under it.
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding(),
+                bottom = padding.calculateBottomPadding(),
+            ),
         ) {
             if (isLoaded && chats.isEmpty()) {
                 item(key = "empty") {
                     Box(
                         modifier = Modifier
                             .animateItem()
-                            .fillParentMaxSize()
-                            .padding(bottom = padding.calculateBottomPadding()),
+                            .fillParentMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
