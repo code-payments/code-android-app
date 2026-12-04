@@ -49,11 +49,11 @@ import com.getcode.opencode.model.financial.minus
 import com.getcode.opencode.model.financial.toFiat
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.extraSmall
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.components.charts.LineTrend
 import com.getcode.ui.components.charts.TrendType
 import com.getcode.ui.components.text.AnimatedNumberText
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.utils.calculateEndPadding
 import com.getcode.ui.utils.calculateStartPadding
@@ -242,10 +242,9 @@ private fun MarketCapChartPlaceholder(
                         style = CodeTheme.typography.textMedium,
                         color = CodeTheme.colors.textSecondary,
                     )
-                    CodeButton(
+                    FlipcashButton(
                         text = stringResource(R.string.action_retry),
-                        buttonState = ButtonState.Subtle,
-                        textColor = CodeTheme.colors.textMain,
+                        style = FlipcashButtonStyle.TextLink,
                     ) {
                         onRetry()
                     }

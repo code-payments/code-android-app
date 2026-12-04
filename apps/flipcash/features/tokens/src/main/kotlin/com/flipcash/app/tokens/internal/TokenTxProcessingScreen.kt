@@ -23,8 +23,7 @@ import com.flipcash.app.tokens.ui.SwapViewModel
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.util.permissions.ProvideTestPermissions
 import com.getcode.util.permissions.rememberNotificationPermission
 import com.getcode.view.LoadingSuccessState
@@ -80,7 +79,7 @@ private fun TokenTxProcessingScreen(
                 LoadingSuccessState.State.Idle -> Unit
                 LoadingSuccessState.State.Loading -> {
                     val notifyLabel = buildNotifyButtonLabel()
-                    CodeButton(
+                    FlipcashButton(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = CodeTheme.dimens.inset)
@@ -96,7 +95,6 @@ private fun TokenTxProcessingScreen(
                         } else {
                             emptyMap()
                         },
-                        buttonState = ButtonState.Filled,
                         enabled = !notifications.isGranted,
                         onClick = {
                             notifications.launch()
@@ -105,14 +103,13 @@ private fun TokenTxProcessingScreen(
                 }
                 LoadingSuccessState.State.Success,
                 LoadingSuccessState.State.Error -> {
-                    CodeButton(
+                    FlipcashButton(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = CodeTheme.dimens.inset)
                             .padding(bottom = CodeTheme.dimens.grid.x2)
                             .navigationBarsPadding(),
                         text = stringResource(R.string.action_ok),
-                        buttonState = ButtonState.Filled,
                         onClick = {
                             dispatch(SwapViewModel.Event.OnTransactionSuccessful)
                         }

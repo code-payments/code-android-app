@@ -28,8 +28,7 @@ import com.getcode.navigation.flow.flowSharedViewModel
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
@@ -86,13 +85,12 @@ internal fun PhantomConnectConfirmationScreen(
             )
         },
         bottomBar = {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
                     .padding(bottom = CodeTheme.dimens.grid.x2)
                     .navigationBarsPadding(),
-                buttonState = ButtonState.Filled,
                 text = stringResource(R.string.action_connectYourPhantomWallet),
                 isLoading = state.buyProgress.loading,
                 enabled = state.buyProgress.isIdle,
@@ -189,13 +187,12 @@ internal fun PhantomTransactionConfirmationScreen() {
                 isEnabled = state.canTransact
             )
 
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
                     .padding(bottom = CodeTheme.dimens.grid.x2)
                     .navigationBarsPadding(),
-                buttonState = ButtonState.Filled,
                 text = label.first,
                 inlineContent = label.second,
                 isLoading = state.buyProgress.loading,
