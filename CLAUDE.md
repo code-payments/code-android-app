@@ -120,6 +120,8 @@ is copy, a flag flip or config, and the report says so.
 End the report with one line per stage entered, `stage: <from> → <to>`, naming the skip rule for
 any skipped stage, e.g. `stage: verify → open PR (review skipped: config-only)`.
 
+If a PR changes behaviour that also exists on iOS, add the `adopt` label. It hands the PR to the orchestrator, which drafts a spec and test vectors from the diff and ports the change to iOS. Only people with triage access can apply labels, and a PR without the label is not adopted. Skip the label when the PR body says "Android only by design".
+
 ## Namespaces
 
 - App: `com.flipcash.app.android` (no `applicationIdSuffix` — debug and release share the ID, so installing one replaces the other)
