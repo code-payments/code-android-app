@@ -231,7 +231,7 @@ internal fun MarketCapExplainerBody(
                         style = CodeTheme.typography.textMedium,
                         color = when (tone) {
                             Tone.Positive -> CodeTheme.colors.success
-                            Tone.Negative -> CodeTheme.colors.errorText
+                            Tone.Negative -> CodeTheme.colors.textError
                             Tone.Neutral -> CodeTheme.colors.textMain
                         },
                         textAlign = TextAlign.End,

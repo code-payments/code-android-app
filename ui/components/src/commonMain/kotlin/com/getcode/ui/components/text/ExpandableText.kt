@@ -92,7 +92,7 @@ fun ExpandableText(
                                     .matchParentSize()
                                     .align(Alignment.BottomCenter)
                                     .drawWithGradient(
-                                        color = CodeTheme.colors.background,
+                                        color = CodeTheme.colors.backgroundMain,
                                         startY = { 0f },
                                         endY = { size.height }
 

@@ -20,7 +20,7 @@ import com.getcode.utils.network.LocalNetworkObserver
 
 /**
  * The wallet screen with the locals and window background that Android's app root provides
- * (`App.kt` paints [CodeTheme.colors.background] behind every screen). The graph doesn't scope view
+ * (`App.kt` paints [CodeTheme.colors.backgroundMain] behind every screen). The graph doesn't scope view
  * models, so each read of [DesktopGraph.walletViewModel] builds a new one; they're held here.
  */
 @Composable
@@ -37,7 +37,7 @@ fun DesktopWalletContent(graph: DesktopGraph) {
             LocalNetworkObserver provides graph.networkObserver,
             LocalAnalytics provides graph.analytics,
         ) {
-            Box(Modifier.fillMaxSize().background(CodeTheme.colors.background)) {
+            Box(Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
                 WalletScreen(walletViewModel, tokenViewModel)
             }
         }

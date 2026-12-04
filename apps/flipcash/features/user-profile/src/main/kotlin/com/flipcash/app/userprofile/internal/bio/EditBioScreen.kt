@@ -120,7 +120,7 @@ private fun EditBioScreenContent(
                 modifier = Modifier.fillMaxWidth(),
                 text = draft.remaining.toString(),
                 style = CodeTheme.typography.textSmall,
-                color = if (draft.remaining < 0) CodeTheme.colors.errorText else CodeTheme.colors.textSecondary,
+                color = if (draft.remaining < 0) CodeTheme.colors.textError else CodeTheme.colors.textSecondary,
                 textAlign = TextAlign.End,
             )
 
@@ -134,7 +134,7 @@ private fun EditBioScreenContent(
                         }
                     ),
                     style = CodeTheme.typography.textSmall,
-                    color = CodeTheme.colors.errorText,
+                    color = CodeTheme.colors.textError,
                 )
             }
         }

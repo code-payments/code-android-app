@@ -128,7 +128,7 @@ internal fun EditGroupDescriptionScreen(chatViewModel: ChatViewModel) {
                     text = draft.remaining.toString(),
                     style = CodeTheme.typography.textSmall,
                     color = if (draft.remaining < 0) {
-                        CodeTheme.colors.errorText
+                        CodeTheme.colors.textError
                     } else {
                         CodeTheme.colors.textSecondary
                     },
@@ -139,7 +139,7 @@ internal fun EditGroupDescriptionScreen(chatViewModel: ChatViewModel) {
                     Text(
                         text = stringResource(R.string.error_groupDescriptionNotAllowed),
                         style = CodeTheme.typography.textSmall,
-                        color = CodeTheme.colors.errorText,
+                        color = CodeTheme.colors.textError,
                     )
                 }
             }

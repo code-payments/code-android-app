@@ -88,7 +88,7 @@ fun InWindowBottomSheet(
     state: InWindowSheetState,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = CodeTheme.colors.background,
+    containerColor: Color = CodeTheme.colors.backgroundMain,
     dismissOnScrimTap: Boolean = true,
     gesturesEnabled: Boolean = true,
     content: @Composable () -> Unit,

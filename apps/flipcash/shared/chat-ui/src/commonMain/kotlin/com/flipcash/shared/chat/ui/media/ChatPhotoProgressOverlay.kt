@@ -150,7 +150,7 @@ fun ChatPhotoProgressOverlay(
                 .alpha(alpha)
                 .shadow(CodeTheme.dimens.thickBorder, CircleShape)
                 .clip(CircleShape)
-                .background(CodeTheme.colors.background.copy(alpha = 0.35f))
+                .background(CodeTheme.colors.backgroundMain.copy(alpha = 0.35f))
                 .testTag(PHOTO_PROGRESS_TAG)
                 .semantics {
                     contentDescription = description

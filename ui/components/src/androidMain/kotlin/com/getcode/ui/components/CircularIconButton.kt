@@ -59,7 +59,7 @@ fun CircularIconButton(
             .background(containerColor, CircleShape)
             .clip(CircleShape)
     } else if (hazeState != null) {
-        val backdrop = CodeTheme.colors.background
+        val backdrop = CodeTheme.colors.backgroundMain
         val glassBlurRadius = CodeTheme.dimens.grid.x4
         val glassTint = lerp(backdrop, Color.White, 0.18f)
         // The HazeBlurStyle builder is not a @Composable scope, so theme reads are hoisted above it.

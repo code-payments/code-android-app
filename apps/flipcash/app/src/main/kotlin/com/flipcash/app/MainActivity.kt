@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.os.Process.killProcess
 import android.os.Process.myPid
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
@@ -39,6 +38,7 @@ import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.featureflags.LocalFeatureFlags
 import com.flipcash.app.internal.ui.App
+import com.flipcash.app.internal.ui.applySystemBarsAppearance
 import com.flipcash.app.phone.LocalPhoneUtils
 import com.flipcash.app.phone.PhoneUtils
 import com.flipcash.app.router.LocalRouter
@@ -171,7 +171,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleUncaughtException()
-        enableEdgeToEdge()
+        // Dark until the app's theme says otherwise, so the first frame's bar icons read on it.
+        applySystemBarsAppearance(isDark = true)
 
         // Warm libphonenumber metadata off the main thread so the phone
         // verification / country picker screens are instant and never block

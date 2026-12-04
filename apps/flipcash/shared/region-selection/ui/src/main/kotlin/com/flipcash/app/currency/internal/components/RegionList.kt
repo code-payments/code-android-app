@@ -51,11 +51,11 @@ internal fun RegionList(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(CodeTheme.colors.background)
+                    .background(CodeTheme.colors.backgroundMain)
                     // Bottom edge only: the top edge blurs under the app bar (TopScrollEdge).
                     .verticalScrollStateGradient(
                         scrollState = listState,
-                        color = CodeTheme.colors.background,
+                        color = CodeTheme.colors.backgroundMain,
                         showAtStart = false,
                     )
                     .sheetResignmentBehavior(listState),

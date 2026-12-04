@@ -34,9 +34,11 @@ import com.flipcash.app.session.BillDeterminationResult
 import com.flipcash.app.session.Grabbed
 import com.flipcash.app.session.LocalSessionController
 import com.flipcash.app.session.PutInWallet
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.navigation.scrim.LocalScrimController
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.ui.utils.AnimationUtils
 import com.getcode.ui.utils.rememberKeyboardController
 import kotlinx.coroutines.delay
@@ -52,9 +54,17 @@ import kotlin.time.Duration.Companion.milliseconds
  * latch), the enter/exit animation, and the below-bill decorators. The scanner keeps only its camera
  * and HUD; it no longer draws the bill.
  */
-@OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun BillOverlay(modifier: Modifier = Modifier) {
+    // The bill and what it draws below it stay dark in both appearances.
+    ProvideColorScheme(FlipcashDarkColors) {
+        BillOverlayContent(modifier)
+    }
+}
+
+@OptIn(ExperimentalMaterialApi::class)
+@Composable
+private fun BillOverlayContent(modifier: Modifier) {
     val session = LocalSessionController.current ?: return
     val state by session.state.collectAsStateWithLifecycle()
     val billState by session.billState.collectAsStateWithLifecycle()

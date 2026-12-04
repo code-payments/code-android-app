@@ -18,13 +18,13 @@ kotlin {
             api(libs.jetbrains.compose.foundation)
             api(libs.jetbrains.compose.ui)
             api(libs.jetbrains.compose.material)
+            api(libs.jetbrains.compose.material3)
             implementation(libs.jetbrains.compose.ui.tooling.preview)
         }
         androidMain.dependencies {
             implementation(project.dependencies.platform(libs.compose.bom))
             implementation(libs.compose.ui.tools.preview)
             implementation(libs.compose.material3)
-            implementation(libs.compose.accompanist)
             implementation(libs.androidx.appcompat)
             implementation(libs.androidx.core)
             implementation(libs.androidx.activity)

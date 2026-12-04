@@ -267,7 +267,7 @@ fun Modifier.verticalScrollStateGradient(
     isLongGradient: Boolean = false,
     fadeSize: Dp? = null,
 ): Modifier = composed {
-    val backgroundColor = color.takeOrElse { CodeTheme.colors.background }
+    val backgroundColor = color.takeOrElse { CodeTheme.colors.backgroundMain }
     val gradientSizePx = with(LocalDensity.current) { (fadeSize ?: gradientSize).toPx() } *
             if (fadeSize == null && isLongGradient) 1.5f else 1f
     this
@@ -366,7 +366,7 @@ fun Modifier.verticalScrollStateGradient(
     startInset: Dp = 0.dp,
     endInset: Dp = 0.dp,
 ): Modifier = composed {
-    val backgroundColor = color.takeOrElse { CodeTheme.colors.background }
+    val backgroundColor = color.takeOrElse { CodeTheme.colors.backgroundMain }
     val gradientSizePx =
         with(LocalDensity.current) { gradientSize.toPx() } * if (isLongGradient) 1.5f else 1f
     val startInsetPx = with(LocalDensity.current) { startInset.toPx() }

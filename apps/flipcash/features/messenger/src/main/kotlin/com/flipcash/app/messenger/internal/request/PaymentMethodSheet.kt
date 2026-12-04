@@ -48,7 +48,7 @@ internal fun PaymentMethodSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = CodeTheme.colors.background,
+        containerColor = CodeTheme.colors.backgroundMain,
     ) {
         PaymentMethodContent(
             balanceLine = balanceLine,

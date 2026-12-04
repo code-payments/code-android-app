@@ -158,7 +158,7 @@ private fun Preview_PhoneEntry() {
         ) {
             Box(
                 modifier = Modifier
-                    .background(CodeTheme.colors.background)
+                    .background(CodeTheme.colors.backgroundMain)
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),

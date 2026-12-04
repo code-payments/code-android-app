@@ -317,7 +317,7 @@ internal fun MediaMessageBubble(
                             quote = quote,
                             shape = RoundedCornerShape(chip.topStart, chip.topEnd, chip.bottomEnd, chip.bottomStart),
                             // Near-opaque so the snippet reads on any photo, light or dark.
-                            ground = CodeTheme.colors.background.copy(alpha = PhotoQuoteDefaults.groundAlpha),
+                            ground = CodeTheme.colors.backgroundMain.copy(alpha = PhotoQuoteDefaults.groundAlpha),
                             onClick = onQuoteClick,
                             onLongClick = onLongClick,
                             onDoubleClick = onDoubleClick,

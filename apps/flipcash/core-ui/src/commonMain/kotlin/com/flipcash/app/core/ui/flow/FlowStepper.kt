@@ -82,7 +82,7 @@ private fun ColumnScope.StepperRow(
                     )
                     .border(
                         width = CodeTheme.dimens.border,
-                        color = CodeTheme.colors.divider,
+                        color = CodeTheme.colors.rowSeparator,
                         shape = CodeTheme.shapes.extraSmall,
                     ),
                 contentAlignment = Alignment.Center,

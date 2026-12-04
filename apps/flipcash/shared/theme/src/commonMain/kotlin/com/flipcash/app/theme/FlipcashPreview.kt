@@ -28,7 +28,7 @@ fun FlipcashPreview(
                 Box(
                     modifier = Modifier
                         .wrapContentSize()
-                        .background(if (showBackground) CodeTheme.colors.background else Color.Transparent)
+                        .background(if (showBackground) CodeTheme.colors.backgroundMain else Color.Transparent)
                 ) {
                     content()
                 }
@@ -36,7 +36,7 @@ fun FlipcashPreview(
         }
     }
 
-    Flipcash2DesignSystem(previewContent)
+    Flipcash2DesignSystem(darkTheme = true, content = previewContent)
 }
 
 class FlipcashThemeWrapper: PreviewWrapperProvider {
@@ -50,7 +50,7 @@ class FlipcashThemeWrapper: PreviewWrapperProvider {
                     Box(
                         modifier = Modifier
                             .wrapContentSize()
-                            .background(CodeTheme.colors.background)
+                            .background(CodeTheme.colors.backgroundMain)
                     ) {
                         content()
                     }
@@ -58,7 +58,7 @@ class FlipcashThemeWrapper: PreviewWrapperProvider {
             }
         }
 
-        Flipcash2DesignSystem(previewContent)
+        Flipcash2DesignSystem(darkTheme = true, content = previewContent)
     }
 }
 

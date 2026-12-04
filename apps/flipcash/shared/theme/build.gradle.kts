@@ -19,6 +19,9 @@ kotlin {
             implementation(libs.jetbrains.compose.ui)
             implementation(libs.jetbrains.compose.animation)
         }
+        commonTest.dependencies {
+            implementation(libs.kotlinx.serialization.json)
+        }
         androidMain.dependencies {
             api(libs.androidx.ui.tooling.preview)
         }

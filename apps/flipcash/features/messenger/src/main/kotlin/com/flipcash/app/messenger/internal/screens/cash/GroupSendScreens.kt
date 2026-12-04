@@ -193,7 +193,7 @@ private fun MemberCheckRow(
                     contentDescription = null,
                 )
             }
-            HorizontalDivider(color = CodeTheme.colors.divider)
+            HorizontalDivider(color = CodeTheme.colors.rowSeparator)
         }
     }
 }
@@ -285,7 +285,7 @@ private fun RecipientAvatars(recipients: List<ChatMember>) {
                     .offset(x = (size - overlap) * index)
                     .requiredSize(size)
                     .clip(CircleShape)
-                    .border(2.dp, CodeTheme.colors.background, CircleShape),
+                    .border(2.dp, CodeTheme.colors.backgroundMain, CircleShape),
             )
         }
         // Reserve the width the offsets take, so the row stays centred.

@@ -1,14 +1,12 @@
 package com.flipcash.app.theme.internal
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import com.getcode.theme.BadgeFocus
 import com.getcode.theme.BetaIndicator
-import com.getcode.theme.Black40
 import com.getcode.theme.BrandAccent
 import com.getcode.theme.BrandDark
-import com.getcode.theme.BrandIndicator
 import com.getcode.theme.BrandMuted
 import com.getcode.theme.BrandOverlay
 import com.getcode.theme.Bubble
@@ -18,32 +16,22 @@ import com.getcode.theme.DesignSystem
 import com.getcode.theme.Error
 import com.getcode.theme.GradientSpec
 import com.getcode.theme.Gray50
-import com.getcode.theme.TextError
+import com.getcode.theme.SentimentColors
 import com.getcode.theme.TypingIndicator
-import com.getcode.theme.Warning
-import com.getcode.theme.White
-import com.getcode.theme.White05
-import com.getcode.theme.White08
 import com.getcode.theme.White10
 import com.getcode.theme.codeTypography
 
+/**
+ * Flipcash values that are not a role in either appearance: the legacy palette, the gradients and
+ * the bill. The roles themselves live in [FlipcashDarkColors] and [FlipcashLightColors], whose
+ * values come from flipcash-design's `tokens/design-tokens.json` (pinned in this module's tests).
+ */
 object Flipcash2ColorSpec {
-    val primary = Color(0xFF19191A)
+    /** The dark appearance's ground, backgroundMain. */
+    val primary = Color(0xFF121212)
     val primaryLight = Color(0xFF303031)
     val secondary = Color(115, 129, 121)
-    val secondaryText = Color.White.copy(alpha = 0.5f)
-    val placeholderText = Color(0xFF4E4E4E)
     val cashBill = Color(0xFF06450F)
-    val notification = Color(0xFF058AFF)
-    /** [notification] at 10% over [primary], baked flat: the ground of the Mark as Read/Unread swipe. */
-    val notificationSecondary = Color(0xFF172431)
-    val trackColor = Color.White.copy(alpha = 0.07f)
-    val bannerThemed = Color(0xFF252526)
-    val success = Color(0xFF1AC86A)
-    val warning = Color(0xFFFFA953)
-    val successText = Color(0xFF73EAA4)
-    val surfaceVariant = Color.White.copy(alpha = 0.12f)
-    val errorSurface = Color(0x4AE75454)
     val accessKey = GradientSpec(
         background = Color.Black,
         colors = listOf(
@@ -69,6 +57,7 @@ object Flipcash2ColorSpec {
         stops = listOf(0f, 1f)
     )
 
+    /** The transcript in the dark appearance. Chat v2 (PR 09) moves it to the tokens' values. */
     val chatColors = ChatColors(
         incomingBubble = Bubble(
             background = Color.White.copy(alpha = 0.05f),
@@ -84,63 +73,206 @@ object Flipcash2ColorSpec {
             dots = Color.White.copy(alpha = 0.30f),
         )
     )
+
+    /**
+     * The transcript in the light appearance: iOS chat v2's opaque received gray and blue sent
+     * tint, with no bubble borders. The typing row reads the received fill, and its dots are the
+     * received text at 30%, as iOS draws them. Values only; chat v2 (PR 09) draws with them.
+     */
+    val lightChatColors = ChatColors(
+        incomingBubble = Bubble(background = Color(0xFFE9E9EB), border = Color.Transparent),
+        outgoingBubble = Bubble(background = Color(0x29007AFF), border = Color.Transparent),
+        typingIndicator = TypingIndicator(
+            background = Color(0xFFE9E9EB),
+            border = Color.Transparent,
+            dots = Color.Black.copy(alpha = 0.30f),
+        )
+    )
 }
 
-private val colors = with(Flipcash2ColorSpec) {
+/** Every Flipcash role in the dark appearance. Wrap a surface in it to keep the surface dark. */
+val FlipcashDarkColors: ColorScheme = run {
+    val ground = Color(0xFF121212)
+    val textMain = Color.White
+    val backgroundRow = Color(0x0DFFFFFF)
+    val fillSubtle = Color(0x14FFFFFF)
+    val rowSeparator = Color(0x1AFFFFFF)
+    val warning = Color(0xFFFFA939)
     ColorScheme(
-        brand = primary,
-        brandLight = primaryLight,
-        brandSubtle = secondary,
-        brandMuted = BrandMuted,
-        brandDark = BrandDark,
-        brandOverlay = BrandOverlay,
-        brandContainer = primary,
-        secondary = secondary,
-        tertiary = BrandAccent,
-        indicator = notification,
-        indicatorSecondary = notificationSecondary,
-        badgeFocus = BadgeFocus,
-        action = Gray50,
-        onAction = White,
-        background = primary,
-        onBackground = White,
-        surface = primary,
-        surfaceVariant = surfaceVariant,
-        surfaceError = errorSurface,
-        onSurface = White,
+        isDark = true,
+        backgroundMain = ground,
+        backgroundSecondary = Color(0xFF252526),
+        backgroundRow = backgroundRow,
+        coverPlaceholder = Color(0xFF323234),
+        fillSubtle = fillSubtle,
+        fillControl = Color(0x1AFFFFFF),
+        fillSelected = Color(0x33FFFFFF),
+        surfaceContainerLow = Color(0xFF1E1E1E),
+        surfaceContainer = Color(0xFF252525),
+        surfaceContainerHigh = Color(0xFF2A2A2A),
+        surfaceContainerHighest = Color(0xFF414141),
+        action = Color.White,
+        textAction = Color.Black,
+        actionDisabled = Color(0xFF1E1E1E),
+        textActionDisabled = Color(0xFF4E4E4E),
+        actionSecondary = Color(0x1AFFFFFF),
+        textActionSecondaryDisabled = Color(0xFF181818),
+        billPill = Gray50,
+        onAction = Color.White,
+        unreadIndicator = Color(0xFF0A84FF),
+        indicatorSecondary = Color(0xFF182431),
+        badgeFocus = Color(0xFF0A84FF),
         warning = warning,
+        warningSecondary = Color(0xFF30271D),
+        textWarning = Color(0xFFFFF383),
         error = Error,
-        errorText = TextError,
-        success = success,
-        successText = successText,
-        warningText = warning,
-        textMain = Color.White,
-        textSecondary = secondaryText,
+        textError = Color(0xFFFF8383),
+        success = Color(0xFF1AC86A),
+        textSuccess = Color(0xFF73EAA4),
+        textMain = textMain,
+        textSecondary = Color(0xFF7B7B7B),
         textTertiary = White10,
-        textPlaceholder = placeholderText,
-        border = White08,
-        divider = White10,
-        dividerVariant = White05,
-        trackColor = trackColor,
+        textPlaceholder = Color(0xFF4E4E4E),
+        rowSeparator = rowSeparator,
+        dividerVariant = backgroundRow,
+        border = rowSeparator,
+        trackColor = fillSubtle,
         toggleUncheckedTrackColor = Color(0xFF666666),
-        cashBill = cashBill,
+        bannerSuccess = Color(0xFF252526),
+        bannerInfo = Color(0xFF252526),
+        bannerError = Color(0xFFBC3434),
+        bannerWarning = warning,
+        checkmarkBackground = Color.White,
+        reactionBoost = Color(0xFFFFC828),
+        scrim = Color(0x99000000),
+        onBackground = textMain,
+        surface = ground,
+        surfaceVariant = Color.White.copy(alpha = 0.12f),
+        surfaceError = Color(0x4AE75454),
+        onSurface = textMain,
+        cashBill = Flipcash2ColorSpec.cashBill,
         cashBillDecorColor = Color.White.copy(0.60f),
         tipCard = Color(0xFF2A2620),
         betaIndicator = BetaIndicator,
-        bannerThemed = bannerThemed,
-        bannerError = Error,
-        bannerWarning = warning,
-        bannerSuccess = bannerThemed,
-        scrim = Black40,
-        accessKey = accessKey,
-        contactAvatar = contactAvatar,
-        chat = chatColors,
+        sentiment = SentimentColors(
+            positive = Color(0xFF319C58),
+            positiveSecondary = Color(0xFF113522),
+            negative = Color(0xFFE42A2A),
+            negativeSecondary = Color(0xFF3C2525),
+        ),
+        accessKey = Flipcash2ColorSpec.accessKey,
+        contactAvatar = Flipcash2ColorSpec.contactAvatar,
+        chat = Flipcash2ColorSpec.chatColors,
+        brand = ground,
+        brandLight = Flipcash2ColorSpec.primaryLight,
+        brandSubtle = Flipcash2ColorSpec.secondary,
+        brandMuted = BrandMuted,
+        brandDark = BrandDark,
+        brandOverlay = BrandOverlay,
+        brandContainer = ground,
+        secondary = Flipcash2ColorSpec.secondary,
+        tertiary = BrandAccent,
     )
 }
+
+/**
+ * Every Flipcash role in the light appearance. The surfaces that stay dark (the bill, the tip card,
+ * the access key) keep their dark values here too.
+ */
+val FlipcashLightColors: ColorScheme = run {
+    val ground = Color.White
+    val textMain = Color.Black
+    val backgroundRow = Color(0x14747480)
+    val fillSubtle = Color(0x1F767680)
+    val fillControl = Color(0x29787880)
+    val rowSeparator = Color(0x4A3C3C43)
+    val textPlaceholder = Color(0xFFAAAAAE)
+    val warning = Color(0xFFC26A00)
+    ColorScheme(
+        isDark = false,
+        backgroundMain = ground,
+        backgroundSecondary = Color(0xFFF2F2F7),
+        backgroundRow = backgroundRow,
+        coverPlaceholder = Color(0xFFE5E5EA),
+        fillSubtle = fillSubtle,
+        fillControl = fillControl,
+        fillSelected = Color(0x33787880),
+        surfaceContainerLow = Color(0xFFF4F4F5),
+        surfaceContainer = Color(0xFFEFEFF0),
+        surfaceContainerHigh = Color(0xFFE9E9EB),
+        surfaceContainerHighest = Color(0xFFE4E4E6),
+        action = Color.Black,
+        textAction = Color.White,
+        actionDisabled = Color(0xFFEFEFF0),
+        textActionDisabled = Color(0xFFAAAAAE),
+        actionSecondary = Color(0x29787880),
+        textActionSecondaryDisabled = Color(0xFFF7F7F8),
+        billPill = Gray50,
+        onAction = Color.White,
+        unreadIndicator = Color(0xFF007AFF),
+        indicatorSecondary = Color(0xFF182431),
+        badgeFocus = Color(0xFF007AFF),
+        warning = warning,
+        warningSecondary = Color(0xFFF8EDE0),
+        textWarning = Color(0xFF826300),
+        error = Error,
+        textError = Color(0xFFC92A2A),
+        success = Color(0xFF1AC86A),
+        textSuccess = Color(0xFF0E7842),
+        textMain = textMain,
+        textSecondary = Color(0xFF606065),
+        textTertiary = textPlaceholder,
+        textPlaceholder = textPlaceholder,
+        rowSeparator = rowSeparator,
+        dividerVariant = backgroundRow,
+        border = rowSeparator,
+        trackColor = fillSubtle,
+        toggleUncheckedTrackColor = Color(0xFF666666),
+        bannerSuccess = Color(0xFFF2F2F7),
+        bannerInfo = Color(0xFFF2F2F7),
+        bannerError = Color(0xFFBC3434),
+        bannerWarning = warning,
+        checkmarkBackground = Color.Black,
+        reactionBoost = Color(0xFF8F6200),
+        scrim = Color(0x4D000000),
+        onBackground = textMain,
+        surface = ground,
+        surfaceVariant = fillControl,
+        surfaceError = Color(0x4AE75454),
+        onSurface = textMain,
+        cashBill = Flipcash2ColorSpec.cashBill,
+        cashBillDecorColor = Color.White.copy(0.60f),
+        tipCard = Color(0xFF2A2620),
+        betaIndicator = BetaIndicator,
+        sentiment = SentimentColors(
+            positive = Color(0xFF0E7842),
+            positiveSecondary = Color(0xFFE3EFE8),
+            negative = Color(0xFFCC2424),
+            negativeSecondary = Color(0xFFFAE9E9),
+        ),
+        accessKey = Flipcash2ColorSpec.accessKey,
+        contactAvatar = Flipcash2ColorSpec.contactAvatar,
+        chat = Flipcash2ColorSpec.lightChatColors,
+        brand = ground,
+        brandLight = Flipcash2ColorSpec.primaryLight,
+        brandSubtle = Flipcash2ColorSpec.secondary,
+        brandMuted = BrandMuted,
+        brandDark = BrandDark,
+        brandOverlay = BrandOverlay,
+        brandContainer = ground,
+        secondary = Flipcash2ColorSpec.secondary,
+        tertiary = BrandAccent,
+    )
+}
+
+/** The Flipcash design system in the dark or the light appearance. */
 @Composable
-internal fun Flipcash2DesignSystem(content: @Composable () -> Unit) {
+internal fun Flipcash2DesignSystem(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit,
+) {
     DesignSystem(
-        colorScheme = colors,
+        colorScheme = if (darkTheme) FlipcashDarkColors else FlipcashLightColors,
         // override code type system to make screen title's slightly bigger
         typography = codeTypography.copy(
             screenTitle = codeTypography.displayExtraSmall.copy(fontWeight = FontWeight.SemiBold)

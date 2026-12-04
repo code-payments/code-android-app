@@ -164,7 +164,7 @@ private fun GatePanel(modifier: Modifier, hazeState: HazeState?, content: @Compo
     val shape = CodeTheme.shapes.medium
     // Frosted, as iOS's gate card is: the transcript blurred behind it, the screen's background
     // over that at 30%, then the row tint, so it stays a little see-through.
-    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.background)
+    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -173,7 +173,7 @@ private fun GatePanel(modifier: Modifier, hazeState: HazeState?, content: @Compo
             .padding(vertical = CodeTheme.dimens.grid.x2)
             .clip(shape)
             .then(if (hazeState != null) Modifier.hazeBlur(HazeInput.Sources(hazeState), material) else Modifier)
-            .background(CodeTheme.colors.background.copy(alpha = 0.3f))
+            .background(CodeTheme.colors.backgroundMain.copy(alpha = 0.3f))
             .background(White05)
             .padding(horizontal = CodeTheme.dimens.grid.x1)
             .padding(top = CodeTheme.dimens.grid.x2, bottom = CodeTheme.dimens.grid.x1),

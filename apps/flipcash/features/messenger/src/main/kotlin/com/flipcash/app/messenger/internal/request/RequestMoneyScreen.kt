@@ -556,7 +556,7 @@ private fun ConfirmSendSheet(title: String, sending: Boolean, onSend: () -> Unit
     ModalBottomSheet(
         onDismissRequest = { if (!sending) onDismiss() },
         sheetState = sheetState,
-        containerColor = CodeTheme.colors.background,
+        containerColor = CodeTheme.colors.backgroundMain,
     ) {
         Column(
             modifier = Modifier

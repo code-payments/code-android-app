@@ -42,7 +42,6 @@ compose-activities = "1.13.0"
 compose-view-models = "2.11.0"
 compose-paging = "3.5.3"
 compose-webview = "2.0.3"
-compose-accompanist = "0.36.0"
 compose-coil = "3.6.3"
 
 hilt = "2.59.2"
@@ -231,7 +230,6 @@ okhttp-logging-interceptor = { module = "com.squareup.okhttp3:logging-intercepto
 
 # Compose
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
-compose-accompanist = { module = "com.google.accompanist:accompanist-systemuicontroller", version.ref = "compose-accompanist" }
 compose-animation = { module = "androidx.compose.animation:animation" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }

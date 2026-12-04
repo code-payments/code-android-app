@@ -103,7 +103,7 @@ internal fun ProfileMenu(
             val previous = items.getOrNull(index - 1)
             if (previous != null && item.isGroupScoped && !previous.isGroupScoped) {
                 // The group's own section: a divider, then a title naming the group.
-                HorizontalDivider(color = CodeTheme.colors.divider)
+                HorizontalDivider(color = CodeTheme.colors.rowSeparator)
                 if (groupTitle != null) {
                     Text(
                         text = stringResource(R.string.title_menuSection_inGroup, groupTitle),
@@ -119,12 +119,12 @@ internal fun ProfileMenu(
                 }
             } else if (previous != null && !item.isGroupScoped && previous.isDestructive != item.isDestructive) {
                 // A divider wherever the red rows start or stop, so they sit apart, as on iOS.
-                HorizontalDivider(color = CodeTheme.colors.divider)
+                HorizontalDivider(color = CodeTheme.colors.rowSeparator)
             }
             // Restrict is timed and can be lifted, so it takes the amber its swipe and "Restricted" status use.
             val tint = when {
-                item == ChatProfileAction.Silence -> CodeTheme.colors.warningText
-                item.isDestructive -> CodeTheme.colors.errorText
+                item == ChatProfileAction.Silence -> CodeTheme.colors.textWarning
+                item.isDestructive -> CodeTheme.colors.textError
                 else -> CodeTheme.colors.textMain
             }
             DropdownMenuItem(

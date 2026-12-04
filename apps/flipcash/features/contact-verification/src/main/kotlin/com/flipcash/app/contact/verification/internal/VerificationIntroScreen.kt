@@ -142,7 +142,7 @@ private fun VerificationIntroScreenContent(
 @PreviewWrapper(FlipcashThemeWrapper::class)
 @Composable
 private fun Preview_FlowIntro() {
-    Box(modifier = Modifier.fillMaxSize().background(CodeTheme.colors.background)) {
+    Box(modifier = Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
         VerificationIntroScreenContent(
             isForOnRamp = true,
             onClick = { }

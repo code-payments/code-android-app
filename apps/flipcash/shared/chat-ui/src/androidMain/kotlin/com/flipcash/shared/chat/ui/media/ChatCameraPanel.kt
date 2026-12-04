@@ -15,6 +15,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import android.util.Range
 import android.os.Process
 import android.os.SystemClock
+import com.flipcash.app.theme.internal.FlipcashDarkColors
+import com.getcode.theme.ProvideColorScheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.camera.view.PreviewView
@@ -129,7 +131,7 @@ enum class ChatCameraLens { Back, Front }
  * shows a spinner; denied, it explains and offers Settings; no camera on the device, "Camera
  * unavailable". With access already granted it starts the camera as soon as it is composed, whether
  * or not it is [active] (on screen), so a host can mount it hidden under a menu and have a live
- * preview by the time the menu is opened into it.
+ * preview by the time the menu is opened into it. It stays dark in both appearances.
  */
 @Composable
 fun ChatCameraPanel(
@@ -138,7 +140,7 @@ fun ChatCameraPanel(
     active: Boolean = true,
     onError: (Throwable) -> Unit = {},
     onShutter: (preview: ImageBitmap?, uri: Uri) -> Unit = { _, _ -> },
-) {
+) = ProvideColorScheme(FlipcashDarkColors) {
     val context = LocalContext.current
     val hasCamera = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)

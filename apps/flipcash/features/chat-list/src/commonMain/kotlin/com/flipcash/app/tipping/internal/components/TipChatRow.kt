@@ -192,7 +192,7 @@ private fun SelectCircle(selected: Boolean) {
             Box(
                 modifier = Modifier
                     .requiredSize(size)
-                    .background(CodeTheme.colors.indicator, CircleShape),
+                    .background(CodeTheme.colors.unreadIndicator, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

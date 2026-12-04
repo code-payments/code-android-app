@@ -49,7 +49,7 @@ fun ChatListRow(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
     ) {
         Row(
             modifier = Modifier
@@ -87,7 +87,7 @@ fun ChatListRow(
         }
         if (showDivider) {
             HorizontalDivider(
-                color = CodeTheme.colors.divider,
+                color = CodeTheme.colors.rowSeparator,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
@@ -113,15 +113,15 @@ fun UnreadBadge(count: Int?, modifier: Modifier = Modifier) {
         Box(
             modifier = modifier
                 .size(CodeTheme.dimens.grid.x2)
-                .background(color = CodeTheme.colors.indicator, shape = CircleShape),
+                .background(color = CodeTheme.colors.unreadIndicator, shape = CircleShape),
         )
         return
     }
     Badge(
         modifier = modifier,
         count = count,
-        color = CodeTheme.colors.indicator,
-        contentColor = CodeTheme.colors.background,
+        color = CodeTheme.colors.unreadIndicator,
+        contentColor = CodeTheme.colors.backgroundMain,
         // Literal 4dp: `staticGrid.x1` is 5dp, and `grid.x1` scales with window width.
         contentPadding = PaddingValues(horizontal = 4.dp),
         // Fixed rather than padded: Avenir's 12sp line is ~16dp and doesn't shrink for a smaller

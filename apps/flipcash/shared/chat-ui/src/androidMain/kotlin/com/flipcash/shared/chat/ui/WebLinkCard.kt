@@ -170,7 +170,7 @@ private fun SenderPreviewImage(photo: ChatPhoto) {
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(IMAGE_ASPECT)
-            .background(CodeTheme.colors.textSecondary.copy(alpha = 0.15f))
+            .background(CodeTheme.colors.textMain.copy(alpha = 0.15f))
             .testTag(WEB_LINK_IMAGE_TAG),
     )
 }

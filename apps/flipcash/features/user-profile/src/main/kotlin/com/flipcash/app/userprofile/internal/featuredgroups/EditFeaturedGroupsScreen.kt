@@ -102,7 +102,7 @@ private fun EditFeaturedGroupsScreenContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
     ) {
         if (loading) {
             CircularProgressIndicator(

@@ -40,7 +40,7 @@ fun RowScope.ChatRowTrailing(
 ) {
     if (lastActivity != null) {
         val activityTextColor by animateColorAsState(
-            if (unreadCount != 0) CodeTheme.colors.indicator else CodeTheme.colors.textSecondary
+            if (unreadCount != 0) CodeTheme.colors.unreadIndicator else CodeTheme.colors.textSecondary
         )
         Text(
             text = formatLastActivity(lastActivity),
@@ -122,7 +122,7 @@ fun SubtitleText(text: String, fontStyle: FontStyle = FontStyle.Normal) {
  */
 @Composable
 fun JoinRequestSubtitle(request: String, preview: String?) {
-    val requestColor = CodeTheme.colors.indicator
+    val requestColor = CodeTheme.colors.unreadIndicator
     val previewColor = CodeTheme.colors.textSecondary
     Text(
         text = buildAnnotatedString {

@@ -437,10 +437,10 @@ private fun BottomBarManager.BottomBarMessageType.backgroundColor(): Color = whe
 
     BottomBarManager.BottomBarMessageType.INFO -> CodeTheme.colors.brandLight
     // The screen's own background, so an options sheet matches the navigation sheets beside it.
-    BottomBarManager.BottomBarMessageType.DEFAULT -> CodeTheme.colors.background
+    BottomBarManager.BottomBarMessageType.DEFAULT -> CodeTheme.colors.backgroundMain
     BottomBarManager.BottomBarMessageType.WARNING -> CodeTheme.colors.bannerWarning
     // use themed banner's for success modals too
-    BottomBarManager.BottomBarMessageType.SUCCESS -> CodeTheme.colors.bannerThemed // CodeTheme.colors.bannerSuccess
+    BottomBarManager.BottomBarMessageType.SUCCESS -> CodeTheme.colors.bannerSuccess // CodeTheme.colors.bannerSuccess
 }
 
 /**

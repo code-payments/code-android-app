@@ -140,7 +140,7 @@ internal fun MemberSheetContent(
                 ChoiceRow(
                     label = stringResource(R.string.action_silenceMemberShort),
                     icon = rememberVectorPainter(Icons.Outlined.MicOff),
-                    contentColor = CodeTheme.colors.warningText,
+                    contentColor = CodeTheme.colors.textWarning,
                     enabled = actions.groupEnabled,
                     onClick = onRestrict,
                 )
@@ -157,7 +157,7 @@ internal fun MemberSheetContent(
                 ChoiceRow(
                     label = stringResource(R.string.action_removeFromGroup),
                     icon = rememberVectorPainter(Icons.Outlined.PersonRemove),
-                    contentColor = CodeTheme.colors.errorText,
+                    contentColor = CodeTheme.colors.textError,
                     enabled = actions.groupEnabled,
                     onClick = onRemove,
                 )

@@ -60,7 +60,7 @@ fun FeaturedGroupsSection(
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (showDivider) {
-            HorizontalDivider(color = CodeTheme.colors.divider)
+            HorizontalDivider(color = CodeTheme.colors.rowSeparator)
         }
         Text(
             modifier = Modifier.padding(vertical = CodeTheme.dimens.staticGrid.x5),

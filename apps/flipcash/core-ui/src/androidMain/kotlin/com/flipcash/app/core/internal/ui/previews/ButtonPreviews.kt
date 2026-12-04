@@ -119,7 +119,7 @@ private fun CodeButtonPreviewsOnBackground() {
         Column(
             modifier = Modifier
                 .padding(16.dp)
-                .background(CodeTheme.colors.background),
+                .background(CodeTheme.colors.backgroundMain),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Buttons()

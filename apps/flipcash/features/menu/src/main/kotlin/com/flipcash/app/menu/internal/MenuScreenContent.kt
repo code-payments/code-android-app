@@ -63,7 +63,6 @@ import com.flipcash.shared.common.ui.ContactAvatar
 import com.flipcash.shared.common.ui.profile.FeaturedGroupsSection
 import com.flipcash.shared.common.ui.profile.ProfileActionButton
 import com.flipcash.shared.common.ui.profile.ProfileHeader
-import com.getcode.theme.rememberDynamicAccent
 import com.flipcash.shared.common.ui.profile.ProfileTopScrollEdge
 import com.flipcash.shared.common.ui.profile.ProfileStatsCard
 import com.flipcash.shared.common.ui.profile.rememberFeaturedGroupItems
@@ -230,15 +229,11 @@ private fun OwnProfileHeader(
                         onClick = onEdit,
                     )
                 } else {
-                    val (accent, onAccent) = rememberDynamicAccent(
-                        fallbackAccent = CodeTheme.colors.secondary,
-                        fallbackOnAccent = CodeTheme.colors.onAction,
-                    )
                     ProfileActionButton(
                         text = stringResource(R.string.action_completeYourProfile),
                         onClick = onEdit,
-                        contentColor = onAccent,
-                        containerColor = accent,
+                        contentColor = CodeTheme.colors.textAction,
+                        containerColor = CodeTheme.colors.action,
                     )
                 }
                 // Only a named profile has something to share.
@@ -329,7 +324,7 @@ private fun UnclaimedTipCardPrompt(
     // a layer in FRONT of its source rather than filtering it in place, so without an opaque ground
     // the sharp code would read straight through its own frosting.
     // The HazeBlurStyle builder is not a @Composable scope, so the theme read is hoisted above it.
-    val cardGround = White08.compositeOver(CodeTheme.colors.background)
+    val cardGround = White08.compositeOver(CodeTheme.colors.backgroundMain)
     // Haze compares styles by identity, so an unremembered builder reads as a new style every
     // recomposition.
     val frosting = remember(blurEnabled, cardGround) {
@@ -429,7 +424,7 @@ private fun UnclaimedTipCardPrompt(
                         ),
                     text = stringResource(CoreR.string.action_startReceivingTips),
                     style = CodeTheme.typography.textMedium,
-                    color = CodeTheme.colors.background,
+                    color = CodeTheme.colors.backgroundMain,
                 )
             }
         }

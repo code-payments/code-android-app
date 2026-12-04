@@ -51,7 +51,6 @@ kotlin {
             api(libs.compose.material3)
             api(libs.compose.ui.tools.preview)
             implementation(libs.compose.material.icons.extended)
-            implementation(libs.compose.accompanist)
             implementation(libs.compose.paging)
             api(libs.vico.compose)
         }

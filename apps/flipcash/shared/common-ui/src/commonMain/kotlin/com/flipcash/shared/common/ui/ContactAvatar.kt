@@ -55,7 +55,7 @@ fun ContactAvatar(
                 .addIf(includeBorder) {
                     Modifier.border(
                         CodeTheme.dimens.border,
-                        CodeTheme.colors.divider,
+                        CodeTheme.colors.rowSeparator,
                         CircleShape,
                     )
                 }.then(modifier),
@@ -295,7 +295,7 @@ private fun UnknownContactAvatar(
             .addIf(includeBorder) {
                 Modifier.border(
                     CodeTheme.dimens.border,
-                    CodeTheme.colors.divider,
+                    CodeTheme.colors.rowSeparator,
                     CircleShape,
                 )
             },

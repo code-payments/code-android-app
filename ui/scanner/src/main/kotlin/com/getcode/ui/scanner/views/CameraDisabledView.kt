@@ -25,7 +25,7 @@ fun CameraDisabledView(
     onClick: () -> Unit
 ) {
     Box(
-        modifier = modifier.background(CodeTheme.colors.background),
+        modifier = modifier.background(CodeTheme.colors.backgroundMain),
         contentAlignment = Alignment.Center
     ) {
         Column(Modifier.fillMaxWidth(0.85f)) {

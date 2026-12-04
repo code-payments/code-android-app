@@ -55,7 +55,7 @@ object ChatInputDefaults {
      * [ContainerColor] and [RimBrush] over it as the composer does.
      */
     @Composable
-    fun glassMaterial(): HazeBlurStyle = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.background)
+    fun glassMaterial(): HazeBlurStyle = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain)
 }
 
 internal fun oneLineFieldHeight(fieldPad: Dp, accessorySize: Dp): Dp = fieldPad * 2 + accessorySize

@@ -47,8 +47,8 @@ class SelectCircleRevealTest {
         var indicator = Color.Unspecified
         composeRule.setContent {
             FlipcashPreview(showBackground = true) {
-                background = CodeTheme.colors.background
-                indicator = CodeTheme.colors.indicator
+                background = CodeTheme.colors.backgroundMain
+                indicator = CodeTheme.colors.unreadIndicator
                 TipChatRow(
                     chat = ConversationReference(
                         chatId = ChatId(byteArrayOf(1)),
