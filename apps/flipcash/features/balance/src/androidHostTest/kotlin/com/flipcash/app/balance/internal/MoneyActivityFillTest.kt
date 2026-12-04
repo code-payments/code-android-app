@@ -167,7 +167,9 @@ class MoneyActivityFillTest {
 
         assertTrue(sectionBottom() > contentBottom(), "section grows with its rows")
         repeat(4) { composeRule.onNodeWithTag("wallet_content").performTouchInput { swipeUp() } }
-        composeRule.onNodeWithText("Activity 14").assertIsDisplayed()
+        // Money lists ten of them; the rest are behind See More.
+        composeRule.onNodeWithText("Activity 9").assertIsDisplayed()
+        composeRule.onNodeWithText("Activity 10").assertDoesNotExist()
     }
 
     @Test

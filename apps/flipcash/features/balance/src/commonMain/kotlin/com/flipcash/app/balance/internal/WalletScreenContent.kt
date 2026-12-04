@@ -6,6 +6,7 @@ import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_addDollars
 import com.flipcash.core.resources.action_addMoney
 import com.flipcash.core.resources.action_moneySeeMore
+import com.flipcash.core.resources.action_moneySeeMoreDescription
 import com.flipcash.core.resources.action_withdraw
 import com.flipcash.core.resources.label_currencyCount
 import com.getcode.util.resources.ic_chevron_right
@@ -214,6 +215,12 @@ private fun WalletBody(
         return
     }
 
+    // The preview is read one row past what this layout lists (see WalletViewModel), so a layout can
+    // tell whether history lies past its rows: the Money tab offers See More only then.
+    val previewLimit = if (money) WalletViewModel.MONEY_PREVIEW_COUNT else WalletViewModel.RECENT_PREVIEW_COUNT
+    val listedTransactions = balanceState.transactions.take(previewLimit)
+    val hasMoreActivity = balanceState.transactions.size > previewLimit
+
     // A claim the user just accepted, held until the bill it came from is off screen so the money
     // arrives rather than being there already. Reported as displayed *after* the loading gate above,
     // so a slow tab doesn't spend its share of the hold behind a spinner.
@@ -291,7 +298,7 @@ private fun WalletBody(
                     dispatchEvent = dispatchEvent,
                 )
                 MoneyActivitySection(
-                    transactions = balanceState.transactions,
+                    transactions = listedTransactions,
                     // Until a fetch has answered, an empty feed is a cache that has not heard from
                     // the server, and an established account must not be told it has no activity.
                     showEmpty = balanceState.feedSyncState != FeedSyncState.Unknown,
@@ -301,16 +308,24 @@ private fun WalletBody(
                     onItemClick = { item ->
                         dispatchEvent(WalletViewModel.Event.OpenTransaction(item))
                     },
-                    // The header is plain text here; this is the way into the full history.
-                    seeMore = {
-                        MoneySeeMoreButton(
-                            text = stringResource(Res.string.action_moneySeeMore),
-                            modifier = Modifier
-                                .padding(top = grid.x4)
-                                .testTag("money_see_more"),
-                        ) {
-                            dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Sheets.ActivityHistory))
+                    // The header is plain text here; this is the way into the full history, offered
+                    // only when there is more of it than the rows above.
+                    seeMore = if (hasMoreActivity) {
+                        {
+                            MoneySeeMoreButton(
+                                text = stringResource(Res.string.action_moneySeeMore),
+                                contentDescription = stringResource(Res.string.action_moneySeeMoreDescription),
+                                modifier = Modifier
+                                    // The last row's own bottom padding already sits above this, so
+                                    // the visible gap to its content is that padding plus this.
+                                    .padding(top = (SEE_MORE_GAP - grid.x2).coerceAtLeast(0.dp))
+                                    .testTag("money_see_more"),
+                            ) {
+                                dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Sheets.ActivityHistory))
+                            }
                         }
+                    } else {
+                        null
                     },
                 )
             }
@@ -410,11 +425,11 @@ private fun WalletBody(
             }
         }
 
-        if (!money && balanceState.transactions.isNotEmpty()) {
+        if (!money && listedTransactions.isNotEmpty()) {
             // Preview of the most recent activity (newest first); the full paged history lives on its own
             // screen. Tap the header to dive in. Shared with the token-info screen for consistency.
             recentActivitySection(
-                transactions = balanceState.transactions,
+                transactions = listedTransactions,
                 modifier = Modifier
                     .padding(top = grid.x2)
                     .clickable {
@@ -645,3 +660,6 @@ private val ArrivalRetention = 1500.milliseconds
  * this gap is 10 at every width, as on iOS.
  */
 private val BalanceToCountGap = 10.dp
+
+/** The visible gap from the last Recent Activity row's content to the See More button below it. */
+private val SEE_MORE_GAP = 16.dp

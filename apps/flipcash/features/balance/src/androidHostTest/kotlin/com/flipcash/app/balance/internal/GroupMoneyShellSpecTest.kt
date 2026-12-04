@@ -9,6 +9,8 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.flipcash.app.core.AppRoute
@@ -168,24 +170,29 @@ class GroupMoneyShellSpecTest {
         composeRule.onNodeWithText("Tipped Sally The Streamer").assertExists()
     }
 
+    // The preview is read one row past what a layout lists, so n rows here is n rows from the feed.
+    private fun rows(count: Int) = List(count) { activity.copy(id = "0$it", title = "Activity $it") }
+
+    private fun listedRows() = composeRule.onAllNodesWithText("Activity ", substring = true).fetchSemanticsNodes().size
+
     @Test
     fun `money Recent Activity header is plain text with See More under the rows`() {
-        setWallet(money = true)
+        setWallet(money = true, activities = rows(11))
         val header = composeRule.onNodeWithText("Recent Activity")
         header.assertExists()
         // A heading, not a control: no click action, nothing to tap.
         header.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         header.assertHasNoClickAction()
-        composeRule.onNodeWithText("See More").assertExists().assertHasClickAction()
-        val row = composeRule.onNodeWithText("Tipped Sally The Streamer").getBoundsInRoot()
+        composeRule.onNodeWithTag("money_see_more").assertExists().assertHasClickAction()
+        val row = composeRule.onNodeWithText("Activity 9").getBoundsInRoot()
         val seeMore = composeRule.onNodeWithTag("money_see_more").getBoundsInRoot()
         assertTrue(seeMore.top >= row.bottom, "See More under the last row, $row vs $seeMore")
     }
 
     @Test
     fun `See More opens the full activity history`() {
-        setWallet(money = true)
-        composeRule.onNodeWithText("See More").performClick()
+        setWallet(money = true, activities = rows(11))
+        composeRule.onNodeWithTag("money_see_more").performClick()
         assertEquals(WalletViewModel.Event.OpenScreen(AppRoute.Sheets.ActivityHistory), events.last())
     }
 
@@ -193,13 +200,38 @@ class GroupMoneyShellSpecTest {
     fun `money with no activity has no See More`() {
         setWallet(money = true, activities = emptyList())
         composeRule.onNodeWithText("No activity yet").assertExists()
-        composeRule.onNodeWithText("See More").assertDoesNotExist()
+        composeRule.onNodeWithTag("money_see_more").assertDoesNotExist()
+    }
+
+    @Test
+    fun `money with exactly ten rows and nothing behind them has no See More`() {
+        setWallet(money = true, activities = rows(10))
+        assertEquals(10, listedRows())
+        composeRule.onNodeWithTag("money_see_more").assertDoesNotExist()
+    }
+
+    @Test
+    fun `money with a row past the ten listed shows See More that reads as seeing all activity`() {
+        setWallet(money = true, activities = rows(11))
+        assertEquals(10, listedRows())
+        composeRule.onNodeWithText("Activity 10").assertDoesNotExist()
+        composeRule.onNodeWithTag("money_see_more").assertExists()
+        // The label stays "See More" on screen; a screen reader hears where it goes.
+        composeRule.onNodeWithContentDescription("See all activity").assertHasClickAction()
+    }
+
+    @Test
+    fun `money with a single row has no See More`() {
+        setWallet(money = true, activities = rows(1))
+        assertEquals(1, listedRows())
+        composeRule.onNodeWithTag("money_see_more").assertDoesNotExist()
     }
 
     @Test
     fun `the classic wallet keeps its tappable header and has no See More`() {
-        setWallet(money = false)
-        composeRule.onNodeWithText("See More").assertDoesNotExist()
+        setWallet(money = false, activities = rows(11))
+        assertEquals(3, listedRows())
+        composeRule.onNodeWithTag("money_see_more").assertDoesNotExist()
         composeRule.onNodeWithText("Recent").assertHasClickAction()
     }
 

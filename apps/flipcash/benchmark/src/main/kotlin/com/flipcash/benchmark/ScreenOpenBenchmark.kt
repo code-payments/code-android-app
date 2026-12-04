@@ -193,7 +193,11 @@ class ScreenOpenBenchmark {
         }
     }
 
-    /** What opens the full history: Money's See More button, or the classic wallet's tappable header. */
+    /**
+     * What opens the full history: Money's See More button, or the classic wallet's tappable header.
+     * Money draws the button only when the account has more than the ten rows it lists, so the
+     * benchmark account needs at least eleven activity entries.
+     */
     private fun MacrobenchmarkScope.historyEntry(): BySelector =
         if (device.hasObject(By.res("money_activity"))) By.res("money_see_more") else By.text(RECENT_ACTIVITY)
 

@@ -50,7 +50,9 @@ class ListScrollBenchmark {
         setup = {
             device.wait(Until.findObject(By.res("nav_wallet")), TIMEOUT)?.click()
             device.wait(Until.hasObject(By.res("wallet_content")), TIMEOUT)
-            // Money opens the history from its See More button; the classic wallet from the header.
+            // Money opens the history from its See More button, drawn only when the account has more
+            // than the ten rows it lists (so this account needs eleven or more entries); the classic
+            // wallet opens it from the header.
             val entry =
                 if (device.hasObject(By.res("money_activity"))) By.res("money_see_more") else By.text(RECENT_ACTIVITY)
             for (i in 0 until MAX_SCROLLS) {
@@ -61,7 +63,7 @@ class ListScrollBenchmark {
                     // Recomposed; the next pass re-finds it.
                 }
             }
-            checkNotNull(device.findObject(entry)) { "No way into $RECENT_ACTIVITY in the wallet" }.click()
+            checkNotNull(device.findObject(entry)) { "No way into $RECENT_ACTIVITY in the wallet (Money needs more than ten entries for See More)" }.click()
             device.wait(Until.hasObject(By.res("activity_history_list").hasChild(By.depth(1))), TIMEOUT)
         },
     )

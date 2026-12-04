@@ -8,6 +8,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.getcode.theme.CodeTheme
 
 // Desktop has no CodeButton: the label alone, still tappable.
@@ -29,12 +31,14 @@ internal actual fun MoneyActionButton(
 @Composable
 internal actual fun MoneySeeMoreButton(
     text: String,
+    contentDescription: String,
     modifier: Modifier,
     onClick: () -> Unit,
 ) = Box(
     modifier = modifier
         .fillMaxWidth()
         .clickable(onClick = onClick)
+        .semantics { this.contentDescription = contentDescription }
         .padding(vertical = CodeTheme.dimens.grid.x2),
     contentAlignment = Alignment.Center,
 ) {
