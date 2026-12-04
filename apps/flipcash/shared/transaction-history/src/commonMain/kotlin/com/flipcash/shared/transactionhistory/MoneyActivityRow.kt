@@ -36,8 +36,8 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
- * The Money tab's Recent Activity (node 13729:744): today's tappable header under the Money title,
- * then a [MoneyActivityRow] per entry.
+ * The Money tab's Recent Activity (node 13729:744): a plain-text header under the Money title,
+ * then a [MoneyActivityRow] per entry, then [seeMore] under the last row.
  *
  * One block rather than a list item per row, so the tab can stretch it over the height left under
  * its buttons: given a minimum height it fills it, and with more rows than that it grows past it.
@@ -45,8 +45,8 @@ import kotlin.time.Instant
  *
  * @param showEmpty Whether no rows means no activity. False while the feed is still a cache that
  *   has not heard from the server, so an established account is not told it has none.
- * @param headerModifier The header row's padding and click target, as [recentActivitySection]'s
- *   `modifier` is.
+ * @param seeMore The button under the last row that opens the full history. Drawn only once there
+ *   are rows: the empty state has nothing to see more of. A slot because the button is Android-only.
  * @param onItemClick Opens one entry's details; null leaves the rows inert.
  */
 @Composable
@@ -54,11 +54,15 @@ fun MoneyActivitySection(
     transactions: List<TransactionListItem>,
     showEmpty: Boolean,
     modifier: Modifier = Modifier,
-    headerModifier: Modifier = Modifier,
     onItemClick: ((TransactionListItem) -> Unit)? = null,
+    seeMore: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        RecentActivityHeader(title = CoreRes.string.title_moneyRecentActivity, modifier = headerModifier)
+        RecentActivityHeader(
+            title = CoreRes.string.title_moneyRecentActivity,
+            modifier = Modifier.padding(top = CodeTheme.dimens.grid.x4, bottom = CodeTheme.dimens.grid.x1),
+            showChevron = false,
+        )
         if (transactions.isEmpty()) {
             if (showEmpty) {
                 // Centred in whatever height the section was given below its header; at its own
@@ -77,6 +81,7 @@ fun MoneyActivitySection(
                     )
                 }
             }
+            seeMore?.invoke()
         }
     }
 }

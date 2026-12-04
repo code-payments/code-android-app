@@ -40,10 +40,11 @@ class WalletActivityPreviewTest {
     private fun rows(count: Int) = List(count) { mockk<TransactionListItem>(relaxed = true) }
 
     private val feedCoordinator: ActivityFeedCoordinator = mockk(relaxed = true) {
-        every { recentTransactions(limit = WalletViewModel.RECENT_PREVIEW_COUNT) } returns
-            flowOf(rows(WalletViewModel.RECENT_PREVIEW_COUNT))
-        every { recentTransactions(limit = WalletViewModel.MONEY_PREVIEW_COUNT) } returns
-            flowOf(rows(WalletViewModel.MONEY_PREVIEW_COUNT))
+        // One row past the size, so a screen can tell whether history lies past the rows it lists.
+        every { recentTransactions(limit = WalletViewModel.RECENT_PREVIEW_COUNT + 1) } returns
+            flowOf(rows(WalletViewModel.RECENT_PREVIEW_COUNT + 1))
+        every { recentTransactions(limit = WalletViewModel.MONEY_PREVIEW_COUNT + 1) } returns
+            flowOf(rows(WalletViewModel.MONEY_PREVIEW_COUNT + 1))
     }
 
     private val walletReveal: WalletRevealCoordinator = mockk(relaxed = true) {
@@ -66,19 +67,19 @@ class WalletActivityPreviewTest {
     )
 
     @Test
-    fun `the preview follows the size the screen asks for`() =
+    fun `the preview follows the size the screen asks for, plus one`() =
         runTest(mainCoroutineRule.dispatcher) {
             dispatchers = TestDispatchers(testScheduler)
             val vm = createViewModel()
             advanceUntilIdle()
-            assertEquals(WalletViewModel.RECENT_PREVIEW_COUNT, vm.stateFlow.value.transactions.size)
+            assertEquals(WalletViewModel.RECENT_PREVIEW_COUNT + 1, vm.stateFlow.value.transactions.size)
 
             vm.dispatchEvent(WalletViewModel.Event.OnActivityPreviewSizeChanged(WalletViewModel.MONEY_PREVIEW_COUNT))
             advanceUntilIdle()
-            assertEquals(WalletViewModel.MONEY_PREVIEW_COUNT, vm.stateFlow.value.transactions.size)
+            assertEquals(WalletViewModel.MONEY_PREVIEW_COUNT + 1, vm.stateFlow.value.transactions.size)
 
             vm.dispatchEvent(WalletViewModel.Event.OnActivityPreviewSizeChanged(WalletViewModel.RECENT_PREVIEW_COUNT))
             advanceUntilIdle()
-            assertEquals(WalletViewModel.RECENT_PREVIEW_COUNT, vm.stateFlow.value.transactions.size)
+            assertEquals(WalletViewModel.RECENT_PREVIEW_COUNT + 1, vm.stateFlow.value.transactions.size)
         }
 }

@@ -61,9 +61,10 @@ open class WalletViewModel @Inject constructor(
          */
         val receivedMoney: Boolean? = null,
         /**
-         * Preview of the most recent unified cross-token activity — at most [activityPreviewSize]
+         * Preview of the most recent unified cross-token activity — at most [activityPreviewSize] + 1
          * rows. The coordinator owns the mapping and enforces the limit; the full paged history is a
-         * separate dive-in screen.
+         * separate dive-in screen. The extra row is never listed: it is how a screen tells that
+         * history lies past the [activityPreviewSize] rows it lists.
          */
         val transactions: List<TransactionListItem> = emptyList(),
         /**
@@ -145,12 +146,13 @@ open class WalletViewModel @Inject constructor(
             .onEach { walletReveal.onDisplayed() }
             .launchIn(viewModelScope)
 
-        // Preview of recent activity, bounded by the coordinator to the size the screen asked for.
+        // Preview of recent activity, bounded by the coordinator to one row more than the screen asked
+        // for (see State.transactions).
         // Resubscribed when that changes, so flipping the Money layout on or off resizes it in place.
         stateFlow
             .map { it.activityPreviewSize }
             .distinctUntilChanged()
-            .flatMapLatest { rows -> feedCoordinator.recentTransactions(limit = rows) }
+            .flatMapLatest { rows -> feedCoordinator.recentTransactions(limit = rows + 1) }
             .onEach { dispatchEvent(Event.OnTransactionsUpdated(it)) }
             .launchIn(viewModelScope)
 

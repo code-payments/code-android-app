@@ -97,10 +97,10 @@ class ScreenOpenBenchmark {
         ScreenOpenMetric("activity", root = "activity_history_screen", content = "activity_row"),
         setup = {
             openTab("nav_wallet", "wallet_content")
-            scrollTo("wallet_content", By.text(RECENT_ACTIVITY))
+            scrollTo("wallet_content", historyEntry())
         },
     ) {
-        device.findObject(By.text(RECENT_ACTIVITY)).click()
+        device.findObject(historyEntry()).click()
         device.wait(Until.hasObject(By.res("activity_history_list").hasChild(By.depth(1))), OPEN_TIMEOUT)
         device.waitForIdle()
     }
@@ -192,6 +192,14 @@ class ScreenOpenBenchmark {
             "Chat \"$title\" did not open"
         }
     }
+
+    /**
+     * What opens the full history: Money's See More button, or the classic wallet's tappable header.
+     * Money draws the button only when the account has more than the ten rows it lists, so the
+     * benchmark account needs at least eleven activity entries.
+     */
+    private fun MacrobenchmarkScope.historyEntry(): BySelector =
+        if (device.hasObject(By.res("money_activity"))) By.res("money_see_more") else By.text(RECENT_ACTIVITY)
 
     private fun MacrobenchmarkScope.scrollTo(list: String, target: BySelector) {
         repeat(MAX_SCROLLS) {
