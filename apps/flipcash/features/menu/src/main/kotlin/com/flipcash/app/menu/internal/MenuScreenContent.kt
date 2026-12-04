@@ -239,7 +239,7 @@ private fun OwnProfileHeader(
                 // Only a named profile has something to share.
                 if (onShare != null) {
                     ProfileActionButton(
-                        icon = ImageVector.vectorResource(R.drawable.ic_share_os),
+                        icon = ImageVector.vectorResource(R.drawable.ic_central_share_os),
                         contentDescription = stringResource(R.string.action_share),
                         onClick = onShare,
                     )
@@ -272,7 +272,8 @@ private fun SettingsGear(
     val updateAvailable by LocalAppUpdater.current.optionalUpdate.collectAsStateWithLifecycle()
     ProfileBarButton(
         showDot = updateAvailable != null,
-        icon = R.drawable.ic_settings_outline,
+        icon = R.drawable.ic_central_settings_gear_2,
+        iconSize = 24.dp,
         contentDescription = stringResource(CoreR.string.title_settings),
         onClick = onClick,
         modifier = modifier,

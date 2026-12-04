@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
+import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,10 +81,9 @@ private fun TokenSelectorRow(
                 )
             }
 
-            Icon(
-                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x4),
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
+            FlipcashIcon(
+                icon = CentralIcon.chevronDownMedium,
+                size = 16.dp,
                 tint = CodeTheme.colors.textSecondary,
             )
         }

@@ -23,10 +23,10 @@ import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import org.jetbrains.compose.resources.painterResource
-import com.getcode.util.resources.Res
 import com.getcode.util.resources.painterForResId
-import com.getcode.util.resources.ic_dropdown
+import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -51,13 +51,13 @@ internal fun RowScope.AmountLeadingIcons(
         )
     }
     if (isClickable) {
-        Image(
+        FlipcashIcon(
+            icon = CentralIcon.chevronDownMedium,
             modifier = Modifier
                 .padding(end = CodeTheme.dimens.grid.x2)
-                .requiredSize(CodeTheme.dimens.grid.x5)
                 .align(CenterVertically),
-            painter = painterResource(Res.drawable.ic_dropdown),
-            contentDescription = ""
+            size = 16.dp,
+            tint = White,
         )
     } else {
         Spacer(modifier = Modifier.requiredWidth(CodeTheme.dimens.grid.x3))

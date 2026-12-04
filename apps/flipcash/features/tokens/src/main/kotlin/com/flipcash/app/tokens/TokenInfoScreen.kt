@@ -54,6 +54,7 @@ import com.getcode.navigation.results.navigateForResult
 import com.getcode.solana.keys.Mint
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarDefaults
+import com.getcode.util.resources.icons.CentralIcon
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.core.measured
 import com.getcode.ui.core.rememberAnimationScale
@@ -94,6 +95,7 @@ fun TokenInfoScreen(
 
     // The app bar chrome (back / title pill / share) is frosted "liquid glass" over the content
     // scrolling beneath it — [haze] is that content's blur source.
+    val dismissLeads = entry.presentation == TokenInfoPresentation.CardExpand
     val appBar: @Composable (HazeState?) -> Unit = { haze ->
         AppBarWithTitle(
             titleContent = {
@@ -107,11 +109,15 @@ fun TokenInfoScreen(
                 }
             },
             titleAlignment = Alignment.Start,
-            onBackIconClicked = { navigator.pop() },
-            // Currency-info is a modal dismiss, not a true back nav — lead with a close (✕). But when
-            // it was PUSHED onto the stack (e.g. drilled into from token discovery) it IS a back nav, so
-            // lead with a back arrow instead.
-            leadingDismiss = entry.presentation == TokenInfoPresentation.CardExpand,
+            // Currency-info is a modal dismiss, not a true back nav — lead with a Central close (✕). But
+            // when it was PUSHED onto the stack (e.g. drilled into from token discovery) it IS a back
+            // nav, so lead with a back arrow instead.
+            onBackIconClicked = if (dismissLeads) null else ({ navigator.pop() }),
+            leadingContent = {
+                if (dismissLeads) {
+                    AppBarDefaults.Close(hazeState = haze, glyph = CentralIcon.crossMedium) { navigator.pop() }
+                }
+            },
             hazeState = haze,
             endContent = {
                 state.token.dataOrNull?.let {

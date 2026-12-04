@@ -4,8 +4,7 @@ package com.flipcash.shared.chat.ui
 
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_shareProfile
-import com.getcode.util.resources.Res as UiRes
-import com.getcode.util.resources.ic_share_os
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.PaddingValues
@@ -178,7 +177,7 @@ internal fun ShareProfileWidgetBubble(
         title = displayName,
         subtitle = "@$username",
         buttonLabel = stringResource(Res.string.action_shareProfile),
-        buttonIcon = painterResource(UiRes.drawable.ic_share_os),
+        buttonIcon = painterResource(CentralIcon.shareOs.res),
         onClick = onShare,
         isFromSelf = isFromSelf,
         position = position,
@@ -302,7 +301,7 @@ internal fun WidgetCardBubble(
                         Icon(
                             painter = buttonIcon,
                             contentDescription = null,
-                            modifier = Modifier.size(CodeTheme.dimens.staticGrid.x5),
+                            modifier = Modifier.size(ShareProfileWidgetDefaults.BUTTON_ICON),
                         )
                     }
                     Text(
@@ -327,6 +326,8 @@ internal object ShareProfileWidgetDefaults {
     val AVATAR = 64.dp
     val SECTION_GAP = 18.dp
     val BUTTON_RADIUS = 6.dp
+    /** The button's Central glyph, the size iOS's card draws it. */
+    val BUTTON_ICON = 20.dp
     val LINE_GAP = 2.dp
 
     /** The card's outline: white at 8%, the nearest token to the design's 7%. */

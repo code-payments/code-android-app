@@ -82,7 +82,7 @@ I need a list item
 | Component | File | Use when | Notes |
 |---|---|---|---|
 | `CodeScaffold`, `ScaffoldBarPlacement` | `C/theme/CodeScaffold.kt` | every screen's top bar, bottom bar and content | `Inset` lays content between the bars; `Overlay` draws the bars over it and hands their heights in as padding |
-| `AppBarWithTitle`, `AppBarDefaults` | `A/components/TitleBar.kt` | a screen's top bar | `AppBarDefaults` holds the controls: `UpNavigation`, `Close`, `Add`, `Share`, `Leave`, `Settings`, `Overflow`, `Reset`, `Title`. Replaced by an M3 `TopAppBar` wrapper in 07 |
+| `AppBarWithTitle`, `AppBarDefaults` | `A/components/TitleBar.kt` | a screen's top bar | `AppBarDefaults` holds the controls: `UpNavigation`, `Close`, `Add`, `Share`, `Leave`, `Settings`, `Overflow`, `Reset`, `Title`. `Close(glyph = CentralIcon.crossMedium)` draws a Central ✕ where iOS moved to one (Currency Info); `Share` draws Central `shareOs`. Replaced by an M3 `TopAppBar` wrapper in 07 |
 | `AppBarWithLargeTitle` | `A/components/TitleBar.kt` | a tab home's title | becomes a collapsing large title in 07 |
 | `BottomBarContainer`, `BottomBarView` | `A/components/bars/BottomBarContainer.kt` | drawing `BottomBarManager` messages | the app hosts it once; screens call `BottomBarManager`. Its body becomes a tray in 11 |
 | `TopBarContainer` | `A/components/bars/TopBarContainer.kt` | drawing `TopBarManager` messages | hosted once |
@@ -107,6 +107,13 @@ I need a list item
 | `EmptyState` | `C/components/EmptyState.kt` | a list with nothing to list | centered title and caption |
 | `ConnectionStatus` | `C/components/ConnectionStatusComponent.kt` | showing connection state | |
 | `ContentRestrictedView` | `A/components/restrictions/RestrictionBlockingView.kt` | a screen blocked by a `RestrictionType` | |
+
+### Icons
+
+| Component | File | Use when | Notes |
+|---|---|---|---|
+| `FlipcashIcon`, `FlipcashIconDefaults` | `C/components/FlipcashIcon.kt` | any glyph from the Central set | `FlipcashIcon(icon, contentDescription = null, modifier, size = 24.dp, tint = LocalContentColor)` (M3 content colour). Decorative unless given a `contentDescription`; an icon-only control keeps its own label. Sizes are the tokens' 16, 18, 20, 22, 24 and 28 (`FlipcashIconDefaults.Sizes`); a glyph inline with small text keeps its iOS size (the encryption marker draws 12) |
+| `CentralIcon` | `ui/resources/src/commonMain/.../util/resources/icons/CentralIcon.kt` | naming a Central glyph | one entry per iOS `Icon` case, same name (`CentralIcon.shareOs`); `rawValue` is the iOS asset path, `res` the `ic_central_<snake_case>` vector (`Res.drawable` in common code, `R.drawable` in Android modules). Generated with the vectors by `scripts/central-icons/convert.sh` from the iOS SVGs; edit the script, not the files. Only the glyphs that point along the reading direction are `autoMirrored`: the `MIRRORED` set in `CentralIcons.java` (horizontal arrows and chevrons, share arrows, `send`, `paperPlaneTopRight`). Glyphs in system chrome are Material Symbols Rounded XML; add no new `Icons.*` |
 
 ### Text and amounts
 
@@ -166,7 +173,6 @@ Not in the code yet. Each PR moves its rows into the catalog above.
 | PR | Component | Where | Replaces |
 |---|---|---|---|
 | 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
-| 03 | `CentralIcon`, `FlipcashIcon` | `ui/resources`, `ui/components` commonMain | the Central-ish drawables |
 | 04 | Bundled variable Roboto; new type roles `textXL`, `textBody`, `textHeading`, `accessKey` | `ui/theme` | Avenir Next |
 | 05 | `FlipcashButton` (`Filled`, `Subtle`, `TextLink`, `Filled05`, `Icon`), `ButtonMetrics`, `Modifier.pressable` | `ui/components` commonMain, `ui/core` | `CodeButton` (kept as a deprecated shim). 56 dp, 40 dp compact; ripple only |
 | 06 | `Modifier.bottomEdgePadding()`, `bottomEdgePaddingUnderTextLink()` | `ui/core` | `navigationBarsPadding()` plus a grid padding |

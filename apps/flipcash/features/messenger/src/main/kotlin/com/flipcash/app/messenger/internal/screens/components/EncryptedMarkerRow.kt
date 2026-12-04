@@ -7,10 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -21,6 +17,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.unit.sp
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.features.messenger.R
@@ -52,10 +50,9 @@ internal fun EncryptedMarkerRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                modifier = Modifier.size(12.dp),
-                imageVector = Icons.Filled.Lock,
-                contentDescription = null,
+            FlipcashIcon(
+                icon = CentralIcon.lock,
+                size = GlyphSize,
                 tint = CodeTheme.colors.textSecondary,
             )
             Text(
@@ -66,15 +63,17 @@ internal fun EncryptedMarkerRow(
                 ),
                 color = CodeTheme.colors.textSecondary,
             )
-            Icon(
-                modifier = Modifier.size(14.dp),
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
+            FlipcashIcon(
+                icon = CentralIcon.chevronRightMedium,
+                size = GlyphSize,
                 tint = CodeTheme.colors.textSecondary,
             )
         }
     }
 }
+
+/** Both glyphs, the size iOS's marker draws them beside its 12sp label. */
+private val GlyphSize = 12.dp
 
 @Preview
 @PreviewWrapper(FlipcashThemeWrapper::class)

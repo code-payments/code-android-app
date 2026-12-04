@@ -43,18 +43,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.FlipCameraAndroid
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.draw.alpha
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -69,13 +61,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -111,6 +105,9 @@ private object CameraDefaults {
     val ControlBottom: Dp @Composable get() = ShutterBottom + (ShutterSize - ControlSize) / 2
 
     val ControlSpacing: Dp @Composable get() = CodeTheme.dimens.staticGrid.x2
+
+    /** Every control's glyph, the Central size iOS's camera draws. */
+    val GlyphSize: Dp = 22.dp
 }
 
 /** Which way the lens faces. The panel opens on [Back]. */
@@ -206,9 +203,10 @@ fun ChatCameraCard(
                 .clickable(role = Role.Button, onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+            FlipcashIcon(
+                icon = CentralIcon.arrowLeft,
                 contentDescription = stringResource(R.string.description_chatAttachBack),
+                size = CameraDefaults.GlyphSize,
                 tint = Color.White,
             )
         }
@@ -346,7 +344,7 @@ private fun CameraPreview(
                 ) {
                     if (hasFlash) {
                         CameraControl(
-                            icon = if (flashOn) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                            icon = if (flashOn) CentralIcon.lightningBolt else CentralIcon.lightningBoltOff,
                             description = stringResource(
                                 if (flashOn) R.string.action_chatFlashOff else R.string.action_chatFlashOn,
                             ),
@@ -356,7 +354,7 @@ private fun CameraPreview(
                     }
                     if (canFlip) {
                         CameraControl(
-                            icon = Icons.Filled.FlipCameraAndroid,
+                            icon = CentralIcon.arrowsRepeat,
                             description = stringResource(
                                 if (lens == ChatCameraLens.Back) {
                                     R.string.action_chatUseFrontCamera
@@ -375,7 +373,7 @@ private fun CameraPreview(
             }
             Box {
                 CameraControl(
-                    icon = if (controlsOpen) Icons.Filled.Close else Icons.Filled.MoreHoriz,
+                    icon = if (controlsOpen) CentralIcon.crossMedium else CentralIcon.dotGrid1x3Horizontal,
                     description = stringResource(
                         if (controlsOpen) R.string.action_chatHideCameraControls else R.string.action_chatMoreCameraControls,
                     ),
@@ -399,7 +397,7 @@ private fun CameraPreview(
 
 @Composable
 private fun CameraControl(
-    icon: ImageVector,
+    icon: CentralIcon,
     description: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -419,7 +417,12 @@ private fun CameraControl(
             transitionSpec = { fadeIn(ChatAnimations.swap) togetherWith fadeOut(ChatAnimations.swap) },
             label = "camera control icon",
         ) { glyph ->
-            Icon(imageVector = glyph, contentDescription = description, tint = Color.White)
+            FlipcashIcon(
+                icon = glyph,
+                contentDescription = description,
+                size = CameraDefaults.GlyphSize,
+                tint = Color.White,
+            )
         }
     }
 }
