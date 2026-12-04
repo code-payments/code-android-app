@@ -1,5 +1,6 @@
 package com.flipcash.shared.payments.request
 
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.services.controllers.ResolverController
@@ -69,6 +70,14 @@ class PaymentRequestPaymentDelegate @Inject constructor(
      * as they stand: the pay sheet's gate and fee line. Null with no rate for [amount]'s currency.
      */
     fun planCollection(amount: Fiat, paying: Token): CollectionFundingPlan? = funder.plan(amount, paying.address)
+
+    /**
+     * The USDC deposit that would let the balances as they stand pay a collection's [amount] in
+     * [paying], as the Deposit USDC route's payload; null when they cover it already. Used when the
+     * Google Pay top-up isn't offered.
+     */
+    fun collectionDepositSuggestion(amount: Fiat, paying: Token): DepositUsdcPurpose.Request? =
+        funder.depositSuggestion(amount, paying.address)
 
     /** What to order, in USD cents, to add [plan]'s top-up for [amount]; null with none or no rate. */
     fun collectionTopUpCents(plan: CollectionFundingPlan, amount: Fiat): Long? = funder.topUpUsdCents(plan, amount)

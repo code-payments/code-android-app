@@ -1,5 +1,6 @@
 package com.flipcash.shared.payments.request
 
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.FundingBalance
 import com.flipcash.app.tokens.FundingLeg
@@ -265,6 +266,10 @@ class CollectionFunder @Inject constructor(
 
     /** How [amount] would be paid in [paying] from the balances as they stand; null with no rate. */
     fun plan(amount: Fiat, paying: Mint): CollectionFundingPlan? = planner.plan(amount, paying)
+
+    /** The USDC deposit that would let the balances as they stand pay [amount]; see [CollectionFundingPlanner.depositSuggestion]. */
+    fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? =
+        planner.depositSuggestion(amount, paying)
 
     /** What to order for [plan]'s top-up of [amount], in USD cents; null with no top-up or no rate. */
     fun topUpUsdCents(plan: CollectionFundingPlan, amount: Fiat): Long? {

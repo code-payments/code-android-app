@@ -1,0 +1,53 @@
+package com.flipcash.app.tokens
+
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Rate
+
+/**
+ * The route payload for [this] suggestion: the figures as numbers and [usdRate] as the exact fraction
+ * it carries, so the card, the armed rate and the bill all read one snapshot.
+ */
+fun UsdcDepositSuggestion.toPurpose(currency: CurrencyCode, usdRate: Rational): DepositUsdcPurpose.Request =
+    DepositUsdcPurpose.Request(
+        currencyCode = currency.name,
+        rate = usdRate.toString(),
+        haveMinor = haveMinor,
+        addMinor = addMinor,
+        conversionFeesMinor = conversionFeesMinor,
+        priceBufferMicros = priceBufferMicros,
+        usdcMicros = usdcMicros,
+        sellsCommunityCurrency = sellsCommunityCurrency,
+        fxBufferApplied = fxBufferApplied,
+    )
+
+/** The suggestion this payload was made from. */
+fun DepositUsdcPurpose.Request.toSuggestion(): UsdcDepositSuggestion = UsdcDepositSuggestion(
+    haveMinor = haveMinor,
+    addMinor = addMinor,
+    conversionFeesMinor = conversionFeesMinor,
+    priceBufferMicros = priceBufferMicros,
+    usdcMicros = usdcMicros,
+    sellsCommunityCurrency = sellsCommunityCurrency,
+    fxBufferApplied = fxBufferApplied,
+)
+
+/** The Money tab's payload, in [currency] at [usdRate]. */
+fun moneyPurpose(currency: CurrencyCode, usdRate: Rational): DepositUsdcPurpose.Money =
+    DepositUsdcPurpose.Money(currencyCode = currency.name, rate = usdRate.toString())
+
+/**
+ * The Money tab's payload for the wallet's currency, or null when this rate can't be written as a
+ * fraction. USD is exactly 1/1; any other currency's rate is its per-dollar rate as a fraction.
+ */
+fun Rate.toMoneyPurpose(): DepositUsdcPurpose.Money? {
+    val usdRate = (if (currency == CurrencyCode.USD) Rational.parse("1") else Rational.fromDouble(fx))
+        ?: return null
+    return moneyPurpose(currency, usdRate)
+}
+
+/** The payload's currency, or null when the code is unknown. */
+fun DepositUsdcPurpose.currencyOrNull(): CurrencyCode? = CurrencyCode.tryValueOf(currencyCode)
+
+/** The payload's rate, or null when it isn't a positive fraction. */
+fun DepositUsdcPurpose.usdRateOrNull(): Rational? = Rational.parseFraction(rate)

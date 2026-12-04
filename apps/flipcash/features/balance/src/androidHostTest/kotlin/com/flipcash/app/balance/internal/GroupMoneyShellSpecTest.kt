@@ -140,10 +140,10 @@ class GroupMoneyShellSpecTest {
     }
 
     @Test
-    fun `Add Money opens today's deposit options`() {
+    fun `Add Money opens Deposit USDC directly`() {
         setWallet(money = true)
         composeRule.onNodeWithText("Add Money").performClick()
-        assertEquals(WalletViewModel.Event.PresentDepositOptions, events.last())
+        assertEquals(WalletViewModel.Event.PresentMoneyDeposit(Rate.oneToOne), events.last())
     }
 
     @Test

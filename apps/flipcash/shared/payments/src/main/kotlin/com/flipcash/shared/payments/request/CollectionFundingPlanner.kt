@@ -1,11 +1,17 @@
 package com.flipcash.shared.payments.request
 
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.FundingBalance
+import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.app.tokens.UsdcDepositSuggestionException
 import com.flipcash.app.tokens.planCollectionFunding
+import com.flipcash.app.tokens.suggestUsdcDeposit
+import com.flipcash.app.tokens.toPurpose
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.internal.extensions.fractionDigits
+import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.sellFeeBpsOrHouseRate
@@ -49,6 +55,37 @@ class CollectionFundingPlanner @Inject constructor(
             lastPaid = null,
             balances = balances,
         )
+
+    /**
+     * The USDC deposit that lets the balances as they stand pay [amount] in [paying], as the route
+     * payload the Deposit USDC screen opens with; null when they already cover it, there is no rate
+     * for the request's currency, or the amount can't be suggested for.
+     *
+     * Built from the same [balances] as [plan] and with no minimum top-up. The rate is the exact
+     * fraction the card, the armed wait and the bill all use: 1/1 for USD, else the request
+     * currency's per US dollar.
+     */
+    fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? {
+        val currency = amount.currencyCode
+        val rate = exchange.rateFor(currency) ?: return null
+        val isUsd = currency == CurrencyCode.USD
+        val usdRate = (if (isUsd) Rational.parse("1") else Rational.fromDouble(rate.fx)) ?: return null
+        val suggestion = try {
+            suggestUsdcDeposit(
+                amountMicros = amount.quarks,
+                minorDigits = currency.fractionDigits,
+                isUsd = isUsd,
+                usdRate = usdRate,
+                selected = paying.base58(),
+                lastPaid = null,
+                dollarsId = Mint.usdf.base58(),
+                balances = balances(rate),
+            )
+        } catch (_: UsdcDepositSuggestionException) {
+            null
+        }
+        return suggestion?.toPurpose(currency, usdRate)
+    }
 
     /**
      * Every held balance, valued in [rate]'s currency at full precision. The wallet keeps balances

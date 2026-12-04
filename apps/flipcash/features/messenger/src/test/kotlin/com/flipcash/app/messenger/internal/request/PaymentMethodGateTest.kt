@@ -1,0 +1,322 @@
+package com.flipcash.app.messenger.internal.request
+
+import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.paymentrequest.CollectionAmount
+import com.flipcash.services.models.paymentrequest.PaymentCollection
+import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
+import com.flipcash.services.models.paymentrequest.PaymentRequestText
+import kotlin.time.Instant
+import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.MainCoroutineRule
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
+import com.flipcash.app.messenger.internal.payment.StartChattingPayer
+import com.flipcash.app.tokens.FundingBalance
+import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.app.tokens.planCollectionFunding
+import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.request.CollectionTopUp
+import com.flipcash.shared.payments.request.CollectionTopUpLocks
+import com.flipcash.shared.payments.request.PaymentRequestPaymentDelegate
+import com.flipcash.shared.payments.request.PendingTopUpRecord
+import com.flipcash.shared.payments.request.ShareToPay
+import com.getcode.manager.BottomBarManager
+import com.getcode.opencode.controllers.TransactionController
+import com.getcode.opencode.exchange.Exchange
+import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.Rate
+import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.model.financial.usdf
+import com.getcode.solana.keys.Mint
+import com.getcode.util.resources.ResourceHelper
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+
+/**
+ * The Q4 gate: a collection that needs a top-up opens Select Payment Method only when the Coinbase
+ * onramp is known to be off, and opens the existing Google Pay path everywhere else (Q4), leaving
+ * a kept top-up's resume (Q6) and a non-collection request alone.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class PaymentMethodGateTest {
+
+    @get:Rule
+    var mainCoroutineRule = MainCoroutineRule(UnconfinedTestDispatcher())
+
+    private val payments = mockk<PaymentRequestPaymentDelegate>(relaxed = true)
+    private val payer = mockk<StartChattingPayer>(relaxed = true)
+    private val tokenCoordinator = mockk<TokenCoordinator>(relaxed = true)
+    private val exchange = mockk<Exchange>(relaxed = true)
+    private val userManager = mockk<UserManager>(relaxed = true)
+    private val transactionController = mockk<TransactionController>(relaxed = true)
+    private val resources = mockk<ResourceHelper>(relaxed = true)
+    private val owner = mockk<AccountCluster>(relaxed = true)
+    private val scopes = mutableListOf<CoroutineScope>()
+    private val store = InMemoryCollectionFundingStore()
+    private val rail = FakeCollectionTopUpRail(addDollars = {})
+    private val screens = mutableListOf<AppRoute>()
+
+    private val purpose = DepositUsdcPurpose.Request(
+        currencyCode = "USD",
+        rate = "1/1",
+        haveMinor = 0,
+        addMinor = 1_000,
+        conversionFeesMinor = 0,
+        priceBufferMicros = 0,
+        usdcMicros = 10_000_000,
+        sellsCommunityCurrency = false,
+        fxBufferApplied = false,
+    )
+
+    @Before
+    fun setUp() {
+        BottomBarManager.clear()
+        every { userManager.accountId } returns listOf<Byte>(1)
+        every { userManager.accountCluster } returns owner
+        every { owner.withTimelockForToken(any()) } returns owner
+        every { payer.observeSelectedToken() } returns flowOf(Token.usdf)
+        every { exchange.rateFor(any()) } returns Rate.oneToOne
+        every { transactionController.limits } returns MutableStateFlow(null)
+        every { tokenCoordinator.tokens } returns MutableStateFlow(listOf(Token.usdf))
+        every { tokenCoordinator.tokenBalances } returns flowOf(emptyList())
+        every { tokenCoordinator.currentBalance(Mint.usdf) } returns Fiat(quarks = 0, currencyCode = CurrencyCode.USD)
+        every { payments.lastPaidCollectionCurrency() } returns MutableStateFlow(null)
+        every { payments.planCollection(any(), any()) } returns planCollectionFunding(
+            amountMicros = 10_000_000,
+            minorDigits = 2,
+            minTopUpMicros = 5_000_000,
+            dollarsId = DOLLARS,
+            selected = null,
+            lastPaid = null,
+            balances = listOf(FundingBalance(DOLLARS, 0, 0)),
+        )
+        every { payments.collectionTopUpCents(any(), any()) } returns 1_000L
+        every { payments.collectionDepositSuggestion(any(), any()) } returns purpose
+        coEvery { payments.settleKeptConversions(any(), any()) } returns Result.success(false)
+    }
+
+    @After
+    fun tearDown() {
+        scopes.forEach { it.cancel() }
+        BottomBarManager.clear()
+    }
+
+    private fun ready(collection: Boolean = true, real: PaymentRequest? = null) = ShareToPay.Ready(
+        request = real ?: mockk(relaxed = true) {
+            every { id } returns REQUEST_ID
+            every { this@mockk.collection } returns if (collection) mockk(relaxed = true) else null
+        },
+        amount = Fiat(quarks = 10_000_000, currencyCode = CurrencyCode.USD),
+        intentId = mockk(relaxed = true),
+    ).also { coEvery { payments.prepare(any(), any()) } returns Result.success(it) }
+
+    private fun flow(): RequestPayFlow {
+        val scope = CoroutineScope(Dispatchers.Unconfined).also(scopes::add)
+        return RequestPayFlow(
+            scope = scope,
+            payments = payments,
+            topUp = CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks()),
+            payer = payer,
+            tokenCoordinator = tokenCoordinator,
+            transactionController = transactionController,
+            exchange = exchange,
+            userManager = userManager,
+            resources = resources,
+            analytics = RecordingAnalytics(),
+            openScreen = { screens += it },
+            verify = {},
+            onNothingToPay = {},
+            onPaid = {},
+            payRetryInterval = Duration.ZERO,
+        ).also { f -> scope.launch { f.token.collect {} } }
+    }
+
+    @Test
+    fun `onramp off with a suggestion opens Select Payment Method and orders no top-up`() {
+        ready()
+        every { payer.onRampIsOff() } returns true
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        val state = f.state.value
+        assertEquals(purpose, state.paymentMethod?.purpose)
+        assertFalse(state.open)
+        verify(exactly = 0) { payments.collectionTopUpCents(any(), any()) }
+    }
+
+    @Test
+    fun `a direct pay with the onramp off still asks how to pay`() {
+        ready()
+        every { payer.onRampIsOff() } returns true
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true, direct = true)
+
+        assertNotNull(f.state.value.paymentMethod)
+        assertFalse(f.state.value.open)
+    }
+
+    @Test
+    fun `the onramp not known to be off keeps the Google Pay path`() {
+        ready()
+        every { payer.onRampIsOff() } returns false
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertNull(f.state.value.paymentMethod)
+        assertTrue(f.state.value.open)
+    }
+
+    @Test
+    fun `onramp off with balances that cover the request keeps the legacy path`() {
+        ready()
+        every { payer.onRampIsOff() } returns true
+        every { payments.collectionDepositSuggestion(any(), any()) } returns null
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertNull(f.state.value.paymentMethod)
+        assertTrue(f.state.value.open)
+    }
+
+    @Test
+    fun `a kept top-up resumes instead of asking how to pay`() {
+        ready()
+        every { payer.onRampIsOff() } returns true
+        store.topUps[REQUEST_ID] = PendingTopUpRecord(
+            orderId = "order",
+            usdCents = 1_000,
+            baselineDollarsMicros = 0,
+            payingCurrency = null,
+        )
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertNull(f.state.value.paymentMethod)
+    }
+
+    @Test
+    fun `a request that is not a collection never asks for a deposit suggestion`() {
+        ready(collection = false)
+        every { payer.onRampIsOff() } returns true
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertNull(f.state.value.paymentMethod)
+        verify(exactly = 0) { payments.collectionDepositSuggestion(any(), any()) }
+    }
+
+    @Test
+    fun `Deposit USDC opens the screen with the suggestion and closes the sheet`() {
+        ready()
+        every { payer.onRampIsOff() } returns true
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+
+        f.depositUsdc()
+
+        assertEquals(listOf<AppRoute>(AppRoute.Transfers.DepositUsdc(purpose)), screens)
+        assertNull(f.state.value.paymentMethod)
+    }
+
+    @Test
+    fun `Pay Another Way closes the sheet and opens the requester's DM with the draft`() {
+        val requester = List<Byte>(16) { 1 }
+        val chat = ChatId(ByteArray(32) { 3 })
+        ready(real = collectionRequest(requester, chat))
+        every { payer.onRampIsOff() } returns true
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+
+        f.payAnotherWay("Maya Lin")
+
+        assertEquals(
+            listOf<AppRoute>(
+                AppRoute.Messaging.PendingDm(
+                    recipient = requester,
+                    recipientName = "Maya Lin",
+                    rosterProof = chat,
+                    draft = "Hey, can I send you the $10.00 another way?",
+                )
+            ),
+            screens,
+        )
+        assertNull(f.state.value.paymentMethod)
+    }
+
+    @Test
+    fun `Pay Another Way with the sheet closed does nothing`() {
+        val f = flow()
+
+        f.payAnotherWay("Maya Lin")
+
+        assertTrue(screens.isEmpty())
+    }
+
+    private fun collectionRequest(creator: List<Byte>, chat: ChatId) = PaymentRequest(
+        id = REQUEST_ID,
+        creator = creator,
+        createdAt = Instant.fromEpochMilliseconds(0),
+        status = PaymentRequestStatus.Open,
+        closedAt = null,
+        version = 1,
+        kind = PaymentRequest.Kind.GroupCollection(
+            chatId = chat,
+            collection = PaymentCollection(
+                text = PaymentRequestText.Plain("", ""),
+                currency = CurrencyCode.USD,
+                endsAt = null,
+                amount = CollectionAmount.Fixed(Fiat(quarks = 10_000_000, currencyCode = CurrencyCode.USD)),
+            ),
+        ),
+    )
+
+    @Test
+    fun `Cancel closes Select Payment Method`() {
+        ready()
+        every { payer.onRampIsOff() } returns true
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+
+        f.cancelPaymentMethod()
+
+        assertNull(f.state.value.paymentMethod)
+        assertTrue(screens.isEmpty())
+    }
+
+    private companion object {
+        const val DOLLARS = "dollars"
+        val REQUEST_ID = listOf<Byte>(2)
+    }
+}

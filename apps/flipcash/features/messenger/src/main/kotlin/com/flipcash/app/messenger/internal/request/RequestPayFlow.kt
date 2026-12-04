@@ -6,12 +6,18 @@ import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.core.tokens.FundingSource
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.ResourceCollectionFundingStrings
+import com.flipcash.app.tokens.ResourceUsdcDepositStrings
+import com.flipcash.app.tokens.UsdcDepositSuggestionFormatter
+import com.flipcash.app.tokens.currencyOrNull
+import com.flipcash.app.tokens.toSuggestion
+import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.solana.keys.base58
 import com.flipcash.app.core.tokens.brandedName
 import com.flipcash.app.tokens.TokenCoordinator
@@ -103,6 +109,8 @@ internal class RequestPayFlow(
     private val onPaid: () -> Unit = {},
     /** The wait before a payment that failed after a top-up is tried again. */
     private val payRetryInterval: Duration = 2.seconds,
+    /** Where Pay Another Way goes: the pending DM, or the requester's existing one with the draft in it. */
+    private val payAnotherWayRoute: suspend (AppRoute.Messaging.PendingDm) -> AppRoute = { it },
 ) {
     data class State(
         val requestId: ID? = null,
@@ -134,6 +142,19 @@ internal class RequestPayFlow(
          * to the button, which has no short state of its own.
          */
         val direct: Boolean = false,
+        /**
+         * Select Payment Method is up in place of the swipe sheet: the balances can't cover the
+         * collection and the onramp isn't offered, so the way to pay is a deposit or another way
+         * (deposit-USDC spec, Q4). Null otherwise.
+         */
+        val paymentMethod: PaymentMethod? = null,
+    )
+
+    /** What Select Payment Method draws and hands to the Deposit USDC route. */
+    data class PaymentMethod(
+        val purpose: DepositUsdcPurpose.Request,
+        /** "You have {have}. Add {add} to pay.", above the rows; null when the balances hold nothing. */
+        val balanceLine: String?,
     )
 
     private val _state = MutableStateFlow(State())
@@ -342,6 +363,27 @@ internal class RequestPayFlow(
         // nothing new is ordered. The sheet shows the currency it was picked for, so a tap after
         // a wait that timed out pays in it too.
         val kept = topUp.kept(found.request.id)
+        // No onramp to top up with: a short balance is covered by a deposit, not Google Pay. A
+        // kept top-up is resumed as before, since it was ordered while the onramp was offered.
+        if (kept == null) {
+            paymentMethodFor(found.amount, token)?.let { method ->
+                ready = found
+                collectionPick.value = null
+                _state.update {
+                    it.copy(
+                        preparing = false,
+                        open = false,
+                        direct = false,
+                        progress = LoadingSuccessState(),
+                        amount = found.amount,
+                        creator = found.request.creator,
+                        funding = true,
+                        paymentMethod = method,
+                    )
+                }
+                return
+            }
+        }
         val withoutSheet = direct &&
             (kept != null || payments.planCollection(found.amount, token)?.fundedByTopUpAlone == true)
         ready = found
@@ -501,6 +543,10 @@ internal class RequestPayFlow(
                 val plan = payments.planCollection(found.amount, token)
                 if (plan == null || plan.payableWithoutTopUp) {
                     pay(found, token, owner)
+                    return@exclusive
+                }
+                paymentMethodFor(found.amount, token)?.let { method ->
+                    showPaymentMethod(method)
                     return@exclusive
                 }
                 val seen = payments.collectionTopUpCents(plan, found.amount) ?: run {
@@ -684,6 +730,59 @@ internal class RequestPayFlow(
         _state.update { it.copy(progress = LoadingSuccessState(), finishing = false, open = true, direct = false) }
     }
 
+    /**
+     * Select Payment Method for a collection the balances can't cover, or null when the onramp can
+     * top it up or the balances do cover it. [PaymentMethod.purpose] is the suggestion the Deposit
+     * USDC screen shows and the wait restates a deposit with.
+     */
+    private fun paymentMethodFor(amount: Fiat, token: Token): PaymentMethod? {
+        if (!payer.onRampIsOff()) return null
+        val purpose = payments.collectionDepositSuggestion(amount, token) ?: return null
+        val currency = purpose.currencyOrNull() ?: return null
+        val line = UsdcDepositSuggestionFormatter(
+            currency = currency,
+            minorDigits = currency.fractionDigits,
+            strings = ResourceUsdcDepositStrings(resources),
+        ).balanceLine(purpose.toSuggestion())
+        return PaymentMethod(purpose = purpose, balanceLine = line)
+    }
+
+    /** The swipe sheet gives way to Select Payment Method, with nothing ordered. */
+    private fun showPaymentMethod(method: PaymentMethod) {
+        _state.update {
+            it.copy(
+                progress = LoadingSuccessState(),
+                finishing = false,
+                open = false,
+                direct = false,
+                paymentMethod = method,
+            )
+        }
+    }
+
+    /** Select Payment Method's "Deposit USDC": the sheet closes, then the deposit screen opens. */
+    fun depositUsdc() {
+        val method = _state.value.paymentMethod ?: return
+        dismiss()
+        openScreen(AppRoute.Transfers.DepositUsdc(method.purpose))
+    }
+
+    /**
+     * Select Payment Method's "Pay Another Way": the sheet closes, then the requester's DM opens
+     * with a draft that states the amount. Nothing is sent and no chat made until the payer sends.
+     */
+    fun payAnotherWay(recipientName: String) {
+        if (_state.value.paymentMethod == null) return
+        // Read before dismiss() drops the request.
+        val dm = ready?.request?.let { PayAnotherWay.dm(it, recipientName) }
+        dismiss()
+        if (dm == null) return
+        scope.launch { openScreen(payAnotherWayRoute(dm)) }
+    }
+
+    /** Select Payment Method's Cancel, or a tap outside it. */
+    fun cancelPaymentMethod() = dismiss()
+
     /** Closes the sheet mid top-up, where [dismiss] would wait for the spinner. */
     private fun close() {
         stopTopUp()
@@ -771,6 +870,7 @@ internal class RequestPayFlow(
                 funding = false,
                 finishing = false,
                 direct = false,
+                paymentMethod = null,
             )
         }
         // After the sheet's state, so no frame replans the open sheet from the balances left.

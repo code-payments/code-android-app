@@ -83,6 +83,7 @@ import com.getcode.navigation.extensions.getActivityScopedViewModel
 import com.getcode.navigation.results.rememberNavResultStateRegistry
 import com.getcode.navigation.scenes.ModalBottomSheetSceneStrategy
 import com.flipcash.app.tokens.LocalTransactionNotificationPrompt
+import com.flipcash.app.tokens.ui.DepositReceiptHost
 import com.getcode.navigation.scrim.LocalScrimController
 import com.getcode.navigation.scrim.ScrimController
 import com.getcode.theme.CodeTheme
@@ -244,6 +245,11 @@ internal fun App(
                                                 deepLink = null
                                             }
                                         )
+
+                                        // The "You deposited" bill for a USDC deposit that lands while
+                                        // the user is anywhere. A screen that hosts its own bill is in
+                                        // front of this one and presents it instead.
+                                        DepositReceiptHost(global = true)
 
                                         // The scrim + bill overlay are hosted per-entry by
                                         // NavBillOverlayEntryDecorator (added to the AppNavHost

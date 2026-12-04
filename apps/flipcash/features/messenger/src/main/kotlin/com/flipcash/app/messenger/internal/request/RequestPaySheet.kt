@@ -117,7 +117,22 @@ internal fun RequestPaySheet(
     onPickCollectionCurrency: (Mint) -> Unit = {},
     funding: CollectionFundingUi? = null,
     onAddAndPay: () -> Unit = {},
+    onDepositUsdc: () -> Unit = {},
+    onPayAnotherWay: (recipientName: String) -> Unit = {},
+    onCancelPaymentMethod: () -> Unit = {},
 ) {
+    // Select Payment Method takes the swipe sheet's place when the balances can't cover a
+    // collection and there is no onramp to top it up with.
+    pay.paymentMethod?.let { method ->
+        val requester = memberName(members[pay.creator])
+        PaymentMethodSheet(
+            balanceLine = method.balanceLine,
+            requesterName = firstName(requester),
+            onDepositUsdc = onDepositUsdc,
+            onPayAnotherWay = { onPayAnotherWay(requester) },
+            onDismiss = onCancelPaymentMethod,
+        )
+    }
     val held = remember { HeldPayFrame() }
     // Bumped once a closed sheet has slid down: the next open gets a sheet state of its own, since
     // a caller's hide() leaves its state hidden for good.

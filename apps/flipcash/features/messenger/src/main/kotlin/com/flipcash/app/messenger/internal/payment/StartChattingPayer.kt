@@ -70,6 +70,13 @@ internal interface StartChattingPayer {
     suspend fun depositRoute(): AppRoute?
 
     /**
+     * True only when the Coinbase onramp is known to be off for this account. False while the
+     * server flags are still loading, so an account that does get the onramp never sees the
+     * deposit-USDC path in that window.
+     */
+    fun onRampIsOff(): Boolean
+
+    /**
      * Pays [fee] to [recipient] from the selected token, the payment that opens the DM with them.
      *
      * [origin] is the profile the payment was made from, and decides what the payment is: a tip
@@ -135,6 +142,8 @@ internal class DefaultStartChattingPayer @Inject constructor(
             showCancel = true,
         )
     }
+
+    override fun onRampIsOff(): Boolean = purchaseMethodController.state.value.coinbaseOnRampOff
 
     override suspend fun depositRoute(): AppRoute? {
         analytics.track(AddMoneyEvents.opened(AddMoneySource.CHAT))

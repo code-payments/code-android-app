@@ -1,10 +1,12 @@
 package com.flipcash.services.models.chat
 
+import com.getcode.opencode.model.core.ID
+
 /**
  * Parameters for starting a new chat. The variant selects the kind of chat created.
  *
- * Only group chats (public or private) are creatable through StartChat today; DM chats are opened by resolving a
- * [ChatId] instead and come into existence on the server the first time a message is sent.
+ * Group chats (public or private) and DMs are creatable through StartChat. A DM can also be opened by resolving a
+ * [ChatId], and then comes into existence on the server the first time a message is sent.
  */
 sealed interface StartChatParameters {
     /** Parameters for creating a group chat. */
@@ -40,5 +42,17 @@ sealed interface StartChatParameters {
         val picture: BlobId? = null,
         /** The blob holding the ORIGINAL cover picture. Optional; must be owned by the caller and READY. */
         val coverPicture: BlobId? = null,
+    ) : StartChatParameters
+
+    /**
+     * Parameters for starting a DM with [recipient]. The DM is free of the tip fee when [rosterProof] is a
+     * private group both the caller and [recipient] belong to; otherwise the server answers DENIED. A DM
+     * opened this way never offers a payment return.
+     */
+    data class Dm(
+        /** The user to message. */
+        val recipient: ID,
+        /** The private group both users belong to, as proof the DM may start free of the tip fee. */
+        val rosterProof: ChatId,
     ) : StartChatParameters
 }

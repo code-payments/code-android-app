@@ -50,6 +50,7 @@ import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.currency.RegionSelectionScreen
 import com.flipcash.app.deposit.DepositFlowScreen
+import com.flipcash.app.deposit.UsdcDepositRoute
 import com.flipcash.app.invite.InviteContactScreen
 import com.flipcash.app.messenger.ChatFlowScreen
 import com.flipcash.app.tokens.internal.CommunityChatsScreen
@@ -57,6 +58,7 @@ import com.flipcash.app.messenger.CurrencySendScreen
 import com.flipcash.app.messenger.internal.screens.profile.GroupInviteScreen
 import com.flipcash.app.messenger.E2eeLearnMoreScreen
 import com.flipcash.app.messenger.MuteChatScreen
+import com.flipcash.app.messenger.PendingDmScreen
 import com.flipcash.app.messenger.MuteChatsScreen
 import com.flipcash.app.messenger.SilenceUserScreen
 import com.flipcash.app.messenger.ProfileScreen
@@ -182,6 +184,7 @@ internal fun appEntryProvider(
     annotatedEntry<AppRoute.Messaging.GroupInvite> { key -> GroupInviteScreen(key.secret) }
     annotatedEntry<AppRoute.Messaging.Profile> { key -> ProfileScreen(key.address, key.origin) }
     annotatedEntry<AppRoute.Messaging.NewChat> { NewChatScreen() }
+    annotatedEntry<AppRoute.Messaging.PendingDm> { key -> PendingDmScreen(key) }
     annotatedEntry<AppRoute.Messaging.ArchivedChats> { ArchivedChatsScreen() }
     annotatedEntry<AppRoute.Messaging.Search> {
         // The field grows out of the nav bar's search button as the keyboard rises; see SearchMorph.
@@ -271,6 +274,9 @@ internal fun appEntryProvider(
     // Transfers
     annotatedEntry<AppRoute.Transfers.Deposit> { key ->
         DepositFlowScreen(route = key, resultStateRegistry = resultStateRegistry)
+    }
+    annotatedEntry<AppRoute.Transfers.DepositUsdc> { key ->
+        UsdcDepositRoute(purpose = key.purpose)
     }
     annotatedEntry<AppRoute.Transfers.Withdrawal> { key ->
         WithdrawalFlowScreen(route = key, resultStateRegistry = resultStateRegistry)
