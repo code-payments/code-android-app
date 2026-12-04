@@ -20,8 +20,7 @@ import com.getcode.navigation.flow.flowSharedViewModel
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.view.LoadingSuccessState
 import kotlin.time.Duration.Companion.minutes
 
@@ -81,27 +80,25 @@ internal fun ProcessingContent(
                     )
                 }
 
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = CodeTheme.dimens.inset)
                         .padding(bottom = CodeTheme.dimens.grid.x2)
                         .navigationBarsPadding(),
                     text = text,
-                    buttonState = ButtonState.Filled,
                     onClick = {
                         flowNavigator.exitWithResult(CurrencyCreatorResult.Success())
                     },
                 )
             } else if (state.processingState.error) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = CodeTheme.dimens.inset)
                         .padding(bottom = CodeTheme.dimens.grid.x2)
                         .navigationBarsPadding(),
                     text = stringResource(R.string.action_ok),
-                    buttonState = ButtonState.Filled,
                     onClick = {
                         flowNavigator.exitWithResult(CurrencyCreatorResult.Canceled)
                     },
