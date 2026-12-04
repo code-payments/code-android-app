@@ -27,8 +27,8 @@ import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.shared.permissions.R
 import com.flipcash.app.analytics.LocalAnalytics
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -47,16 +47,15 @@ fun NotificationRationalePermissionContent(
                     .padding(bottom = CodeTheme.dimens.grid.x3),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CodeButton(
+                FlipcashButton(
                     onClick = { context.launchAppSettings() },
                     text = stringResource(R.string.action_openSettings),
-                    buttonState = ButtonState.Filled,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = CodeTheme.dimens.inset),
                 )
 
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = CodeTheme.dimens.grid.x2)
@@ -70,7 +69,7 @@ fun NotificationRationalePermissionContent(
                     } else {
                         stringResource(R.string.action_imSure)
                     },
-                    buttonState = ButtonState.Subtle,
+                    style = FlipcashButtonStyle.TextLink,
                 )
             }
         }

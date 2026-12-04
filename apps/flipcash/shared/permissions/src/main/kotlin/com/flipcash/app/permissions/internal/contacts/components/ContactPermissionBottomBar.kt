@@ -13,8 +13,8 @@ import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.flipcash.app.permissions.ContactAccessHandle
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.util.resources.LocalResources
 
 @Composable
@@ -33,7 +33,7 @@ internal fun ContactPermissionBottomBar(
             .padding(bottom = CodeTheme.dimens.grid.x3),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        CodeButton(
+        FlipcashButton(
             onClick = { accessHandle.launch() },
             text = if (canSkip) {
                 stringResource(R.string.action_giveAccessToContacts)
@@ -43,14 +43,13 @@ internal fun ContactPermissionBottomBar(
             isLoading = isLoading,
             isSuccess = isSuccess,
             enabled = !isLoading && !isSuccess,
-            buttonState = ButtonState.Filled,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = CodeTheme.dimens.inset),
         )
 
         if (canSkip) {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = CodeTheme.dimens.grid.x2)
@@ -75,7 +74,7 @@ internal fun ContactPermissionBottomBar(
                     )
                 },
                 text = stringResource(R.string.action_notNow),
-                buttonState = ButtonState.Subtle,
+                style = FlipcashButtonStyle.TextLink,
             )
         }
     }
