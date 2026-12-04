@@ -33,10 +33,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.material.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -75,6 +71,8 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
@@ -676,11 +674,10 @@ private fun SearchField(
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = Icons.Filled.Search,
-            contentDescription = null,
+        FlipcashIcon(
+            icon = CentralIcon.magnifyingGlass,
+            size = 22.dp,
             tint = CodeTheme.colors.textSecondary,
-            modifier = Modifier.size(20.dp),
         )
         Box(
             modifier = Modifier
@@ -705,13 +702,12 @@ private fun SearchField(
             )
         }
         if (state.text.isNotEmpty()) {
-            Icon(
-                imageVector = Icons.Filled.Cancel,
+            FlipcashIcon(
+                icon = CentralIcon.circleXFilled,
                 contentDescription = stringResource(R.string.action_clearEmojiSearch),
+                size = 22.dp,
                 tint = CodeTheme.colors.textSecondary,
-                modifier = Modifier
-                    .size(20.dp)
-                    .unboundedClickable { state.clearText() },
+                modifier = Modifier.unboundedClickable { state.clearText() },
             )
         }
     }

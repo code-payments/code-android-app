@@ -3,7 +3,6 @@ package com.flipcash.app.messenger.internal.screens.components
 import android.net.Uri
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.activity.compose.BackHandler
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.mutableIntStateOf
@@ -86,6 +85,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
 import com.flipcash.shared.chat.ui.ChatAnimations
@@ -516,10 +517,10 @@ internal fun UserControlBottomBar(
                                                         },
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    Icon(
-                                                        modifier = Modifier.size(CodeTheme.dimens.staticGrid.x4),
-                                                        imageVector = Icons.Outlined.Add,
+                                                    FlipcashIcon(
+                                                        icon = CentralIcon.plusLarge,
                                                         contentDescription = stringResource(CoreR.string.description_chatAttachMenu),
+                                                        size = 22.dp,
                                                         tint = CodeTheme.colors.textMain,
                                                     )
                                                 }

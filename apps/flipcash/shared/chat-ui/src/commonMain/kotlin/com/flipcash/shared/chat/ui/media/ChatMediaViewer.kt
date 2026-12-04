@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.Text
@@ -47,18 +49,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
 import com.flipcash.shared.chat.reactions.ReactionStrip
 import com.flipcash.shared.chat.ui.QuickReactionStrip
 import com.getcode.ui.components.glass.floatingGlass
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.automirrored.filled.Reply
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.AddReaction
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -390,7 +386,7 @@ fun ChatMediaViewer(
                 .testTag(VIEWER_BOTTOM_SCRIM_TAG),
         )
         ViewerButton(
-            icon = Icons.Filled.Close,
+            icon = CentralIcon.crossMedium,
             description = stringResource(Res.string.description_chatMediaClose),
             enabled = interactive,
             visible = chromeVisible,
@@ -440,7 +436,7 @@ fun ChatMediaViewer(
             ViewerPill(hazeState) {
                 if (onReact != null) {
                     ViewerPillButton(
-                        icon = Icons.Outlined.AddReaction,
+                        icon = CentralIcon.emojiAddReaction,
                         emoji = ownReactions,
                         description = reactDescription(ownReactions),
                         // Nothing to show until the strip's inputs have loaded.
@@ -451,7 +447,7 @@ fun ChatMediaViewer(
                 }
                 if (onReply != null) {
                     ViewerPillButton(
-                        icon = Icons.AutoMirrored.Filled.Reply,
+                        icon = CentralIcon.arrowShareLeft,
                         description = stringResource(Res.string.action_reply),
                         enabled = interactive && chromeVisible,
                         tag = VIEWER_REPLY_TAG,
@@ -461,7 +457,7 @@ fun ChatMediaViewer(
             }
             ViewerPill(hazeState) {
                 ViewerPillButton(
-                    icon = Icons.Outlined.Download,
+                    icon = CentralIcon.arrowWallDown,
                     description = stringResource(Res.string.description_chatMediaSave),
                     enabled = fullImageLoaded && interactive && chromeVisible,
                     tag = VIEWER_SAVE_TAG,
@@ -469,7 +465,7 @@ fun ChatMediaViewer(
                 )
                 if (onForward != null) {
                     ViewerPillButton(
-                        icon = ForwardArrow,
+                        icon = CentralIcon.arrowShareRight,
                         description = stringResource(Res.string.action_forwardMessage),
                         enabled = interactive && chromeVisible,
                         tag = VIEWER_FORWARD_TAG,
@@ -504,7 +500,7 @@ private fun pullBy(delta: Offset, external: ((Offset) -> Unit)?, own: (Offset) -
 
 @Composable
 private fun ViewerButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: CentralIcon,
     description: String,
     enabled: Boolean,
     visible: Boolean,
@@ -524,13 +520,17 @@ private fun ViewerButton(
             .floatingGlass(hazeState)
             .testTag(tag),
     ) {
-        Icon(
-            imageVector = icon,
+        FlipcashIcon(
+            icon = icon,
             contentDescription = description,
+            size = ViewerGlyphSize,
             tint = Color.White.copy(alpha = if (enabled) 1f else 0.4f),
         )
     }
 }
+
+/** Every chrome glyph's size, the Central size iOS's viewer draws. */
+private val ViewerGlyphSize = 22.dp
 
 /** The capsule behind a group of bottom buttons: frosted glass over the photo, as the viewer's other chrome. */
 @Composable
@@ -545,7 +545,7 @@ private fun ViewerPill(hazeState: HazeState, content: @Composable () -> Unit) {
 
 @Composable
 private fun ViewerPillButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: CentralIcon,
     description: String,
     enabled: Boolean,
     tag: String,
@@ -574,9 +574,10 @@ private fun ViewerPillButton(
             .semantics { contentDescription = description }
             .testTag(tag),
     ) {
-        Icon(
-            imageVector = icon,
+        FlipcashIcon(
+            icon = icon,
             contentDescription = description,
+            size = ViewerGlyphSize,
             tint = Color.White.copy(alpha = if (enabled) 1f else 0.4f),
         )
     }

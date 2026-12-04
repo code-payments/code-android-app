@@ -40,10 +40,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
-import org.jetbrains.compose.resources.painterResource
-import com.getcode.util.resources.Res
 import com.getcode.util.resources.painterForResId
-import com.getcode.util.resources.ic_dropdown
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -316,14 +315,13 @@ internal fun AmountTextAnimated(
                 contentDescription = ""
             )
             if (isClickable) {
-                Image(
-                    modifier = Modifier
-                        .width(CodeTheme.dimens.grid.x4),
-                    painter = painterResource(Res.drawable.ic_dropdown),
-                    contentDescription = ""
+                FlipcashIcon(
+                    icon = CentralIcon.chevronDownMedium,
+                    size = 16.dp,
+                    tint = contentColor,
                 )
             } else {
-                Spacer(Modifier.requiredWidth(CodeTheme.dimens.grid.x4))
+                Spacer(Modifier.requiredWidth(16.dp))
             }
         }
 

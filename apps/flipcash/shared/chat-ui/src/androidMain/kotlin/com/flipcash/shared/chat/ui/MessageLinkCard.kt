@@ -30,7 +30,8 @@ import com.flipcash.core.resources.label_messageLink_someone
 import com.flipcash.core.resources.label_messageLink_tipped
 import com.flipcash.core.resources.label_messageLink_you
 import com.flipcash.core.resources.subtitle_chatMemberCount
-import com.getcode.util.resources.ic_chevron_right
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,7 +48,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -55,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -268,11 +267,10 @@ private fun IdentityRow(name: String, meta: String?, opens: Boolean, avatar: @Co
             }
         }
         if (opens) {
-            Icon(
-                painter = painterResource(com.getcode.util.resources.Res.drawable.ic_chevron_right),
-                contentDescription = null,
+            FlipcashIcon(
+                icon = CentralIcon.chevronRightMedium,
+                size = MessageLinkCardDefaults.CHEVRON_SIZE,
                 tint = MessageLinkCardDefaults.CHEVRON,
-                modifier = Modifier.size(MessageLinkCardDefaults.CHEVRON_WIDTH, MessageLinkCardDefaults.CHEVRON_HEIGHT),
             )
         }
     }
@@ -464,9 +462,7 @@ internal object MessageLinkCardDefaults {
     val THUMBNAIL_RADIUS = 8.dp
     val BAR_HEIGHT = 10.dp
     val BUTTON_HEIGHT = 44.dp
-    /** SF's chevron.right at 13 semibold is about 7 by 12. */
-    val CHEVRON_WIDTH = 7.dp
-    val CHEVRON_HEIGHT = 12.dp
+    val CHEVRON_SIZE = 16.dp
     const val BODY_LINES = 4
 
     val nameStyle: TextStyle

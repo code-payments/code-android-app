@@ -1,7 +1,6 @@
 package com.flipcash.app.messenger.internal.screens.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,12 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,18 +19,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.flipcash.shared.chat.ui.media.ComposerChipRemoveButton
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import coil3.compose.AsyncImage
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.hazeBlur
-import dev.chrisbanes.haze.blur.materials.HazeMaterials
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import com.flipcash.app.messenger.internal.link.ComposerLinkPreviewState
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
@@ -62,15 +52,12 @@ internal fun ComposerLinkCard(
         is ComposerLinkPreviewState.Ready ->
             stringResource(R.string.description_chatLinkPreview, state.host, state.title)
     }
-    // The card is the haze's source, so the remove button frosts whatever sits under it.
-    val hazeState = rememberHazeState()
     Box(modifier.fillMaxWidth()) {
         Box(Modifier.testTag(COMPOSER_LINK_CARD_TAG)) {
             Row(
                 modifier = Modifier
                     .widthIn(max = MaxCardWidth)
                     .clip(RoundedCornerShape(CardCorner))
-                    .hazeSource(hazeState)
                     .background(Color.Black.copy(alpha = 0.25f))
                     .padding(grid.x3)
                     // Keeps the text clear of the remove button in the top-end corner.
@@ -112,7 +99,12 @@ internal fun ComposerLinkCard(
                     }
                 }
             }
-            RemoveButton(onRemove, hazeState, Modifier.align(Alignment.TopEnd))
+            // Inside the card's top-end corner, the same button a photo chip carries.
+            ComposerChipRemoveButton(
+                label = stringResource(R.string.description_chatLinkPreviewRemove),
+                onClick = onRemove,
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
         }
     }
 }
@@ -131,7 +123,6 @@ private fun HostText(host: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Thumbnail(state: ComposerLinkPreviewState) {
-    val grid = CodeTheme.dimens.staticGrid
     Box(
         modifier = Modifier
             .size(ImageSize)
@@ -153,11 +144,10 @@ private fun Thumbnail(state: ComposerLinkPreviewState) {
                     Spinner()
                 }
             }
-            else -> Icon(
-                imageVector = Icons.Filled.Link,
-                contentDescription = null,
+            else -> FlipcashIcon(
+                icon = CentralIcon.chainLink4,
+                size = 24.dp,
                 tint = Color.White.copy(alpha = 0.6f),
-                modifier = Modifier.size(grid.x5),
             )
         }
     }
@@ -170,28 +160,6 @@ private fun Spinner() {
         color = Color.White,
         modifier = Modifier.size(CodeTheme.dimens.staticGrid.x4),
     )
-}
-
-@Composable
-private fun RemoveButton(onRemove: () -> Unit, hazeState: HazeState, modifier: Modifier) {
-    val grid = CodeTheme.dimens.staticGrid
-    // Inside the card's top-end corner, the size of a photo chip's remove button.
-    Box(
-        modifier = modifier
-            .padding(grid.x1)
-            .size(grid.x4)
-            .clip(CircleShape)
-            .hazeBlur(HazeInput.Sources(hazeState), HazeMaterials.ultraThin(containerColor = Color.Black))
-            .clickable(role = Role.Button, onClick = onRemove),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Close,
-            contentDescription = stringResource(R.string.description_chatLinkPreviewRemove),
-            tint = Color.White,
-            modifier = Modifier.size(grid.x2),
-        )
-    }
 }
 
 private val ImageSize = 44.dp

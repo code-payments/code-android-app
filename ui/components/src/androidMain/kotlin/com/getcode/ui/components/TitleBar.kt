@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.getcode.util.resources.icons.CentralIcon
 import com.getcode.navigation.core.LocalCodeNavigator
 import dev.chrisbanes.haze.HazeState
 import com.getcode.navigation.flow.FlowDismissStyle
@@ -55,6 +56,9 @@ object AppBarDefaults {
         )
 
     internal val IconSize = 20.dp
+
+    /** A Central glyph's size in a bar control, the size iOS's bar draws it. */
+    internal val CentralGlyphSize = 22.dp
 
     // The bar's own height and the padding its leading and trailing slots put around a control.
     // Named because [leadingControlTouchOutset] has to agree with [TopAppBarBase] on both.
@@ -111,20 +115,33 @@ object AppBarDefaults {
         }
     }
 
+    /**
+     * A ✕ that calls [onClick]. Given a [glyph], it draws that Central glyph at [CentralGlyphSize]
+     * instead of Material's ✕, for the screens whose iOS counterpart moved to Central.
+     */
     @Composable
-    fun Close(modifier: Modifier = Modifier, hazeState: HazeState? = null, onClick: () -> Unit) {
+    fun Close(
+        modifier: Modifier = Modifier,
+        hazeState: HazeState? = null,
+        glyph: CentralIcon? = null,
+        onClick: () -> Unit,
+    ) {
         CircularIconButton(
             modifier = modifier,
             hazeState = hazeState,
             onClick = onClick,
             testTag = "action_close"
         ) { size ->
-            Icon(
-                imageVector = Icons.Outlined.Close,
-                contentDescription = "",
-                tint = Color.White,
-                modifier = Modifier.requiredSize(size),
-            )
+            if (glyph != null) {
+                FlipcashIcon(icon = glyph, contentDescription = "", size = CentralGlyphSize, tint = Color.White)
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "",
+                    tint = Color.White,
+                    modifier = Modifier.requiredSize(size),
+                )
+            }
         }
     }
 
@@ -164,12 +181,12 @@ object AppBarDefaults {
             hazeState = hazeState,
             onClick = onClick,
             testTag = "action_share"
-        ) { size ->
-            Icon(
-                painter = painterResource(R.drawable.ic_remote_send),
+        ) { _ ->
+            FlipcashIcon(
+                icon = CentralIcon.shareOs,
                 contentDescription = "",
+                size = CentralGlyphSize,
                 tint = Color.White,
-                modifier = Modifier.requiredSize(size),
             )
         }
     }

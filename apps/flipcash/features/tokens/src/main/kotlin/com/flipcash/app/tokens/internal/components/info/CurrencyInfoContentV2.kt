@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -50,6 +49,8 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -434,21 +435,20 @@ private fun CurrencyActionTiles(
     ) {
         currencyActionTiles(tokenMint, isHeld).forEach { tile ->
             val (label, icon) = when (tile) {
-                CurrencyActionTile.Send -> R.string.action_send to R.drawable.ic_currency_send
-                CurrencyActionTile.Buy -> R.string.action_buy to R.drawable.ic_currency_buy
-                CurrencyActionTile.BuyIn -> R.string.action_buyIn to R.drawable.ic_currency_buy
-                CurrencyActionTile.Transactions -> R.string.action_transactions to R.drawable.ic_currency_transactions
-                CurrencyActionTile.More -> R.string.action_more to R.drawable.ic_more_horizontal
+                CurrencyActionTile.Send -> R.string.action_send to CentralIcon.send
+                CurrencyActionTile.Buy -> R.string.action_buy to CentralIcon.arrowDown
+                CurrencyActionTile.BuyIn -> R.string.action_buyIn to CentralIcon.arrowDown
+                CurrencyActionTile.Transactions -> R.string.action_transactions to CentralIcon.history
+                CurrencyActionTile.More -> R.string.action_more to CentralIcon.dotGrid1x3Horizontal
             }
             ActionTile(
                 modifier = Modifier.weight(1f),
                 label = stringResource(label),
                 icon = {
-                    Icon(
-                        painter = painterResource(icon),
-                        contentDescription = null,
+                    FlipcashIcon(
+                        icon = icon,
+                        size = 28.dp,
                         tint = CodeTheme.colors.textMain,
-                        modifier = Modifier.size(CodeTheme.dimens.staticGrid.x5),
                     )
                 },
                 onClick = {
@@ -491,7 +491,7 @@ private fun ActionTile(
         verticalArrangement = Arrangement.Center,
     ) {
         icon()
-        Spacer(Modifier.height(CodeTheme.dimens.grid.x2))
+        Spacer(Modifier.height(12.dp))
         // Medium 12, line height 1.4, in textMain (node 11622:1610): "Transactions" fits one line.
         Text(
             text = label,

@@ -73,6 +73,7 @@ import com.flipcash.app.tokens.internal.components.info.CurrencyInfoContentV2
 import com.flipcash.app.tokens.internal.components.info.CurrencyInfoTitlePill
 import com.flipcash.app.tokens.ui.TokenInfoViewModel
 import com.getcode.ui.components.AppBarDefaults
+import com.getcode.util.resources.icons.CentralIcon
 import com.getcode.ui.components.AppBarWithTitle
 import dev.chrisbanes.haze.rememberHazeState
 import com.getcode.opencode.model.financial.LocalFiat
@@ -466,9 +467,11 @@ fun CurrencyInfoExpansion(
                         }
                     },
                     titleAlignment = Alignment.Start,
-                    onBackIconClicked = onCollapse,
-                    leadingDismiss = true,
                     hazeState = hazeState,
+                    // A modal dismiss, not a back: a Central ✕ in the leading slot.
+                    leadingContent = {
+                        AppBarDefaults.Close(hazeState = hazeState, glyph = CentralIcon.crossMedium) { onCollapse() }
+                    },
                     endContent = {
                         if (!state.isCashReserve) {
                             AppBarDefaults.Share(hazeState = hazeState) {
