@@ -22,8 +22,8 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.solana.keys.Mint
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -44,20 +44,19 @@ internal fun UsdcDepositInformationScreen(showOtherOptions: Boolean) {
                     .padding(bottom = CodeTheme.dimens.grid.x2)
                     .navigationBarsPadding(),
             ) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth(),
-                    buttonState = ButtonState.Filled,
                     text = stringResource(R.string.action_next),
                 ) {
                     flowNavigator.navigateTo(DepositStep.Destination(Mint.usdc))
                 }
 
                 if (showOtherOptions) {
-                    CodeButton(
+                    FlipcashButton(
                         modifier = Modifier
                             .fillMaxWidth(),
-                        buttonState = ButtonState.Subtle,
+                        style = FlipcashButtonStyle.TextLink,
                         text = stringResource(R.string.action_depositOtherCurrencies),
                     ) {
                         flowNavigator.navigateTo(DepositStep.SelectToken)
