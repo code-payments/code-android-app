@@ -1,5 +1,8 @@
 package com.getcode.ui.components.glass
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +34,17 @@ object FloatingChrome {
      */
     val horizontalInset: Dp
         @Composable get() = CodeTheme.dimens.staticGrid.x5
+
+    /**
+     * The spring the floating chrome moves on: the tab bar's selected pill, and the selection bar
+     * rising as the tab bar sinks. In iOS's terms a 0.31 s settle with no bounce; it is Compose's
+     * `StiffnessMediumLow`, so the selection bar keeps pace with the list inset under the tab bar.
+     */
+    fun <T> slideSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow,
+        visibilityThreshold = visibilityThreshold,
+    )
 }
 
 /**

@@ -4,6 +4,7 @@ package com.flipcash.app.tipping
 import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
+import com.flipcash.app.tipping.internal.components.ChatSelectionBottomBar
 import com.flipcash.app.tipping.internal.components.ChatSelectionTopBar
 import com.flipcash.app.tipping.internal.components.SelectionArchiveAction
 import com.flipcash.services.models.chat.ChatId
@@ -31,15 +32,15 @@ import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.rememberDynamicAccent
 import com.getcode.ui.components.AppBarDefaults
-import com.getcode.ui.components.AppBarWithLargeTitle
+import com.getcode.ui.components.LargeTitleTopAppBar
+import androidx.compose.material3.TopAppBarScrollBehavior
 import com.getcode.ui.components.toast.LocalFloatingToastHost
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The "Chats" root tab: tip DMs and groups under the standard centred screen title (flush start on
- * Group Money's Groups tab; see [ChatsTitleBar]), with no dismiss affordance (the root nav bar is
- * the chrome). The tip card lives on the "You" tab.
+ * The "Chats" root tab: tip DMs and groups under a collapsing large title (see [ChatsTitleBar]),
+ * with no dismiss affordance (the root nav bar is the chrome). The tip card lives on the "You" tab.
  *
  * Wires [ChatsScreenContent] to the Android view model, the navigator and the root toast host.
  */
@@ -91,12 +92,21 @@ fun ChatsScreen() {
         onToggleRead = { chat -> viewModel.toggleRead(chat.chatId) },
         onStartSelection = viewModel::startSelection,
         onToggleSelection = viewModel::toggleSelection,
-        topBar = {
+        topBar = { titleScroll ->
             // Select mode takes the bar over, as a message selection does in a chat.
             ChatSelectionTopBar(
                 selectionActions = if (state.isSelecting) state.selectionActions else null,
-                archiveAction = SelectionArchiveAction.Archive,
                 onClose = viewModel::endSelection,
+                label = "chat list bar",
+            ) {
+                ChatsTitleBar(scrollBehavior = titleScroll)
+            }
+        },
+        // Select mode's actions, in the hidden tab bar's place.
+        bottomBar = {
+            ChatSelectionBottomBar(
+                selectionActions = if (state.isSelecting) state.selectionActions else null,
+                archiveAction = SelectionArchiveAction.Archive,
                 onRead = viewModel::readSelection,
                 onMute = {
                     viewModel.muteSelection()?.let { (ids, types) ->
@@ -105,25 +115,27 @@ fun ChatsScreen() {
                 },
                 onUnmute = viewModel::unmuteSelection,
                 onArchive = { archiveWithUndo(viewModel.archiveSelection()) },
-                label = "chat list bar",
-            ) {
-                ChatsTitleBar()
-            }
+            )
         },
     )
 }
 
 /**
- * The chat list's title bar outside select mode. The Groups tab has no "…" menu: its title sits
- * flush start with Add alone at the end (frame 1-01, node 13729:420), and a long press on a row is
- * the way into select mode. The Money tab draws its title through the same bar, so switching tabs
- * leaves it in place.
+ * The chat list's title bar outside select mode: a large title that collapses into the bar as the
+ * list scrolls ([scrollBehavior], from [ChatsScreenContent]), as iOS's Chat title does. The Groups
+ * tab has no "…" menu: Add sits alone at the end (frame 1-01, node 13729:420), and a long press on
+ * a row is the way into select mode. The Money tab draws its title through the same bar, so
+ * switching tabs leaves it in place.
  */
 @Composable
-internal fun ChatsTitleBar() {
-    AppBarWithLargeTitle(
+internal fun ChatsTitleBar(
+    scrollBehavior: TopAppBarScrollBehavior? = null,
+) {
+    LargeTitleTopAppBar(
         title = stringResource(Res.string.title_tabGroups),
-        endContent = { ChatsAddAction() },
+        scrollBehavior = scrollBehavior,
+        titleTestTag = "chat_list_title",
+        actions = { ChatsAddAction() },
     )
 }
 

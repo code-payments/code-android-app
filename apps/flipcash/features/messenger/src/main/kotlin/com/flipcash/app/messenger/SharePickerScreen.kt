@@ -9,7 +9,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -118,7 +117,6 @@ fun SharePickerScreen() {
             modifier = Modifier.fillMaxWidth(),
             title = stringResource(R.string.title_shareToChat),
             titleAlignment = Alignment.CenterHorizontally,
-            contentPadding = PaddingValues(16.dp),
             endContent = { AppBarDefaults.Close(onClick = { navigator.pop() }) },
         )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

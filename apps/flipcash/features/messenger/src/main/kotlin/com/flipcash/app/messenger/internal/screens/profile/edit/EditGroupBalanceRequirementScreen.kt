@@ -1,10 +1,8 @@
 package com.flipcash.app.messenger.internal.screens.profile.edit
 
 import android.os.Parcelable
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,7 +22,7 @@ import com.flipcash.shared.amountentry.AmountEntryScreen
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.components.CircularIconButton
+import com.getcode.ui.components.AppBarDefaults
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -85,18 +83,16 @@ internal fun EditGroupBalanceRequirementScreen(
                 onBackIconClicked = { flowNavigator.back() },
                 endContent = {
                     if (state.canRemove) {
-                        CircularIconButton(
+                        AppBarDefaults.IconAction(
                             onClick = {
                                 if (state.processingState.isIdle) {
                                     viewModel.dispatchEvent(EditGroupBalanceRequirementViewModel.Event.RemoveClicked)
                                 }
                             },
-                        ) { size ->
+                        ) {
                             Icon(
-                                modifier = Modifier.requiredSize(size),
                                 painter = painterResource(com.getcode.util.resources.R.drawable.ic_delete),
                                 contentDescription = stringResource(R.string.action_remove),
-                                tint = Color.White,
                             )
                         }
                     }

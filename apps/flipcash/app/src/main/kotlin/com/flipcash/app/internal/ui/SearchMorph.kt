@@ -10,12 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Icon
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
@@ -47,8 +42,10 @@ import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.navigation.asNavBarTab
 import com.getcode.navigation.core.CodeNavigator
-import com.getcode.ui.components.glass.floatingGlass
-import dev.chrisbanes.haze.HazeState
+import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.ui.components.glass.floatingSurface
+import com.getcode.util.resources.icons.CentralIcon
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -60,7 +57,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * The nav bar's search button growing into Search's field, and back.
  *
  * The button lives in the root nav bar and the field in the Search entry, so they are in different
- * parts of the tree. [fraction] runs from the button (0) to the field (1): the root draws a glass pill
+ * parts of the tree. [fraction] runs from the button (0) to the field (1): the root draws a pill
  * between the two ([Overlay]), the button fades out at the start and the field fades in at the end.
  *
  * The keyboard cues it. Opening waits for the keyboard to start rising, then grows the pill over
@@ -178,7 +175,7 @@ internal class SearchMorph(private val navigator: CodeNavigator) {
     /** The nav bar's search button: measured for the morph, and faded out as it starts. */
     fun Modifier.morphButton(): Modifier = this
         .onGloballyPositioned { buttonRect = it.boundsInRoot() }
-        // The pill takes the button's place, in the same glass and with the same glyph, as soon as
+        // The pill takes the button's place, on the same surface and with the same glyph, as soon as
         // the morph starts.
         .graphicsLayer { alpha = if (fraction.value > 0f) 0f else 1f }
 
@@ -204,11 +201,11 @@ internal class SearchMorph(private val navigator: CodeNavigator) {
     fun chromeShown(): Boolean = remember { derivedStateOf { fraction.value < 1f } }.value
 
     /**
-     * The pill between the button and the field, in the same glass as the button. Place it above the
+     * The pill between the button and the field, on the button's tonal surface. Place it above the
      * nav content and the bar, filling the root.
      */
     @Composable
-    fun Overlay(hazeState: HazeState?) {
+    fun Overlay() {
         rootScope = rememberCoroutineScope()
         val drawing by remember {
             derivedStateOf { fraction.value > 0f && fraction.value < 1f && buttonRect != Rect.Zero && fieldRect != Rect.Zero }
@@ -232,18 +229,17 @@ internal class SearchMorph(private val navigator: CodeNavigator) {
                     }
                     // Hands over to the field as it fades in.
                     .graphicsLayer { alpha = 1f - fieldAlpha(fraction.value) }
-                    .floatingGlass(hazeState),
+                    .floatingSurface(),
             ) {
                 // The button's glyph, kept at the pill's leading edge: centred while the pill is the
                 // button's circle, and where the field's own magnifier sits once it is the field.
                 BoxWithConstraints(Modifier.fillMaxHeight()) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = Color.White,
+                    FlipcashIcon(
+                        icon = CentralIcon.magnifyingGlass,
+                        size = SearchIconSize,
+                        tint = CodeTheme.colors.textMain,
                         modifier = Modifier
-                            .padding(start = ((maxHeight - PillIconSize) / 2).coerceAtLeast(0.dp))
-                            .size(PillIconSize)
+                            .padding(start = ((maxHeight - SearchIconSize) / 2).coerceAtLeast(0.dp))
                             .align(Alignment.CenterStart),
                     )
                 }
@@ -274,9 +270,6 @@ private fun fieldAlpha(fraction: Float): Float =
 
 private const val FieldFadeStart = 0.8f
 
-/** The nav bar search button's glyph size, so the pill starts as that button. */
-private val PillIconSize = 28.dp
-
 /** Finishes the morph once the keyboard stops driving it. No bounce, so it never overshoots. */
 private val SettleSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
@@ -291,3 +284,6 @@ private val MorphSpec = tween<Float>(durationMillis = 420, easing = FastOutSlowI
  * (about 630 ms on the Pixel 10 emulator).
  */
 private val KeyboardOpenWait = 1200.milliseconds
+
+/** The tab glyphs' size, so the search glyph sits level with them. */
+internal val SearchIconSize = 28.dp

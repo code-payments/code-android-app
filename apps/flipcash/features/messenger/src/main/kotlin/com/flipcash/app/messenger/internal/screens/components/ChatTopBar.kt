@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -48,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -79,7 +79,6 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.extraLarge
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.components.CircularIconButton
 import com.getcode.ui.core.expandedTouchTarget
 import com.getcode.ui.core.measured
 import com.getcode.ui.core.noRippleClickable
@@ -200,15 +199,13 @@ private sealed interface TopBarMode {
 private fun EditingBar(dispatch: (ChatViewModel.Event) -> Unit) {
     AppBarWithTitle(
         leftIcon = {
-            CircularIconButton(
+            AppBarDefaults.IconAction(
                 onClick = { dispatch(ChatViewModel.Event.CancelEdit) },
                 testTag = "action_cancel_edit_from_bar",
-            ) { size ->
+            ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    painter = painterResource(R.drawable.ic_symbol_arrow_back),
                     contentDescription = stringResource(R.string.action_cancelEdit),
-                    tint = Color.White,
-                    modifier = Modifier.requiredSize(size),
                 )
             }
         },
@@ -515,15 +512,13 @@ private fun MessageSelectionBar(
 
     AppBarWithTitle(
         leftIcon = {
-            CircularIconButton(
+            AppBarDefaults.IconAction(
                 onClick = { dispatch(ChatViewModel.Event.ClearMessageSelection) },
                 testTag = "action_clear_message_selection",
-            ) { size ->
+            ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    painter = painterResource(R.drawable.ic_symbol_arrow_back),
                     contentDescription = stringResource(R.string.action_clearMessageSelection),
-                    tint = Color.White,
-                    modifier = Modifier.requiredSize(size),
                 )
             }
         },
@@ -556,25 +551,22 @@ private data class MessageAction(
 /**
  * The share of the actions' slot they may occupy before the rest collapse into the overflow.
  *
- * A share rather than a slot count, so the answer tracks the screen: at 40dp a button and 10dp
- * between them, every phone width fits the three actions another participant's message offers, and
+ * A share rather than a slot count, so the answer tracks the screen: at a 48dp M3 icon button each,
+ * side by side, every phone width fits the three actions another participant's message offers, and
  * the two extra on your own collapse into the menu.
  *
  * It is a ceiling, not a width — the row is laid out to its contents, so a bar leaving the budget
- * unspent is no wider for it. The figure only has to clear three buttons and their two gaps, 140dp,
- * on the narrowest phone worth supporting. 0.35 did not, and the miss was small enough to look like
- * it should have worked: the slot is the bar less the app bar's 5dp either side, so a 400dp device
- * budgets against 390dp and lands on 136.5dp — three and a half short of three buttons, with most
- * of the bar standing empty and copy and report in a menu.
+ * unspent is no wider for it. The figure only has to clear three buttons, 144dp, on the narrowest
+ * phone worth supporting: the slot is the bar less M3's 4dp either side, so a 320dp device budgets
+ * against 312dp and lands on 156dp.
  */
 private const val ActionBudgetFraction = 0.5f
 
 /**
  * What the bar spends besides the title and the actions, inside the actions' slot: the back
- * button (40dp) in its 5dp-padded slot, and the app bar's content padding, which [TopAppBarBase]
- * takes twice on each side (10dp × 4).
+ * button's 48dp target and M3's 4dp gap either side of the title.
  */
-private val TitleChrome = 50.dp + 40.dp
+private val TitleChrome = 48.dp + 8.dp
 
 /**
  * How many actions stay as icons in a [barWidth] slot. Extracted so the widths that decide it can
@@ -600,10 +592,10 @@ private fun MessageActions(
 ) {
     if (actions.isEmpty() && overflowOnly.isEmpty()) return
 
-    // Both match what the app bar itself uses, so the budget is measured in the widths that will
-    // actually be laid out.
-    val buttonSize = CodeTheme.dimens.staticGrid.x8
-    val spacing = CodeTheme.dimens.grid.x2
+    // Both match what the app bar itself lays out (M3 icon buttons, side by side), so the budget is
+    // measured in the widths that will actually be used.
+    val buttonSize = 48.dp
+    val spacing = 0.dp
 
     BoxWithConstraints {
         val capacity = inlineActionCapacity(maxWidth, buttonSize, spacing, reservedWidth)
@@ -621,13 +613,8 @@ private fun MessageActions(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             inline.forEach { action ->
-                CircularIconButton(onClick = action.onClick, testTag = action.testTag) { size ->
-                    Icon(
-                        imageVector = action.icon,
-                        contentDescription = action.label,
-                        tint = Color.White,
-                        modifier = Modifier.requiredSize(size),
-                    )
+                AppBarDefaults.IconAction(onClick = action.onClick, testTag = action.testTag) {
+                    Icon(imageVector = action.icon, contentDescription = action.label)
                 }
             }
             MessageOverflow(actions.drop(inline.size), overflowOnly)

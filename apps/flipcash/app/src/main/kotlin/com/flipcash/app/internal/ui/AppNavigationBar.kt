@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onSizeChanged
@@ -199,7 +198,6 @@ internal fun AppNavigationBar(
     visibility: AppNavigationBarVisibility,
     searchMorph: SearchMorph,
     modifier: Modifier = Modifier,
-    hazeState: HazeState? = null,
 ) {
     // The shell decides which tabs the pill draws. A Scanner or You home is not one of them, so it
     // falls back below.
@@ -277,7 +275,6 @@ internal fun AppNavigationBar(
                                     // Tab bar semantics: swap the current screen (single backstack).
                                     navigator.replaceAll(button.destinationRoute())
                                 },
-                                hazeState = hazeState,
                                 avatar = avatar,
                                 shell = shell,
                                 leftAligned = leftAligned,

@@ -342,14 +342,13 @@ internal fun AppContent(
             // the end of the fade, so an invisible bar can't be tapped. See AppNavigationBar.
             visibility = barVisibility,
             searchMorph = searchMorph,
-            hazeState = hazeState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .measured { if (it.height > tabBarHeight.value) tabBarHeight.value = it.height },
         )
 
         // The search button's glass growing into Search's field, over everything below it.
-        searchMorph.Overlay(hazeState)
+        searchMorph.Overlay()
 
         // Top of the app, over the status bar and the camera cutout, so it shows on any screen.
         ReactionAlertHost(controller = reactionAlerts, hazeState = hazeState)

@@ -9,6 +9,7 @@ import com.flipcash.core.resources.action_moneySeeMore
 import com.flipcash.core.resources.action_moneySeeMoreDescription
 import com.flipcash.core.resources.action_withdraw
 import com.flipcash.core.resources.label_currencyCount
+import com.flipcash.core.resources.title_tabWallet
 import com.getcode.util.resources.ic_chevron_right
 import com.getcode.util.resources.Res as UiRes
 import org.jetbrains.compose.resources.pluralStringResource
@@ -26,11 +27,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -81,8 +79,12 @@ import com.flipcash.shared.transactionhistory.MoneyActivitySection
 import com.flipcash.shared.transactionhistory.recentActivitySection
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.LargeTitleTopAppBar
 import com.getcode.ui.components.TopScrollEdge
 import com.getcode.ui.core.drawnMarker
+import com.getcode.ui.components.rememberLargeTitleScrollBehavior
+import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.theme.ScaffoldBarPlacement
@@ -96,7 +98,7 @@ fun WalletScreen(
     viewModel: WalletViewModel,
     tokenViewModel: SelectTokenViewModel,
     money: Boolean = false,
-    topBar: @Composable () -> Unit = {},
+    topBar: @Composable (TopAppBarScrollBehavior) -> Unit = {},
 ) {
     val balanceState by viewModel.stateFlow.collectAsStateWithLifecycle()
     val tokenState by tokenViewModel.stateFlow.collectAsStateWithLifecycle()
@@ -110,7 +112,8 @@ fun WalletScreen(
 }
 
 /**
- * @param topBar The Money tab's title bar, drawn only when [money]. The wallet has no title bar.
+ * @param topBar The Money tab's title bar, drawn only when [money] and handed the large title's
+ * scroll behavior. The wallet draws its own large "Wallet" title.
  */
 @Composable
 internal fun WalletScreenContent(
@@ -118,7 +121,7 @@ internal fun WalletScreenContent(
     tokenState: SelectTokenViewModel.State,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     money: Boolean = false,
-    topBar: @Composable () -> Unit = {},
+    topBar: @Composable (TopAppBarScrollBehavior) -> Unit = {},
 ) {
     // Time-to-full-display for a logged-in launch. This tab is where the app lands, and the gate
     // below means "landed" is not the same frame as "composed" -- registering a reporter here holds
@@ -139,26 +142,27 @@ internal fun WalletScreenContent(
         )
     }
 
-    if (!money) {
-        // The wallet's header starts 96 dp down, so the list never needed to clear the status bar.
-        WalletBody(
-            balanceState = balanceState,
-            tokenState = tokenState,
-            dispatchEvent = dispatchEvent,
-            money = false,
-            listState = listState,
-            listTop = CodeTheme.dimens.inset,
-        )
-        return
-    }
-
     // Pinned the way the Groups tab pins its bar: the list runs the full height and passes under the
     // bar, blurring into it (TopScrollEdge), and at rest starts clear of it. The bar sits outside the
     // loading gate, so the title is in place before the balance is.
     val hazeState = rememberHazeState()
+    // The tab's large title collapses as the tab scrolls and comes back at its top: Money's from
+    // [topBar], the wallet's "Wallet" (every tab home has one, redesign plan §0).
+    val titleScroll = rememberLargeTitleScrollBehavior()
     CodeScaffold(
+        modifier = Modifier.nestedScroll(titleScroll.nestedScrollConnection),
         barPlacement = ScaffoldBarPlacement.Overlay,
-        topBar = topBar,
+        topBar = {
+            if (money) {
+                topBar(titleScroll)
+            } else {
+                LargeTitleTopAppBar(
+                    title = stringResource(Res.string.title_tabWallet),
+                    scrollBehavior = titleScroll,
+                    titleTestTag = "wallet_title",
+                )
+            }
+        },
     ) { barPadding ->
         val barHeight = barPadding.calculateTopPadding()
         Box(modifier = Modifier.fillMaxSize()) {
@@ -166,7 +170,7 @@ internal fun WalletScreenContent(
                 balanceState = balanceState,
                 tokenState = tokenState,
                 dispatchEvent = dispatchEvent,
-                money = true,
+                money = money,
                 listState = listState,
                 listTop = barHeight,
                 listModifier = Modifier.hazeSource(hazeState),
@@ -254,7 +258,6 @@ private fun WalletBody(
         listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == TokenStackKey }
             ?.let { -it.offset.toFloat() } ?: 0f
     }
-    val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val grid = CodeTheme.dimens.grid
 
     // Card-expand (iOS #587): tapping a card asks the app-level host (LocalCardExpansion) to expand its
@@ -332,7 +335,8 @@ private fun WalletBody(
                 )
             }
         } else item {
-            // v2 wallet header: 96 dp top / 44 dp bottom per Figma node 8966:1578.
+            // v2 wallet header: 44 dp bottom per Figma node 8966:1578. The frame's 96 dp top sat under
+            // no bar; under the large title the balance takes Money's gap instead.
             BalanceHeader(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -343,7 +347,6 @@ private fun WalletBody(
                 balance = reveal?.let { LocalFiat.fromUsd(it.totalBefore, tokenState.rate) }
                     ?: tokenState.totalBalance,
                 appreciation = tokenState.aggregateAppreciation,
-                topPadding = 96.dp,
                 bottomPadding = 44.dp,
                 appreciationStyle = AppreciationStyle.Pill,
             ) {
@@ -398,7 +401,8 @@ private fun WalletBody(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("wallet_token_card_stack"),
-                    pinInset = statusBarInset + CodeTheme.dimens.grid.x2,
+                    // Measured from the list's top padding, which is the title bar's bottom.
+                    pinInset = CodeTheme.dimens.grid.x2,
                     scrolledPast = scrolledPast,
                     expansion = expandingMint?.let { mint ->
                         TokenCardExpansion(

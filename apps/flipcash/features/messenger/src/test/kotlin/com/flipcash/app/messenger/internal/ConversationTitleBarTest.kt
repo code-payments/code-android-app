@@ -12,11 +12,12 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.unit.dp
 import com.flipcash.app.messenger.internal.screens.components.ChatTopBar
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.services.models.chat.ChatId
@@ -34,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The conversation bar's title opens the subject's profile. It is the whole title row, so it draws
@@ -105,17 +107,21 @@ class ConversationTitleBarTest {
     }
 
     /**
-     * The back arrow is a 40dp circle and the avatar starts 15dp past it. A tap that lands in that
-     * gap is aimed at back — nothing else is there — so it goes back rather than doing nothing, and
-     * a thumb reaching for back has the whole strip left of the avatar to land in.
+     * The back arrow is M3's 48dp target and the title row with the avatar starts past it. A tap
+     * that lands in that gap is aimed at back (nothing else is there), so it goes back rather than
+     * doing nothing, and a thumb reaching for back has the whole strip left of the avatar to land in.
      */
     @Test
     fun `tapping between the back arrow and the avatar goes back`() {
         val actions = mutableListOf<ChatAction>()
         show(onAction = { actions += it })
+        val back = bounds("action_back")
+        val title = bounds("chat_title")
+        assertTrue(title.left > back.right, "a gap separates back from the title row")
 
-        // The arrow spans 15..55dp and the avatar starts at 70dp; 13..53dp is the pair's height.
-        composeTestRule.onRoot().performTouchInput { click(Offset(62.dp.toPx(), 33.dp.toPx())) }
+        composeTestRule.onRoot().performTouchInput {
+            click(Offset((back.right + title.left) / 2, back.center.y))
+        }
 
         verify(exactly = 1) { navigator.pop() }
         assertEquals(emptyList(), actions.toList())
@@ -124,9 +130,10 @@ class ConversationTitleBarTest {
     @Test
     fun `tapping the corner outside the back circle goes back`() {
         show()
+        val back = bounds("action_back")
 
-        // Inside the arrow's square but outside its 40dp circle, which clips its own click.
-        composeTestRule.onRoot().performTouchInput { click(Offset(17.dp.toPx(), 15.dp.toPx())) }
+        // Inside the arrow's 48dp target but outside the 40dp circle that clips its own click.
+        composeTestRule.onRoot().performTouchInput { click(Offset(back.left + 2f, back.top + 2f)) }
 
         verify(exactly = 1) { navigator.pop() }
     }
@@ -136,13 +143,13 @@ class ConversationTitleBarTest {
     fun `tapping the back arrow goes back once`() {
         show()
 
-        composeTestRule.onRoot().performTouchInput { click(Offset(35.dp.toPx(), 33.dp.toPx())) }
+        composeTestRule.onRoot().performTouchInput { click(bounds("action_back").center) }
 
         verify(exactly = 1) { navigator.pop() }
     }
 
     /**
-     * The bar is a fixed 56dp, so a title that wraps has its extra lines clipped by it. Muted, so the
+     * The bar is a fixed 64dp, so a title that wraps has its extra lines clipped by it. Muted, so the
      * bell takes its share of the row too.
      */
     @Test
@@ -154,6 +161,10 @@ class ConversationTitleBarTest {
 
         assertEquals(1, composeTestRule.textLayout(longTitle).lineCount)
     }
+
+    /** A node's bounds in root pixels. */
+    private fun bounds(tag: String): Rect =
+        composeTestRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
     private fun AndroidComposeTestRule<*, *>.textLayout(text: String): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()

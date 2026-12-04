@@ -1,6 +1,5 @@
 <!-- IconGroup3 — the "Create a New Group" row on New Chat (node 12391:77314). Exported at 50%
-     stroke opacity; drawn at full white here so the call site's tint decides the colour, as
-     ic_people_circle does. -->
+     stroke opacity; drawn at full white here so the call site's tint decides the colour. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

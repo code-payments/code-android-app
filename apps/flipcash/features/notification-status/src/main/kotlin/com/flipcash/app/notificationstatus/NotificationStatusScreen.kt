@@ -1,12 +1,11 @@
 package com.flipcash.app.notificationstatus
 
 import android.content.Context
-import com.getcode.ui.components.CircularIconButton
-import androidx.compose.ui.graphics.Color
+import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.AppBarDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.animation.core.animateFloatAsState
 import android.content.Intent
 import android.os.Build
@@ -164,12 +163,11 @@ private fun Context.openAppNotificationSettings() {
 @Composable
 private fun CheckAgainAction(enabled: Boolean, onClick: () -> Unit) {
     val alpha by animateFloatAsState(if (enabled) 1f else DisabledContentAlpha, label = "check again alpha")
-    CircularIconButton(enabled = enabled, onClick = onClick) { size ->
+    AppBarDefaults.IconAction(enabled = enabled, onClick = onClick) {
         Icon(
             imageVector = Icons.Rounded.Refresh,
             contentDescription = stringResource(R.string.action_checkAgain),
-            tint = Color.White.copy(alpha = alpha),
-            modifier = Modifier.requiredSize(size),
+            tint = CodeTheme.colors.textMain.copy(alpha = alpha),
         )
     }
 }
