@@ -32,8 +32,8 @@ import com.flipcash.features.withdrawal.R
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.inputColors
 import com.getcode.ui.components.TextInput
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
 
@@ -52,7 +52,7 @@ internal fun WithdrawalDestinationScreenContent(
 
     CodeScaffold(
         bottomBar = {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -61,7 +61,6 @@ internal fun WithdrawalDestinationScreenContent(
                     .padding(bottom = CodeTheme.dimens.grid.x3),
                 enabled = state.destinationState.availability?.isValid == true,
                 text = stringResource(R.string.action_next),
-                buttonState = ButtonState.Filled,
             ) {
                 dispatchEvent(WithdrawalViewModel.Event.OnDestinationConfirmed)
             }
@@ -158,10 +157,10 @@ internal fun WithdrawalDestinationScreenContent(
                 }
             }
 
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.fillMaxWidth(),
                 text = stringResource(R.string.action_pasteFromClipboard),
-                buttonState = ButtonState.Filled,
+                style = FlipcashButtonStyle.Subtle,
                 isLoading = state.destinationState.checkingClipboard.loading,
                 isSuccess = state.destinationState.checkingClipboard.success,
             ) {

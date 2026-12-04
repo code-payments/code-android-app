@@ -26,8 +26,7 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.TokenWithBalance
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.White40
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -43,7 +42,7 @@ internal fun WithdrawalConfirmationScreenContent(
 ) {
     CodeScaffold(
         bottomBar = {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -51,7 +50,6 @@ internal fun WithdrawalConfirmationScreenContent(
                     .padding(horizontal = CodeTheme.dimens.inset)
                     .padding(bottom = CodeTheme.dimens.grid.x3),
                 text = stringResource(R.string.action_withdraw),
-                buttonState = ButtonState.Filled,
                 enabled = state.withdrawalState.isIdle,
                 isLoading = state.withdrawalState.loading,
                 isSuccess = state.withdrawalState.success,
