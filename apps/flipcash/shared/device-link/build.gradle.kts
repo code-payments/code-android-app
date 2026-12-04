@@ -22,6 +22,7 @@ kotlin {
             implementation(libs.jetbrains.compose.foundation)
             implementation(libs.jetbrains.compose.ui)
             implementation(libs.jetbrains.compose.material)
+            implementation(project(":ui:components"))
             implementation(project(":ui:theme"))
         }
         jvmMain.dependencies {
