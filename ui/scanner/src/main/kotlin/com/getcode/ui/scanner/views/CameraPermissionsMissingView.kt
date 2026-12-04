@@ -3,10 +3,8 @@ package com.getcode.ui.scanner.views
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,9 +14,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
 import com.getcode.ui.scanner.R
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 
 @Composable
 fun CameraPermissionsMissingView(
@@ -38,13 +36,11 @@ fun CameraPermissionsMissingView(
                 style = CodeTheme.typography.textMedium.copy(textAlign = TextAlign.Center),
                 text = stringResource(R.string.subtitle_allowCameraAccess)
             )
-            CodeButton(
+            FlipcashButton(
                 onClick = onClick,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
-                contentPadding = PaddingValues(),
                 text = stringResource(id = R.string.action_allowCameraAccess),
-                shape = CircleShape,
-                buttonState = ButtonState.Filled
+                size = FlipcashButtonSize.Compact,
             )
         }
     }
