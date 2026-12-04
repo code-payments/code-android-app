@@ -212,10 +212,7 @@ internal fun RowScope.SendCashButton(
             color = contentColor,
             // Base style stays textMedium; the animated fontSize carries it up to textLarge in
             // the condensed state so the symbol matches the "Send " prefix when expanded.
-            style = CodeTheme.typography.textMedium.copy(
-                fontSize = symbolFontSize.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-            ),
+            style = CodeTheme.typography.textMedium.copy(fontSize = symbolFontSize.sp),
             maxLines = 1,
             softWrap = false,
             onTextLayout = { layout ->

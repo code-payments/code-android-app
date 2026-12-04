@@ -134,13 +134,12 @@ private val LinkPlaceholderColor = Color.White.copy(alpha = 0.12f)
 private const val ApproveFadeMillis = 220
 
 // iOS's host card, which is the reference: the link is Medium 14, and the caption and the switch's
-// subtitles Medium 13 at white 0.68. The theme's Avenir draws Medium as Demi, so these start from
-// the styles on the true Medium face.
+// subtitles Medium 13 at white 0.68. These start from the two Medium roles.
 @Composable
 private fun pillLinkStyle() = CodeTheme.typography.textMessage.copy(fontSize = 14.sp, lineHeight = 18.sp)
 
 @Composable
-private fun cardNoteStyle() = CodeTheme.typography.caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
+private fun cardNoteStyle() = CodeTheme.typography.caption.copy(fontSize = 13.sp, lineHeight = 17.sp)
 
 private val CardNoteColor = White.copy(alpha = 0.68f)
 

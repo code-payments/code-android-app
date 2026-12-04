@@ -17,7 +17,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -129,7 +128,6 @@ private fun TopBarView(
                 Text(
                     text = topBarMessage.title,
                     style = CodeTheme.typography.textMedium.copy(
-                        fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
                         lineHeight = 20.sp
                     ),

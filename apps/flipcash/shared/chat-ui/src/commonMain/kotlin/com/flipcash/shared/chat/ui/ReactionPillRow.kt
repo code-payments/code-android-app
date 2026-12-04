@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipcash.shared.chat.reactions.ReactionPill
@@ -709,7 +710,7 @@ private fun ReactionPillChip(
         ) {
             Text(text = pill.emoji, fontSize = 15.sp)
             if (boost != null) {
-                val boostStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
+                val boostStyle = pillCountStyle()
                 val boostMeasurer = rememberTextMeasurer()
                 val boostDensity = LocalDensity.current
                 // Room for the settler's reservation, as the count below reserves its digits.
@@ -733,7 +734,7 @@ private fun ReactionPillChip(
             }
             // Room for [countDigits] tabular digits, the settler's reservation, so the pill's width
             // changes only on a beat and never with the count inside it.
-            val countStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
+            val countStyle = pillCountStyle()
             val measurer = rememberTextMeasurer()
             val density = LocalDensity.current
             val countWidth = remember(countDigits, measurer, density) {
@@ -836,3 +837,14 @@ private fun BoostChip(size: Dp, onClick: () -> Unit, modifier: Modifier = Modifi
         )
     }
 }
+
+/**
+ * The pill's count and boost amount: caption's Medium at 13sp in tabular digits, on the face's own
+ * line so the pill's height doesn't change.
+ */
+@Composable
+private fun pillCountStyle(): TextStyle = CodeTheme.typography.caption.copy(
+    fontSize = 13.sp,
+    lineHeight = TextUnit.Unspecified,
+    fontFeatureSettings = "tnum",
+)

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
+import androidx.compose.material.LocalTextStyle
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -65,16 +66,18 @@ internal fun AnimatedPlaceholderDigit(
             PlaceholderState.Digit -> {
                 Text(
                     text = text,
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                     fontSize = fontSize,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
             }
             PlaceholderState.Placeholder -> {
                 Text(
                     text = placeholder,
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                     fontSize = fontSize,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = placeholderColor
                 )
             }

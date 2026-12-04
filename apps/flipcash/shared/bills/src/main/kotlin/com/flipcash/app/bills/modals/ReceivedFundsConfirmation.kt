@@ -8,7 +8,6 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.bill.Scannable
 import com.flipcash.app.core.ui.TokenIconWithName
@@ -30,9 +29,7 @@ internal fun ReceivedFundsConfirmation(
 ) = ProvideColorScheme(FlipcashDarkColors) {
     Modal {
         Text(
-            style = CodeTheme.typography.textLarge.copy(
-                fontWeight = FontWeight.Bold
-            ),
+            style = CodeTheme.typography.textLarge,
             color = White,
             text = stringResource(id = R.string.subtitle_youReceived)
         )

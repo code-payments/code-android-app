@@ -80,9 +80,7 @@ internal fun ReceiptLabel(
                 Text(
                     modifier = Modifier.alignByBaseline(),
                     text = text,
-                    style = CodeTheme.typography.caption.copy(
-                        fontWeight = FontWeight.Bold,
-                    ),
+                    style = CodeTheme.typography.textHeading,
                     color = if (animatedStatus == ReceiptStatus.FAILED || animatedStatus == ReceiptStatus.DENIED) {
                         CodeTheme.colors.textError
                     } else {

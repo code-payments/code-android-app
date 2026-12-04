@@ -8,7 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.text.font.FontWeight
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.R
 
@@ -20,7 +19,7 @@ internal fun UnreadSeparator(count: Int, modifier: Modifier = Modifier) {
                 .padding(vertical = CodeTheme.dimens.grid.x2)
                 .align(Alignment.Center),
             text = pluralStringResource(R.plurals.title_conversationUnreadCount, count, count),
-            style = CodeTheme.typography.caption.copy(fontWeight = FontWeight.W700),
+            style = CodeTheme.typography.textHeading,
             color = CodeTheme.colors.textSecondary
         )
     }

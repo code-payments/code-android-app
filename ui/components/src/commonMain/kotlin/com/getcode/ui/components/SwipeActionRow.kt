@@ -494,7 +494,8 @@ private fun revealWidthPx(labelWidths: List<Int?>, circlePx: Float, padPx: Float
  * the row measures it to. Labelled, it is a pill the circle's height and [PillWidthRatio] times as
  * wide, with the label centred under it and the pair centred in the row's height; when the
  * outermost action is stretched by a full swipe the pill widens by the same amount and the label
- * stays under it. The whole slot, label included, takes the tap; the ripple stays on the pill.
+ * stays under it. In a row too short for all three the pill gives up height, never the label. The
+ * whole slot, label included, takes the tap; the ripple stays on the pill.
  */
 @Composable
 private fun SwipeActionSlot(
@@ -546,8 +547,11 @@ private fun SwipeActionSlot(
         val text = measurables[1].measure(Constraints())
         val slot = slotWidthPx(text.width, circlePx)
         val pillPx = pillWidthPx(circlePx.toFloat()).roundToInt()
+        // A row shorter than pill, gap and label (a 60dp Members row) flattens the pill to fit,
+        // so the label stays inside the row instead of under the next one.
+        val pillHeightPx = minOf(circlePx, constraints.maxHeight - gapPx - text.height).coerceAtLeast(0)
         val circle = measurables[0].measure(
-            Constraints.fixed(pillPx + (constraints.maxWidth - slot).coerceAtLeast(0), circlePx)
+            Constraints.fixed(pillPx + (constraints.maxWidth - slot).coerceAtLeast(0), pillHeightPx)
         )
         layout(constraints.maxWidth, constraints.maxHeight) {
             val top = (constraints.maxHeight - circle.height - gapPx - text.height) / 2

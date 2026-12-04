@@ -82,7 +82,9 @@ iOS design, one PR at a time:
   exports) wrap their content in `ProvideColorScheme(FlipcashDarkColors)`. No
   dynamic colour. Surfaces are tonal, not glass.
 - **Type (04).** A bundled variable Roboto replaces Avenir Next, at weights 400,
-  500 and 600.
+  500 and 600, on Android and desktop. Content reads `CodeTheme.typography`, whose
+  roles match iOS `AppFonts` by name and size; M3 chrome takes the M3 type scale in
+  the same face.
 - **Light mode (15, 16).** 15 replaces the remaining colour literals with slots. From
   16 the app follows the system appearance; `MODE_NIGHT_YES` is removed, with no
   flag.

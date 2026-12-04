@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.skiaPaint
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
 import org.jetbrains.skia.FilterBlurMode
@@ -25,23 +26,31 @@ actual fun Paint.makeBlur(shadowBlurRadius: Float) {
 }
 
 // The same font files Android packages from res/font, put on the classpath by this module's build.
+private fun fontData(name: String): ByteArray =
+    PlatformFonts::class.java.getResourceAsStream("/font/$name")!!.use { it.readBytes() }
+
 private fun font(name: String, weight: FontWeight) = Font(
     identity = "$name-${weight.weight}",
-    data = PlatformFonts::class.java.getResourceAsStream("/font/$name")!!.use { it.readBytes() },
+    data = fontData(name),
     weight = weight,
 )
 
 internal actual object PlatformFonts {
-    actual val avenir = FontFamily(
-        font("avenir_next_regular.otf", FontWeight.Thin),
-        font("avenir_next_regular.otf", FontWeight.ExtraLight),
-        font("avenir_next_regular.otf", FontWeight.Light),
-        font("avenir_next_regular.otf", FontWeight.Normal),
-        font("avenir_next_medium.otf", FontWeight.Medium),
-        font("avenir_next_demi.otf", FontWeight.SemiBold),
-        font("avenir_next_demi.otf", FontWeight.Bold),
-        font("avenir_next_demi.otf", FontWeight.ExtraBold),
-        font("avenir_next_demi.otf", FontWeight.Black),
+    // Read once: every instance below is a variation of the same file.
+    private val robotoData = fontData("roboto_variable.ttf")
+
+    actual val roboto = FontFamily(
+        listOf(FontStyle.Normal, FontStyle.Italic).flatMap { style ->
+            RobotoWeights.map { weight ->
+                Font(
+                    identity = "roboto_variable.ttf-${weight.weight}-$style",
+                    data = robotoData,
+                    weight = weight,
+                    style = style,
+                    variationSettings = robotoVariation(weight, style),
+                )
+            }
+        }
     )
 
     actual val robotoMono = FontFamily(

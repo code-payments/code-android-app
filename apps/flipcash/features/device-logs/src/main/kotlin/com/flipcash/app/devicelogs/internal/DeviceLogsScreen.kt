@@ -46,17 +46,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.monospace
 import com.getcode.ui.core.verticalScrollStateGradient
 import com.getcode.ui.theme.CodeScaffold
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -154,7 +154,7 @@ private fun FilterRow(
         value = filter,
         onValueChange = onFilterChanged,
         singleLine = true,
-        textStyle = TextStyle(color = textColor, fontSize = 14.sp),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = textColor),
         cursorBrush = SolidColor(textColor),
         decorationBox = { innerTextField ->
             if (filter.isEmpty()) {
@@ -220,8 +220,8 @@ private fun LogLine(line: String, filter: String) {
         modifier = Modifier.fillMaxWidth(),
         text = annotated,
         color = color,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 11.sp,
+        style = CodeTheme.typography.caption.monospace(FontWeight.Normal)
+            .copy(fontSize = 11.sp, lineHeight = TextUnit.Unspecified),
         overflow = TextOverflow.Visible,
         softWrap = true,
     )
@@ -236,7 +236,7 @@ private fun highlightMatches(line: String, filter: String): AnnotatedString {
     val highlightStyle = SpanStyle(
         background = Color(0xFFFFEB3B).copy(alpha = 0.35f),
         color = Color.White,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
     )
     return buildAnnotatedString {
         append(line)

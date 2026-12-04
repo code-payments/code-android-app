@@ -23,9 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -102,12 +100,12 @@ fun TokenCard(
     // Same inset the card content uses, so the "$" hangs off the top-right by one grid unit. Read in
     // composition (it's theme-scoped) and captured for the draw layer; flips to 16dp on the 4pt grid.
     val watermarkInset = CodeTheme.dimens.inset
-    val watermark = remember(isUsdf, height, density) {
+    val watermarkStyle = CodeTheme.typography.displayLarge
+    val watermark = remember(isUsdf, height, density, watermarkStyle) {
         if (!isUsdf) null else textMeasurer.measure(
             text = "$",
-            style = TextStyle(
+            style = watermarkStyle.copy(
                 color = Color.White,
-                fontWeight = FontWeight.Bold,
                 fontSize = with(density) { (height * WatermarkFontScale).toSp() },
             ),
         )
@@ -178,7 +176,7 @@ fun TokenCard(
                 AnimatedNumberText(
                     value = balanceText,
                     modifier = Modifier.weight(1f, fill = false),
-                    style = CodeTheme.typography.screenTitle.copy(fontWeight = FontWeight.Bold),
+                    style = CodeTheme.typography.screenTitle,
                     color = Color.White,
                     constraintMode = ConstraintMode.AutoSize(minimum = CodeTheme.typography.textMedium),
                 )

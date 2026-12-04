@@ -150,7 +150,8 @@ I need a list item
 | Piece | File | Notes |
 |---|---|---|
 | `CodeTheme.colors` (`ColorScheme`) | `ui/theme/.../Theme.kt`, values in `Color.kt` | the iOS role names. The Flipcash schemes, `FlipcashDarkColors` and `FlipcashLightColors`, are in `apps/flipcash/shared/theme/.../FlipcashDesignSystem.kt`; users get dark until PR 16, and debug builds pick one in Labs (Appearance) |
-| `CodeTheme.typography` (`CodeTypography`) | `ui/theme/.../Type.kt` | display, screen title, text, caption and link roles |
+| `CodeTheme.typography` (`CodeTypography`) | `ui/theme/.../Type.kt` | content text: iOS `AppFonts` roles at the same sizes (display, screen title, `textXL`…`textSmall`, `textMessage`, `textBody`, `textHeading`, caption, `accessKey`, keyboard, plus Android's link roles) in the bundled variable Roboto at 400, 500 or 600; the display roles set `tnum` |
+| `MaterialTheme.typography` (M3) | `ui/theme/.../Type.kt` (`material3Typography`), set by the bridge in `Theme.kt` | chrome only: M3 components (app bars, sheets, menus, snackbars, M3 buttons, dialogs) take the M3 type scale in the same Roboto |
 | `CodeTheme.dimens` (`grid.x1`…, `inset`) | `ui/theme/.../Dimens.kt` | spacing |
 | `CodeTheme.shapes` and `tiny`, `extraSmall`, `extraLarge`, `xxl` | `ui/theme/.../Shape.kt` | corner radii |
 | `ProvideColorScheme` | `ui/theme/.../Theme.kt` | swapping the scheme for a subtree, M3 included; `ProvideColorScheme(FlipcashDarkColors)` keeps a surface dark in both appearances |
@@ -173,7 +174,6 @@ Not in the code yet. Each PR moves its rows into the catalog above.
 | PR | Component | Where | Replaces |
 |---|---|---|---|
 | 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
-| 04 | Bundled variable Roboto; new type roles `textXL`, `textBody`, `textHeading`, `accessKey` | `ui/theme` | Avenir Next |
 | 05 | `FlipcashButton` (`Filled`, `Subtle`, `TextLink`, `Filled05`, `Icon`), `ButtonMetrics`, `Modifier.pressable` | `ui/components` commonMain, `ui/core` | `CodeButton` (kept as a deprecated shim). 56 dp, 40 dp compact; ripple only |
 | 06 | `Modifier.bottomEdgePadding()`, `bottomEdgePaddingUnderTextLink()` | `ui/core` | `navigationBarsPadding()` plus a grid padding |
 | 07 | Floating tab bar restyled tonal; M3 `TopAppBar` wrapper; a collapsing large title on every tab home | `core-ui`, `ui/components` | `floatingGlass` on the bar; `AppBarWithTitle`, `AppBarWithLargeTitle` |

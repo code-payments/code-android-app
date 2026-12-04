@@ -625,7 +625,8 @@ private fun TextBubble(
         }
         val body = mentioned?.text ?: AnnotatedString(bodyString)
         val handles = mentioned?.handles.orEmpty()
-        val bodyStyle = CodeTheme.typography.textMessage.copy(
+        // Regular, not textMessage: Medium reads too heavy for bubble text in Roboto.
+        val bodyStyle = CodeTheme.typography.textBody.copy(
             fontStyle = if (isTombstone) FontStyle.Italic else FontStyle.Normal,
         )
         val bodyColor = if (isTombstone) {

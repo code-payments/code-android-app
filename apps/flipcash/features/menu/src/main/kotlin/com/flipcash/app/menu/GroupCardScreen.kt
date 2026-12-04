@@ -18,7 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -83,7 +82,6 @@ fun GroupCardScreen(route: AppRoute.Menu.GroupCard) = ProvideColorScheme(Flipcas
                     style = CodeTheme.typography.textMedium.copy(
                         fontSize = textSize,
                         lineHeight = lineHeight,
-                        fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                     ),
                     color = CodeTheme.colors.textMain,

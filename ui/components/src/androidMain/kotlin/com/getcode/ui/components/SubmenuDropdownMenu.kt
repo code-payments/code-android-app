@@ -48,7 +48,6 @@ import androidx.compose.ui.node.invalidateMeasurement
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
@@ -142,7 +141,6 @@ class SubmenuDropdownMenuScope internal constructor(
                         Text(
                             text = label,
                             style = CodeTheme.typography.textSmall,
-                            fontWeight = if (open) FontWeight.Bold else null,
                             color = CodeTheme.colors.textMain,
                         )
                     },

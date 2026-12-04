@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 
 @Composable
@@ -23,18 +24,19 @@ actual fun Paint.makeBlur(shadowBlurRadius: Float) {
 }
 
 internal actual object PlatformFonts {
-    // Same weight-to-face table as iOS FontBook (UIKit): Regular up to Normal, the real Medium
-    // face for Medium, Demi from SemiBold up.
-    actual val avenir = FontFamily(
-        Font(R.font.avenir_next_regular, FontWeight.Thin),
-        Font(R.font.avenir_next_regular, FontWeight.ExtraLight),
-        Font(R.font.avenir_next_regular, FontWeight.Light),
-        Font(R.font.avenir_next_regular, FontWeight.Normal),
-        Font(R.font.avenir_next_medium, FontWeight.Medium),
-        Font(R.font.avenir_next_demi, FontWeight.SemiBold),
-        Font(R.font.avenir_next_demi, FontWeight.Bold),
-        Font(R.font.avenir_next_demi, FontWeight.ExtraBold),
-        Font(R.font.avenir_next_demi, FontWeight.Black)
+    // One variable file; each entry pins its wght (and ital) so Android draws a true instance
+    // rather than the file's default 400 or a fake bold.
+    actual val roboto = FontFamily(
+        listOf(FontStyle.Normal, FontStyle.Italic).flatMap { style ->
+            RobotoWeights.map { weight ->
+                Font(
+                    resId = R.font.roboto_variable,
+                    weight = weight,
+                    style = style,
+                    variationSettings = robotoVariation(weight, style),
+                )
+            }
+        }
     )
 
     actual val robotoMono = FontFamily(

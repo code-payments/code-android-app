@@ -32,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.Typography
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.ripple
@@ -409,9 +408,7 @@ private fun DayCell(
             TimeToPay.RangeCell.Mark.None ->
                 if (enabled) CodeTheme.colors.textMain else CodeTheme.colors.textMain.copy(alpha = 0.5f)
         }
-        val number = CodeTheme.typography.textMedium.let {
-            if (mark == TimeToPay.RangeCell.Mark.None) it else it.copy(fontWeight = FontWeight.Bold)
-        }
+        val number = CodeTheme.typography.textMedium
         if (month == null) {
             Text(text = day.dayOfMonth.toString(), style = number, color = text)
         } else {
@@ -569,13 +566,12 @@ private fun bestPattern(skeleton: String): String =
     android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton)
 
 /**
- * Material 3's pickers in the app's type. The colour bridge leaves their container roles at M3's
- * baseline, so those take the app's slots here.
+ * Material 3's pickers in the app's colours. The colour bridge leaves their container roles at
+ * M3's baseline, so those take the app's slots here; their type is the bridge's M3 scale.
  */
 @Composable
 private fun PickerTheme(content: @Composable () -> Unit) {
     val colors = CodeTheme.colors
-    val type = CodeTheme.typography
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme.copy(
             primary = colors.textMain,
@@ -595,21 +591,6 @@ private fun PickerTheme(content: @Composable () -> Unit) {
             surfaceContainerHighest = colors.fillControl,
             outline = colors.border,
             error = colors.textError,
-        ),
-        typography = Typography(
-            displayLarge = type.displaySmall,
-            headlineLarge = type.screenTitleLarge,
-            headlineMedium = type.screenTitle,
-            headlineSmall = type.screenTitle,
-            titleLarge = type.screenTitle,
-            titleMedium = type.textLarge,
-            titleSmall = type.textMedium,
-            bodyLarge = type.textLarge,
-            bodyMedium = type.textMedium,
-            bodySmall = type.textSmall,
-            labelLarge = type.textMedium,
-            labelMedium = type.textSmall,
-            labelSmall = type.caption,
         ),
         content = content,
     )

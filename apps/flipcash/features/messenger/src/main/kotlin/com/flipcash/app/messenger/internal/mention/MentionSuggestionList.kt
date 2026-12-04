@@ -31,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.getcode.ui.utils.generateComplementaryColorPalette
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.chat.MemberMatch
@@ -143,7 +142,7 @@ private fun MentionRow(match: MemberMatch, onClick: () -> Unit) {
         )
         Text(
             text = match.displayName,
-            style = CodeTheme.typography.caption.copy(fontWeight = FontWeight.Bold, lineHeight = 16.sp),
+            style = CodeTheme.typography.textHeading,
             // The same per-person colour the reply strip gives a quoted author.
             color = nameColor(match.userId) ?: CodeTheme.colors.textMain,
             maxLines = 1,

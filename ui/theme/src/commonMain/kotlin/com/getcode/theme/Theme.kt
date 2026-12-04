@@ -613,10 +613,11 @@ fun ProvideColorScheme(
 
 /**
  * The Material 3 bridge: an M3 [Material3Theme] whose colour scheme comes from [colors], so M3
- * components never fall back to the baseline purple. Only the colours change, and the content
- * colour of both Material libraries is [ColorScheme.textMain]. The indication,
- * the text selection colours and M3's text style are the ones from outside, which M3's theme
- * would otherwise replace with its ripple, its selection colours and `bodyLarge`.
+ * components never fall back to the baseline purple, and whose typography is the M3 type scale in
+ * the bundled Roboto, so chrome takes M3 sizes. The content colour of both Material libraries is
+ * [ColorScheme.textMain]. The indication, the text selection colours and M3's text style are the
+ * ones from outside, which M3's theme would otherwise replace with its ripple, its selection
+ * colours and `bodyLarge`; a text style that names no family takes the bundled Roboto.
  */
 @Composable
 private fun ProvideMaterial3Colors(
@@ -625,11 +626,11 @@ private fun ProvideMaterial3Colors(
 ) {
     val indication = LocalIndication.current
     val selectionColors = LocalTextSelectionColors.current
-    val textStyle = Material3LocalTextStyle.current
+    val textStyle = withRobotoFallback(Material3LocalTextStyle.current)
     // M3's ColorScheme has no equals and LocalColorScheme is static, so a fresh instance on every
     // pass would recompose the whole subtree; rebuild it only when a slot it reads changes.
     val material3Colors by remember(colors) { derivedStateOf { colors.toMaterial3() } }
-    Material3Theme(colorScheme = material3Colors) {
+    Material3Theme(colorScheme = material3Colors, typography = material3Typography) {
         CompositionLocalProvider(
             LocalIndication provides indication,
             LocalTextSelectionColors provides selectionColors,
