@@ -215,14 +215,14 @@ private fun JoinRequestRow(
             style = FlipcashButtonStyle.Subtle,
             enabled = call == null,
             isLoading = call == JoinRequestCall.Deny,
-            size = FlipcashButtonSize.Compact,
+            size = FlipcashButtonSize.Pill,
             onClick = onDeny,
         )
         FlipcashButton(
             text = stringResource(R.string.action_approve),
             enabled = call == null || call == JoinRequestCall.Approve,
             isLoading = call == JoinRequestCall.Approve,
-            size = FlipcashButtonSize.Compact,
+            size = FlipcashButtonSize.Pill,
             onClick = onApprove,
         )
     }
@@ -258,7 +258,7 @@ internal fun NoJoinRequests(
                 modifier = Modifier.padding(top = CodeTheme.dimens.grid.x3),
                 text = stringResource(if (canInvite) R.string.action_shareInviteLinkLong else R.string.action_shareGroup),
                 style = FlipcashButtonStyle.Subtle,
-                size = FlipcashButtonSize.Compact,
+                size = FlipcashButtonSize.Pill,
                 onClick = onShare,
             )
         }

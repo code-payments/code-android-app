@@ -27,7 +27,8 @@ From PR 16 the app follows the system appearance, so a colour that does not come
 - Exempt: surfaces that stay dark in both appearances, which PR 02 wraps in
   `ProvideColorScheme(FlipcashDarkColors)` (the scanner, gold bar, tip card, received funds, the
   payment-request card, `TimeToPaySheet`, the group card, the chat camera and media viewer, the
-  access key), and the exporters that render them.
+  access key), and the exporters that render them. A module that can't see `FlipcashDarkColors` (`ui/*`) uses
+  `ProvideColorScheme(LocalDarkColorScheme.current)`, as the bottom bar's banner actions do.
 - Check a diff with:
   ```bash
   git diff origin/code/cash... -U0 -- '*.kt' ':!ui/theme/**' ':!apps/flipcash/shared/theme/**' \
@@ -59,7 +60,7 @@ From PR 16 the app follows the system appearance, so a colour that does not come
 - A money action passes its in-flight state as `isLoading` / `isSuccess`. The button never calls
   `onClick` in either, whatever `enabled` says; don't rebuild that gate at the call site, and
   don't draw a spinner or check inside a button's label.
-- Heights come from `ButtonMetrics` (56 dp, 40 dp compact, 48 dp text link), never a
+- Heights come from `ButtonMetrics` (56 dp, 40 dp compact, 32 dp pill, 48 dp text link), never a
   `Modifier.height` at the call site. Keep M3's 48 dp minimum touch target: don't provide
   `LocalMinimumInteractiveComponentSize` 0 or M2's enforcement flag around a button.
 - Check a diff with:
