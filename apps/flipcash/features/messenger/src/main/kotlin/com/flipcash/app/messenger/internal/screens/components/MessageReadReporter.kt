@@ -1,5 +1,7 @@
 package com.flipcash.app.messenger.internal.screens.components
 
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -26,12 +28,16 @@ import kotlinx.coroutines.flow.filterNotNull
  *
  * Nothing is reported until [enabled]: a chat opening at its unread divider lays out at the bottom
  * first, and reporting that frame would mark read everything the divider is there to point at.
+ *
+ * The list lays rows out behind the keyboard, [keyboardPx] tall at the bottom of its viewport;
+ * a row wholly behind it has not been seen.
  */
 @Composable
 internal fun HandleMessageReads(
     listState: LazyListState,
     messages: LazyPagingItems<ChatListItem>,
     enabled: Boolean,
+    keyboardPx: () -> Int = { 0 },
 ) {
     val actionHandler = LocalChatActionHandler.current
     var lastAdvanced by remember { mutableLongStateOf(0L) }
@@ -43,10 +49,12 @@ internal fun HandleMessageReads(
             val count = messages.itemCount
             val visibleRange = layout.visibleItemsInfo
             if (visibleRange.isEmpty() || count == 0) return@snapshotFlow null
+            val hidden = keyboardPx()
 
             var highestId = 0L
             for (info in visibleRange) {
                 if (info.index !in 0 until count) continue
+                if (!info.showsAbove(layout, hidden)) continue
                 // A notice counts as read once seen, or the pointer would stall under a newest one.
                 val id = readIdOf(info.index, count) { messages.peek(it) } ?: continue
                 if (id > highestId) highestId = id
@@ -79,14 +87,24 @@ internal fun readIdOf(index: Int, itemCount: Int, peek: (Int) -> ChatListItem?):
 }
 
 /**
+ * Whether any of this row reaches above the bottom [hiddenPx] of [layout]'s viewport, which the
+ * keyboard covers. The list is `reverseLayout`: offsets grow upward from the viewport's bottom edge,
+ * [LazyListLayoutInfo.viewportStartOffset].
+ */
+internal fun LazyListItemInfo.showsAbove(layout: LazyListLayoutInfo, hiddenPx: Int): Boolean =
+    offset + size > layout.viewportStartOffset + hiddenPx
+
+/**
  * Tells the reaction alerts which messages are on screen, so a reaction on one of them animates its
- * bubble instead of raising a pill. Cleared when the chat leaves composition.
+ * bubble instead of raising a pill. Cleared when the chat leaves composition. Rows wholly behind
+ * the keyboard, [keyboardPx] tall, are not on screen.
  */
 @Composable
 internal fun ReportVisibleToReactionAlerts(
     chatId: ChatId?,
     listState: LazyListState,
     messages: LazyPagingItems<ChatListItem>,
+    keyboardPx: () -> Int = { 0 },
 ) {
     val alerts = LocalReactionAlerts.current ?: return
     if (chatId == null) return
@@ -96,9 +114,12 @@ internal fun ReportVisibleToReactionAlerts(
     LaunchedEffect(chatId, listState, messages, alerts) {
         snapshotFlow {
             val count = messages.itemCount
+            val layout = listState.layoutInfo
+            val hidden = keyboardPx()
             buildSet {
-                for (info in listState.layoutInfo.visibleItemsInfo) {
+                for (info in layout.visibleItemsInfo) {
                     if (info.index !in 0 until count) continue
+                    if (!info.showsAbove(layout, hidden)) continue
                     val message = messages.peek(info.index) as? ChatListItem.TranscriptMessage ?: continue
                     add(message.messageId)
                 }

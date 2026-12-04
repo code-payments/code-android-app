@@ -14,7 +14,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.SnackbarDuration
 import androidx.compose.material.SnackbarResult
 import androidx.compose.runtime.Composable
@@ -30,6 +29,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -118,18 +123,22 @@ class FloatingToastHostState {
         coverings.remove(owner)
     }
 
-    private val insets = mutableStateMapOf<Any, Dp>()
+    private val insets = mutableStateMapOf<Any, Density.() -> Int>()
 
     /**
-     * The side padding a screen has asked the host to give its toast, so a toast resting above a
-     * wider bottom row (the chat composer) can match that row's width. Null when no screen has
-     * asked, and the host uses the navigation bar's ([FloatingChrome.horizontalInset]).
+     * The side padding in px a screen has asked the host to give its toast, so a toast resting above
+     * a wider bottom row (the chat composer) can match that row's width. Null when no screen has
+     * asked, and the host uses the navigation bar's ([FloatingChrome.horizontalInset]). The host
+     * reads it while laying out, so an inset that follows an animation moves the toast without
+     * recomposing it.
      */
-    val horizontalInset: Dp?
-        get() = insets.values.maxOrNull()
+    fun Density.horizontalInsetPx(): Int? = insets.values.maxOfOrNull { it() }
 
-    /** Records that [owner] wants toasts inset [inset] from each side; [clearHorizontalInset] withdraws it. */
-    fun setHorizontalInset(owner: Any, inset: Dp) {
+    /**
+     * Records that [owner] wants toasts inset [inset] px from each side, read while laying out;
+     * [clearHorizontalInset] withdraws it.
+     */
+    fun setHorizontalInset(owner: Any, inset: Density.() -> Int) {
         insets[owner] = inset
     }
 
@@ -189,7 +198,7 @@ val LocalFloatingToastHost = staticCompositionLocalOf<FloatingToastHostState?> {
 
 /**
  * Shows [hostState]'s current toast as a [FloatingToast], inset like the navigation bar so it is
- * never wider than it, unless a screen sets [FloatingToastHostState.horizontalInset]. Place it at the bottom of the screen, above the bar, and compose it *before*
+ * never wider than it, unless a screen sets [FloatingToastHostState.setHorizontalInset]. Place it at the bottom of the screen, above the bar, and compose it *before*
  * the bar so the bar draws over it.
  *
  * A toast slides up by its own height while fading in, and leaves the same way in reverse. A
@@ -223,10 +232,18 @@ fun FloatingToastHost(
         current.dismiss()
     }
 
+    val chromeInset = FloatingChrome.horizontalInset
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = hostState.horizontalInset ?: FloatingChrome.horizontalInset),
+            .layout { measurable, constraints ->
+                val inset = with(hostState) { horizontalInsetPx() } ?: chromeInset.roundToPx()
+                val placeable = measurable.measure(constraints.offset(horizontal = -2 * inset))
+                layout(
+                    constraints.constrainWidth(placeable.width + 2 * inset),
+                    constraints.constrainHeight(placeable.height),
+                ) { placeable.place(inset, 0) }
+            },
         contentAlignment = Alignment.BottomCenter,
     ) {
         AnimatedContent(
@@ -344,10 +361,22 @@ fun ToastBottomClearance(height: Dp) {
  */
 @Composable
 fun ToastHorizontalInset(inset: Dp) {
+    ToastHorizontalInset { inset.roundToPx() }
+}
+
+/**
+ * Asks the root host to inset its toasts [inset] px from each side, for as long as the screen is
+ * composed, in place of the navigation bar's inset. The host calls [inset] while laying out, so an
+ * inset that reads animated state (the keyboard's frame) moves the toast every frame without
+ * recomposing. A no-op where no root host is installed.
+ */
+@Composable
+fun ToastHorizontalInset(inset: Density.() -> Int) {
     val host = LocalFloatingToastHost.current ?: return
     val owner = remember { Any() }
-    DisposableEffect(host, owner, inset) {
-        host.setHorizontalInset(owner, inset)
+    val current by rememberUpdatedState(inset)
+    DisposableEffect(host, owner) {
+        host.setHorizontalInset(owner) { current() }
         onDispose { host.clearHorizontalInset(owner) }
     }
 }

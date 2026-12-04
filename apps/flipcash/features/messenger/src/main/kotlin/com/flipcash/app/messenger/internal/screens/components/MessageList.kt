@@ -20,10 +20,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,6 +54,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.runtime.Stable
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -128,6 +131,7 @@ internal fun MessageList(
     hazeState: HazeState? = null,
     viewerCanInvite: Boolean = false,
     onInvitePeople: () -> Unit = {},
+    composerInsets: ComposerInsets = rememberComposerInsets(),
 ) {
     val keyboard = rememberKeyboardController()
     val listState = rememberLazyListState()
@@ -165,8 +169,13 @@ internal fun MessageList(
         var hasPositioned by rememberSaveable { mutableStateOf(false) }
         // True while the list is being carried to a new newest row, so the jump button stays down.
         var autoScrolling by remember { mutableStateOf(false) }
-        HandleMessageReads(listState, messages, enabled = hasPositioned)
-        ReportVisibleToReactionAlerts(state.chatId, listState, messages)
+        // The list lays rows out behind the keyboard (see TranscriptPadding); those aren't seen.
+        val keyboardDensity = LocalDensity.current
+        val behindKeyboardPx: () -> Int = remember(keyboardDensity, composerInsets) {
+            { with(keyboardDensity) { with(composerInsets) { keyboardPx() } } }
+        }
+        HandleMessageReads(listState, messages, enabled = hasPositioned, keyboardPx = behindKeyboardPx)
+        ReportVisibleToReactionAlerts(state.chatId, listState, messages, keyboardPx = behindKeyboardPx)
         // The first drag or fling after the list has settled. Not isScrollInProgress, which is
         // also true through the animated and instant scrolls the list makes itself (opening,
         // auto-scroll, the jump button): only a finger starts a DragInteraction, and a fling
@@ -395,17 +404,33 @@ internal fun MessageList(
             }
         }
 
+        // The list's bottom padding: the input bar's resting height (the scaffold's overlap) plus
+        // how far the keyboard has lifted it, so the newest message rides up with the bar. With the
+        // keyboard up the newest message sits a little closer to the composer, which no longer rests
+        // into the navigation bar's inset. Read while measuring, frame by frame, in step with the bar
+        // (see ComposerInsets): reading the keyboard here in composition recomposed the transcript on
+        // every frame of its animation.
+        val density = LocalDensity.current
+        val restingBottomPad = CodeTheme.dimens.grid.x2 + contentPadding.calculateBottomPadding()
+        val raisedDrop = CodeTheme.dimens.grid.x2
+        val listBottomPadPx: () -> Int = remember(density, composerInsets, restingBottomPad, raisedDrop) {
+            {
+                with(density) {
+                    with(composerInsets) {
+                        restingBottomPad.roundToPx() + liftPx() - lerp(0.dp, raisedDrop, openFraction()).roundToPx()
+                    }
+                }
+            }
+        }
+        val listTopPad = CodeTheme.dimens.inset + contentPadding.calculateTopPadding()
+        val listSidePad = CodeTheme.dimens.inset
+        val listPadding = remember(density, listTopPad, listSidePad, listBottomPadPx) {
+            TranscriptPadding(top = listTopPad, side = listSidePad, density = density, bottomPx = listBottomPadPx)
+        }
         // Holds the focused message at the position it was long-pressed at, against the keyboard
-        // shortening the list from below — whether the keyboard came up for the edit or because the
-        // composer was tapped with the selection bar still showing. See FocusPin.
-        val imeInsets = WindowInsets.ime
-        // With the keyboard up the newest message sits a little closer to the composer, which no
-        // longer rests into the navigation bar's inset. Follows the keyboard the same way the
-        // composer does (see ChatBottomBar), so the two move together.
-        val raisedDrop = lerp(0.dp, CodeTheme.dimens.grid.x2, keyboardOpenFraction())
-        val listBottomPad = CodeTheme.dimens.grid.x2 + contentPadding.calculateBottomPadding() - raisedDrop
-        val listBottomPadPx = with(LocalDensity.current) { listBottomPad.roundToPx() }
-        val focusPin = rememberFocusPin(listState, messages, focusedMessageId, imeInsets, listBottomPadPx)
+        // lifting the list's content from below — whether the keyboard came up for the edit or
+        // because the composer was tapped with the selection bar still showing. See FocusPin.
+        val focusPin = rememberFocusPin(listState, messages, focusedMessageId, listBottomPadPx)
         // Read live from the auto-scroll effect below, which outlives the composition it launched in.
         val editingMessageId by rememberUpdatedState(state.editing?.messageId)
 
@@ -493,7 +518,6 @@ internal fun MessageList(
         val typingRow = remember { TypingRowModel() }
         val dotsPresence = remember { Animatable(0f) }
         val typingScope = rememberCoroutineScope()
-        val density = LocalDensity.current
         val typists = state.typists
         val arriveUnderDots = {
             typingRow.arrive(
@@ -570,7 +594,7 @@ internal fun MessageList(
                             }
                         }
                     }
-                    .holdFocusedMessageInPlace(focusPin, imeInsets, listBottomPadPx),
+                    .holdFocusedMessageInPlace(focusPin, listBottomPadPx),
                 state = listState,
                 reverseLayout = true,
                 // The transcript can't be dragged for as long as the backdrop is up — selection and
@@ -578,12 +602,7 @@ internal fun MessageList(
                 // no more business reaching it than a tap does. Arriving messages still move it — see
                 // the auto-scroll effect below, which caps how far.
                 userScrollEnabled = !selecting,
-                contentPadding = PaddingValues(
-                    top = CodeTheme.dimens.inset + contentPadding.calculateTopPadding(),
-                    bottom = listBottomPad,
-                    start = CodeTheme.dimens.inset,
-                    end = CodeTheme.dimens.inset,
-                ),
+                contentPadding = listPadding,
                 verticalArrangement = Arrangement.Top,
             ) {
                 items(
@@ -829,7 +848,6 @@ internal fun MessageList(
             // uses and in the same layout pass (see ComposerInsets). With no `$` beside a composer,
             // the plain inset.
             val dollarColumn = state.typingConstraints.enabled && state.editing == null
-            val composerInsets = rememberComposerInsets()
             val jumpScope = rememberCoroutineScope()
             JumpToBottomButton(
                 visible = jumpVisible,
@@ -841,7 +859,8 @@ internal fun MessageList(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    // The scaffold already rides the keyboard, so the bar-height padding does too.
+                    // Rides the keyboard with the bar: lifted by the same amount, in the same pass.
+                    .offset { IntOffset(0, -with(composerInsets) { liftPx() }) }
                     .padding(
                         bottom = jumpToBottomBottomOffset(
                             barHeight = contentPadding.calculateBottomPadding(),
@@ -1216,3 +1235,20 @@ private const val RETRY_NEAR_OLDEST_ITEMS = 3
 /** Steps in a row that may pass without an append before a walk gives up. */
 private const val MAX_JUMP_STALLS = 3
 
+/**
+ * The transcript's content padding, with a bottom edge that follows the keyboard. [bottomPx] is
+ * read when the list asks for it, which it does while measuring, so the keyboard's motion
+ * remeasures the list rather than recomposing it.
+ */
+@Stable
+private class TranscriptPadding(
+    private val top: Dp,
+    private val side: Dp,
+    private val density: Density,
+    private val bottomPx: () -> Int,
+) : PaddingValues {
+    override fun calculateTopPadding(): Dp = top
+    override fun calculateBottomPadding(): Dp = with(density) { bottomPx().toDp() }
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = side
+    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = side
+}
