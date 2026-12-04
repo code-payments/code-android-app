@@ -64,6 +64,15 @@ class UsdcDepositSweep(
      */
     val milestones: SharedFlow<UsdcSweepMilestone> = _milestones.asSharedFlow()
 
+    private val _swept = MutableSharedFlow<Long>(extraBufferCapacity = 2)
+
+    /**
+     * The USDC, in its own base unit (6 digits), each sweep turned into Dollars. Emitted when the
+     * swap returns success, just before [UsdcSweepMilestone.Swapped], so a collector that holds the
+     * amount has it by the time the milestone lands. [milestones] carries no amount.
+     */
+    val swept: SharedFlow<Long> = _swept.asSharedFlow()
+
     fun execute(owner: AccountCluster) {
         if (activeJob?.isActive == true) return
         activeJob = scope.launch {
@@ -97,6 +106,7 @@ class UsdcDepositSweep(
                 amount = amount,
             ).onSuccess {
                 trace(tag = TAG, message = "USDC→USDF sweep completed")
+                _swept.tryEmit(amount)
                 _milestones.tryEmit(UsdcSweepMilestone.Swapped)
                 balancePoller.awaitBalanceChange(
                     mint = Mint.usdf,

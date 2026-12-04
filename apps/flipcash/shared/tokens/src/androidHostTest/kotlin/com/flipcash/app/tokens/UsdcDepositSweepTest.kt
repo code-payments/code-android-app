@@ -199,6 +199,25 @@ class UsdcDepositSweepTest {
         assertEquals(listOf(UsdcSweepMilestone.UsdcSeen), seen)
     }
 
+    @Test
+    fun `reports the USDC a swap turned into Dollars, and none when it fails`() = runTest(testDispatchers.dispatcher) {
+        val swept = mutableListOf<Long>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+
+        stubUsdcAccount(balance = 10_010_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.failure(RuntimeException("boom"))
+        sweep.execute(owner)
+        advanceUntilIdle()
+        assertEquals(emptyList(), swept)
+
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+        sweep.execute(owner)
+        advanceUntilIdle()
+        assertEquals(listOf(10_010_000L), swept)
+    }
+
     private fun TestScope.collectMilestones(): List<UsdcSweepMilestone> {
         val seen = mutableListOf<UsdcSweepMilestone>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
