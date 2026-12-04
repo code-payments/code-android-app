@@ -31,8 +31,7 @@ import com.flipcash.app.updates.internal.NoUpdateAvailableException
 import com.flipcash.features.appupdates.R
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.biometrics.BiometricsState
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.navigation.utils.lifecycle.RepeatOnLifecycle
 import com.google.android.play.core.install.model.InstallStatus
@@ -60,7 +59,7 @@ fun UpdateRequiredBlockingView(
         ) {
             CodeScaffold(
                 bottomBar = {
-                    CodeButton(
+                    FlipcashButton(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = CodeTheme.dimens.inset)
@@ -77,7 +76,6 @@ fun UpdateRequiredBlockingView(
                             }
                         },
                         text = stringResource(id = R.string.action_updateNow),
-                        buttonState = ButtonState.Filled
                     )
                 }
             ) { padding ->

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.FabPosition
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -31,10 +30,10 @@ import com.flipcash.features.discovery.R
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.model.ui.DiscoverCategory
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
 import com.getcode.ui.core.addIf
 import com.getcode.ui.core.verticalScrollStateGradient
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.sheetResignmentBehavior
 import dev.chrisbanes.haze.hazeSource
@@ -96,17 +95,15 @@ internal fun TokenLeaderboard(
                                     textAlign = TextAlign.Center,
                                 )
 
-                                CodeButton(
+                                FlipcashButton(
                                     onClick = {
                                         dispatch(TokenDiscoveryViewModel.Event.Refresh)
                                     },
                                     modifier = Modifier
                                         .align(Alignment.CenterHorizontally)
                                         .padding(top = CodeTheme.dimens.grid.x2),
-                                    contentPadding = PaddingValues(),
                                     text = stringResource(R.string.action_retry),
-                                    shape = CircleShape,
-                                    buttonState = ButtonState.Filled
+                                    size = FlipcashButtonSize.Compact,
                                 )
                             }
                         }
