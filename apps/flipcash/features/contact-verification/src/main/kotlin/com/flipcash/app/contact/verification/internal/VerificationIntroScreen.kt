@@ -36,8 +36,7 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -85,13 +84,12 @@ private fun VerificationIntroScreenContent(
             }
         },
         bottomBar = {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
                     .padding(bottom = CodeTheme.dimens.grid.x3)
                     .imePadding(),
-                buttonState = ButtonState.Filled,
                 text = stringResource(R.string.action_next),
             ) { onClick() }
         }

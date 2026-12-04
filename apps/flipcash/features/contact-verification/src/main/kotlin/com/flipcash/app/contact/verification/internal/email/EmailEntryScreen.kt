@@ -39,8 +39,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.inputColors
 import com.getcode.ui.components.OnWindowFocusedRequester
 import com.getcode.ui.components.TextInput
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
 
@@ -71,12 +70,11 @@ private fun EmailEntryScreenContent(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.navigationBars),
         bottomBar = {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
                     .padding(bottom = CodeTheme.dimens.grid.x3)
                     .imePadding(),
-                buttonState = ButtonState.Filled,
                 text = stringResource(R.string.action_next),
                 enabled = state.canSendCode && state.sendingCode.isIdle,
                 isLoading = state.sendingCode.loading,
