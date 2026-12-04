@@ -29,11 +29,11 @@ import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.FlipcashIcon
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import androidx.compose.ui.unit.dp
 import com.getcode.util.resources.icons.CentralIcon
 import com.getcode.ui.core.unboundedClickable
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.util.format
 import java.util.Locale
 
@@ -111,32 +111,27 @@ fun TransactionDetailsContent(
             IdCard(id = details.id, onCopyId = onCopyId)
 
             if (details.boostedReaction != null) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier.fillMaxWidth(),
                     text = stringResource(R.string.action_txnDetails_viewMessage),
-                    buttonState = ButtonState.Filled05,
-                    shape = CodeTheme.shapes.extraSmall,
+                    style = FlipcashButtonStyle.Filled05,
                     onClick = onViewMessage,
                 )
             } else if (details.requestedPayment != null) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier.fillMaxWidth(),
                     text = stringResource(R.string.action_txnDetails_viewRequest),
-                    buttonState = ButtonState.Filled05,
-                    shape = CodeTheme.shapes.extraSmall,
+                    style = FlipcashButtonStyle.Filled05,
                     onClick = onViewRequest,
                 )
             } else if (details.canViewInChat) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier.fillMaxWidth(),
                     text = stringResource(
                         if (viewsProfile) R.string.action_txnDetails_viewProfile
                         else R.string.action_txnDetails_viewInChat
                     ),
-                    buttonState = ButtonState.Filled05,
-                    // [DetailsCard]'s radius, not CodeButton's default 8dp — the fill alone is
-                    // not enough to read as one more card if the corners disagree.
-                    shape = CodeTheme.shapes.extraSmall,
+                    style = FlipcashButtonStyle.Filled05,
                     onClick = onViewInChat,
                 )
             }
