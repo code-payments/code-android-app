@@ -23,5 +23,8 @@ interface EventStreamingRepository {
         // Each time an attempt ends and the reconnect loop retries. Until the next
         // [onStreamActivated] the stream delivers nothing.
         onStreamDropped: () -> Unit = {},
+        // Each server ping that carries a timestamp, with that timestamp in epoch milliseconds.
+        // Server time, so a caller can compare it with message timestamps without the device clock.
+        onPing: (serverTimeMs: Long) -> Unit = {},
     ): EventStreamReference
 }

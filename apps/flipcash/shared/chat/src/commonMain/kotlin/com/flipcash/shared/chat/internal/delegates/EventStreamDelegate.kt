@@ -40,6 +40,7 @@ import com.flipcash.shared.chat.alerts.ReactionAlertEvent
 import com.flipcash.shared.chat.alerts.ReactionAlertPolicy
 import com.flipcash.shared.chat.PaymentRequestUpdateSink
 import com.flipcash.shared.chat.alerts.ReactionAlertSink
+import com.flipcash.shared.chat.internal.BillCandidate
 import com.flipcash.shared.chat.internal.ChatStateHolder
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.internal.MentionPoolUpdates
@@ -280,6 +281,9 @@ class EventStreamDelegate @Inject constructor(
     internal fun initialize(scope: CoroutineScope) {
         this.scope = scope
         typingTracker.initialize(scope)
+        // The first ping of a watch anchors it. The controller calls this under its lock, so the
+        // gate only records a number.
+        eventStreamingController.pingListener = { serverTimeMs -> stateHolder.billGate.onPing(serverTimeMs) }
     }
 
     internal fun open() {
@@ -687,9 +691,12 @@ class EventStreamDelegate @Inject constructor(
 
         // --- Persist to DB ---
 
+        // The ids this write inserted: any other message had a row already, written by a push, a
+        // feed refresh or a catch-up, which is what the receive bill's gate needs to know.
+        var insertedIds = emptySet<Long>()
         val lastMsg = if (resolvedMessages.isNotEmpty()) {
             trace(tag = TAG, message = "Upserting ${resolvedMessages.size} messages for $chatId", type = TraceType.Process)
-            messageDataSource.upsert(chatId, resolvedMessages)
+            insertedIds = messageDataSource.upsert(chatId, resolvedMessages)
             typingTracker.messageArrived(chatId, resolvedMessages.mapNotNull { it.senderId })
             mentionPool.onMessages(chatId, resolvedMessages.mapNotNull { m -> m.senderId?.let { it to m.timestamp } })
             resolvedMessages.maxByOrNull { it.messageId }
@@ -865,15 +872,28 @@ class EventStreamDelegate @Inject constructor(
         var highestCounted = countedThrough
 
         for (msg in resolvedMessages) {
+            // Decided for every message of the watched chat, including the viewer's own, so each is
+            // decided once. This is not the analytics watermark below: that guards people.increment
+            // and is neither read nor moved by the bill.
+            var bills = stateHolder.billGate.live(
+                chatId = chatId,
+                message = BillCandidate(
+                    messageId = msg.messageId,
+                    timestampMs = msg.timestamp.toEpochMilliseconds(),
+                    billable = msg.isBillableFor(selfId),
+                ),
+                storedBefore = msg.messageId !in insertedIds,
+            )
             if (msg.senderId == selfId) continue
             for (content in msg.content) {
                 if (content is MessageContent.Cash) {
-                    content.receivedBy(selfId)?.let { tokenCoordinator.add(content.mint, it) }
+                    val share = content.receivedBy(selfId)
+                    share?.let { tokenCoordinator.add(content.mint, it) }
                     // After the credit, so a bill opened for this payment has the balance behind it.
-                    // The watermark keeps a message the stream sends again, or one a catch-up
-                    // already delivered, from raising a second bill. Only this stream handler
-                    // offers: delta sync, gap fill and paging write through their own paths.
-                    if (msg.messageId > countedThrough) {
+                    // The gate has said whether this message bills; delta sync and gap fill offer
+                    // through billRecovered, and paging and the other writers never offer.
+                    if (bills && share != null) {
+                        bills = false
                         liveCash.offer(LiveCashArrival(chatId, msg.messageId, msg.senderId, content))
                     }
                 }
@@ -939,13 +959,36 @@ class EventStreamDelegate @Inject constructor(
             },
         )
 
+    /**
+     * Offers a receive bill for payments a recovery catch-up (reconnect or gap fill) delivered while
+     * the chat was being watched. Called once the catch-up has finished writing, so the stored
+     * rows, which carry the batch's copy of each message, are the whole picture. Does nothing
+     * unless a watch with an anchor is running on [chatId]. Open and resume catch-ups never call it.
+     *
+     * Unlike the live path this does not credit the balance first; a catch-up never did.
+     */
+    internal suspend fun billRecovered(chatId: ChatId) {
+        val gate = stateHolder.billGate
+        val anchor = gate.anchorFor(chatId) ?: return
+        val selfId = userManager.accountId
+        val stored = messageDataSource.getSince(chatId, anchor)
+        val chosen = gate.recover(
+            chatId,
+            stored.map { BillCandidate(it.messageId, it.timestamp.toEpochMilliseconds(), it.isBillableFor(selfId)) },
+        ) ?: return
+        val message = stored.firstOrNull { it.messageId == chosen } ?: return
+        val cash = message.content.firstOrNull { it is MessageContent.Cash && it.receivedBy(selfId) != null }
+            as? MessageContent.Cash ?: return
+        liveCash.offer(LiveCashArrival(chatId, message.messageId, message.senderId, cash))
+    }
+
     private fun scheduleGapFill(chatId: ChatId) {
         val scope = scope ?: return
         val job = scope.launch {
             delay(GAP_FILL_DELAY)
             if (!sequenceTracker.hasGap(chatId)) return@launch
             trace(tag = TAG, message = "Gap fill timeout: fetching delta for $chatId", type = TraceType.Process)
-            performDeltaSync(chatId)
+            if (performDeltaSync(chatId)) billRecovered(chatId)
         }
         sequenceTracker.setGapFillJob(chatId, job)
     }
@@ -1037,6 +1080,10 @@ class EventStreamDelegate @Inject constructor(
 
     // endregion
 }
+
+/** Cash from someone else with a share for [selfId]: what can earn a receive bill. */
+internal fun ChatMessage.isBillableFor(selfId: ID?): Boolean =
+    senderId != selfId && content.any { it is MessageContent.Cash && it.receivedBy(selfId) != null }
 
 /**
  * What [userId] was paid by this cash message, for the eager balance update. A group send pays only

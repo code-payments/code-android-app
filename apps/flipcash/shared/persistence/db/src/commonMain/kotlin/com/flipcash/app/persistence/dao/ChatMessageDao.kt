@@ -390,6 +390,14 @@ interface ChatMessageDao {
     @Query("SELECT EXISTS(SELECT 1 FROM chat_messages WHERE chat_id_hex = :chatIdHex AND message_id = :messageId)")
     suspend fun exists(chatIdHex: String, messageId: Long): Boolean
 
+    /** The ids among [messageIds] that already have a row in [chatIdHex]. Keep the list under SQLite's variable limit. */
+    @Query("SELECT message_id FROM chat_messages WHERE chat_id_hex = :chatIdHex AND message_id IN (:messageIds)")
+    suspend fun existingIds(chatIdHex: String, messageIds: List<Long>): List<Long>
+
+    /** Every row in [chatIdHex] stamped at or after [sinceEpochMs], oldest first. */
+    @Query("SELECT * FROM chat_messages WHERE chat_id_hex = :chatIdHex AND timestamp_epoch_ms >= :sinceEpochMs ORDER BY timestamp_epoch_ms ASC, message_id ASC")
+    suspend fun getSince(chatIdHex: String, sinceEpochMs: Long): List<ChatMessageEntity>
+
     /**
      * Reactions-only write: touches `reactions_json` alone, leaving every other column — content,
      * status, event_sequence — untouched. A row must already exist; a stream reaction event for a

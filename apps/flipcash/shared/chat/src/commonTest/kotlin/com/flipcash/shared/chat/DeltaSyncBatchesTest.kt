@@ -37,7 +37,10 @@ class DeltaSyncBatchesTest {
     private var stored = 0L
 
     private val messageDataSource = mockk<ChatMessageDataSource>(relaxed = true).also {
-        coEvery { it.upsert(chat, any()) } answers { written += secondArg<List<ChatMessage>>() }
+        coEvery { it.upsert(chat, any()) } answers {
+            written += secondArg<List<ChatMessage>>()
+            emptySet()
+        }
     }
     private val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true).also {
         coEvery { it.getLatestEventSequence(chat) } answers { stored }

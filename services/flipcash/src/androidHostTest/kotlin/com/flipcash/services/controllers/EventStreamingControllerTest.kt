@@ -463,6 +463,35 @@ class EventStreamingControllerTest {
     }
 
     @Test
+    fun `a ping from the open stream reaches the listener with its server time`() = runTest {
+        stubOwner()
+        val pings = mutableListOf<Long>()
+        controller.pingListener = { pings += it }
+        controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+
+        repository.lastOnPing!!.invoke(1_234_000L)
+
+        assertEquals(listOf(1_234_000L), pings)
+    }
+
+    @Test
+    fun `a ping from a closed or replaced stream is dropped`() = runTest {
+        stubOwner()
+        val pings = mutableListOf<Long>()
+        controller.pingListener = { pings += it }
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        controller.open(scope)
+        val oldPing = repository.lastOnPing!!
+        controller.close()
+
+        oldPing(1_000L)
+        controller.open(scope)
+        oldPing(2_000L)
+
+        assertEquals(emptyList(), pings)
+    }
+
+    @Test
     fun `a blob update from a closed stream is dropped`() = runTest {
         stubOwner()
         controller.open(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
@@ -510,6 +539,8 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
         private set
     var lastOnStreamDropped: (() -> Unit)? = null
         private set
+    var lastOnPing: ((Long) -> Unit)? = null
+        private set
     var lastOnEvent: ((ChatUpdate) -> Unit)? = null
         private set
     var lastOnBlobUpdate: ((BlobUpdate) -> Unit)? = null
@@ -527,7 +558,9 @@ private class FakeEventStreamingRepository : EventStreamingRepository {
         onFollowArchiveAck: (seq: Long) -> Unit,
         onStreamActivated: () -> Unit,
         onStreamDropped: () -> Unit,
+        onPing: (serverTimeMs: Long) -> Unit,
     ): EventStreamReference {
+        lastOnPing = onPing
         lastOnStreamStarted = onStreamStarted
         lastOnStreamActivated = onStreamActivated
         lastOnStreamDropped = onStreamDropped

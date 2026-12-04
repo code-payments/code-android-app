@@ -41,7 +41,6 @@ class ChatCashBillShareTest {
 
     private fun share(
         content: MessageContent.Cash = cash(),
-        source: ArrivalSource = ArrivalSource.Live,
         flagOn: Boolean = true,
         openChat: ChatId? = chatA,
         chatId: ChatId = chatA,
@@ -49,7 +48,6 @@ class ChatCashBillShareTest {
         nothingOnTop: Boolean = true,
         billShowing: Boolean = false,
     ) = chatCashBillShare(
-        source = source,
         flagOn = flagOn,
         openChat = openChat,
         chatId = chatId,
@@ -114,10 +112,8 @@ class ChatCashBillShareTest {
         assertNull(share(openChat = null))
     }
 
-    @Test
-    fun `7 anything that is not the live stream does not trigger`() {
-        assertNull(share(source = ArrivalSource.CatchUp))
-    }
+    // Row 7 (only the live stream bills) moved to ReceiveBillGate: which arrivals bill is decided
+    // there, from the watch and its anchor, and the vectors in ReceiveBillCatchUpVectorTest cover it.
 
     @Test
     fun `8 something on top drops the payment`() {

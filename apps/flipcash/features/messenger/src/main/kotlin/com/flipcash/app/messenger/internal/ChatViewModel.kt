@@ -1402,6 +1402,14 @@ internal class ChatViewModel @AssistedInject constructor(
     fun viewerId(): ID? = userManager.accountId
 
     /**
+     * Reports whether a full-screen destination covers this chat's conversation, which ends the
+     * watch that decides its received bills. The screen leaving composition counts as covered: the
+     * entry can be kept alive underneath another route with its active-chat claim still set.
+     */
+    fun setConversationCovered(chatId: ChatId, covered: Boolean) =
+        chatCoordinator.setChatCovered(chatId, covered)
+
+    /**
      * The received bill for [share], built the way the Give screen builds its bill: priced through
      * the verified-fiat calculator, so the give the bill opens carries the verified state the
      * server checks the grab against. The amount shown is the share the message carries (what the

@@ -14,8 +14,10 @@ import com.flipcash.app.featureflags.LocalFeatureFlags
 import com.flipcash.app.messenger.internal.ChatCashBillSlot
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.session.LocalSessionController
-import com.flipcash.shared.chat.ArrivalSource
 import com.flipcash.shared.chat.chatCashBillShare
+import com.flipcash.shared.chat.collectChatCashBillArrivals
+import com.flipcash.shared.chat.presentChatCashBill
+import com.getcode.utils.network.LocalNetworkObserver
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -35,6 +37,8 @@ internal fun ChatCashBillEffect(viewModel: ChatViewModel, nothingOnTop: Boolean,
     val flagOn by LocalFeatureFlags.current.observe(FeatureFlag.ChatCashBill).collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val slot = remember { ChatCashBillSlot() }
+    // The same observer `showBill` reads for its offline refusal.
+    val networkObserver = LocalNetworkObserver.current
 
     val latestNothingOnTop by rememberUpdatedState(nothingOnTop)
     val latestFlagOn by rememberUpdatedState(flagOn)
@@ -55,10 +59,8 @@ internal fun ChatCashBillEffect(viewModel: ChatViewModel, nothingOnTop: Boolean,
     }
 
     LaunchedEffect(session, slot, viewModel) {
-        // Taken one at a time: while one is being priced, the next waits, then meets the slot.
-        viewModel.liveCashArrivals.collect { arrival ->
+        collectChatCashBillArrivals(viewModel.liveCashArrivals) { arrival ->
             fun decide() = chatCashBillShare(
-                source = ArrivalSource.Live,
                 flagOn = latestFlagOn,
                 openChat = viewModel.openChatId(),
                 chatId = arrival.chatId,
@@ -71,13 +73,15 @@ internal fun ChatCashBillEffect(viewModel: ChatViewModel, nothingOnTop: Boolean,
                 billShowing = slot.taken(session.billState.value.bill != null, System.currentTimeMillis()),
             )
 
-            val share = decide() ?: return@collect
-            val bill = viewModel.buildChatCashBill(share) ?: return@collect
-            // Pricing suspends, so what was on top of the chat a moment ago may not be now.
-            if (decide() == null) return@collect
-
-            slot.onRequested(keyboardUp = latestKeyboardUp(), nowMs = System.currentTimeMillis())
-            slot.onPresentResult(started = session.showBill(bill))
+            presentChatCashBill(
+                network = networkObserver.state,
+                decide = ::decide,
+                build = { share -> viewModel.buildChatCashBill(share) },
+                show = { bill ->
+                    slot.onRequested(keyboardUp = latestKeyboardUp(), nowMs = System.currentTimeMillis())
+                    session.showBill(bill).also { slot.onPresentResult(started = it) }
+                },
+            )
         }
     }
 }

@@ -25,9 +25,16 @@ class ChatStateHolder @Inject constructor() {
      */
     internal val heads = HeldHeads()
 
+    /**
+     * Which incoming cash earns a receive bill. Its seen set lasts for the process, so [reset] ends
+     * the watch (the active chat goes with the state) and keeps what was seen.
+     */
+    internal val billGate = ReceiveBillGate()
+
     fun reset() {
         _state.value = ChatState()
         heads.clear()
+        billGate.setActiveChat(null)
     }
 }
 

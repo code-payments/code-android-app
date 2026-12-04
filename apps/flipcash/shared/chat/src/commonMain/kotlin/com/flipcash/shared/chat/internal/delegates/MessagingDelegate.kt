@@ -156,11 +156,20 @@ class MessagingDelegate @Inject constructor(
 
     override fun setActiveChatId(chatId: ChatId?) {
         stateHolder.update { it.copy(activeChat = chatId) }
+        // Every change of the active chat passes here, [RealChatCoordinator.onStart] and
+        // [RealChatCoordinator.onStop] included. Called, not collected from the state: a chat that
+        // goes null and back to itself is a new watch, and a StateFlow would conflate the two.
+        stateHolder.billGate.setActiveChat(chatId)
     }
 
     override fun clearActiveChat(chatId: ChatId?) {
         if (chatId == null) return
-        stateHolder.update { if (it.activeChat == chatId) it.copy(activeChat = null) else it }
+        var cleared = false
+        stateHolder.update {
+            cleared = it.activeChat == chatId
+            if (cleared) it.copy(activeChat = null) else it
+        }
+        if (cleared) stateHolder.billGate.setActiveChat(null)
     }
 
     override fun isActiveChat(chatId: ChatId): Boolean {

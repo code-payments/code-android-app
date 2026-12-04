@@ -41,6 +41,7 @@ internal class EventStreamingService @Inject constructor(
         onFollowArchiveAck: (seq: Long) -> Unit = {},
         onStreamActivated: () -> Unit = {},
         onStreamDropped: () -> Unit = {},
+        onPing: (serverTimeMs: Long) -> Unit = {},
     ): EventStreamReference {
         trace(tag = "event-stream", message = "Opening stream.")
         val streamReference = EventStreamReference(scope, "event-streaming")
@@ -55,7 +56,7 @@ internal class EventStreamingService @Inject constructor(
         streamReference.coroutineScope.launch {
             openStream(
                 scope, owner, streamReference, onEvent, onBlobUpdate, onError,
-                onStreamStarted, onFollowArchiveAck, onStreamActivated, onStreamDropped,
+                onStreamStarted, onFollowArchiveAck, onStreamActivated, onStreamDropped, onPing,
             )
         }
 
@@ -73,6 +74,7 @@ internal class EventStreamingService @Inject constructor(
         onFollowArchiveAck: (seq: Long) -> Unit,
         onStreamActivated: () -> Unit,
         onStreamDropped: () -> Unit,
+        onPing: (serverTimeMs: Long) -> Unit,
     ) {
         openBidirectionalStream(
             streamRef = streamRef,
@@ -126,6 +128,9 @@ internal class EventStreamingService @Inject constructor(
                         val driftMillis = Clock.System.now().toEpochMilliseconds() - serverTime.toEpochMilliseconds()
                         TraceManager.recordClockDrift(driftMillis, source = ClockSource.EventStream)
                         trace(tag = "event-stream", message = "Pong. Server timestamp: $serverTime (drift ${driftMillis}ms)")
+                        // A ping without a timestamp would read as the epoch and anchor a watch
+                        // at 1970, so only a stamped ping is passed on.
+                        if (response.ping.hasTimestamp()) onPing(serverTime.toEpochMilliseconds())
                     }
 
                     RpcEventStreamingService.StreamEventsResponse.TypeCase.EVENTS -> {

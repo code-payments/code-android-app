@@ -138,6 +138,9 @@ class RealChatCoordinator @Inject constructor(
         private val FEED_READ_WAIT = 3.seconds
         private val FEED_PAIR_WAIT = 2.seconds
 
+        /** How long a reconnect's recovery offer waits for the feed refresh before it reads what is stored. */
+        private val FEED_RECOVERY_WAIT = 10.seconds
+
         /** How many of the newest stored messages a reconnect asks reactions for. */
         private const val RECONNECT_REACTION_WINDOW = 60
     }
@@ -348,6 +351,10 @@ class RealChatCoordinator @Inject constructor(
         messagingDelegate.clearActiveChat(chatId)
     }
 
+    override fun setChatCovered(chatId: ChatId, covered: Boolean) {
+        stateHolder.billGate.setChatCovered(chatId, covered)
+    }
+
     private var feedSyncJob: Job? = null
 
     @Volatile
@@ -371,6 +378,7 @@ class RealChatCoordinator @Inject constructor(
 
     override fun onStart(owner: LifecycleOwner) {
         foregrounded.value = true
+        stateHolder.billGate.setForeground(true)
         backgroundedActiveChat?.let {
             messagingDelegate.setActiveChatId(it)
             backgroundedActiveChat = null
@@ -394,6 +402,8 @@ class RealChatCoordinator @Inject constructor(
 
     override fun onStop(owner: LifecycleOwner) {
         foregrounded.value = false
+        // Ends the watch even if the active chat were left set: a watch never spans a background.
+        stateHolder.billGate.setForeground(false)
         backgroundedActiveChat = stateHolder.current.activeChat
         messagingDelegate.setActiveChatId(null)
         eventStreamDelegate.stopHeartbeat()
@@ -427,10 +437,30 @@ class RealChatCoordinator @Inject constructor(
             // may have started before.
             is ChatMessageCall.Delta -> {
                 val reached = deltaToHead(chatId, join = trigger != ChatSyncTrigger.Reconnect)
-                if (reached && trigger == ChatSyncTrigger.Reconnect) refreshNewestReactions(chatId)
+                if (reached && trigger == ChatSyncTrigger.Reconnect) {
+                    // Written and stored: what a payment sent while the stream was down left behind
+                    // may earn its bill. Open and resume never do.
+                    billRecoveredAfterFeed(chatId)
+                    refreshNewestReactions(chatId)
+                }
             }
-            ChatMessageCall.NewestPage -> newestPage(chatId)
+            ChatMessageCall.NewestPage -> {
+                val stored = newestPage(chatId)
+                if (stored && trigger == ChatSyncTrigger.Reconnect) billRecoveredAfterFeed(chatId)
+            }
         }
+    }
+
+    /**
+     * Offers the recovery bill once the feed refresh the same reconnect started has written too.
+     * The feed carries each chat's newest message and lands it in its own transaction, alongside
+     * the delta; a scan that ran between the two writes would bill an older payment while the
+     * newest sat in the transcript unbilled. Bounded, so a feed that never answers costs the offer
+     * [FEED_RECOVERY_WAIT], not the bill.
+     */
+    private suspend fun billRecoveredAfterFeed(chatId: ChatId) {
+        withTimeoutOrNull(FEED_RECOVERY_WAIT) { feedSyncJob?.join() }
+        eventStreamDelegate.billRecovered(chatId)
     }
 
     /**

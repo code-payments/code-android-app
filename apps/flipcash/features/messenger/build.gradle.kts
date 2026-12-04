@@ -33,6 +33,8 @@ dependencies {
     implementation(project(":apps:flipcash:shared:userflags"))
     implementation(project(":libs:vibrator:bindings"))
     implementation(project(":libs:messaging"))
+    // LocalNetworkObserver, for the receive bill's wait on connectivity.
+    implementation(project(":libs:network:connectivity:public"))
     implementation(project(":libs:reporting"))
     implementation(project(":services:flipcash"))
     implementation(project(":services:opencode"))
