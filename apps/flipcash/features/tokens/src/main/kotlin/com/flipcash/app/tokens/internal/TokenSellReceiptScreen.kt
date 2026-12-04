@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +30,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.White05
 import com.getcode.theme.bolded
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
 import kotlin.math.roundToInt
 
@@ -69,9 +68,7 @@ private fun TokenSellReceiptScreen(
                 FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .imePadding()
-                        .padding(bottom = CodeTheme.dimens.grid.x3),
+                        .bottomEdgePadding(),
                     text = stringResource(R.string.action_sell),
                     isLoading = state.sellProgress.loading,
                     isSuccess = state.sellProgress.success,

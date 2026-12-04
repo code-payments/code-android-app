@@ -2,8 +2,6 @@ package com.flipcash.app.messenger.internal.screens.profile.edit
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
@@ -24,6 +22,7 @@ import com.flipcash.shared.chat.ChatTitle
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
 
@@ -72,11 +71,7 @@ internal fun NameEditScaffold(
                 )
             },
             bottomBar = {
-                Column(
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .imePadding(),
-                ) {
+                Column(modifier = Modifier.bottomEdgePadding()) {
                     // Only once the end is near, so it reads as a warning and not as furniture.
                     if (remaining < ChatTitle.COUNTER_THRESHOLD) {
                         Text(
@@ -87,9 +82,7 @@ internal fun NameEditScaffold(
                         )
                     }
                     FlipcashButton(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = CodeTheme.dimens.grid.x3),
+                        modifier = Modifier.fillMaxWidth(),
                         text = buttonText,
                         enabled = canSubmit,
                         isLoading = isLoading,

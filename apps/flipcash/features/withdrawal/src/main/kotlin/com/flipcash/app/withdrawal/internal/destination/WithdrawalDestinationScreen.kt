@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,6 +32,7 @@ import com.getcode.theme.inputColors
 import com.getcode.ui.components.TextInput
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
 
@@ -55,10 +54,8 @@ internal fun WithdrawalDestinationScreenContent(
             FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(bottom = CodeTheme.dimens.grid.x3),
+                    .bottomEdgePadding()
+                    .padding(horizontal = CodeTheme.dimens.inset),
                 enabled = state.destinationState.availability?.isValid == true,
                 text = stringResource(R.string.action_next),
             ) {

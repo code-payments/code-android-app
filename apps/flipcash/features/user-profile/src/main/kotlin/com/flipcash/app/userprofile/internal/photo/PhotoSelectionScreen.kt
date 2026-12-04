@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -52,6 +51,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
@@ -126,8 +126,7 @@ private fun PhotoSelectionScreenContent(
                 FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = CodeTheme.dimens.staticGrid.x4),
+                        .bottomEdgePadding(),
                     text = stringResource(R.string.action_save),
                     enabled = state.isChanged && state.processingState.isIdle,
                     isLoading = state.processingState.loading,

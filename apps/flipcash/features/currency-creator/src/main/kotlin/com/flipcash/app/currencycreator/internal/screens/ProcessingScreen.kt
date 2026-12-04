@@ -2,7 +2,6 @@ package com.flipcash.app.currencycreator.internal.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +20,7 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.view.LoadingSuccessState
 import kotlin.time.Duration.Companion.minutes
 
@@ -84,8 +84,7 @@ internal fun ProcessingContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = CodeTheme.dimens.inset)
-                        .padding(bottom = CodeTheme.dimens.grid.x2)
-                        .navigationBarsPadding(),
+                        .bottomEdgePadding(),
                     text = text,
                     onClick = {
                         flowNavigator.exitWithResult(CurrencyCreatorResult.Success())
@@ -96,8 +95,7 @@ internal fun ProcessingContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = CodeTheme.dimens.inset)
-                        .padding(bottom = CodeTheme.dimens.grid.x2)
-                        .navigationBarsPadding(),
+                        .bottomEdgePadding(),
                     text = stringResource(R.string.action_ok),
                     onClick = {
                         flowNavigator.exitWithResult(CurrencyCreatorResult.Canceled)

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
@@ -34,6 +33,7 @@ import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePaddingUnderTextLink
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.util.getActivity
@@ -71,9 +71,8 @@ fun PurchaseAccountScreenContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(bottom = CodeTheme.dimens.grid.x1)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1)
+                    .bottomEdgePaddingUnderTextLink(),
+                verticalArrangement = Arrangement.spacedBy(ButtonMetrics.Gap)
             ) {
                 FlipcashButton(
                     modifier = Modifier

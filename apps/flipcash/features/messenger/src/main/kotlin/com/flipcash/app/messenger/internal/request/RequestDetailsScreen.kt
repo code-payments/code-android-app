@@ -74,6 +74,8 @@ import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.SlideToConfirm
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
+import com.getcode.theme.ButtonMetrics
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.flipcash.app.messenger.internal.swipepay.SwipePaySheet
@@ -198,9 +200,8 @@ internal fun RequestDetailsScreen(
                 FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
+                        .bottomEdgePadding()
                         .padding(horizontal = CodeTheme.dimens.inset)
-                        .padding(bottom = CodeTheme.dimens.grid.x2)
                         .testTag("request_details_send"),
                     text = stringResource(R.string.action_payShare, share.amount.requestText()),
                     isLoading = pay.preparing,
@@ -608,9 +609,15 @@ internal fun CollectionPayButton(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = CodeTheme.dimens.inset)
-            .padding(bottom = CodeTheme.dimens.grid.x2),
+            // With the footnote last the screen ends in text, which keeps clear of the gesture handle.
+            .then(
+                if (footnote != null) {
+                    Modifier.navigationBarsPadding().padding(bottom = ButtonMetrics.BottomEdgeInset)
+                } else {
+                    Modifier.bottomEdgePadding()
+                }
+            )
+            .padding(horizontal = CodeTheme.dimens.inset),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
     ) {

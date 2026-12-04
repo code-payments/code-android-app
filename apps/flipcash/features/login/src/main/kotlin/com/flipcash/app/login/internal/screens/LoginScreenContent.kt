@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import com.flipcash.app.core.chrome.ChromeTabsUtils
 import com.flipcash.features.login.R
+import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
@@ -73,28 +74,30 @@ internal fun LoginRouterScreenContent(
 
             Spacer(Modifier.weight(1f))
 
-            FlipcashButton(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = CodeTheme.dimens.inset)
-                    .testTag("create_account_button"),
-                enabled = !isCreatingAccount.loading && !isCreatingAccount.success && !isLoggingIn.loading,
-                isLoading = isCreatingAccount.loading,
-                isSuccess = isCreatingAccount.success,
-                onClick = createAccount,
-                text = stringResource(R.string.action_createNewAccount),
-            )
-            FlipcashButton(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = CodeTheme.dimens.inset)
-                    .testTag("login_button"),
-                onClick = login,
-                isLoading = isLoggingIn.loading,
-                isSuccess = isLoggingIn.success,
-                text = stringResource(R.string.action_logIn),
-                style = FlipcashButtonStyle.TextLink,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(ButtonMetrics.Gap)) {
+                FlipcashButton(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = CodeTheme.dimens.inset)
+                        .testTag("create_account_button"),
+                    enabled = !isCreatingAccount.loading && !isCreatingAccount.success && !isLoggingIn.loading,
+                    isLoading = isCreatingAccount.loading,
+                    isSuccess = isCreatingAccount.success,
+                    onClick = createAccount,
+                    text = stringResource(R.string.action_createNewAccount),
+                )
+                FlipcashButton(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = CodeTheme.dimens.inset)
+                        .testTag("login_button"),
+                    onClick = login,
+                    isLoading = isLoggingIn.loading,
+                    isSuccess = isLoggingIn.success,
+                    text = stringResource(R.string.action_logIn),
+                    style = FlipcashButtonStyle.TextLink,
+                )
+            }
 
 
             val bottomString = buildAnnotatedString {

@@ -65,6 +65,7 @@ import com.getcode.ui.components.SlidingChipRow
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonSize
 import com.getcode.ui.components.button.FlipcashButtonStyle
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import kotlinx.coroutines.launch
@@ -189,9 +190,8 @@ internal fun ManageInvitesContent(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = CodeTheme.dimens.inset)
-                        .padding(bottom = CodeTheme.dimens.grid.x3),
+                        .bottomEdgePadding()
+                        .padding(horizontal = CodeTheme.dimens.inset),
                     text = stringResource(R.string.action_newInviteLink),
                     isLoading = creating,
                     enabled = !creating,

@@ -40,6 +40,7 @@ import com.getcode.ui.components.BlurredContent
 import com.getcode.ui.components.SelectionContainer
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.rememberSelectionState
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.core.longClickable
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import kotlinx.coroutines.launch
@@ -61,8 +62,7 @@ internal fun ShareAppScreenContent() {
 
     SelectionContainer(
         modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .fillMaxSize(),
         contentRect = contentRect,
         state = selectionState,
     ) { onClick ->
@@ -75,7 +75,7 @@ internal fun ShareAppScreenContent() {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(bottom = CodeTheme.dimens.grid.x4),
+                    .bottomEdgePadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
 
@@ -97,6 +97,7 @@ internal fun ShareAppScreenContent() {
             modifier = Modifier
                 .fillMaxSize()
                 .align(Alignment.Center)
+                .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(bottom = CodeTheme.dimens.grid.x11),
             verticalArrangement = Arrangement.spacedBy(
                 space = CodeTheme.dimens.grid.x7,

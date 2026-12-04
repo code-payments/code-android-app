@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -35,6 +34,7 @@ import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.core.verticalScrollStateGradient
 import com.getcode.ui.theme.CodeRadioButton
 import com.getcode.ui.theme.CodeScaffold
@@ -92,8 +92,7 @@ internal fun ReasonSelectionContent(
                         .fillMaxWidth()
                         .testTag("action_report_reason_continue")
                         .padding(horizontal = CodeTheme.dimens.inset)
-                        .navigationBarsPadding()
-                        .padding(bottom = CodeTheme.dimens.grid.x3),
+                        .bottomEdgePadding(),
                     text = if (selected == ReportReason.Other) {
                         stringResource(com.flipcash.core.R.string.action_next)
                     } else {
