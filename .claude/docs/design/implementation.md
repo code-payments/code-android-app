@@ -69,6 +69,26 @@ From PR 16 the app follows the system appearance, so a colour that does not come
     | grep -nE '^\+.*(CodeButton\(|ButtonState\.|LocalMinimumInteractiveComponent)'
   ```
 
+### The bottom edge: `bottomEdgePadding`, not the navigation bar's inset
+
+- A screen whose last thing is an action pads the view that meets the bottom with
+  `Modifier.bottomEdgePadding()`, or `bottomEdgePaddingUnderTextLink()` when the action is a text
+  link (`ui/core`). In gesture navigation that puts the button 20 dp from the glass; it clears the
+  3-button bar and rides the keyboard by itself.
+- No `navigationBarsPadding()` or `windowInsetsPadding(WindowInsets.navigationBars)` on that view or
+  any ancestor of it: the ancestor consumes the gesture handle's inset and adds it back. Content
+  beside the actions that should stay clear of the bar pads itself.
+- No `imePadding()` with it: the modifier takes the keyboard's inset, so the keyboard lifts the
+  actions once.
+- Stacked actions sit `ButtonMetrics.Gap` apart.
+- Not for sheets (trays inset themselves from 10), the tab bar, the chat composer, a scrolling
+  list's footer, or a screen that ends in text.
+- Check a diff with:
+  ```bash
+  git diff origin/code/cash... -U0 -- '*.kt' \
+    | grep -nE '^\+.*(navigationBarsPadding\(\)|WindowInsets\.navigationBars|imePadding\(\))'
+  ```
+
 ### minSdk 29, and Material 3 Expressive only where stable
 
 - **Stable APIs only.** No `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`. An Expressive
@@ -159,7 +179,7 @@ From PR 16 the app follows the system appearance, so a colour that does not come
 
 - **Catalog:** `components.md` beside this file. It is a skeleton: judge reuse against it and
   `ui/components`, and treat a planned row as not built yet.
-- **Engineering rules:** the four sections above.
+- **Engineering rules:** the five sections above.
 - **Android checks**, on top of the lenses:
   - Spring and tween specs follow the motion lens, not one-off values.
   - Haptics go through `LocalVibrator` or `LocalHapticFeedback`, one per event, and never fire from

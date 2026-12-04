@@ -3,11 +3,8 @@ package com.flipcash.app.currencycreator.internal.screens
 import com.flipcash.app.core.ui.inDisplayCurrency
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +29,7 @@ import com.getcode.opencode.model.financial.minus
 import com.getcode.navigation.flow.flowSharedViewModel
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -78,11 +76,8 @@ internal fun InfoScreenContent(
             FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(
-                        top = CodeTheme.dimens.grid.x6,
-                        bottom = CodeTheme.dimens.grid.x3
-                    ),
+                    .bottomEdgePadding()
+                    .padding(top = CodeTheme.dimens.grid.x6),
                 text = stringResource(R.string.action_getStarted),
                 onClick = onGetStarted,
             )

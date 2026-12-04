@@ -1,10 +1,12 @@
 package com.flipcash.app.userprofile.internal.featuredgroups
 
 import androidx.compose.foundation.Image
+import com.getcode.theme.ButtonMetrics
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdge
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.core.verticalScrollStateGradient
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import com.getcode.ui.components.glass.floatingGlass
 import com.getcode.ui.components.TopScrollEdge
@@ -22,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -92,8 +93,7 @@ private fun EditFeaturedGroupsScreenContent(
     var barHeight by remember { mutableStateOf(0.dp) }
     val hazeState = rememberHazeState()
     val listState = rememberLazyListState()
-    val saveBottomPadding = CodeTheme.dimens.staticGrid.x5
-    val navBottom = WindowInsets.navigationBars.getBottom(density).toFloat()
+    val edgeBottom = WindowInsets.bottomEdge.getBottom(density)
 
     val loading = state.loadState == EditFeaturedGroupsViewModel.LoadState.Loading
     val items = rememberFeaturedGroupItems(state.visibleCandidates)
@@ -118,8 +118,8 @@ private fun EditFeaturedGroupsScreenContent(
                     .verticalScrollStateGradient(
                         scrollState = listState,
                         showAtStart = false,
-                        fadeSize = FadeAboveSaveBottom + saveBottomPadding +
-                            with(density) { navBottom.toDp() },
+                        fadeSize = FadeAboveSaveBottom + ButtonMetrics.BottomEdgeInset +
+                            with(density) { edgeBottom.toDp() },
                     )
                     .hazeSource(hazeState),
                 contentPadding = PaddingValues(top = headerHeight, bottom = barHeight),
@@ -233,12 +233,9 @@ private fun EditFeaturedGroupsScreenContent(
             FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .bottomEdgePadding()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(
-                        top = CodeTheme.dimens.staticGrid.x3,
-                        bottom = saveBottomPadding,
-                    )
+                    .padding(top = CodeTheme.dimens.staticGrid.x3)
                     .floatingGlass(hazeState, CodeTheme.shapes.small),
                 text = stringResource(R.string.action_save),
                 enabled = state.canSave,

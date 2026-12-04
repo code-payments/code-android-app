@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,9 +25,11 @@ import com.flipcash.app.permissions.internal.notifications.components.AnimatedSw
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.shared.permissions.R
 import com.flipcash.app.analytics.LocalAnalytics
+import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
+import com.getcode.ui.core.bottomEdgePaddingUnderTextLink
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -43,9 +44,9 @@ fun NotificationRationalePermissionContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = CodeTheme.dimens.grid.x3),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .bottomEdgePaddingUnderTextLink(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(ButtonMetrics.Gap),
             ) {
                 FlipcashButton(
                     onClick = { context.launchAppSettings() },
@@ -58,7 +59,6 @@ fun NotificationRationalePermissionContent(
                 FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = CodeTheme.dimens.grid.x2)
                         .padding(horizontal = CodeTheme.dimens.inset),
                     onClick = {
                         analytics.track(ButtonEvents.tapped(Button.SKIP_PUSH))

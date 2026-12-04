@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +30,7 @@ import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
+import com.getcode.ui.core.bottomEdgePaddingUnderTextLink
 import com.getcode.ui.utils.KeepScreenOn
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -137,10 +137,9 @@ internal fun CardOverlay(
         FlipcashButton(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .bottomEdgePaddingUnderTextLink()
                 .fillMaxWidth()
                 .padding(horizontal = CodeTheme.dimens.inset)
-                .padding(bottom = CodeTheme.dimens.grid.x4)
                 .graphicsLayer { alpha = fade }
                 .then(if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier),
             style = FlipcashButtonStyle.TextLink,

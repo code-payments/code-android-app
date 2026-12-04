@@ -12,14 +12,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +49,7 @@ import com.flipcash.features.login.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.navigation.core.LocalCodeNavigator
+import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.White
 import com.getcode.ui.components.BlurredContent
@@ -60,6 +58,7 @@ import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.components.rememberSelectionState
 import com.getcode.ui.core.addIf
+import com.getcode.ui.core.bottomEdgePaddingUnderTextLink
 import com.getcode.ui.core.measured
 import com.getcode.util.permissions.PermissionResult
 import com.getcode.util.permissions.rememberStoragePermission
@@ -170,8 +169,7 @@ private fun AccessKeyScreenContent(
 
     SelectionContainer(
         modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .fillMaxSize(),
         state = selectionState,
     ) {
         BlurredContent(
@@ -183,12 +181,15 @@ private fun AccessKeyScreenContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(top = CodeTheme.dimens.grid.x4, bottom = CodeTheme.dimens.grid.x2)
+                    .padding(top = CodeTheme.dimens.grid.x4)
             ) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .measured { buttonHeight = it.height },
+                        // Measured with its padding, so the text above clears the buttons and the bars.
+                        .measured { buttonHeight = it.height }
+                        .bottomEdgePaddingUnderTextLink(),
+                    verticalArrangement = Arrangement.spacedBy(ButtonMetrics.Gap),
                 ) {
                     FlipcashButton(
                         modifier = Modifier.fillMaxWidth(),

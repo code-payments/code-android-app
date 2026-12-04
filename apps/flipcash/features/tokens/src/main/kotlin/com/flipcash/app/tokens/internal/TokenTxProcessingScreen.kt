@@ -2,7 +2,6 @@ package com.flipcash.app.tokens.internal
 
 import android.Manifest
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +23,7 @@ import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.util.permissions.ProvideTestPermissions
 import com.getcode.util.permissions.rememberNotificationPermission
 import com.getcode.view.LoadingSuccessState
@@ -83,8 +83,7 @@ private fun TokenTxProcessingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = CodeTheme.dimens.inset)
-                            .padding(bottom = CodeTheme.dimens.grid.x2)
-                            .navigationBarsPadding(),
+                            .bottomEdgePadding(),
                         text = if (notifications.isGranted) {
                             notifyLabel.first
                         } else {
@@ -107,8 +106,7 @@ private fun TokenTxProcessingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = CodeTheme.dimens.inset)
-                            .padding(bottom = CodeTheme.dimens.grid.x2)
-                            .navigationBarsPadding(),
+                            .bottomEdgePadding(),
                         text = stringResource(R.string.action_ok),
                         onClick = {
                             dispatch(SwapViewModel.Event.OnTransactionSuccessful)

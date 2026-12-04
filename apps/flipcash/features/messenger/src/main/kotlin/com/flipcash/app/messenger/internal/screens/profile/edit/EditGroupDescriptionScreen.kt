@@ -4,8 +4,6 @@ import android.os.Parcelable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
@@ -33,6 +31,7 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
 import kotlinx.coroutines.flow.filterIsInstance
@@ -84,11 +83,8 @@ internal fun EditGroupDescriptionScreen(chatViewModel: ChatViewModel) {
                 FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(
-                            top = CodeTheme.dimens.grid.x6,
-                            bottom = CodeTheme.dimens.staticGrid.x4,
-                        ).imePadding(),
+                        .bottomEdgePadding()
+                        .padding(top = CodeTheme.dimens.grid.x6),
                     text = stringResource(R.string.action_save),
                     enabled = state.canSubmit,
                     isLoading = state.processingState.loading,

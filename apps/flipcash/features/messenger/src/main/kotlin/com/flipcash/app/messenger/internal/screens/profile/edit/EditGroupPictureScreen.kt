@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -46,6 +45,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.utils.TraceType
@@ -121,8 +121,7 @@ internal fun EditGroupPictureScreen(chatViewModel: ChatViewModel) {
                     FlipcashButton(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(bottom = CodeTheme.dimens.grid.x3),
+                            .bottomEdgePadding(),
                         text = stringResource(R.string.action_save),
                         enabled = state.canSubmit,
                         isLoading = state.processingState.loading,
