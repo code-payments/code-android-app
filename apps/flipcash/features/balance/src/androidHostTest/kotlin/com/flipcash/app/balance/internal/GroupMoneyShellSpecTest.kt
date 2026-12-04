@@ -1,6 +1,12 @@
 package com.flipcash.app.balance.internal
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -73,12 +80,12 @@ class GroupMoneyShellSpecTest {
         canCancel = false,
     )
 
-    private fun setWallet(money: Boolean, tokenCount: Int = 3) {
+    private fun setWallet(money: Boolean, tokenCount: Int = 3, activities: List<TransactionListItem> = listOf(activity)) {
         val balanceState = WalletViewModel.State(
             receivedMoney = true,
             holdsBalance = true,
             feedSyncState = FeedSyncState.Synced,
-            transactions = listOf(activity),
+            transactions = activities,
         )
         val tokenState = SelectTokenViewModel.State(
             purpose = TokenPurpose.Balance,
@@ -159,6 +166,41 @@ class GroupMoneyShellSpecTest {
         setWallet(money = true)
         composeRule.onNodeWithText("Recent Activity").assertExists()
         composeRule.onNodeWithText("Tipped Sally The Streamer").assertExists()
+    }
+
+    @Test
+    fun `money Recent Activity header is plain text with See More under the rows`() {
+        setWallet(money = true)
+        val header = composeRule.onNodeWithText("Recent Activity")
+        header.assertExists()
+        // A heading, not a control: no click action, nothing to tap.
+        header.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        header.assertHasNoClickAction()
+        composeRule.onNodeWithText("See More").assertExists().assertHasClickAction()
+        val row = composeRule.onNodeWithText("Tipped Sally The Streamer").getBoundsInRoot()
+        val seeMore = composeRule.onNodeWithTag("money_see_more").getBoundsInRoot()
+        assertTrue(seeMore.top >= row.bottom, "See More under the last row, $row vs $seeMore")
+    }
+
+    @Test
+    fun `See More opens the full activity history`() {
+        setWallet(money = true)
+        composeRule.onNodeWithText("See More").performClick()
+        assertEquals(WalletViewModel.Event.OpenScreen(AppRoute.Sheets.ActivityHistory), events.last())
+    }
+
+    @Test
+    fun `money with no activity has no See More`() {
+        setWallet(money = true, activities = emptyList())
+        composeRule.onNodeWithText("No activity yet").assertExists()
+        composeRule.onNodeWithText("See More").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the classic wallet keeps its tappable header and has no See More`() {
+        setWallet(money = false)
+        composeRule.onNodeWithText("See More").assertDoesNotExist()
+        composeRule.onNodeWithText("Recent").assertHasClickAction()
     }
 
     @Test

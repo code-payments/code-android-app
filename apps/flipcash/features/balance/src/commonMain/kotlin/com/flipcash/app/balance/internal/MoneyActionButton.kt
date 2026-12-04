@@ -15,3 +15,15 @@ internal expect fun MoneyActionButton(
     modifier: Modifier,
     onClick: () -> Unit,
 )
+
+/**
+ * The full-width button under the Money tab's last Recent Activity row (iOS `.subtleCompact`): the
+ * secondary button's white-10% fill, capsule, 44 dp tall. A seam for the same reason as
+ * [MoneyActionButton].
+ */
+@Composable
+internal expect fun MoneySeeMoreButton(
+    text: String,
+    modifier: Modifier,
+    onClick: () -> Unit,
+)

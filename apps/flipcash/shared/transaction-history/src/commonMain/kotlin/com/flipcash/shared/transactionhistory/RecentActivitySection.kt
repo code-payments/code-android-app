@@ -20,6 +20,8 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import com.getcode.theme.CodeTheme
 
 /**
@@ -57,7 +59,11 @@ fun LazyListScope.recentActivitySection(
 }
 
 @Composable
-internal fun RecentActivityHeader(title: StringResource, modifier: Modifier) {
+internal fun RecentActivityHeader(
+    title: StringResource,
+    modifier: Modifier,
+    showChevron: Boolean = true,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -66,15 +72,19 @@ internal fun RecentActivityHeader(title: StringResource, modifier: Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
+            // Without the chevron the header is a plain label, not a control: a heading to a screen reader.
+            modifier = if (showChevron) Modifier else Modifier.semantics { heading() },
             text = stringResource(title),
             style = CodeTheme.typography.screenTitle,
             color = CodeTheme.colors.textMain,
         )
-        Icon(
-            modifier = Modifier.size(CodeTheme.dimens.staticGrid.x3),
-            painter = painterResource(UiRes.drawable.ic_chevron_right),
-            contentDescription = null,
-            tint = CodeTheme.colors.textSecondary,
-        )
+        if (showChevron) {
+            Icon(
+                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x3),
+                painter = painterResource(UiRes.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = CodeTheme.colors.textSecondary,
+            )
+        }
     }
 }

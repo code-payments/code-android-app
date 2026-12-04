@@ -5,6 +5,7 @@ import org.jetbrains.compose.resources.painterResource
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_addDollars
 import com.flipcash.core.resources.action_addMoney
+import com.flipcash.core.resources.action_moneySeeMore
 import com.flipcash.core.resources.action_withdraw
 import com.flipcash.core.resources.label_currencyCount
 import com.getcode.util.resources.ic_chevron_right
@@ -297,13 +298,19 @@ private fun WalletBody(
                     modifier = Modifier
                         .padding(top = grid.x6)
                         .testTag("money_activity"),
-                    headerModifier = Modifier
-                        .clickable {
-                            dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Sheets.ActivityHistory))
-                        }
-                        .padding(top = grid.x4, bottom = grid.x1),
                     onItemClick = { item ->
                         dispatchEvent(WalletViewModel.Event.OpenTransaction(item))
+                    },
+                    // The header is plain text here; this is the way into the full history.
+                    seeMore = {
+                        MoneySeeMoreButton(
+                            text = stringResource(Res.string.action_moneySeeMore),
+                            modifier = Modifier
+                                .padding(top = grid.x4)
+                                .testTag("money_see_more"),
+                        ) {
+                            dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Sheets.ActivityHistory))
+                        }
                     },
                 )
             }
