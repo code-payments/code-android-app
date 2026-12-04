@@ -881,6 +881,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
         funding = requestPayFunding,
         onAddAndPay = requestPay.onAddAndPay,
         onDepositUsdc = requestPay::depositUsdc,
+        onPayAnotherWay = requestPay::payAnotherWay,
         onCancelPaymentMethod = requestPay::cancelPaymentMethod,
     )
     if (requestDeck != null) {

@@ -1,5 +1,7 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.shared.chat.ChatCoordinator
+import com.flipcash.shared.chat.ChatDraftStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.core.AppRoute
@@ -48,6 +50,8 @@ internal class RequestPayViewModel @Inject constructor(
     userManager: UserManager,
     resources: ResourceHelper,
     analytics: FlipcashAnalytics,
+    chatCoordinator: ChatCoordinator,
+    chatDrafts: ChatDraftStore,
 ) : ViewModel() {
 
     private val effects = Channel<AppRoute>(Channel.BUFFERED)
@@ -73,6 +77,7 @@ internal class RequestPayViewModel @Inject constructor(
         analytics = analytics,
         openScreen = { route -> effects.trySend(route) },
         verify = { route -> verifyEffects.trySend(route) },
+        payAnotherWayRoute = payAnotherWayRoute(chatCoordinator, chatDrafts),
     )
 
     private val chatId = MutableStateFlow<ChatId?>(null)
@@ -91,6 +96,8 @@ internal class RequestPayViewModel @Inject constructor(
     fun onVerified(verified: Boolean) = flow.onVerified(verified)
 
     fun depositUsdc() = flow.depositUsdc()
+
+    fun payAnotherWay(recipientName: String) = flow.payAnotherWay(recipientName)
 
     fun cancelPaymentMethod() = flow.cancelPaymentMethod()
 

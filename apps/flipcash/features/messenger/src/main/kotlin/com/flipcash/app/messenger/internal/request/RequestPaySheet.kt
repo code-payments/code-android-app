@@ -118,17 +118,18 @@ internal fun RequestPaySheet(
     funding: CollectionFundingUi? = null,
     onAddAndPay: () -> Unit = {},
     onDepositUsdc: () -> Unit = {},
-    onPayAnotherWay: () -> Unit = {},
+    onPayAnotherWay: (recipientName: String) -> Unit = {},
     onCancelPaymentMethod: () -> Unit = {},
 ) {
     // Select Payment Method takes the swipe sheet's place when the balances can't cover a
     // collection and there is no onramp to top it up with.
     pay.paymentMethod?.let { method ->
+        val requester = memberName(members[pay.creator])
         PaymentMethodSheet(
             balanceLine = method.balanceLine,
-            requesterName = firstName(memberName(members[pay.creator])),
+            requesterName = firstName(requester),
             onDepositUsdc = onDepositUsdc,
-            onPayAnotherWay = onPayAnotherWay,
+            onPayAnotherWay = { onPayAnotherWay(requester) },
             onDismiss = onCancelPaymentMethod,
         )
     }

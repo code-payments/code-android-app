@@ -109,6 +109,8 @@ internal class RequestPayFlow(
     private val onPaid: () -> Unit = {},
     /** The wait before a payment that failed after a top-up is tried again. */
     private val payRetryInterval: Duration = 2.seconds,
+    /** Where Pay Another Way goes: the pending DM, or the requester's existing one with the draft in it. */
+    private val payAnotherWayRoute: suspend (AppRoute.Messaging.PendingDm) -> AppRoute = { it },
 ) {
     data class State(
         val requestId: ID? = null,
@@ -763,6 +765,19 @@ internal class RequestPayFlow(
         val method = _state.value.paymentMethod ?: return
         dismiss()
         openScreen(AppRoute.Transfers.DepositUsdc(method.purpose))
+    }
+
+    /**
+     * Select Payment Method's "Pay Another Way": the sheet closes, then the requester's DM opens
+     * with a draft that states the amount. Nothing is sent and no chat made until the payer sends.
+     */
+    fun payAnotherWay(recipientName: String) {
+        if (_state.value.paymentMethod == null) return
+        // Read before dismiss() drops the request.
+        val dm = ready?.request?.let { PayAnotherWay.dm(it, recipientName) }
+        dismiss()
+        if (dm == null) return
+        scope.launch { openScreen(payAnotherWayRoute(dm)) }
     }
 
     /** Select Payment Method's Cancel, or a tap outside it. */

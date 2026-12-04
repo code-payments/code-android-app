@@ -262,6 +262,7 @@ internal fun RequestDetailsScreen(
         funding = fundingUi,
         onAddAndPay = viewModel.onAddAndPay,
         onDepositUsdc = viewModel::depositUsdc,
+        onPayAnotherWay = viewModel::payAnotherWay,
         onCancelPaymentMethod = viewModel::cancelPaymentMethod,
     )
     // A deposit that lands while the payer is back on the request shows its bill here. Putting it in

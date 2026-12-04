@@ -1,5 +1,12 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.paymentrequest.CollectionAmount
+import com.flipcash.services.models.paymentrequest.PaymentCollection
+import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
+import com.flipcash.services.models.paymentrequest.PaymentRequestText
+import kotlin.time.Instant
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.MainCoroutineRule
@@ -120,8 +127,8 @@ class PaymentMethodGateTest {
         BottomBarManager.clear()
     }
 
-    private fun ready(collection: Boolean = true) = ShareToPay.Ready(
-        request = mockk(relaxed = true) {
+    private fun ready(collection: Boolean = true, real: PaymentRequest? = null) = ShareToPay.Ready(
+        request = real ?: mockk(relaxed = true) {
             every { id } returns REQUEST_ID
             every { this@mockk.collection } returns if (collection) mockk(relaxed = true) else null
         },
@@ -242,6 +249,58 @@ class PaymentMethodGateTest {
         assertEquals(listOf<AppRoute>(AppRoute.Transfers.DepositUsdc(purpose)), screens)
         assertNull(f.state.value.paymentMethod)
     }
+
+    @Test
+    fun `Pay Another Way closes the sheet and opens the requester's DM with the draft`() {
+        val requester = List<Byte>(16) { 1 }
+        val chat = ChatId(ByteArray(32) { 3 })
+        ready(real = collectionRequest(requester, chat))
+        every { payer.onRampIsOff() } returns true
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+
+        f.payAnotherWay("Maya Lin")
+
+        assertEquals(
+            listOf<AppRoute>(
+                AppRoute.Messaging.PendingDm(
+                    recipient = requester,
+                    recipientName = "Maya Lin",
+                    rosterProof = chat,
+                    draft = "Hey, can I send you the $10.00 another way?",
+                )
+            ),
+            screens,
+        )
+        assertNull(f.state.value.paymentMethod)
+    }
+
+    @Test
+    fun `Pay Another Way with the sheet closed does nothing`() {
+        val f = flow()
+
+        f.payAnotherWay("Maya Lin")
+
+        assertTrue(screens.isEmpty())
+    }
+
+    private fun collectionRequest(creator: List<Byte>, chat: ChatId) = PaymentRequest(
+        id = REQUEST_ID,
+        creator = creator,
+        createdAt = Instant.fromEpochMilliseconds(0),
+        status = PaymentRequestStatus.Open,
+        closedAt = null,
+        version = 1,
+        kind = PaymentRequest.Kind.GroupCollection(
+            chatId = chat,
+            collection = PaymentCollection(
+                text = PaymentRequestText.Plain("", ""),
+                currency = CurrencyCode.USD,
+                endsAt = null,
+                amount = CollectionAmount.Fixed(Fiat(quarks = 10_000_000, currencyCode = CurrencyCode.USD)),
+            ),
+        ),
+    )
 
     @Test
     fun `Cancel closes Select Payment Method`() {

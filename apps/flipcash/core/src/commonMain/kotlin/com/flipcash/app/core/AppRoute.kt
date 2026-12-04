@@ -446,6 +446,23 @@ sealed interface AppRoute : NavKey, Parcelable {
         }
 
         /**
+         * A DM with a requester that exists only on this device until the first message is sent.
+         *
+         * "Pay Another Way" on a payment request opens it: the payer has no DM with the requester, so
+         * nothing is created on the server until they send. The first send starts the DM through
+         * `StartChat` ([rosterProof] is the request's chat, the private group both belong to, which
+         * keeps the start free of the tip fee) and then sends [draft]'s text.
+         */
+        @Serializable
+        @Parcelize
+        data class PendingDm(
+            val recipient: ID,
+            val recipientName: String,
+            val rosterProof: ChatId,
+            val draft: String,
+        ) : Messaging
+
+        /**
          * A group invite link opened by the joiner (nodes 12846:59 to 12846:259). [secret] is the
          * link's key material, so it is redacted from [toString]; null is a link with no valid
          * secret, which shows the broken-link state rather than a chat.
