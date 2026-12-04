@@ -24,6 +24,9 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   `Color.Unspecified` are fine.
 - A translucent white maps to the fill slot it stands for (`fillSubtle`, `fillControl`,
   `fillSelected`, `backgroundRow`), never to black at the same alpha.
+- On a page coloured from an image (inside `ProvideBleedPalette`), content colours come from
+  `BleedPalette.current` instead: its page, text, hairline and control colours are solved for
+  contrast on that image's colour in each appearance.
 - Exempt: surfaces that stay dark in both appearances, which PR 02 wraps in
   `ProvideColorScheme(FlipcashDarkColors)` (the scanner, gold bar, tip card, received funds, the
   payment-request card, `TimeToPaySheet`, the group card, the chat camera and media viewer, the
