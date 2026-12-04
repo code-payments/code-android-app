@@ -51,6 +51,7 @@ import com.flipcash.app.core.ui.TokenSelectionPill
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.ui.inDisplayCurrency
+import com.flipcash.app.tokens.ui.DepositReceiptHost
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
@@ -261,6 +262,9 @@ internal fun RequestDetailsScreen(
         funding = fundingUi,
         onAddAndPay = viewModel.onAddAndPay,
     )
+    // A deposit that lands while the payer is back on the request shows its bill here. Putting it in
+    // the wallet leaves them on the request, where the next Pay plans again against the new balance.
+    DepositReceiptHost()
     when (val sheet = state.sheet) {
         RequestDetailsViewModel.Sheet.None -> Unit
         RequestDetailsViewModel.Sheet.Options -> ActionSheet(

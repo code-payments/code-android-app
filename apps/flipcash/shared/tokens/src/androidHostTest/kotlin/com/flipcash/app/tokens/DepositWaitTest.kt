@@ -88,6 +88,20 @@ class DepositWaitTest {
     }
 
     @Test
+    fun `the global host stays behind a screen host whichever joined first`() {
+        val wait = newWait()
+        wait.addHost("deposit")
+        wait.addHost("root", global = true)
+
+        assertTrue(wait.isFrontHost("deposit"))
+        assertFalse(wait.isFrontHost("root"))
+
+        wait.removeHost("deposit")
+
+        assertTrue(wait.isFrontHost("root"))
+    }
+
+    @Test
     fun `a deposit that cannot be restated ends the wait with no bill`() {
         val wait = newWait()
         wait.arm(CurrencyCode.CAD, rate("1.4325"))

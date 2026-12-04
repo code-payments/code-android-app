@@ -1,0 +1,310 @@
+package com.flipcash.app.deposit.internal
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.tooling.preview.PreviewWrapper
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
+import com.flipcash.app.theme.FlipcashThemeWrapper
+import com.flipcash.app.tokens.ui.DepositReceiptHost
+import com.flipcash.core.R
+import com.getcode.navigation.core.LocalCodeNavigator
+import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.AppBarWithTitle
+import com.getcode.ui.theme.ButtonState
+import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.theme.CodeScaffold
+
+/**
+ * The Deposit USDC route: the address to send USDC to, what the request needs, and the wait.
+ *
+ * Leaving the screen keeps the wait (it is armed in the session-wide `DepositWait`). A bill that
+ * lands while this screen is open is shown by [DepositReceiptHost] here, and the screen pops only
+ * after the bill's sheet has finished leaving, so "Put in Wallet" never dismisses and pops in one tick.
+ */
+@Composable
+internal fun UsdcDepositScreen(purpose: DepositUsdcPurpose) {
+    val navigator = LocalCodeNavigator.current
+    val viewModel = hiltViewModel<UsdcDepositViewModel, UsdcDepositViewModel.Factory>(
+        key = purpose.toString(),
+        creationCallback = { it.create(purpose) },
+    )
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val close by rememberUpdatedState { navigator.pop() }
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                UsdcDepositViewModel.Effect.Close -> close()
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        UsdcDepositContent(
+            state = state,
+            onBack = { close() },
+            onCopy = viewModel::copyAddress,
+        )
+        DepositReceiptHost(onPutInWallet = { close() })
+    }
+}
+
+@Composable
+internal fun UsdcDepositContent(
+    state: UsdcDepositViewModel.State,
+    onBack: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    CodeScaffold(
+        topBar = {
+            AppBarWithTitle(
+                title = stringResource(R.string.action_depositUsdc),
+                onBackIconClicked = onBack,
+                titleAlignment = Alignment.CenterHorizontally,
+            )
+        },
+        bottomBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = CodeTheme.dimens.inset)
+                    .padding(bottom = CodeTheme.dimens.grid.x2)
+                    .navigationBarsPadding(),
+            ) {
+                CodeButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    buttonState = ButtonState.Filled,
+                    text = stringResource(
+                        if (state.isCopied) {
+                            R.string.action_depositUsdcAddressCopied
+                        } else {
+                            R.string.action_depositUsdcCopyAddress
+                        },
+                    ),
+                    onClick = onCopy,
+                )
+                CodeButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    buttonState = ButtonState.Subtle,
+                    text = stringResource(
+                        if (state.isMoney) {
+                            R.string.action_depositUsdcBackToMoney
+                        } else {
+                            R.string.action_depositUsdcBackToRequest
+                        },
+                    ),
+                    onClick = onBack,
+                )
+            }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = CodeTheme.dimens.inset)
+                .padding(top = CodeTheme.dimens.grid.x4),
+            verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x4),
+        ) {
+            state.card?.let { card -> AmountCard(card) }
+
+            Text(
+                text = stringResource(R.string.label_depositUsdcInstruction),
+                style = CodeTheme.typography.textMedium,
+                color = CodeTheme.colors.textMain,
+            )
+
+            AddressCard(address = state.address, onCopy = onCopy)
+
+            if (state.isWaiting) WaitingStatus()
+        }
+    }
+}
+
+/** The one card recipe both cards use: the kit's row surface, `surfaceVariant` in a medium corner. */
+@Composable
+private fun Modifier.cardSurface(): Modifier =
+    this
+        .fillMaxWidth()
+        .clip(CodeTheme.shapes.medium)
+        .background(CodeTheme.colors.surfaceVariant)
+
+@Composable
+private fun AmountCard(card: UsdcDepositViewModel.Card) {
+    Column(
+        modifier = Modifier
+            .cardSurface()
+            .padding(CodeTheme.dimens.grid.x4),
+        verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
+    ) {
+        Text(
+            text = card.label,
+            style = CodeTheme.typography.textSmall,
+            color = CodeTheme.colors.textSecondary,
+        )
+        Text(
+            text = card.amount,
+            style = CodeTheme.typography.displaySmall,
+            color = CodeTheme.colors.textMain,
+        )
+        card.includes?.let { includes ->
+            Text(
+                text = includes,
+                style = CodeTheme.typography.textSmall,
+                color = CodeTheme.colors.textSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddressCard(address: String, onCopy: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .cardSurface()
+            .clickable(onClick = onCopy)
+            .padding(CodeTheme.dimens.grid.x4),
+        verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
+    ) {
+        Text(
+            text = stringResource(R.string.label_depositUsdcAddress),
+            style = CodeTheme.typography.textSmall,
+            color = CodeTheme.colors.textSecondary,
+        )
+        Text(
+            text = address,
+            style = CodeTheme.typography.textMedium,
+            color = CodeTheme.colors.textMain,
+        )
+    }
+}
+
+@Composable
+private fun WaitingStatus() {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
+        ) {
+            Box(
+                Modifier
+                    .size(CodeTheme.dimens.grid.x2)
+                    .clip(CircleShape)
+                    .background(CodeTheme.colors.warning),
+            )
+            Text(
+                text = stringResource(R.string.label_depositUsdcWaitingBadge),
+                style = CodeTheme.typography.textMedium,
+                color = CodeTheme.colors.textMain,
+            )
+        }
+        Text(
+            text = stringResource(R.string.label_depositUsdcWaitingCaption),
+            style = CodeTheme.typography.textSmall,
+            color = CodeTheme.colors.textSecondary,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+private const val SAMPLE_ADDRESS = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
+
+private fun previewState(
+    card: UsdcDepositViewModel.Card? = null,
+    isCopied: Boolean = false,
+    isWaiting: Boolean = false,
+    isMoney: Boolean = false,
+) = UsdcDepositViewModel.State(
+    address = SAMPLE_ADDRESS,
+    card = card,
+    isCopied = isCopied,
+    isWaiting = isWaiting,
+    isMoney = isMoney,
+)
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_Exact() {
+    UsdcDepositContent(
+        state = previewState(
+            card = UsdcDepositViewModel.Card("Needed to pay this request", "$10.00 USDC", null),
+        ),
+        onBack = {},
+        onCopy = {},
+    )
+}
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_Buffered() {
+    UsdcDepositContent(
+        state = previewState(
+            card = UsdcDepositViewModel.Card(
+                label = "Suggested deposit",
+                amount = "$7.26 USDC",
+                includes = "Includes C$0.04 for conversion fees and C$0.10 for potential price changes",
+            ),
+            isCopied = true,
+        ),
+        onBack = {},
+        onCopy = {},
+    )
+}
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_Money() {
+    UsdcDepositContent(
+        state = previewState(isMoney = true),
+        onBack = {},
+        onCopy = {},
+    )
+}
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_Waiting() {
+    UsdcDepositContent(
+        state = previewState(
+            card = UsdcDepositViewModel.Card("Needed to pay this request", "$10.00 USDC", null),
+            isCopied = true,
+            isWaiting = true,
+        ),
+        onBack = {},
+        onCopy = {},
+    )
+}

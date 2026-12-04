@@ -95,9 +95,16 @@ class DepositWait @Inject constructor(
         _state.update { it.copy(receipt = null) }
     }
 
-    /** Adds a screen able to present the bill; the newest one presents it. */
-    fun addHost(id: String) {
-        _hosts.update { hosts -> hosts.filterNot { it == id } + id }
+    /**
+     * Adds a screen able to present the bill; the newest one presents it. A [global] host, the one at
+     * the app's root that covers every screen, always sits behind the rest, so a screen that hosts the
+     * bill itself keeps it whatever order they joined in.
+     */
+    fun addHost(id: String, global: Boolean = false) {
+        _hosts.update { hosts ->
+            val others = hosts.filterNot { it == id }
+            if (global) listOf(id) + others else others + id
+        }
     }
 
     /** Removes a screen that left the hierarchy. */

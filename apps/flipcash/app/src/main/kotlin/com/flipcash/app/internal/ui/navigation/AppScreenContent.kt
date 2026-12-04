@@ -50,6 +50,7 @@ import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.currency.RegionSelectionScreen
 import com.flipcash.app.deposit.DepositFlowScreen
+import com.flipcash.app.deposit.UsdcDepositRoute
 import com.flipcash.app.invite.InviteContactScreen
 import com.flipcash.app.messenger.ChatFlowScreen
 import com.flipcash.app.tokens.internal.CommunityChatsScreen
@@ -271,6 +272,9 @@ internal fun appEntryProvider(
     // Transfers
     annotatedEntry<AppRoute.Transfers.Deposit> { key ->
         DepositFlowScreen(route = key, resultStateRegistry = resultStateRegistry)
+    }
+    annotatedEntry<AppRoute.Transfers.DepositUsdc> { key ->
+        UsdcDepositRoute(purpose = key.purpose)
     }
     annotatedEntry<AppRoute.Transfers.Withdrawal> { key ->
         WithdrawalFlowScreen(route = key, resultStateRegistry = resultStateRegistry)

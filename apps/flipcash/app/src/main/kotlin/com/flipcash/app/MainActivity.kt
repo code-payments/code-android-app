@@ -42,6 +42,8 @@ import com.flipcash.app.internal.ui.App
 import com.flipcash.app.phone.LocalPhoneUtils
 import com.flipcash.app.phone.PhoneUtils
 import com.flipcash.app.router.LocalRouter
+import com.flipcash.app.tokens.DepositWait
+import com.flipcash.app.tokens.ui.LocalDepositWait
 import com.flipcash.shared.chat.share.LocalPendingChatShares
 import com.flipcash.shared.chat.share.PendingChatShares
 import com.flipcash.shared.chat.ui.media.receiveChatShare
@@ -163,6 +165,9 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var pendingChatShares: PendingChatShares
 
+    @Inject
+    lateinit var depositWait: DepositWait
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleUncaughtException()
@@ -207,6 +212,7 @@ class MainActivity : FragmentActivity() {
                 LocalTipCoordinator provides tippingCoordinator,
                 LocalMediaUrlResolver provides mediaUrlResolver,
                 LocalPendingChatShares provides pendingChatShares,
+                LocalDepositWait provides depositWait,
                 LocalUiTesting provides intent.getBooleanExtra(UI_TEST, false),
             ) {
                 ProvidePermissionChecker(permissionChecker) {

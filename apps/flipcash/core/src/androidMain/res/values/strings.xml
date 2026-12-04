@@ -2368,4 +2368,16 @@
     <string name="label_depositUsdcBalanceAdd">You have %1$s. Add %2$s to pay.</string>
     <string name="label_depositUsdcBalanceFees">You have %1$s. Add %2$s of conversion fees to pay.</string>
     <string name="label_depositUsdcBalanceAddFees">You have %1$s. Add %2$s plus %3$s of conversion fees to pay.</string>
+    <!-- Deposit USDC screen (design source: non-us-payment). -->
+    <string name="label_depositUsdcInstruction">In your wallet or exchange, choose Send, select USDC on Solana, and paste this address</string>
+    <string name="label_depositUsdcAddress">Solana deposit address</string>
+    <string name="action_depositUsdcCopyAddress">Copy Deposit Address</string>
+    <string name="action_depositUsdcAddressCopied">Address Copied</string>
+    <string name="action_depositUsdcBackToRequest">Back to Request</string>
+    <string name="action_depositUsdcBackToMoney">Back to Money</string>
+    <string name="label_depositUsdcWaitingBadge">Waiting for Your Deposit</string>
+    <string name="label_depositUsdcWaitingCaption">Keep Flipcash open. Your deposit will show up here once it arrives.</string>
+    <!-- The bill when a deposit lands. -->
+    <string name="title_depositUsdcYouDeposited">You deposited</string>
+    <string name="action_depositUsdcPutInWallet">Put in Wallet</string>
 </resources>

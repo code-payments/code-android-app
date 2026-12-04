@@ -12,6 +12,7 @@ import com.flipcash.app.core.chat.NewGroupStep
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.app.core.deposit.DepositResult
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.core.deposit.DepositStep
 import com.flipcash.app.core.onboarding.OnboardingStep
 import com.flipcash.app.core.tokens.CurrencyCreatorResult
@@ -318,6 +319,13 @@ sealed interface AppRoute : NavKey, Parcelable {
                 get() = mint?.let { listOf(DepositStep.Destination(it)) }
                     ?: listOf(DepositStep.UsdcInformational(showOtherOptions))
         }
+
+        /**
+         * Deposit USDC on the Group Money redesign: the owner's USDC deposit address with the card
+         * [purpose] draws, and the wait for the deposit once the address is copied.
+         */
+        @Serializable
+        data class DepositUsdc(val purpose: DepositUsdcPurpose) : Transfers
 
         /**
          * The withdraw flow.

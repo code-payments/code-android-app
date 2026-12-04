@@ -1,0 +1,211 @@
+package com.flipcash.app.deposit.internal
+
+import android.content.ClipboardManager
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.flipcash.analytics.events.AddMoneyEvents
+import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
+import com.flipcash.app.core.extensions.setText
+import com.flipcash.app.tokens.DepositWait
+import com.flipcash.app.tokens.ResourceUsdcDepositStrings
+import com.flipcash.app.tokens.UsdcDepositSuggestionFormatter
+import com.flipcash.app.tokens.UsdcDepositSweep
+import com.flipcash.app.tokens.currencyOrNull
+import com.flipcash.app.tokens.toSuggestion
+import com.flipcash.app.tokens.usdRateOrNull
+import com.flipcash.features.deposit.R
+import com.flipcash.libs.coroutines.DispatcherProvider
+import com.flipcash.services.user.UserManager
+import com.getcode.opencode.internal.extensions.fractionDigits
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
+import com.getcode.util.resources.ResourceHelper
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The Deposit USDC screen: the owner authority's Solana address, what the request needs deposited, and
+ * the wait that starts once the address is copied.
+ *
+ * Copying arms the app-scoped [DepositWait] at the payload's rate, so the bill still shows if this
+ * screen is left. While the screen is open it also asks the sweep to look again every
+ * [POLL_INTERVAL]; the sweep ignores a call while it is running and backs off on an empty account,
+ * so the effective cadence is the sweep's own (iOS polls on a fixed timer instead).
+ */
+@HiltViewModel(assistedFactory = UsdcDepositViewModel.Factory::class)
+internal class UsdcDepositViewModel @AssistedInject constructor(
+    @Assisted private val purpose: DepositUsdcPurpose,
+    private val userManager: UserManager,
+    private val clipboardManager: ClipboardManager,
+    private val resources: ResourceHelper,
+    private val analytics: FlipcashAnalytics,
+    private val wait: DepositWait,
+    private val sweep: UsdcDepositSweep,
+    private val dispatchers: DispatcherProvider,
+) : ViewModel() {
+
+    @AssistedFactory
+    interface Factory {
+        fun create(purpose: DepositUsdcPurpose): UsdcDepositViewModel
+    }
+
+    /** What the screen draws. */
+    data class State(
+        val address: String,
+        /** The card's label, amount and breakdown; null on the Money tab, which asks for no amount. */
+        val card: Card?,
+        val isCopied: Boolean,
+        val isWaiting: Boolean,
+        val isMoney: Boolean,
+    )
+
+    data class Card(
+        val label: String,
+        val amount: String,
+        val includes: String?,
+    )
+
+    /** One-shot instructions for the screen. */
+    sealed interface Effect {
+        /** The armed wait ended with no bill to show: close as Put in Wallet does. */
+        data object Close : Effect
+    }
+
+    private val localState = MutableStateFlow(LocalState())
+    private val _effects = Channel<Effect>(Channel.BUFFERED)
+    val effects = _effects.receiveAsFlow()
+
+    private val address: String =
+        userManager.accountCluster?.authorityPublicKey?.base58().orEmpty()
+
+    private val card: Card? = (purpose as? DepositUsdcPurpose.Request)?.let { request ->
+        val currency = request.currencyOrNull()
+        if (currency == null) {
+            null
+        } else {
+            val formatter = UsdcDepositSuggestionFormatter(
+                currency = currency,
+                minorDigits = currency.fractionDigits,
+                strings = ResourceUsdcDepositStrings(resources),
+            )
+            val suggestion = request.toSuggestion()
+            Card(
+                label = formatter.cardLabel(suggestion),
+                amount = formatter.cardAmount(suggestion),
+                includes = formatter.includesLine(suggestion),
+            )
+        }
+    }
+
+    val state: StateFlow<State> = combine(localState, wait.state) { local, waiting ->
+        State(
+            address = address,
+            card = card,
+            isCopied = local.isCopied,
+            isWaiting = waiting.armed != null,
+            isMoney = purpose is DepositUsdcPurpose.Money,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = State(
+            address = address,
+            card = card,
+            isCopied = false,
+            isWaiting = wait.state.value.armed != null,
+            isMoney = purpose is DepositUsdcPurpose.Money,
+        ),
+    )
+
+    private var resetJob: Job? = null
+    private var pollJob: Job? = null
+
+    init {
+        // The wait ends without a bill when a sweep landed that can't be restated: nothing more to
+        // show, so close the screen as Put in Wallet would. A bill that exists is the host's to close.
+        viewModelScope.launch {
+            var wasArmed = false
+            wait.state.collect { now ->
+                val armed = now.armed != null
+                if (armed) startPolling() else stopPolling()
+                if (wasArmed && !armed && now.receipt == null) _effects.trySend(Effect.Close)
+                wasArmed = armed
+            }
+        }
+    }
+
+    /** Copies the address, arms the wait at the payload's rate and starts polling for the arrival. */
+    fun copyAddress() {
+        if (address.isEmpty()) return
+        clipboardManager.setText(
+            text = address,
+            label = resources.getString(R.string.title_clipboardLabelDepositAddress),
+        )
+        analytics.track(AddMoneyEvents.addressCopied(Mint.usdc.base58()))
+
+        val currency = purpose.currencyOrNull()
+        val rate = purpose.usdRateOrNull()
+        if (currency != null && rate != null) {
+            // Armed again on every copy, so the wait always reads the newest payload.
+            wait.arm(currency, rate)
+        }
+
+        localState.update { it.copy(isCopied = true) }
+        resetJob?.cancel()
+        resetJob = viewModelScope.launch(dispatchers.Default) {
+            delay(COPIED_RESET)
+            localState.update { it.copy(isCopied = false) }
+        }
+    }
+
+    private fun startPolling() {
+        if (pollJob?.isActive == true) return
+        pollJob = viewModelScope.launch(dispatchers.Default) {
+            while (true) {
+                sweepIfNeeded()
+                delay(POLL_INTERVAL)
+            }
+        }
+    }
+
+    private fun stopPolling() {
+        pollJob?.cancel()
+        pollJob = null
+    }
+
+    // Mirrors `DepositDelegate.sweepIfNeeded`, which the session interface doesn't expose.
+    private fun sweepIfNeeded() {
+        val owner = userManager.accountCluster ?: return
+        if (userManager.authState.canAccessAuthenticatedApis) sweep.execute(owner)
+    }
+
+    override fun onCleared() {
+        resetJob?.cancel()
+        stopPolling()
+        super.onCleared()
+    }
+
+    private data class LocalState(val isCopied: Boolean = false)
+
+    internal companion object {
+        val COPIED_RESET = 1500.milliseconds
+        val POLL_INTERVAL = 5.seconds
+    }
+}

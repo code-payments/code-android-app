@@ -201,6 +201,23 @@ class Rational private constructor(val numerator: BigInteger, val denominator: B
         }
 
         /**
+         * The fraction [toString] wrote ("13712/10000" reduced to "857/625"), or a plain decimal as
+         * [parse] reads it. Null when either part isn't a positive whole number of at most
+         * [MAX_DIGITS] + 1 digits, which a reduced decimal never exceeds.
+         */
+        fun parseFraction(text: String): Rational? {
+            val parts = text.split('/')
+            if (parts.size == 1) return parse(text)
+            if (parts.size != 2) return null
+            if (parts.any { it.isEmpty() || it.length > MAX_DIGITS + 1 || !it.all { c -> c in '0'..'9' } }) return null
+            val numerator = BigInteger(parts[0])
+            val denominator = BigInteger(parts[1])
+            if (numerator.signum() <= 0 || denominator.signum() <= 0) return null
+            val divisor = numerator.gcd(denominator)
+            return Rational(numerator / divisor, denominator / divisor)
+        }
+
+        /**
          * The fraction for [value], read from its shortest round-trip decimal string, or null when
          * it isn't finite and positive or carries more than [MAX_DIGITS] digits.
          */
