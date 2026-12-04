@@ -16,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,11 +59,12 @@ import com.flipcash.shared.notifications.R as NotificationsR
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.White05
 import com.getcode.ui.components.BottomScrollEdge
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.components.glass.floatingGlass
 import com.getcode.ui.components.text.SectionHeader
 import com.getcode.ui.components.toast.ToastBottomClearance
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
@@ -194,7 +194,7 @@ private fun Actions(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier
                 .fillMaxWidth()
                 // "Send again" is translucent; the glass keeps it legible over the page.
@@ -204,17 +204,15 @@ private fun Actions(
             text = stringResource(
                 if (state.testSent) R.string.action_sendTestNotificationAgain else R.string.action_sendTestNotification,
             ),
-            buttonState = if (state.testSent) ButtonState.Filled10 else ButtonState.Filled,
-            shape = CircleShape,
+            style = if (state.testSent) FlipcashButtonStyle.Subtle else FlipcashButtonStyle.Filled,
             isLoading = state.sendingTest,
             enabled = status.canSendTest && !state.sendingTest,
             onClick = onSendTest,
         )
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.fillMaxWidth(),
             text = stringResource(R.string.action_shareReport),
-            buttonState = ButtonState.Subtle,
-            textColor = CodeTheme.colors.textMain,
+            style = FlipcashButtonStyle.TextLink,
             onClick = onShareReport,
         )
         Text(
@@ -377,7 +375,7 @@ private fun CheckRowItem(row: CheckRow, onFix: (Fix) -> Unit) {
 
 @Composable
 private fun FixButton(fix: Fix, enabled: Boolean, onFix: (Fix) -> Unit) {
-    CodeButton(
+    FlipcashButton(
         modifier = Modifier.padding(start = CodeTheme.dimens.grid.x2),
         text = stringResource(
             when (fix) {
@@ -386,15 +384,8 @@ private fun FixButton(fix: Fix, enabled: Boolean, onFix: (Fix) -> Unit) {
                 else -> R.string.action_fix
             },
         ),
-        buttonState = ButtonState.Filled,
+        size = FlipcashButtonSize.Compact,
         enabled = enabled,
-        shape = CircleShape,
-        style = CodeTheme.typography.textSmall,
-        overrideContentPadding = true,
-        contentPadding = PaddingValues(
-            horizontal = CodeTheme.dimens.grid.x3,
-            vertical = CodeTheme.dimens.grid.x2,
-        ),
         onClick = { onFix(fix) },
     )
 }
