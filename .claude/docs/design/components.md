@@ -1,0 +1,180 @@
+# Components: the Flipcash Android catalog
+
+What exists in the shared UI library (`ui/theme`, `ui/core`, `ui/components`) today, when to use
+each piece, and what the redesign stack (`android-handoff/02`–`16`) adds. Read it with the
+`flipcash-design` plugin's House Standard and `implementation.md` beside this file.
+
+**This is a skeleton.** Each row names a component and its file; it does not yet record every
+variant, state and value the way the iOS catalog does. Each redesign PR adds rows for what it
+builds and moves its planned row into the catalog. Use counts are left out: the surveyor counts
+with a grep when it needs one.
+
+Paths: `C/` = `ui/components/src/commonMain/kotlin/com/getcode/ui/`, `A/` =
+`ui/components/src/androidMain/kotlin/com/getcode/ui/`. commonMain pieces also compile for the
+desktop app; androidMain pieces do not.
+
+## How to choose (today)
+
+```
+I need a button
+├── It commits money → SlideToConfirm
+├── It is the screen's next step → CodeButton(buttonState = ButtonState.Filled)
+├── It is a text-only secondary or link → CodeButton(buttonState = ButtonState.Subtle)
+├── It is a round icon in a bar or over content → CircularIconButton, or an AppBarDefaults control in a title bar
+└── It is a chip → CodeChip (a label), FilterChip (selectable), SlidingChipRow (presets)
+
+I need to tell the user something
+├── An error, alert, info or success → BottomBarManager.showError / showAlert / showInfo / showSuccess (libs/messaging), drawn by BottomBarContainer
+├── A banner at the top → TopBarManager (libs/messaging), drawn by TopBarContainer
+└── A confirmation that needs no answer → LocalToastController (apps/flipcash/core), drawn by FloatingToastHost
+
+I need a list item
+├── A settings or menu row (chevron, spinner, toggle, disabled) → ListItem
+├── One card that reads as a single choice → ChoiceRow
+├── A row with actions behind a swipe → SwipeActionRow
+└── A section title → SectionHeader
+```
+
+## Catalog
+
+### Buttons and controls
+
+| Component | File | Use when | Notes |
+|---|---|---|---|
+| `CodeButton` | `A/theme/CodeButton.kt` | any titled button | `ButtonState` `Filled`, `Filled50`, `Filled20`, `Filled10`, `Filled05`, `BgBlur20`, `Bordered`, `Subtle`; `isLoading` / `isSuccess` through `ButtonContentState`. Becomes a deprecated shim in 05 |
+| `CodeButtonSpacer` | `A/theme/CodeButton.kt` | holding a button's height where none shows | an empty, disabled `Subtle` button |
+| `CircularIconButton` | `A/components/CircularIconButton.kt` | a round icon-only button | glass over a `hazeState` when one is passed |
+| `SlideToConfirm`, `SlideToConfirmDefaults` | `A/components/SlideToConfirm.kt` | the irreversible money commit | loading, success, disabled. Internals rebuilt in 12, signature unchanged |
+| `CodeToggleSwitch` | `C/theme/CodeSwitch.kt` | an on/off setting | becomes an M3 Switch in 08 |
+| `CodeCheckbox` | `C/theme/CodeCheckbox.kt` | a tick box | |
+| `CodeRadioButton` | `C/theme/CodeRadioButton.kt` | one choice among several | |
+| `CodeSegmentedControl`, `SegmentedControl` | `C/theme/CodeSegmentedControl.kt`, `C/components/SegmentedControl.kt` | switching between a few views | |
+| `CodeChip` | `C/components/Chip.kt` | a label in a capsule, no selection | |
+| `FilterChip` | `C/components/FilterChip.kt` | choosing one filter among a few | selection exposed as `Role.RadioButton` |
+| `SlidingChipRow` | `C/components/SlidingChipRow.kt` | a row of presets with one sliding highlight | has a reduced-motion path |
+| `SubmenuDropdownMenu` | `A/components/SubmenuDropdownMenu.kt` | an overflow menu with a nested submenu | the submenu morphs out of the menu |
+| `Picker` | `A/components/picker/Picker.kt` | a wheel of values | |
+| `FullWidthScrollableTabRow` | `C/components/FullWidthScrollableTabRow.kt` | tabs that fill the width and scroll | |
+
+### Inputs and keypad
+
+| Component | File | Use when | Notes |
+|---|---|---|---|
+| `TextInput` | `A/components/TextInput.kt` | a text field | takes a `TextFieldState` |
+| `SearchInput` | `A/components/SearchInput.kt` | a search field | |
+| `CodeKeyPad` | `A/theme/CodeKeyPad.kt` | amount entry only | money path: see off-limits in `implementation.md` |
+| `CodeSeedView`, `SelectionContainer` | `C/theme/CodeSeedView.kt`, `A/components/SelectionContainer.kt` | the access key words | |
+
+### Rows and lists
+
+| Component | File | Use when | Notes |
+|---|---|---|---|
+| `ListItem`, `ListItemDefaults` | `C/components/ListItem.kt` | a settings or menu row | slot-based trailing content (chevron, spinner, badge); `enabled = false` dims it. Renamed `ListRow` in 08 |
+| `SettingsSwitchRow` | `A/components/SettingsSwitchRow.kt` | a settings row with a switch | |
+| `ChoiceRow` | `A/components/ChoiceRow.kt` | one rounded card that reads as a single choice | not `ListItem`, which draws a divider and no card |
+| `SwipeActionRow` | `C/components/SwipeActionRow.kt` | actions revealed behind a row on swipe | one open row per group |
+| `SectionHeader` | `C/components/text/SectionHeader.kt` | a section title over a list | becomes `ListSectionTitle` in 08 |
+| `BulletRow` | `C/components/BulletRow.kt` | an icon and one line in a list of short statements | |
+| `VerticalDivider` | `C/components/VerticalDivider.kt` | a vertical rule | |
+
+### Bars, sheets and surfaces
+
+| Component | File | Use when | Notes |
+|---|---|---|---|
+| `CodeScaffold`, `ScaffoldBarPlacement` | `C/theme/CodeScaffold.kt` | every screen's top bar, bottom bar and content | `Inset` lays content between the bars; `Overlay` draws the bars over it and hands their heights in as padding |
+| `AppBarWithTitle`, `AppBarDefaults` | `A/components/TitleBar.kt` | a screen's top bar | `AppBarDefaults` holds the controls: `UpNavigation`, `Close`, `Add`, `Share`, `Leave`, `Settings`, `Overflow`, `Reset`, `Title`. Replaced by an M3 `TopAppBar` wrapper in 07 |
+| `AppBarWithLargeTitle` | `A/components/TitleBar.kt` | a tab home's title | becomes a collapsing large title in 07 |
+| `BottomBarContainer`, `BottomBarView` | `A/components/bars/BottomBarContainer.kt` | drawing `BottomBarManager` messages | the app hosts it once; screens call `BottomBarManager`. Its body becomes a tray in 11 |
+| `TopBarContainer` | `A/components/bars/TopBarContainer.kt` | drawing `TopBarManager` messages | hosted once |
+| `Modal` | `C/components/Modal.kt` | the card behind a bottom-bar message | |
+| `Modifier.floatingGlass` | `C/components/glass/FloatingGlass.kt` | a control floating over content that scrolls behind it | frosted Haze glass. Used today by the navigation bar, its toast and `SearchMorph`; the search fields in region selection and featured groups; the Give as Cash button in currency send; Send Again on notification status; the change-cover label in profile edit; the quick-reaction strip; and the media viewer's buttons. These are the current style, not misuse. The redesign replaces glass with tonal surfaces (redesign plan §0 and §4): the floating navigation bar turns tonal in 07, the rest as their PRs reach them |
+| `TopScrollEdge`, `BottomScrollEdge` | `C/components/TopScrollEdge.kt`, `C/components/BottomScrollEdge.kt` | content scrolling under a top bar or the navigation bar | blur through Haze |
+| `BlurredContent` | `C/components/BlurredContent.kt` | blurring content behind something lifted over it | |
+| `PullToReveal` | `C/components/PullToReveal.kt` | a slot shown only by a pull-down | |
+| `FlippableCard` | `C/components/Flippable.kt` | a card with a front and back | |
+
+### Feedback
+
+| Component | File | Use when | Notes |
+|---|---|---|---|
+| `FloatingToast`, `FloatingToastHost` | `A/components/toast/` | a confirmation that needs no answer | rises out of the navigation bar; one at a time |
+| `CodeCircularProgressIndicator` | `C/theme/CodeCircularProgressIndicator.kt` | a spinner | kept over M3 `LoadingIndicator`, which is experimental |
+| `CapsuleProgressBar` | `C/components/CapsuleProgressBar.kt` | a slim progress bar | |
+| `Badge` | `C/components/Badge.kt` | an unread count | reads "99+" past 99 |
+| `NotificationDot`, `WithNotificationDot` | `C/components/NotificationDot.kt` | marking an icon as needing attention | |
+| `BetaIndicator` | `C/components/BetaIndicator.kt` | a beta label | |
+| `Pill` | `C/components/Pill.kt` | a short label in a capsule | |
+| `EmptyState` | `C/components/EmptyState.kt` | a list with nothing to list | centered title and caption |
+| `ConnectionStatus` | `C/components/ConnectionStatusComponent.kt` | showing connection state | |
+| `ContentRestrictedView` | `A/components/restrictions/RestrictionBlockingView.kt` | a screen blocked by a `RestrictionType` | |
+
+### Text and amounts
+
+| Component | File | Use when | Notes |
+|---|---|---|---|
+| `AmountArea`, `AmountText`, `AmountTextAnimated` | `C/components/text/` | showing an amount | money: format through the callers' existing paths, never in the component |
+| `AnimatedNumberText` | `C/components/text/AnimatedNumberText.kt` | a number whose digits roll on change | |
+| `ExpandableText` | `C/components/text/ExpandableText.kt` | long text with a "more" | |
+| Markup | `A/components/text/markup/` | text with links and styled spans | |
+
+### Chat and people
+
+| Component | File | Use when | Notes |
+|---|---|---|---|
+| `ChatInput`, `ChatInputDefaults` | `A/components/chat/ChatInput.kt`, `C/components/chat/ChatInputDefaults.kt` | the composer | becomes a tonal surface in 09 |
+| `TypingIndicator`, `TypingDots` | `C/components/chat/TypingIndicator.kt` | someone is typing | |
+| `DateBubble`, `UnreadSeparator` | `C/components/chat/DateBubble.kt`, `A/components/chat/UnreadSeparator.kt` | breaks in a transcript | |
+| `MessageNodeDefaults` | `C/components/chat/MessageNodeDefaults.kt` | bubble shapes | |
+| `UserAvatar`, `HostableAvatar`, `AnonymousAvatar` | `A/components/chat/` | a person's avatar | |
+| `SenderNameDisplay`, `MemberNameDisplay`, `SocialUserDisplay` | `A/components/user/social/SocialUserTitle.kt` | a name with its social badge | |
+
+### ui/core: modifiers and motion helpers
+
+| Piece | File | Use when |
+|---|---|---|
+| `Modifier.noRippleClickable`, `unboundedClickable`, `longClickable` | `ui/core/.../Modifier.kt` | a tap with no ripple, an unbounded ripple, a long press |
+| `Modifier.expandedTouchTarget` | `ui/core/.../ExpandedTouchTarget.kt` | a hit area larger than what is drawn |
+| `Modifier.fadingEdge`, `verticalScrollStateGradient` | `ui/core/.../Modifier.kt` | fading content at a scroll edge |
+| `rememberAnimationScale`, `scaled` | `ui/core/src/androidMain/.../AnimationScale.kt` | reading the animator duration scale (0 = reduce motion) |
+| `Modifier.addIf` | `ui/core/.../Modifier.kt` | a modifier applied on a condition |
+
+### ui/theme: tokens
+
+| Piece | File | Notes |
+|---|---|---|
+| `CodeTheme.colors` (`ColorScheme`) | `ui/theme/.../Theme.kt`, values in `Color.kt` | one dark scheme today. The Flipcash scheme is built in `apps/flipcash/shared/theme/.../FlipcashDesignSystem.kt` |
+| `CodeTheme.typography` (`CodeTypography`) | `ui/theme/.../Type.kt` | display, screen title, text, caption and link roles |
+| `CodeTheme.dimens` (`grid.x1`…, `inset`) | `ui/theme/.../Dimens.kt` | spacing |
+| `CodeTheme.shapes` and `tiny`, `extraSmall`, `extraLarge`, `xxl` | `ui/theme/.../Shape.kt` | corner radii |
+| `ProvideColorScheme` | `ui/theme/.../Theme.kt` | swapping the scheme for a subtree |
+| `Modifier.dropShadow` | `ui/theme/.../DropShadow.kt` | a shadow |
+| `rememberDynamicAccent` | `ui/theme/src/androidMain/.../DynamicColor.kt` | deleted in 02; no dynamic colour |
+
+## Outside the ui modules
+
+Pieces the agents will meet that live elsewhere:
+
+- `apps/flipcash/core-ui/.../NavigationBar.kt` and `apps/flipcash/app/.../internal/ui/AppNavigationBar.kt`: the floating tab bar.
+- `ui/navigation/.../scenes/InWindowBottomSheet.kt`, `ModalBottomSheetSceneStrategy.kt`: the in-window sheet seam that trays sit on.
+- `libs/messaging/.../BottomBarManager.kt`, `TopBarManager.kt`: the dialog and banner seams.
+- `apps/flipcash/shared/chat-ui/.../ChatAnimations.kt`: the chat springs, each cross-referenced to its iOS spring.
+- `apps/flipcash/shared/theme/.../FlipcashPreview.kt`: `FlipcashThemeWrapper` for previews.
+
+## Planned by the redesign stack
+
+Not in the code yet. Each PR moves its rows into the catalog above.
+
+| PR | Component | Where | Replaces |
+|---|---|---|---|
+| 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
+| 03 | `CentralIcon`, `FlipcashIcon` | `ui/resources`, `ui/components` commonMain | the Central-ish drawables |
+| 04 | Bundled variable Roboto; new type roles `textXL`, `textBody`, `textHeading`, `accessKey` | `ui/theme` | Avenir Next |
+| 05 | `FlipcashButton` (`Filled`, `Subtle`, `TextLink`, `Filled05`, `Icon`), `ButtonMetrics`, `Modifier.pressable` | `ui/components` commonMain, `ui/core` | `CodeButton` (kept as a deprecated shim). 56 dp, 40 dp compact; ripple only |
+| 06 | `Modifier.bottomEdgePadding()`, `bottomEdgePaddingUnderTextLink()` | `ui/core` | `navigationBarsPadding()` plus a grid padding |
+| 07 | Floating tab bar restyled tonal; M3 `TopAppBar` wrapper; a collapsing large title on every tab home | `core-ui`, `ui/components` | `floatingGlass` on the bar; `AppBarWithTitle`, `AppBarWithLargeTitle` |
+| 08 | `ListRow`, `ListRowMetrics`, `ListSectionTitle` | `ui/components` commonMain | `ListItem`, `SectionHeader` |
+| 09 | `ChatStyle` | `apps/flipcash/shared/chat-ui` | per-file chat literals |
+| 10 | `Tray`, `TrayPage`, `TrayActionBar`, `TrayCloseButton`, `TrayIcon`, `TrayOptionRow`, `TrayFlow`, `TrayMetrics`, `TrayMotion`, `TrayStyle` | `ui/components/.../tray/` | a floating card on the in-window sheet seam, inset above the navigation bar and keyboard, its corners concentric with the display's |
+| 11 | Trays for every `BottomBarManager` message | `BottomBarContainer.kt` | the `BottomBarView` body; the manager API is unchanged |
+| 12 | `SlideToConfirm` internals | `A/components/SlideToConfirm.kt` | the current track and thumb |
+| 13 | Bleed engine, `LocalBleedPalette`, `BleedColorCache` | `ui/theme` commonMain `bleed/` | none |
