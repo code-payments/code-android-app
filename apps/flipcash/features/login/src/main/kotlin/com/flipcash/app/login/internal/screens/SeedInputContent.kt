@@ -40,13 +40,12 @@ import com.flipcash.app.login.internal.SeedInputViewModel
 import com.flipcash.features.login.R
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.inputColors
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.MaskWithSpacesTransformation
 import com.getcode.ui.core.rememberAnimationScale
 import com.getcode.ui.core.scaled
 import com.getcode.ui.core.textFieldTestTag
 import com.getcode.ui.testing.LocalUiTesting
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.keyboardAsState
 import kotlinx.coroutines.delay
@@ -144,7 +143,7 @@ private fun SeedInputContent(
                 }
             }
 
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = CodeTheme.dimens.grid.x4)
@@ -157,7 +156,6 @@ private fun SeedInputContent(
                 isSuccess = state.isSuccess,
                 enabled = state.continueEnabled,
                 text = stringResource(R.string.action_logIn),
-                buttonState = ButtonState.Filled,
             )
 
             Text(
