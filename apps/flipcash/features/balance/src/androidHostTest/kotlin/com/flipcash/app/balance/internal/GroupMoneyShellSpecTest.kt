@@ -169,9 +169,12 @@ class GroupMoneyShellSpecTest {
     }
 
     @Test
-    fun `money keeps the appreciation line`() {
+    fun `money has no appreciation or depreciation line`() {
         setWallet(money = true)
-        composeRule.onNodeWithText("from appreciation", substring = true).assertExists()
+        composeRule.onNodeWithText("from appreciation", substring = true, useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule.onNodeWithText("from depreciation", substring = true, useUnmergedTree = true)
+            .assertDoesNotExist()
     }
 
     // endregion

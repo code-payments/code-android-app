@@ -10,11 +10,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.tokens.ui.SelectTokenViewModel
@@ -27,7 +24,6 @@ import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.TokenWithLocalizedBalance
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
-import com.getcode.theme.CodeTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,9 +33,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The Money tab draws the classic wallet's aggregate appreciation pill directly under the balance,
- * above the currency count and Add Money, and it reads exactly as the wallet's does for the same
- * holdings: same sign, same amount, same label.
+ * The aggregate appreciation pill belongs to the classic wallet. The Money tab puts the currency
+ * count directly under the balance for a gain, a loss and no change, with no pill and no room left
+ * for one, while the classic wallet reads its signed amount and label as before.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h2400dp")
@@ -55,9 +51,6 @@ class MoneyAppreciationTest {
     }
 
     private var money by mutableStateOf(false)
-
-    /** The theme's grid x1 at the test's width, read from the theme the tab is drawn in. */
-    private var gridX1: Dp = 0.dp
 
     /**
      * One currency holding $27 that has moved by [appreciation]. The 7 appears nowhere else on the
@@ -82,7 +75,6 @@ class MoneyAppreciationTest {
         )
         composeRule.setContent {
             FlipcashPreview {
-                gridX1 = CodeTheme.dimens.grid.x1
                 WalletScreenContent(
                     balanceState = balanceState,
                     tokenState = tokenState,
@@ -119,80 +111,86 @@ class MoneyAppreciationTest {
     private fun SemanticsNode.text(): String =
         config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString("") { it.text }
 
-    @Test
-    fun `money draws the pill under the balance, above the currency count and Add Money`() {
-        setWallet(appreciation = 3.0, money = true)
+    /** Money with no pill: the count sits under the balance and Add Money under the count. */
+    private fun assertMoneyHasNoPill(appreciation: Double) {
+        setWallet(appreciation = appreciation, money = true)
+
+        composeRule.onNode(pillLabel, useUnmergedTree = true).assertDoesNotExist()
 
         val balance = composeRule.onNodeWithText("7", useUnmergedTree = true).getBoundsInRoot()
-        val pill = composeRule.onNode(pillLabel, useUnmergedTree = true).getBoundsInRoot()
         val currencies = composeRule.onNodeWithText("1 currency", substring = true).getBoundsInRoot()
         val addMoney = composeRule.onNodeWithText("Add Money").getBoundsInRoot()
 
-        assertTrue(pill.top >= balance.bottom, "pill under the balance, $balance vs $pill")
-        assertTrue(currencies.top >= pill.bottom, "currency count under the pill, $pill vs $currencies")
+        assertTrue(currencies.top >= balance.bottom, "count under the balance, $balance vs $currencies")
         assertTrue(addMoney.top >= currencies.bottom, "Add Money under the count, $currencies vs $addMoney")
-    }
-
-    @Test
-    fun `money's pill border sits 10 dp above the currency count`() {
-        setWallet(appreciation = 3.0, money = true)
-
-        assertPillToCountGap()
+        assertBalanceToCountGap()
     }
 
     /**
-     * A compact width halves the grid's x1. The gap under the pill stays 10 dp. At xhdpi the
-     * half-dp paddings land on whole pixels; at mdpi each would round up and read 11.
+     * The count's text starts 10 dp under the balance's digits. The gap leaves nothing for a pill,
+     * and it is the same whatever the wallet gained or lost.
+     */
+    private fun assertBalanceToCountGap() {
+        val balance = composeRule.onNodeWithText("7", useUnmergedTree = true).getBoundsInRoot()
+        val currencies = composeRule.onNodeWithText("1 currency", useUnmergedTree = true).getBoundsInRoot()
+
+        assertEquals(EXPECTED_GAP_DP, (currencies.top - balance.bottom).value, 0.5f, "balance to count text")
+    }
+
+    @Test
+    fun `money has no pill and the count follows the balance for a gain`() =
+        assertMoneyHasNoPill(appreciation = 3.0)
+
+    @Test
+    fun `money has no pill and the count follows the balance for a loss`() =
+        assertMoneyHasNoPill(appreciation = -2.0)
+
+    @Test
+    fun `money has no pill and the count follows the balance for no change`() =
+        assertMoneyHasNoPill(appreciation = 0.0)
+
+    /**
+     * A compact width halves the grid's x1. The gap under the balance stays the same. At xhdpi the
+     * half-dp paddings land on whole pixels; at mdpi each would round up.
      */
     @Test
     @Config(qualifiers = "w320dp-h2400dp-xhdpi")
-    fun `money's pill border sits 10 dp above the currency count at a compact width`() {
+    fun `money's count sits the same distance under the balance at a compact width`() {
         setWallet(appreciation = 3.0, money = true)
 
-        assertEquals(2.5f, gridX1.value, "the compact grid's x1")
-        assertPillToCountGap()
-    }
-
-    private fun assertPillToCountGap() {
-        val label = composeRule.onNode(pillLabel, useUnmergedTree = true).getBoundsInRoot()
-        val currencies = composeRule.onNodeWithText("1 currency", useUnmergedTree = true).getBoundsInRoot()
-
-        // The pill's border box is its amount's text and 3 dp above and below it, centred on the
-        // label's line (CurrencyAppreciationLabel), so the border's bottom is 3 dp under the label.
-        val pillBottom = label.bottom + 3.dp
-        assertEquals(10f, (currencies.top - pillBottom).value, 0.5f, "pill border to count text")
+        composeRule.onNode(pillLabel, useUnmergedTree = true).assertDoesNotExist()
+        assertBalanceToCountGap()
     }
 
     @Test
-    fun `money's pill reads as the classic wallet's for a gain`() =
-        assertMoneyReadsAsClassic(appreciation = 3.0, expected = "+$3.00 from appreciation")
+    fun `the classic wallet reads a gain with its appreciation label`() {
+        setWallet(appreciation = 3.0, money = false)
+
+        assertEquals("+$3.00 from appreciation", pillText())
+    }
 
     @Test
-    fun `money's pill reads as the classic wallet's for a loss`() =
-        assertMoneyReadsAsClassic(appreciation = -2.0, expected = "-$2.00 from depreciation")
-
-    @Test
-    fun `money's pill reads as the classic wallet's for no change`() =
-        assertMoneyReadsAsClassic(appreciation = 0.0, expected = "+$0.00 from appreciation")
-
-    @Test
-    fun `money shows a depreciation as a depreciation`() {
-        setWallet(appreciation = -2.0, money = true)
+    fun `the classic wallet reads a loss with its depreciation label`() {
+        setWallet(appreciation = -2.0, money = false)
 
         assertEquals("-$2.00 from depreciation", pillText())
         composeRule.onNodeWithText("from appreciation").assertDoesNotExist()
     }
 
-    /** Reads the classic wallet's pill, turns the Money layout on over the same state, reads Money's. */
-    private fun assertMoneyReadsAsClassic(appreciation: Double, expected: String) {
-        setWallet(appreciation = appreciation, money = false)
-        val classic = pillText()
+    /** Turning the Money layout on over the same state takes the classic wallet's pill away. */
+    @Test
+    fun `turning money on removes the pill the classic wallet drew`() {
+        setWallet(appreciation = 3.0, money = false)
+        assertEquals("+$3.00 from appreciation", pillText())
 
         money = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("money_balance").assertExists()
 
-        assertEquals(expected, classic, "classic wallet")
-        assertEquals(classic, pillText(), "money")
+        composeRule.onNode(pillLabel, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    private companion object {
+        /** The gap the Money header keeps under the balance, in dp, as on iOS. */
+        const val EXPECTED_GAP_DP = 10f
     }
 }

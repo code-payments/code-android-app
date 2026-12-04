@@ -285,7 +285,6 @@ private fun WalletBody(
                 MoneyHeader(
                     balance = reveal?.let { LocalFiat.fromUsd(it.totalBefore, tokenState.rate) }
                         ?: tokenState.totalBalance,
-                    appreciation = tokenState.aggregateAppreciation,
                     currencyCount = tokenState.tokens?.size ?: 0,
                     balanceAlpha = { 1f - heroProgress() },
                     dispatchEvent = dispatchEvent,
@@ -504,18 +503,17 @@ private fun WalletBody(
 }
 
 /**
- * The top of the Money tab under its title bar (node 13729:744): the balance with the wallet's
- * appreciation pill under it, the number of currencies held, which opens their list, and Add Money
- * beside Withdraw. Both buttons start today's flows, the same ones the wallet's tiles start.
+ * The top of the Money tab under its title bar (node 13729:744): the balance, the number of
+ * currencies held directly under it, which opens their list, and Add Money beside Withdraw. Both
+ * buttons start today's flows, the same ones the wallet's tiles start. The wallet's appreciation
+ * pill is the classic layout's alone, so Money neither draws it nor reserves room for it.
  *
- * @param appreciation The change across every currency held, the value the wallet's pill shows.
  * @param balanceAlpha The balance's opacity, read in the draw phase so a currency opening over the
- *   tab fades it the way it fades the wallet's. The pill fades with it, as it does in the wallet.
+ *   tab fades it the way it fades the wallet's.
  */
 @Composable
 private fun MoneyHeader(
     balance: LocalFiat?,
-    appreciation: LocalFiat?,
     currencyCount: Int,
     balanceAlpha: () -> Float,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
@@ -528,11 +526,10 @@ private fun MoneyHeader(
                 .graphicsLayer { alpha = balanceAlpha() }
                 .testTag("money_balance"),
             balance = balance,
-            appreciation = appreciation,
-            // The count's own x1 padding is part of the gap under the pill, so the balance adds
-            // only the rest of PillToCountGap.
-            bottomPadding = PillToCountGap - CodeTheme.dimens.grid.x1,
-            appreciationStyle = AppreciationStyle.Pill,
+            appreciation = null,
+            // The count's own x1 padding is part of the gap under the balance, so the balance adds
+            // only the rest of BalanceToCountGap.
+            bottomPadding = BalanceToCountGap - CodeTheme.dimens.grid.x1,
             showCurrency = false,
         ) {
             dispatchEvent(WalletViewModel.Event.OpenCurrencySelection)
@@ -636,8 +633,8 @@ private fun LazyItemScope.StretchLastToList(
 private val ArrivalRetention = 1500.milliseconds
 
 /**
- * From the bottom of the Money tab's appreciation pill (its border) to the top of the "N currencies"
- * text. A fixed size rather than a grid step: the grid's x1 is 2.5 dp on a compact width and 5 dp on
- * a normal one, and this gap is 10 at every width.
+ * From the bottom of the Money tab's balance to the top of the "N currencies" text. A fixed size
+ * rather than a grid step: the grid's x1 is 2.5 dp on a compact width and 5 dp on a normal one, and
+ * this gap is 10 at every width, as on iOS.
  */
-private val PillToCountGap = 10.dp
+private val BalanceToCountGap = 10.dp
