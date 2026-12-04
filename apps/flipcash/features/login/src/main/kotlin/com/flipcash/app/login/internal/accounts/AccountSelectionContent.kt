@@ -20,8 +20,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.flipcash.features.login.R
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 
 @Composable
@@ -90,14 +90,14 @@ internal fun AccountSelectionContent(
         }
 
         if (showEnterAccessKey) {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
                     .padding(bottom = CodeTheme.dimens.grid.x4),
                 onClick = onEnterAccessKey,
                 text = stringResource(R.string.action_enterDifferentAccessKey),
-                buttonState = ButtonState.Subtle,
+                style = FlipcashButtonStyle.TextLink,
             )
         }
     }

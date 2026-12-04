@@ -33,9 +33,9 @@ import androidx.compose.ui.text.withStyle
 import com.flipcash.app.core.chrome.ChromeTabsUtils
 import com.flipcash.features.login.R
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.core.noRippleClickable
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.view.LoadingSuccessState
 
 @Composable
@@ -73,7 +73,7 @@ internal fun LoginRouterScreenContent(
 
             Spacer(Modifier.weight(1f))
 
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
@@ -83,9 +83,8 @@ internal fun LoginRouterScreenContent(
                 isSuccess = isCreatingAccount.success,
                 onClick = createAccount,
                 text = stringResource(R.string.action_createNewAccount),
-                buttonState = ButtonState.Filled,
             )
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
@@ -94,7 +93,7 @@ internal fun LoginRouterScreenContent(
                 isLoading = isLoggingIn.loading,
                 isSuccess = isLoggingIn.success,
                 text = stringResource(R.string.action_logIn),
-                buttonState = ButtonState.Subtle,
+                style = FlipcashButtonStyle.TextLink,
             )
 
 
