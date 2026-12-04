@@ -40,6 +40,9 @@ data class PendingMessage(
     val clientMessageId: ClientMessageId,
 )
 
+/** Ids per `IN` query, under SQLite's bound-variable limit. */
+private const val EXISTING_IDS_CHUNK = 500
+
 /** Messages already opened by [ChatMessageDataSource.prepare], ready for one write. */
 class PreparedMessages internal constructor(internal val byChat: Map<ChatId, List<ChatMessage>>)
 
@@ -374,13 +377,38 @@ class ChatMessageDataSource @Inject constructor(
             throughId = throughId,
         )?.map { toChatMessage(it) }.orEmpty()
 
-    suspend fun upsert(chatId: ChatId, messages: List<ChatMessage>) {
+    /**
+     * Stores [messages] and returns the ids of those that had no row before this write: what a
+     * caller means by "not stored earlier". The read and the write share one transaction, so a
+     * concurrent writer cannot land between them and take a message's first-write credit.
+     */
+    suspend fun upsert(chatId: ChatId, messages: List<ChatMessage>): Set<Long> {
         val hex = mapper.chatIdHex(chatId)
         val opened = openEncrypted(chatId, hex, messages)
-        write(hex, opened)
+        val inserted = writeReportingInserts(hex, opened)
         // A write that got a key is the next chance to open what an earlier one couldn't.
         if (opened.none { it.encryption == MessageEncryption.KeyPending }) {
             reopenKeyPending(chatId)
+        }
+        return inserted
+    }
+
+    /** Every stored message in [chatId] stamped at or after [sinceEpochMs], oldest first. */
+    suspend fun getSince(chatId: ChatId, sinceEpochMs: Long): List<ChatMessage> =
+        db?.chatMessageDao()?.getSince(mapper.chatIdHex(chatId), sinceEpochMs)
+            ?.map { toChatMessage(it) }
+            .orEmpty()
+
+    private suspend fun writeReportingInserts(hex: String, messages: List<ChatMessage>): Set<Long> {
+        val database = db ?: return emptySet()
+        val dao = database.chatMessageDao()
+        if (messages.isEmpty()) return emptySet()
+        return database.inTransaction {
+            val ids = messages.map { it.messageId }.distinct()
+            val existing = HashSet<Long>()
+            for (chunk in ids.chunked(EXISTING_IDS_CHUNK)) existing += dao.existingIds(hex, chunk)
+            write(hex, messages)
+            ids.filterTo(HashSet()) { it !in existing }
         }
     }
 

@@ -13,16 +13,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** How a cash message reached the client. Only [Live] can raise the chat's received bill. */
-enum class ArrivalSource {
-    /** Pushed on the event stream while the app is connected. */
-    Live,
-
-    /** Delta sync, gap fill, history paging, or the initial load of a chat. */
-    CatchUp,
-}
-
-/** A cash message that arrived on the live stream from someone other than the viewer. */
+/**
+ * A cash message that earned a receive bill, from someone other than the viewer. The stream
+ * handler offers it when a live delivery qualifies, and a recovery catch-up (reconnect, gap fill)
+ * offers the one payment it chose. `ReceiveBillGate` has already decided that the message is
+ * billable; this carries it to the screen, which still applies suppression.
+ */
 data class LiveCashArrival(
     val chatId: ChatId,
     val messageId: Long,
@@ -45,7 +41,6 @@ data class ChatCashBillShare(
  * another bill holds the slot, checked before the entry starts a give for this one.
  */
 fun chatCashBillShare(
-    source: ArrivalSource,
     flagOn: Boolean,
     openChat: ChatId?,
     chatId: ChatId,
@@ -56,7 +51,6 @@ fun chatCashBillShare(
     billShowing: Boolean,
 ): ChatCashBillShare? {
     if (!flagOn) return null
-    if (source != ArrivalSource.Live) return null
     if (openChat == null || openChat != chatId) return null
     if (selfId == null || senderId == selfId) return null
     if (!nothingOnTop) return null

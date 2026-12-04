@@ -348,6 +348,10 @@ class RealChatCoordinator @Inject constructor(
         messagingDelegate.clearActiveChat(chatId)
     }
 
+    override fun setChatCovered(chatId: ChatId, covered: Boolean) {
+        stateHolder.billGate.setChatCovered(chatId, covered)
+    }
+
     private var feedSyncJob: Job? = null
 
     @Volatile
@@ -371,6 +375,7 @@ class RealChatCoordinator @Inject constructor(
 
     override fun onStart(owner: LifecycleOwner) {
         foregrounded.value = true
+        stateHolder.billGate.setForeground(true)
         backgroundedActiveChat?.let {
             messagingDelegate.setActiveChatId(it)
             backgroundedActiveChat = null
@@ -394,6 +399,8 @@ class RealChatCoordinator @Inject constructor(
 
     override fun onStop(owner: LifecycleOwner) {
         foregrounded.value = false
+        // Ends the watch even if the active chat were left set: a watch never spans a background.
+        stateHolder.billGate.setForeground(false)
         backgroundedActiveChat = stateHolder.current.activeChat
         messagingDelegate.setActiveChatId(null)
         eventStreamDelegate.stopHeartbeat()
@@ -427,9 +434,17 @@ class RealChatCoordinator @Inject constructor(
             // may have started before.
             is ChatMessageCall.Delta -> {
                 val reached = deltaToHead(chatId, join = trigger != ChatSyncTrigger.Reconnect)
-                if (reached && trigger == ChatSyncTrigger.Reconnect) refreshNewestReactions(chatId)
+                if (reached && trigger == ChatSyncTrigger.Reconnect) {
+                    // Written and stored: what a payment sent while the stream was down left behind
+                    // may earn its bill. Open and resume never do.
+                    eventStreamDelegate.billRecovered(chatId)
+                    refreshNewestReactions(chatId)
+                }
             }
-            ChatMessageCall.NewestPage -> newestPage(chatId)
+            ChatMessageCall.NewestPage -> {
+                val stored = newestPage(chatId)
+                if (stored && trigger == ChatSyncTrigger.Reconnect) eventStreamDelegate.billRecovered(chatId)
+            }
         }
     }
 

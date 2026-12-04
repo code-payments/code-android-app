@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import com.flipcash.shared.chat.ui.media.ChatPhotoOverlay
 import com.flipcash.shared.chat.ui.media.ChatPhotoPage
 import com.flipcash.shared.chat.ui.media.savablePhoto
@@ -908,6 +909,19 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             deckExpanded,
     )
     ChatCashBillEffect(viewModel = viewModel, nothingOnTop = nothingOnTop, keyboardUp = { keyboard.visible })
+
+    // A full-screen destination over the chat ends the watch that decides its received bills; a
+    // sheet, dialog or menu does not, so this reads the two routes and not `overlaysShowing`. Leaving
+    // composition counts as covered, since the entry can live on under another route with its
+    // active-chat claim still set.
+    val conversationCovered = navigator.rootNavigator.currentRouteKey !is AppRoute.Messaging.Chat ||
+        navigator.currentRouteKey !is ChatStep.Conversation
+    state.chatId?.let { watchedChat ->
+        DisposableEffect(watchedChat, conversationCovered) {
+            viewModel.setConversationCovered(watchedChat, conversationCovered)
+            onDispose { viewModel.setConversationCovered(watchedChat, true) }
+        }
+    }
 
     openPhoto?.let { opened ->
         // The bubble the photo opened from is a snapshot; the strip highlights the live picks.

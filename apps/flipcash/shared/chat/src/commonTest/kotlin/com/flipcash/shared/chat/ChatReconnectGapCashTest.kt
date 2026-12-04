@@ -57,7 +57,11 @@ import kotlin.time.Instant
  * Whether the real server ever replays on resubscribe is unproven; these tests say what the client
  * does for each answer.
  *
- * These assert the CURRENT behaviour: the gap payment arrives by catch-up and raises no bill.
+ * The recipient is watching the chat: it is the visible chat, the app is in the foreground and the
+ * stream has pinged. A payment that arrives by catch-up after a reconnect or gap fill earns one
+ * bill; the same message replayed afterwards does not; the next live payment does. A payment whose
+ * row a push or feed refresh stored first still bills when it is delivered live after the first
+ * ping, and does not before it.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatReconnectGapCashTest {
@@ -74,6 +78,9 @@ class ChatReconnectGapCashTest {
 
     private val arrivals = mutableListOf<LiveCashArrival>()
     private val upserts = mutableListOf<List<ChatMessage>>()
+
+    // What the store holds, so upsert can say which rows it inserted and getSince can read them back.
+    private val store = linkedMapOf<Long, ChatMessage>()
     private val deltaCalls = mutableListOf<Long>()
 
     // The fake server's log only holds the payment once a test accepts it, at the gap.
@@ -127,7 +134,17 @@ class ChatReconnectGapCashTest {
         coEvery { metadataDataSource.exists(chatId) } returns true
 
         val messageDataSource = mockk<ChatMessageDataSource>(relaxed = true)
-        coEvery { messageDataSource.upsert(chatId, any()) } answers { upserts += secondArg<List<ChatMessage>>() }
+        coEvery { messageDataSource.upsert(chatId, any()) } answers {
+            val written = secondArg<List<ChatMessage>>()
+            upserts += written
+            val inserted = written.map { it.messageId }.filter { it !in store }.toSet()
+            written.forEach { store[it.messageId] = it }
+            inserted
+        }
+        coEvery { messageDataSource.getSince(chatId, any()) } answers {
+            val since = secondArg<Long>()
+            store.values.filter { it.timestamp.toEpochMilliseconds() >= since }.sortedBy { it.messageId }
+        }
 
         val memberDataSource = mockk<ChatMemberDataSource>(relaxed = true)
 
@@ -208,17 +225,40 @@ class ChatReconnectGapCashTest {
     private suspend fun TestScope.chatOpenAndLive() {
         coordinator.onUserLoggedIn(mockk(relaxed = true))
         coordinator.onStart(mockk(relaxed = true))
-        stateHolder.update { it.copy(activeChat = chatId) }
+        coordinator.setActiveChatId(chatId)
         advanceTimeBy(5.seconds)
         runCurrent()
         repository.opened.last().onStreamActivated()
         runCurrent()
     }
 
+    /** The server's ping, which anchors the watch. Before the gap payment (1000 s). */
+    private fun ping(atSeconds: Long = 900L) =
+        repository.opened.last().onPing(Instant.fromEpochSeconds(atSeconds).toEpochMilliseconds())
+
+    private fun liveEvent(message: ChatMessage, sequence: Long) = ChatUpdate(
+        chatId = chatId,
+        pointerUpdates = emptyList(),
+        typingNotifications = emptyList(),
+        metadataUpdates = emptyList(),
+        events = listOf(
+            ChatEvent(
+                sequence = sequence,
+                count = 1,
+                ts = message.timestamp,
+                mutations = listOf(ChatMutation.MessageSent(message)),
+            ),
+        ),
+    )
+
+    private fun payment(messageId: Long, sequence: Long, atSeconds: Long) =
+        gapPayment.copy(messageId = messageId, eventSequence = sequence, timestamp = Instant.fromEpochSeconds(atSeconds))
+
     @Test
-    fun `a gap payment after a stream that gave up arrives by delta sync and raises no bill`() =
+    fun `a gap payment after a stream that gave up arrives by delta sync and raises one bill`() =
         runTest(testDispatchers.dispatcher) {
             chatOpenAndLive()
+            ping()
             val opensBeforeDrop = repository.opened.size
             val deltaCallsBeforeDrop = deltaCalls.size
             assertEquals(emptyList(), upserts, "nothing was written before the drop")
@@ -244,13 +284,14 @@ class ChatReconnectGapCashTest {
                 "the reconnect, not open or resume, first fetched the gap from the applied cursor",
             )
             assertEquals(listOf(listOf(gapPayment)), upserts, "the gap payment was written by the catch-up path")
-            assertEquals(emptyList(), arrivals, "no live arrival, so the receive bill is never requested")
+            assertEquals(listOf(gapPayment.messageId), arrivals.map { it.messageId }, "the catch-up raised one bill")
         }
 
     @Test
-    fun `a gap payment after a stream the reconnect loop brings back arrives by delta sync and raises no bill`() =
+    fun `a gap payment after a stream the reconnect loop brings back arrives by delta sync and raises one bill`() =
         runTest(testDispatchers.dispatcher) {
             chatOpenAndLive()
+            ping()
             val stream = repository.opened.last()
             val opensBeforeDrop = repository.opened.size
             val deltaCallsBeforeDrop = deltaCalls.size
@@ -272,16 +313,60 @@ class ChatReconnectGapCashTest {
                 "the resume, not open, fetched the gap from the applied cursor",
             )
             assertEquals(listOf(listOf(gapPayment)), upserts, "the gap payment was written by the catch-up path")
-            assertEquals(emptyList(), arrivals, "no live arrival, so the receive bill is never requested")
+            assertEquals(listOf(gapPayment.messageId), arrivals.map { it.messageId }, "the catch-up raised one bill")
         }
 
     /**
-     * Hypothetical, to pin what catch-up leaves behind: delta sync does not advance the analytics
-     * watermark, so a server that did replay the message on the reopened stream would raise the
-     * bill after all. Nothing in the contract says it does; this is the other side of the answer.
+     * A server that replayed the message on the reopened stream must not bill it twice: the catch-up
+     * decided it, and what was decided stays decided. The analytics watermark is not what stops it
+     * and stays where the stream put it.
      */
     @Test
-    fun `a replay of the gap payment after catch-up would still offer a bill`() =
+    fun `a replay of the gap payment after catch-up raises no second bill`() =
+        runTest(testDispatchers.dispatcher) {
+            chatOpenAndLive()
+            ping()
+            val stream = repository.opened.last()
+
+            stream.onStreamDropped()
+            paymentAccepted = true
+            stream.onStreamActivated()
+            advanceTimeBy(5.seconds)
+            runCurrent()
+            assertEquals(listOf(gapPayment.messageId), arrivals.map { it.messageId })
+            assertEquals(10L, countedThrough, "catch-up left the watermark where the stream put it")
+
+            stream.onEvent(liveEvent(gapPayment, sequence = 6L))
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            coordinator.teardown()
+
+            assertEquals(listOf(gapPayment.messageId), arrivals.map { it.messageId }, "still one bill")
+        }
+
+    @Test
+    fun `the live payment after a catch-up bill raises its own bill`() =
+        runTest(testDispatchers.dispatcher) {
+            chatOpenAndLive()
+            ping()
+            val stream = repository.opened.last()
+
+            stream.onStreamDropped()
+            paymentAccepted = true
+            stream.onStreamActivated()
+            advanceTimeBy(5.seconds)
+            runCurrent()
+
+            stream.onEvent(liveEvent(payment(messageId = 12L, sequence = 7L, atSeconds = 1100L), sequence = 7L))
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            coordinator.teardown()
+
+            assertEquals(listOf(11L, 12L), arrivals.map { it.messageId })
+        }
+
+    @Test
+    fun `a catch-up before the watch has an anchor raises no bill`() =
         runTest(testDispatchers.dispatcher) {
             chatOpenAndLive()
             val stream = repository.opened.last()
@@ -291,29 +376,59 @@ class ChatReconnectGapCashTest {
             stream.onStreamActivated()
             advanceTimeBy(5.seconds)
             runCurrent()
-            assertEquals(emptyList(), arrivals)
-            assertEquals(10L, countedThrough, "catch-up left the watermark where the stream put it")
+            coordinator.teardown()
 
-            stream.onEvent(
-                ChatUpdate(
-                    chatId = chatId,
-                    pointerUpdates = emptyList(),
-                    typingNotifications = emptyList(),
-                    metadataUpdates = emptyList(),
-                    events = listOf(
-                        ChatEvent(
-                            sequence = 6L,
-                            count = 1,
-                            ts = gapPayment.timestamp,
-                            mutations = listOf(ChatMutation.MessageSent(gapPayment)),
-                        ),
-                    ),
-                ),
-            )
+            assertEquals(emptyList(), arrivals, "no ping yet, so the first payment is the accepted gap")
+        }
+
+    // A push, a feed refresh or a metadata write stored the row before the stream delivered it.
+    @Test
+    fun `a payment stored by a push first still bills when it is delivered live after the first ping`() =
+        runTest(testDispatchers.dispatcher) {
+            chatOpenAndLive()
+            ping()
+            val stream = repository.opened.last()
+            val pushed = payment(messageId = 11L, sequence = 6L, atSeconds = 1000L)
+            store[pushed.messageId] = pushed
+
+            stream.onEvent(liveEvent(pushed, sequence = 6L))
             advanceTimeBy(1.seconds)
             runCurrent()
             coordinator.teardown()
 
-            assertEquals(listOf(gapPayment.messageId), arrivals.map { it.messageId })
+            assertEquals(listOf(11L), arrivals.map { it.messageId })
+        }
+
+    @Test
+    fun `a payment stored by a push first and delivered live before the first ping raises no bill`() =
+        runTest(testDispatchers.dispatcher) {
+            chatOpenAndLive()
+            val stream = repository.opened.last()
+            val pushed = payment(messageId = 11L, sequence = 6L, atSeconds = 1000L)
+            store[pushed.messageId] = pushed
+
+            stream.onEvent(liveEvent(pushed, sequence = 6L))
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            coordinator.teardown()
+
+            assertEquals(emptyList(), arrivals, "the accepted gap: nothing anchored the watch yet")
+        }
+
+    @Test
+    fun `a payment stored before the watch began raises no bill when it is delivered live`() =
+        runTest(testDispatchers.dispatcher) {
+            chatOpenAndLive()
+            ping(atSeconds = 1500L)
+            val stream = repository.opened.last()
+            val pushed = payment(messageId = 11L, sequence = 6L, atSeconds = 1000L)
+            store[pushed.messageId] = pushed
+
+            stream.onEvent(liveEvent(pushed, sequence = 6L))
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            coordinator.teardown()
+
+            assertEquals(emptyList(), arrivals, "it predates the anchor")
         }
 }

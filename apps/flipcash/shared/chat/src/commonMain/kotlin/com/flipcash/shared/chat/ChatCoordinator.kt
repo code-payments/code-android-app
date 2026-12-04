@@ -303,6 +303,14 @@ interface MessagingOperations {
      */
     fun clearActiveChat(chatId: ChatId?)
 
+    /**
+     * Says whether a full-screen destination (a profile, an amount screen, another route) covers
+     * [chatId]'s conversation. The chat stays the active chat underneath, but a received bill must
+     * not be offered for payments that arrive while it is out of sight, so a cover ends the watch
+     * that decides it. Sheets, dialogs and menus are not covers and are not reported here.
+     */
+    fun setChatCovered(chatId: ChatId, covered: Boolean) {}
+
     /** Returns `true` if [chatId] is the currently-viewed chat. */
     fun isActiveChat(chatId: ChatId): Boolean
 

@@ -96,6 +96,14 @@ class EventStreamingController @Inject constructor(
         sender(follow, followSequencer.next(follow))
     }
 
+    /**
+     * Called with each server ping's timestamp (epoch milliseconds) from the current stream, on
+     * the stream's thread and while the controller's lock is held, so it must not block or call
+     * back into the controller. Pings from a closed or replaced stream are dropped. One listener.
+     */
+    @Volatile
+    var pingListener: ((serverTimeMs: Long) -> Unit)? = null
+
     private val _live = MutableStateFlow(false)
 
     /**
@@ -177,6 +185,14 @@ class EventStreamingController @Inject constructor(
                 synchronized(lock) {
                     if (streamRef !== openedRef) return@synchronized
                     _live.value = false
+                }
+            },
+            // Delivered inline under the lock, in stream order with the events around it. A buffered
+            // or replaying flow would hand a late reader a ping from an earlier watch.
+            onPing = { serverTimeMs ->
+                synchronized(lock) {
+                    if (streamRef !== openedRef) return@synchronized
+                    pingListener?.invoke(serverTimeMs)
                 }
             },
             onFollowArchiveAck = { seq ->

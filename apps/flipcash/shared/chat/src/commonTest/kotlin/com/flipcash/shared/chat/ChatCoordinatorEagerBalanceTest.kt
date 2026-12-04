@@ -83,6 +83,10 @@ class ChatCoordinatorEagerBalanceTest {
         val messagingController = mockk<ChatMessagingController>(relaxed = true)
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
         val messageDataSource = mockk<ChatMessageDataSource>(relaxed = true)
+        // An empty store: every written row is a new insert, which is what the live offer reads.
+        coEvery { messageDataSource.upsert(any(), any()) } answers {
+            secondArg<List<ChatMessage>>().map { it.messageId }.toSet()
+        }
 
         val feedDelegate = FeedSyncDelegate(
             messagingController = mockk(relaxed = true),
@@ -204,6 +208,7 @@ class ChatCoordinatorEagerBalanceTest {
             val arrivals = mutableListOf<LiveCashArrival>()
             backgroundScope.launch(testDispatchers.dispatcher) { liveCashArrivals.arrivals.toList(arrivals) }
             runCurrent()
+            coordinator.setActiveChatId(chatId)
             triggerCollection()
             chatUpdatesChannel.send(chatUpdate(cashMessage(senderId = otherId)))
             advanceTimeBy(1_000.milliseconds)
