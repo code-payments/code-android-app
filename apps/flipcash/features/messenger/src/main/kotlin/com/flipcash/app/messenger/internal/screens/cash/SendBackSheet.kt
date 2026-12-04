@@ -54,7 +54,7 @@ internal fun SendBackSheetHost(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = CodeTheme.colors.background,
+        containerColor = CodeTheme.colors.backgroundMain,
     ) {
         SendBackSheet(
             amount = current.amount,

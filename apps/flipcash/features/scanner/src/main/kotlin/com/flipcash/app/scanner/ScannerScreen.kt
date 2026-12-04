@@ -3,8 +3,12 @@ package com.flipcash.app.scanner
 import androidx.activity.compose.ReportDrawn
 import androidx.compose.runtime.Composable
 import com.flipcash.app.scanner.internal.Scanner
+import com.flipcash.app.theme.internal.FlipcashDarkColors
+import com.getcode.theme.ProvideColorScheme
 
 /**
+ * The camera scanner, drawn in the dark appearance whatever the app's.
+ *
  * @param onClose leaves the scanner, when it is drawn without the tab bar (the Group Money shell has
  * no tab for it); it draws a leading close. Null when the scanner is a tab, as it is today.
  */
@@ -14,5 +18,7 @@ fun ScannerScreen(onClose: (() -> Unit)? = null) {
     // restored tab. Through the reporter rather than Activity.reportFullyDrawn(), so that arriving
     // on this tab later cannot close a report another destination is still holding open.
     ReportDrawn()
-    Scanner(onClose = onClose)
+    ProvideColorScheme(FlipcashDarkColors) {
+        Scanner(onClose = onClose)
+    }
 }

@@ -100,6 +100,18 @@ data class GradientSpec(
     }
 }
 
+/** Gain and loss colours, iOS's `Sentiment` group. */
+data class SentimentColors(
+    /** A gain. */
+    val positive: Color,
+    /** A gain's ground. */
+    val positiveSecondary: Color,
+    /** A loss. */
+    val negative: Color,
+    /** A loss's ground. */
+    val negativeSecondary: Color,
+)
+
 data class ChatColors(
     val incomingBubble: Bubble,
     val outgoingBubble: Bubble,

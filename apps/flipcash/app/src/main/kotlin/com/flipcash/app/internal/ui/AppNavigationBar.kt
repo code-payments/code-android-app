@@ -309,7 +309,7 @@ internal fun AppBottomScrollEdge(
     barHeight: () -> Dp,
     modifier: Modifier = Modifier,
 ) {
-    val background = CodeTheme.colors.background
+    val background = CodeTheme.colors.backgroundMain
     // Under the pill: the system navigation bar and the bar row's bottom padding (AppNavigationBar).
     val belowPill = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
         CodeTheme.dimens.grid.x3

@@ -40,7 +40,7 @@ fun TransactionDetailsScreen(id: ID) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CodeTheme.colors.background)
+                .background(CodeTheme.colors.backgroundMain)
         )
         return
     }

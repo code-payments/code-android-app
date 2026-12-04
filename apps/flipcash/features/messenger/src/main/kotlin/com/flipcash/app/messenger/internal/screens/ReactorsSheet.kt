@@ -394,7 +394,7 @@ private fun ReactorRowPlaceholder() {
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(CodeTheme.colors.divider),
+                .background(CodeTheme.colors.rowSeparator),
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(
@@ -402,14 +402,14 @@ private fun ReactorRowPlaceholder() {
                     .fillMaxWidth(0.4f)
                     .height(14.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(CodeTheme.colors.divider),
+                    .background(CodeTheme.colors.rowSeparator),
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.25f)
                     .height(11.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(CodeTheme.colors.divider),
+                    .background(CodeTheme.colors.rowSeparator),
             )
         }
     }

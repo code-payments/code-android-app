@@ -236,7 +236,7 @@ private fun PreviewCustomizationControls() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CodeTheme.colors.background),
+                .background(CodeTheme.colors.backgroundMain),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(

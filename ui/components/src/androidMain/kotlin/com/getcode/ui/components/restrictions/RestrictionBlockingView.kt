@@ -60,7 +60,7 @@ fun ContentRestrictedView(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
             .padding(horizontal = CodeTheme.dimens.grid.x6)
     ) {
         Column(

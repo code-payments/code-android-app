@@ -51,7 +51,7 @@ fun CurrencyAppreciationLabel(
     val changeColor = if (hasAppreciation) {
         CodeTheme.colors.success
     } else {
-        CodeTheme.colors.errorText
+        CodeTheme.colors.textError
     }
 
     Row(

@@ -43,10 +43,10 @@ fun CodeScaffold(
     drawerGesturesEnabled: Boolean = true,
     drawerShape: Shape = CodeTheme.shapes.extraLarge,
     drawerElevation: Dp = DrawerDefaults.Elevation,
-    drawerBackgroundColor: Color = CodeTheme.colors.background,
+    drawerBackgroundColor: Color = CodeTheme.colors.backgroundMain,
     drawerContentColor: Color = CodeTheme.colors.onBackground,
     drawerScrimColor: Color = CodeTheme.colors.brandLight,
-    backgroundColor: Color = CodeTheme.colors.background,
+    backgroundColor: Color = CodeTheme.colors.backgroundMain,
     contentColor: Color = CodeTheme.colors.onBackground,
     barPlacement: ScaffoldBarPlacement = ScaffoldBarPlacement.Inset,
     content: @Composable (PaddingValues) -> Unit

@@ -65,10 +65,10 @@ import com.flipcash.shared.common.ui.amount.AmountChipDefaults
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.White05
 import com.getcode.theme.White10
+import com.getcode.theme.rememberDynamicAccent
 import com.getcode.theme.White20
 import com.getcode.theme.White50
 import com.getcode.theme.extraSmall
-import com.getcode.theme.rememberDynamicAccent
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.utils.rememberKeyboardController
@@ -231,10 +231,7 @@ internal fun NewGroupFormContent(
 /**
  * The Create capsule in the nav bar — node 10127:118237.
  *
- * Painted with the wallpaper accent, the way the currency creator's bill step paints its Next
- * capsule: both commit a thing the user has just been choosing the look of, and both sit in the nav
- * bar over that preview, so they take the system accent rather than the app's white fill.
- * [rememberDynamicAccent] falls back to the theme's own action colors below API 31.
+ * Painted with the filled primary, as the currency creator's bill step paints its Next capsule.
  *
  * Unlike Next, Create commits over the network, so the capsule reports progress and success in place
  * of its label. The label stays in the layout while that happens — the pill would otherwise shrink
@@ -470,7 +467,7 @@ private fun RequirementSection(
                 } ?: stringResource(R.string.subtitle_groupBalanceRequirement)
             },
             style = CodeTheme.typography.caption.copy(fontSize = 13.sp, lineHeight = 17.sp),
-            color = if (unsatisfied) CodeTheme.colors.errorText else White50,
+            color = if (unsatisfied) CodeTheme.colors.textError else White50,
         )
     }
 }

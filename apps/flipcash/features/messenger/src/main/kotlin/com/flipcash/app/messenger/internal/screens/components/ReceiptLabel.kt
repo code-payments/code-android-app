@@ -84,7 +84,7 @@ internal fun ReceiptLabel(
                         fontWeight = FontWeight.Bold,
                     ),
                     color = if (animatedStatus == ReceiptStatus.FAILED || animatedStatus == ReceiptStatus.DENIED) {
-                        CodeTheme.colors.errorText
+                        CodeTheme.colors.textError
                     } else {
                         CodeTheme.colors.textSecondary
                     },

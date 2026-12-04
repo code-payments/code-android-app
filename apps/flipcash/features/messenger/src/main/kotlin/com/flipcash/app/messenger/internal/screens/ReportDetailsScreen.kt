@@ -94,7 +94,7 @@ internal fun ReportDetailsContent(
             ) {
                 val isOverLimit = remaining < 0
                 val textColor by animateColorAsState(
-                    if (isOverLimit) CodeTheme.colors.errorText else CodeTheme.colors.textSecondary
+                    if (isOverLimit) CodeTheme.colors.textError else CodeTheme.colors.textSecondary
                 )
 
                 Row(
@@ -157,7 +157,7 @@ internal fun ReportDetailsContent(
                 .verticalScroll(scrollState)
                 .verticalScrollStateGradient(
                     scrollState = scrollState,
-                    color = CodeTheme.colors.background,
+                    color = CodeTheme.colors.backgroundMain,
                     isLongGradient = true,
                 )
                 .padding(horizontal = CodeTheme.dimens.inset)

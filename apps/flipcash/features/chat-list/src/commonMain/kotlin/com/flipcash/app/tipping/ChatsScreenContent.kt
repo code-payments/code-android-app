@@ -400,7 +400,7 @@ private fun ArchivedRow(count: Int, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
             .clickable(onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = description

@@ -103,7 +103,7 @@ class SendBackBubbleScreenshotTest {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(CodeTheme.colors.background)
+                        .background(CodeTheme.colors.backgroundMain)
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {

@@ -168,7 +168,7 @@ private fun PhotoSelectionScreenContent(
                             )
                     })
                         .background(
-                            color = if (isCover) CodeTheme.colors.surfaceVariant else CodeTheme.colors.divider,
+                            color = if (isCover) CodeTheme.colors.surfaceVariant else CodeTheme.colors.rowSeparator,
                             shape = pictureShape,
                         ).clip(pictureShape)
                         .clickable {

@@ -183,7 +183,7 @@ internal fun ReactionPickerSheet(
  */
 @Composable
 private fun rememberLiquidGlass(): HazeBlurStyle {
-    val backdrop = CodeTheme.colors.background
+    val backdrop = CodeTheme.colors.backgroundMain
     return remember(backdrop) {
         HazeBlurStyle {
             blurRadius(32.dp)

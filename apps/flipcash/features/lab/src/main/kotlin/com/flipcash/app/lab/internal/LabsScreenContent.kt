@@ -127,7 +127,7 @@ internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boole
 
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
-                    color = CodeTheme.colors.divider,
+                    color = CodeTheme.colors.rowSeparator,
                     thickness = 0.5.dp
                 )
             }

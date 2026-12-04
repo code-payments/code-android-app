@@ -181,7 +181,7 @@ fun TokenBalanceRow(
     contentPadding: PaddingValues = styling.contentPadding,
     onClick: (() -> Unit)? = null,
 ) {
-    val backgroundColor = CodeTheme.colors.background
+    val backgroundColor = CodeTheme.colors.backgroundMain
     // The checkbox mark is drawn, not announced, so the row carries the selection instead.
     val selection = isSelected.takeIf {
         styling.selectionStyle == TokenSelectionStyle.Checkbox ||

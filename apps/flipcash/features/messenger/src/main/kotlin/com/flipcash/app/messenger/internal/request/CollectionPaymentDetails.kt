@@ -223,7 +223,7 @@ internal fun PaymentDetailsPage(details: PaymentDetailsUi, onBack: () -> Unit) {
             details.use.forEach { DetailsRow(it, Modifier.testTag(PAYMENT_DETAILS_USE_ROW_TAG)) }
             HorizontalDivider(
                 modifier = Modifier.padding(start = IconSize + RowGap),
-                color = CodeTheme.colors.divider,
+                color = CodeTheme.colors.rowSeparator,
             )
             DetailsLine(
                 modifier = Modifier.testTag(PAYMENT_DETAILS_TOTAL_TAG),

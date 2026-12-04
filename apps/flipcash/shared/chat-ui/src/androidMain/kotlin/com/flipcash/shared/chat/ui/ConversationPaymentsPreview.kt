@@ -97,7 +97,7 @@ fun AnimatedConversationPaymentsPreview(
             CompositionLocalProvider(LocalInspectionMode provides true) {
                 val opaqueModifier = Modifier
                     .bubbleShadow(shape)
-                    .background(CodeTheme.colors.background, shape)
+                    .background(CodeTheme.colors.backgroundMain, shape)
 
                 // Sent bubble — upper right, behind, tilted clockwise
                 Box(

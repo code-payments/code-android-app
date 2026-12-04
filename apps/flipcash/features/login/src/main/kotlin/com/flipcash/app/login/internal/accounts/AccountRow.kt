@@ -139,7 +139,7 @@ private fun NotFoundBadge(modifier: Modifier = Modifier) {
         Box(
             Modifier
                 .size(6.dp)
-                .background(CodeTheme.colors.errorText, CircleShape)
+                .background(CodeTheme.colors.textError, CircleShape)
         )
         Text(
             text = stringResource(R.string.subtitle_accountNotFound),

@@ -83,7 +83,7 @@ internal fun MarketCapExplainerSlider(
         onPositionChange(next.coerceIn(0f, 1f))
     }
 
-    val tickColor = CodeTheme.colors.textSecondary.copy(alpha = 0.3f)
+    val tickColor = CodeTheme.colors.textMain.copy(alpha = 0.3f)
     val todayTickColor = CodeTheme.colors.textMain
     val density = LocalDensity.current
     val interactionSource = remember { MutableInteractionSource() }

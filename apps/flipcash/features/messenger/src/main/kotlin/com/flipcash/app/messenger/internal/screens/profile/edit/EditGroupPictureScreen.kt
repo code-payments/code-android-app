@@ -143,7 +143,7 @@ internal fun EditGroupPictureScreen(chatViewModel: ChatViewModel) {
                 Box(
                     modifier = Modifier
                         .size(150.dp)
-                        .background(color = CodeTheme.colors.divider, shape = CircleShape)
+                        .background(color = CodeTheme.colors.rowSeparator, shape = CircleShape)
                         .clip(CircleShape)
                         .clickable {
                             pickMedia.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))

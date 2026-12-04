@@ -36,7 +36,7 @@ internal fun MarketCapExplainerChart(
 ) {
     val accent = CodeTheme.colors.success
     val faded = accent.copy(alpha = 0.35f)
-    val guide = CodeTheme.colors.textSecondary.copy(alpha = 0.5f)
+    val guide = CodeTheme.colors.textMain.copy(alpha = 0.5f)
     val todayDot = CodeTheme.colors.textSecondary
     val density = LocalDensity.current
     val labelAreaHeight = 24.dp

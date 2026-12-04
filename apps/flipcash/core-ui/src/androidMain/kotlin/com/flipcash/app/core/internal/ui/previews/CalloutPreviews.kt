@@ -49,7 +49,7 @@ private fun CalloutShapedFullPreview() {
     Column(
         modifier = Modifier
             .padding(16.dp)
-            .background(CodeTheme.colors.background),
+            .background(CodeTheme.colors.backgroundMain),
     ) {
         Callout(
             title = "Allow Full Contact Access",
@@ -71,7 +71,7 @@ private fun CalloutInfoOnlyPreview() {
     Column(
         modifier = Modifier
             .padding(16.dp)
-            .background(CodeTheme.colors.background),
+            .background(CodeTheme.colors.backgroundMain),
     ) {
         Callout(
             title = "Payments are private",
@@ -90,7 +90,7 @@ private fun CalloutActionOnlyPreview() {
     Column(
         modifier = Modifier
             .padding(16.dp)
-            .background(CodeTheme.colors.background),
+            .background(CodeTheme.colors.backgroundMain),
     ) {
         Callout(
             title = "Verify your email",
@@ -110,7 +110,7 @@ private fun CalloutErrorBannerPreview() {
     Column(
         modifier = Modifier
             .padding(16.dp)
-            .background(CodeTheme.colors.background),
+            .background(CodeTheme.colors.backgroundMain),
     ) {
         Callout(
             title = "You're offline",
@@ -131,7 +131,7 @@ private fun CalloutBareInCallerSurfacePreview() {
     Column(
         modifier = Modifier
             .padding(16.dp)
-            .background(CodeTheme.colors.background),
+            .background(CodeTheme.colors.backgroundMain),
     ) {
         Surface(
             color = CodeTheme.colors.surfaceVariant,
@@ -157,7 +157,7 @@ private fun CalloutBareInCallerSurfacePreview() {
 @Composable
 private fun CalloutFullBleedBannerPreview() {
     Column(
-        modifier = Modifier.background(CodeTheme.colors.background),
+        modifier = Modifier.background(CodeTheme.colors.backgroundMain),
     ) {
         Callout(
             title = "Update available",

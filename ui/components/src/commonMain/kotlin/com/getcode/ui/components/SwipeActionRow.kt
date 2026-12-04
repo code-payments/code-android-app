@@ -563,7 +563,7 @@ private fun SwipeActionRowPreview() {
     DesignSystem {
         Column(
             modifier = Modifier
-                .background(CodeTheme.colors.background)
+                .background(CodeTheme.colors.backgroundMain)
                 .padding(vertical = CodeTheme.dimens.grid.x4),
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
         ) {
@@ -611,7 +611,7 @@ private fun FakeRowContent(title: String, subtitle: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
             .padding(CodeTheme.dimens.inset),
         verticalAlignment = Alignment.CenterVertically,
     ) {

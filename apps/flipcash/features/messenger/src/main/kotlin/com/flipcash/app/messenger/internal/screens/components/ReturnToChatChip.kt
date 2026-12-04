@@ -52,7 +52,7 @@ internal fun ReturnToChatChip(
         Modifier
             .hazeBlur(
                 HazeInput.Sources(hazeState),
-                HazeMaterials.ultraThin(containerColor = CodeTheme.colors.background),
+                HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain),
             )
             .background(ChatInputDefaults.ContainerColor)
     } else {
@@ -64,7 +64,7 @@ internal fun ReturnToChatChip(
             .widthIn(max = ChipMaxWidth)
             .clip(shape)
             .then(ground)
-            .border(CodeTheme.dimens.border, CodeTheme.colors.divider, shape)
+            .border(CodeTheme.dimens.border, CodeTheme.colors.rowSeparator, shape)
             .clickable(onClick = onClick)
             .padding(start = CodeTheme.dimens.grid.x2, end = CodeTheme.dimens.grid.x3)
             .testTag("return_to_chat_chip"),

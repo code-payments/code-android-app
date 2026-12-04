@@ -66,7 +66,7 @@ fun BottomScrollEdge(
     height: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.background)
+    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain)
 
     AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
         Box(

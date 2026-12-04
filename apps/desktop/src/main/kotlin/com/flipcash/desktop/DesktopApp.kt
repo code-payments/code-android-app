@@ -50,7 +50,7 @@ fun DesktopLinkContent(graph: DesktopGraph, onSignedIn: () -> Unit) {
         }
     }
     FlipcashTheme {
-        Box(Modifier.fillMaxSize().background(CodeTheme.colors.background)) {
+        Box(Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
             DesktopLinkScreen(state, onRetry = { attempt++ })
         }
     }

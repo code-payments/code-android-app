@@ -88,7 +88,7 @@ fun ProfileHeader(
                         // A solid disc behind an inset clip, not a border over the clip: a border
                         // shares the picture's edge, so the picture's antialiased fringe shows
                         // past the ring.
-                        .background(CodeTheme.colors.background, CircleShape)
+                        .background(CodeTheme.colors.backgroundMain, CircleShape)
                         .padding(AvatarRing)
                         .clip(CircleShape)
                 )

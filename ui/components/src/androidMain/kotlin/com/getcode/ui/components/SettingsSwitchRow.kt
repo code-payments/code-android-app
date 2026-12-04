@@ -53,7 +53,7 @@ fun SettingsSwitchRow(
 
         val subtitleColor by animateColorAsState(
             if (enabled) CodeTheme.colors.textSecondary
-            else CodeTheme.colors.textSecondary.copy(ContentAlpha.disabled),
+            else CodeTheme.colors.textMain.copy(ContentAlpha.disabled),
             label = "subtitle color"
         )
 

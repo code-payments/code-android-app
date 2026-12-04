@@ -36,7 +36,7 @@ internal fun FeedItemDetails(
         modifier = modifier
             .wrapContentHeight()
             .background(
-                CodeTheme.colors.background
+                CodeTheme.colors.backgroundMain
                     .copy(.93f).compositeOver(Color.White)
             )
             .padding(

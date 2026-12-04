@@ -1,9 +1,5 @@
 package com.getcode.navigation
 
-import androidx.activity.SystemBarStyle
-import androidx.activity.compose.LocalActivity
-import androidx.activity.enableEdgeToEdge
-import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -19,9 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -36,7 +29,6 @@ import com.getcode.navigation.decorators.rememberNavResultScopeEntryDecorator
 import com.getcode.navigation.decorators.rememberRetainedEntryState
 import com.getcode.navigation.results.NavResultStateRegistry
 import com.getcode.navigation.results.rememberNavResultStateRegistry
-import com.getcode.theme.CodeTheme
 import timber.log.Timber
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,8 +61,6 @@ fun AppNavHost(
     entryProvider: (key: NavKey) -> NavEntry<NavKey>,
     decorators: List<NavEntryDecorator<NavKey>> = emptyList(),
 ) {
-    ChangeSystemBarsTheme(CodeTheme.colors.background.luminance() < 0.5f)
-
     // Safety net: async duplicate Sheet sanitization.
     // Cannot prevent a same-frame crash, but cleans up residual duplicates
     // from unforeseen race conditions before the next frame renders.
@@ -115,31 +105,4 @@ fun AppNavHost(
         ) + decorators,
         entryProvider = entryProvider,
     )
-}
-
-@Composable
-private fun ChangeSystemBarsTheme(useDarkSystemBarIcons: Boolean) {
-    val barColor: Int = Color.Transparent.toArgb()
-    val activity = LocalActivity.current as? AppCompatActivity
-    LaunchedEffect(useDarkSystemBarIcons) {
-        if (useDarkSystemBarIcons) {
-            activity?.enableEdgeToEdge(
-                statusBarStyle = SystemBarStyle.light(
-                    barColor, barColor,
-                ),
-                navigationBarStyle = SystemBarStyle.light(
-                    barColor, barColor,
-                ),
-            )
-        } else {
-            activity?.enableEdgeToEdge(
-                statusBarStyle = SystemBarStyle.dark(
-                    barColor,
-                ),
-                navigationBarStyle = SystemBarStyle.dark(
-                    barColor,
-                ),
-            )
-        }
-    }
 }

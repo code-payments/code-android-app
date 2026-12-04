@@ -304,7 +304,7 @@ fun NavBarGlyph(
                 .offset(x = 16.dp, y = (-3.25).dp)
                 .wrapContentSize(Alignment.TopStart, unbounded = true),
             count = badgeCount,
-            color = CodeTheme.colors.indicator,
+            color = CodeTheme.colors.unreadIndicator,
             textStyle = CodeTheme.typography.caption.copy(lineHeight = TextUnit.Unspecified),
             contentPadding = PaddingValues(horizontal = CodeTheme.dimens.staticGrid.x1),
             height = 17.5.dp,

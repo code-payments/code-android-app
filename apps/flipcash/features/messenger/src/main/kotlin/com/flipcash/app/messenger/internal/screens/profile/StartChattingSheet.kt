@@ -48,7 +48,7 @@ internal fun StartChattingSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!locked) onDismiss() },
         sheetState = sheetState,
-        containerColor = CodeTheme.colors.background,
+        containerColor = CodeTheme.colors.backgroundMain,
     ) {
         LightStatusBarIcons()
         ChatInitPaymentSheet(

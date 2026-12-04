@@ -14,6 +14,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -55,6 +56,7 @@ import com.flipcash.app.core.ui.NavigationBar
 import com.flipcash.app.core.verification.email.LocalEmailCodeChannel
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.LocalFeatureFlags
+import com.flipcash.app.featureflags.model.AppearanceOverride
 import com.flipcash.app.featureflags.model.BackgroundResetTimeout
 import androidx.core.net.toUri
 import com.flipcash.app.MainActivity
@@ -161,7 +163,9 @@ internal fun App(
         }
     }
 
-    FlipcashTheme {
+    val darkTheme = appIsDark()
+    SystemBarsAppearance(isDark = darkTheme)
+    FlipcashTheme(darkTheme = darkTheme) {
         rememberQrBitmapPainter(
             content = stringResource(
                 R.string.app_download_link,
@@ -191,7 +195,7 @@ internal fun App(
 
                     val scrimController = remember { ScrimController() }
 
-                    Box(modifier = semanticsModifier.fillMaxSize().background(CodeTheme.colors.background)) {
+                    Box(modifier = semanticsModifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
                         SharedTransitionLayout {
                             CompositionLocalProvider(
                                 LocalCodeNavigator provides codeNavigator,
@@ -410,6 +414,24 @@ internal fun App(
             }
         }
     }
+
+/**
+ * Whether the app draws in the dark appearance: always in release builds, and in debug builds as
+ * the Labs Appearance override says.
+ */
+@Composable
+private fun appIsDark(): Boolean {
+    if (!BuildConfig.DEBUG) return true
+    val featureFlags = LocalFeatureFlags.current
+    val option by remember(featureFlags) { featureFlags.getOption(FeatureFlag.Appearance) }
+        .collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    return when (AppearanceOverride.entries.firstOrNull { it.name == option }) {
+        AppearanceOverride.System -> systemDark
+        AppearanceOverride.Light -> false
+        AppearanceOverride.Dark, null -> true
+    }
+}
 
 @Composable
 private fun BackgroundResetEffect(

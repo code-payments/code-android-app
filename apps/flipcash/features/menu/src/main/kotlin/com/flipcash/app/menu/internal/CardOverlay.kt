@@ -105,7 +105,7 @@ internal fun CardOverlay(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = backdropFade }
-            .background(CodeTheme.colors.background),
+            .background(CodeTheme.colors.backgroundMain),
     ) {
         Box(
             modifier = Modifier

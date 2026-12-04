@@ -66,7 +66,7 @@ private fun FeedList(
         modifier = modifier
             .verticalScrollStateGradient(
                 scrollState = listState,
-                color = CodeTheme.colors.background,
+                color = CodeTheme.colors.backgroundMain,
                 showAtEnd = true
             ),
         state = listState

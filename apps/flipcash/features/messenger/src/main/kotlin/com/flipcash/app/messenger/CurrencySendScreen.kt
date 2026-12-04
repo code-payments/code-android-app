@@ -389,7 +389,7 @@ private fun RecipientRow(chat: ConversationReference, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            HorizontalDivider(color = CodeTheme.colors.divider)
+            HorizontalDivider(color = CodeTheme.colors.rowSeparator)
         }
     }
 }

@@ -362,7 +362,7 @@ fun PreviewTypingIndicator() {
         Box(
             modifier = Modifier
                 .size(width = 360.dp, height = 160.dp)
-                .background(CodeTheme.colors.background),
+                .background(CodeTheme.colors.backgroundMain),
             contentAlignment = Alignment.CenterStart,
         ) {
             AnimatedContent(

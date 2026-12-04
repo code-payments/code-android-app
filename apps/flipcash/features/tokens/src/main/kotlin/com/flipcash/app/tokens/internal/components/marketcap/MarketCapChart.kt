@@ -179,7 +179,7 @@ private fun MarketCapChart(
                 .fillMaxWidth()
                 .padding(periodPadding),
             selectedTabIndex = Period.entries.indexOf(selectedPeriod),
-            backgroundColor = CodeTheme.colors.background,
+            backgroundColor = CodeTheme.colors.backgroundMain,
             indicator = {},
             divider = {},
         ) {
@@ -346,7 +346,7 @@ private fun MarketCapChartContent(
 private fun rememberChartMarker(
     strokeFill: Color? = null,
 ): CartesianMarker {
-    val markerFill = CodeTheme.colors.background
+    val markerFill = CodeTheme.colors.backgroundMain
     val outerFill: Color = strokeFill?.copy(0.20f) ?: Color.Transparent
 
     return rememberDefaultCartesianMarker(

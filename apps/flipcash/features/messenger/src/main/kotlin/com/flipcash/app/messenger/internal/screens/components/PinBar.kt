@@ -94,7 +94,7 @@ internal fun PinnedMessageBar(
             .fillMaxWidth()
             .clip(shape)
             .then(ground)
-            .border(CodeTheme.dimens.border, CodeTheme.colors.divider, shape)
+            .border(CodeTheme.dimens.border, CodeTheme.colors.rowSeparator, shape)
             .heightIn(min = PinBarMinHeight)
             .height(IntrinsicSize.Min)
             .testTag("pin_bar"),
@@ -143,7 +143,7 @@ internal fun PinnedMessageBar(
                             .fillMaxWidth(0.6f)
                             .height(CodeTheme.dimens.staticGrid.x2)
                             .clip(CircleShape)
-                            .background(CodeTheme.colors.textSecondary.copy(alpha = 0.3f)),
+                            .background(CodeTheme.colors.textMain.copy(alpha = 0.3f)),
                     )
                 }
             }

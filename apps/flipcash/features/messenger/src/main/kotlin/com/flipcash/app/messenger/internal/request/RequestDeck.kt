@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.shared.chat.ui.request.RequestMotion
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -113,6 +114,7 @@ import com.flipcash.shared.chat.ui.request.requestText
 import com.flipcash.shared.chat.ui.request.text
 import com.getcode.opencode.model.core.ID
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.time.Instant
@@ -189,7 +191,7 @@ internal enum class DeckPlacement {
  * viewer. It stays put while the timeline scrolls, and keeps its room while expanded so the
  * timeline doesn't move under the expanded cards. Arriving or leaving after the chat is on screen
  * it fades and scales in place while the room under it opens or closes; a deck there when the chat
- * opens is in place on the first frame.
+ * opens is in place on the first frame. Its cards stay dark in both appearances.
  */
 @Composable
 internal fun RequestDeckStrip(
@@ -201,7 +203,7 @@ internal fun RequestDeckStrip(
     onCycle: () -> Unit,
     onPay: (PaymentRequest) -> Unit,
     modifier: Modifier = Modifier,
-) {
+) = ProvideColorScheme(FlipcashDarkColors) {
     var shown by remember { mutableStateOf(deck) }
     if (deck.isNotEmpty()) shown = deck
     AnimatedVisibility(
@@ -352,7 +354,7 @@ private fun DeckStack(
                         // The request rising from behind shows clipped to its card until the
                         // swipe is let go.
                         .clip(shape)
-                        .background(CodeTheme.colors.background, shape)
+                        .background(CodeTheme.colors.backgroundMain, shape)
                         .background(peekColor(depth), shape)
                         .border(1.dp, CodeTheme.colors.border, shape),
                 ) {
@@ -491,7 +493,7 @@ private fun StripFront(
     Row(
         modifier = modifier
             .height(STRIP_HEIGHT)
-            .background(CodeTheme.colors.background, shape)
+            .background(CodeTheme.colors.backgroundMain, shape)
             .background(CodeTheme.colors.surfaceVariant, shape)
             .border(1.dp, if (share != null) CodeTheme.colors.success else CodeTheme.colors.border, shape)
             .padding(horizontal = CodeTheme.dimens.grid.x3),
@@ -624,7 +626,7 @@ internal fun RequestProgressRing(
 ) {
     val accent by animateColorAsState(accent, RequestMotion.change(), label = "ring accent")
     val sweep by animateFloatAsState(fraction, RequestMotion.change(), label = "ring sweep")
-    val track = CodeTheme.colors.divider
+    val track = CodeTheme.colors.rowSeparator
     val inset = size * (4f / 26f)
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -685,7 +687,8 @@ private fun deckLabel(deck: List<PaymentRequest>, now: Instant, viewerId: ID?): 
 /**
  * The deck expanded over the transcript (concept node 12625:1318): every request as its timeline
  * card at full width, in deck order, over a dimmed chat. The first card is the front card moved
- * down from the stack. Collapses on a tap on the dimmed chat, a drag up, or back.
+ * down from the stack. Collapses on a tap on the dimmed chat, a drag up, or back. The cards stay
+ * dark in both appearances.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -699,7 +702,7 @@ internal fun ExpandedRequests(
     closeAnchor: Rect?,
     onCollapse: () -> Unit,
     onOpen: (PaymentRequest) -> Unit,
-) {
+) = ProvideColorScheme(FlipcashDarkColors) {
     BackHandler(enabled = expanded, onBack = onCollapse)
     // The chat behind goes under its backdrop (chatBackdrop, on the scaffold); this only takes the
     // tap that collapses, over the whole screen, the bar's back button and title included. Held
@@ -761,7 +764,7 @@ internal fun ExpandedRequests(
                     )
                     // surfaceVariant is translucent; the opaque base keeps the transcript from
                     // showing through.
-                    .background(CodeTheme.colors.background, CARD_SHAPE)
+                    .background(CodeTheme.colors.backgroundMain, CARD_SHAPE)
                     .background(CodeTheme.colors.surfaceVariant, CARD_SHAPE)
                     .clickable { onOpen(request) }
                     .padding(CodeTheme.dimens.grid.x3)

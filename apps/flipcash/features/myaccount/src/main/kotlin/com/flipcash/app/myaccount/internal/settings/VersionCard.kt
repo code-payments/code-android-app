@@ -195,7 +195,7 @@ internal fun VersionCard(
 @Composable
 private fun Modifier.pinnedGlass(hazeState: HazeState?, shape: Shape): Modifier {
     val tint = Color(0xFF1C1C1D).copy(alpha = 0.62f)
-    val backdrop = CodeTheme.colors.background
+    val backdrop = CodeTheme.colors.backgroundMain
     val fill = if (hazeState != null) {
         val style = remember(backdrop) {
             HazeBlurStyle {

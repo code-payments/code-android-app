@@ -48,7 +48,7 @@ internal fun BillManagementOptions(
                     modifier = Modifier
                         .clickable(enabled = !isSending) { primaryAction.action() },
                     contentPadding = PaddingValues(0.dp),
-                    backgroundColor = CodeTheme.colors.action,
+                    backgroundColor = CodeTheme.colors.billPill,
                 ) {
                     Box(
                         modifier = Modifier.padding(
@@ -91,7 +91,7 @@ internal fun BillManagementOptions(
                     modifier = Modifier
                         .clickable(enabled = isInteractable) { secondaryAction.action() },
                     contentPadding = PaddingValues(0.dp),
-                    backgroundColor = CodeTheme.colors.action,
+                    backgroundColor = CodeTheme.colors.billPill,
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),

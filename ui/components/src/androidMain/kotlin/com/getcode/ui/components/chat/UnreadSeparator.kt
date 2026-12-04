@@ -14,7 +14,7 @@ import com.getcode.ui.components.R
 
 @Composable
 internal fun UnreadSeparator(count: Int, modifier: Modifier = Modifier) {
-    Box(modifier = modifier.background(CodeTheme.colors.divider)) {
+    Box(modifier = modifier.background(CodeTheme.colors.rowSeparator)) {
         Text(
             modifier = Modifier
                 .padding(vertical = CodeTheme.dimens.grid.x2)

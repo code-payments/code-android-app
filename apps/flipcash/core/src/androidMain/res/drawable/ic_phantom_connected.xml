@@ -28,7 +28,7 @@
       android:pathData="M102.73,104.76m-16.98,0a16.98,16.98 0,1 1,33.96 0a16.98,16.98 0,1 1,-33.96 0"
       android:strokeWidth="3.95626"
       android:fillColor="#ffffff"
-      android:strokeColor="#19191A"/>
+      android:strokeColor="#121212"/>
   <path
       android:pathData="M110.3,100.29L100.72,111.05L95.69,106.11L97.15,104.63L100.62,108.03L108.75,98.9L110.3,100.29Z"
       android:fillColor="#19191A"/>

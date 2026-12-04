@@ -62,7 +62,7 @@ internal fun SpeakerGateBar(
     textOverride: String? = null,
 ) {
     val shape = CodeTheme.shapes.medium
-    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.background)
+    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain)
     val text = textOverride ?: when (requirement) {
         null -> when (silence) {
             is SilenceState.Until -> stringResource(R.string.subtitle_chatGate_silencedUntil, rememberSilenceDeadline(silence.until))
@@ -89,7 +89,7 @@ internal fun SpeakerGateBar(
             .padding(horizontal = CodeTheme.dimens.grid.x6.coerceAtLeast(CodeTheme.dimens.inset))
             .padding(vertical = CodeTheme.dimens.grid.x3)
             .height(50.dp)
-            .border(CodeTheme.dimens.border, CodeTheme.colors.divider, shape)
+            .border(CodeTheme.dimens.border, CodeTheme.colors.rowSeparator, shape)
             .clip(shape)
             .then(if (blurEnabled) Modifier.hazeBlur(HazeInput.Sources(hazeState), material) else Modifier)
             .background(PillTint)

@@ -119,7 +119,7 @@ fun AmountArea(
             modifier = Modifier.align(horizontalAlignment),
             showIcon = isAltCaption && isAltCaptionKinIcon,
             iconColor = altCaptionColor ?: CodeTheme.colors.brandLight,
-            captionColor = if (isAltCaption) (altCaptionColor ?: CodeTheme.colors.errorText) else CodeTheme.colors.textSecondary,
+            captionColor = if (isAltCaption) (altCaptionColor ?: CodeTheme.colors.textError) else CodeTheme.colors.textSecondary,
             captionText = captionText,
             networkState = networkState
         )

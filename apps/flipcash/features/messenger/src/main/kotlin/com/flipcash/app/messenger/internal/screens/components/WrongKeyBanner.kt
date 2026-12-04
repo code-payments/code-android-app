@@ -32,7 +32,7 @@ internal fun WrongKeyBanner(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .border(CodeTheme.dimens.border, CodeTheme.colors.divider, shape)
+            .border(CodeTheme.dimens.border, CodeTheme.colors.rowSeparator, shape)
             .padding(CodeTheme.dimens.inset),
         verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
     ) {

@@ -23,7 +23,7 @@ import com.getcode.ui.theme.CodeButton
 @Composable
 fun CameraPermissionsMissingView(
     modifier: Modifier = Modifier,
-    backgroundColor: Color = CodeTheme.colors.background,
+    backgroundColor: Color = CodeTheme.colors.backgroundMain,
     onClick: () -> Unit,
 ) {
     Box(

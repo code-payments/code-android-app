@@ -200,7 +200,7 @@ internal fun PhotoStackCardInset(shape: Shape, content: @Composable BoxScope.() 
     Box(
         Modifier
             .fillMaxSize()
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
             .padding(PHOTO_STACK_OUTLINE_WIDTH)
             .clip(shape),
         content = content,

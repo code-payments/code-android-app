@@ -115,7 +115,7 @@ fun CoverAndPhoto(
                     modifier = Modifier
                         .size(avatarSize)
                         .clip(CircleShape)
-                        .border(grid.x1, CodeTheme.colors.background, CircleShape),
+                        .border(grid.x1, CodeTheme.colors.backgroundMain, CircleShape),
                 )
                 CameraBadge(
                     modifier = Modifier
@@ -140,7 +140,7 @@ fun CameraBadge(modifier: Modifier = Modifier) {
             .size(BadgeSize)
             .clip(CircleShape)
             // Opaque, so the avatar doesn't show through the tinted fill.
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
             .background(White05),
         contentAlignment = Alignment.Center,
     ) {

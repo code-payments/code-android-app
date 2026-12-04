@@ -108,9 +108,10 @@ class ComposeTipCodePreviewRenderer @Inject constructor(
             // Neutralise window insets so the card's statusBar padding is zero offscreen.
             ViewCompat.setOnApplyWindowInsetsListener(this) { _, _ -> WindowInsetsCompat.CONSUMED }
             setContent {
-                // Pin density + force the app's (dark) scheme so output is device-independent.
+                // Pin density + the dark scheme so output is device-independent: the card stays
+                // dark in both appearances.
                 CompositionLocalProvider(LocalDensity provides Density(RENDER_DENSITY)) {
-                    FlipcashTheme {
+                    FlipcashTheme(darkTheme = true) {
                         TipCodeShareCard(card = card, variant = variant)
                     }
                 }

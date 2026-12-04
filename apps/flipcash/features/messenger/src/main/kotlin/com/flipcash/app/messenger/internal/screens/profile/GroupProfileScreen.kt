@@ -567,7 +567,7 @@ internal fun GroupProfileMenu(
     ) {
         items.forEachIndexed { index, item ->
             if (index > 0 && items[index - 1].isDestructive != item.isDestructive) {
-                Item { HorizontalDivider(color = CodeTheme.colors.divider) }
+                Item { HorizontalDivider(color = CodeTheme.colors.rowSeparator) }
             }
             if (item == GroupProfileMenuAction.Moderation) {
                 Submenu(label = stringResource(item.labelRes()), icon = item.icon(isPrivate)) {
@@ -582,7 +582,7 @@ internal fun GroupProfileMenu(
                 }
                 return@forEachIndexed
             }
-            val tint = if (item.isDestructive) CodeTheme.colors.errorText else CodeTheme.colors.textMain
+            val tint = if (item.isDestructive) CodeTheme.colors.textError else CodeTheme.colors.textMain
             Item {
                 DropdownMenuItem(
                     leadingIcon = { Icon(imageVector = item.icon(isPrivate), contentDescription = null, tint = tint) },

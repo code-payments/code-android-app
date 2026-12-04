@@ -144,7 +144,7 @@ internal fun SearchContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
     ) {
         Box(modifier = Modifier.fillMaxSize().hazeSource(hazeState)) {
             if (results == null) {

@@ -18,9 +18,6 @@ actual fun currentScreenSizeDp(): ScreenSizeDp {
     return ScreenSizeDp((size.width / density).toInt(), (size.height / density).toInt())
 }
 
-@Composable
-internal actual fun TransparentSystemBars() = Unit
-
 actual fun Paint.makeBlur(shadowBlurRadius: Float) {
     // Skia's own radius-to-sigma conversion, which Android's BlurMaskFilter applies internally.
     val sigma = if (shadowBlurRadius > 0f) 0.57735f * shadowBlurRadius + 0.5f else 0f

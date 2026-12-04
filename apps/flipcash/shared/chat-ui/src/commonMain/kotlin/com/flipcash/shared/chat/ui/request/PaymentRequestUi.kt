@@ -120,7 +120,7 @@ fun RequestProgressBar(fraction: Float, ended: Boolean, modifier: Modifier = Mod
         modifier = modifier
             .fillMaxWidth()
             .height(3.dp)
-            .background(CodeTheme.colors.divider, shape),
+            .background(CodeTheme.colors.rowSeparator, shape),
     ) {
         if (shown > 0f) {
             Box(

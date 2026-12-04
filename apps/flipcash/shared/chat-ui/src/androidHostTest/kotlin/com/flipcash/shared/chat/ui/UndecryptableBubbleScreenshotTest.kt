@@ -43,7 +43,7 @@ class UndecryptableBubbleScreenshotTest {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(CodeTheme.colors.background)
+                        .background(CodeTheme.colors.backgroundMain)
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {

@@ -563,7 +563,7 @@ internal fun CurrencyInfoTitlePill(
     hazeState: HazeState? = null,
 ) {
     val shape = CircleShape
-    val backdrop = CodeTheme.colors.background
+    val backdrop = CodeTheme.colors.backgroundMain
     val glassBlurRadius = CodeTheme.dimens.grid.x4
     val glassTint = lerp(backdrop, Color.White, 0.18f)
     // Real liquid glass over the scrolling content when a HazeState is supplied; falls back to a

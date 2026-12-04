@@ -1,7 +1,9 @@
 package com.flipcash.app.featureflags
 
+import com.flipcash.app.featureflags.model.AppearanceOverride
 import com.flipcash.app.featureflags.model.BackgroundResetTimeout
 import com.flipcash.app.ksp.annotations.FeatureFlagMarker
+import com.flipcash.shared.flags.BuildConfig
 
 enum class FeatureTrack {
     /** Visible to all users including production. */
@@ -128,6 +130,23 @@ sealed interface FeatureFlag<T: Any> {
         override val staffVisible: Boolean = true
     }
 
+    /**
+     * The appearance the app draws in: the system's, light or dark. Debug builds only; release builds
+     * never list it and stay dark. Kept through logout, as a device setting.
+     */
+    @FeatureFlagMarker
+    data object Appearance : FeatureFlag<AppearanceOverride> {
+        override val key: String = "appearance_override"
+        override val default = AppearanceOverride.Dark
+        override val launched: Boolean = false
+        override val visible: Boolean = BuildConfig.DEBUG
+        override val persistLogOut: Boolean = true
+        override val staffVisible: Boolean = true
+        override val onboarding: Boolean = true
+        override val options: List<FlagOption> = AppearanceOverride.entries
+            .map { FlagOption(it.name, it.label) }
+    }
+
     companion object {
         val entries: List<FeatureFlag<*>>
             get() = FeatureFlagEntries.entries
@@ -150,6 +169,7 @@ val FeatureFlag<*>.title: String
         FeatureFlag.LinkDesktop -> "Link a Desktop"
         FeatureFlag.ChatCashBill -> "Chat Cash Bill"
         FeatureFlag.LeftAlignedTabBar -> "Left-Aligned Tab Bar"
+        FeatureFlag.Appearance -> "Appearance"
         // Flags that exist in only one build variant (the debug source set's).
         else -> variantFlagTitle(this)
     }
@@ -165,6 +185,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.LinkDesktop -> "When enabled, Settings shows Link a Desktop, which sends this account to the Flipcash desktop app over your local network"
         FeatureFlag.ChatCashBill -> "Show the bill when someone sends you cash in the chat you have open."
         FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre."
+        FeatureFlag.Appearance -> "Debug builds only. Draws the app in the system's appearance, light or dark. Surfaces that stay dark, and colours not yet on theme slots, stay dark"
         else -> variantFlagMessage(this)
     }
 

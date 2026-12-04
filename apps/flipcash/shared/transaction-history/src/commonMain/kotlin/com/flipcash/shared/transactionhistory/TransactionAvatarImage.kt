@@ -98,7 +98,7 @@ fun TransactionAvatarImage(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .requiredSize(badgeSize)
-                    .border(CodeTheme.dimens.thickBorder, CodeTheme.colors.background, CircleShape),
+                    .border(CodeTheme.dimens.thickBorder, CodeTheme.colors.backgroundMain, CircleShape),
             )
         }
     }
@@ -129,7 +129,7 @@ private fun SwapAvatar(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .requiredSize(coinSize)
-                .border(CodeTheme.dimens.thickBorder, CodeTheme.colors.background, CircleShape),
+                .border(CodeTheme.dimens.thickBorder, CodeTheme.colors.backgroundMain, CircleShape),
         )
     }
 }

@@ -48,7 +48,7 @@ internal fun FeedItem(
         modifier = modifier,
     ) {
         Surface(
-            color = CodeTheme.colors.background,
+            color = CodeTheme.colors.backgroundMain,
             elevation = elevation,
         ) {
             FeedItemSummary(

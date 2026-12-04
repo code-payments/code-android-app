@@ -102,7 +102,7 @@ internal fun ChatTopBar(
     /** Controls in the bar's end slot, which sit the same distance from the edge as back does. */
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val bgColor = CodeTheme.colors.background
+    val bgColor = CodeTheme.colors.backgroundMain
     val statusBars = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // Held here rather than in the selection bar: KeyboardController.visible only starts tracking
     // from the composition it is created in, and the bar is composed after a long-press that leaves
@@ -664,7 +664,7 @@ private fun MessageOverflow(actions: List<MessageAction>, overflowOnly: List<Mes
                             imageVector = action.icon,
                             contentDescription = null,
                             modifier = Modifier.size(CodeTheme.dimens.grid.x5),
-                            tint = if (action.isDestructive) CodeTheme.colors.errorText else CodeTheme.colors.textMain,
+                            tint = if (action.isDestructive) CodeTheme.colors.textError else CodeTheme.colors.textMain,
                         )
                     },
                     onClick = {
@@ -674,7 +674,7 @@ private fun MessageOverflow(actions: List<MessageAction>, overflowOnly: List<Mes
                 )
             }
             if (actions.isNotEmpty() && overflowOnly.isNotEmpty()) {
-                HorizontalDivider(color = CodeTheme.colors.divider)
+                HorizontalDivider(color = CodeTheme.colors.rowSeparator)
             }
             overflowOnly.forEach { action ->
                 DropdownMenuItem(
@@ -684,7 +684,7 @@ private fun MessageOverflow(actions: List<MessageAction>, overflowOnly: List<Mes
                             imageVector = action.icon,
                             contentDescription = null,
                             modifier = Modifier.size(CodeTheme.dimens.grid.x5),
-                            tint = if (action.isDestructive) CodeTheme.colors.errorText else CodeTheme.colors.textMain,
+                            tint = if (action.isDestructive) CodeTheme.colors.textError else CodeTheme.colors.textMain,
                         )
                     },
                     onClick = {
@@ -702,6 +702,6 @@ private fun OverflowLabel(text: String, isDestructive: Boolean = false) {
     Text(
         text = text,
         style = CodeTheme.typography.textSmall,
-        color = if (isDestructive) CodeTheme.colors.errorText else CodeTheme.colors.textMain,
+        color = if (isDestructive) CodeTheme.colors.textError else CodeTheme.colors.textMain,
     )
 }

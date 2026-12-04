@@ -79,7 +79,7 @@ internal fun JoinRequestsAnchor(
             .fillMaxWidth()
             .clip(shape)
             .then(ground)
-            .border(CodeTheme.dimens.border, CodeTheme.colors.divider, shape)
+            .border(CodeTheme.dimens.border, CodeTheme.colors.rowSeparator, shape)
             .clickable(onClick = onReview)
             .heightIn(min = AnchorMinHeight)
             .padding(horizontal = CodeTheme.dimens.grid.x2, vertical = CodeTheme.dimens.grid.x1)
@@ -130,7 +130,7 @@ internal fun JoinRequestsAnchor(
 /** Newest first, overlapping, each ringed in the background so the overlap reads as a cut. */
 @Composable
 private fun AvatarStack(members: List<LobbyMember>) {
-    val ring = CodeTheme.colors.background
+    val ring = CodeTheme.colors.backgroundMain
     Box {
         members.forEachIndexed { index, member ->
             ContactAvatar(
