@@ -9,9 +9,12 @@ import com.flipcash.services.controllers.ChatController
 import com.flipcash.services.controllers.ChatMessagingController
 import com.flipcash.services.controllers.EventStreamingController
 import com.flipcash.services.models.chat.ChatEvent
+import com.flipcash.services.models.chat.ChatFeedPage
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMessage
+import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ChatMutation
+import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.ChatUpdate
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.repository.DeltaUpdate
@@ -32,6 +35,7 @@ import com.getcode.utils.network.NetworkConnectivityListener
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -83,6 +87,13 @@ class ChatReconnectGapCashTest {
     private val store = linkedMapOf<Long, ChatMessage>()
     private val deltaCalls = mutableListOf<Long>()
 
+    // What the DM feed serves, and how long it takes. Empty is a feed that fails, as at login.
+    private var feedChats: List<ChatMetadata> = emptyList()
+    private var feedDelayMs = 0L
+
+    // The preview rows a feed write was prepared with, landed in the store when it commits.
+    private var preparedFeedRows: Map<ChatId, List<ChatMessage>> = emptyMap()
+
     // The fake server's log only holds the payment once a test accepts it, at the gap.
     private var paymentAccepted = false
 
@@ -116,8 +127,15 @@ class ChatReconnectGapCashTest {
         val eventStreamingController = EventStreamingController(repository, userManager)
 
         val chatController = mockk<ChatController>(relaxed = true)
-        coEvery { chatController.getDmChatFeed(any(), any(), any()) } returns
-            Result.failure(RuntimeException("not needed"))
+        coEvery { chatController.getDmChatFeed(any(), any(), any()) } coAnswers {
+            if (feedChats.isEmpty()) {
+                Result.failure(RuntimeException("not needed"))
+            } else {
+                delay(feedDelayMs)
+                val served = if (firstArg<ChatType>() == ChatType.CONTACT_DM) feedChats else emptyList()
+                Result.success(ChatFeedPage(chats = served, pagingToken = null, hasMore = false))
+            }
+        }
 
         val metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true)
         coEvery { metadataDataSource.getLatestEventSequence(chatId) } answers { cursor }
@@ -144,6 +162,15 @@ class ChatReconnectGapCashTest {
         coEvery { messageDataSource.getSince(chatId, any()) } answers {
             val since = secondArg<Long>()
             store.values.filter { it.timestamp.toEpochMilliseconds() >= since }.sortedBy { it.messageId }
+        }
+
+        // A feed write lands each chat's last message through prepare and writePrepared.
+        coEvery { messageDataSource.prepare(any()) } answers {
+            preparedFeedRows = firstArg()
+            mockk(relaxed = true)
+        }
+        coEvery { messageDataSource.writePrepared(any()) } answers {
+            preparedFeedRows.values.flatten().forEach { store[it.messageId] = it }
         }
 
         val memberDataSource = mockk<ChatMemberDataSource>(relaxed = true)
@@ -430,5 +457,37 @@ class ChatReconnectGapCashTest {
             coordinator.teardown()
 
             assertEquals(emptyList(), arrivals, "it predates the anchor")
+        }
+
+    // The reconnect refreshes the feed and syncs the open chat at the same time. The delta writes
+    // payment 11 first; the feed, which carries payment 12 as the chat's last message, lands after.
+    // Offering recovery when the delta finishes bills 11 and leaves 12 in the transcript only.
+    @Test
+    fun `a payment the reconnect's feed write lands after the delta is the one that bills`() =
+        runTest(testDispatchers.dispatcher) {
+            chatOpenAndLive()
+            ping()
+            val stream = repository.opened.last()
+            val newest = payment(messageId = 12L, sequence = 7L, atSeconds = 1100L)
+            feedChats = listOf(
+                ChatMetadata(
+                    chatId = chatId,
+                    type = ChatType.CONTACT_DM,
+                    members = emptyList(),
+                    lastMessage = newest,
+                    lastActivity = newest.timestamp,
+                ),
+            )
+            feedDelayMs = 1_000L
+
+            stream.onStreamDropped()
+            paymentAccepted = true
+            stream.onStreamActivated()
+            advanceTimeBy(5.seconds)
+            runCurrent()
+            coordinator.teardown()
+
+            assertEquals(setOf(11L, 12L), store.keys, "the delta wrote 11 and the feed wrote 12")
+            assertEquals(listOf(12L), arrivals.map { it.messageId }, "only the newest payment bills")
         }
 }
