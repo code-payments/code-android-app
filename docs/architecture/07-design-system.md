@@ -11,7 +11,7 @@ graph TD
     Feature["Feature screen (Compose)"]
     Components[":ui:components — buttons, bars, pills, sheets"]
     Core[":ui:core — primitives, modifiers, RestrictionType"]
-    Theme[":ui:theme — colors, type, MODE_NIGHT_YES"]
+    Theme[":ui:theme — colors, type, shapes, spacing"]
     Resources[":ui:resources — strings, drawables"]
     Scanner[":ui:scanner — camera / Kik code capture"]
     Biometrics[":ui:biometrics — biometric prompt state"]
@@ -28,7 +28,7 @@ graph TD
 
 | Module | Role |
 |--------|------|
-| `:ui:theme` | Color, typography, shapes, spacing tokens. The app is **dark-mode only** (`MODE_NIGHT_YES`), so the theme targets a single palette. |
+| `:ui:theme` | Color, typography, shapes, spacing tokens, read through `CodeTheme`. Today one dark palette (the app forces `MODE_NIGHT_YES`); light and dark from the redesign stack (see [Theme](#theme)). |
 | `:ui:components` | Reusable composables — app bars, buttons, pills, bottom sheets, list rows. Depends on `libs/currency`, `libs/models`, `libs/network/exchange`, and `ui/theme`. |
 | `:ui:core` | Lower-level Compose primitives, modifiers, and shared types (e.g. `RestrictionType`). Re-exported by components via `api(...)`. |
 | `:ui:resources` | Strings and drawables, behind `ResourceHelper` so non-Compose code can resolve them too. |
@@ -52,12 +52,46 @@ pieces (`:ui:scanner`, `:ui:biometrics`).
   plus callback lambdas and let the caller's `BaseViewModel` own the state (see
   [02](02-state-and-dependency-injection.md)).
 - **Theme tokens, not literals.** Colors, type, and spacing come from `:ui:theme`
-  rather than hard-coded values, so the single dark palette stays consistent.
+  rather than hard-coded values. Colours come only from `CodeTheme.colors`: a
+  `Color.White`, `Color.Black`, `WhiteNN`/`BlackNN` constant or raw hex outside
+  `ui/theme` and `apps/flipcash/shared/theme` is wrong in one of the two appearances.
 - **Resources via `ResourceHelper`.** Strings/drawables resolve through `:ui:resources`
   / `LocalResources` so logic modules (which have no Compose) can format text too.
 - **Ambient controllers via `Local*`.** Cross-cutting UI controllers (toasts,
   scrim, biometrics, navigator) are read from composition locals rather than passed
   down by hand.
+
+## Theme
+
+**Today.** `DesignSystem()` in `:ui:theme` provides one dark `ColorScheme`, the
+typography and the dimensions through `CodeTheme`, under an M2 `MaterialTheme`.
+Flipcash builds its scheme in `apps/flipcash/shared/theme`
+(`FlipcashDesignSystem.kt`), and `FlipcashApp` forces `MODE_NIGHT_YES`.
+
+**Landing over the `android-handoff/*` stack.** The redesign brings Android to the
+iOS design, one PR at a time:
+
+- **Colour (02).** The slots take the iOS colour role names; Android's bill-pill
+  `action` becomes `billPill`, and the missing iOS roles are added. Every slot has a
+  dark and a light value in `FlipcashDarkColors` and `FlipcashLightColors`, chosen by
+  `isSystemInDarkTheme()`. The values match iOS and are pinned from the shared
+  `tokens/design-tokens.json` in `code-payments/flipcash-design`, with a conformance
+  test in `apps/flipcash/shared/theme`. An M3 `MaterialTheme` is bridged from the
+  slots, so M3 components stop falling back to the baseline purple. Surfaces that
+  stay dark in both appearances (the scanner, the tip card, payment-request cards,
+  exports) wrap their content in `ProvideColorScheme(FlipcashDarkColors)`. No
+  dynamic colour. Surfaces are tonal, not glass.
+- **Type (04).** A bundled variable Roboto replaces Avenir Next, at weights 400,
+  500 and 600.
+- **Light mode (15, 16).** 15 replaces the remaining colour literals with slots. From
+  16 the app follows the system appearance; `MODE_NIGHT_YES` is removed, with no
+  flag.
+- **Material 3 Expressive** only where it is stable in both pinned stacks (Jetpack
+  material3 for androidMain, Compose Multiplatform material3 for commonMain), and
+  nothing the design depends on needs more than minSdk 29.
+
+The component catalog and the rules design reviews check are in
+`.claude/docs/design/components.md` and `.claude/docs/design/implementation.md`.
 
 ## Why this matters
 

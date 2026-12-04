@@ -73,7 +73,8 @@ See [12 — Testing](12-testing.md) for the testing approach.
 | Release | `com.flipcash.app.android` |
 | Debug | `com.flipcash.app.android` — there is no `applicationIdSuffix`, so debug and release share the ID and installing one replaces the other |
 
-The app forces **dark mode** (`MODE_NIGHT_YES`, see [07](07-design-system.md)).
+The app forces **dark mode** today (`MODE_NIGHT_YES`, see [07](07-design-system.md)); it
+follows the system appearance from `android-handoff/16`.
 `versionCode` comes from `Packaging.Flipcash.versionCode` or `gitVersionCode()`.
 
 ## Module structure at a glance
