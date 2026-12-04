@@ -19,9 +19,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.flipcash.features.login.R
+import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
+import com.getcode.ui.core.bottomEdgePaddingUnderTextLink
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 
 @Composable
@@ -94,7 +96,8 @@ internal fun AccountSelectionContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(bottom = CodeTheme.dimens.grid.x4),
+                    .padding(top = ButtonMetrics.Gap)
+                    .bottomEdgePaddingUnderTextLink(),
                 onClick = onEnterAccessKey,
                 text = stringResource(R.string.action_enterDifferentAccessKey),
                 style = FlipcashButtonStyle.TextLink,

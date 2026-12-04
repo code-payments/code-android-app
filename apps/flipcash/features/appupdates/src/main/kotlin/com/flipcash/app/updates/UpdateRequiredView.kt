@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.Icon
 import androidx.compose.material.Surface
@@ -32,6 +31,7 @@ import com.flipcash.features.appupdates.R
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.biometrics.BiometricsState
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.navigation.utils.lifecycle.RepeatOnLifecycle
 import com.google.android.play.core.install.model.InstallStatus
@@ -63,8 +63,7 @@ fun UpdateRequiredBlockingView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = CodeTheme.dimens.inset)
-                            .padding(bottom = CodeTheme.dimens.grid.x1)
-                            .navigationBarsPadding(),
+                            .bottomEdgePadding(),
                         onClick = {
                             composeScope.launch {
                                 appUpdater.startUpdate()

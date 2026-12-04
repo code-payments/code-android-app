@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +24,7 @@ import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -60,8 +60,7 @@ private fun AccessKeyInPhotos(
                     .padding(
                         horizontal = CodeTheme.dimens.inset,
                     )
-                    .padding(bottom = CodeTheme.dimens.grid.x3)
-                    .navigationBarsPadding(),
+                    .bottomEdgePadding(),
                 text = stringResource(R.string.action_openPhotos),
                 onClick = openPhotos,
             )

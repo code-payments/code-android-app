@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +42,7 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.text.AnimatedNumberText
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.core.verticalScrollStateGradient
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
@@ -122,10 +121,7 @@ internal fun DescriptionSelectionContent(
                 FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(
-                            bottom = CodeTheme.dimens.grid.x3
-                        ).imePadding(),
+                        .bottomEdgePadding(),
                     text = stringResource(R.string.action_next),
                     enabled = state.hasDescription && state.processingState.isIdle,
                     isLoading = state.processingState.loading,

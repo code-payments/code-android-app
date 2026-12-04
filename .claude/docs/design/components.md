@@ -151,6 +151,7 @@ I need a list item
 | `rememberAnimationScale`, `scaled` | `ui/core/src/androidMain/.../AnimationScale.kt` | reading the animator duration scale (0 = reduce motion) |
 | `Modifier.addIf` | `ui/core/.../Modifier.kt` | a modifier applied on a condition |
 | `Modifier.pressable` | `ui/core/.../Modifier.kt` | a custom tap target that is not a `FlipcashButton`: the theme's bounded ripple clipped to a shape, a role, and half opacity while disabled (iOS `.pressable` without the scale) |
+| `Modifier.bottomEdgePadding`, `bottomEdgePaddingUnderTextLink`, `WindowInsets.bottomEdge` | `ui/core/.../BottomEdgePadding.kt` | the view that meets the bottom of a screen whose last thing is an action, in place of `navigationBarsPadding()` plus a bottom padding | pads by `WindowInsets.bottomEdge` (`tappableElement` ∪ `ime`, bottom only) and then 20 dp (`ButtonMetrics.BottomEdgeInset`), or 32 dp under a text link (`BottomEdgeInsetUnderTextLink`). Gesture navigation: 20 dp from the glass, as iOS. 3-button: 20 dp above the bar. Keyboard: 20 dp above it, lifted once; drop any `imePadding()` under it and any navigation-bar padding above it (an ancestor's `navigationBarsPadding()` consumes the gesture handle's inset and adds it back). Not for sheets (trays inset themselves in 10), the tab bar, the chat composer, scrolling lists or a screen that ends in text (the intro's legal line, notification status's footer). Stacked actions sit `ButtonMetrics.Gap` apart |
 
 ### ui/theme: tokens
 
@@ -160,7 +161,7 @@ I need a list item
 | `CodeTheme.typography` (`CodeTypography`) | `ui/theme/.../Type.kt` | content text: iOS `AppFonts` roles at the same sizes (display, screen title, `textXL`…`textSmall`, `textMessage`, `textBody`, `textHeading`, caption, `accessKey`, keyboard, plus Android's link roles) in the bundled variable Roboto at 400, 500 or 600; the display roles set `tnum` |
 | `MaterialTheme.typography` (M3) | `ui/theme/.../Type.kt` (`material3Typography`), set by the bridge in `Theme.kt` | chrome only: M3 components (app bars, sheets, menus, snackbars, M3 buttons, dialogs) take the M3 type scale in the same Roboto |
 | `CodeTheme.dimens` (`grid.x1`…, `inset`) | `ui/theme/.../Dimens.kt` | spacing |
-| `ButtonMetrics` | `ui/theme/.../Dimens.kt` | the buttons' fixed dp: `Height` 56, `CompactHeight` 40, `TextLinkHeight` 48, `PillHeight` 32 and `PillInset` 14 (Android only, not shared tokens), `Gap` 12, `HorizontalInset` 20, `MinimumScaleFactor` 0.8; held to the tokens by `ButtonTokenConformanceTest` |
+| `ButtonMetrics` | `ui/theme/.../Dimens.kt` | the buttons' fixed dp: `Height` 56, `CompactHeight` 40, `TextLinkHeight` 48, `PillHeight` 32 and `PillInset` 14 (Android only, not shared tokens), `Gap` 12, `HorizontalInset` 20, `BottomEdgeInset` 20 (= `HorizontalInset`, iOS's `Metrics.buttonPadding`), `BottomEdgeInsetUnderTextLink` 32 (iOS's `Metrics.buttonPaddingUnderTextLink`), `MinimumScaleFactor` 0.8; held to the tokens' `metrics.button` and `metrics.bottomEdge` by `ButtonTokenConformanceTest` |
 | `CodeTheme.shapes` and `tiny`, `extraSmall`, `extraLarge`, `xxl` | `ui/theme/.../Shape.kt` | corner radii |
 | `ProvideColorScheme` | `ui/theme/.../Theme.kt` | swapping the scheme for a subtree, M3 included; `ProvideColorScheme(FlipcashDarkColors)` keeps a surface dark in both appearances; a module that can't see `FlipcashDarkColors` passes `LocalDarkColorScheme.current` |
 | `Modifier.dropShadow` | `ui/theme/.../DropShadow.kt` | a shadow |
@@ -182,7 +183,6 @@ Not in the code yet. Each PR moves its rows into the catalog above.
 | PR | Component | Where | Replaces |
 |---|---|---|---|
 | 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
-| 06 | `Modifier.bottomEdgePadding()`, `bottomEdgePaddingUnderTextLink()` | `ui/core` | `navigationBarsPadding()` plus a grid padding |
 | 07 | Floating tab bar restyled tonal; M3 `TopAppBar` wrapper; a collapsing large title on every tab home | `core-ui`, `ui/components` | `floatingGlass` on the bar; `AppBarWithTitle`, `AppBarWithLargeTitle` |
 | 08 | `ListRow`, `ListRowMetrics`, `ListSectionTitle` | `ui/components` commonMain | `ListItem`, `SectionHeader` |
 | 09 | `ChatStyle` | `apps/flipcash/shared/chat-ui` | per-file chat literals |

@@ -38,6 +38,18 @@ object ButtonMetrics {
     /** A label's inset from the round ends, and a screen's button inset. */
     val HorizontalInset: Dp = 20.dp
 
+    /**
+     * A screen-ending button's gap above the device's bottom edge (or the 3-button bar or keyboard
+     * over it): the same as its inset from the sides, as iOS's `bottomEdgePadding()`.
+     */
+    val BottomEdgeInset: Dp = HorizontalInset
+
+    /**
+     * The gap under a screen-ending text link's 48 dp box, which clears its label of the gesture
+     * handle; iOS's `Metrics.buttonPaddingUnderTextLink`.
+     */
+    val BottomEdgeInsetUnderTextLink: Dp = 32.dp
+
     /** How far a one-line label shrinks before it ellipsizes. */
     const val MinimumScaleFactor: Float = 0.8f
 }

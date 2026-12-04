@@ -4,13 +4,10 @@ import com.flipcash.app.accesskey.AccessKeyImage
 import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.Text
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -40,6 +37,7 @@ import com.getcode.ui.components.SelectionContainer
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.rememberSelectionState
 import com.getcode.ui.core.addIf
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.core.measured
 import com.getcode.util.permissions.PermissionResult
 import com.getcode.util.permissions.rememberStoragePermission
@@ -108,8 +106,7 @@ internal fun BackupKeyScreenContent(viewModel: BackupKeyScreenViewModel) {
 
     SelectionContainer(
         modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .fillMaxSize(),
         state = selectionState,
     ) {
         BlurredContent(
@@ -121,7 +118,7 @@ internal fun BackupKeyScreenContent(viewModel: BackupKeyScreenViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(vertical = CodeTheme.dimens.grid.x4)
+                    .padding(top = CodeTheme.dimens.grid.x4)
             ) {
                 Text(
                     modifier = Modifier
@@ -137,7 +134,9 @@ internal fun BackupKeyScreenContent(viewModel: BackupKeyScreenViewModel) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .measured { buttonHeight = it.height },
+                        // Measured with its padding, so the text above clears the button and the bars.
+                        .measured { buttonHeight = it.height }
+                        .bottomEdgePadding(),
                 ) {
                     FlipcashButton(
                         modifier = Modifier.fillMaxWidth(),

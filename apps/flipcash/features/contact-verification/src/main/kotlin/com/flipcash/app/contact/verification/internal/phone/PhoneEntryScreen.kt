@@ -3,14 +3,10 @@ package com.flipcash.app.contact.verification.internal.phone
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,6 +28,7 @@ import com.flipcash.features.contact.verification.R
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.OnWindowFocusedRequester
 import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -44,7 +41,7 @@ internal fun PhoneEntryScreen(
 }
 
 @Composable
-private fun PhoneEntryScreenContent(
+internal fun PhoneEntryScreenContent(
     state: PhoneVerificationViewModel.State,
     onboarding: Boolean,
     dispatchEvent: (PhoneVerificationViewModel.Event) -> Unit,
@@ -54,14 +51,12 @@ private fun PhoneEntryScreenContent(
 
     CodeScaffold(
         modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .fillMaxSize(),
         bottomBar = {
             FlipcashButton(
                 modifier = Modifier.fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(bottom = CodeTheme.dimens.grid.x3)
-                    .imePadding(),
+                    .bottomEdgePadding(),
                 text = stringResource(R.string.action_next),
                 enabled = state.canSendCode && state.sendingCode.isIdle,
                 isLoading = state.sendingCode.loading,

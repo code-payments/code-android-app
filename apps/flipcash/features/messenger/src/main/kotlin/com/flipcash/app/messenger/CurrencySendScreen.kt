@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -45,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonStyle
+import com.getcode.ui.core.bottomEdgePadding
 import dev.chrisbanes.haze.rememberHazeState
 import dev.chrisbanes.haze.hazeSource
 import com.getcode.ui.components.glass.floatingGlass
@@ -295,12 +295,9 @@ private fun SelectRecipientContent(
                 FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
+                        .bottomEdgePadding()
                         .padding(horizontal = CodeTheme.dimens.inset)
-                        .padding(
-                            top = CodeTheme.dimens.grid.x2,
-                            bottom = CodeTheme.dimens.grid.x2,
-                        )
+                        .padding(top = CodeTheme.dimens.grid.x2)
                         .floatingGlass(hazeState, CodeTheme.shapes.small),
                     text = stringResource(R.string.action_orGiveAsCash),
                     style = FlipcashButtonStyle.Subtle,

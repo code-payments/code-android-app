@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -34,6 +33,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.BulletRow
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonSize
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
 
 
@@ -50,8 +50,7 @@ fun ContactRationaleContent(simplified: Boolean = false) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = CodeTheme.dimens.grid.x3),
+                    .bottomEdgePadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 FlipcashButton(
