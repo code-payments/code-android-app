@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -108,6 +109,30 @@ fun Modifier.unboundedClickable(
         indication = ripple,
     )
 }
+
+/**
+ * A tap target that is not a `FlipcashButton`: the theme's bounded ripple inside [shape], the
+ * [role] for screen readers, and a dim to half opacity while disabled. Press feedback is the ripple
+ * only; there is no scale.
+ */
+fun Modifier.pressable(
+    enabled: Boolean = true,
+    shape: Shape = RectangleShape,
+    role: Role = Role.Button,
+    onClickLabel: String? = null,
+    onClick: () -> Unit,
+): Modifier = this
+    .graphicsLayer { alpha = if (enabled) 1f else PRESSABLE_DISABLED_ALPHA }
+    .clip(shape)
+    .clickable(
+        enabled = enabled,
+        onClickLabel = onClickLabel,
+        role = role,
+        onClick = onClick,
+    )
+
+/** The opacity a disabled [pressable] dims to, as iOS's `.pressable` draws it. */
+private const val PRESSABLE_DISABLED_ALPHA = 0.5f
 
 
 fun Modifier.debugBounds(color: Color = Color.Magenta, shape: Shape = RectangleShape) =

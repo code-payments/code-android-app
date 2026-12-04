@@ -51,6 +51,23 @@ From PR 16 the app follows the system appearance, so a colour that does not come
     | grep -nE '^\+.*(FontWeight\.(Bold|ExtraBold|Black|W[789]00)|\bTextStyle\(|nonScaledSp)'
   ```
 
+### Buttons: FlipcashButton, and the gate stays in it
+
+- A titled button is a `FlipcashButton` (`ui/components` commonMain); `CodeButton` is a deprecated
+  shim from PR 05. A custom tap target that is not a button uses `Modifier.pressable`. Press
+  feedback is the bounded ripple only: no scale, no M3 Expressive shape morph.
+- A money action passes its in-flight state as `isLoading` / `isSuccess`. The button never calls
+  `onClick` in either, whatever `enabled` says; don't rebuild that gate at the call site, and
+  don't draw a spinner or check inside a button's label.
+- Heights come from `ButtonMetrics` (56 dp, 40 dp compact, 48 dp text link), never a
+  `Modifier.height` at the call site. Keep M3's 48 dp minimum touch target: don't provide
+  `LocalMinimumInteractiveComponentSize` 0 or M2's enforcement flag around a button.
+- Check a diff with:
+  ```bash
+  git diff origin/code/cash... -U0 -- '*.kt' \
+    | grep -nE '^\+.*(CodeButton\(|ButtonState\.|LocalMinimumInteractiveComponent)'
+  ```
+
 ### minSdk 29, and Material 3 Expressive only where stable
 
 - **Stable APIs only.** No `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`. An Expressive
@@ -141,7 +158,7 @@ From PR 16 the app follows the system appearance, so a colour that does not come
 
 - **Catalog:** `components.md` beside this file. It is a skeleton: judge reuse against it and
   `ui/components`, and treat a planned row as not built yet.
-- **Engineering rules:** the three sections above.
+- **Engineering rules:** the four sections above.
 - **Android checks**, on top of the lenses:
   - Spring and tween specs follow the motion lens, not one-off values.
   - Haptics go through `LocalVibrator` or `LocalHapticFeedback`, one per event, and never fire from
