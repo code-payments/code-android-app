@@ -10,22 +10,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.geometry.Offset
@@ -41,6 +33,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import coil3.compose.AsyncImage
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.getcode.theme.CodeTheme
@@ -172,7 +168,6 @@ private fun PhotoChip(
     val shape = RoundedCornerShape(PhotoChipDefaults.Corner)
     val badge = composerPhotoBadge(chip.state)
     val chipSize = PhotoChipDefaults.Size
-    val grid = CodeTheme.dimens.staticGrid
     // The remove button sits inside the thumbnail's corner, as on iOS, so the chip is the chip-sized square.
     Box(Modifier.testTag(CHIP_TAG_PREFIX + chip.id)) {
         Box(
@@ -197,47 +192,38 @@ private fun PhotoChip(
             when (badge) {
                 ComposerPhotoBadge.Retry -> {
                     val label = stringResource(Res.string.description_chatPhotoRetry)
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = label,
-                        tint = Color.White,
+                    Box(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .size(chipSize)
-                            .clickable(role = Role.Button, onClick = onRetry)
-                            .padding(grid.x3),
-                    )
+                            .clickable(role = Role.Button, onClick = onRetry),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FlipcashIcon(
+                            icon = CentralIcon.arrowRotateClockwise,
+                            contentDescription = label,
+                            size = 22.dp,
+                            tint = Color.White,
+                        )
+                    }
                 }
 
-                ComposerPhotoBadge.Error -> Icon(
-                    imageVector = Icons.Filled.Warning,
+                ComposerPhotoBadge.Error -> FlipcashIcon(
+                    icon = CentralIcon.exclamationTriangle,
                     contentDescription = stringResource(Res.string.description_chatPhotoFailed),
+                    size = 22.dp,
                     tint = CodeTheme.colors.error,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(grid.x6),
+                    modifier = Modifier.align(Alignment.Center),
                 )
 
                 ComposerPhotoBadge.None -> Unit
             }
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(grid.x1)
-                .size(grid.x4)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.7f))
-                .clickable(role = Role.Button, onClick = onRemove),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = stringResource(Res.string.description_chatPhotoRemove),
-                tint = Color.White,
-                modifier = Modifier.size(grid.x2),
-            )
-        }
+        ComposerChipRemoveButton(
+            label = stringResource(Res.string.description_chatPhotoRemove),
+            onClick = onRemove,
+            modifier = Modifier.align(Alignment.TopEnd),
+        )
     }
 }
 

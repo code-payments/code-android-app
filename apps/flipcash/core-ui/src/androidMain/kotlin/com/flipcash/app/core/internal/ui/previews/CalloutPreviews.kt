@@ -34,7 +34,7 @@ private fun WarningIcon() {
 @Composable
 private fun LockIcon() {
     Icon(
-        painter = painterResource(R.drawable.ic_lock),
+        painter = painterResource(com.getcode.util.resources.R.drawable.ic_central_lock),
         contentDescription = null,
         tint = CodeTheme.colors.textSecondary,
         modifier = Modifier.size(CodeTheme.dimens.staticGrid.x10),

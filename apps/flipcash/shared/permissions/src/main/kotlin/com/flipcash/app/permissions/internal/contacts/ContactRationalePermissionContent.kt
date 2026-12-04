@@ -108,7 +108,7 @@ fun ContactRationaleContent(simplified: Boolean = false) {
                         stringResource(R.string.rationale_bullet_contactChoice)
                     )
                     BulletRow(
-                        painterResource(R.drawable.ic_lock),
+                        painterResource(com.getcode.util.resources.R.drawable.ic_central_lock),
                         stringResource(R.string.rationale_bullet_secure)
                     )
                     BulletRow(

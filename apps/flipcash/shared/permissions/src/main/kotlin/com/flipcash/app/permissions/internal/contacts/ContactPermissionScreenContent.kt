@@ -149,7 +149,7 @@ private fun SimplifiedContactScreenContent(
                         textColor = CodeTheme.colors.textMain,
                     )
                     BulletRow(
-                        painter = painterResource(com.flipcash.core.R.drawable.ic_lock),
+                        painter = painterResource(com.getcode.util.resources.R.drawable.ic_central_lock),
                         text = stringResource(com.flipcash.core.R.string.rationale_bullet_secure),
                         textColor = CodeTheme.colors.textMain,
                     )

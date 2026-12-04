@@ -19,13 +19,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -37,6 +33,9 @@ import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import com.flipcash.shared.chat.models.ChatQuote
 import com.flipcash.shared.chat.models.ChatQuoteSnippet
 import com.getcode.theme.CodeTheme
@@ -115,22 +114,19 @@ fun ComposerReplyStrip(
                 .testTag("action_cancel_reply"),
             contentAlignment = Alignment.Center,
         ) {
+            // The glyph's ✕ is a hole in its disc, which over the strip shows the transcript. A disc
+            // of the chat's ground under the glyph's middle half draws the ✕ instead.
             Box(
                 modifier = Modifier
-                    .size(ComposerReplyStripDefaults.dismissDisc)
-                    .background(
-                        CodeTheme.colors.textMain.copy(alpha = 0.35f),
-                        CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    modifier = Modifier.requiredSize(ComposerReplyStripDefaults.dismissGlyph),
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = stringResource(Res.string.action_cancelReply),
-                    tint = CodeTheme.colors.textMain,
-                )
-            }
+                    .size(ComposerReplyStripDefaults.dismissGlyph / 2)
+                    .background(CodeTheme.colors.backgroundMain, CircleShape),
+            )
+            FlipcashIcon(
+                icon = CentralIcon.circleXFilled,
+                contentDescription = stringResource(Res.string.action_cancelReply),
+                size = ComposerReplyStripDefaults.dismissGlyph,
+                tint = CodeTheme.colors.textMain,
+            )
         }
     }
 }
@@ -273,11 +269,9 @@ private object ComposerReplyStripDefaults {
     val minHeight: Dp
         @Composable get() = ChatInputDefaults.OutsideSize
 
+    /** Wider than the glyph: the disc is small enough to miss on its own. */
     val dismissTarget: Dp
         @Composable get() = CodeTheme.dimens.staticGrid.x7
-    val dismissDisc: Dp
-        @Composable get() = CodeTheme.dimens.staticGrid.x4
-    val dismissGlyph: Dp
-        @Composable get() = CodeTheme.dimens.staticGrid.x2
+    val dismissGlyph: Dp = 28.dp
     const val textMaxLines = 2
 }

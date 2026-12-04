@@ -10,10 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,6 +27,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import com.flipcash.core.R
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
@@ -258,12 +257,10 @@ fun TokenBalanceRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (styling.selectionStyle == TokenSelectionStyle.Checkmark && isSelected == true) {
-                Icon(
-                    modifier = Modifier
-                        .padding(end = CodeTheme.dimens.grid.x2)
-                        .size(CodeTheme.dimens.staticGrid.x4),
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
+                FlipcashIcon(
+                    icon = CentralIcon.checkmark1,
+                    modifier = Modifier.padding(end = CodeTheme.dimens.grid.x2),
+                    size = 18.dp,
                     tint = CodeTheme.colors.textMain,
                 )
             }
@@ -328,10 +325,10 @@ fun TokenBalanceRow(
                             color = CodeTheme.colors.secondary,
                         )
                     } else {
-                        Icon(
+                        FlipcashIcon(
+                            icon = CentralIcon.chevronRightMedium,
                             modifier = Modifier.padding(start = CodeTheme.dimens.grid.x1),
-                            painter = painterResource(R.drawable.ic_chevron_right),
-                            contentDescription = null,
+                            size = 20.dp,
                             tint = CodeTheme.colors.secondary,
                         )
                     }

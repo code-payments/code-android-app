@@ -7,6 +7,7 @@ import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -39,7 +40,8 @@ class ProfileBarButtonCloseTest {
         composeTestRule.setContent {
             DesignSystem {
                 ProfileBarButton(
-                    icon = R.drawable.ic_settings_outline,
+                    icon = R.drawable.ic_central_settings_gear_2,
+                    iconSize = 24.dp,
                     contentDescription = "Settings",
                     onClick = {},
                     testTag = "you-settings",

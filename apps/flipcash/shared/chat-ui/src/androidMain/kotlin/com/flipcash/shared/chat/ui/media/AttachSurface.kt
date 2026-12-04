@@ -7,7 +7,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -88,24 +87,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Payments
-import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.runtime.Immutable
 import com.getcode.ui.components.chat.ChatInputDefaults
 import com.flipcash.app.theme.FlipcashThemeWrapper
@@ -182,11 +178,10 @@ internal fun AttachMenuRows(
                         .background(Color.White.copy(alpha = 0.08f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = row.icon,
-                        contentDescription = null,
+                    FlipcashIcon(
+                        icon = row.icon,
+                        size = 22.dp,
                         tint = CodeTheme.colors.textMain,
-                        modifier = Modifier.size(grid.x4),
                     )
                 }
                 Spacer(Modifier.width(grid.x3))
@@ -200,11 +195,11 @@ internal fun AttachMenuRows(
     }
 }
 
-private val AttachRow.icon: ImageVector
+private val AttachRow.icon: CentralIcon
     get() = when (this) {
-        AttachRow.Cash -> Icons.Outlined.Payments
-        AttachRow.Camera -> Icons.Outlined.PhotoCamera
-        AttachRow.Photos -> Icons.Outlined.PhotoLibrary
+        AttachRow.Cash -> CentralIcon.banknote1
+        AttachRow.Camera -> CentralIcon.camera1
+        AttachRow.Photos -> CentralIcon.images3
     }
 
 private val AttachRow.label: Int
@@ -876,10 +871,9 @@ private fun SurfaceContent(
             }
             Layer(resting = { geometry.plus }, alpha = { if (handedBack) 0f else plusAlpha }) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        modifier = Modifier.size(CodeTheme.dimens.staticGrid.x4),
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = null,
+                    FlipcashIcon(
+                        icon = CentralIcon.plusLarge,
+                        size = 22.dp,
                         tint = CodeTheme.colors.textMain,
                     )
                 }

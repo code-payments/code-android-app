@@ -14,12 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +28,9 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.AppBarWithTitle
+import com.getcode.ui.components.FlipcashIcon
+import androidx.compose.ui.unit.dp
+import com.getcode.util.resources.icons.CentralIcon
 import com.getcode.ui.core.unboundedClickable
 import com.getcode.ui.theme.ButtonState
 import com.getcode.ui.theme.CodeButton
@@ -331,10 +332,10 @@ private fun IdCard(id: String, onCopyId: () -> Unit, modifier: Modifier = Modifi
                 overflow = TextOverflow.MiddleEllipsis,
                 textAlign = TextAlign.End,
             )
-            Icon(
-                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x4),
-                painter = painterResource(R.drawable.ic_copy),
+            FlipcashIcon(
+                icon = CentralIcon.squareBehindSquare1,
                 contentDescription = stringResource(R.string.action_txnDetails_copyId),
+                size = 16.dp,
                 tint = CodeTheme.colors.textSecondary,
             )
         }

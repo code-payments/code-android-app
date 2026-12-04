@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import com.getcode.ui.components.AppBarWithTitle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import com.getcode.ui.components.CircularIconButton
 import com.getcode.ui.components.WithNotificationDot
@@ -18,7 +19,7 @@ import dev.chrisbanes.haze.HazeState
  * the tab, Download on the card. It sits in an untitled [AppBarWithTitle] so it lands where every
  * other tab's trailing bar button does, and it frosts whatever is under it when given a [hazeState].
  * Given [onClose] (You drawn without the tab bar, under the Group Money shell), the bar leads with a
- * close.
+ * close. [iconSize] overrides the button's own glyph size, for a Central glyph drawn at its iOS size.
  */
 @Composable
 internal fun ProfileBarButton(
@@ -30,6 +31,7 @@ internal fun ProfileBarButton(
     testTag: String? = null,
     showDot: Boolean = false,
     onClose: (() -> Unit)? = null,
+    iconSize: Dp? = null,
 ) {
     AppBarWithTitle(
         modifier = modifier,
@@ -48,7 +50,7 @@ internal fun ProfileBarButton(
                         painter = painterResource(icon),
                         contentDescription = contentDescription,
                         tint = Color.White,
-                        modifier = Modifier.requiredSize(size),
+                        modifier = Modifier.requiredSize(iconSize ?: size),
                     )
                 }
             }

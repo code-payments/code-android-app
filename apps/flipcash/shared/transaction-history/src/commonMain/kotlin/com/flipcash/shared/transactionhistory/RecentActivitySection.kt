@@ -3,8 +3,8 @@ package com.flipcash.shared.transactionhistory
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.painterResource
 import com.flipcash.core.resources.Res
-import com.getcode.util.resources.ic_chevron_right
-import com.getcode.util.resources.Res as UiRes
+import androidx.compose.ui.unit.dp
+import com.getcode.util.resources.icons.CentralIcon
 import com.flipcash.core.resources.title_recentActivity
 import org.jetbrains.compose.resources.StringResource
 import androidx.compose.foundation.layout.Arrangement
@@ -80,8 +80,8 @@ internal fun RecentActivityHeader(
         )
         if (showChevron) {
             Icon(
-                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x3),
-                painter = painterResource(UiRes.drawable.ic_chevron_right),
+                modifier = Modifier.size(20.dp),
+                painter = painterResource(CentralIcon.chevronRightMedium.res),
                 contentDescription = null,
                 tint = CodeTheme.colors.textSecondary,
             )
