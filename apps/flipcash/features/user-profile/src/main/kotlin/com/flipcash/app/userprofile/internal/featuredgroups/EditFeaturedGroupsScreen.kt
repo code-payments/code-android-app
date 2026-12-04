@@ -1,6 +1,7 @@
 package com.flipcash.app.userprofile.internal.featuredgroups
 
 import androidx.compose.foundation.Image
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.verticalScrollStateGradient
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.navigationBars
@@ -49,7 +50,6 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.SearchInput
-import com.getcode.ui.theme.CodeButton
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -230,7 +230,7 @@ private fun EditFeaturedGroupsScreenContent(
                 .fillMaxWidth()
                 .onSizeChanged { barHeight = with(density) { it.height.toDp() } },
         ) {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
