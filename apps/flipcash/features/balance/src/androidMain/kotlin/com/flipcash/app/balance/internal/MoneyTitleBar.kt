@@ -1,8 +1,9 @@
-// kmp-audit: AppBarWithLargeTitle is Android-only; WalletScreenContent in commonMain takes this bar through its topBar slot.
+// kmp-audit: WalletScreenContent in commonMain takes this bar through its topBar slot.
 package com.flipcash.app.balance.internal
 
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -13,13 +14,15 @@ import androidx.compose.ui.platform.testTag
 import com.flipcash.app.core.AppRoute
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.title_tabMoney
-import com.getcode.theme.CodeTheme
-import com.getcode.ui.components.AppBarWithLargeTitle
+import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.LargeTitleTopAppBar
+import androidx.compose.material3.TopAppBarScrollBehavior
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The Money tab's title bar (node 13729:744): "Money" with the viewer's avatar at the end, which
- * opens You. The Groups tab draws its title through the same bar, so switching between the two tabs
+ * The Money tab's title bar (node 13729:744): a large "Money" that collapses as the tab scrolls
+ * ([scrollBehavior], from WalletScreenContent), with the viewer's avatar at the end, which opens
+ * You. The Groups tab draws its title through the same bar, so switching between the two tabs
  * leaves the title where it is.
  *
  * @param onProfileLongClick What a long press on the avatar does. The shell has no You tab, so the
@@ -31,14 +34,18 @@ internal fun MoneyTitleBar(
     profileAvatar: @Composable () -> Unit,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     onProfileLongClick: (() -> Unit)? = null,
+    scrollBehavior: TopAppBarScrollBehavior? = null,
 ) {
-    AppBarWithLargeTitle(
+    LargeTitleTopAppBar(
         title = stringResource(Res.string.title_tabMoney),
-        endContent = {
+        scrollBehavior = scrollBehavior,
+        titleTestTag = "money_title",
+        actions = {
             Box(
                 modifier = Modifier
-                    // Add's size, so the avatar takes the place Add has on the Groups tab.
-                    .size(CodeTheme.dimens.staticGrid.x8)
+                    // Add's 48dp target, so the avatar takes the place Add has on the Groups tab
+                    // and takes taps across all of it.
+                    .size(MoneyAvatarTarget)
                     .clip(CircleShape)
                     // A null onLongClick would turn a hold into a slow tap that opens You, so a
                     // closed gate still takes the long press and drops it, with the haptic
@@ -48,7 +55,10 @@ internal fun MoneyTitleBar(
                         hapticFeedbackEnabled = onProfileLongClick != null,
                         onClick = { dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Tabs.Menu)) },
                     )
-                    .testTag("money_profile"),
+                    .testTag("money_profile")
+                    // The photo inside the target is M3's 32dp trailing avatar.
+                    .padding((MoneyAvatarTarget - MoneyAvatarSize) / 2)
+                    .clip(CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 profileAvatar()
@@ -56,3 +66,6 @@ internal fun MoneyTitleBar(
         },
     )
 }
+
+private val MoneyAvatarTarget = 48.dp
+private val MoneyAvatarSize = 32.dp

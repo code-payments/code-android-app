@@ -20,8 +20,6 @@ import com.getcode.ui.utils.AllowSheetExpansionWhenScrollable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import com.getcode.ui.components.AppBarDefaults
-import com.getcode.ui.components.CircularIconButtonDefaults
-import com.getcode.ui.core.expandedTouchTarget
 import com.getcode.ui.components.AppBarWithTitle
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -153,11 +151,9 @@ internal fun PinnedMessagesSheet(
                 titleAlignment = Alignment.CenterHorizontally,
                 endContent = {
                     val closeLabel = stringResource(R.string.cd_close)
-                    // The bar's close is drawn smaller than 48dp; grow its touch area to that.
-                    val reach = ((48.dp - CircularIconButtonDefaults.ButtonSize) / 2).coerceAtLeast(0.dp)
                     AppBarDefaults.Close(
                         // The shared close draws its icon with no description.
-                        modifier = Modifier.expandedTouchTarget(PaddingValues(reach), onTap = onClose).semantics {
+                        modifier = Modifier.semantics {
                             contentDescription = closeLabel
                             role = Role.Button
                         },

@@ -116,6 +116,33 @@ From PR 16 the app follows the system appearance, so a colour that does not come
     | grep -nE '^\+.*(ExperimentalMaterial3ExpressiveApi|dynamic(Light|Dark)ColorScheme|RuntimeShader|Build\.VERSION)'
   ```
 
+### Top bars and the tab shell
+
+From PR 07:
+
+- **A screen's top bar is `AppBarWithTitle`; a tab home's is `LargeTitleTopAppBar`.** Don't build
+  a `Row` of a back button and a `Text`. Controls in either bar are `AppBarDefaults` controls or
+  `AppBarDefaults.IconAction`, not `CircularIconButton`. The profile pages still put it over their
+  cover photo (`ChatProfileScreen`, `GroupProfileScreen`, You's `ProfileBarButton`) until PR 14
+  settles legibility over imagery; Search and the scanner's gallery button are floating chrome, not
+  bars.
+- **A large title needs its scroll behavior wired.** `rememberLargeTitleScrollBehavior()` goes in
+  the content composable, its `nestedScrollConnection` on the screen's `CodeScaffold` (a parent of
+  the list), and the bar gets the behavior through a `topBar: @Composable
+  (TopAppBarScrollBehavior) -> Unit` slot. A list that rests below its start passes `isAtRest`. A
+  screen that swaps the large bar out while the list stays (select mode) passes `canScroll`, or the
+  hidden title keeps taking the first part of every drag.
+- **`contentPadding` on a bar is M3's:** its top and bottom add to the 64 dp. Pass horizontal
+  padding only, or none.
+- **Bar geometry is M3's.** 64 dp, controls on 48 dp targets, glyphs on the 16 dp keyline
+  (`AppBarDefaults.ControlInset`). A test that taps the bar reads node bounds rather than
+  hard-coding offsets.
+- **Floating chrome is tonal.** The tab bar, its search button and the search pill use
+  `Modifier.floatingSurface`; new floating chrome does too, not `floatingGlass`.
+- **Robolectric drags lose the touch slop** (16 px at mdpi) before any scroll arrives, and events
+  inside `performTouchInput` are processed only after the block. Add the slop to a drag that must
+  scroll an exact amount, and read state after `waitForIdle`.
+
 ## Agents: what the plugin's agents read here
 
 ### Surveyor

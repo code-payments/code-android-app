@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.tokens.ui.SelectTokenViewModel
@@ -26,13 +27,14 @@ import com.getcode.opencode.model.financial.TokenWithLocalizedBalance
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.ui.components.AppBarDefaults
-import com.getcode.ui.components.AppBarWithLargeTitle
+import com.getcode.ui.components.LargeTitleTopAppBar
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Under Group Money, Groups and Money sit side by side in the nav bar, so switching tabs must leave
@@ -51,6 +53,39 @@ class MoneyTitlePositionTest {
     private fun usd(amount: Double) = Fiat(amount, CurrencyCode.USD).let {
         LocalFiat(underlyingTokenAmount = it, nativeAmount = it, rate = Rate.oneToOne, mint = mint)
     }
+
+    /** The classic shell's wallet, with no Money bar handed to it: it titles itself. */
+    private fun setWallet() {
+        composeRule.setContent {
+            FlipcashPreview {
+                Box(Modifier.fillMaxSize()) {
+                    LargeTitleTopAppBar(title = "Money", scrollBehavior = null)
+                    WalletScreenContent(
+                        balanceState = WalletViewModel.State(
+                            receivedMoney = true,
+                            holdsBalance = true,
+                            feedSyncState = FeedSyncState.Synced,
+                        ),
+                        tokenState = tokenState(),
+                        dispatchEvent = {},
+                        money = false,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun tokenState() = SelectTokenViewModel.State(
+        purpose = TokenPurpose.Balance,
+        tokens = listOf(
+            TokenWithLocalizedBalance(
+                token = Token.usdf.copy(address = mint),
+                balance = usd(10.0),
+                appreciation = usd(1.0),
+            )
+        ),
+    )
 
     private fun setTabs() {
         val balanceState = WalletViewModel.State(
@@ -73,9 +108,10 @@ class MoneyTitlePositionTest {
                 Box(Modifier.fillMaxSize()) {
                     // The Groups tab's bar, as ChatsTitleBar draws it under Group Money.
                     Box(Modifier.fillMaxSize()) {
-                        AppBarWithLargeTitle(
+                        LargeTitleTopAppBar(
                             title = "Groups",
-                            endContent = { AppBarDefaults.Add {} },
+                            scrollBehavior = null,
+                            actions = { AppBarDefaults.Add {} },
                         )
                     }
                     Box(Modifier.fillMaxSize()) {
@@ -117,19 +153,36 @@ class MoneyTitlePositionTest {
         assertEquals(groups.textStyle().fontSize, money.textStyle().fontSize, "font size")
     }
 
+    /** Every tab home has a large title (redesign plan §0): the classic wallet's sits where Money's does. */
     @Test
-    fun `the profile avatar lands where Add does, centred on the title`() {
+    fun `the classic wallet titles itself where Money's title sits`() {
+        setWallet()
+
+        val money = composeRule.onNodeWithText("Money").getBoundsInRoot()
+        val wallet = composeRule.onNodeWithTag("wallet_title").getBoundsInRoot()
+        val seen = "Money $money, Wallet $wallet"
+        assertEquals(money.left, wallet.left, "start, $seen")
+        assertEquals(money.bottom, wallet.bottom, "bottom, $seen")
+    }
+
+    /**
+     * The avatar takes Add's slot in the bar's top row: the two centre on the same point, Add's
+     * button around its glyph and the avatar's 48dp target around its 32dp photo. The large title
+     * sits in its own row below.
+     */
+    @Test
+    fun `the profile avatar lands where Add does`() {
         setTabs()
 
         val add = composeRule.onNodeWithTag("action_add").getBoundsInRoot()
         val avatar = composeRule.onNodeWithTag("money_profile").getBoundsInRoot()
-        val title = composeRule.onNodeWithText("Money").getBoundsInRoot()
-        val seen = "Add $add, avatar $avatar, Money title $title"
+        val seen = "Add $add, avatar $avatar"
 
-        assertEquals(add.right, avatar.right, "end, $seen")
-        assertEquals(add.centerY, avatar.centerY, "centre, $seen")
-        // The bar centres each child in whole pixels, so an odd leftover pixel puts the two centres
-        // up to half a pixel apart.
-        assertEquals(title.centerY.value, avatar.centerY.value, 0.5f, "centred on the title, $seen")
+        assertEquals((add.left + add.right) / 2, (avatar.left + avatar.right) / 2, "centre x, $seen")
+        assertEquals(add.centerY, avatar.centerY, "centre y, $seen")
+        // The whole 48dp target takes the tap, not only the photo inside it. (Add's node reports
+        // its 40dp state layer; M3 grows its touch to 48dp around that.)
+        assertTrue(avatar.right - avatar.left >= 48.dp, "width, $seen")
+        assertTrue(avatar.bottom - avatar.top >= 48.dp, "height, $seen")
     }
 }

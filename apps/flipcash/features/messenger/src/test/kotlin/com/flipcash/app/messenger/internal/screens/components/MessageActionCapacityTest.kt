@@ -15,22 +15,20 @@ import kotlin.test.assertTrue
 class MessageActionCapacityTest {
 
     /**
-     * The budget is measured on the slot the actions are laid out in, not on the screen. The app
-     * bar wraps that slot in 5dp either side, so the slot is 10dp short of the device — the gap
-     * that put a 400dp phone one capacity below three.
+     * The budget is measured on the slot the actions are laid out in, not on the screen. M3's bar
+     * wraps that slot in 4dp either side, so the slot is 8dp short of the device.
      */
     private fun capacityOnDevice(deviceWidth: Int) = inlineActionCapacity(
-        // What the bar actually lays out: a 40dp circular button with 10dp between.
-        barWidth = (deviceWidth - 10).dp,
-        buttonSize = 40.dp,
-        spacing = 10.dp,
+        // What the bar actually lays out: 48dp M3 icon buttons, side by side.
+        barWidth = (deviceWidth - 8).dp,
+        buttonSize = 48.dp,
+        spacing = 0.dp,
     )
 
     @Test
     fun `a 400dp phone fits all three of another participant's actions`() {
-        // A real device width, and the one this was reported on: 0.35 of its 390dp slot came to
-        // 136.5dp against the 140dp three buttons and their two gaps need, so copy and report sat
-        // in a menu with most of the bar empty.
+        // A real device width, and the one a too-small budget once left copy and report in a menu
+        // on, with most of the bar empty.
         assertTrue(capacityOnDevice(400) >= 3)
     }
 
@@ -62,10 +60,10 @@ class MessageActionCapacityTest {
 
     @Test
     fun `a title that needs the room keeps it and the actions give way`() {
-        // A Pixel 7a's bar with a 130dp time and the bar's 90dp around it: three buttons, not four.
+        // A Pixel 7a's bar with a 200dp time and the bar's 56dp around it: three buttons, not four.
         assertEquals(
             3,
-            inlineActionCapacity(barWidth = 402.dp, buttonSize = 40.dp, spacing = 10.dp, reservedWidth = 220.dp),
+            inlineActionCapacity(barWidth = 404.dp, buttonSize = 48.dp, spacing = 0.dp, reservedWidth = 256.dp),
         )
     }
 }

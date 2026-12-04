@@ -26,13 +26,20 @@ I need a button
 ├── It is an inline pill in a list row → FlipcashButton(size = Pill)
 ├── It is a small standalone button → FlipcashButton(size = Compact)
 ├── It is a custom tap target that is not a button → Modifier.pressable
-├── It is a round icon in a bar or over content → CircularIconButton, or an AppBarDefaults control in a title bar
+├── It is an icon in a top bar → an AppBarDefaults control, or AppBarDefaults.IconAction
+├── It is a round icon over content → CircularIconButton
 └── It is a chip → CodeChip (a label), FilterChip (selectable), SlidingChipRow (presets)
 
 I need to tell the user something
 ├── An error, alert, info or success → BottomBarManager.showError / showAlert / showInfo / showSuccess (libs/messaging), drawn by BottomBarContainer
 ├── A banner at the top → TopBarManager (libs/messaging), drawn by TopBarContainer
 └── A confirmation that needs no answer → LocalToastController (apps/flipcash/core), drawn by FloatingToastHost
+
+I need a top bar
+├── A tab home (Chat, Groups, Wallet, Money; Scan and You have none) → LargeTitleTopAppBar with rememberLargeTitleScrollBehavior
+└── Any other screen → AppBarWithTitle (titleAlignment = CenterHorizontally for a centred title)
+
+I need chrome floating over the bottom of the screen → Modifier.floatingSurface (not floatingGlass)
 
 I need a list item
 ├── A settings or menu row (chevron, spinner, toggle, disabled) → ListItem
@@ -88,12 +95,14 @@ I need a list item
 | Component | File | Use when | Notes |
 |---|---|---|---|
 | `CodeScaffold`, `ScaffoldBarPlacement` | `C/theme/CodeScaffold.kt` | every screen's top bar, bottom bar and content | `Inset` lays content between the bars; `Overlay` draws the bars over it and hands their heights in as padding |
-| `AppBarWithTitle`, `AppBarDefaults` | `A/components/TitleBar.kt` | a screen's top bar | `AppBarDefaults` holds the controls: `UpNavigation`, `Close`, `Add`, `Share`, `Leave`, `Settings`, `Overflow`, `Reset`, `Title`. `Close(glyph = CentralIcon.crossMedium)` draws a Central ✕ where iOS moved to one (Currency Info); `Share` draws Central `shareOs`. Replaced by an M3 `TopAppBar` wrapper in 07 |
-| `AppBarWithLargeTitle` | `A/components/TitleBar.kt` | a tab home's title | becomes a collapsing large title in 07 |
+| `AppBarWithTitle`, `AppBarDefaults` | `A/components/TitleBar.kt` | a screen's top bar | M3 `TopAppBar` (`CenterAlignedTopAppBar` for a centred title): 64 dp, transparent, `titleLarge` at SemiBold (`AppBarDefaults.TitleStyle`, the collapsed large title's weight) in `textMain`, inset below the status bar (none in a sheet). `AppBarDefaults` holds the controls, each an M3 `IconButton` (`IconAction`, 48 dp target): `UpNavigation` (Material Symbols `arrow_back`), `Close`, `Add`, `Share`, `Leave`, `Settings`, `Overflow` (Material Symbols `more_vert`), `Reset`, `Title`. `Close(glyph = CentralIcon.crossMedium)` draws a Central ✕ where iOS moved to one (Currency Info); `Share` draws Central `shareOs`. `ControlInset` (16 dp, M3's keyline) lines content up with the bar's glyphs; `leadingControlTouchOutset()` grows a leading control's target up to a start-aligned title |
+| `AppBarDefaults.IconAction` | `A/components/TitleBar.kt` | any other icon in a top bar's slots | M3 `IconButton` in `textMain`; pass the `Icon` as content |
+| `LargeTitleTopAppBar`, `rememberLargeTitleScrollBehavior` | `C/components/LargeTitleTopAppBar.kt` | a tab home's title (Chat, Groups, Wallet, Money) | M3 `LargeFlexibleTopAppBar`, transparent, title SemiBold at M3's sizes on the 16 dp keyline. The behavior collapses the title before the content scrolls and reopens it only at the content's rest; pass `isAtRest` when rest is not the start (the chat list's chip park), and `canScroll` when the bar can be swapped out under a list that stays (select mode). Put its `nestedScrollConnection` on a parent of the list (the screen's `CodeScaffold`), above any connection of the list's own. A release part-way settles on the tokens' `snap` spring |
 | `BottomBarContainer`, `BottomBarView` | `A/components/bars/BottomBarContainer.kt` | drawing `BottomBarManager` messages | the app hosts it once; screens call `BottomBarManager`. Actions draw as `FlipcashButton`: `Filled` stays `Filled`, `Filled50` and `Outlined` become `Subtle`, `Text` and Cancel are text links; an error or destructive message's `Filled` action keeps the `error` label (iOS's destructive `DialogButton`). The actions of the banner types (`INFO`, `ERROR`, `DESTRUCTIVE`, `WARNING`) draw in `LocalDarkColorScheme`, as their White title does. Its body becomes a tray in 11 |
 | `TopBarContainer` | `A/components/bars/TopBarContainer.kt` | drawing `TopBarManager` messages | hosted once |
 | `Modal` | `C/components/Modal.kt` | the card behind a bottom-bar message | |
-| `Modifier.floatingGlass` | `C/components/glass/FloatingGlass.kt` | a control floating over content that scrolls behind it | frosted Haze glass. Used today by the navigation bar, its toast and `SearchMorph`; the search fields in region selection and featured groups; the Give as Cash button in currency send; Send Again on notification status; the change-cover label in profile edit; the quick-reaction strip; and the media viewer's buttons. These are the current style, not misuse. The redesign replaces glass with tonal surfaces (redesign plan §0 and §4): the floating navigation bar turns tonal in 07, the rest as their PRs reach them |
+| `Modifier.floatingGlass` | `C/components/glass/FloatingGlass.kt` | a control floating over content that scrolls behind it | frosted Haze glass. Used today by the navigation bar's toast; the search fields in region selection and featured groups; the Give as Cash button in currency send; Send Again on notification status; the change-cover label in profile edit; the quick-reaction strip; and the media viewer's buttons. These are the current style, not misuse. The redesign replaces glass with tonal surfaces (redesign plan §0 and §4), the rest as their PRs reach them; the navigation bar and its search button moved to `floatingSurface` in 07 |
+| `Modifier.floatingSurface` | `C/components/glass/FloatingSurface.kt` | chrome floating over the bottom of the screen (the navigation bar, its search button, the search pill and select mode's actions) | opaque `backgroundSecondary` clipped to a shape (a capsule by default) with a 1 dp `rowSeparator` rim, no blur: the redesign's tonal replacement for `floatingGlass`. The rim keeps the edge on a light screen |
 | `TopScrollEdge`, `BottomScrollEdge` | `C/components/TopScrollEdge.kt`, `C/components/BottomScrollEdge.kt` | content scrolling under a top bar or the navigation bar | blur through Haze |
 | `BlurredContent` | `C/components/BlurredContent.kt` | blurring content behind something lifted over it | |
 | `PullToReveal` | `C/components/PullToReveal.kt` | a slot shown only by a pull-down | |
@@ -170,7 +179,8 @@ I need a list item
 
 Pieces the agents will meet that live elsewhere:
 
-- `apps/flipcash/core-ui/.../NavigationBar.kt` and `apps/flipcash/app/.../internal/ui/AppNavigationBar.kt`: the floating tab bar.
+- `apps/flipcash/core-ui/.../NavigationBar.kt` and `apps/flipcash/app/.../internal/ui/AppNavigationBar.kt`: the floating tab bar, 58 dp, on `floatingSurface`, with Central glyphs (28 dp, filled when selected; `NavBarButton.icon`) and `labelMedium` labels; unselected items draw at 50%. The round search button beside it and `SearchMorph`'s pill share the surface and a Central `magnifyingGlass`.
+- `apps/flipcash/features/chat-list/.../ChatSelectionBar.kt`: select mode's bars. `ChatSelectionTopBar` swaps the title bar for Close and the count; `ChatSelectionBottomBar` puts read, mute and archive on a `floatingSurface` capsule with the tab bar's inset and 58 dp, where the hidden tab bar was.
 - `ui/navigation/.../scenes/InWindowBottomSheet.kt`, `ModalBottomSheetSceneStrategy.kt`: the in-window sheet seam that trays sit on.
 - `libs/messaging/.../BottomBarManager.kt`, `TopBarManager.kt`: the dialog and banner seams.
 - `apps/flipcash/shared/chat-ui/.../ChatAnimations.kt`: the chat springs, each cross-referenced to its iOS spring.
@@ -183,7 +193,6 @@ Not in the code yet. Each PR moves its rows into the catalog above.
 | PR | Component | Where | Replaces |
 |---|---|---|---|
 | 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
-| 07 | Floating tab bar restyled tonal; M3 `TopAppBar` wrapper; a collapsing large title on every tab home | `core-ui`, `ui/components` | `floatingGlass` on the bar; `AppBarWithTitle`, `AppBarWithLargeTitle` |
 | 08 | `ListRow`, `ListRowMetrics`, `ListSectionTitle` | `ui/components` commonMain | `ListItem`, `SectionHeader` |
 | 09 | `ChatStyle` | `apps/flipcash/shared/chat-ui` | per-file chat literals |
 | 10 | `Tray`, `TrayPage`, `TrayActionBar`, `TrayCloseButton`, `TrayIcon`, `TrayOptionRow`, `TrayFlow`, `TrayMetrics`, `TrayMotion`, `TrayStyle` | `ui/components/.../tray/` | a floating card on the in-window sheet seam, inset above the navigation bar and keyboard, its corners concentric with the display's |
