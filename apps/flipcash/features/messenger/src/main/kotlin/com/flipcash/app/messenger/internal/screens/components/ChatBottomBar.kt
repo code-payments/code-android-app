@@ -320,7 +320,7 @@ internal fun UserControlBottomBar(
             val density = LocalDensity.current
             ToastBottomClearance((buttonHeight - composerBarVerticalPadding).coerceAtLeast(0.dp))
             ToastHorizontalInset { with(insets) { sidePx(hasComposer) } }
-            ChatUpdateToast(enabled = hasComposer)
+            ChatUpdateToast(enabled = hasComposer, keyboardUp = { keyboard.visible })
             Box {
                 // The transcript runs under the bar and dissolves into the background here, from the
                 // bar's top edge to the bottom of the screen (or the keyboard's top edge). The bar has no
