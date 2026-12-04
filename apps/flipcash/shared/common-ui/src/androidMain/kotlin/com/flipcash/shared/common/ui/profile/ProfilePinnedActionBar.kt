@@ -19,9 +19,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.components.toast.ToastBottomClearance
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
@@ -109,22 +109,21 @@ fun ProfilePinnedActionBar(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         above?.invoke()
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = CodeTheme.dimens.inset),
-            buttonState = ButtonState.Filled,
             text = text,
             enabled = enabled,
             isLoading = isLoading,
             onClick = onClick,
         )
         if (secondaryText != null && onSecondaryClick != null) {
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset),
-                buttonState = ButtonState.Subtle,
+                style = FlipcashButtonStyle.TextLink,
                 text = secondaryText,
                 isLoading = isSecondaryLoading,
                 enabled = !isSecondaryLoading,

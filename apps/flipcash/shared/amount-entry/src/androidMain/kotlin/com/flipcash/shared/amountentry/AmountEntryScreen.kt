@@ -1,6 +1,6 @@
 package com.flipcash.shared.amountentry
 
-// kmp-audit: calls AmountWithKeypad, CodeButton and SlideToConfirm, which :apps:flipcash:core-ui and :ui:components declare in androidMain
+// kmp-audit: calls AmountWithKeypad and SlideToConfirm, which :apps:flipcash:core-ui and :ui:components declare in androidMain
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,8 +18,7 @@ import com.flipcash.app.core.ui.ConfirmationStyle
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.SlideToConfirm
 import com.getcode.ui.core.drawnMarker
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -52,10 +51,9 @@ fun AmountEntryScreen(
                     ConfirmationStyle.Button -> {
                         val enabled = config.canConfirm && config.action.loadingState.isIdle
                         val (text, inlineContent) = config.action.label.annotated(enabled)
-                        CodeButton(
+                        FlipcashButton(
                             enabled = enabled,
                             modifier = Modifier.fillMaxWidth(),
-                            buttonState = ButtonState.Filled,
                             isLoading = config.action.loadingState.loading,
                             isSuccess = config.action.loadingState.success,
                             text = text,

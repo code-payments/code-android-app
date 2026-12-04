@@ -8,7 +8,6 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.bill.Scannable
 import com.flipcash.app.core.ui.TokenIconWithName
 import com.flipcash.app.core.ui.inDisplayCurrency
@@ -18,9 +17,8 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.ProvideColorScheme
 import com.getcode.theme.White
 import com.getcode.ui.components.Modal
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.text.AmountArea
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 
 @Composable
 internal fun ReceivedFundsConfirmation(
@@ -58,7 +56,7 @@ internal fun ReceivedFundsConfirmation(
             )
         }
 
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
@@ -66,7 +64,6 @@ internal fun ReceivedFundsConfirmation(
                     bottom = CodeTheme.dimens.inset,
                 ),
             onClick = onClaim,
-            buttonState = ButtonState.Filled,
             text = stringResource(id = R.string.action_putInWallet)
         )
     }
