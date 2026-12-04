@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,8 +28,7 @@ import com.getcode.theme.White
 import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 import androidx.compose.foundation.clickable
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 
 @Composable
@@ -67,7 +65,7 @@ private fun DepositScreenContent(
                     .padding(bottom = CodeTheme.dimens.grid.x2),
                 verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2)
             ) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth(),
                     onClick = {
@@ -76,7 +74,6 @@ private fun DepositScreenContent(
                     text = stringResource(if (state.isCopied) R.string.action_copied else R.string.action_copyAddress),
                     enabled = !state.isCopied,
                     isSuccess = state.isCopied,
-                    buttonState = ButtonState.Filled,
                 )
             }
         }
