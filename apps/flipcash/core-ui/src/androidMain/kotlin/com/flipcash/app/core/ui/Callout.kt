@@ -25,9 +25,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.painterResource
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.core.unboundedClickable
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 
 /**
  * Content-only callout: an icon, title, description, optional dismiss affordance, and
@@ -139,10 +139,10 @@ private fun CalloutContent(
             }
         }
         if (actionLabel != null && onAction != null) {
-            CodeButton(
+            FlipcashButton(
                 text = actionLabel,
                 modifier = Modifier.fillMaxWidth(),
-                buttonState = ButtonState.Filled10,
+                style = FlipcashButtonStyle.Subtle,
                 onClick = onAction,
             )
         }

@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
-import androidx.compose.material.ButtonColors
+import androidx.compose.material3.ButtonColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -23,14 +23,15 @@ import androidx.compose.ui.unit.sp
 import com.flipcash.core.R
 import com.flipcash.services.internal.model.thirdparty.OnRampProvider
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState
+import com.getcode.ui.components.button.FlipcashButtonDefaults
+import com.getcode.ui.components.button.FlipcashButtonStyle
 
 @Composable
 fun buildExternalWalletButtonLabel(
     prefix: String,
     provider: OnRampProvider.UsesDeeplinks,
     isEnabled: Boolean = true,
-    colors: ButtonColors = ButtonState.Filled.colors(),
+    colors: ButtonColors = FlipcashButtonDefaults.colors(FlipcashButtonStyle.Filled),
 ): AnnotatedButtonLabel {
     val (title, icon) = when (provider) {
         OnRampProvider.Phantom -> stringResource(R.string.label_phantom) to painterResource(R.drawable.ic_phantom_wallet)
@@ -55,7 +56,11 @@ fun buildExternalWalletButtonLabel(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    val iconColor by currentColors.contentColor(currentIsEnabled)
+                    val iconColor = if (currentIsEnabled) {
+                        currentColors.contentColor
+                    } else {
+                        currentColors.disabledContentColor
+                    }
                     Image(
                         modifier = Modifier.padding(
                             start = CodeTheme.dimens.staticGrid.x1 + 2.dp,
