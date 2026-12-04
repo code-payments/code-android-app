@@ -46,11 +46,10 @@ import com.getcode.manager.BottomBarManager
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.BlurredContent
 import com.getcode.ui.components.SelectionContainer
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.rememberSelectionState
 import com.getcode.ui.core.addIf
 import com.getcode.ui.core.measured
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.util.permissions.PermissionResult
 import com.getcode.util.permissions.rememberStoragePermission
 
@@ -149,11 +148,10 @@ internal fun BackupKeyScreenContent(viewModel: BackupKeyScreenViewModel) {
                         .align(Alignment.BottomCenter)
                         .measured { buttonHeight = it.height },
                 ) {
-                    CodeButton(
+                    FlipcashButton(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = onExportClick,
                         text = stringResource(R.string.action_saveToPhotos),
-                        buttonState = ButtonState.Filled,
                         isLoading = dataState.exportState.loading,
                         enabled = dataState.exportState.isIdle,
                         isSuccess = dataState.exportState.success,
