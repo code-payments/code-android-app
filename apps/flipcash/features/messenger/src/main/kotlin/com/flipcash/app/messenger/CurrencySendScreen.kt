@@ -43,6 +43,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import dev.chrisbanes.haze.rememberHazeState
 import dev.chrisbanes.haze.hazeSource
 import com.getcode.ui.components.glass.floatingGlass
@@ -92,8 +94,6 @@ import com.getcode.ui.core.unboundedClickable
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.SlideToConfirm
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.solana.keys.Mint
 
@@ -292,7 +292,7 @@ private fun SelectRecipientContent(
                     .fillMaxWidth()
                     .onSizeChanged { barHeight = with(density) { it.height.toDp() } },
             ) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
@@ -303,7 +303,7 @@ private fun SelectRecipientContent(
                         )
                         .floatingGlass(hazeState, CodeTheme.shapes.small),
                     text = stringResource(R.string.action_orGiveAsCash),
-                    buttonState = ButtonState.Filled10,
+                    style = FlipcashButtonStyle.Subtle,
                     onClick = onGiveAsCash,
                 )
             }

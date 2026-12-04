@@ -37,9 +37,9 @@ import com.flipcash.features.messenger.R
 import com.flipcash.reporting.ReportDescription
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.text.AnimatedNumberText
 import com.getcode.ui.core.verticalScrollStateGradient
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
 import com.getcode.view.LoadingSuccessState
@@ -131,7 +131,7 @@ internal fun ReportDetailsContent(
                     }
                 }
 
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("action_report_submit")

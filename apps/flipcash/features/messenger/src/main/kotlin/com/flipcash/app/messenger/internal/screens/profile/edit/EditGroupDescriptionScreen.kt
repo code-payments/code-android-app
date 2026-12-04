@@ -32,7 +32,7 @@ import com.flipcash.features.messenger.R
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
 import kotlinx.coroutines.flow.filterIsInstance
@@ -81,7 +81,7 @@ internal fun EditGroupDescriptionScreen(chatViewModel: ChatViewModel) {
         CodeScaffold(
             modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
             bottomBar = {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()

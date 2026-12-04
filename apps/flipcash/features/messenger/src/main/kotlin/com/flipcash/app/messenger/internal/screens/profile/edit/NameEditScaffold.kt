@@ -23,7 +23,7 @@ import com.flipcash.features.messenger.R
 import com.flipcash.shared.chat.ChatTitle
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.rememberKeyboardController
 
@@ -86,7 +86,7 @@ internal fun NameEditScaffold(
                             color = CodeTheme.colors.textSecondary,
                         )
                     }
-                    CodeButton(
+                    FlipcashButton(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = CodeTheme.dimens.grid.x3),

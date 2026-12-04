@@ -56,8 +56,8 @@ import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.CircularIconButton
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.theme.CodeScaffold
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -175,9 +175,9 @@ private fun InviteNotice(title: String, body: String, onBack: () -> Unit) {
                     color = CodeTheme.colors.textSecondary,
                     textAlign = TextAlign.Center,
                 )
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier.padding(top = CodeTheme.dimens.grid.x2),
-                    buttonState = ButtonState.Subtle,
+                    style = FlipcashButtonStyle.TextLink,
                     text = stringResource(R.string.action_ok),
                     onClick = onBack,
                 )

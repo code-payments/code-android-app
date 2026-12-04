@@ -34,8 +34,8 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.AppBarWithTitle
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.verticalScrollStateGradient
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeRadioButton
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.view.LoadingSuccessState
@@ -87,7 +87,7 @@ internal fun ReasonSelectionContent(
                 )
             },
             bottomBar = {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("action_report_reason_continue")
@@ -99,10 +99,8 @@ internal fun ReasonSelectionContent(
                     } else {
                         stringResource(R.string.action_submitReport)
                     },
-                    // `progress.isIdle` as well as the pick: `CodeButton` reads its content
-                    // colour and its clickability from `enabled`, not from `isLoading`/
-                    // `isSuccess`. Left enabled, the Filled button stays white, which hides a
-                    // checkmark drawn in white and keeps taking presses through the send.
+                    // `progress.isIdle` as well as the pick, like every other confirm button.
+                    // FlipcashButton also refuses presses while it is loading or succeeding.
                     enabled = selected != null && progress.isIdle,
                     isLoading = progress.loading,
                     isSuccess = progress.success,

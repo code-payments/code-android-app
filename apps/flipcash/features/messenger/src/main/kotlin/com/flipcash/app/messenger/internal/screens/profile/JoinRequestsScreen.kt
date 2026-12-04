@@ -39,6 +39,9 @@ import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
 import com.flipcash.app.messenger.internal.screens.invitePeopleTarget
 import com.flipcash.app.messenger.internal.screens.openInvitePeople
 import androidx.compose.runtime.rememberCoroutineScope
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import kotlinx.coroutines.launch
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.LobbyMember
@@ -49,8 +52,6 @@ import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 import kotlinx.coroutines.delay
 import kotlin.time.Clock
@@ -209,26 +210,19 @@ private fun JoinRequestRow(
             }
         }
         // Deny greys out while Approve runs, and Approve stays its own size with the spinner in it.
-        CodeButton(
+        FlipcashButton(
             text = stringResource(R.string.action_deny),
-            buttonState = ButtonState.Filled10,
+            style = FlipcashButtonStyle.Subtle,
             enabled = call == null,
             isLoading = call == JoinRequestCall.Deny,
-            shape = CircleShape,
-            style = CodeTheme.typography.textSmall,
-            contentPadding = PillPadding,
-            overrideContentPadding = true,
+            size = FlipcashButtonSize.Compact,
             onClick = onDeny,
         )
-        CodeButton(
+        FlipcashButton(
             text = stringResource(R.string.action_approve),
-            buttonState = ButtonState.Filled,
             enabled = call == null || call == JoinRequestCall.Approve,
             isLoading = call == JoinRequestCall.Approve,
-            shape = CircleShape,
-            style = CodeTheme.typography.textSmall,
-            contentPadding = PillPadding,
-            overrideContentPadding = true,
+            size = FlipcashButtonSize.Compact,
             onClick = onApprove,
         )
     }
@@ -260,18 +254,13 @@ internal fun NoJoinRequests(
                 color = CodeTheme.colors.textSecondary,
                 textAlign = TextAlign.Center,
             )
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.padding(top = CodeTheme.dimens.grid.x3),
                 text = stringResource(if (canInvite) R.string.action_shareInviteLinkLong else R.string.action_shareGroup),
-                buttonState = ButtonState.Filled10,
-                shape = CircleShape,
-                style = CodeTheme.typography.textSmall,
-                contentPadding = PillPadding,
-                overrideContentPadding = true,
+                style = FlipcashButtonStyle.Subtle,
+                size = FlipcashButtonSize.Compact,
                 onClick = onShare,
             )
         }
     }
 }
-
-internal val PillPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
