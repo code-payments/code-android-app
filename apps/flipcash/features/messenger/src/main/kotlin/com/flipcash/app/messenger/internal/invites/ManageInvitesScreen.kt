@@ -62,8 +62,9 @@ import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.ChoiceRow
 import com.getcode.ui.components.SlidingChipRow
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonSize
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import kotlinx.coroutines.launch
@@ -184,7 +185,7 @@ internal fun ManageInvitesContent(
                     // Room for the pinned button.
                     item(key = "clearance") { Box(Modifier.padding(bottom = 80.dp)) }
                 }
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -194,7 +195,6 @@ internal fun ManageInvitesContent(
                     text = stringResource(R.string.action_newInviteLink),
                     isLoading = creating,
                     enabled = !creating,
-                    buttonState = ButtonState.Filled,
                     onClick = onNewLink,
                 )
             }
@@ -310,14 +310,11 @@ private fun LoadFailed(onRetry: () -> Unit, modifier: Modifier = Modifier) {
             color = CodeTheme.colors.textSecondary,
             textAlign = TextAlign.Center,
         )
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.padding(top = CodeTheme.dimens.grid.x3),
             text = stringResource(R.string.action_retry),
-            buttonState = ButtonState.Filled10,
-            shape = CircleShape,
-            style = CodeTheme.typography.textSmall,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-            overrideContentPadding = true,
+            style = FlipcashButtonStyle.Subtle,
+            size = FlipcashButtonSize.Compact,
             onClick = onRetry,
         )
     }
@@ -344,16 +341,13 @@ private fun EmptyInvites(creating: Boolean, onNewLink: () -> Unit, modifier: Mod
             color = CodeTheme.colors.textSecondary,
             textAlign = TextAlign.Center,
         )
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.padding(top = CodeTheme.dimens.grid.x3),
             text = stringResource(R.string.action_newInviteLink),
             isLoading = creating,
             enabled = !creating,
-            buttonState = ButtonState.Filled10,
-            shape = CircleShape,
-            style = CodeTheme.typography.textSmall,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-            overrideContentPadding = true,
+            style = FlipcashButtonStyle.Subtle,
+            size = FlipcashButtonSize.Compact,
             onClick = onNewLink,
         )
     }
@@ -452,12 +446,11 @@ internal fun NewInviteLinkContent(
             label = { stringResource(it.labelRes()) },
             reducedMotion = reducedMotion,
         )
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = CodeTheme.dimens.grid.x2, bottom = CodeTheme.dimens.grid.x3),
             text = stringResource(R.string.action_createInviteLink),
-            buttonState = ButtonState.Filled,
             onClick = { onCreate(InviteSettings(expiry, uses)) },
         )
         }

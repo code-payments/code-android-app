@@ -44,8 +44,7 @@ import com.getcode.theme.White08
 import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeToggleSwitch
 
@@ -206,10 +205,9 @@ private fun LinkCard(
             }
         }
         Spacer(Modifier.height(LinkCardSpacing))
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.fillMaxWidth().testTag(InviteHostShareTag),
             text = stringResource(R.string.action_shareLink),
-            buttonState = ButtonState.Filled,
             isLoading = state.creating,
             isSuccess = state.success,
             enabled = !state.creating && !state.success,

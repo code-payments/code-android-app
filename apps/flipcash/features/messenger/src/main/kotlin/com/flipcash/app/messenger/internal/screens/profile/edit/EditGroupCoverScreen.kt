@@ -47,7 +47,7 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.utils.TraceType
@@ -107,7 +107,7 @@ internal fun EditGroupCoverScreen(chatViewModel: ChatViewModel) {
             modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
             topBar = {},
             bottomBar = {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()

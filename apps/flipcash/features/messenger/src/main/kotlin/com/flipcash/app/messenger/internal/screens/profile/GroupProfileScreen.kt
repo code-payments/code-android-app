@@ -22,6 +22,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.outlined.MicOff
 import com.getcode.ui.core.drawnMarker
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import dev.chrisbanes.haze.HazeState
 import androidx.compose.ui.text.style.TextAlign
 import kotlin.time.Duration.Companion.minutes
@@ -106,8 +108,6 @@ import com.getcode.theme.extraLarge
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.BottomScrollEdge
 import com.getcode.ui.components.CircularIconButton
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -437,12 +437,12 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
                 if (openedFromChat && isMember) {
                     // Takes up whatever the page leaves over; nothing once it scrolls.
                     Spacer(modifier = Modifier.weight(1f))
-                    CodeButton(
+                    FlipcashButton(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = CodeTheme.dimens.inset)
                             .padding(top = CodeTheme.dimens.staticGrid.x6),
-                        buttonState = ButtonState.Subtle,
+                        style = FlipcashButtonStyle.TextLink,
                         text = stringResource(R.string.action_leaveChat),
                         isLoading = state.leaving,
                         enabled = !state.leaving,

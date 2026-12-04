@@ -72,8 +72,8 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.White10
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.SlideToConfirm
-import com.getcode.ui.theme.ButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import com.getcode.ui.theme.CodeScaffold
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.flipcash.app.messenger.internal.swipepay.SwipePaySheet
@@ -195,7 +195,7 @@ internal fun RequestDetailsScreen(
             val share = current?.takeIf { collection == null }
                 ?.let { sendableShareOf(it, viewerId, now, state.hasPaymentIntent) }
             if (share != null) {
-                CodeButton(
+                FlipcashButton(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
@@ -203,7 +203,6 @@ internal fun RequestDetailsScreen(
                         .padding(bottom = CodeTheme.dimens.grid.x2)
                         .testTag("request_details_send"),
                     text = stringResource(R.string.action_payShare, share.amount.requestText()),
-                    buttonState = ButtonState.Filled,
                     isLoading = pay.preparing,
                     onClick = viewModel::payTapped,
                 )
@@ -562,17 +561,16 @@ private fun ActionSheet(
             body?.let {
                 Text(text = it, style = CodeTheme.typography.textMedium, color = CodeTheme.colors.textSecondary)
             }
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.fillMaxWidth().testTag("request_action_primary"),
                 text = action,
-                buttonState = ButtonState.Filled,
                 isLoading = working,
                 onClick = onAction,
             )
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.fillMaxWidth(),
                 text = stringResource(R.string.action_cancel),
-                buttonState = ButtonState.Subtle,
+                style = FlipcashButtonStyle.TextLink,
                 enabled = !working,
                 onClick = onDismiss,
             )
@@ -616,10 +614,9 @@ internal fun CollectionPayButton(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
     ) {
-        CodeButton(
+        FlipcashButton(
             modifier = Modifier.fillMaxWidth().testTag("request_details_send"),
             text = text,
-            buttonState = ButtonState.Filled,
             isLoading = isLoading,
             onClick = onClick,
         )
