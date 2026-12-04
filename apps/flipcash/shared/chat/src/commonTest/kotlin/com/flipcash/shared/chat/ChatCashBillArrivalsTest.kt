@@ -37,7 +37,6 @@ class ChatCashBillArrivalsTest {
 
     private suspend fun present(id: Int) {
         presentChatCashBill<Int, Int>(
-            chatLabel = "chat",
             network = network,
             decide = { id },
             build = { share ->
@@ -45,8 +44,6 @@ class ChatCashBillArrivalsTest {
                 if (pricingOf(share).await()) share else null
             },
             show = { shown += it; true },
-            nowMs = { 0L },
-            log = {},
         )
     }
 

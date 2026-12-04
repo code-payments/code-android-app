@@ -74,7 +74,6 @@ internal fun ChatCashBillEffect(viewModel: ChatViewModel, nothingOnTop: Boolean,
             )
 
             presentChatCashBill(
-                chatLabel = arrival.chatId.toString(),
                 network = networkObserver.state,
                 decide = ::decide,
                 build = { share -> viewModel.buildChatCashBill(share) },
@@ -82,7 +81,6 @@ internal fun ChatCashBillEffect(viewModel: ChatViewModel, nothingOnTop: Boolean,
                     slot.onRequested(keyboardUp = latestKeyboardUp(), nowMs = System.currentTimeMillis())
                     session.showBill(bill).also { slot.onPresentResult(started = it) }
                 },
-                nowMs = System::currentTimeMillis,
             )
         }
     }

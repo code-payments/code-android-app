@@ -440,13 +440,13 @@ class RealChatCoordinator @Inject constructor(
                 if (reached && trigger == ChatSyncTrigger.Reconnect) {
                     // Written and stored: what a payment sent while the stream was down left behind
                     // may earn its bill. Open and resume never do.
-                    billRecoveredAfterFeed(chatId, trigger)
+                    billRecoveredAfterFeed(chatId)
                     refreshNewestReactions(chatId)
                 }
             }
             ChatMessageCall.NewestPage -> {
                 val stored = newestPage(chatId)
-                if (stored && trigger == ChatSyncTrigger.Reconnect) billRecoveredAfterFeed(chatId, trigger)
+                if (stored && trigger == ChatSyncTrigger.Reconnect) billRecoveredAfterFeed(chatId)
             }
         }
     }
@@ -458,9 +458,9 @@ class RealChatCoordinator @Inject constructor(
      * newest sat in the transcript unbilled. Bounded, so a feed that never answers costs the offer
      * [FEED_RECOVERY_WAIT], not the bill.
      */
-    private suspend fun billRecoveredAfterFeed(chatId: ChatId, trigger: ChatSyncTrigger) {
+    private suspend fun billRecoveredAfterFeed(chatId: ChatId) {
         withTimeoutOrNull(FEED_RECOVERY_WAIT) { feedSyncJob?.join() }
-        eventStreamDelegate.billRecovered(chatId, trigger.name)
+        eventStreamDelegate.billRecovered(chatId)
     }
 
     /**

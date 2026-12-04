@@ -1,8 +1,6 @@
 package com.flipcash.shared.chat
 
-import com.getcode.utils.TraceType
 import com.getcode.utils.network.NetworkState
-import com.getcode.utils.trace
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,63 +26,31 @@ const val CHAT_CASH_BILL_CONNECTIVITY_WAIT_MS = 10_000L
  * Returns whether [show] started a bill.
  */
 suspend fun <Share : Any, Bill : Any> presentChatCashBill(
-    chatLabel: String,
     network: StateFlow<NetworkState>,
     decide: () -> Share?,
     build: suspend (Share) -> Bill?,
     show: suspend (Bill) -> Boolean,
-    nowMs: () -> Long,
     connectivityWaitMs: Long = CHAT_CASH_BILL_CONNECTIVITY_WAIT_MS,
-    log: (String) -> Unit = ::logBillEffect,
 ): Boolean {
     val connectedOnArrival = network.value.connected
-    log("effect arrival chat=$chatLabel connected=$connectedOnArrival")
 
-    val share = decide()
-    if (share == null) {
-        log("effect result chat=$chatLabel shown=false reason=declined-on-arrival")
-        return false
-    }
+    val share = decide() ?: return false
 
     if (!connectedOnArrival) {
-        val startedMs = nowMs()
         val reached = withTimeoutOrNull(connectivityWaitMs) { network.first { it.connected } } != null
-        val waitedMs = nowMs() - startedMs
-        if (!reached) {
-            log("effect wait chat=$chatLabel outcome=timed-out afterMs=$waitedMs")
-            log("effect result chat=$chatLabel shown=false reason=no-connectivity")
-            return false
-        }
-        log("effect wait chat=$chatLabel outcome=connected afterMs=$waitedMs")
-    } else {
-        log("effect wait chat=$chatLabel outcome=already-connected afterMs=0")
+        if (!reached) return false
     }
 
     // The wait suspended, so what was on top of the chat may not be now. Ask before pricing, not after.
-    if (decide() == null) {
-        log("effect result chat=$chatLabel shown=false reason=declined-after-wait")
-        return false
-    }
+    if (decide() == null) return false
 
-    val bill = build(share)
-    if (bill == null) {
-        log("effect result chat=$chatLabel shown=false reason=not-priced")
-        return false
-    }
+    val bill = build(share) ?: return false
     // Pricing suspends too.
-    if (decide() == null) {
-        log("effect result chat=$chatLabel shown=false reason=declined-after-pricing")
-        return false
-    }
+    if (decide() == null) return false
     // So can the connection: `show` raises the offline dialog when it has dropped since the wait.
-    if (!network.value.connected) {
-        log("effect result chat=$chatLabel shown=false reason=no-connectivity-before-show")
-        return false
-    }
+    if (!network.value.connected) return false
 
-    val started = show(bill)
-    log("effect result chat=$chatLabel shown=$started reason=${if (started) "presented" else "show-refused"}")
-    return started
+    return show(bill)
 }
 
 /**
@@ -113,6 +79,3 @@ suspend fun <Arrival> collectChatCashBillArrivals(
         }
     }
 }
-
-private fun logBillEffect(message: String) =
-    trace(message = message, tag = "ReceiveBillGate", type = TraceType.Process)

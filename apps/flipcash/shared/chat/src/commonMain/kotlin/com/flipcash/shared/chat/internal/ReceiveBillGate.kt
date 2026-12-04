@@ -1,8 +1,6 @@
 package com.flipcash.shared.chat.internal
 
 import com.flipcash.services.models.chat.ChatId
-import com.getcode.utils.TraceType
-import com.getcode.utils.trace
 
 /** What the gate needs to know about a message: its id, server time, and whether it is cash for this user. */
 internal class BillCandidate(
@@ -74,7 +72,6 @@ internal class ReceiveBillGate {
     fun onPing(serverTimeMs: Long) = synchronized(lock) {
         if (watchChat != null && anchorMs == null) {
             anchorMs = serverTimeMs
-            log("anchor set chat=$watchChat anchorTs=$serverTimeMs")
         }
     }
 
@@ -83,56 +80,35 @@ internal class ReceiveBillGate {
      * watched chat, whether or not it bills.
      *
      * @param storedBefore whether a row for it was stored before this write.
-     * @param kind the chat's kind, for the log line only.
      */
-    fun live(chatId: ChatId, message: BillCandidate, storedBefore: Boolean, kind: String = "?"): Boolean =
+    fun live(chatId: ChatId, message: BillCandidate, storedBefore: Boolean): Boolean =
         synchronized(lock) {
-            val verdict = when {
-                chatId != watchChat -> Verdict("not-watched", false)
-                !seen.add(chatId to message.messageId) -> Verdict("already-seen", false)
-                !message.billable -> Verdict("not-billable", false)
-                !storedBefore -> Verdict("bill:first-time-row", true)
-                anchorMs == null -> Verdict("skip:stored-before-no-anchor", false)
-                message.timestampMs >= anchorMs!! -> Verdict("bill:stored-before-at-or-after-anchor", true)
-                else -> Verdict("skip:stored-before-older-than-anchor", false)
+            when {
+                chatId != watchChat -> false
+                !seen.add(chatId to message.messageId) -> false
+                !message.billable -> false
+                !storedBefore -> true
+                anchorMs == null -> false
+                else -> message.timestampMs >= anchorMs!!
             }
-            log(
-                "live chat=$chatId kind=$kind msg=${message.messageId} msgTs=${message.timestampMs} " +
-                    "storedBefore=$storedBefore seen=${verdict.reason == "already-seen"} anchor=$anchorMs " +
-                    "watching=$watchChat verdict=${verdict.reason}",
-            )
-            verdict.bills
         }
-
-    private class Verdict(val reason: String, val bills: Boolean)
 
     /**
      * A recovery catch-up (reconnect or gap fill) finished writing [stored], the messages of
      * [chatId] now in the store. Everything at or after the anchor that is not yet seen joins
      * seen; the highest billable id of them is returned. Null when there is nothing to bill, or no
      * watch with an anchor is running on [chatId].
-     *
-     * @param trigger what ran the catch-up, and @param kind the chat's kind, for the log line only.
      */
-    fun recover(chatId: ChatId, stored: List<BillCandidate>, trigger: String = "?", kind: String = "?"): Long? =
+    fun recover(chatId: ChatId, stored: List<BillCandidate>): Long? =
         synchronized(lock) {
             val anchor = anchorMs
-            if (chatId != watchChat || anchor == null) {
-                log("recover chat=$chatId kind=$kind trigger=$trigger watching=$watchChat anchor=$anchorMs billed=none reason=no-watch-or-anchor")
-                return null
-            }
+            if (chatId != watchChat || anchor == null) return null
             var chosen: Long? = null
-            val considered = ArrayList<Long>()
             for (message in stored) {
                 if (message.timestampMs < anchor) continue
                 if (!seen.add(chatId to message.messageId)) continue
-                considered += message.messageId
                 if (message.billable && (chosen == null || message.messageId > chosen)) chosen = message.messageId
             }
-            log(
-                "recover chat=$chatId kind=$kind trigger=$trigger anchor=$anchor storedRows=${stored.size} " +
-                    "considered=$considered billed=${chosen ?: "none"}",
-            )
             chosen
         }
 
@@ -144,16 +120,7 @@ internal class ReceiveBillGate {
     private fun refreshWatch() {
         val visible = if (foreground && !covered && activeChat !in coveredChats) activeChat else null
         if (visible == watchChat) return
-        watchChat?.let { log("watch end chat=$it anchor=$anchorMs") }
         watchChat = visible
         anchorMs = null
-        visible?.let { log("watch start chat=$it") }
-    }
-
-    /** Ids and timestamps only, never amounts, keys or message text. */
-    private fun log(message: String) = trace(message = message, tag = TAG, type = TraceType.Process)
-
-    private companion object {
-        const val TAG = "ReceiveBillGate"
     }
 }
