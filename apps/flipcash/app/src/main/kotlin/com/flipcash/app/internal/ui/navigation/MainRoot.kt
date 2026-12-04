@@ -49,13 +49,14 @@ import com.getcode.theme.CodeTheme
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.utils.trace
 import dev.theolm.rinku.DeepLink
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -109,52 +110,84 @@ internal fun MainRoot(
 
 
     LaunchedEffect(userManager) {
-        userManager.state
-            .map { it.authState }
-            .distinctUntilChanged()
-            .onEach { state ->
-                trace(
-                    tag = "AuthStateRouter",
-                    message = "Handling auth state change during app launch => $state",
-                    metadata = {
-                        "state" to state
-                    }
-                )
-                when (state) {
-                    AuthState.Ready -> {
-                        // A launch by a share opens on the picker, so the share has to be known
-                        // before the first real route is chosen; waiting here keeps the Loading
-                        // screen up meanwhile.
-                        val shareRoute = pendingShares?.let { claimShareRoute(it) }
-                        // The bar's shell starts on Classic until the flag, override and staff
-                        // flows load, so the route also waits for the shell the stored values give:
-                        // a returning user never sees the other shell's tabs before their own.
-                        navigator.routeReadyLaunch(
-                            expectedShell = { featureFlags.launchShell(userManager) },
-                            composedShell = snapshotFlow { composedShell },
-                            graph = {
-                                buildNavGraphForLaunch(
-                                    state = state,
-                                    router = router,
-                                    deepLink = deepLink,
-                                    shareRoute = shareRoute,
-                                )
-                            },
-                            onPendingAction = onPendingAction,
+        handleLaunchAuthStates(
+            authStates = userManager.state.map { it.authState },
+            onReady = { state ->
+                // A launch by a share opens on the picker, so the share has to be known
+                // before the first real route is chosen; waiting here keeps the Loading
+                // screen up meanwhile.
+                val shareRoute = pendingShares?.let { claimShareRoute(it) }
+                // The bar's shell starts on Classic until the flag, override and staff
+                // flows load, so the route also waits for the shell the stored values give:
+                // a returning user never sees the other shell's tabs before their own.
+                navigator.routeReadyLaunch(
+                    expectedShell = { featureFlags.launchShell(userManager) },
+                    composedShell = snapshotFlow { composedShell },
+                    graph = {
+                        buildNavGraphForLaunch(
+                            state = state,
+                            router = router,
+                            deepLink = deepLink,
+                            shareRoute = shareRoute,
                         )
-                        showLogo = false
-                    }
-
-                    AuthState.Authenticating -> {
-                        delay(0.5.seconds)
-                        showLoading = true
-                    }
-
-                    else -> buildNavGraphForLaunch(state = state, router = router, deepLink = deepLink)
-                        ?.let { navigator.applyLaunch(it, onPendingAction) }
-                }
-            }.launchIn(this)
+                    },
+                    onPendingAction = onPendingAction,
+                )
+                showLogo = false
+            },
+            onShowLoading = { showLoading = true },
+            onOther = { state ->
+                val graph = buildNavGraphForLaunch(state = state, router = router, deepLink = deepLink)
+                graph?.let { navigator.applyLaunch(it, onPendingAction) }
+                graph != null
+            },
+        )
     }
+}
+
+/** How long Authenticating lasts before the Loading screen shows its spinner. */
+internal val LaunchLoadingDelay = 0.5.seconds
+
+/**
+ * Handles the auth states a launch passes through, one at a time. Authenticating shows the spinner
+ * after [LaunchLoadingDelay] in its own coroutine, so a Ready that follows within that time is
+ * routed at once instead of after the delay. The spinner can still show while Ready waits for the
+ * shell, and is cancelled once a state has been routed. [onOther] returns whether it routed.
+ */
+internal suspend fun handleLaunchAuthStates(
+    authStates: Flow<AuthState>,
+    onReady: suspend (AuthState) -> Unit,
+    onShowLoading: () -> Unit,
+    onOther: suspend (AuthState) -> Boolean,
+) = coroutineScope {
+    var spinner: Job? = null
+    authStates
+        .distinctUntilChanged()
+        .collect { state ->
+            trace(
+                tag = "AuthStateRouter",
+                message = "Handling auth state change during app launch => $state",
+                metadata = {
+                    "state" to state
+                }
+            )
+            when (state) {
+                AuthState.Ready -> {
+                    onReady(state)
+                    spinner?.cancel()
+                }
+                AuthState.Authenticating -> {
+                    spinner?.cancel()
+                    spinner = launch {
+                        delay(LaunchLoadingDelay)
+                        onShowLoading()
+                    }
+                }
+                else -> {
+                    if (onOther(state)) spinner?.cancel()
+                }
+            }
+        }
 }
 
 /**
