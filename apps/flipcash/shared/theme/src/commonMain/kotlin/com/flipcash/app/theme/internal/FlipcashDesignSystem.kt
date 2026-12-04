@@ -276,6 +276,7 @@ internal fun Flipcash2DesignSystem(
 ) {
     DesignSystem(
         colorScheme = if (darkTheme) FlipcashDarkColors else FlipcashLightColors,
+        darkColorScheme = FlipcashDarkColors,
         typography = FlipcashTypography,
         content = content
     )

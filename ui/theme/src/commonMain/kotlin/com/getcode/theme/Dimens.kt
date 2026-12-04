@@ -23,6 +23,15 @@ object ButtonMetrics {
     /** A text link's full-width tap box: M3's minimum touch target, where iOS draws 44. */
     val TextLinkHeight: Dp = 48.dp
 
+    /**
+     * An inline pill's height in a row: M3's chip height, where iOS's `JoinRequestCapsuleStyle`
+     * draws 30. Not a shared token: iOS keeps that style in its screen.
+     */
+    val PillHeight: Dp = 32.dp
+
+    /** An inline pill's label inset from its round ends, as iOS's `JoinRequestCapsuleStyle`. */
+    val PillInset: Dp = 14.dp
+
     /** Between two buttons that sit together, stacked or side by side. */
     val Gap: Dp = 12.dp
 
