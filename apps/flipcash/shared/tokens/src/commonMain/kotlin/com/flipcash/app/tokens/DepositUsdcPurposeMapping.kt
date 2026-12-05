@@ -40,6 +40,17 @@ fun DepositUsdcPurpose.Request.toSuggestion(): UsdcDepositSuggestion = UsdcDepos
     fxBufferApplied = fxBufferApplied,
 )
 
+/**
+ * The payload for a deposit that can't be priced: [currency] at [usdRate] when the app holds both,
+ * else USD at exactly 1/1. The one fallback every unpriced screen shares.
+ */
+fun unpricedPurpose(currency: CurrencyCode?, usdRate: Rational?): DepositUsdcPurpose.Unpriced =
+    if (currency != null && usdRate != null) {
+        DepositUsdcPurpose.Unpriced(currencyCode = currency.name, rate = usdRate.toString())
+    } else {
+        DepositUsdcPurpose.Unpriced(currencyCode = CurrencyCode.USD.name, rate = "1/1")
+    }
+
 /** The Money tab's payload, in [currency] at [usdRate]. */
 fun moneyPurpose(currency: CurrencyCode, usdRate: Rational): DepositUsdcPurpose.Money =
     DepositUsdcPurpose.Money(currencyCode = currency.name, rate = usdRate.toString())

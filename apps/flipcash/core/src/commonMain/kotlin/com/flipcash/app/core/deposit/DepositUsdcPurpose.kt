@@ -45,6 +45,18 @@ sealed interface DepositUsdcPurpose : Parcelable {
         val fxBufferApplied: Boolean,
     ) : DepositUsdcPurpose
 
+    /**
+     * Paying a request that couldn't be priced: no card, and the way back returns to the request. The
+     * deposit is USDC/USDF at 1:1, so it needs no quote; the bill restates it in [currencyCode] at
+     * [rate], which is USD at 1/1 when the app holds no usable rate for the request's currency.
+     */
+    @Parcelize
+    @Serializable
+    data class Unpriced(
+        override val currencyCode: String,
+        override val rate: String,
+    ) : DepositUsdcPurpose
+
     /** Adding money from the Money tab: no card, and the way back returns to Money. */
     @Parcelize
     @Serializable

@@ -11,6 +11,7 @@ import com.flipcash.app.tokens.fiatMicrosFromUsd
 import com.flipcash.app.tokens.planCollectionFunding
 import com.flipcash.app.tokens.suggestUsdcDeposit
 import com.flipcash.app.tokens.toPurpose
+import com.flipcash.app.tokens.unpricedPurpose
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -76,10 +77,13 @@ class CollectionFundingPlanner @Inject constructor(
      * is not covered: the payer still owes the request.
      */
     fun depositOffer(amount: Fiat, paying: Mint): DepositOffer {
-        val quote = depositQuote(amount, paying) ?: return DepositOffer.Unavailable
+        val quote = depositQuote(amount, paying)
+            ?: return DepositOffer.Unavailable(unpricedPurpose(currency = null, usdRate = null))
         return when (val result = quote.quote) {
             is UsdcDepositQuote.Covered -> DepositOffer.Covered
-            is UsdcDepositQuote.Unavailable -> DepositOffer.Unavailable
+            is UsdcDepositQuote.Unavailable -> DepositOffer.Unavailable(
+                unpricedPurpose(currency = amount.currencyCode, usdRate = quote.usdRate),
+            )
             is UsdcDepositQuote.Suggested -> DepositOffer.Suggested(
                 result.suggestion.toPurpose(
                     currency = amount.currencyCode,

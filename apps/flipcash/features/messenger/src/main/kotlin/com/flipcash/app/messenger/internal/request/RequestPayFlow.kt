@@ -154,7 +154,7 @@ internal class RequestPayFlow(
     /** What Select Payment Method draws and hands to the Deposit USDC route. */
     data class PaymentMethod(
         /** The Deposit USDC route's payload; null when no deposit can be suggested. */
-        val purpose: DepositUsdcPurpose.Request?,
+        val purpose: DepositUsdcPurpose?,
         /** Whether the Deposit USDC row is drawn; decided where there is no suggestion by [showDepositWhenQuoteUnavailable]. */
         val showDeposit: Boolean = purpose != null,
         /** "You have {have}. Add {add} to pay.", above the rows; null when the balances hold nothing. */
@@ -739,9 +739,10 @@ internal class RequestPayFlow(
      * top it up, the balances do cover it, or there is no action to offer.
      *
      * The requester's DM does not depend on the quote: when no deposit can be suggested the sheet
-     * still opens with Pay Another Way, and the Deposit row stays only if
-     * [showDepositWhenQuoteUnavailable] says so. [PaymentMethod.purpose] is the suggestion the
-     * Deposit USDC screen shows and the wait restates a deposit with.
+     * still opens with Pay Another Way, and the Deposit row stays when
+     * [showDepositWhenQuoteUnavailable] says so (it does: a deposit is USDC at 1:1 and needs no
+     * quote). [PaymentMethod.purpose] is what the Deposit USDC screen opens with: the suggestion, or
+     * the unpriced payload (no amount card, bill at the held rate or USD 1:1).
      */
     private fun paymentMethodFor(found: ShareToPay.Ready, token: Token): PaymentMethod? {
         if (!payer.onRampIsOff()) return null
@@ -762,7 +763,11 @@ internal class RequestPayFlow(
             is DepositOffer.Unavailable -> {
                 val deposit = showDepositWhenQuoteUnavailable()
                 if (deposit || PayAnotherWay.canMessage(found.request)) {
-                    PaymentMethod(purpose = null, balanceLine = null, showDeposit = deposit)
+                    PaymentMethod(
+                        purpose = offer.purpose.takeIf { deposit },
+                        balanceLine = null,
+                        showDeposit = deposit,
+                    )
                 } else {
                     null
                 }

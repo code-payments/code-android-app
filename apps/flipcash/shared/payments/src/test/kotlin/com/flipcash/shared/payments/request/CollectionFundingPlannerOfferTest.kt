@@ -1,5 +1,6 @@
 package com.flipcash.shared.payments.request
 
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.tokens.TokenCoordinator
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -62,19 +63,29 @@ class CollectionFundingPlannerOfferTest {
     }
 
     @Test
-    fun `a request currency with no rate is unavailable, not covered`() {
+    fun `an amount that cannot be suggested for still opens the screen at the rate the app holds`() {
+        val offer = assertIs<DepositOffer.Unavailable>(planner.depositOffer(cad(-1L), Mint.usdf))
+
+        assertEquals(DepositUsdcPurpose.Unpriced(currencyCode = "CAD", rate = "7/5"), offer.purpose)
+    }
+
+    @Test
+    fun `a request currency with no rate is unavailable, not covered, and opens the screen in USD at 1 to 1`() {
         cadRate = null
 
         val offer = planner.depositOffer(cad(14_000_000L), Mint.usdf)
 
-        assertIs<DepositOffer.Unavailable>(offer)
+        val unavailable = assertIs<DepositOffer.Unavailable>(offer)
         assertNull(planner.depositSuggestion(cad(14_000_000L), Mint.usdf))
+        assertEquals(DepositUsdcPurpose.Unpriced(currencyCode = "USD", rate = "1/1"), unavailable.purpose)
     }
 
     @Test
-    fun `a rate that is not finite is unavailable`() {
+    fun `a rate that is not finite is unavailable and opens the screen in USD at 1 to 1`() {
         cadRate = Rate(Double.NaN, CurrencyCode.CAD)
 
-        assertNotNull(planner.depositOffer(cad(14_000_000L), Mint.usdf).let { it as? DepositOffer.Unavailable })
+        val offer = assertNotNull(planner.depositOffer(cad(14_000_000L), Mint.usdf).let { it as? DepositOffer.Unavailable })
+
+        assertEquals(DepositUsdcPurpose.Unpriced(currencyCode = "USD", rate = "1/1"), offer.purpose)
     }
 }

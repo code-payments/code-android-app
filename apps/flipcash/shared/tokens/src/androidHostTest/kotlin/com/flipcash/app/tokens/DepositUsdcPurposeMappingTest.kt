@@ -48,6 +48,27 @@ class DepositUsdcPurposeMappingTest {
     }
 
     @Test
+    fun `an unpriced payload keeps the held currency and rate`() {
+        val rate = requireNotNull(Rational.parse("1.3712"))
+        val purpose = unpricedPurpose(CurrencyCode.CAD, rate)
+        assertEquals("CAD", purpose.currencyCode)
+        assertEquals(rate, purpose.usdRateOrNull())
+    }
+
+    @Test
+    fun `an unpriced payload with no usable rate falls back to USD at 1 to 1`() {
+        val rate = requireNotNull(Rational.parse("1.3712"))
+        for (purpose in listOf(
+            unpricedPurpose(null, null),
+            unpricedPurpose(CurrencyCode.CAD, null),
+            unpricedPurpose(null, rate),
+        )) {
+            assertEquals("USD", purpose.currencyCode)
+            assertEquals("1/1", purpose.rate)
+        }
+    }
+
+    @Test
     fun `a rate that is no positive finite number gives no Money payload`() {
         assertNull(Rate(fx = 0.0, currency = CurrencyCode.CAD).toMoneyPurpose())
         assertNull(Rate(fx = Double.NaN, currency = CurrencyCode.CAD).toMoneyPurpose())

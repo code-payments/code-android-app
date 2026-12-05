@@ -95,6 +95,9 @@ class PaymentMethodGateTest {
         fxBufferApplied = false,
     )
 
+    /** What the screen opens with when the request can't be priced: no card, the bill in USD at 1:1. */
+    private val unpriced = DepositUsdcPurpose.Unpriced(currencyCode = "USD", rate = "1/1")
+
     @Before
     fun setUp() {
         BottomBarManager.clear()
@@ -210,16 +213,17 @@ class PaymentMethodGateTest {
     }
 
     @Test
-    fun `a quote that fails still offers the requester's DM and hides the Deposit row`() {
+    fun `a quote that fails still shows the Deposit row, opening at the fallback rate, beside the requester's DM`() {
         ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))
         every { payer.onRampIsOff() } returns true
-        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable(unpriced)
         val f = flow()
 
         f.start(REQUEST_ID, fund = true)
 
         val method = assertNotNull(f.state.value.paymentMethod)
-        assertNull(method.purpose)
+        assertTrue(method.showDeposit)
+        assertEquals(unpriced, method.purpose)
         assertNull(method.balanceLine)
         assertFalse(f.state.value.open)
         verify(exactly = 0) { payments.collectionTopUpCents(any(), any()) }
@@ -231,7 +235,7 @@ class PaymentMethodGateTest {
         val chat = ChatId(ByteArray(32) { 3 })
         ready(real = collectionRequest(requester, chat))
         every { payer.onRampIsOff() } returns true
-        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable(unpriced)
         val f = flow()
         f.start(REQUEST_ID, fund = true)
 
@@ -243,7 +247,7 @@ class PaymentMethodGateTest {
     }
 
     @Test
-    fun `a failed quote with no DM to offer never opens a sheet with no action`() {
+    fun `a failed quote with no DM to offer still opens the sheet with its Deposit row`() {
         // The request has no group chat to prove membership with, so there is nobody to message.
         ready(
             real = mockk(relaxed = true) {
@@ -253,25 +257,26 @@ class PaymentMethodGateTest {
             },
         )
         every { payer.onRampIsOff() } returns true
-        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable(unpriced)
         val f = flow()
 
         f.start(REQUEST_ID, fund = true)
 
-        assertNull(f.state.value.paymentMethod)
+        assertTrue(assertNotNull(f.state.value.paymentMethod).showDeposit)
     }
 
     @Test
-    fun `Deposit USDC is not offered when there is no suggestion to open it with`() {
+    fun `Deposit USDC opens the unpriced screen when the quote failed`() {
         ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))
         every { payer.onRampIsOff() } returns true
-        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable(unpriced)
         val f = flow()
         f.start(REQUEST_ID, fund = true)
 
         f.depositUsdc()
 
-        assertTrue(screens.isEmpty())
+        assertEquals(AppRoute.Transfers.DepositUsdc(unpriced), screens.single())
+        assertNull(f.state.value.paymentMethod)
     }
 
     @Test
