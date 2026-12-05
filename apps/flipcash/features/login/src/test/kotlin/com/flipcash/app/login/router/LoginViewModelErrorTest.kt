@@ -79,7 +79,7 @@ class LoginViewModelErrorTest {
     @Test
     fun `create account failure shows createAccountFailed error`() = runTest(mainCoroutineRule.dispatcher) {
         dispatchers = TestDispatchers(testScheduler)
-        whenever(authManager.createAccount()).thenReturn(Result.failure(RuntimeException()))
+        whenever(authManager.createAccount(groupMoney = true)).thenReturn(Result.failure(RuntimeException()))
         val viewModel = createViewModel()
 
         viewModel.dispatchEvent(LoginViewModel.Event.CreateAccount)

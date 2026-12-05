@@ -81,7 +81,8 @@ class LoginViewModelCreateAccountTest {
     @Test
     fun `CreateAccount immediately shows loading so the button disables`() = runTest(mainCoroutineRule.dispatcher) {
         dispatchers = TestDispatchers(testScheduler)
-        whenever(authManager.createAccount()).thenReturn(Result.success(Unit))
+        whenever(authManager.createAccount(groupMoney = true)).thenReturn(Result.success(Unit))
+        whenever(authManager.completeAccessKeyStep()).thenReturn(Result.success(false))
         val viewModel = createViewModel()
 
         viewModel.dispatchEvent(LoginViewModel.Event.CreateAccount)
@@ -102,7 +103,8 @@ class LoginViewModelCreateAccountTest {
     @Test
     fun `CreateAccount success shows success then settles to idle after a delay`() = runTest(mainCoroutineRule.dispatcher) {
         dispatchers = TestDispatchers(testScheduler)
-        whenever(authManager.createAccount()).thenReturn(Result.success(Unit))
+        whenever(authManager.createAccount(groupMoney = true)).thenReturn(Result.success(Unit))
+        whenever(authManager.completeAccessKeyStep()).thenReturn(Result.success(false))
         val viewModel = createViewModel()
 
         viewModel.dispatchEvent(LoginViewModel.Event.CreateAccount)
@@ -121,7 +123,7 @@ class LoginViewModelCreateAccountTest {
     @Test
     fun `CreateAccount failure resets loading so the button is tappable again`() = runTest(mainCoroutineRule.dispatcher) {
         dispatchers = TestDispatchers(testScheduler)
-        whenever(authManager.createAccount()).thenReturn(Result.failure(RuntimeException("boom")))
+        whenever(authManager.createAccount(groupMoney = true)).thenReturn(Result.failure(RuntimeException("boom")))
         val viewModel = createViewModel()
 
         viewModel.dispatchEvent(LoginViewModel.Event.CreateAccount)

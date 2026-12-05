@@ -7,7 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -115,14 +115,10 @@ fun NavigationBar(
     // avatar and passes null when there is no photo. The modifier handed back already sizes, clips
     // and fades the slot; the avatar only has to fill it.
     avatar: (@Composable (Modifier) -> Unit)? = null,
-    // Long-pressing the You tab opens the account switcher, as on iOS. Null leaves the tab with no
-    // long-press at all — no haptic, and a long hold still selects it — which is what a caller
-    // passes while the switcher's gate is closed. The other tabs never take a long-press.
-    onYouTabLongClick: (() -> Unit)? = null,
-    // The tab set to draw. Classic is today's four tabs; GroupMoney draws Groups and Money only.
-    shell: NavBarShell = NavBarShell.Classic,
-    // GroupMoney only: puts the pill at the start of the width it is given instead of centring it
-    // (the Left-Aligned Tab Bar beta flag). Classic fills the width, so it ignores this.
+    // The tab set to draw: Groups and Money.
+    shell: NavBarShell = NavBarShell.GroupMoney,
+    // Puts the pill at the start of the width it is given instead of centring it (the Left-Aligned
+    // Tab Bar beta flag).
     leftAligned: Boolean = false,
 ) {
     val order = shell.tabs
@@ -147,16 +143,12 @@ fun NavigationBar(
     val pillBackground = Modifier.floatingGlass(hazeState)
     val horizontalPadding = CodeTheme.dimens.grid.x1 + indicatorOverhang
 
-    // Classic stretches the pill across the width it is given. GroupMoney sizes it to its tabs and
-    // centres it in that width (frames 1-01 and 1-02, node 13729:411), or starts it there when
-    // leftAligned. Each tab takes the classic design's 86.5pt item (node 10599:65384); 85 is the
-    // nearest fixed step.
-    val pillWidth = when (shell) {
-        NavBarShell.Classic -> Modifier
-        NavBarShell.GroupMoney -> Modifier
-            .wrapContentWidth(if (leftAligned) Alignment.Start else Alignment.CenterHorizontally)
-            .width(CodeTheme.dimens.staticGrid.x17 * order.size + horizontalPadding * 2)
-    }
+    // The pill is sized to its tabs and centred in the width it is given (frames 1-01 and 1-02,
+    // node 13729:411), or starts there when leftAligned. Each tab takes the earlier design's 86.5pt
+    // item (node 10599:65384); 85 is the nearest fixed step.
+    val pillWidth = Modifier
+        .wrapContentWidth(if (leftAligned) Alignment.Start else Alignment.CenterHorizontally)
+        .width(CodeTheme.dimens.staticGrid.x17 * order.size + horizontalPadding * 2)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -205,12 +197,9 @@ fun NavigationBar(
                         // Deliberately unclipped: the unread badge overhangs the icon's top-right
                         // corner and a clip would shave it. Safe because the click indication is
                         // null, so there is no ripple that needs bounding.
-                        // combinedClickable fires the long-press haptic itself, and only when
-                        // onLongClick is non-null, so a closed gate stays silent.
-                        .combinedClickable(
+                        .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onLongClick = onYouTabLongClick.takeIf { button == NavBarButton.TipCard },
                             onClick = { onButtonClick(button) },
                         )
                         .padding(vertical = itemPadding),
@@ -256,7 +245,7 @@ fun NavBarGlyph(
     modifier: Modifier = Modifier,
     avatar: (@Composable (Modifier) -> Unit)? = null,
     avatarAlpha: () -> Float = { 1f },
-    shell: NavBarShell = NavBarShell.Classic,
+    shell: NavBarShell = NavBarShell.GroupMoney,
 ) {
     // Sized to the glyph so a wide badge overflows it instead of widening it,
     // which would pull the glyph off the item's centre.
@@ -347,10 +336,9 @@ val NavBarButton.label: Int
 
 /**
  * The tab's name under [shell]. The Group Money shell renames Chats to Groups and Wallet to Money
- * (node 13729:413); every other tab, and every tab of the classic shell, keeps [label].
+ * (node 13729:413); every other tab keeps [label].
  */
 fun NavBarButton.label(shell: NavBarShell): Int = when (shell) {
-    NavBarShell.Classic -> label
     NavBarShell.GroupMoney -> when (this) {
         NavBarButton.Chats -> R.string.title_tabGroups
         NavBarButton.Wallet -> R.string.title_tabMoney

@@ -35,14 +35,12 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Spec for new-account onboarding with the Group Money gate open (frames node 2-02 to 2-06):
- * Create registers the account and does the access key screen's work without showing it, then
- * the flow runs phone, code, email and name before notification permission. With the gate closed
- * Create still leads to the access key screen.
+ * Spec for new-account onboarding (frames node 2-02 to 2-06): Create registers the account and
+ * does the access key screen's work without showing it, then the flow runs phone, code, email and
+ * name before notification permission. An account begun in the old flow still resumes there.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class GroupMoneyOnboardingSpecTest {
@@ -88,7 +86,6 @@ class GroupMoneyOnboardingSpecTest {
 
     @Test
     fun `gate open, Create does the access key work without showing the access key screen`() = runTest(mainCoroutineRule.dispatcher) {
-        whenever(authManager.isGroupMoneyOnboardingOpen()).thenReturn(true)
         whenever(authManager.createAccount(true)).thenReturn(Result.success(Unit))
         whenever(authManager.completeAccessKeyStep()).thenReturn(Result.success(false))
         val (vm, events) = viewModel()
@@ -98,12 +95,10 @@ class GroupMoneyOnboardingSpecTest {
 
         verify(authManager).completeAccessKeyStep()
         assertTrue(LoginViewModel.Event.GroupMoneyAccountReady(requiresPurchase = false) in events)
-        assertFalse(LoginViewModel.Event.CreateAccountSettled in events, "would open the access key screen")
     }
 
     @Test
     fun `gate open, an account that must pay to register goes to purchase first`() = runTest(mainCoroutineRule.dispatcher) {
-        whenever(authManager.isGroupMoneyOnboardingOpen()).thenReturn(true)
         whenever(authManager.createAccount(true)).thenReturn(Result.success(Unit))
         whenever(authManager.completeAccessKeyStep()).thenReturn(Result.success(true))
         val (vm, events) = viewModel()
@@ -116,7 +111,6 @@ class GroupMoneyOnboardingSpecTest {
 
     @Test
     fun `gate open, a failed account setup shows the access key screen's error and a retry never registers twice`() = runTest(mainCoroutineRule.dispatcher) {
-        whenever(authManager.isGroupMoneyOnboardingOpen()).thenReturn(true)
         whenever(authManager.createAccount(true)).thenReturn(Result.success(Unit))
         whenever(authManager.completeAccessKeyStep())
             .thenReturn(Result.failure(RuntimeException("provisioning failed")), Result.success(false))
@@ -134,23 +128,6 @@ class GroupMoneyOnboardingSpecTest {
         verify(authManager, times(1)).createAccount(true)
         verify(authManager, times(2)).completeAccessKeyStep()
         assertTrue(LoginViewModel.Event.GroupMoneyAccountReady(requiresPurchase = false) in events)
-    }
-
-    // endregion
-
-    // region gate closed: today's flow
-
-    @Test
-    fun `gate closed, Create leads to the access key screen and does none of its work`() = runTest(mainCoroutineRule.dispatcher) {
-        whenever(authManager.isGroupMoneyOnboardingOpen()).thenReturn(false)
-        whenever(authManager.createAccount(false)).thenReturn(Result.success(Unit))
-        val (vm, events) = viewModel()
-
-        vm.dispatchEvent(LoginViewModel.Event.CreateAccount)
-        advanceUntilIdle()
-
-        assertTrue(LoginViewModel.Event.CreateAccountSettled in events)
-        verify(authManager, never()).completeAccessKeyStep()
     }
 
     // endregion

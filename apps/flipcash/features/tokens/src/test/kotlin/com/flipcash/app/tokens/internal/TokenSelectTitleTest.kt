@@ -2,7 +2,6 @@ package com.flipcash.app.tokens.internal
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
@@ -23,33 +22,26 @@ class TokenSelectTitleTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    private fun title(purpose: TokenPurpose, shell: NavBarShell): String =
-        context.getString(tokenSelectTitle(purpose, shell))
+    private fun title(purpose: TokenPurpose): String =
+        context.getString(tokenSelectTitle(purpose))
 
     @Test
     fun `money's currency count opens Currencies`() {
-        assertEquals("Currencies", title(TokenPurpose.Balance, NavBarShell.GroupMoney))
+        assertEquals("Currencies", title(TokenPurpose.Balance))
     }
 
     @Test
-    fun `the classic wallet's balance still opens Select Currency`() {
-        assertEquals("Select Currency", title(TokenPurpose.Balance, NavBarShell.Classic))
+    fun `pickers keep Select Currency`() {
+        assertEquals("Select Currency", title(TokenPurpose.Select))
+        assertEquals("Select Currency", title(TokenPurpose.Withdraw))
+        assertEquals("Select Currency", title(TokenPurpose.Deposit))
     }
 
     @Test
-    fun `pickers under the shell keep Select Currency`() {
-        assertEquals("Select Currency", title(TokenPurpose.Select, NavBarShell.GroupMoney))
-        assertEquals("Select Currency", title(TokenPurpose.Withdraw, NavBarShell.GroupMoney))
-        assertEquals("Select Currency", title(TokenPurpose.Deposit, NavBarShell.GroupMoney))
-    }
-
-    @Test
-    fun `payment pickers keep Select Payment Currency under either shell`() {
+    fun `payment pickers keep Select Payment Currency`() {
         val swap = TokenPurpose.Swap(desiredToken = Token.usdf.address, amount = Fiat.Zero)
         val launch = TokenPurpose.LaunchFunding(amount = Fiat.Zero)
-        for (shell in NavBarShell.entries) {
-            assertEquals("Select Payment Currency", title(swap, shell))
-            assertEquals("Select Payment Currency", title(launch, shell))
-        }
+        assertEquals("Select Payment Currency", title(swap))
+        assertEquals("Select Payment Currency", title(launch))
     }
 }

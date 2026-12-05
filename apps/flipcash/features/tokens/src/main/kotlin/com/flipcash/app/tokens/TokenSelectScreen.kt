@@ -17,7 +17,6 @@ import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.AppRoute.Transfers.Deposit
 import com.flipcash.app.core.AppRoute.Transfers.Withdrawal
-import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.tokens.internal.CurrenciesDeck
@@ -47,17 +46,16 @@ fun TokenSelectScreen(
     val navigator = LocalCodeNavigator.current
     val viewModel = hiltViewModel<HiltSelectTokenViewModel>()
 
-    val shell = LocalNavBarShell.current
     val topBar: @Composable (Modifier) -> Unit = { modifier ->
         AppBarWithTitle(
             modifier = modifier,
-            title = stringResource(tokenSelectTitle(purpose, shell)),
+            title = stringResource(tokenSelectTitle(purpose)),
             onBackIconClicked = { navigator.pop() },
             titleAlignment = Alignment.CenterHorizontally,
         )
     }
 
-    if (showsCurrencyDeck(purpose, shell)) {
+    if (showsCurrencyDeck(purpose)) {
         // The Group Money shell's currencies screen: the wallet's card deck, and a tapped card opens
         // its currency in place over it, as it does on the classic wallet.
         val state by viewModel.stateFlow.collectAsStateWithLifecycle()

@@ -10,7 +10,6 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.android.VersionInfo
 import com.flipcash.app.core.dispatchers.TestDispatchers
-import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.featureflags.BetaFeature
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
@@ -79,6 +78,7 @@ class SettingsViewModelTest {
             listOf(
                 R.string.title_settingsSectionSecurity,
                 R.string.title_settingsSectionPrivacy,
+                R.string.title_currencies,
                 R.string.title_advancedFeatures,
                 R.string.title_settingsSectionAccount,
             ),
@@ -88,6 +88,7 @@ class SettingsViewModelTest {
             listOf(
                 AccessKey, RequireBiometrics,
                 Blocklist, TrustedWebsites,
+                CreateCurrency, CurrencyLeaderboard,
                 BetaFlags, DeviceLogs, NotificationStatus,
                 LogOut, DeleteAccount,
             ),
@@ -194,7 +195,6 @@ class SettingsViewModelTest {
 
     private fun TestScope.createViewModel(
         analytics: FlipcashAnalytics = RecordingAnalytics(),
-        groupMoneyUi: Boolean = false,
         betaOverride: Boolean = false,
         isStaff: Boolean = false,
     ): SettingsViewModel {
@@ -205,7 +205,6 @@ class SettingsViewModelTest {
         every { userFlags.resolvedFlags } returns MutableStateFlow(resolved)
         every { featureFlags.observeOverride() } returns MutableStateFlow(betaOverride)
         every { featureFlags.observe() } returns MutableStateFlow(emptyList())
-        every { featureFlags.observe(FeatureFlag.GroupMoneyUi) } returns MutableStateFlow(groupMoneyUi)
 
         val appSettings = mockk<AppSettingsCoordinator>(relaxed = true)
         every { appSettings.settings() } returns emptyFlow()
@@ -295,35 +294,13 @@ class SettingsViewModelTest {
     )
 
     @Test
-    fun `currencies is absent under the classic shell`() {
-        val state = SettingsViewModel.State().after(SettingsViewModel.Event.OnNavBarShellResolved(NavBarShell.Classic))
-        assertFalse(R.string.title_currencies in state.titles())
-        assertFalse(CreateCurrency in state.items())
-        assertFalse(CurrencyLeaderboard in state.items())
-    }
-
-    @Test
-    fun `currencies sits between privacy and advanced under the group money shell`() {
-        val state = SettingsViewModel.State().after(SettingsViewModel.Event.OnNavBarShellResolved(NavBarShell.GroupMoney))
+    fun `currencies sits between privacy and advanced`() {
+        val state = SettingsViewModel.State()
         assertEquals(currencyTitles, state.titles())
         assertEquals(
             listOf(CreateCurrency, CurrencyLeaderboard),
             state.sections.single { it.title == R.string.title_currencies }.items,
         )
-    }
-
-    @Test
-    fun `currencies survives later events and leaves with the shell`() {
-        val state = SettingsViewModel.State().after(
-            SettingsViewModel.Event.OnNavBarShellResolved(NavBarShell.GroupMoney),
-            SettingsViewModel.Event.OnBetaFeaturesUnlocked(true, manual = true),
-            SettingsViewModel.Event.OnFeatureFlagsUpdated(emptyList()),
-            SettingsViewModel.Event.OnBiometricsSettingChanged(required = false, supported = true, available = true),
-        )
-        assertTrue(R.string.title_currencies in state.titles())
-
-        val classic = state.after(SettingsViewModel.Event.OnNavBarShellResolved(NavBarShell.Classic))
-        assertFalse(R.string.title_currencies in classic.titles())
     }
 
     @Test
@@ -336,7 +313,7 @@ class SettingsViewModelTest {
 
     @Test
     fun `tapping a currency row emits its open screen event`() = runTest(mainCoroutineRule.dispatcher) {
-        val vm = createViewModel(groupMoneyUi = true, betaOverride = true)
+        val vm = createViewModel(betaOverride = true)
         advanceUntilIdle()
 
         vm.eventFlow.filterIsInstance<SettingsViewModel.Event.OpenScreen>().test {
@@ -348,30 +325,15 @@ class SettingsViewModelTest {
         }
     }
 
-    private fun TestScope.shownWith(groupMoneyUi: Boolean, betaOverride: Boolean, isStaff: Boolean): Boolean {
-        val vm = createViewModel(groupMoneyUi = groupMoneyUi, betaOverride = betaOverride, isStaff = isStaff)
+    private fun TestScope.shownWith(betaOverride: Boolean, isStaff: Boolean): Boolean {
+        val vm = createViewModel(betaOverride = betaOverride, isStaff = isStaff)
         advanceUntilIdle()
         return R.string.title_currencies in vm.stateFlow.value.titles()
     }
 
     @Test
-    fun `the flag alone does not show currencies without staff or the override`() = runTest(mainCoroutineRule.dispatcher) {
-        assertFalse(shownWith(groupMoneyUi = true, betaOverride = false, isStaff = false))
-    }
-
-    @Test
-    fun `the flag with the override shows currencies`() = runTest(mainCoroutineRule.dispatcher) {
-        assertTrue(shownWith(groupMoneyUi = true, betaOverride = true, isStaff = false))
-    }
-
-    @Test
-    fun `the flag with staff shows currencies`() = runTest(mainCoroutineRule.dispatcher) {
-        assertTrue(shownWith(groupMoneyUi = true, betaOverride = false, isStaff = true))
-    }
-
-    @Test
-    fun `staff and the override without the flag keep currencies out`() = runTest(mainCoroutineRule.dispatcher) {
-        assertFalse(shownWith(groupMoneyUi = false, betaOverride = true, isStaff = true))
+    fun `currencies shows without staff or the override`() = runTest(mainCoroutineRule.dispatcher) {
+        assertTrue(shownWith(betaOverride = false, isStaff = false))
     }
 
     // endregion

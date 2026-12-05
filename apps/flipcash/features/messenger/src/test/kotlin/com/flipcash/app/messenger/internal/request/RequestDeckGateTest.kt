@@ -19,7 +19,6 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -92,17 +91,6 @@ class RequestDeckGateTest {
         composeTestRule.waitForIdle()
         assertTrue(composed)
         return result
-    }
-
-    @Test
-    fun `flag off, the chat attaches the deck and draws what it holds`() {
-        val deck = deckUnder(NavBarShell.Classic)
-
-        // A collection has no deck title, so only the split draws.
-        assertEquals(listOf(split), deck?.cards)
-        assertEquals(at, deck?.now)
-        assertEquals(true, deck?.expanded)
-        verify(exactly = 1) { viewModel.attach(chat) }
     }
 
     @Test

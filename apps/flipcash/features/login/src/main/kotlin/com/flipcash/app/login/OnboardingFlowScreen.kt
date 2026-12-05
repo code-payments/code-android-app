@@ -405,16 +405,6 @@ private fun LoginStepContent(seed: String?) {
 
     LaunchedEffect(vm) {
         vm.eventFlow
-            .filterIsInstance<LoginViewModel.Event.CreateAccountSettled>()
-            .onEach {
-                trace(tag = "Onboarding", message = "Account created — navigating to access key", type = TraceType.Process)
-                flowNavigator.navigateTo(OnboardingStep.AccessKey)
-            }
-            .launchIn(this)
-    }
-
-    LaunchedEffect(vm) {
-        vm.eventFlow
             .filterIsInstance<LoginViewModel.Event.GroupMoneyAccountReady>()
             .onEach {
                 if (it.requiresPurchase) {

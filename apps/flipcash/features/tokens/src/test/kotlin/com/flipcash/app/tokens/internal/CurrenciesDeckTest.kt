@@ -11,7 +11,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import com.flipcash.app.cardexpand.CardExpansionController
-import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.tokens.CardExpandHostLayout
@@ -60,15 +59,14 @@ class CurrenciesDeckTest {
 
     @Test
     fun `the Money tab's currencies screen draws the deck`() {
-        assertTrue(showsCurrencyDeck(TokenPurpose.Balance, NavBarShell.GroupMoney))
+        assertTrue(showsCurrencyDeck(TokenPurpose.Balance))
     }
 
     @Test
-    fun `the classic shell and the other pickers keep the list`() {
-        assertFalse(showsCurrencyDeck(TokenPurpose.Balance, NavBarShell.Classic))
-        assertFalse(showsCurrencyDeck(TokenPurpose.Select, NavBarShell.GroupMoney))
-        assertFalse(showsCurrencyDeck(TokenPurpose.Withdraw, NavBarShell.GroupMoney))
-        assertFalse(showsCurrencyDeck(TokenPurpose.Deposit, NavBarShell.GroupMoney))
+    fun `the other pickers keep the list`() {
+        assertFalse(showsCurrencyDeck(TokenPurpose.Select))
+        assertFalse(showsCurrencyDeck(TokenPurpose.Withdraw))
+        assertFalse(showsCurrencyDeck(TokenPurpose.Deposit))
     }
 
     @Test

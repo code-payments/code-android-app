@@ -12,7 +12,6 @@ import com.flipcash.analytics.SearchResultType
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.extensions.navigateAll
 import com.flipcash.app.core.extensions.openChatFromSearch
-import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.links.ExternalLinkUriHandler
 import com.flipcash.app.core.links.LocalTrustedWebsites
 import com.flipcash.app.core.tokens.TokenInfoEntry
@@ -41,7 +40,6 @@ fun SearchScreen(
 ) {
     val viewModel = hiltViewModel<SearchViewModel>()
     val navigator = LocalCodeNavigator.current
-    val shell = LocalNavBarShell.current
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val trustedWebsites = LocalTrustedWebsites.current
@@ -66,7 +64,6 @@ fun SearchScreen(
             viewModel.resultTapped(if (messageId != null) SearchResultType.MESSAGE else SearchResultType.CHAT)
             viewModel.opened(chatId)
             navigator.openChatFromSearch(
-                shell = shell,
                 chat = AppRoute.Messaging.Chat(
                     identifier = ChatIdentifier.ByChatId(chatId),
                     jumpToMessageId = messageId,

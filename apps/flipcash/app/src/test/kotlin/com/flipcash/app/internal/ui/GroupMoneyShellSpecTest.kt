@@ -13,7 +13,6 @@ import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.navigation.destinationRoute
 import com.flipcash.app.core.navigation.selectedTab
 import com.flipcash.app.featureflags.FeatureFlag
-import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.featureflags.FeatureTrack
 import com.flipcash.app.featureflags.isShownInLabs
 import com.flipcash.app.featureflags.message
@@ -21,10 +20,6 @@ import com.flipcash.app.featureflags.title
 import com.flipcash.app.internal.ui.navigation.LaunchNavGraph
 import com.flipcash.app.internal.ui.navigation.buildNavGraphForLaunch
 import com.flipcash.app.router.Router
-import com.flipcash.app.userflags.FieldOverride
-import com.flipcash.app.userflags.ResolvedFlag
-import com.flipcash.app.userflags.ResolvedUserFlags
-import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.user.AuthState
 import com.getcode.navigation.core.CodeNavigator
@@ -32,17 +27,8 @@ import com.getcode.navigation.core.EmptyCodeNavigator
 import com.getcode.solana.keys.Mint
 import dev.theolm.rinku.DeepLink
 import io.mockk.every
-import io.mockk.mockk
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -53,7 +39,7 @@ import kotlin.test.assertTrue
 
 /**
  * Spec for phase 1 of the Group Money redesign (frames node 13729:413 Groups, node 13729:744
- * Money): the flag, who sees it, the two-tab shell it selects, and the routes that open it.
+ * Money): who sees the left-aligned bar toggle, the two-tab bar, and the routes that open it.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -62,44 +48,7 @@ class GroupMoneyShellSpecTest {
 
     // region flag
 
-    @Test
-    fun `the group money flag exists and is off by default`() {
-        val flag = FeatureFlag.GroupMoneyUi
-        assertEquals("group_money_ui_enabled", flag.key)
-        assertEquals(false, flag.default)
-        assertFalse(flag.launched)
-        assertTrue(flag.visible)
-        assertEquals(FeatureTrack.Internal, flag.minTrack)
-    }
-
-    @Test
-    fun `the group money flag is listed in Labs with a title and message`() {
-        assertTrue(FeatureFlag.GroupMoneyUi in FeatureFlag.entries)
-        assertTrue(FeatureFlag.GroupMoneyUi in FeatureFlag.availableEntries)
-        assertTrue(FeatureFlag.GroupMoneyUi.title.isNotBlank())
-        assertTrue(FeatureFlag.GroupMoneyUi.message.isNotBlank())
-    }
-
-    // endregion
-
-    // region who sees the toggle
-
-    @Test
-    fun `Labs hides the group money toggle from a user who is neither staff nor beta override`() {
-        assertFalse(FeatureFlag.GroupMoneyUi.isShownInLabs(showAllFlags = false, isStaff = false, onboarding = false))
-    }
-
-    @Test
-    fun `Labs shows the group money toggle to staff`() {
-        assertTrue(FeatureFlag.GroupMoneyUi.isShownInLabs(showAllFlags = false, isStaff = true, onboarding = false))
-    }
-
-    @Test
-    fun `Labs shows the group money toggle with the beta override`() {
-        assertTrue(FeatureFlag.GroupMoneyUi.isShownInLabs(showAllFlags = true, isStaff = false, onboarding = false))
-    }
-
-    // The left-aligned tab bar flag only moves the Group Money bar, so it takes the same gate.
+    // The left-aligned tab bar flag only moves the Group Money bar, so it stays behind staff or the beta override.
 
     @Test
     fun `the left-aligned tab bar flag exists and is off by default`() {
@@ -121,17 +70,10 @@ class GroupMoneyShellSpecTest {
     }
 
     @Test
-    fun `Labs shows the left-aligned tab bar toggle to the same users as the group money one`() {
-        listOf(false, true).forEach { showAllFlags ->
-            listOf(false, true).forEach { isStaff ->
-                assertEquals(
-                    FeatureFlag.GroupMoneyUi.isShownInLabs(showAllFlags, isStaff, onboarding = false),
-                    FeatureFlag.LeftAlignedTabBar.isShownInLabs(showAllFlags, isStaff, onboarding = false),
-                    "override $showAllFlags, staff $isStaff",
-                )
-            }
-        }
+    fun `Labs shows the left-aligned tab bar toggle to staff and the beta override only`() {
         assertFalse(FeatureFlag.LeftAlignedTabBar.isShownInLabs(showAllFlags = false, isStaff = false, onboarding = false))
+        assertTrue(FeatureFlag.LeftAlignedTabBar.isShownInLabs(showAllFlags = false, isStaff = true, onboarding = false))
+        assertTrue(FeatureFlag.LeftAlignedTabBar.isShownInLabs(showAllFlags = true, isStaff = false, onboarding = false))
     }
 
     @Test
@@ -144,103 +86,11 @@ class GroupMoneyShellSpecTest {
 
     // endregion
 
-    // region which shell
-
-    @Test
-    fun `the shell is group money only when the flag is on and the user is staff or has the override`() {
-        val cases = listOf(
-            Triple(true, true, false) to NavBarShell.GroupMoney,
-            Triple(true, false, true) to NavBarShell.GroupMoney,
-            Triple(true, true, true) to NavBarShell.GroupMoney,
-            Triple(true, false, false) to NavBarShell.Classic,
-            Triple(false, true, false) to NavBarShell.Classic,
-            Triple(false, false, true) to NavBarShell.Classic,
-            Triple(false, true, true) to NavBarShell.Classic,
-            Triple(false, false, false) to NavBarShell.Classic,
-        )
-        cases.forEach { (input, expected) ->
-            val (on, override, staff) = input
-            assertEquals(
-                expected,
-                NavBarShell.resolve(groupMoneyUi = on, betaOverride = override, isStaff = staff),
-                "flag=$on override=$override staff=$staff",
-            )
-        }
-    }
-
-    @After
-    fun tearDown() {
-        Dispatchers.resetMain()
-    }
-
-    private fun shellFromHome(flagOn: Boolean, override: Boolean, staff: Boolean): NavBarShell {
-        val dispatcher = UnconfinedTestDispatcher()
-        Dispatchers.setMain(dispatcher)
-        val controller = mockk<FeatureFlagController>(relaxed = true)
-        every { controller.observe(any<FeatureFlag<*>>()) } returns MutableStateFlow(false)
-        every { controller.observe(FeatureFlag.GroupMoneyUi) } returns MutableStateFlow(flagOn)
-        every { controller.observeOverride() } returns MutableStateFlow(override)
-        val resolved = mockk<ResolvedUserFlags>(relaxed = true) {
-            every { isStaff } returns ResolvedFlag(serverValue = staff, override = FieldOverride.None)
-        }
-        val userFlags = mockk<UserFlagsCoordinator>(relaxed = true) {
-            every { resolvedFlags } returns MutableStateFlow(resolved)
-        }
-        val viewModel = HomeViewModel(
-            authManager = mockk(relaxed = true),
-            userManager = mockk(relaxed = true),
-            resources = mockk(relaxed = true),
-            appSettingsCoordinator = mockk(relaxed = true),
-            shareSheetController = mockk(relaxed = true),
-            featureFlagController = controller,
-            userFlags = userFlags,
-            notificationPrompt = mockk(relaxed = true),
-            reactionAlerts = mockk(relaxed = true),
-        )
-        var shell: NavBarShell? = null
-        runTest(dispatcher) {
-            backgroundScope.launch { viewModel.navBarShell.collect { shell = it } }
-            advanceUntilIdle()
-        }
-        return requireNotNull(shell)
-    }
-
-    @Test
-    fun `home picks the group money shell for staff with the flag on`() {
-        assertEquals(NavBarShell.GroupMoney, shellFromHome(flagOn = true, override = false, staff = true))
-    }
-
-    @Test
-    fun `home picks the group money shell for the beta override with the flag on`() {
-        assertEquals(NavBarShell.GroupMoney, shellFromHome(flagOn = true, override = true, staff = false))
-    }
-
-    @Test
-    fun `home keeps the classic shell when the flag is on but the user is neither staff nor override`() {
-        assertEquals(NavBarShell.Classic, shellFromHome(flagOn = true, override = false, staff = false))
-    }
-
-    @Test
-    fun `home keeps the classic shell for staff with the flag off`() {
-        assertEquals(NavBarShell.Classic, shellFromHome(flagOn = false, override = true, staff = true))
-    }
-
-    // endregion
-
     // region tabs
 
     @Test
     fun `the group money shell has exactly the Groups and Money tabs`() {
         assertEquals(listOf(NavBarButton.Chats, NavBarButton.Wallet), NavBarShell.GroupMoney.tabs)
-    }
-
-    @Test
-    fun `the classic shell keeps today's four tabs`() {
-        assertEquals(
-            listOf(NavBarButton.Scanner, NavBarButton.Chats, NavBarButton.Wallet, NavBarButton.TipCard),
-            NavBarShell.Classic.tabs,
-        )
-        assertEquals(NavBarButton.tabs, NavBarShell.Classic.tabs)
     }
 
     @Test
@@ -322,26 +172,16 @@ class GroupMoneyShellSpecTest {
     @Test
     fun `a search chat result from Money opens in Groups`() {
         val navigator = navigatorOn(AppRoute.Tabs.Wallet, AppRoute.Messaging.Search)
-        navigator.openChatFromSearch(NavBarShell.GroupMoney, chat)
+        navigator.openChatFromSearch(chat)
         assertEquals(listOf<NavKey>(AppRoute.Tabs.Chats, chat), navigator.backStack.toList())
     }
 
     @Test
     fun `a search chat result from Groups opens over the search`() {
         val navigator = navigatorOn(AppRoute.Tabs.Chats, AppRoute.Messaging.Search)
-        navigator.openChatFromSearch(NavBarShell.GroupMoney, chat)
+        navigator.openChatFromSearch(chat)
         assertEquals(
             listOf<NavKey>(AppRoute.Tabs.Chats, AppRoute.Messaging.Search, chat),
-            navigator.backStack.toList(),
-        )
-    }
-
-    @Test
-    fun `the classic shell keeps today's push for a search chat result`() {
-        val navigator = navigatorOn(AppRoute.Tabs.Wallet, AppRoute.Messaging.Search)
-        navigator.openChatFromSearch(NavBarShell.Classic, chat)
-        assertEquals(
-            listOf<NavKey>(AppRoute.Tabs.Wallet, AppRoute.Messaging.Search, chat),
             navigator.backStack.toList(),
         )
     }

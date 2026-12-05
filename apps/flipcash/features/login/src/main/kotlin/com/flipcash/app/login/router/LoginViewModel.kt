@@ -68,7 +68,6 @@ class LoginViewModel @Inject constructor(
         data object LoggedInRequiresPayment : Event
         data object LogInFailed : Event
         data object OnAccountCreated : Event
-        data object CreateAccountSettled : Event
         data class GroupMoneyAccountReady(val requiresPurchase: Boolean) : Event
         data object CreateFailed : Event
         data class OnStoredAccountsChanged(val hasAccounts: Boolean) : Event
@@ -111,8 +110,7 @@ class LoginViewModel @Inject constructor(
                         completeGroupMoneyAccountSetup()
                         return@onEach
                     }
-                    val groupMoney = authManager.isGroupMoneyOnboardingOpen()
-                    authManager.createAccount(groupMoney)
+                    authManager.createAccount(groupMoney = true)
                         .onFailure {
                             dispatchEvent(Event.CreateFailed)
                             BottomBarManager.showError(
@@ -120,18 +118,9 @@ class LoginViewModel @Inject constructor(
                                 message = resources.getString(R.string.error_description_createAccountFailed)
                             )
                         }.onSuccess {
-                            if (groupMoney) {
-                                registeredForGroupMoney = true
-                                dispatchEvent(Event.OnAccountCreated)
-                                completeGroupMoneyAccountSetup()
-                                return@onSuccess
-                            }
-                            viewModelScope.launch {
-                                // Show the success state briefly, then settle back to idle
-                                // as the flow navigates on to the next onboarding step.
-                                delay(1.seconds)
-                                dispatchEvent(Event.CreateAccountSettled) }
+                            registeredForGroupMoney = true
                             dispatchEvent(Event.OnAccountCreated)
+                            completeGroupMoneyAccountSetup()
                         }
                 } finally {
                     createInFlight.set(false)
@@ -239,7 +228,6 @@ class LoginViewModel @Inject constructor(
             when (event) {
                 Event.CreateAccount -> { state -> state.copy(creatingAccount = LoadingSuccessState(loading = true)) }
                 Event.OnAccountCreated -> { state -> state.copy(creatingAccount = LoadingSuccessState(loading = false, success = true)) }
-                Event.CreateAccountSettled -> { state -> state.copy(creatingAccount = LoadingSuccessState()) }
                 is Event.GroupMoneyAccountReady -> { state -> state.copy(creatingAccount = LoadingSuccessState()) }
                 Event.CreateFailed -> { state -> state.copy(creatingAccount = LoadingSuccessState(loading = false)) }
 

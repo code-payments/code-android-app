@@ -9,7 +9,6 @@ import com.flipcash.app.auth.internal.credentials.PassphraseCredentialManager
 import com.flipcash.app.auth.push.PushRegistrar
 import com.flipcash.app.auth.push.PushRegistrationSource
 import com.flipcash.app.contacts.ContactCoordinator
-import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.persistence.PersistenceProvider
 import com.flipcash.shared.chat.ChatCoordinator
@@ -34,7 +33,6 @@ import com.getcode.utils.network.retryable
 import com.getcode.utils.trace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -73,12 +71,6 @@ class AuthManager @Inject constructor(
     private val dispatchers: DispatcherProvider,
     private val analytics: FlipcashAnalytics,
 ) : CoroutineScope by CoroutineScope(dispatchers.IO) {
-
-    // The two values isGroupMoneyOnboardingOpen reads. The controller hands back a new flow on
-    // each call that starts at its default and catches up with DataStore a moment later, so these
-    // are taken once, at construction, and are current by the time the intro screen takes a tap.
-    private val groupMoneyUiFlag: StateFlow<Boolean> = featureFlags.observe(FeatureFlag.GroupMoneyUi)
-    private val betaOverride: StateFlow<Boolean> = featureFlags.observeOverride()
 
     init {
         // Persist onboarding completion when the composable transitions Onboarding → Ready.
@@ -179,8 +171,9 @@ class AuthManager @Inject constructor(
     }
 
     /**
-     * @param groupMoney [isGroupMoneyOnboardingOpen] as read at the Create tap. It is stored with
-     * the account, and a relaunch before onboarding finishes resumes in that onboarding.
+     * @param groupMoney whether the account signs up in the Group Money onboarding, which new
+     * accounts do. It is stored with the account, and a relaunch before onboarding finishes resumes
+     * in that onboarding, so an account begun in the older flow still resumes there.
      */
     suspend fun createAccount(groupMoney: Boolean = false): Result<Unit> {
         trace(tag = "Onboarding", message = "Registering new account", type = TraceType.Process)
@@ -249,14 +242,6 @@ class AuthManager @Inject constructor(
         }
         requiresIap
     }
-
-    /**
-     * Whether a new account gets the Group Money onboarding (phone, code, email and name, with no
-     * access key screen). Read once, at the Create tap. This is `NavBarShell.resolve`'s rule
-     * without staff standing, which is not known before sign-in: the Group Money flag and the
-     * device beta override.
-     */
-    fun isGroupMoneyOnboardingOpen(): Boolean = groupMoneyUiFlag.value && betaOverride.value
 
     suspend fun onAccountPurchased(): Result<Unit> {
         trace(tag = "Onboarding", message = "Finalizing account purchase", type = TraceType.Process)

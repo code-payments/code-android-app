@@ -75,11 +75,4 @@ class ChatsAddGroupMoneyInviteSpec {
         assertEquals(listOf(GroupEvents.newOpened(GroupType.PRIVATE)), analytics.events.toList())
     }
 
-    @Test
-    fun `classic plus opens the New Chat menu`() {
-        val navigator = tapAdd(NavBarShell.Classic)
-
-        assertEquals(listOf<NavKey>(AppRoute.Tabs.Chats, AppRoute.Messaging.NewChat), navigator.backStack.toList())
-        assertEquals(emptyList(), analytics.events.toList())
-    }
 }

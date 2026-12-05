@@ -18,7 +18,6 @@ import androidx.compose.ui.test.performClick
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.theme.FlipcashPreview
-import com.flipcash.app.tipping.NavBarShellPrivacy
 import com.flipcash.app.tipping.internal.CreateGroupViewModel
 import com.flipcash.features.tipping.R
 import com.getcode.theme.BadgeFocus
@@ -37,7 +36,6 @@ import kotlin.test.assertTrue
 /**
  * Group Money phase 2, item 2: New Group (frames 1-04 node 13729:462, 1-05 node 13729:552). One card,
  * "Group Name" placeholder, no footnote; Create grey while the name is blank and blue once it has one.
- * The classic shell keeps today's form.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -108,34 +106,6 @@ class NewGroupFormGroupMoneyInviteSpec {
 
         val accent = dynamicDarkColorScheme(composeRule.activity).primary
         assertFalse(close(accent, createFill()), "disabled Create should stay grey, was ${hex(createFill())}")
-    }
-
-    @Test
-    fun `group money makes every new group private, whatever the route asked for`() {
-        assertTrue(NavBarShellPrivacy.newGroupIsPrivate(routeIsPrivate = false, shell = NavBarShell.GroupMoney))
-        assertTrue(NavBarShellPrivacy.newGroupIsPrivate(routeIsPrivate = true, shell = NavBarShell.GroupMoney))
-    }
-
-    @Test
-    fun `classic keeps the route's privacy`() {
-        assertFalse(NavBarShellPrivacy.newGroupIsPrivate(routeIsPrivate = false, shell = NavBarShell.Classic))
-        assertTrue(NavBarShellPrivacy.newGroupIsPrivate(routeIsPrivate = true, shell = NavBarShell.Classic))
-    }
-
-    @Test
-    fun `classic private form keeps the required placeholder and the footnote`() {
-        show(NavBarShell.Classic, blank)
-
-        composeRule.onNodeWithText("New Group").assertIsDisplayed()
-        composeRule.onNodeWithText("Group Name (Required)").assertIsDisplayed()
-        composeRule.onNodeWithText(string(R.string.subtitle_privateGroupFootnote)).assertIsDisplayed()
-    }
-
-    @Test
-    fun `classic public form keeps its own title`() {
-        show(NavBarShell.Classic, CreateGroupViewModel.State(isPrivate = false))
-
-        composeRule.onNodeWithText(string(R.string.title_newPublicGroup)).assertIsDisplayed()
     }
 
     /** The pill's fill, read just inside its leading edge, clear of the label. */

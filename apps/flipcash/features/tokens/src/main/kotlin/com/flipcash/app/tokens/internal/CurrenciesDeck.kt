@@ -17,7 +17,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.cardexpand.LocalCardExpansion
-import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.core.ui.TokenCardExpansion
 import com.flipcash.app.core.ui.TokenCardStack
@@ -28,19 +27,18 @@ import com.getcode.theme.CodeTheme
 import kotlinx.coroutines.launch
 
 /**
- * The Money tab's "N currencies" screen (node 13729:744) draws the wallet's card deck under the Group
- * Money shell; every other picker, and that screen outside the shell, keeps the list.
+ * The Money tab's "N currencies" screen (node 13729:744) draws the wallet's card deck; every other
+ * picker keeps the list.
  */
-internal fun showsCurrencyDeck(purpose: TokenPurpose, shell: NavBarShell): Boolean =
-    purpose == TokenPurpose.Balance && shell == NavBarShell.GroupMoney
+internal fun showsCurrencyDeck(purpose: TokenPurpose): Boolean = purpose == TokenPurpose.Balance
 
 /**
- * The title over the currency screen for [purpose] under [shell]: Currencies where it draws the deck,
+ * The title over the currency screen for [purpose]: Currencies where it draws the deck,
  * as iOS titles that screen, and the picker's title everywhere else.
  */
 @StringRes
-internal fun tokenSelectTitle(purpose: TokenPurpose, shell: NavBarShell): Int =
-    if (showsCurrencyDeck(purpose, shell)) R.string.title_currencies else pickerTitle(purpose)
+internal fun tokenSelectTitle(purpose: TokenPurpose): Int =
+    if (showsCurrencyDeck(purpose)) R.string.title_currencies else pickerTitle(purpose)
 
 @StringRes
 private fun pickerTitle(purpose: TokenPurpose): Int = when (purpose) {
