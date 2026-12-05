@@ -20,9 +20,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Whether the bar is drawn, per shell, and whether it offers search. Under Group Money, Scanner and
- * You have no tab, so they are drawn without the bar however they were reached, and the bar has no
- * search button; under Classic every tab keeps the bar and its search button, as on code/cash.
+ * Whether the bar is drawn. Scanner and You have no tab, so they are drawn without the bar however
+ * they were reached, and the bar has no search button.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE)
@@ -54,12 +53,6 @@ class AppNavigationBarShellTest {
         visibility(shell, *stack).shown
 
     @Test
-    fun `Classic draws the bar over all four tabs, Scanner and You included`() {
-        tabs.forEach { tab -> assertTrue(barShown(NavBarShell.Classic, tab), "$tab") }
-        assertTrue(barShown(NavBarShell.Classic, AppRoute.Tabs.Wallet, AppRoute.Tabs.Menu))
-    }
-
-    @Test
     fun `Group Money draws the bar over Groups and Money only`() {
         assertTrue(barShown(NavBarShell.GroupMoney, AppRoute.Tabs.Chats))
         assertTrue(barShown(NavBarShell.GroupMoney, AppRoute.Tabs.Wallet))
@@ -73,23 +66,12 @@ class AppNavigationBarShellTest {
     }
 
     @Test
-    fun `only the Classic bar offers search`() {
-        assertTrue(NavBarShell.Classic.offersSearch)
-        assertFalse(NavBarShell.GroupMoney.offersSearch)
-    }
-
-    @Test
-    fun `Search keeps the bar in both shells`() {
-        assertTrue(barShown(NavBarShell.Classic, AppRoute.Tabs.Chats, AppRoute.Messaging.Search))
+    fun `Search keeps the bar`() {
         assertTrue(barShown(NavBarShell.GroupMoney, AppRoute.Tabs.Chats, AppRoute.Messaging.Search))
     }
 
     @Test
-    fun `Classic's tab homes are exactly the tab routes, so the bar inset is unchanged`() {
-        val routes = tabs + listOf(AppRoute.Loading, AppRoute.Messaging.Search, null)
-        routes.forEach { route ->
-            assertEquals(route is AppRoute.Tabs, NavBarShell.Classic.isTabHome(route), "$route")
-        }
+    fun `the tab homes are exactly Money and Groups`() {
         assertEquals(
             listOf<AppRoute>(AppRoute.Tabs.Wallet, AppRoute.Tabs.Chats),
             tabs.filter { NavBarShell.GroupMoney.isTabHome(it) },
@@ -104,11 +86,6 @@ class AppNavigationBarShellTest {
         assertFalse(visibility(NavBarShell.GroupMoney, AppRoute.Tabs.Menu).showsBottomEdge)
         assertFalse(visibility(NavBarShell.GroupMoney, AppRoute.Tabs.Wallet, AppRoute.Tabs.Menu).showsBottomEdge)
         assertFalse(visibility(NavBarShell.GroupMoney, AppRoute.Tabs.Chats, AppRoute.Messaging.ArchivedChats).showsBottomEdge)
-    }
-
-    @Test
-    fun `Classic has no soft bottom edge`() {
-        tabs.forEach { tab -> assertFalse(visibility(NavBarShell.Classic, tab).showsBottomEdge, "$tab") }
     }
 
     @Test

@@ -134,13 +134,12 @@ fun resolveBackStack(
 }
 
 /**
- * Opens a chat picked from search. Today's shell pushes it over the search, on whichever tab the
- * search was opened from. [NavBarShell.GroupMoney] keeps chats in Groups: from Groups it pushes
- * the same way, and from any other tab it switches to Groups with the chat on top.
+ * Opens a chat picked from search. Chats stay in Groups: from Groups it pushes the chat over the
+ * search, and from any other tab it switches to Groups with the chat on top.
  */
-fun CodeNavigator.openChatFromSearch(shell: NavBarShell, chat: AppRoute.Messaging.Chat) {
-    val fromGroups = shell.selectedTab(backStack.toList()) == NavBarButton.Chats
-    if (shell == NavBarShell.GroupMoney && !fromGroups) {
+fun CodeNavigator.openChatFromSearch(chat: AppRoute.Messaging.Chat) {
+    val fromGroups = NavBarShell.GroupMoney.selectedTab(backStack.toList()) == NavBarButton.Chats
+    if (!fromGroups) {
         navigateAll(listOf(AppRoute.Tabs.Chats, chat))
     } else {
         push(chat)

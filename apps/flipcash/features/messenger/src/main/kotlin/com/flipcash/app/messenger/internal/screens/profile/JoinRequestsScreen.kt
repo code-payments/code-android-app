@@ -36,7 +36,6 @@ import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
-import com.flipcash.app.messenger.internal.screens.openGroupInvite
 import com.flipcash.app.messenger.internal.screens.openInviteHost
 import com.flipcash.app.messenger.internal.screens.inviteOpensHost
 import com.flipcash.app.messenger.internal.screens.InviteEntry
@@ -44,8 +43,6 @@ import com.flipcash.app.messenger.internal.screens.invitePeopleTarget
 import com.flipcash.app.messenger.internal.screens.openInvitePeople
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
-import com.flipcash.app.core.navigation.LocalNavBarShell
-import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.LobbyMember
 import com.flipcash.shared.chat.RequestAge
@@ -78,7 +75,6 @@ internal fun JoinRequestsScreen(viewModel: ChatViewModel) {
     val inviteHost = hiltViewModel<InviteHostViewModel>()
     val canInviteByChat by inviteHost.canInvite.collectAsStateWithLifecycle()
     val canInvite = state.chatId?.let { canInviteByChat[it] } == true
-    val shell = LocalNavBarShell.current
     val inviteScope = rememberCoroutineScope()
     LaunchedEffect(state.chatId) { state.chatId?.let(inviteHost::refresh) }
 
@@ -111,16 +107,15 @@ internal fun JoinRequestsScreen(viewModel: ChatViewModel) {
                 canInvite = canInvite,
                 onShare = {
                     viewModel.dispatchEvent(ChatViewModel.Event.InviteSheetOpened(GroupInviteSheetSource.PROFILE))
-                    // Under Group Money a host goes straight to the share sheet, as the transcript's
-                    // Invite People does, on the same link.
+                    // A host goes straight to the share sheet, as the transcript's Invite People
+                    // does, on the same link.
                     when {
-                        inviteOpensHost(shell, canInvite, InviteEntry.JoinRequests) ->
+                        inviteOpensHost(canInvite, InviteEntry.JoinRequests) ->
                             navigator.openInviteHost { flowNavigator.navigateTo(ChatStep.ManageInvites) }
-                        shell == NavBarShell.GroupMoney -> inviteScope.launch {
+                        else -> inviteScope.launch {
                             val approve = state.chatId?.let { inviteHost.approveOn(it) } == true
                             navigator.openInvitePeople(invitePeopleTarget(canInvite, approve))
                         }
-                        else -> navigator.openGroupInvite()
                     }
                 },
             )

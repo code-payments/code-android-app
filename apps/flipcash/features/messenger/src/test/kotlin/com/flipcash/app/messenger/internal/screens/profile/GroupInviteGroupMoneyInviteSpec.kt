@@ -5,7 +5,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.messenger.internal.ChatSubject
@@ -25,7 +24,7 @@ import kotlin.time.Instant
 /**
  * Group Money phase 2, item 5: the join preview (frame 2-09, node 13729:1404). No "Private group ·
  * You've been invited to join" note; the cover, initials avatar, name, a pluralised member count,
- * each member's avatar and name, and a white Join Group. The classic shell keeps the note.
+ * each member's avatar and name, and a white Join Group.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h900dp-xhdpi")
@@ -107,10 +106,4 @@ class GroupInviteGroupMoneyInviteSpec {
         composeRule.onNodeWithText("expired", substring = true, ignoreCase = true).assertIsDisplayed()
     }
 
-    @Test
-    fun `classic preview keeps the invited note`() {
-        show(NavBarShell.Classic, landing(listOf("Shebah")))
-
-        composeRule.onNodeWithText(invitedNote).performScrollTo().assertIsDisplayed()
-    }
 }

@@ -46,8 +46,6 @@ import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ProfileAddress
 import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.core.navigation.DeeplinkAction
-import com.flipcash.app.core.navigation.LocalNavBarShell
-import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.currency.RegionSelectionScreen
 import com.flipcash.app.deposit.DepositFlowScreen
 import com.flipcash.app.invite.InviteContactScreen
@@ -142,12 +140,11 @@ internal fun appEntryProvider(
     annotatedEntry<AppRoute.Tabs.Wallet> {
         // The wallet hosts the card-expand overlay in-entry so a pushed action (Give/Convert/Withdraw)
         // covers the expanded currency-info with correct z-order (iOS WalletScreen structure).
-        // The Group Money shell lays the wallet out as its Money tab (node 13729:744).
-        val money = LocalNavBarShell.current == NavBarShell.GroupMoney
+        // The wallet is laid out as the Money tab (node 13729:744).
         val navigator = LocalCodeNavigator.current
         CardExpandHost {
             WalletScreen(
-                money = money,
+                money = true,
                 profileAvatar = { MoneyProfileAvatar(Modifier.fillMaxSize()) },
                 // The shell has no You tab, so the avatar that opens You takes its long press too.
                 onProfileLongClick = youTabLongClick(canSwitchAccounts(), navigator),

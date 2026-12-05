@@ -111,8 +111,7 @@ class LoginViewModel @Inject constructor(
                         completeGroupMoneyAccountSetup()
                         return@onEach
                     }
-                    val groupMoney = authManager.isGroupMoneyOnboardingOpen()
-                    authManager.createAccount(groupMoney)
+                    authManager.createAccount(groupMoney = true)
                         .onFailure {
                             dispatchEvent(Event.CreateFailed)
                             BottomBarManager.showError(
@@ -120,18 +119,9 @@ class LoginViewModel @Inject constructor(
                                 message = resources.getString(R.string.error_description_createAccountFailed)
                             )
                         }.onSuccess {
-                            if (groupMoney) {
-                                registeredForGroupMoney = true
-                                dispatchEvent(Event.OnAccountCreated)
-                                completeGroupMoneyAccountSetup()
-                                return@onSuccess
-                            }
-                            viewModelScope.launch {
-                                // Show the success state briefly, then settle back to idle
-                                // as the flow navigates on to the next onboarding step.
-                                delay(1.seconds)
-                                dispatchEvent(Event.CreateAccountSettled) }
+                            registeredForGroupMoney = true
                             dispatchEvent(Event.OnAccountCreated)
+                            completeGroupMoneyAccountSetup()
                         }
                 } finally {
                     createInFlight.set(false)

@@ -12,10 +12,8 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.navigation3.runtime.NavBackStack
@@ -47,9 +45,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * The chat list's title bar under each shell. Group Money's Groups tab has no "…" menu, so its
+ * The chat list's title bar. The Groups tab has no "…" menu, so its
  * "Groups" title can sit flush start (frame 1-01, node 13729:420), and a long press on a row is
- * the way into select mode. The classic shell keeps the menu and the centred "Chat".
+ * the way into select mode.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h800dp-xhdpi")
@@ -82,8 +80,8 @@ class ChatsTitleBarShellTest {
         composeRule.waitForIdle()
     }
 
-    private fun setBar(shell: NavBarShell, onSelectChats: () -> Unit = {}) = setContent(shell) {
-        ChatsTitleBar(canReadAll = true, onSelectChats = onSelectChats, onReadAll = {})
+    private fun setBar(shell: NavBarShell) = setContent(shell) {
+        ChatsTitleBar()
     }
 
     // --- the title bar ---
@@ -116,7 +114,7 @@ class ChatsTitleBarShellTest {
         setContent(NavBarShell.GroupMoney) {
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
-                    ChatsTitleBar(canReadAll = true, onSelectChats = {}, onReadAll = {})
+                    ChatsTitleBar()
                 }
                 // The bar MoneyTitleBar draws, with a control of Add's size at the end.
                 Box(Modifier.fillMaxSize()) {
@@ -133,22 +131,6 @@ class ChatsTitleBarShellTest {
         assertEquals(money.bottom, groups.bottom, "bottom, $seen")
         val adds = composeRule.onAllNodesWithTag("action_add")
         assertEquals(adds[1].getBoundsInRoot(), adds[0].getBoundsInRoot(), "Add")
-    }
-
-    @Test
-    fun `classic keeps the overflow menu and its Select Chats`() {
-        var selectChats = 0
-        setBar(NavBarShell.Classic, onSelectChats = { selectChats++ })
-
-        composeRule.onNodeWithText("Chat").assertExists()
-        composeRule.onNodeWithText("Groups").assertDoesNotExist()
-        // AppBarWithTitle composes the leading slot a second time to probe its width, and never
-        // places that copy; the first match is the placed button.
-        composeRule.onAllNodesWithTag("action_chat_list_more").onFirst().performClick()
-        composeRule.onNodeWithTag("action_read_all").assertExists()
-        composeRule.onNodeWithTag("action_select_chats").performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, selectChats)
     }
 
     // --- select mode from a row, with the overflow gone ---
@@ -188,7 +170,7 @@ class ChatsTitleBarShellTest {
                 onArchive = {},
                 onStartSelection = { state = reduce(state, ChatsViewModel.Event.SelectionStarted(it)) },
                 onToggleSelection = { state = reduce(state, ChatsViewModel.Event.SelectionToggled(it)) },
-                topBar = { ChatsTitleBar(canReadAll = state.canReadAll, onSelectChats = {}, onReadAll = {}) },
+                topBar = { ChatsTitleBar() },
             )
     }
 
@@ -212,12 +194,4 @@ class ChatsTitleBarShellTest {
         }
     }
 
-    @Test
-    fun `under classic a long press on a row still selects that row`() {
-        setList(NavBarShell.Classic)
-
-        longPress(tipDm.displayName!!)
-
-        assertEquals(listOf(tipDm), state.selectedChats)
-    }
 }

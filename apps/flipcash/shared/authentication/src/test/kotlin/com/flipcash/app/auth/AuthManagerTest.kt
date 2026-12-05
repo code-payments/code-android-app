@@ -10,7 +10,6 @@ import com.flipcash.app.auth.internal.credentials.LookupResult
 import com.flipcash.app.auth.internal.credentials.PassphraseCredentialManager
 import com.flipcash.app.contacts.ContactCoordinator
 import com.flipcash.app.core.links.TrustedWebsites
-import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.persistence.PersistenceProvider
 import com.flipcash.app.auth.push.PushRegistrar
@@ -49,7 +48,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -83,7 +81,6 @@ class AuthManagerTest {
     private val userManagerState = MutableStateFlow(UserManager.State())
 
     // The Group Money onboarding gate's input, closed unless a test opens it.
-    private val groupMoneyUiFlag = MutableStateFlow(false)
     private val betaOverride = MutableStateFlow(false)
 
     private val networkConnectivityListener = mockk<NetworkConnectivityListener>(relaxed = true)
@@ -115,7 +112,6 @@ class AuthManagerTest {
         coEvery { pushController.deleteTokens() } returns Result.success(Unit)
         coEvery { credentialManager.hasSeenAccessKey() } returns true
         coEvery { credentialManager.hasCompletedOnboarding() } returns true
-        every { featureFlagController.observe(FeatureFlag.GroupMoneyUi) } returns groupMoneyUiFlag
         every { featureFlagController.observeOverride() } returns betaOverride
 
         authManager = AuthManager(
@@ -477,9 +473,7 @@ class AuthManagerTest {
     }
 
     @Test
-    fun `a Group Money sign-up resumes in Group Money with the gate now closed`() = runTest {
-        assertFalse(authManager.isGroupMoneyOnboardingOpen())
-
+    fun `a Group Money sign-up resumes in Group Money`() = runTest {
         relaunchAtDisplayName(createdInGroupMoney = true)
 
         verify { userManager.set(AuthState.Onboarding(AuthState.ResumePoint.DisplayName, groupMoney = true)) }
@@ -487,10 +481,7 @@ class AuthManagerTest {
     }
 
     @Test
-    fun `a classic sign-up resumes classic with the gate now open`() = runTest {
-        groupMoneyUiFlag.value = true
-        assertTrue(authManager.isGroupMoneyOnboardingOpen())
-
+    fun `a sign-up begun in the classic flow resumes classic`() = runTest {
         relaunchAtDisplayName(createdInGroupMoney = false)
 
         verify { userManager.set(AuthState.Onboarding(AuthState.ResumePoint.DisplayName)) }

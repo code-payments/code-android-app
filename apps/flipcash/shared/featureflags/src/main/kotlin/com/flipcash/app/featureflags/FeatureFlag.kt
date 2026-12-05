@@ -115,23 +115,8 @@ sealed interface FeatureFlag<T: Any> {
     }
 
     /**
-     * The Group Money redesign's two-tab shell (frames node 13729:413 and node 13729:744): Groups and
-     * Money in place of today's four tabs. On by default for everyone; staff can turn it off in Labs.
-     * Kept through logout: it also decides the onboarding flow on the signed-out intro screen.
-     */
-    @FeatureFlagMarker
-    data object GroupMoneyUi: FeatureFlag<Boolean> {
-        override val key: String = "group_money_ui_enabled"
-        override val default: Boolean = true
-        override val launched: Boolean = false
-        override val visible: Boolean = true
-        override val persistLogOut: Boolean = true
-        override val staffVisible: Boolean = true
-    }
-
-    /**
-     * Puts the [GroupMoneyUi] tab bar at the screen's leading edge instead of centring it. Does
-     * nothing while that shell is off, so it takes the same staff or beta override gate.
+     * Puts the Groups and Money tab bar at the screen's leading edge instead of centring it, under
+     * the same staff or beta override gate.
      */
     @FeatureFlagMarker
     data object LeftAlignedTabBar: FeatureFlag<Boolean> {
@@ -164,7 +149,6 @@ val FeatureFlag<*>.title: String
         FeatureFlag.ShowNetworkState -> "Network Offline Indicator"
         FeatureFlag.LinkDesktop -> "Link a Desktop"
         FeatureFlag.ChatCashBill -> "Chat Cash Bill"
-        FeatureFlag.GroupMoneyUi -> "Groups and Money"
         FeatureFlag.LeftAlignedTabBar -> "Left-Aligned Tab Bar"
     }
 
@@ -178,8 +162,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.ShowNetworkState -> "When enabled, you'll gain the ability to see the network state on the Scanner when offline"
         FeatureFlag.LinkDesktop -> "When enabled, Settings shows Link a Desktop, which sends this account to the Flipcash desktop app over your local network"
         FeatureFlag.ChatCashBill -> "Show the bill when someone sends you cash in the chat you have open."
-        FeatureFlag.GroupMoneyUi -> "When enabled, the tab bar has two tabs, Groups and Money, in place of Scan, Chat, Wallet and You"
-        FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre. Needs the Groups and Money flag on"
+        FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre."
     }
 
 /**

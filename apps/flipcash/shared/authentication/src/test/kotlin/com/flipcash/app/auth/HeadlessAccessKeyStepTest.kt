@@ -31,7 +31,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -216,53 +215,6 @@ class HeadlessAccessKeyStepTest {
             coVerify(exactly = 2) { credentialManager.presentSaveOption() }
             coVerify(exactly = 1) { accountController.createAccount() }
         }
-
-    // The Group Money onboarding gate is read at the same Create tap. Before sign-in staff standing
-    // is unknown, so it is the shell's rule with no staff: the flag and the device beta override.
-    //
-    // The stubs follow the real controller: observe(flag) and observeOverride() build a new
-    // StateFlow on each call that starts at its default and catches up with DataStore later. A
-    // flow made at the Create tap is still at its default, so a gate that called observe() there
-    // was closed on every device.
-    private fun gate(groupMoneyUi: Boolean): Boolean {
-        val flagFlows = mutableListOf<MutableStateFlow<Boolean>>()
-        every { featureFlags.observe(FeatureFlag.GroupMoneyUi) } answers {
-            MutableStateFlow(FeatureFlag.GroupMoneyUi.default).also(flagFlows::add)
-        }
-
-        val authManager = newAuthManager() // app start
-        // DataStore loads; only the flows made so far catch up.
-        flagFlows.forEach { it.value = groupMoneyUi }
-
-        return authManager.isGroupMoneyOnboardingOpen() // the Create tap
-    }
-
-    @Test
-    fun `the onboarding gate is open with the group money flag, whatever the beta override`() {
-        assertTrue(gate(groupMoneyUi = true))
-    }
-
-    @Test
-    fun `the onboarding gate is closed once the stored flag is off`() {
-        assertFalse(gate(groupMoneyUi = false))
-    }
-
-    // A tester turns it on in Settings, logs out and taps Create without restarting the app.
-    // The held flows keep collecting DataStore, so the tap must read them then, not at start.
-    @Test
-    fun `the onboarding gate follows a toggle made after the app started`() {
-        val flagFlow = MutableStateFlow(false)
-        every { featureFlags.observe(FeatureFlag.GroupMoneyUi) } returns flagFlow
-
-        val authManager = newAuthManager()
-        assertFalse(authManager.isGroupMoneyOnboardingOpen())
-
-        flagFlow.value = true
-        assertTrue(authManager.isGroupMoneyOnboardingOpen())
-
-        flagFlow.value = false
-        assertFalse(authManager.isGroupMoneyOnboardingOpen())
-    }
 
     // A relaunch mid-sign-up resumes in the onboarding Create chose. The choice is stored with the
     // account, so it has to outlast the purchase, which drops the temporary keys and selects it.

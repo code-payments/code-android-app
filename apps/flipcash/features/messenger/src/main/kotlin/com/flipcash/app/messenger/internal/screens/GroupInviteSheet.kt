@@ -76,7 +76,6 @@ import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.core.chat.GroupInviteResult
 import com.flipcash.app.core.chat.InviteHostAction
 import com.flipcash.app.core.media.rememberMediaUrl
-import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.share.SharePreviewImage
 import com.flipcash.app.core.share.TipCodePreview
 import com.flipcash.app.messenger.internal.ChatSubject
@@ -178,12 +177,11 @@ internal enum class InviteEntry {
 
 /**
  * Whether [entry] opens the host's Invite sheet ([openInviteHost]) rather than the share sheet
- * ([openGroupInvite]). The host sheet is for a viewer who can invite. Under Group Money only Group
- * Info opens it; Join Requests' empty state goes straight to the share sheet ([openInvitePeople]),
+ * ([openGroupInvite]). The host sheet is for a viewer who can invite, and only Group Info opens it; Join Requests' empty state goes straight to the share sheet ([openInvitePeople]),
  * as the transcript's Invite People does.
  */
-internal fun inviteOpensHost(shell: NavBarShell, canInvite: Boolean, entry: InviteEntry): Boolean =
-    canInvite && (shell != NavBarShell.GroupMoney || entry == InviteEntry.GroupInfo)
+internal fun inviteOpensHost(canInvite: Boolean, entry: InviteEntry): Boolean =
+    canInvite && entry == InviteEntry.GroupInfo
 
 /**
  * Opens the host's Invite sheet (frame 1m). It returns what to open next and closes, and the next
@@ -198,10 +196,10 @@ internal fun CodeNavigator.openInviteHost(onManageInvites: () -> Unit) {
 
 /**
  * Group Info's share button: the host's Invite sheet for a viewer who can invite, the join link
- * otherwise. These are the sheets it opened before Group Money, in either [shell].
+ * otherwise.
  */
-internal fun CodeNavigator.openGroupInfoInvite(shell: NavBarShell, canInvite: Boolean, onManageInvites: () -> Unit) {
-    if (inviteOpensHost(shell, canInvite, InviteEntry.GroupInfo)) {
+internal fun CodeNavigator.openGroupInfoInvite(canInvite: Boolean, onManageInvites: () -> Unit) {
+    if (inviteOpensHost(canInvite, InviteEntry.GroupInfo)) {
         openInviteHost(onManageInvites)
     } else {
         openGroupInvite()
