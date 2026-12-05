@@ -45,11 +45,15 @@ import androidx.compose.ui.unit.sp
 import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.DesignSystem
+import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.util.resources.icons.CentralIcon
 
-/** The house button styles, iOS's `.filled`, `.subtle`, `.textLink`, `.filled05` and `.icon`. */
+/**
+ * The house button styles, iOS's `.filled`, `.subtle`, `.textLink`, `.filled05` and `.icon`, plus
+ * the tray's destructive capsule.
+ */
 @Immutable
 sealed interface FlipcashButtonStyle {
     /** The screen's next step: an `action` capsule with a `textAction` label. One per screen. */
@@ -66,6 +70,13 @@ sealed interface FlipcashButtonStyle {
 
     /** A leading Central [icon] beside the label in an `actionSecondary` capsule that hugs both. */
     data class Icon(val icon: CentralIcon) : FlipcashButtonStyle
+
+    /**
+     * An action that can't be undone, in the primary's place: a `bannerError` capsule with the
+     * dark scheme's `textMain` label, white in both appearances (iOS's `TrayButtonStyle` for the
+     * destructive role).
+     */
+    data object Destructive : FlipcashButtonStyle
 }
 
 /**
@@ -187,6 +198,14 @@ object FlipcashButtonDefaults {
                 disabledContentColor = disabledLabel,
             )
 
+            FlipcashButtonStyle.Destructive -> ButtonDefaults.buttonColors(
+                containerColor = colors.bannerError,
+                // Black on the red reads weakly in light; the label stays white, as iOS draws it.
+                contentColor = LocalDarkColorScheme.current.textMain,
+                disabledContainerColor = colors.bannerError.copy(alpha = DISABLED_FILL_ALPHA),
+                disabledContentColor = disabledLabel,
+            )
+
             FlipcashButtonStyle.Filled05 -> {
                 val fill = colors.action.copy(alpha = FILLED05_ALPHA)
                 ButtonDefaults.buttonColors(
@@ -268,6 +287,7 @@ internal fun FlipcashButtonCore(
     when (style) {
         FlipcashButtonStyle.Filled,
         FlipcashButtonStyle.Filled05,
+        FlipcashButtonStyle.Destructive,
         -> Button(
             onClick = gatedOnClick,
             modifier = modifier.height(size.height),
@@ -439,6 +459,7 @@ private fun FlipcashButtonPreview() {
             FlipcashButton("Next", Modifier.fillMaxWidth(), enabled = false) {}
             FlipcashButton("Cancel", Modifier.fillMaxWidth(), style = FlipcashButtonStyle.Subtle) {}
             FlipcashButton("View Details", Modifier.fillMaxWidth(), style = FlipcashButtonStyle.Filled05) {}
+            FlipcashButton("Delete", Modifier.fillMaxWidth(), style = FlipcashButtonStyle.Destructive) {}
             FlipcashButton("Accept", size = FlipcashButtonSize.Compact) {}
             FlipcashButton("Share", style = FlipcashButtonStyle.Icon(CentralIcon.shareOs)) {}
             FlipcashButton("Can't Find Your Access Key?", Modifier.fillMaxWidth(), style = FlipcashButtonStyle.TextLink) {}

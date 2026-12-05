@@ -1,0 +1,121 @@
+package com.getcode.navigation.scenes
+
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationSource
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+
+/**
+ * Where a tray's card sits on its sheet. `ui/components`'s `TrayMetrics` holds the same values (its
+ * conformance test checks them); this module can't see it.
+ */
+object TraySheetDefaults {
+    /** The gap the card keeps below the status bar when it is at its tallest. */
+    val TopInset: Dp = 8.dp
+
+    /** The widest a card gets, centred. */
+    val MaxWidth: Dp = 640.dp
+}
+
+/**
+ * A tray's layer on its sheet: [content] (the card) on the screen's bottom edge of a sheet that
+ * draws no surface, edge to edge and centred up to [TraySheetDefaults.MaxWidth]. The card runs down
+ * behind the navigation bar and keeps its own contents above it.
+ *
+ * The keyboard lifts the card by an offset, outside the measure, so the sheet's detent never
+ * follows the keyboard's animation frame by frame; the card's navigation bar strip stays behind the
+ * keyboard. The card is capped so that, lifted, its top still sits [TraySheetDefaults.TopInset]
+ * below the status bar; the cap reads the keyboard's height at
+ * the ends of its animation only, so it changes once per show or hide, and a card taller than it
+ * scrolls its page. A tap beside the card calls [onTapOutside]; one on the card never does.
+ * [onDismiss] is the card's accessibility dismiss action, for TalkBack, Switch Access and Voice
+ * Access; it returns whether the tray started closing.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TraySheetLayer(
+    wrapContent: WrapContentDetent,
+    onTapOutside: (() -> Unit)?,
+    onDismiss: (() -> Boolean)?,
+    content: @Composable () -> Unit,
+) {
+    val currentOnTapOutside by rememberUpdatedState(onTapOutside)
+    val ime = WindowInsets.ime
+    val imeSource = WindowInsets.imeAnimationSource
+    val imeTarget = WindowInsets.imeAnimationTarget
+    val navigation = WindowInsets.navigationBars
+    val sideInsets = navigation.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
+    val statusBars = WindowInsets.statusBars
+    val containerHeight = LocalWindowInfo.current.containerSize.height
+    Box(
+        modifier = with(wrapContent) { Modifier.fillMaxWidth().content(alignBottom = true) }
+            .pointerInput(Unit) { detectTapGestures { currentOnTapOutside?.invoke() } }
+            .windowInsetsPadding(sideInsets)
+            .offset {
+                IntOffset(0, -(ime.getBottom(this) - navigation.getBottom(this)).coerceAtLeast(0))
+            },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Box(
+            Modifier
+                .widthIn(max = TraySheetDefaults.MaxWidth)
+                .fillMaxWidth()
+                .layout { measurable, constraints ->
+                    val keyboard = maxOf(imeSource.getBottom(this), imeTarget.getBottom(this))
+                    val cap = trayCardMaxHeight(
+                        containerHeight = containerHeight,
+                        statusBarsTop = statusBars.getTop(this),
+                        keyboardLift = (keyboard - navigation.getBottom(this)).coerceAtLeast(0),
+                        topInset = TraySheetDefaults.TopInset.roundToPx(),
+                    )
+                    val maxHeight = minOf(constraints.maxHeight, cap).coerceAtLeast(constraints.minHeight)
+                    val placeable = measurable.measure(constraints.copy(maxHeight = maxHeight))
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
+                // Swallows taps on the card so they never reach the tap-outside handler.
+                .pointerInput(Unit) { detectTapGestures { } }
+                .then(
+                    if (onDismiss != null) Modifier.semantics { dismiss { onDismiss() } } else Modifier
+                ),
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * The tallest a tray's card may be, in pixels, so that sitting on the screen's bottom edge and
+ * lifted by [keyboardLift], its top stays [topInset] below [statusBarsTop].
+ */
+internal fun trayCardMaxHeight(
+    containerHeight: Int,
+    statusBarsTop: Int,
+    keyboardLift: Int,
+    topInset: Int,
+): Int = (containerHeight - statusBarsTop - keyboardLift - topInset).coerceAtLeast(0)

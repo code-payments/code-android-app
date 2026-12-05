@@ -63,6 +63,12 @@ import com.getcode.util.resources.ic_central_invite
 import com.getcode.util.resources.ic_central_key_1
 import com.getcode.util.resources.ic_central_kik_code
 import com.getcode.util.resources.ic_central_kik_code_filled
+import com.getcode.util.resources.ic_central_light_bell_2_off
+import com.getcode.util.resources.ic_central_light_bell_off
+import com.getcode.util.resources.ic_central_light_circle_check
+import com.getcode.util.resources.ic_central_light_circle_info
+import com.getcode.util.resources.ic_central_light_exclamation_circle
+import com.getcode.util.resources.ic_central_light_lock
 import com.getcode.util.resources.ic_central_lightning_bolt
 import com.getcode.util.resources.ic_central_lightning_bolt_off
 import com.getcode.util.resources.ic_central_lock
@@ -88,10 +94,15 @@ import org.jetbrains.compose.resources.DrawableResource
 /**
  * The Central icon set (2 px stroke, rounded, 24 viewport), one entry per case of iOS's `Icon`
  * enum under the same name. [rawValue] is the iOS asset path and the shared tokens' `icons.names`
- * value; [res] is the `ic_central_*` vector, tinted by whoever draws it.
+ * value; [res] is the `ic_central_*` vector, tinted by whoever draws it. [light] is the 1.5 px
+ * `ic_central_light_*` vector (iOS's `central-light` asset), only for the glyphs a tray shows large.
  */
 @Suppress("EnumEntryName", "ktlint:standard:enum-entry-name-case")
-enum class CentralIcon(val rawValue: String, val res: DrawableResource) {
+enum class CentralIcon(
+    val rawValue: String,
+    val res: DrawableResource,
+    val light: DrawableResource? = null,
+) {
     airplane("central/Airplane", Res.drawable.ic_central_airplane),
     archive("central/Archive", Res.drawable.ic_central_archive),
     arrowBoxLeft("central/ArrowBoxLeft", Res.drawable.ic_central_arrow_box_left),
@@ -110,8 +121,8 @@ enum class CentralIcon(val rawValue: String, val res: DrawableResource) {
     at("central/At", Res.drawable.ic_central_at),
     banknote1("central/Banknote1", Res.drawable.ic_central_banknote_1),
     bell2("central/Bell2", Res.drawable.ic_central_bell_2),
-    bell2Off("central/Bell2Off", Res.drawable.ic_central_bell_2_off),
-    bellOff("central/BellOff", Res.drawable.ic_central_bell_off),
+    bell2Off("central/Bell2Off", Res.drawable.ic_central_bell_2_off, Res.drawable.ic_central_light_bell_2_off),
+    bellOff("central/BellOff", Res.drawable.ic_central_bell_off, Res.drawable.ic_central_light_bell_off),
     bezierCurve("central/BezierCurve", Res.drawable.ic_central_bezier_curve),
     bubbleAlert("central/BubbleAlert", Res.drawable.ic_central_bubble_alert),
     bubbleCrossed("central/BubbleCrossed", Res.drawable.ic_central_bubble_crossed),
@@ -126,8 +137,8 @@ enum class CentralIcon(val rawValue: String, val res: DrawableResource) {
     chevronLeftMedium("central/ChevronLeftMedium", Res.drawable.ic_central_chevron_left_medium),
     chevronRightMedium("central/ChevronRightMedium", Res.drawable.ic_central_chevron_right_medium),
     circleBanSign("central/CircleBanSign", Res.drawable.ic_central_circle_ban_sign),
-    circleCheck("central/CircleCheck", Res.drawable.ic_central_circle_check),
-    circleInfo("central/CircleInfo", Res.drawable.ic_central_circle_info),
+    circleCheck("central/CircleCheck", Res.drawable.ic_central_circle_check, Res.drawable.ic_central_light_circle_check),
+    circleInfo("central/CircleInfo", Res.drawable.ic_central_circle_info, Res.drawable.ic_central_light_circle_info),
     circleMinus("central/CircleMinus", Res.drawable.ic_central_circle_minus),
     circlePerson("central/CirclePerson", Res.drawable.ic_central_circle_person),
     circlePlus("central/CirclePlus", Res.drawable.ic_central_circle_plus),
@@ -138,7 +149,7 @@ enum class CentralIcon(val rawValue: String, val res: DrawableResource) {
     crossMedium("central/CrossMedium", Res.drawable.ic_central_cross_medium),
     dotGrid1x3Horizontal("central/DotGrid1x3Horizontal", Res.drawable.ic_central_dot_grid_1x3_horizontal),
     emojiAddReaction("central/EmojiAddReaction", Res.drawable.ic_central_emoji_add_reaction),
-    exclamationCircle("central/ExclamationCircle", Res.drawable.ic_central_exclamation_circle),
+    exclamationCircle("central/ExclamationCircle", Res.drawable.ic_central_exclamation_circle, Res.drawable.ic_central_light_exclamation_circle),
     exclamationTriangle("central/ExclamationTriangle", Res.drawable.ic_central_exclamation_triangle),
     fileBend("central/FileBend", Res.drawable.ic_central_file_bend),
     fileDownload("central/FileDownload", Res.drawable.ic_central_file_download),
@@ -155,7 +166,7 @@ enum class CentralIcon(val rawValue: String, val res: DrawableResource) {
     kikCodeFilled("central/KikCodeFilled", Res.drawable.ic_central_kik_code_filled),
     lightningBolt("central/LightningBolt", Res.drawable.ic_central_lightning_bolt),
     lightningBoltOff("central/LightningBoltOff", Res.drawable.ic_central_lightning_bolt_off),
-    lock("central/Lock", Res.drawable.ic_central_lock),
+    lock("central/Lock", Res.drawable.ic_central_lock, Res.drawable.ic_central_light_lock),
     magnifyingGlass("central/MagnifyingGlass", Res.drawable.ic_central_magnifying_glass),
     paperPlaneTopRight("central/PaperPlaneTopRight", Res.drawable.ic_central_paper_plane_top_right),
     pencil2("central/Pencil2", Res.drawable.ic_central_pencil_2),
