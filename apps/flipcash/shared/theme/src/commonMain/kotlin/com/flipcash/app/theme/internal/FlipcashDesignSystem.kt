@@ -57,27 +57,35 @@ object Flipcash2ColorSpec {
         stops = listOf(0f, 1f)
     )
 
-    /** The transcript in the dark appearance. Chat v2 (PR 09) moves it to the tokens' values. */
+    /**
+     * The transcript in the dark appearance: iOS chat v2's opaque received gray and blue sent tint,
+     * with no bubble borders, and the rest of its `ChatStyle` palette from the shared tokens.
+     */
     val chatColors = ChatColors(
-        incomingBubble = Bubble(
-            background = Color.White.copy(alpha = 0.05f),
-            border = Color.White.copy(alpha = 0.03f),
-        ),
-        outgoingBubble = Bubble(
-            background = Color.White.copy(alpha = 0.10f),
-            border = Color.White.copy(alpha = 0.03f),
-        ),
+        incomingBubble = Bubble(background = Color(0xFF232325), border = Color.Transparent),
+        outgoingBubble = Bubble(background = Color(0x520A84FF), border = Color.Transparent),
         typingIndicator = TypingIndicator(
-            background = Color.White.copy(alpha = 0.02f),
-            border = Color.White.copy(alpha = 0.03f),
+            background = Color(0xFF232325),
+            border = Color.Transparent,
             dots = Color.White.copy(alpha = 0.30f),
-        )
+        ),
+        sentText = Color(0xFFE0F0FF),
+        secondaryText = Color(0x99EBEBF5),
+        accent = Color(0xFF0A84FF),
+        accentTint = Color(0x290A84FF),
+        accentRing = Color(0x800A84FF),
+        quiet = Color(0x80FFFFFF),
+        avatarStroke = Color(0x0DFFFFFF),
+        replyIcon = Color(0x66FFFFFF),
+        mentionText = Color(0xC4FFFFFF),
+        cardFill = Color(0xFF1C1C1E),
+        pillFill = Color(0x17FFFFFF),
     )
 
     /**
      * The transcript in the light appearance: iOS chat v2's opaque received gray and blue sent
      * tint, with no bubble borders. The typing row reads the received fill, and its dots are the
-     * received text at 30%, as iOS draws them. Values only; chat v2 (PR 09) draws with them.
+     * received text at 30%, as iOS draws them. The app draws them from PR 16 on.
      */
     val lightChatColors = ChatColors(
         incomingBubble = Bubble(background = Color(0xFFE9E9EB), border = Color.Transparent),
@@ -86,7 +94,18 @@ object Flipcash2ColorSpec {
             background = Color(0xFFE9E9EB),
             border = Color.Transparent,
             dots = Color.Black.copy(alpha = 0.30f),
-        )
+        ),
+        sentText = Color(0xFF001A40),
+        secondaryText = Color(0xCC3C3C43),
+        accent = Color(0xFF0062CC),
+        accentTint = Color(0x1A007AFF),
+        accentRing = Color(0x80007AFF),
+        quiet = Color(0x99000000),
+        avatarStroke = Color(0x0D000000),
+        replyIcon = Color(0x80000000),
+        mentionText = Color(0xC4000000),
+        cardFill = Color(0xFFF2F2F7),
+        pillFill = Color(0x1F767680),
     )
 }
 

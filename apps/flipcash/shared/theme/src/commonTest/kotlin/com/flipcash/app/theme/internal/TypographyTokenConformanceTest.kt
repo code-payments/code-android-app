@@ -40,7 +40,7 @@ class TypographyTokenConformanceTest {
     )
     private val noRole = mapOf(
         "appBarButton" to "the M3 top app bar's title style owns it",
-        "ChatStyle.body" to "chat v2 (PR 09) adds the bubble body style",
+        "ChatStyle.body" to "chat-ui's ChatStyle.body, a textBody copy at 17/22; ChatStyleTokenConformanceTest holds it to the token",
     )
 
     /** Android's Roboto line heights in sp, about 1.25-1.3x the size; null is the font's own line. */

@@ -2,6 +2,7 @@ package com.flipcash.shared.chat.ui
 
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -16,9 +17,13 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.getcode.theme.CodeTheme
 
 /**
  * How a mention is drawn: a rounded pill behind the handle, so it reads as a person rather than a
@@ -28,15 +33,50 @@ internal object MentionPill {
     val fill = Color.White.copy(alpha = 0.14f)
 
     /** How far the pill reaches past the handle's letters, each side. */
-    val padding = 6.dp
+    val padding = 5.75.dp
 
-    /** The space between the pill and the neighbouring words. */
-    val gap = 3.dp
-
-    val cornerRadius = 6.dp
+    /** The space between the pill and the neighbouring words: none, the words' own space is enough. */
+    val gap = 0.dp
 
     /** The room held open either side of the handle: the pill's padding, then the gap. */
     val spacing = padding + gap
+
+    /** Roboto's cap height and its line (ascent plus descent), as fractions of the size. */
+    private const val CAP_HEIGHT_EM = 0.711f
+    private const val LINE_EM = 1.172f
+
+    /**
+     * How far a handle rises off the body's baseline, as a fraction of its own size: enough to
+     * centre its capitals on the body's, plus [nudge]. All three lengths share one unit.
+     */
+    fun baselineShift(bodySize: Float, mentionSize: Float, nudge: Float): Float =
+        ((bodySize - mentionSize) * CAP_HEIGHT_EM / 2f + nudge) / mentionSize
+
+    /** The pill's height for a handle [mentionSize] px tall: its own line, not the body's. */
+    fun height(mentionSize: Float): Float = mentionSize * LINE_EM
+
+    /** How far above the baseline its handle sits on the pill's centre lies: the shift, then half the capitals. */
+    fun centreAboveBaseline(bodySize: Float, mentionSize: Float, nudge: Float): Float =
+        baselineShift(bodySize, mentionSize, nudge) * mentionSize + mentionSize * CAP_HEIGHT_EM / 2f
+}
+
+/**
+ * A handle's letters in a bubble whose body is [ChatStyle.body]: [ChatStyle.mentionSize] SemiBold
+ * in [com.getcode.theme.ChatColors.mentionText], raised so its capitals centre on the body's.
+ */
+@Composable
+internal fun mentionSpanStyle(): SpanStyle {
+    val body = ChatStyle.body.fontSize.value
+    val size = ChatStyle.mentionSize.value
+    return SpanStyle(
+        color = CodeTheme.colors.chat.mentionText,
+        fontSize = ChatStyle.mentionSize,
+        fontWeight = FontWeight.SemiBold,
+        baselineShift = BaselineShift(
+            MentionPill.baselineShift(body, size, ChatStyle.mentionBaselineNudge.value),
+        ),
+        textDecoration = TextDecoration.None,
+    )
 }
 
 /**
@@ -123,10 +163,16 @@ internal fun mentionSpacingContent(density: Density): Pair<String, InlineTextCon
     ) { }
 
 /**
- * The pill behind each line [handle] covers: its letters plus [MentionPill.padding] each side, the
- * line's full height. A handle that wraps gets a pill per line, as on iOS.
+ * The pill behind each line [handle] covers: its letters plus [padding] each side, [height] tall and
+ * centred [centreAboveBaseline] above the line's baseline, so it fits the handle's own type rather
+ * than the body's line. A handle that wraps gets a pill per line, as on iOS.
  */
-internal fun TextLayoutResult.mentionPillRects(handle: TextRange, padding: Float): List<Pair<Offset, Size>> {
+internal fun TextLayoutResult.mentionPillRects(
+    handle: TextRange,
+    padding: Float,
+    height: Float,
+    centreAboveBaseline: Float,
+): List<Pair<Offset, Size>> {
     if (handle.collapsed || handle.end > layoutInput.text.length) return emptyList()
     val firstLine = getLineForOffset(handle.start)
     val lastLine = getLineForOffset(handle.end - 1)
@@ -136,16 +182,21 @@ internal fun TextLayoutResult.mentionPillRects(handle: TextRange, padding: Float
         if (from >= until) return@mapNotNull null
         val left = getBoundingBox(from).left - padding
         val right = getBoundingBox(until - 1).right + padding
-        val top = getLineTop(line)
-        Offset(left, top) to Size(right - left, getLineBottom(line) - top)
+        val top = getLineBaseline(line) - centreAboveBaseline - height / 2f
+        Offset(left, top) to Size(right - left, height)
     }
 }
 
+/** Draws a capsule behind each of [handles], sized to [ChatStyle.mentionSize] in a [ChatStyle.body] line. */
 internal fun DrawScope.drawMentionPills(layout: TextLayoutResult, handles: List<TextRange>) {
     val padding = MentionPill.padding.toPx()
-    val radius = CornerRadius(MentionPill.cornerRadius.toPx())
+    val bodyPx = ChatStyle.bodySize.toPx()
+    val mentionPx = ChatStyle.mentionSize.toPx()
+    val height = MentionPill.height(mentionPx)
+    val centre = MentionPill.centreAboveBaseline(bodyPx, mentionPx, ChatStyle.mentionBaselineNudge.toPx())
+    val radius = CornerRadius(height / 2f)
     handles.forEach { handle ->
-        layout.mentionPillRects(handle, padding).forEach { (topLeft, size) ->
+        layout.mentionPillRects(handle, padding, height, centre).forEach { (topLeft, size) ->
             drawRoundRect(color = MentionPill.fill, topLeft = topLeft, size = size, cornerRadius = radius)
         }
     }

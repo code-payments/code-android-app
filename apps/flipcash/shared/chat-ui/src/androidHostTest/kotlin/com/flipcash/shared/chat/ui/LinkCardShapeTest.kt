@@ -1,6 +1,7 @@
 package com.flipcash.shared.chat.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -111,16 +112,12 @@ class LinkCardShapeTest {
     }
 
     @Test
-    fun `positions in a run give a card different corners`() {
-        // Guards the comparison above: if every position resolved to the same outline, matching
-        // bubbleShape would prove nothing.
-        val shapes = mutableListOf<Shape>()
-        composeTestRule.setContent {
-            DesignSystem {
-                BubblePosition.entries.forEach { shapes += bubbleShape(it, isFromSelf = true) }
-            }
+    fun `every position in a run gives a card chat v2's one radius`() {
+        // Chat v2 joins a run at the same radius as its outer corners, so the comparison above holds
+        // a card to that one outline wherever it sits.
+        val shapes = BubblePosition.entries.flatMap { position ->
+            listOf(true, false).map { isFromSelf -> bubbleShape(position, isFromSelf) }
         }
-        composeTestRule.waitForIdle()
-        assertEquals(BubblePosition.entries.size, shapes.distinct().size)
+        assertEquals(listOf<Shape>(RoundedCornerShape(ChatStyle.bubbleRadius)), shapes.distinct())
     }
 }

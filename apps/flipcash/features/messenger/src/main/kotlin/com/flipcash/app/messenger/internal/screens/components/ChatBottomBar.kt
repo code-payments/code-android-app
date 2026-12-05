@@ -3,8 +3,6 @@ package com.flipcash.app.messenger.internal.screens.components
 import android.net.Uri
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.activity.compose.BackHandler
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -29,7 +27,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,10 +44,6 @@ import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -90,6 +83,7 @@ import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
 import com.flipcash.shared.chat.ui.ChatAnimations
+import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.balanceRequirement
@@ -108,9 +102,7 @@ import com.getcode.ui.components.chat.ChatInputSubmit
 import com.getcode.ui.core.drawWithGradient
 import com.getcode.ui.core.measured
 import com.getcode.ui.utils.rememberKeyboardController
-import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.hazeBlur
 
 /** The ramp's shape: clear for most of its height, then a late rise into the background. */
 private val ComposerFadeCurve = CubicBezierEasing(0.42f, 0.18f, 0.17f, 1.04f)
@@ -226,7 +218,6 @@ internal fun UserControlBottomBar(
     val focusRequester = remember { FocusRequester() }
     var buttonHeight by remember { mutableStateOf(0.dp) }
     var mentionListHeight by remember { mutableStateOf(0.dp) }
-    val material = chatGlassMaterial()
 
     // The attach menu and the camera are one surface over the keyboard, which stays up behind it.
     var attachPhase by remember { mutableStateOf(AttachPhase.Collapsed) }
@@ -435,8 +426,6 @@ internal fun UserControlBottomBar(
                             Row {
                                 SendCashButton(
                                     state = state,
-                                    hazeState = hazeState,
-                                    hazeMaterial = material,
                                     onClick = {
                                         keyboard.hideIfVisible {
                                             dispatch(ChatViewModel.Event.OnSendCash)
@@ -476,9 +465,10 @@ internal fun UserControlBottomBar(
                                     }
                                 }
                                 ChatInput(
-                                    modifier = Modifier
-                                        .testTag("chat_message_input")
-                                        .hazeBlur(HazeInput.Sources(hazeState), material),
+                                    modifier = Modifier.testTag("chat_message_input"),
+                                    containerColor = ChatInputDefaults.TonalContainer,
+                                    rim = null,
+                                    textStyle = ChatStyle.body,
                                     outside = if (state.editing != null) cancelEdit else null,
                                     trailingOutside = if (state.editing == null) sendCash else null,
                                     focusRequester = focusRequester,
@@ -507,7 +497,7 @@ internal fun UserControlBottomBar(
                                                             scaleY = scale
                                                         }
                                                         .clip(CircleShape)
-                                                        .background(Color.White.copy(alpha = 0.1f), CircleShape)
+                                                        .background(CodeTheme.colors.fillSubtle, CircleShape)
                                                         .clickable {
                                                             attachPhase = if (attachPhase == AttachPhase.Menu) {
                                                                 AttachPhase.Collapsed
@@ -677,17 +667,16 @@ private fun CancelEditButton(onClick: () -> Unit) {
         modifier = Modifier
             .size(ChatInputDefaults.OutsideSize)
             .clip(shape)
-            .background(ChatInputDefaults.ContainerColor, shape)
-            .border(CodeTheme.dimens.border, ChatInputDefaults.RimBrush, shape)
+            .background(ChatInputDefaults.TonalContainer, shape)
             .clickable(onClick = onClick)
             .testTag("chat_cancel_edit"),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = Icons.Outlined.Close,
+        FlipcashIcon(
+            icon = CentralIcon.crossMedium,
             contentDescription = stringResource(R.string.action_cancelEdit),
-            tint = Color.White,
-            modifier = Modifier.requiredSize(CodeTheme.dimens.staticGrid.x5),
+            size = 22.dp,
+            tint = CodeTheme.colors.textMain,
         )
     }
 }

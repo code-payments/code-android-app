@@ -24,10 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -42,19 +39,19 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import com.getcode.theme.DesignSystem
 import com.getcode.theme.extraSmall
 import com.getcode.theme.inputColors
-import com.getcode.ui.components.R
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -97,11 +94,10 @@ import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.getcode.ui.utils.rememberKeyboardController
 import kotlin.math.roundToInt
@@ -200,7 +196,7 @@ internal fun composerMetrics(): ComposerMetrics {
         stackedTextInset = 14.dp,
         stackedTextTopInset = 16.dp,
         stackedTextGap = 8.dp,
-        controlSpacing = grid.x2,
+        controlSpacing = 12.dp,
         outsideSpacing = ChatInputDefaults.OutsideSpacing,
     )
 }
@@ -301,6 +297,10 @@ fun ChatInput(
     state: TextFieldState = rememberTextFieldState(),
     focusRequester: FocusRequester = remember { FocusRequester() },
     containerColor: Color = ChatInputDefaults.ContainerColor,
+    // The 1dp edge over a glass fill. Null for none, as on a tonal surface, which needs no edge.
+    rim: Brush? = ChatInputDefaults.RimBrush,
+    // The draft's type, and the hint's. Its colour is the composer's own.
+    textStyle: TextStyle = ChatInputDefaults.DraftStyle,
     submit: ChatInputSubmit,
     // Whether something other than text is waiting to be sent (staged photos), which shows the send
     // control with an empty field.
@@ -319,11 +319,7 @@ fun ChatInput(
     // Null for none.
     trailingOutside: (@Composable () -> Unit)? = null,
 ) {
-    val textStyle = CodeTheme.typography.textMedium.copy(
-        fontSize = 16.sp,
-        fontWeight = FontWeight.Medium,
-        color = CodeTheme.colors.textMain,
-    )
+    val textStyle = textStyle.copy(color = CodeTheme.colors.textMain)
     val hasText = state.text.isNotEmpty()
     val sendVisible = hasText || hasAttachments || submit is ChatInputSubmit.Action
     val sendSpec = spring<Float>(dampingRatio = 0.66f, stiffness = 4000f)
@@ -457,7 +453,7 @@ fun ChatInput(
                 }
                 .then(modifier)
                 .background(containerColor, shape)
-                .border(CodeTheme.dimens.border, ChatInputDefaults.RimBrush, shape)
+                .then(if (rim != null) Modifier.border(CodeTheme.dimens.border, rim, shape) else Modifier)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -707,6 +703,9 @@ private class ComposerMeasurePolicy(
     }
 }
 
+/** The send and confirm-edit glyphs, iOS chat v2's `ChatStyle.sendIconSize`. */
+private val SendGlyphSize = 20.dp
+
 @Composable
 private fun SendGlyph(submit: ChatInputSubmit) {
     // The button stays put and only its glyph changes, so entering and leaving edit
@@ -746,20 +745,18 @@ private fun SendGlyph(submit: ChatInputSubmit) {
                 }
             }
         } else if (target is ChatInputSubmit.ConfirmEdit) {
-            Icon(
-                modifier = Modifier
-                    .testTag("chat_confirm_edit_icon")
-                    .size(CodeTheme.dimens.staticGrid.x4),
-                imageVector = Icons.Rounded.Check,
+            FlipcashIcon(
+                icon = CentralIcon.checkmark1,
+                modifier = Modifier.testTag("chat_confirm_edit_icon"),
+                size = SendGlyphSize,
                 tint = Color.Black,
                 contentDescription = "Confirm edit",
             )
         } else {
-            Icon(
-                modifier = Modifier
-                    .testTag("chat_send_icon")
-                    .size(CodeTheme.dimens.staticGrid.x4),
-                painter = painterResource(R.drawable.ic_arrow_up),
+            FlipcashIcon(
+                icon = CentralIcon.arrowUp,
+                modifier = Modifier.testTag("chat_send_icon"),
+                size = SendGlyphSize,
                 tint = Color.Black,
                 contentDescription = "Send message",
             )

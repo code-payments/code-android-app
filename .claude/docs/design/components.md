@@ -149,7 +149,7 @@ I need a list item
 
 | Component | File | Use when | Notes |
 |---|---|---|---|
-| `ChatInput`, `ChatInputDefaults` | `A/components/chat/ChatInput.kt`, `C/components/chat/ChatInputDefaults.kt` | the composer | becomes a tonal surface in 09 |
+| `ChatInput`, `ChatInputDefaults` | `A/components/chat/ChatInput.kt`, `C/components/chat/ChatInputDefaults.kt` | the composer | in the chat, a tonal surface: it passes `ChatInputDefaults.TonalContainer`, `rim = null` and `ChatStyle.body` as its `textStyle`. The defaults (`ContainerColor` fill, `RimBrush` rim) stay for the share picker and the invite sheet, and `glassMaterial()` for the glass surfaces over the transcript (pin bar, join requests, mention list) |
 | `TypingIndicator`, `TypingDots` | `C/components/chat/TypingIndicator.kt` | someone is typing | |
 | `DateBubble`, `UnreadSeparator` | `C/components/chat/DateBubble.kt`, `A/components/chat/UnreadSeparator.kt` | breaks in a transcript | |
 | `MessageNodeDefaults` | `C/components/chat/MessageNodeDefaults.kt` | bubble shapes | |
@@ -191,6 +191,7 @@ Pieces the agents will meet that live elsewhere:
 - `libs/messaging/.../BottomBarManager.kt`, `TopBarManager.kt`: the dialog and banner seams.
 - `apps/flipcash/shared/chat-ui/.../ChatAnimations.kt`: the chat springs, each cross-referenced to its iOS spring.
 - `apps/flipcash/shared/chat-ui/.../ChatListRow.kt` and `ChatRowContent.kt`: the conversation row (iOS RecipientRow v2). `ChatListRowMetrics` (avatar 52, gap 12, insets 20/14, subtitle gap 3) is the column every conversation row and the Archived row share. `ChatRowTrailing` is the time (14sp Regular, `unreadIndicator` while unread) and an `UnreadDot` (9 dp), never a count: the Chats tab's badge carries it. `SubtitleText` is 14sp Regular at 0.16 tracking, two lines, cross-fading on change through `ChatAnimations.rowSubtitleFade` (200 ms easeInOut). `formatLastActivity` is the time today, Yesterday, a short weekday within the week, then a short month and day with no year.
+- `apps/flipcash/shared/chat-ui/.../ChatStyle.kt`: the transcript's values, iOS chat v2's `ChatStyle`: bubble radius, padding and `body` type (17/400/22), sender fills and ink, row gaps and inset, the group gutter and avatar, the money card, reaction pills and mentions. Its colours read `CodeTheme.colors.chat` (`ChatColors`). Every transcript surface reads its values here rather than a literal; `ChatStyleTokenConformanceTest` holds it to the tokens' `chat` block.
 - `apps/flipcash/shared/theme/.../FlipcashPreview.kt`: `FlipcashThemeWrapper` for previews.
 
 ## Planned by the redesign stack
@@ -200,7 +201,6 @@ Not in the code yet. Each PR moves its rows into the catalog above.
 | PR | Component | Where | Replaces |
 |---|---|---|---|
 | 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
-| 09 | `ChatStyle` | `apps/flipcash/shared/chat-ui` | per-file chat literals |
 | 10 | `Tray`, `TrayPage`, `TrayActionBar`, `TrayCloseButton`, `TrayIcon`, `TrayOptionRow`, `TrayFlow`, `TrayMetrics`, `TrayMotion`, `TrayStyle` | `ui/components/.../tray/` | a floating card on the in-window sheet seam, inset above the navigation bar and keyboard, its corners concentric with the display's |
 | 11 | Trays for every `BottomBarManager` message | `BottomBarContainer.kt` | the `BottomBarView` body; the manager API is unchanged |
 | 12 | `SlideToConfirm` internals | `A/components/SlideToConfirm.kt` | the current track and thumb |

@@ -94,7 +94,6 @@ internal fun ComposerAccessoryStack(
                 ComposerReplyStrip(
                     quote = quote,
                     onDismiss = { dispatch(ChatViewModel.Event.CancelReply) },
-                    hazeState = hazeState,
                     modifier = Modifier
                         // Inset to the composer row's own margins, so the card's edges line up
                         // with the field it sits above, and narrows with it.
