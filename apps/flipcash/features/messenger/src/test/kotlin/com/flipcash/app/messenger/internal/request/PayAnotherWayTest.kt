@@ -10,7 +10,9 @@ import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.shared.chat.ChatDraft
+import com.flipcash.shared.chat.ChatDraftReply
 import com.flipcash.shared.chat.ChatDraftSnapshot
+import com.flipcash.shared.chat.ChatDraftSnippet
 import com.flipcash.shared.chat.ChatDraftStore
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -131,6 +133,19 @@ class PayAnotherWayTest {
         PayAnotherWay.destination(dm(), existingDm = existing, drafts = store)
 
         assertEquals("see you at 5", store.saved[existing]?.text)
+    }
+
+    @Test
+    fun `an existing DM keeps the reply target of a draft that has no text yet`() = runTest {
+        val store = FakeDrafts()
+        val existing = ChatId(ByteArray(32) { 5 })
+        val reply = ChatDraftReply(messageId = 7L, authorName = "Sam", snippet = ChatDraftSnippet.Text("on my way"))
+        store.save(existing, ChatDraftSnapshot(text = "", replyTarget = reply))
+
+        PayAnotherWay.destination(dm(), existingDm = existing, drafts = store)
+
+        assertEquals(dm().draft, store.saved[existing]?.text)
+        assertEquals(reply, store.saved[existing]?.replyTarget)
     }
 
     // Start

@@ -52,7 +52,7 @@ internal object PayAnotherWay {
     /**
      * Where Pay Another Way goes. With no DM yet it opens the pending one. With one, it opens that
      * chat with the keyboard up and the draft in its composer, keeping a draft the payer had
-     * already typed there.
+     * already typed there, and the reply target of one that had no text yet.
      */
     suspend fun destination(
         dm: AppRoute.Messaging.PendingDm,
@@ -60,8 +60,10 @@ internal object PayAnotherWay {
         drafts: ChatDraftStore,
     ): AppRoute {
         if (existingDm == null) return dm
-        if (drafts.load(existingDm)?.text.isNullOrBlank()) {
-            drafts.save(existingDm, ChatDraftSnapshot(text = dm.draft, replyTarget = null))
+        val existing = drafts.load(existingDm)
+        if (existing?.text.isNullOrBlank()) {
+            // A draft that is only a reply strip keeps its target: the payer still means to answer it.
+            drafts.save(existingDm, ChatDraftSnapshot(text = dm.draft, replyTarget = existing?.replyTarget))
         }
         return AppRoute.Messaging.Chat(
             identifier = ChatIdentifier.ByChatId(existingDm),
