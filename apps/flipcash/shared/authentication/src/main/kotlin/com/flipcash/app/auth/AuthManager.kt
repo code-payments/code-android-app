@@ -74,11 +74,10 @@ class AuthManager @Inject constructor(
     private val analytics: FlipcashAnalytics,
 ) : CoroutineScope by CoroutineScope(dispatchers.IO) {
 
-    // The two values isGroupMoneyOnboardingOpen reads. The controller hands back a new flow on
-    // each call that starts at its default and catches up with DataStore a moment later, so these
-    // are taken once, at construction, and are current by the time the intro screen takes a tap.
+    // The value isGroupMoneyOnboardingOpen reads. The controller hands back a new flow on each
+    // call that starts at its default and catches up with DataStore a moment later, so it is
+    // taken once, at construction, and is current by the time the intro screen takes a tap.
     private val groupMoneyUiFlag: StateFlow<Boolean> = featureFlags.observe(FeatureFlag.GroupMoneyUi)
-    private val betaOverride: StateFlow<Boolean> = featureFlags.observeOverride()
 
     init {
         // Persist onboarding completion when the composable transitions Onboarding → Ready.
@@ -252,11 +251,10 @@ class AuthManager @Inject constructor(
 
     /**
      * Whether a new account gets the Group Money onboarding (phone, code, email and name, with no
-     * access key screen). Read once, at the Create tap. This is `NavBarShell.resolve`'s rule
-     * without staff standing, which is not known before sign-in: the Group Money flag and the
-     * device beta override.
+     * access key screen). Read once, at the Create tap. This is `NavBarShell.resolve`'s rule:
+     * the Group Money flag.
      */
-    fun isGroupMoneyOnboardingOpen(): Boolean = groupMoneyUiFlag.value && betaOverride.value
+    fun isGroupMoneyOnboardingOpen(): Boolean = groupMoneyUiFlag.value
 
     suspend fun onAccountPurchased(): Result<Unit> {
         trace(tag = "Onboarding", message = "Finalizing account purchase", type = TraceType.Process)

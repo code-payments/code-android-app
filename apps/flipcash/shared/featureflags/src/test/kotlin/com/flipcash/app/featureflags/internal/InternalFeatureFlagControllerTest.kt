@@ -49,16 +49,16 @@ class InternalFeatureFlagControllerTest {
     }
 
     @Test
-    fun `clearing flags restored from a backup still clears the override and Group Money`() =
+    fun `clearing flags restored from a backup clears the override and returns Group Money to its default`() =
         runTest(dispatcher) {
             controller.enableBetaFeatures()
-            controller.set(FeatureFlag.GroupMoneyUi, true)
+            controller.set(FeatureFlag.GroupMoneyUi, false)
             testScheduler.advanceUntilIdle()
 
             controller.clearRestoredFlags()
             testScheduler.advanceUntilIdle()
 
             assertFalse(controller.getOverride())
-            assertFalse(controller.get(FeatureFlag.GroupMoneyUi))
+            assertTrue(controller.get(FeatureFlag.GroupMoneyUi))
         }
 }

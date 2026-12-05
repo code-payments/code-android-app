@@ -224,51 +224,43 @@ class HeadlessAccessKeyStepTest {
     // StateFlow on each call that starts at its default and catches up with DataStore later. A
     // flow made at the Create tap is still at its default, so a gate that called observe() there
     // was closed on every device.
-    private fun gate(groupMoneyUi: Boolean, betaOverride: Boolean): Boolean {
+    private fun gate(groupMoneyUi: Boolean): Boolean {
         val flagFlows = mutableListOf<MutableStateFlow<Boolean>>()
-        val overrideFlows = mutableListOf<MutableStateFlow<Boolean>>()
         every { featureFlags.observe(FeatureFlag.GroupMoneyUi) } answers {
             MutableStateFlow(FeatureFlag.GroupMoneyUi.default).also(flagFlows::add)
         }
-        every { featureFlags.observeOverride() } answers { MutableStateFlow(false).also(overrideFlows::add) }
 
         val authManager = newAuthManager() // app start
         // DataStore loads; only the flows made so far catch up.
         flagFlows.forEach { it.value = groupMoneyUi }
-        overrideFlows.forEach { it.value = betaOverride }
 
         return authManager.isGroupMoneyOnboardingOpen() // the Create tap
     }
 
     @Test
-    fun `the onboarding gate is open only with the group money flag and the beta override`() {
-        assertTrue(gate(groupMoneyUi = true, betaOverride = true))
+    fun `the onboarding gate is open with the group money flag, whatever the beta override`() {
+        assertTrue(gate(groupMoneyUi = true))
     }
 
     @Test
-    fun `the onboarding gate is closed without either one`() {
-        assertFalse(gate(groupMoneyUi = true, betaOverride = false))
-        assertFalse(gate(groupMoneyUi = false, betaOverride = true))
-        assertFalse(gate(groupMoneyUi = false, betaOverride = false))
+    fun `the onboarding gate is closed once the stored flag is off`() {
+        assertFalse(gate(groupMoneyUi = false))
     }
 
-    // A tester turns both on in Settings, logs out and taps Create without restarting the app.
+    // A tester turns it on in Settings, logs out and taps Create without restarting the app.
     // The held flows keep collecting DataStore, so the tap must read them then, not at start.
     @Test
     fun `the onboarding gate follows a toggle made after the app started`() {
-        val flagFlow = MutableStateFlow(FeatureFlag.GroupMoneyUi.default)
-        val overrideFlow = MutableStateFlow(false)
+        val flagFlow = MutableStateFlow(false)
         every { featureFlags.observe(FeatureFlag.GroupMoneyUi) } returns flagFlow
-        every { featureFlags.observeOverride() } returns overrideFlow
 
         val authManager = newAuthManager()
         assertFalse(authManager.isGroupMoneyOnboardingOpen())
 
         flagFlow.value = true
-        overrideFlow.value = true
         assertTrue(authManager.isGroupMoneyOnboardingOpen())
 
-        overrideFlow.value = false
+        flagFlow.value = false
         assertFalse(authManager.isGroupMoneyOnboardingOpen())
     }
 

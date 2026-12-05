@@ -355,8 +355,8 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `the flag alone does not show currencies without staff or the override`() = runTest(mainCoroutineRule.dispatcher) {
-        assertFalse(shownWith(groupMoneyUi = true, betaOverride = false, isStaff = false))
+    fun `the flag alone shows currencies without staff or the override`() = runTest(mainCoroutineRule.dispatcher) {
+        assertTrue(shownWith(groupMoneyUi = true, betaOverride = false, isStaff = false))
     }
 
     @Test

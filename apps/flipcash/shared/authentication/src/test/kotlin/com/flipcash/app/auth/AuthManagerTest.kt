@@ -82,7 +82,7 @@ class AuthManagerTest {
     private val wrongKeyChats: WrongKeyChats = mockk(relaxed = true)
     private val userManagerState = MutableStateFlow(UserManager.State())
 
-    // The Group Money onboarding gate's two inputs, closed unless a test opens them.
+    // The Group Money onboarding gate's input, closed unless a test opens it.
     private val groupMoneyUiFlag = MutableStateFlow(false)
     private val betaOverride = MutableStateFlow(false)
 
@@ -489,7 +489,6 @@ class AuthManagerTest {
     @Test
     fun `a classic sign-up resumes classic with the gate now open`() = runTest {
         groupMoneyUiFlag.value = true
-        betaOverride.value = true
         assertTrue(authManager.isGroupMoneyOnboardingOpen())
 
         relaunchAtDisplayName(createdInGroupMoney = false)

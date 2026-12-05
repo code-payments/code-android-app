@@ -88,25 +88,12 @@ class LaunchShellTest {
     // -- The stored values pick the shell --
 
     @Test
-    fun `stored flag and cached staff bit open Group Money`() = runTest {
-        val shell = storedFlags(groupMoneyUi = true, betaOverride = false).launchShell(restoredUser(staff))
-
-        assertEquals(NavBarShell.GroupMoney, shell)
-    }
-
-    @Test
-    fun `stored flag and stored override open Group Money for a non-staff user`() = runTest {
-        val shell = storedFlags(groupMoneyUi = true, betaOverride = true).launchShell(restoredUser(notStaff))
-
-        assertEquals(NavBarShell.GroupMoney, shell)
-    }
-
-    @Test
-    fun `stored flag alone keeps a non-staff user without the override on Classic`() = runTest {
+    fun `stored flag on opens Group Money for staff and non-staff alike`() = runTest {
         val flags = storedFlags(groupMoneyUi = true, betaOverride = false)
 
-        assertEquals(NavBarShell.Classic, flags.launchShell(restoredUser(notStaff)))
-        assertEquals(NavBarShell.Classic, flags.launchShell(restoredUser(flags = null)))
+        assertEquals(NavBarShell.GroupMoney, flags.launchShell(restoredUser(staff)))
+        assertEquals(NavBarShell.GroupMoney, flags.launchShell(restoredUser(notStaff)))
+        assertEquals(NavBarShell.GroupMoney, flags.launchShell(restoredUser(flags = null)))
     }
 
     @Test
