@@ -271,6 +271,9 @@ class CollectionFunder @Inject constructor(
     fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? =
         planner.depositSuggestion(amount, paying)
 
+    /** What a deposit can do for [amount]: suggested, not needed, or not suggestible; see [CollectionFundingPlanner.depositOffer]. */
+    fun depositOffer(amount: Fiat, paying: Mint): DepositOffer = planner.depositOffer(amount, paying)
+
     /** What to order for [plan]'s top-up of [amount], in USD cents; null with no top-up or no rate. */
     fun topUpUsdCents(plan: CollectionFundingPlan, amount: Fiat): Long? {
         val rate = exchange.rateFor(amount.currencyCode) ?: return null

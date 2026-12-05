@@ -46,6 +46,9 @@ internal object PayAnotherWay {
         )
     }
 
+    /** Whether [dm] can build a DM for [request]: the inputs exist, whatever the requester's name turns out to be. */
+    fun canMessage(request: PaymentRequest): Boolean = dm(request, recipientName = "") != null
+
     /**
      * Where Pay Another Way goes. With no DM yet it opens the pending one. With one, it opens that
      * chat with the keyboard up and the draft in its composer, keeping a draft the payer had

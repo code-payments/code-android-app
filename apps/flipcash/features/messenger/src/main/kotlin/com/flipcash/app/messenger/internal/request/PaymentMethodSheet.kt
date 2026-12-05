@@ -41,6 +41,7 @@ internal fun PaymentMethodSheet(
     onDepositUsdc: () -> Unit,
     onPayAnotherWay: () -> Unit,
     onDismiss: () -> Unit,
+    showDeposit: Boolean = true,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -53,6 +54,7 @@ internal fun PaymentMethodSheet(
             onDepositUsdc = onDepositUsdc,
             onPayAnotherWay = onPayAnotherWay,
             onCancel = onDismiss,
+            showDeposit = showDeposit,
         )
     }
 }
@@ -64,6 +66,7 @@ internal fun PaymentMethodContent(
     onDepositUsdc: () -> Unit,
     onPayAnotherWay: () -> Unit,
     onCancel: () -> Unit,
+    showDeposit: Boolean = true,
 ) {
     Column(
         modifier = Modifier
@@ -85,12 +88,14 @@ internal fun PaymentMethodContent(
                 color = CodeTheme.colors.textSecondary,
             )
         }
-        MethodRow(
-            modifier = Modifier.testTag("payment_method_deposit"),
-            title = stringResource(R.string.action_depositUsdc),
-            subtitle = stringResource(R.string.label_depositUsdcRowSubtitle),
-            onClick = onDepositUsdc,
-        )
+        if (showDeposit) {
+            MethodRow(
+                modifier = Modifier.testTag("payment_method_deposit"),
+                title = stringResource(R.string.action_depositUsdc),
+                subtitle = stringResource(R.string.label_depositUsdcRowSubtitle),
+                onClick = onDepositUsdc,
+            )
+        }
         MethodRow(
             modifier = Modifier.testTag("payment_method_another_way"),
             title = stringResource(R.string.action_payAnotherWay),
@@ -160,6 +165,20 @@ private fun Preview_NoBalance() {
         onDepositUsdc = {},
         onPayAnotherWay = {},
         onCancel = {},
+    )
+}
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_NoDeposit() {
+    PaymentMethodContent(
+        balanceLine = null,
+        requesterName = "Maya",
+        onDepositUsdc = {},
+        onPayAnotherWay = {},
+        onCancel = {},
+        showDeposit = false,
     )
 }
 

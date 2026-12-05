@@ -17,6 +17,7 @@ import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.planCollectionFunding
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionTopUp
+import com.flipcash.shared.payments.request.DepositOffer
 import com.flipcash.shared.payments.request.CollectionTopUpLocks
 import com.flipcash.shared.payments.request.PaymentRequestPaymentDelegate
 import com.flipcash.shared.payments.request.PendingTopUpRecord
@@ -117,7 +118,7 @@ class PaymentMethodGateTest {
             balances = listOf(FundingBalance(DOLLARS, 0, 0)),
         )
         every { payments.collectionTopUpCents(any(), any()) } returns 1_000L
-        every { payments.collectionDepositSuggestion(any(), any()) } returns purpose
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Suggested(purpose)
         coEvery { payments.settleKeptConversions(any(), any()) } returns Result.success(false)
     }
 
@@ -199,13 +200,78 @@ class PaymentMethodGateTest {
     fun `onramp off with balances that cover the request keeps the legacy path`() {
         ready()
         every { payer.onRampIsOff() } returns true
-        every { payments.collectionDepositSuggestion(any(), any()) } returns null
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Covered
         val f = flow()
 
         f.start(REQUEST_ID, fund = true)
 
         assertNull(f.state.value.paymentMethod)
         assertTrue(f.state.value.open)
+    }
+
+    @Test
+    fun `a quote that fails still offers the requester's DM and hides the Deposit row`() {
+        ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))
+        every { payer.onRampIsOff() } returns true
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        val method = assertNotNull(f.state.value.paymentMethod)
+        assertNull(method.purpose)
+        assertNull(method.balanceLine)
+        assertFalse(f.state.value.open)
+        verify(exactly = 0) { payments.collectionTopUpCents(any(), any()) }
+    }
+
+    @Test
+    fun `Pay Another Way opens the DM when the quote failed`() {
+        val requester = List<Byte>(16) { 1 }
+        val chat = ChatId(ByteArray(32) { 3 })
+        ready(real = collectionRequest(requester, chat))
+        every { payer.onRampIsOff() } returns true
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+
+        f.payAnotherWay("Maya Lin")
+
+        assertEquals(1, screens.size)
+        assertEquals(requester, (screens.single() as AppRoute.Messaging.PendingDm).recipient)
+        assertNull(f.state.value.paymentMethod)
+    }
+
+    @Test
+    fun `a failed quote with no DM to offer never opens a sheet with no action`() {
+        // The request has no group chat to prove membership with, so there is nobody to message.
+        ready(
+            real = mockk(relaxed = true) {
+                every { id } returns REQUEST_ID
+                every { collection } returns mockk(relaxed = true)
+                every { groupChatId } returns null
+            },
+        )
+        every { payer.onRampIsOff() } returns true
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertNull(f.state.value.paymentMethod)
+    }
+
+    @Test
+    fun `Deposit USDC is not offered when there is no suggestion to open it with`() {
+        ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))
+        every { payer.onRampIsOff() } returns true
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+
+        f.depositUsdc()
+
+        assertTrue(screens.isEmpty())
     }
 
     @Test
@@ -234,7 +300,7 @@ class PaymentMethodGateTest {
         f.start(REQUEST_ID, fund = true)
 
         assertNull(f.state.value.paymentMethod)
-        verify(exactly = 0) { payments.collectionDepositSuggestion(any(), any()) }
+        verify(exactly = 0) { payments.collectionDepositOffer(any(), any()) }
     }
 
     @Test

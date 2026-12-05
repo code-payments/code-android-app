@@ -25,6 +25,7 @@ import com.flipcash.features.messenger.R
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingError
 import com.flipcash.shared.payments.request.CollectionTopUp
+import com.flipcash.shared.payments.request.DepositOffer
 import com.flipcash.shared.payments.request.PaymentNotConfirmed
 import com.flipcash.shared.payments.request.PaymentRequestPaymentDelegate
 import com.flipcash.shared.payments.request.ShareToPay
@@ -152,7 +153,10 @@ internal class RequestPayFlow(
 
     /** What Select Payment Method draws and hands to the Deposit USDC route. */
     data class PaymentMethod(
-        val purpose: DepositUsdcPurpose.Request,
+        /** The Deposit USDC route's payload; null when no deposit can be suggested. */
+        val purpose: DepositUsdcPurpose.Request?,
+        /** Whether the Deposit USDC row is drawn; decided where there is no suggestion by [showDepositWhenQuoteUnavailable]. */
+        val showDeposit: Boolean = purpose != null,
         /** "You have {have}. Add {add} to pay.", above the rows; null when the balances hold nothing. */
         val balanceLine: String?,
     )
@@ -366,7 +370,7 @@ internal class RequestPayFlow(
         // No onramp to top up with: a short balance is covered by a deposit, not Google Pay. A
         // kept top-up is resumed as before, since it was ordered while the onramp was offered.
         if (kept == null) {
-            paymentMethodFor(found.amount, token)?.let { method ->
+            paymentMethodFor(found, token)?.let { method ->
                 ready = found
                 collectionPick.value = null
                 _state.update {
@@ -545,7 +549,7 @@ internal class RequestPayFlow(
                     pay(found, token, owner)
                     return@exclusive
                 }
-                paymentMethodFor(found.amount, token)?.let { method ->
+                paymentMethodFor(found, token)?.let { method ->
                     showPaymentMethod(method)
                     return@exclusive
                 }
@@ -732,19 +736,38 @@ internal class RequestPayFlow(
 
     /**
      * Select Payment Method for a collection the balances can't cover, or null when the onramp can
-     * top it up or the balances do cover it. [PaymentMethod.purpose] is the suggestion the Deposit
-     * USDC screen shows and the wait restates a deposit with.
+     * top it up, the balances do cover it, or there is no action to offer.
+     *
+     * The requester's DM does not depend on the quote: when no deposit can be suggested the sheet
+     * still opens with Pay Another Way, and the Deposit row stays only if
+     * [showDepositWhenQuoteUnavailable] says so. [PaymentMethod.purpose] is the suggestion the
+     * Deposit USDC screen shows and the wait restates a deposit with.
      */
-    private fun paymentMethodFor(amount: Fiat, token: Token): PaymentMethod? {
+    private fun paymentMethodFor(found: ShareToPay.Ready, token: Token): PaymentMethod? {
         if (!payer.onRampIsOff()) return null
-        val purpose = payments.collectionDepositSuggestion(amount, token) ?: return null
-        val currency = purpose.currencyOrNull() ?: return null
-        val line = UsdcDepositSuggestionFormatter(
-            currency = currency,
-            minorDigits = currency.fractionDigits,
-            strings = ResourceUsdcDepositStrings(resources),
-        ).balanceLine(purpose.toSuggestion())
-        return PaymentMethod(purpose = purpose, balanceLine = line)
+        return when (val offer = payments.collectionDepositOffer(found.amount, token)) {
+            is DepositOffer.Covered -> null
+            is DepositOffer.Suggested -> {
+                val purpose = offer.purpose
+                val currency = purpose.currencyOrNull() ?: return null
+                val line = UsdcDepositSuggestionFormatter(
+                    currency = currency,
+                    minorDigits = currency.fractionDigits,
+                    strings = ResourceUsdcDepositStrings(resources),
+                ).balanceLine(purpose.toSuggestion())
+                PaymentMethod(purpose = purpose, balanceLine = line)
+            }
+            // The sheet needs an action the payer can take: with the Deposit row left out and nobody to
+            // message, there is none, so the legacy path handles it.
+            is DepositOffer.Unavailable -> {
+                val deposit = showDepositWhenQuoteUnavailable()
+                if (deposit || PayAnotherWay.canMessage(found.request)) {
+                    PaymentMethod(purpose = null, balanceLine = null, showDeposit = deposit)
+                } else {
+                    null
+                }
+            }
+        }
     }
 
     /** The swipe sheet gives way to Select Payment Method, with nothing ordered. */
@@ -762,9 +785,9 @@ internal class RequestPayFlow(
 
     /** Select Payment Method's "Deposit USDC": the sheet closes, then the deposit screen opens. */
     fun depositUsdc() {
-        val method = _state.value.paymentMethod ?: return
+        val purpose = _state.value.paymentMethod?.purpose ?: return
         dismiss()
-        openScreen(AppRoute.Transfers.DepositUsdc(method.purpose))
+        openScreen(AppRoute.Transfers.DepositUsdc(purpose))
     }
 
     /**

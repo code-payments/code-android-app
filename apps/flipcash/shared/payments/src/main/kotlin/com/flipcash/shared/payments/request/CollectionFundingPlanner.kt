@@ -66,17 +66,29 @@ class CollectionFundingPlanner @Inject constructor(
      * fraction the card, the armed wait and the bill all use: 1/1 for USD, else the request
      * currency's per US dollar.
      */
-    fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? {
-        val quote = depositQuote(amount, paying) ?: return null
-        // An unavailable quote has no card today, as before it had a name; the payment method
-        // sheet's Deposit row is decided where it reads the quote, not here.
-        val suggested = quote.quote as? UsdcDepositQuote.Suggested ?: return null
-        return suggested.suggestion.toPurpose(
-            currency = amount.currencyCode,
-            usdRate = quote.usdRate,
-            requestMicros = amount.quarks,
-            payingMint = paying.base58(),
-        )
+    fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? =
+        (depositOffer(amount, paying) as? DepositOffer.Suggested)?.purpose
+
+    /**
+     * What the payment method sheet offers for [amount] paid in [paying]: a [DepositOffer.Suggested]
+     * deposit, [DepositOffer.Covered] when the balances already pay it, or [DepositOffer.Unavailable]
+     * when no suggestion can be made (no usable rate, an amount or balance out of range). Unavailable
+     * is not covered: the payer still owes the request.
+     */
+    fun depositOffer(amount: Fiat, paying: Mint): DepositOffer {
+        val quote = depositQuote(amount, paying) ?: return DepositOffer.Unavailable
+        return when (val result = quote.quote) {
+            is UsdcDepositQuote.Covered -> DepositOffer.Covered
+            is UsdcDepositQuote.Unavailable -> DepositOffer.Unavailable
+            is UsdcDepositQuote.Suggested -> DepositOffer.Suggested(
+                result.suggestion.toPurpose(
+                    currency = amount.currencyCode,
+                    usdRate = quote.usdRate,
+                    requestMicros = amount.quarks,
+                    payingMint = paying.base58(),
+                ),
+            )
+        }
     }
 
     /**
