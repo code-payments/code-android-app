@@ -791,6 +791,45 @@ A profile card was shown.
 
 No properties.
 
+## AccessKey
+
+### Access Key: Prompt Shown
+
+The blocking Save Your Access Key prompt came up over the app.
+
+No properties.
+
+### Access Key: Backed Up
+
+The Access Key was backed up: saved to Photos from the prompt, a screenshot seen on the key image, a screenshot confirmed with I've Saved It (Android 13 and older), saved from Settings, or the account was restored from an Access Key (login).
+
+| Property | Type | Optional | Values |
+|---|---|---|---|
+| Method | list | no | [AccessKeyBackupHow](#accesskeybackuphow) |
+
+## Push
+
+### Push: Prompt Result
+
+The system notification permission dialog was answered. Trigger says whether it followed the first accepted message or a transaction.
+
+| Property | Type | Optional | Values |
+|---|---|---|---|
+| Trigger | list | no | [PushPromptTrigger](#pushprompttrigger) |
+| Granted | yes/no | no | |
+
+### Push: Bar Tapped
+
+The Notifications are off card in the Groups list was tapped, opening the app's notification settings.
+
+No properties.
+
+### Push: Bar Dismissed
+
+The Notifications are off card was dismissed with its X.
+
+No properties.
+
 ## Button
 
 ### Button: {button}
@@ -986,6 +1025,27 @@ The `Method` property on Group: Invite Shared: how the invite link left the app.
 | Share | `SHARE` | |
 | Copy | `COPY` | |
 | Download | `DOWNLOAD` | |
+
+### AccessKeyBackupHow
+
+The `Method` property on Access Key: Backed Up: how the Access Key was backed up.
+
+| Value sent | Name in code | Drift |
+|---|---|---|
+| photos | `PHOTOS` | |
+| screenshot | `SCREENSHOT` | |
+| screenshot_confirmed | `SCREENSHOT_CONFIRMED` | |
+| settings | `SETTINGS` | |
+| login | `LOGIN` | |
+
+### PushPromptTrigger
+
+The `Trigger` property on Push: Prompt Result: what led to the notification permission ask.
+
+| Value sent | Name in code | Drift |
+|---|---|---|
+| first_message | `FIRST_MESSAGE` | |
+| transaction | `TRANSACTION` | |
 
 ### GroupInviteSource
 
