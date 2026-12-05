@@ -63,10 +63,10 @@ class GroupMoneyShellSpecTest {
     // region flag
 
     @Test
-    fun `the group money flag exists and is off by default`() {
+    fun `the group money flag exists and is on by default`() {
         val flag = FeatureFlag.GroupMoneyUi
         assertEquals("group_money_ui_enabled", flag.key)
-        assertEquals(false, flag.default)
+        assertEquals(true, flag.default)
         assertFalse(flag.launched)
         assertTrue(flag.visible)
         assertEquals(FeatureTrack.Internal, flag.minTrack)
@@ -147,25 +147,9 @@ class GroupMoneyShellSpecTest {
     // region which shell
 
     @Test
-    fun `the shell is group money only when the flag is on and the user is staff or has the override`() {
-        val cases = listOf(
-            Triple(true, true, false) to NavBarShell.GroupMoney,
-            Triple(true, false, true) to NavBarShell.GroupMoney,
-            Triple(true, true, true) to NavBarShell.GroupMoney,
-            Triple(true, false, false) to NavBarShell.Classic,
-            Triple(false, true, false) to NavBarShell.Classic,
-            Triple(false, false, true) to NavBarShell.Classic,
-            Triple(false, true, true) to NavBarShell.Classic,
-            Triple(false, false, false) to NavBarShell.Classic,
-        )
-        cases.forEach { (input, expected) ->
-            val (on, override, staff) = input
-            assertEquals(
-                expected,
-                NavBarShell.resolve(groupMoneyUi = on, betaOverride = override, isStaff = staff),
-                "flag=$on override=$override staff=$staff",
-            )
-        }
+    fun `the shell is group money exactly when the flag is on`() {
+        assertEquals(NavBarShell.GroupMoney, NavBarShell.resolve(groupMoneyUi = true))
+        assertEquals(NavBarShell.Classic, NavBarShell.resolve(groupMoneyUi = false))
     }
 
     @After
@@ -206,23 +190,16 @@ class GroupMoneyShellSpecTest {
     }
 
     @Test
-    fun `home picks the group money shell for staff with the flag on`() {
+    fun `home picks the group money shell with the flag on, whoever the user is`() {
+        assertEquals(NavBarShell.GroupMoney, shellFromHome(flagOn = true, override = false, staff = false))
         assertEquals(NavBarShell.GroupMoney, shellFromHome(flagOn = true, override = false, staff = true))
-    }
-
-    @Test
-    fun `home picks the group money shell for the beta override with the flag on`() {
         assertEquals(NavBarShell.GroupMoney, shellFromHome(flagOn = true, override = true, staff = false))
     }
 
     @Test
-    fun `home keeps the classic shell when the flag is on but the user is neither staff nor override`() {
-        assertEquals(NavBarShell.Classic, shellFromHome(flagOn = true, override = false, staff = false))
-    }
-
-    @Test
-    fun `home keeps the classic shell for staff with the flag off`() {
+    fun `home keeps the classic shell when the flag is off, even for staff with the override`() {
         assertEquals(NavBarShell.Classic, shellFromHome(flagOn = false, override = true, staff = true))
+        assertEquals(NavBarShell.Classic, shellFromHome(flagOn = false, override = false, staff = false))
     }
 
     // endregion

@@ -17,11 +17,10 @@ enum class NavBarShell(val tabs: List<NavBarButton>) {
 
     companion object {
         /**
-         * [GroupMoney] only when its flag is on and the user may see beta UI: staff, or a device
-         * with the beta override. Anyone else keeps [Classic] whatever the stored flag says.
+         * [GroupMoney] when its flag is on, for every user, else [Classic].
          */
-        fun resolve(groupMoneyUi: Boolean, betaOverride: Boolean, isStaff: Boolean): NavBarShell =
-            if (groupMoneyUi && (betaOverride || isStaff)) GroupMoney else Classic
+        fun resolve(groupMoneyUi: Boolean): NavBarShell =
+            if (groupMoneyUi) GroupMoney else Classic
     }
 }
 

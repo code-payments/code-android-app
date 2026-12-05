@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -50,21 +51,12 @@ internal class HomeViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue = false)
 
     /**
-     * Which tab set the bar draws: [NavBarShell.GroupMoney] when its flag is on and the user is
-     * staff or has the beta override (the gate [canSwitchAccounts] uses), else today's
-     * [NavBarShell.Classic]. Starts on Classic, so a user it does not apply to never sees it.
+     * Which tab set the bar draws: [NavBarShell.GroupMoney] when its flag is on, else today's
+     * [NavBarShell.Classic]. Starts on Classic until the flag store loads.
      */
-    val navBarShell: StateFlow<NavBarShell> = combine(
-        featureFlagController.observe(FeatureFlag.GroupMoneyUi),
-        featureFlagController.observeOverride(),
-        userFlags.resolvedFlags,
-    ) { groupMoneyUi, override, flags ->
-        NavBarShell.resolve(
-            groupMoneyUi = groupMoneyUi,
-            betaOverride = override,
-            isStaff = flags.isStaff.effectiveValue,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue = NavBarShell.Classic)
+    val navBarShell: StateFlow<NavBarShell> = featureFlagController.observe(FeatureFlag.GroupMoneyUi)
+        .map { NavBarShell.resolve(groupMoneyUi = it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue = NavBarShell.Classic)
 
     private val _requireBiometrics = MutableStateFlow<Boolean?>(null)
     val requireBiometrics = _requireBiometrics.stateIn(

@@ -116,14 +116,13 @@ sealed interface FeatureFlag<T: Any> {
 
     /**
      * The Group Money redesign's two-tab shell (frames node 13729:413 and node 13729:744): Groups and
-     * Money in place of today's four tabs. Takes effect only for staff or with the beta override.
-     * Kept through logout: with the beta override it also opens the Group Money onboarding flow
-     * on the signed-out intro screen.
+     * Money in place of today's four tabs. On by default for everyone; staff can turn it off in Labs.
+     * Kept through logout: it also decides the onboarding flow on the signed-out intro screen.
      */
     @FeatureFlagMarker
     data object GroupMoneyUi: FeatureFlag<Boolean> {
         override val key: String = "group_money_ui_enabled"
-        override val default: Boolean = false
+        override val default: Boolean = true
         override val launched: Boolean = false
         override val visible: Boolean = true
         override val persistLogOut: Boolean = true

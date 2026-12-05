@@ -12,16 +12,11 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The shell this launch should open with, read from the stored values the live
- * `HomeViewModel.navBarShell` resolves once its flows load: the flag and the beta override from the
- * beta-flags store, and the staff bit from the user flags cached on the last launch, which the soft
- * login restores before [com.flipcash.services.user.AuthState.Ready]. The staff bit has no local
- * override, so the cached server value is the one the live gate uses.
+ * `HomeViewModel.navBarShell` resolves once its flow loads: the flag from the beta-flags store.
  */
 internal suspend fun FeatureFlagController.launchShell(userManager: UserManager): NavBarShell =
     NavBarShell.resolve(
         groupMoneyUi = get(FeatureFlag.GroupMoneyUi),
-        betaOverride = getOverride(),
-        isStaff = userManager.state.value.flags?.isStaff == true,
     )
 
 /** How long a launch waits for the composed shell before it routes anyway. */

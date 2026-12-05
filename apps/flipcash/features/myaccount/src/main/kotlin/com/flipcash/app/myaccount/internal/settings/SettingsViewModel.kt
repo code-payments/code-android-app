@@ -142,15 +142,10 @@ internal class SettingsViewModel @Inject constructor(
             .onEach { dispatchEvent(Event.OnFeatureFlagsUpdated(it)) }
             .launchIn(viewModelScope)
 
-        // The inputs and resolver HomeViewModel.navBarShell uses, so Currencies shows exactly when
-        // the Group Money shell does: its flag alone is not enough without staff or the override.
-        combine(
-            featureFlags.observe(FeatureFlag.GroupMoneyUi),
-            featureFlags.observeOverride(),
-            userFlags.resolvedFlags.map { it.isStaff.effectiveValue },
-        ) { groupMoneyUi, override, isStaff ->
-            NavBarShell.resolve(groupMoneyUi = groupMoneyUi, betaOverride = override, isStaff = isStaff)
-        }
+        // The resolver HomeViewModel.navBarShell uses, so Currencies shows exactly when the Group
+        // Money shell does.
+        featureFlags.observe(FeatureFlag.GroupMoneyUi)
+            .map { NavBarShell.resolve(groupMoneyUi = it) }
             .distinctUntilChanged()
             .onEach { dispatchEvent(Event.OnNavBarShellResolved(it)) }
             .launchIn(viewModelScope)
