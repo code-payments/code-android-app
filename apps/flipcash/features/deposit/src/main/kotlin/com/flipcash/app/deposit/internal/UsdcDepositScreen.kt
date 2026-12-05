@@ -1,5 +1,11 @@
 package com.flipcash.app.deposit.internal
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +28,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -41,6 +48,7 @@ import com.flipcash.core.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
+import com.getcode.ui.core.rememberAnimationScale
 import com.getcode.ui.theme.ButtonState
 import com.getcode.ui.theme.CodeButton
 import com.getcode.ui.theme.CodeScaffold
@@ -257,12 +265,7 @@ private fun WaitingStatus() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
         ) {
-            Box(
-                Modifier
-                    .size(CodeTheme.dimens.grid.x2)
-                    .clip(CircleShape)
-                    .background(CodeTheme.colors.warning),
-            )
+            PendingDot()
             Text(
                 text = stringResource(R.string.label_depositUsdcWaitingBadge),
                 style = CodeTheme.typography.textMedium,
@@ -277,6 +280,40 @@ private fun WaitingStatus() {
         )
     }
 }
+
+/**
+ * The waiting row's yellow dot (`CodeTheme.colors.warning`), pulsing slowly while the deposit is
+ * awaited. With animations off in system settings (animator duration scale 0) it stays a static dot.
+ */
+@Composable
+private fun PendingDot() {
+    val animationScale by rememberAnimationScale()
+    val alpha = if (animationScale == 0f) {
+        1f
+    } else {
+        val pulse = rememberInfiniteTransition(label = "pendingDotPulse")
+        val animated by pulse.animateFloat(
+            initialValue = 1f,
+            targetValue = PENDING_DOT_MIN_ALPHA,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = PENDING_DOT_PULSE_MILLIS, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "pendingDotAlpha",
+        )
+        animated
+    }
+    Box(
+        Modifier
+            .size(CodeTheme.dimens.grid.x2)
+            .graphicsLayer { this.alpha = alpha }
+            .clip(CircleShape)
+            .background(CodeTheme.colors.warning),
+    )
+}
+
+private const val PENDING_DOT_PULSE_MILLIS = 1400
+private const val PENDING_DOT_MIN_ALPHA = 0.3f
 
 private const val SAMPLE_ADDRESS = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
 
