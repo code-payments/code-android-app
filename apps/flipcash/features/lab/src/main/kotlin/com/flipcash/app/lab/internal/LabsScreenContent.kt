@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContactMail
 import androidx.compose.material.icons.filled.Token
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import com.flipcash.app.featureflags.FlagOption
 import com.flipcash.app.featureflags.LocalFeatureFlags
 import com.flipcash.app.featureflags.message
 import com.flipcash.app.featureflags.title
+import com.flipcash.features.lab.BuildConfig
 import com.flipcash.features.lab.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
@@ -47,7 +49,11 @@ import com.getcode.ui.theme.CodeSegmentedControl
 import com.getcode.ui.utils.sheetResignmentBehavior
 
 @Composable
-internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boolean = false) {
+internal fun LabsScreenContent(
+    viewModel: LabsScreenViewModel,
+    onboarding: Boolean = false,
+    onShowTrays: () -> Unit = {},
+) {
     val betaFlagsController = LocalFeatureFlags.current
     val allFlags by betaFlagsController.observe().collectAsStateWithLifecycle()
     val betaOverride by viewModel.betaOverride.collectAsStateWithLifecycle()
@@ -186,6 +192,17 @@ internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boole
 
             items(contractInfo(), key = { it.name }, contentType = { "contract_info" }) { info ->
                 ContractInfoRow(info)
+            }
+        }
+
+        if (BuildConfig.DEBUG && !onboarding) {
+            item(contentType = "list_item") {
+                ListRow(
+                    title = "Tray Showcase",
+                    showDivider = false,
+                    onClick = onShowTrays,
+                    leading = { ListRowIcon(rememberVectorPainter(Icons.Default.ViewAgenda)) },
+                ) { ListRowDefaults.Chevron() }
             }
         }
     }

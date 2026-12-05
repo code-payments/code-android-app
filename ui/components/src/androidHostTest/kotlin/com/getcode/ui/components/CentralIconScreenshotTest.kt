@@ -4,18 +4,21 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.DesignSystem
 import com.getcode.util.resources.icons.CentralIcon
+import org.jetbrains.compose.resources.painterResource
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,7 +39,7 @@ import java.io.File
 
 /**
  * Renders every Central icon at 24 dp, a sample at each token size, and the mirrored glyphs left to
- * right and right to left, to `build/screenshots/central_icons.png`, to set beside iOS's asset
+ * right and right to left, and the tray set's light glyphs at 64 dp, to `build/screenshots/central_icons.png`, to set beside iOS's asset
  * catalog. Not an assertion test.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -97,6 +101,24 @@ class CentralIconScreenshotTest {
                         ) {
                             Label("${size.value.toInt()} dp", Modifier.width(48.dp))
                             samples.forEach { FlipcashIcon(it, size = size) }
+                        }
+                    }
+                    // The tray set's 1.5 px glyphs at the tray's 64 dp, each beside its 2 px glyph.
+                    CentralIcon.entries.filter { it.light != null }.chunked(3).forEachIndexed { index, icons ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Label(if (index == 0) "light" else "", Modifier.width(48.dp))
+                            icons.forEach { icon ->
+                                Image(
+                                    painter = painterResource(icon.light!!),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(64.dp),
+                                    colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
+                                )
+                                FlipcashIcon(icon, size = 64.dp)
+                            }
                         }
                     }
                     listOf(LayoutDirection.Ltr, LayoutDirection.Rtl).forEach { direction ->

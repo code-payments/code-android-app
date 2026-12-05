@@ -55,10 +55,12 @@ internal class WrapContentDetent {
     /**
      * Measures the sheet's content at its natural height, up to the cap, and records it. The
      * content is laid out at the top of whatever height the sheet currently has, so it is clipped
-     * while the sheet catches up with it rather than squeezed.
+     * while the sheet catches up with it rather than squeezed. With [alignBottom] (a tray, whose
+     * sheet draws no surface) it sits on the sheet's bottom edge instead, overhanging the top for the
+     * frame before the sheet catches up, so the card never moves while its detent does.
      */
     @Composable
-    fun Modifier.content(): Modifier {
+    fun Modifier.content(alignBottom: Boolean = false): Modifier {
         val density = LocalDensity.current
         val maxHeightPx = (LocalWindowInfo.current.containerSize.height * WrapContentMaxFraction)
             .roundToInt()
@@ -66,8 +68,9 @@ internal class WrapContentDetent {
             val placeable = measurable.measure(
                 constraints.copy(minHeight = 0, maxHeight = maxHeightPx.coerceAtLeast(0))
             )
-            layout(placeable.width, constraints.constrainHeight(placeable.height)) {
-                placeable.place(0, 0)
+            val height = constraints.constrainHeight(placeable.height)
+            layout(placeable.width, height) {
+                placeable.place(0, if (alignBottom) height - placeable.height else 0)
             }
         }.onSizeChanged { contentHeight = with(density) { it.height.toDp() } }
     }

@@ -53,8 +53,34 @@ class CentralIconTest {
             .filter { it.startsWith("ic_central_") }
             .map { it.removeSuffix(".xml") }
             .toSet()
-        val expected = CentralIcon.entries.map { resourceName(it.rawValue.removePrefix("central/")) }.toSet()
+        val expected = CentralIcon.entries.map { resourceName(it.rawValue.removePrefix("central/")) }.toSet() +
+            CentralIcon.entries.filter { it.light != null }
+                .map { resourceName(it.rawValue.removePrefix("central/")).replaceFirst("ic_central_", "ic_central_light_") }
         assertEquals(expected, files)
+    }
+
+    @Test
+    fun `only the tray set has a light glyph, and each loads as a 24 dp vector`() {
+        val lights = CentralIcon.entries.filter { it.light != null }
+        assertEquals(
+            setOf(
+                CentralIcon.bell2Off,
+                CentralIcon.bellOff,
+                CentralIcon.circleCheck,
+                CentralIcon.circleInfo,
+                CentralIcon.exclamationCircle,
+                CentralIcon.lock,
+            ),
+            lights.toSet(),
+        )
+        val sizes = mutableMapOf<CentralIcon, Size>()
+        var px = 0f
+        composeRule.setContent {
+            px = with(LocalDensity.current) { 24.dp.toPx() }
+            lights.forEach { sizes[it] = painterResource(it.light!!).intrinsicSize }
+        }
+        composeRule.waitForIdle()
+        assertEquals(lights.associateWith { Size(px, px) }, sizes)
     }
 
     @Test

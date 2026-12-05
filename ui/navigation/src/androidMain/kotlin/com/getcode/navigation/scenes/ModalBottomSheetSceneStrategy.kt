@@ -33,6 +33,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.dialog
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
@@ -153,17 +155,20 @@ internal class ModalBottomSheetScene<T : Any> constructor(
 
             var allowDismiss by rememberSaveable { mutableStateOf(!isNonDismissable && !navigator.sheetDragDisabled) }
 
-            val isWrapContent =
-                metadata[NavMetadataKeys.IsWrapContentSheet.key] as? Boolean ?: false
+            // A tray hugs its card, as a wrap-content sheet does, and wins over half and fullscreen:
+            // the card is the surface, so the sheet draws none (see [TraySheetLayer]).
+            val isTray = metadata[NavMetadataKeys.IsTraySheet.key] as? Boolean ?: false
+            val isWrapContent = isTray ||
+                    metadata[NavMetadataKeys.IsWrapContentSheet.key] as? Boolean ?: false
 
             // A half sheet gains an extra resting detent and opens there; a fullscreen sheet takes
             // the whole container; a wrap-content sheet rests at its own content height; every other
             // sheet keeps the two-detent (hidden/expanded) behaviour. Half wins the overlap: those
             // sheets are sized by the fraction, and wrap-content only strips their `fillMaxHeight()`
             // further down.
-            val isHalfSheet = metadata[NavMetadataKeys.IsHalfSheet.key] as? Boolean ?: false
-            val isFullscreen =
-                metadata[NavMetadataKeys.IsFullscreenSheet.key] as? Boolean ?: false
+            val isHalfSheet = !isTray && metadata[NavMetadataKeys.IsHalfSheet.key] as? Boolean ?: false
+            val isFullscreen = !isTray &&
+                    metadata[NavMetadataKeys.IsFullscreenSheet.key] as? Boolean ?: false
             // Sized from the content's recorded height, never from the sheet's own measure;
             // see [WrapContentDetent].
             val wrapContent = rememberWrapContentDetent()
@@ -217,6 +222,7 @@ internal class ModalBottomSheetScene<T : Any> constructor(
             // them — including the explicit paths here and in [pendingSheetDismiss] — so the pop is
             // funnelled through this guard. Reset when the sheet is (re-)opened.
             var dismissHandled by remember { mutableStateOf(false) }
+            var closing by remember { mutableStateOf(false) }
             val finishDismiss = {
                 if (!dismissHandled) {
                     dismissHandled = true
@@ -239,6 +245,7 @@ internal class ModalBottomSheetScene<T : Any> constructor(
             // gesture, so a drag-dismiss pops the entry the same way a scrim tap does.
             LaunchedEffect(navigator.sheetGeneration) {
                 dismissHandled = false
+                closing = false
                 // The sheet starts out Hidden, so a return to Hidden only means "dismissed" once
                 // it has actually been presented.
                 snapshotFlow { sheetState.targetDetent }.first { it != SheetDetent.Hidden }
@@ -260,10 +267,15 @@ internal class ModalBottomSheetScene<T : Any> constructor(
 
             val dismiss = { hide: Boolean ->
                 if (hide && sheetState.currentDetent != SheetDetent.Hidden) {
-                    composeScope.launch {
-                        sheetState.animateTo(SheetDetent.Hidden)
-                    }.invokeOnCompletion {
-                        finishDismiss()
+                    // A close in flight is committed (see the shield over the sheet), so a second
+                    // tap adds nothing and a catch can't cut it short.
+                    if (!closing) {
+                        closing = true
+                        composeScope.launch {
+                            sheetState.animateTo(SheetDetent.Hidden)
+                        }.invokeOnCompletion {
+                            finishDismiss()
+                        }
                     }
                 } else {
                     finishDismiss()
@@ -321,7 +333,9 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                         // NavDisplay draws its overlay scenes in reverse, so a sheet pushed over
                         // another sheet would land under it. Every overlay scene is a sibling in
                         // NavDisplay's parent, so stacking by depth puts the newest sheet on top.
-                        .zIndex(sheetDepth),
+                        .zIndex(sheetDepth)
+                        // A tray is a dialog: TalkBack leaves out every node it covers.
+                        .then(if (isTray) Modifier.semantics { dialog() } else Modifier),
                 ) {
                     // Scrim tracks sheet position — drawn in draw phase to
                     // avoid recomposition on every animation frame.
@@ -342,9 +356,18 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                                 drawRect(scrimBaseColor.copy(alpha = alpha))
                             }
                             .then(
-                                if (effectiveProperties.dismissOnClickOutside) {
-                                    Modifier.noRippleClickable { dismiss(true) }
-                                } else Modifier
+                                when {
+                                    // A tray is modal: nothing beneath takes touches, and the
+                                    // scrim itself is no TalkBack stop.
+                                    isTray -> Modifier.modalScrim(
+                                        onTap = if (effectiveProperties.dismissOnClickOutside) {
+                                            { dismiss(true) }
+                                        } else null,
+                                    )
+                                    effectiveProperties.dismissOnClickOutside ->
+                                        Modifier.noRippleClickable { dismiss(true) }
+                                    else -> Modifier
+                                }
                             ),
                     )
 
@@ -359,62 +382,86 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                         Sheet(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .hiddenUntilPlaced(sheetState)
                                 .onSizeChanged { sheetHeightPx = it.height.toFloat() }
                                 // Rounded corners read as a card lifted over the screen behind it.
                                 // A fullscreen sheet has no screen behind it to be lifted over, and
                                 // the curves would only carve two notches out of the display's own
-                                // square corners.
+                                // square corners. A tray's card is its own surface.
                                 .then(
-                                    if (isFullscreen) {
-                                        Modifier
-                                    } else {
-                                        Modifier.clip(
+                                    when {
+                                        isTray || isFullscreen -> Modifier
+                                        else -> Modifier.clip(
                                             RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                                         )
                                     }
                                 )
-                                .background(CodeTheme.colors.surface),
+                                .then(
+                                    if (isTray) Modifier else Modifier.background(CodeTheme.colors.surface)
+                                ),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (!isWrapContent) {
-                                            Modifier.fillMaxHeight()
-                                        } else if (!isHalfSheet) {
-                                            with(wrapContent) { Modifier.content() }
-                                        } else Modifier
-                                    )
-                                    // Every other sheet rests below the status bar and so never had
-                                    // to think about it. This one reaches it: the surface is drawn
-                                    // behind the bar (no scrim sliver at the top) and the content is
-                                    // inset past it, the way a full-screen route's own app bar
-                                    // insets itself.
-                                    .then(
-                                        if (isFullscreen) {
-                                            Modifier.statusBarsPadding()
-                                        } else Modifier
-                                    ),
-                            ) {
-                                SharedTransitionLayout {
+                            if (isTray) {
+                                TraySheetLayer(
+                                    wrapContent = wrapContent,
+                                    onTapOutside = if (effectiveProperties.dismissOnClickOutside) {
+                                        { dismiss(true) }
+                                    } else null,
+                                    onDismiss = if (isNonDismissable) null else {
+                                        { dismiss(true); true }
+                                    },
+                                ) {
                                     CompositionLocalProvider(
                                         LocalBottomSheetDismissDispatcher provides { dismiss(true) },
                                         LocalSheetNavigator provides navigator,
-                                        LocalSharedTransitionScope provides this,
                                     ) {
                                         entry.Content()
                                     }
-                                    // Only surface the shared scrim inside the sheet when it has
-                                    // CONTENT to show over it. A plain bill dim must not be redrawn
-                                    // here — it would double-dim the sheet and its tap-to-dismiss
-                                    // would close the bill from on top of the sheet.
-                                    if (!isWrapContent && scrim.overlayContent != null) {
-                                        ScrimOverlay(scrim)
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (!isWrapContent) {
+                                                Modifier.fillMaxHeight()
+                                            } else if (!isHalfSheet) {
+                                                with(wrapContent) { Modifier.content() }
+                                            } else Modifier
+                                        )
+                                        // Every other sheet rests below the status bar and so never had
+                                        // to think about it. This one reaches it: the surface is drawn
+                                        // behind the bar (no scrim sliver at the top) and the content is
+                                        // inset past it, the way a full-screen route's own app bar
+                                        // insets itself.
+                                        .then(
+                                            if (isFullscreen) {
+                                                Modifier.statusBarsPadding()
+                                            } else Modifier
+                                        ),
+                                ) {
+                                    SharedTransitionLayout {
+                                        CompositionLocalProvider(
+                                            LocalBottomSheetDismissDispatcher provides { dismiss(true) },
+                                            LocalSheetNavigator provides navigator,
+                                            LocalSharedTransitionScope provides this,
+                                        ) {
+                                            entry.Content()
+                                        }
+                                        // Only surface the shared scrim inside the sheet when it has
+                                        // CONTENT to show over it. A plain bill dim must not be redrawn
+                                        // here — it would double-dim the sheet and its tap-to-dismiss
+                                        // would close the bill from on top of the sheet.
+                                        if (!isWrapContent && scrim.overlayContent != null) {
+                                            ScrimOverlay(scrim)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    // A close in flight is committed. The sheet settles wherever a touch lets go
+                    // of it, drag or not, so while it slides down nothing reaches it.
+                    if (closing) Box(Modifier.fillMaxSize().modalScrim(onTap = null))
                 }
             }
         } // end key(key)

@@ -61,6 +61,7 @@ class FlipcashButtonScreenshotTest {
         Variant("Filled05", FlipcashButtonStyle.Filled05, FlipcashButtonSize.Regular),
         Variant("TextLink", FlipcashButtonStyle.TextLink, FlipcashButtonSize.Regular),
         Variant("Icon", FlipcashButtonStyle.Icon(CentralIcon.shareOs), FlipcashButtonSize.Regular),
+        Variant("Destructive", FlipcashButtonStyle.Destructive, FlipcashButtonSize.Regular),
     )
 
     @Test

@@ -2,6 +2,7 @@ package com.getcode.navigation.scenes
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -17,9 +19,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.dialog
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.BottomSheetState
 import com.composeunstyled.Sheet
@@ -27,40 +33,74 @@ import com.composeunstyled.SheetDetent
 import com.composeunstyled.UnstyledBottomSheet
 import com.composeunstyled.rememberBottomSheetState
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.core.noRippleClickable
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
  * State of an [InWindowBottomSheet]. Create with [rememberInWindowSheetState].
  *
- * [isLocked] is read live: while it is true the sheet can't be closed by a drag, the scrim or back.
- * [hide] ignores it, so a flow that locks the sheet for the length of a send can still take it
- * down once the send is done.
+ * [isLocked] is read live: while it is true the sheet can't be closed by a drag, the scrim, back
+ * or [dismiss]. [hide] ignores it, so a flow that locks the sheet for the length of a send can
+ * still take it down once the send is done.
  */
 @Stable
 class InWindowSheetState internal constructor(
     internal val isLocked: () -> Boolean,
+    private val scope: CoroutineScope,
 ) {
     internal lateinit var sheet: BottomSheetState
 
     internal val wrapContent = WrapContentDetent()
 
-    /** True once [hide] has been asked for: the caller closed it, so no dismiss request follows. */
-    internal var hidingByCaller by mutableStateOf(false)
-        private set
+    private var hidesRunning by mutableIntStateOf(0)
+    private var hiddenByCaller by mutableStateOf(false)
+    private var dismissing by mutableStateOf(false)
+
+    /** True while a [hide] runs or once one has closed the sheet: no dismiss request follows. */
+    internal val hidingByCaller: Boolean get() = hidesRunning > 0 || hiddenByCaller
+
+    /**
+     * True while [hide] or [dismiss] slides the sheet down. The close is committed: nothing
+     * reaches the sheet until it settles, so a catch or a second tap can't cut it short.
+     */
+    internal val isClosing: Boolean get() = hidesRunning > 0 || dismissing
 
     /** Slides the sheet down and returns when it has settled. Does not call `onDismissRequest`. */
     suspend fun hide() {
-        hidingByCaller = true
-        sheet.animateTo(SheetDetent.Hidden)
+        hidesRunning++
+        try {
+            sheet.animateTo(SheetDetent.Hidden)
+            hiddenByCaller = true
+        } finally {
+            hidesRunning--
+        }
+    }
+
+    /**
+     * Closes the sheet as the scrim and back do: slides it down, and `onDismissRequest` follows
+     * once, when it settles. Returns false, doing nothing, while locked or already closing, so a
+     * second tap adds nothing.
+     */
+    fun dismiss(): Boolean {
+        if (isLocked() || isClosing || sheet.targetDetent == SheetDetent.Hidden) return false
+        dismissing = true
+        scope.launch {
+            try {
+                sheet.animateTo(SheetDetent.Hidden)
+            } finally {
+                dismissing = false
+            }
+        }
+        return true
     }
 }
 
 @Composable
 fun rememberInWindowSheetState(isLocked: () -> Boolean = { false }): InWindowSheetState {
     val locked = rememberUpdatedState(isLocked)
-    val state = remember { InWindowSheetState { locked.value() } }
+    val scope = rememberCoroutineScope()
+    val state = remember { InWindowSheetState({ locked.value() }, scope) }
     state.sheet = rememberBottomSheetState(
         initialDetent = SheetDetent.Hidden,
         detents = listOf(SheetDetent.Hidden, state.wrapContent.detent),
@@ -80,8 +120,10 @@ fun rememberInWindowSheetState(isLocked: () -> Boolean = { false }): InWindowShe
  * the content, the bar included, lands above it.
  *
  * Opens to its content height, capped at the same fraction the navigation sheets use. A drag
- * down past the threshold, a tap on the scrim ([dismissOnScrimTap]) or back calls
- * [onDismissRequest]; none of them does anything while the state is locked.
+ * down past the threshold, a tap on the scrim ([dismissOnScrimTap]), back or
+ * [InWindowSheetState.dismiss] closes it, and [onDismissRequest] runs once when it has settled;
+ * none of them does anything while the state is locked. While it is up it is a dialog to
+ * TalkBack, and nothing beneath it takes touches or TalkBack's focus.
  */
 @Composable
 fun InWindowBottomSheet(
@@ -93,8 +135,66 @@ fun InWindowBottomSheet(
     gesturesEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    InWindowSheet(
+        state = state,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        dismissOnScrimTap = dismissOnScrimTap,
+        gesturesEnabled = gesturesEnabled,
+        sheetModifier = Modifier
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(containerColor),
+    ) { _ ->
+        Box(with(state.wrapContent) { Modifier.fillMaxWidth().content() }) {
+            content()
+        }
+    }
+}
+
+/**
+ * [InWindowBottomSheet] for a tray: [content] is the card (`ui/components`'s `Tray` or `TrayStack`),
+ * floating on a sheet with no surface of its own, as a route marked
+ * [com.getcode.navigation.TraySheet] draws (see [TraySheetLayer]). A tap beside the card closes it
+ * as the scrim does. Pass [InWindowSheetState.dismiss] as the card's `onClose`, so the X closes it
+ * the one way every other close does.
+ */
+@Composable
+fun InWindowTraySheet(
+    state: InWindowSheetState,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissOnScrimTap: Boolean = true,
+    gesturesEnabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    InWindowSheet(
+        state = state,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        dismissOnScrimTap = dismissOnScrimTap,
+        gesturesEnabled = gesturesEnabled,
+        sheetModifier = Modifier,
+    ) { requestClose ->
+        TraySheetLayer(
+            wrapContent = state.wrapContent,
+            onTapOutside = if (dismissOnScrimTap) requestClose else null,
+            onDismiss = state::dismiss,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun InWindowSheet(
+    state: InWindowSheetState,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier,
+    dismissOnScrimTap: Boolean,
+    gesturesEnabled: Boolean,
+    sheetModifier: Modifier,
+    content: @Composable (requestClose: () -> Unit) -> Unit,
+) {
     val sheet = state.sheet
-    val scope = rememberCoroutineScope()
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
 
     LaunchedEffect(sheet) { sheet.animateTo(state.wrapContent.detent) }
@@ -102,22 +202,20 @@ fun InWindowBottomSheet(
 
     // [UnstyledBottomSheet] has no dismissal callback: watch for it settling Hidden after it was
     // shown, the way the navigation sheets do, and ignore a close the caller asked for itself.
+    // Every other close only slides the sheet down, so this is the one place the request is made.
     LaunchedEffect(sheet) {
         snapshotFlow { sheet.targetDetent }.first { it != SheetDetent.Hidden }
         snapshotFlow { sheet.isIdle && sheet.currentDetent == SheetDetent.Hidden }.first { it }
         if (!state.hidingByCaller) currentOnDismiss()
     }
 
-    val requestClose: () -> Unit = {
-        if (!state.isLocked() && sheet.currentDetent != SheetDetent.Hidden) {
-            scope.launch { sheet.animateTo(SheetDetent.Hidden) }
-        }
-    }
+    val requestClose: () -> Unit = { state.dismiss() }
     // Always taken, locked or not: back mid-send must not fall through and pop the route.
     BackHandler(enabled = true, onBack = requestClose)
 
     val scrimColor = CodeTheme.colors.scrim
-    Box(modifier = modifier.fillMaxSize()) {
+    // A dialog: TalkBack leaves out every node this covers, so only the sheet is reachable.
+    Box(modifier = modifier.fillMaxSize().semantics { dialog() }) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -125,26 +223,38 @@ fun InWindowBottomSheet(
                     val progress = sheet.progress(SheetDetent.Hidden, state.wrapContent.detent).coerceIn(0f, 1f)
                     drawRect(scrimColor.copy(alpha = scrimColor.alpha * progress))
                 }
-                .then(if (dismissOnScrimTap) Modifier.noRippleClickable(onClick = requestClose) else {
-                    // Still swallows touches, so nothing underneath is reachable while it is up.
-                    Modifier.noRippleClickable { }
-                }),
+                .modalScrim(onTap = if (dismissOnScrimTap) {
+                    { state.dismiss() }
+                } else null),
         )
         UnstyledBottomSheet(
             state = sheet,
             modifier = Modifier.fillMaxSize(),
             enabled = gesturesEnabled && !state.isLocked(),
         ) {
-            Sheet(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .background(containerColor),
-            ) {
-                Box(with(state.wrapContent) { Modifier.fillMaxWidth().content() }) {
-                    content()
-                }
+            Sheet(modifier = Modifier.fillMaxWidth().hiddenUntilPlaced(sheet).then(sheetModifier)) {
+                content(requestClose)
             }
         }
+        // A close in flight is committed. The sheet settles wherever a touch lets go of it, drag
+        // or not, so while it slides down nothing reaches it.
+        if (state.isClosing) Box(Modifier.fillMaxSize().modalScrim(onTap = null))
     }
 }
+
+/**
+ * Draws nothing until [sheet] has a position. Before its first layout reports the container's
+ * height, the library pins the sheet to the top of the screen at full height, which would put a
+ * bottom-aligned tray card at its resting place for a frame before it slides up from below.
+ * Nothing of a sheet shows at offset 0 anyway, closed or opening.
+ */
+internal fun Modifier.hiddenUntilPlaced(sheet: BottomSheetState): Modifier =
+    graphicsLayer { alpha = if (sheet.offset > 0f) 1f else 0f }
+
+/**
+ * A scrim that takes every touch, so nothing beneath it is reachable, and calls [onTap] for a tap.
+ * It has no semantics, so it is never a TalkBack stop.
+ */
+internal fun Modifier.modalScrim(onTap: (() -> Unit)?): Modifier =
+    // Keyed on presence only: a fresh lambda each pass would restart the gesture.
+    pointerInput(onTap != null) { detectTapGestures { onTap?.invoke() } }
