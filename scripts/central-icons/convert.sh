@@ -4,7 +4,8 @@ set -euo pipefail
 usage() {
     echo "Usage: scripts/central-icons/convert.sh [central dir]"
     echo ""
-    echo "  Converts iOS's Central icons to ui/resources/src/androidMain/res/drawable/ic_central_*.xml"
+    echo "  Converts iOS's Central icons to ui/resources/src/androidMain/res/drawable/ic_central_*.xml,"
+    echo "  the tray set's 1.5 px glyphs from the sibling central-light folder to ic_central_light_*.xml,"
     echo "  and regenerates CentralIcon.kt. Re-running it on the same SVGs gives the same files."
     echo ""
     echo "  central dir  the iOS asset folder of .imageset folders, default"

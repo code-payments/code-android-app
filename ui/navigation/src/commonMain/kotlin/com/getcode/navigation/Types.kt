@@ -27,6 +27,17 @@ interface HalfSheet: NavKey
  * Declare it alongside [Sheet]; on its own it does nothing, exactly as [HalfSheet] does not.
  */
 interface FullscreenSheet: NavKey
+/**
+ * Draws the route as a tray: the route's content is a card (`ui/components`'s `Tray` or `TrayStack`)
+ * on the screen's bottom edge, edge to edge, with its contents above the navigation bar and
+ * keyboard, on a sheet with no surface of its own.
+ * The sheet hugs the card's height, as a [WrapContentSheet] does, and keeps the in-window seam, so
+ * dialogs, the tab bar and sheet stacking layer over and under it as they do for any sheet.
+ *
+ * Declare it alongside [Sheet]; on its own it does nothing. It wins over [HalfSheet] and
+ * [FullscreenSheet].
+ */
+interface TraySheet: NavKey
 interface NonDismissableRoute: NavKey
 interface NonDraggableRoute: NavKey
 interface SolitarySheet: NavKey

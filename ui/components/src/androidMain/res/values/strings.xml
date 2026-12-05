@@ -26,4 +26,8 @@
     <string name="action_showLess">Show Less</string>
 
     <string name="subtitle_beta">Beta</string>
+
+    <string name="cd_trayClose">Close</string>
+    <string name="cd_trayBack">Back</string>
+    <string name="cd_trayPane">Dialog</string>
 </resources>

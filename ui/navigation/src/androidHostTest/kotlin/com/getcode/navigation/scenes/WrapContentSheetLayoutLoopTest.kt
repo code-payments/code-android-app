@@ -3,6 +3,8 @@ package com.getcode.navigation.scenes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -69,6 +71,28 @@ class WrapContentSheetLayoutLoopTest {
                 Box(Modifier.fillMaxWidth().height(if (isTall) 240.dp else 160.dp))
             }
         }
+        growWhileOpening(sheetEntry, mapOf(NavMetadataKeys.IsWrapContentSheet.key to true)) { tall = true }
+    }
+
+    /**
+     * A tray's card resizes on its own spring while its sheet opens. The tray sheet sits its content
+     * on the sheet's bottom edge and sizes from it, so the same loop must not start there.
+     */
+    @Test
+    fun `a tray card that resizes while the sheet opens does not spin layout`() {
+        var tall by mutableStateOf(false)
+        val sheetEntry = NavEntry<NavKey>(key = DemoSheet) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(spring(dampingRatio = 1f, stiffness = 322f))
+                    .height(if (tall) 320.dp else 180.dp)
+            )
+        }
+        growWhileOpening(sheetEntry, mapOf(NavMetadataKeys.IsTraySheet.key to true)) { tall = true }
+    }
+
+    private fun growWhileOpening(sheetEntry: NavEntry<NavKey>, metadata: Map<String, Any>, grow: () -> Unit) {
         val baseEntry = NavEntry<NavKey>(key = AppHome) { Box(Modifier.fillMaxSize()) }
         val scene = ModalBottomSheetScene(
             key = DemoSheet,
@@ -77,7 +101,7 @@ class WrapContentSheetLayoutLoopTest {
             entry = sheetEntry,
             sheetProperties = BottomSheetProperties(),
             onBack = {},
-            metadata = mapOf(NavMetadataKeys.IsWrapContentSheet.key to true),
+            metadata = metadata,
             navResultStore = EmptyCodeNavigator.resultStore,
             lastNavKey = { AppHome },
         )
@@ -97,7 +121,7 @@ class WrapContentSheetLayoutLoopTest {
         // Partway up, the content learns it is taller, as the host sheet does when the group's
         // Approve New Members setting arrives.
         composeTestRule.mainClock.advanceTimeBy(64)
-        tall = true
+        grow()
         repeat(60) { composeTestRule.mainClock.advanceTimeByFrame() }
         composeTestRule.mainClock.autoAdvance = true
         composeTestRule.waitForIdle()

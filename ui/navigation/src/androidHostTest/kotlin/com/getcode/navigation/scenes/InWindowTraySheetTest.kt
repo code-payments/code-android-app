@@ -1,0 +1,196 @@
+package com.getcode.navigation.scenes
+
+import android.view.View
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import com.getcode.theme.DesignSystem
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+private const val CardTag = "tray-card"
+
+/**
+ * An in-window tray is modal to TalkBack and dismisses once: the screen behind it drops out of the
+ * accessibility tree while it is up, it carries a dismiss action, and every close, however many
+ * taps or catches, requests one dismissal.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w400dp-h800dp")
+// Compose computes what a layer covers with android.graphics.Region, which only works natively.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class InWindowTraySheetTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
+
+    private var open by mutableStateOf(true)
+    private var dismissals = 0
+    private lateinit var view: View
+
+    private fun showTray() {
+        composeTestRule.setContent {
+            view = LocalView.current
+            DesignSystem {
+                Box(Modifier.fillMaxSize()) {
+                    Text("Behind")
+                    if (open) {
+                        val state = rememberInWindowSheetState()
+                        InWindowTraySheet(state = state, onDismissRequest = { dismissals++; open = false }) {
+                            Column(
+                                Modifier.fillMaxWidth().height(240.dp).background(Color.Gray).testTag(CardTag),
+                            ) {
+                                Text("Card")
+                                Text("X", Modifier.clickable { state.dismiss() })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+    }
+
+    /** Whether TalkBack gets a node for [text]: none for one a modal layer covers. */
+    private fun reachable(text: String): Boolean {
+        shadowOf(view.context.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+        val id = composeTestRule.onNodeWithText(text).fetchSemanticsNode().id
+        return view.accessibilityNodeProvider!!.createAccessibilityNodeInfo(id) != null
+    }
+
+    @Test
+    fun `the screen behind the tray is out of TalkBack's reach while it is up, and back after`() {
+        showTray()
+
+        assertTrue(reachable("Card"))
+        assertFalse(reachable("Behind"))
+
+        composeTestRule.onNodeWithText("X").performClick()
+        composeTestRule.waitForIdle()
+
+        assertFalse(open)
+        assertTrue(reachable("Behind"))
+    }
+
+    @Test
+    fun `the scrim is no TalkBack stop`() {
+        showTray()
+
+        composeTestRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick) and
+            SemanticsMatcher.keyNotDefined(SemanticsProperties.Text)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the card carries a dismiss action that closes it once`() {
+        showTray()
+
+        composeTestRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+            .performSemanticsAction(SemanticsActions.Dismiss)
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun `a double tap on the X dismisses once`() {
+        showTray()
+        composeTestRule.mainClock.autoAdvance = false
+
+        composeTestRule.onNodeWithText("X").performClick()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.onNodeWithText("X").performClick()
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun `the X then the dismiss action dismiss once`() {
+        showTray()
+        composeTestRule.mainClock.autoAdvance = false
+
+        composeTestRule.onNodeWithText("X").performClick()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+            .performSemanticsAction(SemanticsActions.Dismiss)
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun `a catch while the X closes the card can't stop it, and it dismisses once`() {
+        showTray()
+        composeTestRule.mainClock.autoAdvance = false
+
+        composeTestRule.onNodeWithText("X").performClick()
+        composeTestRule.mainClock.advanceTimeBy(48)
+        composeTestRule.onNodeWithTag(CardTag).performTouchInput {
+            down(Offset(centerX, 20f))
+            moveBy(Offset(0f, -40f))
+            moveBy(Offset(0f, -40f))
+            up()
+        }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, dismissals)
+        assertFalse(open)
+    }
+
+    @Test
+    fun `a card caught after a drag down stays open, and a later close dismisses once`() {
+        showTray()
+
+        composeTestRule.onNodeWithTag(CardTag).performTouchInput {
+            down(Offset(centerX, 20f))
+            moveBy(Offset(0f, 60f))
+            moveBy(Offset(0f, -60f))
+            up()
+        }
+        composeTestRule.waitForIdle()
+
+        assertEquals(0, dismissals)
+        composeTestRule.onNodeWithTag(CardTag).assertIsDisplayed()
+
+        composeTestRule.onNodeWithText("X").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, dismissals)
+    }
+}

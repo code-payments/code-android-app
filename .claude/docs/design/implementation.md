@@ -105,8 +105,6 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   - no AGSL `RuntimeShader` (API 33);
   - predictive back as an enhancement, `BackHandler` below;
   - haptic constants above API 29 have a Compose fallback;
-  - the display corner radius from `WindowInsets.getRoundedCorner` (API 31) has a fixed fallback
-    below 31 and on desktop;
   - status-bar icon appearance goes through `WindowInsetsControllerCompat`.
 - **No `android.os.Build` in commonMain.** Desktop compiles it.
 - Check a diff with the grep below, then read each `SDK_INT` gate for an `else` that draws the
@@ -142,6 +140,28 @@ From PR 07:
 - **Robolectric drags lose the touch slop** (16 px at mdpi) before any scroll arrives, and events
   inside `performTouchInput` are processed only after the block. Add the slop to a drag that must
   scroll an exact amount, and read state after `waitForIdle`.
+
+### Trays: the card on the sheet seam
+
+- **A tray is a `Tray` / `TrayStack` on a `TraySheet` route or in `InWindowTraySheet`,** never
+  M3 `ModalBottomSheet` and never `BottomBarManager`'s docked card (11 moves that body onto
+  trays). The sheet draws no surface; the card draws its own.
+- **The detent never animates.** The card reports its taller height at once and its shorter one
+  only after `TrayMotion.Resize` settles, and the keyboard lifts the card by an `offset`, outside
+  the measure. A change that feeds an animated height into the card's measure, or puts
+  `animateContentSize` or `imePadding` on the card or the tray layer, brings back the #1929
+  layout loop (`WrapContentSheetLayoutLoopTest` covers the tray case). The keyboard's height
+  enters the measure only as a cap on the card, from the IME animation's end points, so a tall
+  card scrolls its page instead of rising under the status bar.
+- **The card runs edge to edge,** as Android's own sheets do: full width up to 640 dp on the
+  screen's bottom edge, `TrayMetrics.CornerRadius` (M3's extra-large 28 dp) on its top corners
+  only. Its surface runs down behind the navigation bar and `TrayCard` pads its contents above
+  `WindowInsets.navigationBars`; the keyboard lifts it by the IME's height less that bar's, so the
+  strip stays behind the keyboard. At its tallest it stops `TopInset` (8 dp) below the status bar.
+- **Tray metrics are tokens.** `TrayTokenConformanceTest` matches `TrayMetrics` to the shared
+  `tray` group and `TraySheetDefaults` to `TrayMetrics`; change a value in the tokens first.
+- **The 64 dp tray mark draws the 1.5 px `CentralIcon.light` glyph.** Add one by putting the
+  icon in `LIGHT` in `scripts/central-icons/CentralIcons.java` and regenerating, never by hand.
 
 ## Agents: what the plugin's agents read here
 
