@@ -11,7 +11,7 @@ import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.util.permissions.PermissionResult
 import com.getcode.util.permissions.rememberNotificationPermission
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 
 /**
  * Asks, once ever, whether the user wants notifications for transactions that complete while they
@@ -28,8 +28,10 @@ internal fun TransactionNotificationPromptHost(prompt: TransactionNotificationPr
     val turnOn = stringResource(R.string.action_turnOnNotifications)
 
     LaunchedEffect(prompt) {
-        prompt.pending.filter { it }.collect {
-            prompt.consume()
+        prompt.pending.filterNotNull().collect {
+            // Consumed before the gate check so a held-back ask is dropped, not queued (spec B2, B5).
+            val origin = prompt.consume() ?: return@collect
+            if (!prompt.allowsAsk(origin)) return@collect
             // Auto-granted OS versions report Granted, so this never shows there.
             if (prompt.hasBeenShown() || currentPermission.status != PermissionResult.NotRequested) {
                 return@collect

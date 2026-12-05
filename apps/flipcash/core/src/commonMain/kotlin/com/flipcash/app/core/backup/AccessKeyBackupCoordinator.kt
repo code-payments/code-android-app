@@ -69,6 +69,12 @@ class AccessKeyBackupCoordinator(
         val allowsAddMoneyPushAsk: Boolean
             get() = PushAskGate.allowsAddMoneyAsk(owesBackup = owesBackup, allowsPushAsk = allowsPushAsk)
 
+        /** Whether a push ask coming from [origin] may show (B2, B5). */
+        fun allowsPushAsk(origin: PushAskOrigin): Boolean = when (origin) {
+            PushAskOrigin.Transaction -> allowsPushAsk
+            PushAskOrigin.AddMoney -> allowsAddMoneyPushAsk
+        }
+
         internal val surface: AccessKeyBackupPolicy.Surface
             get() = AccessKeyBackupPolicy.Surface(
                 isGroupsRootIdle = isGroupsRootIdle,

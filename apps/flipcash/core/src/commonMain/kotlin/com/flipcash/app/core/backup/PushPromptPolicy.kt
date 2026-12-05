@@ -4,6 +4,15 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 
+/** The flow a post-transaction push ask comes from (spec B2). */
+enum class PushAskOrigin {
+    /** Any transaction other than Add Money. */
+    Transaction,
+
+    /** Add Money, which is held back while the account owes a backup. */
+    AddMoney,
+}
+
 /** The priority rule between the Access Key prompt and every push ask (spec B5). */
 object PushAskGate {
 

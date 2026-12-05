@@ -299,6 +299,36 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
+    fun `B2 row 21 - Add Money stays held for a funded account that owes a backup, then follows the gate`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        coordinator.recordBackup(AccessKeyBackupMethod.Photos)
+        coordinator.promptDidFinish()
+        // Backed up, but the gate waits for the next foreground (B5).
+        assertFalse(coordinator.state.value.allowsPushAsk(PushAskOrigin.AddMoney))
+
+        coordinator.appDidBecomeActive()
+        assertTrue(coordinator.state.value.allowsPushAsk(PushAskOrigin.AddMoney))
+    }
+
+    @Test
+    fun `B2 - the origin picks the rule, so a transaction ask is not held by an owed backup alone`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        assertTrue(coordinator.state.value.allowsPushAsk(PushAskOrigin.Transaction))
+        assertFalse(coordinator.state.value.allowsPushAsk(PushAskOrigin.AddMoney))
+    }
+
+    @Test
+    fun `B5 - both origins are held while the prompt is pending`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        assertFalse(coordinator.state.value.allowsPushAsk(PushAskOrigin.Transaction))
+        assertFalse(coordinator.state.value.allowsPushAsk(PushAskOrigin.AddMoney))
+    }
+
+    @Test
     fun `B2 - Add Money asks for an account made through the old onboarding`() = runTest {
         val (coordinator, _) = coordinator(stored = null, startedInGroupMoney = false)
         coordinator.openOwner()
