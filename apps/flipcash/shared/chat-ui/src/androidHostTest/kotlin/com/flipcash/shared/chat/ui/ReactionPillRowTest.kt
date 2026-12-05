@@ -25,6 +25,10 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import com.flipcash.shared.chat.reactions.ReactionBoost
 import com.flipcash.shared.chat.reactions.ReactionPill
@@ -174,7 +178,8 @@ class ReactionPillRowTest {
                 }
             }
         }
-        composeTestRule.onNodeWithTag("container").assertHeightIsEqualTo(32.dp)
+        // A 32dp pill and the 4dp gap above it.
+        composeTestRule.onNodeWithTag("container").assertHeightIsEqualTo(36.dp)
 
         pills = emptyList()
         // The emptied pill leaves on the beat.
@@ -186,24 +191,24 @@ class ReactionPillRowTest {
     }
 
     @Test
-    fun `plus is a 28dp circle`() {
+    fun `plus takes a pill's 32dp square`() {
         setRow(pills = listOf(pill("😀")))
 
         composeTestRule.onNodeWithTag("reaction_pill_plus")
-            .assertWidthIsEqualTo(28.dp)
-            .assertHeightIsEqualTo(28.dp)
+            .assertWidthIsEqualTo(32.dp)
+            .assertHeightIsEqualTo(32.dp)
     }
 
     @Test
-    fun `pills and the N more pill are 28dp tall, level with plus`() {
+    fun `pills and the N more pill are 32dp tall, level with plus`() {
         val pills = listOf(
             pill("😀"), pill("😁"), pill("😂"), pill("😃"),
             pill("😄"), pill("😅"), pill("😆"), pill("😇"),
         )
         setRow(pills = pills, width = 90.dp)
 
-        composeTestRule.onNodeWithTag("reaction_pill_😀").assertHeightIsEqualTo(28.dp)
-        composeTestRule.onNodeWithTag("reaction_pill_more").assertHeightIsEqualTo(28.dp)
+        composeTestRule.onNodeWithTag("reaction_pill_😀").assertHeightIsEqualTo(32.dp)
+        composeTestRule.onNodeWithTag("reaction_pill_more").assertHeightIsEqualTo(32.dp)
     }
 
     @Test
@@ -255,6 +260,48 @@ class ReactionPillRowTest {
         setRow(pills = listOf(pill("😀")), onOpenPicker = { opened++ })
 
         composeTestRule.onNodeWithTag("reaction_pill_plus").performClick()
+
+        composeTestRule.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @Test
+    fun `a tap just past the bare plus glyph still opens the picker`() {
+        var opened = 0
+        setRow(pills = listOf(pill("😀")), onOpenPicker = { opened++ })
+
+        // 6dp past the 32dp slot's trailing edge: inside the 48dp target, outside the glyph's slot.
+        composeTestRule.onNodeWithTag("reaction_pill_plus").performTouchInput {
+            click(Offset(width + 6.dp.toPx(), centerY))
+        }
+
+        composeTestRule.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @Test
+    fun `a tap on the last pill's trailing edge toggles that pill, not plus beside it`() {
+        val toggled = mutableListOf<String>()
+        var opened = 0
+        setRow(pills = listOf(pill("😀")), onToggle = { toggled += it }, onOpenPicker = { opened++ })
+
+        // 3dp inside the pill's trailing edge: within plus's 48dp reach, but on the pill.
+        composeTestRule.onNodeWithTag("reaction_pill_😀").performTouchInput {
+            click(Offset(width - 3.dp.toPx(), centerY))
+        }
+
+        composeTestRule.runOnIdle {
+            assertEquals(listOf("😀"), toggled)
+            assertEquals(0, opened)
+        }
+    }
+
+    @Test
+    fun `plus offers a click action to accessibility services`() {
+        var opened = 0
+        setRow(pills = listOf(pill("😀")), onOpenPicker = { opened++ })
+
+        composeTestRule.onNodeWithTag("reaction_pill_plus")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         composeTestRule.runOnIdle { assertEquals(1, opened) }
     }

@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.getcode.ui.components.FlipcashIcon
+import com.getcode.theme.CodeTheme
 import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -270,8 +271,8 @@ fun QuickReactionStrip(
             FlipcashIcon(
                 icon = CentralIcon.emojiAddReaction,
                 contentDescription = stringResource(Res.string.action_addReaction),
-                // Half white, as on iOS, so the glyph recedes behind the emoji beside it.
-                tint = Color.White.copy(alpha = 0.5f),
+                // Quiet (white at half), as on iOS, so the glyph recedes behind the emoji beside it.
+                tint = CodeTheme.colors.chat.quiet,
             )
         }
     }

@@ -1,8 +1,5 @@
 package com.flipcash.shared.chat.ui
 
-import com.flipcash.core.resources.Res
-import com.flipcash.core.resources.action_addPaidReaction
-import com.flipcash.core.resources.action_addReaction
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
@@ -31,9 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddReaction
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,10 +36,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,7 +57,7 @@ import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import org.jetbrains.compose.resources.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -79,13 +73,19 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipcash.core.resources.Res
+import com.flipcash.core.resources.action_addPaidReaction
+import com.flipcash.core.resources.action_addReaction
 import com.flipcash.shared.chat.reactions.ReactionPill
 import com.flipcash.shared.chat.reactions.ReactionSettler
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * The N-more collapse the pill row uses under a bubble (decision 2): pack pills onto up to
@@ -293,11 +293,11 @@ fun ReactionPillRow(
         }
     }
 
-    val pillHeight = 28.dp
-    val pillPadding = 10.dp
-    val spacingDp = 6.dp
-    val plusSize = 28.dp
-    val topGap = 4.dp
+    val pillHeight = ChatStyle.pillHeight
+    val pillPadding = ChatStyle.pillLeadingPadding
+    val spacingDp = ChatStyle.pillGap
+    val plusSize = ChatStyle.pillHeight
+    val topGap = ChatStyle.pillGap
 
     SubcomposeLayout(modifier = modifier.animateHeightUnclipped().then(touches)) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -315,7 +315,8 @@ fun ReactionPillRow(
                     ) { motionModifier ->
                         ReactionPillChip(
                             pill = item.pill,
-                            countDigits = countDigits[item.pill.emoji] ?: ReactionSettler.MIN_COUNT_DIGITS,
+                            countDigits = (countDigits[item.pill.emoji] ?: ReactionSettler.MIN_COUNT_DIGITS)
+                                .coerceAtMost(ChatStyle.pillCountRoom),
                             boostDigits = boostDigits[item.pill.emoji] ?: 0,
                             height = pillHeight,
                             horizontalPadding = pillPadding,
@@ -667,19 +668,19 @@ private fun ReactionPillChip(
     val fill by animateColorAsState(
         targetValue = when {
             paidAndReacted -> ReactionBoostGold.copy(alpha = 0.10f)
-            pill.selfReacted -> Color.White.copy(alpha = 0.12f)
-            else -> Color.White.copy(alpha = 0.06f)
+            pill.selfReacted -> CodeTheme.colors.chat.accentTint
+            else -> CodeTheme.colors.chat.pillFill
         },
         animationSpec = ChatAnimations.reactionChangeColor,
         label = "pill fill",
     )
     val borderWidth by animateDpAsState(
-        targetValue = if (pill.selfReacted) CodeTheme.dimens.thickBorder else 0.dp,
+        targetValue = if (pill.selfReacted) ChatStyle.pillRingWidth else 0.dp,
         animationSpec = ChatAnimations.reactionChangeDp,
         label = "pill border",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (boost != null) ReactionBoostGold else Color.White.copy(alpha = 0.24f),
+        targetValue = if (boost != null) ReactionBoostGold else CodeTheme.colors.chat.accentRing,
         animationSpec = ChatAnimations.reactionChangeColor,
         label = "pill border color",
     )
@@ -700,15 +701,20 @@ private fun ReactionPillChip(
             }
             .combinedClickable(onClick = onClick ?: {}, onLongClick = onLongClick)
             .height(height)
-            .padding(horizontal = horizontalPadding),
+            // The count reserves room for its digits, so the trailing edge leans on that room and
+            // takes only a sliver of padding; a pill with no count shown takes the leading padding.
+            .padding(
+                start = horizontalPadding,
+                end = if (boost != null && pill.count <= 1) horizontalPadding else ChatStyle.pillTrailingPadding,
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        // iOS's pill: a 15pt emoji and a 13pt medium count in textMain, 4pt apart.
+        // iOS chat v2's pill: a 13sp emoji and a 13sp SemiBold count, 4dp apart.
         Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(ChatStyle.pillInnerGap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = pill.emoji, fontSize = 15.sp)
+            Text(text = pill.emoji, fontSize = ChatStyle.pillEmojiSize)
             if (boost != null) {
                 val boostStyle = pillCountStyle()
                 val boostMeasurer = rememberTextMeasurer()
@@ -751,13 +757,17 @@ private fun ReactionPillChip(
                         .using(SizeTransform(clip = true) { _, _ -> ChatAnimations.reactionChangeSize })
                 },
                 label = "pill count",
-                contentAlignment = Alignment.Center,
+                contentAlignment = Alignment.CenterStart,
                 modifier = Modifier.widthIn(min = countWidth),
             ) { count ->
                 Text(
                     text = count.toString(),
                     style = countStyle,
-                    color = if (paidAndReacted) ReactionBoostGold.copy(alpha = 0.5f) else CodeTheme.colors.textMain,
+                    color = when {
+                        paidAndReacted -> ReactionBoostGold.copy(alpha = 0.5f)
+                        pill.selfReacted -> CodeTheme.colors.chat.accent
+                        else -> CodeTheme.colors.chat.secondaryText
+                    },
                 )
             }
         }
@@ -779,7 +789,7 @@ private fun MorePillChip(
             // same tag into the semantics tree even though it's never placed.
             .let { base -> if (onClick != null) base.testTag("reaction_pill_more") else base }
             .clip(shape)
-            .background(color = Color.White.copy(alpha = 0.06f), shape = shape)
+            .background(color = CodeTheme.colors.chat.pillFill, shape = shape)
             .let { base -> onClick?.let { base.combinedClickable(onClick = it, onLongClick = {}, hapticFeedbackEnabled = false) } ?: base }
             .height(height)
             .padding(horizontal = horizontalPadding),
@@ -787,35 +797,49 @@ private fun MorePillChip(
     ) {
         Text(
             text = "$count more",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = CodeTheme.colors.textMain,
+            fontSize = ChatStyle.pillCountSize,
+            fontWeight = FontWeight.SemiBold,
+            color = CodeTheme.colors.chat.secondaryText,
         )
     }
 }
 
+/**
+ * The add-reaction button at the end of the row: a bare Central glyph at pill height, no glass
+ * (iOS chat v2). Compose's minimum touch target gives it 48dp of reach, and an exact hit on the
+ * pill beside it still wins over that reach.
+ */
 @Composable
 private fun PlusChip(size: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val description = stringResource(Res.string.action_addReaction)
     Box(
         modifier = modifier
             .testTag("reaction_pill_plus")
+            .semantics { contentDescription = description }
             .size(size)
             .clip(CircleShape)
-            .background(color = Color.White.copy(alpha = 0.18f), shape = CircleShape)
-            .combinedClickable(onClick = onClick, onLongClick = {}, hapticFeedbackEnabled = false),
+            .combinedClickable(
+                onClick = onClick,
+                // Swallows a long hold, so it neither opens the picker on release nor reaches the bubble.
+                onLongClick = {},
+                hapticFeedbackEnabled = false,
+                role = Role.Button,
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        // The strip's add-reaction icon, as iOS reuses its strip asset here.
-        Icon(
-            imageVector = Icons.Outlined.AddReaction,
-            contentDescription = stringResource(Res.string.action_addReaction),
-            tint = CodeTheme.colors.textMain,
-            modifier = Modifier.size(20.dp),
+        // Quiet, as the strip's add glyph is, so it recedes behind the pills beside it.
+        FlipcashIcon(
+            icon = CentralIcon.emojiAddReaction,
+            size = ChatStyle.addReactionIconSize,
+            tint = CodeTheme.colors.chat.quiet,
         )
     }
 }
 
-/** The currency-symbol chip that leads the row ("$" for a dollar viewer): it opens the picker for a paid reaction. */
+/**
+ * The currency-symbol button that leads the row ("$" for a dollar viewer): it opens the picker for a
+ * paid reaction. Bare, as the add glyph at the row's other end is (iOS chat v2).
+ */
 @Composable
 private fun BoostChip(size: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val description = stringResource(Res.string.action_addPaidReaction)
@@ -825,26 +849,26 @@ private fun BoostChip(size: Dp, onClick: () -> Unit, modifier: Modifier = Modifi
             .semantics { contentDescription = description }
             .size(size)
             .clip(CircleShape)
-            .background(color = Color.White.copy(alpha = 0.18f), shape = CircleShape)
             .combinedClickable(onClick = onClick, onLongClick = {}, hapticFeedbackEnabled = false),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = boostChipSymbol(),
-            fontSize = 15.sp,
+            fontSize = ChatStyle.pillCountSize,
             fontWeight = FontWeight.SemiBold,
-            color = CodeTheme.colors.textMain,
+            color = CodeTheme.colors.chat.secondaryText,
         )
     }
 }
 
 /**
- * The pill's count and boost amount: caption's Medium at 13sp in tabular digits, on the face's own
- * line so the pill's height doesn't change.
+ * The pill's count and boost amount: [ChatStyle.pillCountSize] SemiBold in tabular digits, on the
+ * face's own line so the pill's height doesn't change.
  */
 @Composable
 private fun pillCountStyle(): TextStyle = CodeTheme.typography.caption.copy(
-    fontSize = 13.sp,
+    fontSize = ChatStyle.pillCountSize,
+    fontWeight = FontWeight.SemiBold,
     lineHeight = TextUnit.Unspecified,
     fontFeatureSettings = "tnum",
 )

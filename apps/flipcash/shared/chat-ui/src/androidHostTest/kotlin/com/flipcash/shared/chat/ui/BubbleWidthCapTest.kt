@@ -29,7 +29,23 @@ class BubbleWidthCapTest {
     fun `a phone's widths are unchanged`() {
         assertDp(412.dp * 0.78f, bubbleMaxWidth(photo, phoneRow, inset))
         assertDp(412.dp * 0.78f, bubbleMaxWidth(text, phoneRow, inset))
-        assertDp(phoneRow * 0.64f, cashCardWidth(phoneRow, inset))
+    }
+
+    @Test
+    fun `a cash card is 240dp wherever the row holds it`() {
+        assertDp(240.dp, cashCardWidth(phoneRow))
+        assertDp(240.dp, cashCardWidth(wideRow))
+        assertDp(240.dp, bubbleMaxWidth(MessageContent.Cash(
+            intentId = listOf(0),
+            amount = com.getcode.opencode.model.financial.Fiat(fiat = 1.0, currencyCode = com.getcode.opencode.model.financial.CurrencyCode.USD),
+            mint = com.getcode.solana.keys.Mint("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaaaaaaaaaaa"),
+            tokenName = "Jeffy",
+        ), phoneRow, inset))
+    }
+
+    @Test
+    fun `a cash card narrows to a row that can't hold it`() {
+        assertDp(200.dp, cashCardWidth(200.dp))
     }
 
     @Test
@@ -46,11 +62,6 @@ class BubbleWidthCapTest {
     @Test
     fun `a widget on a wide screen sizes against 440dp`() {
         assertDp(440.dp * 0.78f, bubbleMaxWidth(widget, wideRow, inset))
-    }
-
-    @Test
-    fun `a cash card on a wide screen sizes against 440dp`() {
-        assertDp((440.dp - inset * 2) * 0.64f, cashCardWidth(wideRow, inset))
     }
 
     @Test

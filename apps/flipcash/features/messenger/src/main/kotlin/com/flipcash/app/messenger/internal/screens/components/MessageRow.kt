@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,19 +18,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Reply
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,11 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import com.flipcash.app.messenger.internal.request.sharePaymentRun
-import com.flipcash.shared.chat.ui.BubblePosition
-import com.getcode.ui.components.chat.TypingDots
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -51,25 +44,33 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.paging.compose.LazyPagingItems
-import com.flipcash.shared.chat.ui.ChatAnimations
+import com.flipcash.app.messenger.internal.request.sharePaymentRun
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.BlobAccessContext
+import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.MessagePointer
 import com.flipcash.shared.chat.MessageCapability
 import com.flipcash.shared.chat.models.ChatAction
 import com.flipcash.shared.chat.models.ChatListItem
-import com.flipcash.shared.chat.models.PhotoStack
-import com.flipcash.shared.chat.models.photoStackOf
 import com.flipcash.shared.chat.models.LocalChatActionHandler
+import com.flipcash.shared.chat.models.PhotoStack
 import com.flipcash.shared.chat.models.ReceiptStatus
 import com.flipcash.shared.chat.models.SeparatorConfig
+import com.flipcash.shared.chat.models.photoStackOf
 import com.flipcash.shared.chat.reactions.ReactionStrip
+import com.flipcash.shared.chat.ui.BubblePosition
+import com.flipcash.shared.chat.ui.ChatAnimations
+import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.shared.chat.ui.ContentBubble
 import com.flipcash.shared.chat.ui.QuickReactionStripPopup
 import com.flipcash.shared.chat.ui.ReactionPillRow
@@ -77,17 +78,17 @@ import com.flipcash.shared.chat.ui.SenderGutterWidth
 import com.flipcash.shared.chat.ui.bubbleMaxWidth
 import com.flipcash.shared.chat.ui.bubblePositionOf
 import com.flipcash.shared.chat.ui.messageTimeOfDay
-import com.flipcash.services.models.chat.MessageContent
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.style.TextAlign
 import com.getcode.ui.core.drawnMarker
-import kotlin.time.Instant
 import com.flipcash.shared.chat.ui.rememberRendersBare
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.ui.components.chat.TypingDots
 import com.getcode.ui.core.addIf
 import com.getcode.ui.utils.rememberKeyboardController
+import com.getcode.util.resources.icons.CentralIcon
 import com.getcode.util.vibration.LocalVibrator
+import kotlin.time.Instant
 
 /**
  * One row of the transcript: a date separator, or a bubble with the receipt label that can sit under
@@ -376,11 +377,14 @@ internal fun MessageRow(
                                 }
                                 .padding(
                                     start = senderNameInset(showsSenderGutter && !item.isFromSelf),
-                                    bottom = CodeTheme.dimens.grid.x1,
+                                    bottom = ChatStyle.authorNameGap,
                                 ),
                             text = sender.displayName,
-                            style = CodeTheme.typography.caption,
-                            color = CodeTheme.colors.textSecondary,
+                            style = CodeTheme.typography.caption.copy(
+                                fontSize = ChatStyle.authorNameSize,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = CodeTheme.colors.textMain.copy(alpha = ChatStyle.authorNameAlpha),
                         )
                     }
                     Row(
@@ -388,7 +392,6 @@ internal fun MessageRow(
                         // Both children start at the row's top, so the face lands level with the
                         // first bubble's top edge however tall the bubble turns out to be.
                         verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
                     ) {
                         // The gutter is reserved on every incoming row of a group, not only the
                         // labelled ones, so bubbles line up on the same left edge instead of stepping
@@ -400,10 +403,11 @@ internal fun MessageRow(
                             // The last photo of a stack with no caption draws nothing: its gutter
                             // keeps the column's inset but no height, or the empty row would open
                             // an avatar's height of space below the stack.
+                            // The column holds the avatar and the gap after it (ChatStyle.authorGutterWidth).
                             val gutterSize = if (stack?.role == PhotoStack.Role.Last && item.plainText.isNullOrEmpty()) {
                                 Modifier.requiredWidth(SenderGutterWidth)
                             } else {
-                                Modifier.requiredSize(SenderGutterWidth)
+                                Modifier.requiredWidth(SenderGutterWidth).requiredHeight(ChatStyle.authorAvatarSize)
                             }
                             Box(modifier = gutterSize) {
                                 if (sender != null && runStart) {
@@ -412,8 +416,10 @@ internal fun MessageRow(
                                         displayName = sender.initialsName.orEmpty(),
                                         access = BlobAccessContext.profile(sender.userId),
                                         modifier = Modifier
-                                            .fillMaxSize()
+                                            .size(ChatStyle.authorAvatarSize)
                                             .clip(CircleShape)
+                                            // A hairline ring, so a dark photo still reads as a circle.
+                                            .border(ChatStyle.avatarStrokeWidth, CodeTheme.colors.chat.avatarStroke, CircleShape)
                                             // The picture is the only handle the transcript gives on
                                             // the person behind a bubble. Inert while the backdrop is
                                             // up, like every other target on the row.
@@ -659,7 +665,7 @@ private fun RevealedTime(
     Text(
         modifier = modifier
             // The row ends at the list's inset; the column's margin is measured from the screen's edge.
-            .offset(x = CodeTheme.dimens.inset - REVEAL_COLUMN_MARGIN)
+            .offset(x = ChatStyle.rowInset - REVEAL_COLUMN_MARGIN)
             .width(REVEAL_COLUMN_WIDTH)
             .graphicsLayer {
                 translationX = reveal.shiftPx - reveal.offsetPx()
@@ -677,8 +683,8 @@ private fun RevealedTime(
 private const val REVEALED_TIME_ALPHA = 0.6f
 
 /**
- * The mark the swipe uncovers: a circle in the gutter the row is opening, growing and fading in as
- * the drag approaches the distance that fires the reply.
+ * The mark the swipe uncovers: a bare reply arrow in the gutter the row is opening, growing and
+ * fading in as the drag approaches the distance that fires the reply (iOS chat v2 dropped its disc).
  *
  * Parked at a fixed offset rather than an animated one. The row it sits in is already translated by
  * the drag, so the two move together, and the constant is iOS's per-frame centre
@@ -709,43 +715,32 @@ private fun SwipeToReplyAffordance(
                 scaleX = 0.35f + 0.65f * fraction
                 scaleY = 0.35f + 0.65f * fraction
             }
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.12f)),
+            .clip(CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            modifier = Modifier.size(AFFORDANCE_SIZE - AFFORDANCE_ICON_INSET * 2),
-            imageVector = Icons.AutoMirrored.Filled.Reply,
-            // Decorative: the gesture it marks is already reachable from the selection bar, which
-            // is what a screen reader drives the reply from.
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.75f),
+        // Decorative: the gesture it marks is already reachable from the selection bar, which is
+        // what a screen reader drives the reply from.
+        FlipcashIcon(
+            icon = CentralIcon.arrowShareLeftFilled,
+            size = ChatStyle.replyIconSize,
+            tint = CodeTheme.colors.chat.replyIcon,
         )
     }
 }
 
 /**
- * Where the sender's name starts, measured from the row's leading edge.
- *
- * The name used to sit in the bubble column and inherit its indent; hoisting it above the row to
- * free the avatar's alignment means restating that indent here. On a row that reserves the gutter
- * it is the gutter, the row's own spacing, and the `grid.x1` the name always carried; on one that
- * does not, just the `grid.x1`.
+ * Where the sender's name starts, measured from the row's leading edge: indented by the bubble's
+ * text inset so it lines up with the text below it rather than with the bubble's edge, past the
+ * avatar column on a row that reserves one.
  */
-@Composable
 internal fun senderNameInset(showsGutter: Boolean): Dp =
-    if (showsGutter) {
-        SenderGutterWidth + CodeTheme.dimens.grid.x1 + CodeTheme.dimens.grid.x1
-    } else {
-        CodeTheme.dimens.grid.x1
-    }
+    if (showsGutter) SenderGutterWidth + ChatStyle.bubblePaddingX else ChatStyle.bubblePaddingX
 
 /** Between the top bar and the highest the quick strip goes. */
 internal val STRIP_BAR_GAP = 8.dp
 
 private val AFFORDANCE_SIZE = 32.dp
 private val AFFORDANCE_INSET = 20.dp
-private val AFFORDANCE_ICON_INSET = 8.dp
 private val SWIPE_MAX_TRANSLATION = 64.dp
 
 @Composable
@@ -759,13 +754,13 @@ private fun bottomSpacingFor(
     // index-1 is the item below (newer) in reverseLayout
     val gap = rowGapBelow(item, if (index > 0) messages.peek(index - 1) else null, config, carriesReceipt)
     return when (gap) {
-        RowGap.Tight -> CodeTheme.dimens.grid.x1
-        RowGap.Normal -> CodeTheme.dimens.grid.x2
-        RowGap.Wide -> CodeTheme.dimens.grid.x3
+        RowGap.Tight -> ChatStyle.runGap
+        RowGap.Normal -> ChatStyle.momentGap
+        RowGap.Wide -> ChatStyle.speakerGap
     }
 }
 
-/** The three gaps the transcript puts between rows, resolved to `grid.x1`/`x2`/`x3`. */
+/** The three gaps the transcript puts between rows, resolved to [ChatStyle.runGap], `momentGap` and `speakerGap`. */
 internal enum class RowGap { Tight, Normal, Wide }
 
 /**

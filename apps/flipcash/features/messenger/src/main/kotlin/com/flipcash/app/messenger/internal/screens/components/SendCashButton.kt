@@ -24,7 +24,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -57,10 +56,6 @@ import com.flipcash.features.messenger.R
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.rememberDynamicAccent
 import com.getcode.ui.core.addIf
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.hazeBlur
 
 /**
  * The currency symbol's size once the button has condensed to the symbol alone. The profile's Send
@@ -74,8 +69,6 @@ internal const val SendCashButtonTag = "chat_send_cash_button"
 @Composable
 internal fun RowScope.SendCashButton(
     state: ChatViewModel.State,
-    hazeState: HazeState,
-    hazeMaterial: HazeBlurStyle,
     onClick: () -> Unit,
 ) {
     // Beside a composer the button is always the condensed (dark, symbol-only) "$". It used to expand
@@ -108,7 +101,7 @@ internal fun RowScope.SendCashButton(
     val backgroundColor by animateColorAsState(
         targetValue = when {
             blue -> accent
-            isTyping -> ChatInputDefaults.ContainerColor
+            isTyping -> ChatInputDefaults.TonalContainer
             else -> Color.White
         },
         animationSpec = colorSpec,
@@ -122,11 +115,6 @@ internal fun RowScope.SendCashButton(
         },
         animationSpec = colorSpec,
         label = "send button content",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isTyping) Color.White.copy(alpha = 0.1f) else Color.Transparent,
-        animationSpec = colorSpec,
-        label = "send button border",
     )
 
     // One spring drives the pill's width; the input's weight(1f) fills whatever the pill gives
@@ -165,11 +153,7 @@ internal fun RowScope.SendCashButton(
             // instead of a short rectangle; the expanded "Send $" content grows past it.
             .defaultMinSize(minWidth = ChatInputDefaults.OutsideSize, minHeight = ChatInputDefaults.OutsideSize)
             .clip(shape)
-            // Haze sits under the fill — hidden while the background is opaque white, revealed
-            // naturally as the background eases to transparent when typing begins.
-            .hazeBlur(HazeInput.Sources(hazeState), hazeMaterial)
             .background(backgroundColor, shape)
-            .then(if (isTyping && !blue) Modifier.border(CodeTheme.dimens.border, ChatInputDefaults.RimBrush, shape) else Modifier)
             .clickable(onClick = onClick)
             .padding(
                 horizontal = CodeTheme.dimens.staticGrid.x3,

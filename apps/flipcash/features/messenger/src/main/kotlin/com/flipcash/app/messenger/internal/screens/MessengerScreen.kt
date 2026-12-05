@@ -825,7 +825,6 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                         onReturnToOrigin = { viewModel.dispatchEvent(ChatViewModel.Event.ReturnToOrigin) },
                         onOriginsReached = { viewModel.dispatchEvent(ChatViewModel.Event.ReturnOriginsReached(it)) },
                         onReachedNewest = { viewModel.dispatchEvent(ChatViewModel.Event.ReturnStackCleared) },
-                        hazeState = hazeState,
                         viewerCanInvite = viewerCanInvite,
                         onInvitePeople = {
                             viewModel.dispatchEvent(
