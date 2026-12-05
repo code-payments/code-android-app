@@ -64,7 +64,9 @@ internal class PendingDmViewModel @AssistedInject constructor(
             // orphan a chat the server already has, and the typed message with it.
             withContext(NonCancellable) {
                 val chatId = start.start(starter) ?: return@withContext
-                chatCoordinator.sendMessage(chatId, message).onFailure {
+                // A refusal here settles the row as failed, not denied: the chat opens on the text
+                // with "Not Delivered. Tap to retry", and a tap asks the server again.
+                chatCoordinator.sendMessage(chatId, message, retryableIfDenied = true).onFailure {
                     trace("failed to send the first DM message - ${it.localizedMessage}")
                 }
                 if (onScreen) {

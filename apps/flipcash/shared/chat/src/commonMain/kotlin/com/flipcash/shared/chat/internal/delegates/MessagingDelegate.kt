@@ -557,6 +557,7 @@ class MessagingDelegate @Inject constructor(
         content: String,
         replyToMessageId: Long?,
         linkPreview: OutgoingLinkPreview?,
+        retryableIfDenied: Boolean,
     ): Result<ChatMessage> {
         if (content.isBlank()) {
             return Result.failure(IllegalArgumentException("Cannot send a blank message"))
@@ -588,12 +589,12 @@ class MessagingDelegate @Inject constructor(
         if (preview == null) linkPreview?.imageUploadId?.let(previewImages::discard)
 
         val image = preview?.imageUploadId?.let { previewImages.settle(it) }
-            ?: return send(chatId, payload(image = null), clientMessageId)
+            ?: return send(chatId, payload(image = null), clientMessageId, retryableIfDenied)
 
         // Rewritten with the image, so a retry of a failed send keeps it.
         val withImage = payload(image.item)
         messageDataSource.insertPending(chatId, withImage, senderId, clientMessageId, ordinal = 0)
-        return send(chatId, withImage, clientMessageId)
+        return send(chatId, withImage, clientMessageId, retryableIfDenied)
     }
 
     override suspend fun sendPaymentRequest(chatId: ChatId, requestId: ID): Result<ChatMessage> {
@@ -625,7 +626,8 @@ class MessagingDelegate @Inject constructor(
     /**
      * Seals [payload] if the chat encrypts, sends it, and settles the pending row. A failure to
      * seal fails the row like a failed request, so it can be retried; so does the server refusing
-     * the ciphertext with `EncryptionNotAllowed`. A `Denied` settles the row as denied, with no retry.
+     * the ciphertext with `EncryptionNotAllowed`. A `Denied` settles the row as denied, with no retry,
+     * unless [retryableIfDenied]: then it fails like any other send, and the row offers a retry.
      *
      * A text send runs in the chat screen's scope, so leaving the chat mid-request cancels it. The
      * row is failed then too, or it would sit `SENDING` with nothing left to settle it. Only the
@@ -636,6 +638,7 @@ class MessagingDelegate @Inject constructor(
         chatId: ChatId,
         payload: List<MessageContent>,
         clientMessageId: ClientMessageId,
+        retryableIfDenied: Boolean = false,
     ): Result<ChatMessage> {
         val response = try {
             val prepared = outgoing.prepare(chatId, payload, blobSealedFor = payload.previewImageSealedFor(chatId))
@@ -661,7 +664,11 @@ class MessagingDelegate @Inject constructor(
             .onFailure { cause ->
                 // The server won't take this from this user in this chat; a retry gets the same answer.
                 if (cause is SendMessageError.Denied) {
-                    messageDataSource.denyPending(chatId, clientMessageId)
+                    if (retryableIfDenied) {
+                        messageDataSource.failPending(chatId, clientMessageId)
+                    } else {
+                        messageDataSource.denyPending(chatId, clientMessageId)
+                    }
                     rereadAfterDenied(chatId)
                 } else {
                     messageDataSource.failPending(chatId, clientMessageId)
