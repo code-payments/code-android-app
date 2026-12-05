@@ -38,11 +38,11 @@ class DepositUsdcPurposeMappingTest {
 
     @Test
     fun `a wallet rate becomes the Money payload`() {
-        val usd = requireNotNull(Rate(fx = 1.0, currency = CurrencyCode.USD).toMoneyPurpose())
+        val usd = Rate(fx = 1.0, currency = CurrencyCode.USD).toMoneyPurpose()
         assertEquals("USD", usd.currencyCode)
         assertEquals("1/1", usd.rate)
 
-        val cad = requireNotNull(Rate(fx = 1.3712, currency = CurrencyCode.CAD).toMoneyPurpose())
+        val cad = Rate(fx = 1.3712, currency = CurrencyCode.CAD).toMoneyPurpose()
         assertEquals("CAD", cad.currencyCode)
         assertEquals(Rational.parse("1.3712"), cad.usdRateOrNull())
     }
@@ -69,9 +69,12 @@ class DepositUsdcPurposeMappingTest {
     }
 
     @Test
-    fun `a rate that is no positive finite number gives no Money payload`() {
-        assertNull(Rate(fx = 0.0, currency = CurrencyCode.CAD).toMoneyPurpose())
-        assertNull(Rate(fx = Double.NaN, currency = CurrencyCode.CAD).toMoneyPurpose())
+    fun `a rate that is no positive finite number falls back to the Money payload in USD at 1 to 1`() {
+        for (fx in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            val purpose = Rate(fx = fx, currency = CurrencyCode.CAD).toMoneyPurpose()
+            assertEquals("USD", purpose.currencyCode, "fx $fx")
+            assertEquals("1/1", purpose.rate, "fx $fx")
+        }
     }
 
     @Test

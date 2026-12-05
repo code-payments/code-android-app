@@ -115,17 +115,22 @@ class BalanceViewModelTest {
         }
 
     @Test
-    fun `PresentMoneyDeposit falls back to the picker when the rate has no fraction`() =
+    fun `PresentMoneyDeposit opens Deposit USDC in USD at 1 to 1 when the rate has no fraction`() =
         runTest(mainCoroutineRule.dispatcher) {
             dispatchers = TestDispatchers(testScheduler)
-            val route = mockk<AppRoute>(relaxed = true)
-            coEvery { purchaseMethodController.presentDepositOptions(popToRoot = true) } returns route
-
             val vm = createViewModel()
+            val routes = mutableListOf<AppRoute>()
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.eventFlow.filterIsInstance<WalletViewModel.Event.OpenScreen>().collect { routes += it.screen }
+            }
+
             vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(Rate(fx = 0.0, currency = CurrencyCode.CAD)))
             advanceUntilIdle()
+            job.cancel()
 
-            coVerify(exactly = 1) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
+            val route = routes.single() as AppRoute.Transfers.DepositUsdc
+            assertEquals(DepositUsdcPurpose.Money(currencyCode = "USD", rate = "1/1"), route.purpose)
+            coVerify(exactly = 0) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
         }
 
     @Test

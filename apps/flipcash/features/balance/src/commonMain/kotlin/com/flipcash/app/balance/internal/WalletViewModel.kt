@@ -194,9 +194,9 @@ open class WalletViewModel @Inject constructor(
             .filterIsInstance<Event.PresentMoneyDeposit>()
             .mapNotNull { event ->
                 analytics.track(AddMoneyEvents.opened(AddMoneySource.BALANCE))
-                // A rate that can't be written as a fraction falls back to the picker, which needs none.
-                event.rate.toMoneyPurpose()?.let { AppRoute.Transfers.DepositUsdc(it) }
-                    ?: purchaseMethodController.presentDepositOptions(popToRoot = true)
+                // Always Deposit USDC. A rate that can't be written as a fraction opens it in USD at
+                // 1:1 rather than the picker.
+                AppRoute.Transfers.DepositUsdc(event.rate.toMoneyPurpose())
             }
             .onEach { route -> dispatchEvent(Event.OpenScreen(route)) }
             .launchIn(viewModelScope)
