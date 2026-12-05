@@ -76,6 +76,11 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
         val card: Card?,
         val isCopied: Boolean,
         val isWaiting: Boolean,
+        /**
+         * A deposit landed but could not be restated for the bill: the screen offers a retry in place
+         * of the waiting badge.
+         */
+        val restatementFailed: Boolean = false,
         val isMoney: Boolean,
     )
 
@@ -131,6 +136,7 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
             card = local.card ?: card,
             isCopied = local.isCopied,
             isWaiting = waiting.armed != null,
+            restatementFailed = waiting.unrestated?.owner == address,
             isMoney = purpose is DepositUsdcPurpose.Money,
         )
     }.stateIn(
@@ -149,13 +155,16 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
     private var pollJob: Job? = null
 
     init {
-        // The wait ends without a bill when a sweep landed that can't be restated: nothing more to
-        // show, so close the screen as Put in Wallet would. A bill that exists is the host's to close.
+        // The wait ends with no bill and nothing to retry when it was cleared some other way (a
+        // logout): close the screen as Put in Wallet would. A bill that exists is the host's to close,
+        // and a landed deposit that couldn't be restated keeps the screen open on the retry row.
         viewModelScope.launch {
             var wasArmed = false
             wait.state.collect { now ->
                 val armed = now.armed != null
-                if (wasArmed && !armed && now.receipt == null) _effects.trySend(Effect.Close)
+                if (wasArmed && !armed && now.receipt == null && now.unrestated == null) {
+                    _effects.trySend(Effect.Close)
+                }
                 wasArmed = armed
             }
         }
@@ -170,13 +179,7 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
         )
         analytics.track(AddMoneyEvents.addressCopied(Mint.usdc.base58()))
 
-        // The rate can move while the screen is open: make the snapshot again at the app's rate now,
-        // so the card and the wait's armed rate agree on it. This re-reads the rate the app holds.
-        val request = snapshot as? DepositUsdcPurpose.Request
-        val refreshed = request?.let(payments::refreshed)
-        if (refreshed != null && refreshed != request) {
-            snapshot = refreshed
-        }
+        val (request, refreshed) = refreshSnapshot()
 
         val currency = snapshot.currencyOrNull()
         val rate = snapshot.usdRateOrNull()
@@ -197,6 +200,32 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
             delay(COPIED_RESET)
             localState.update { it.copy(isCopied = false) }
         }
+    }
+
+    /**
+     * The rate can move while the screen is open: makes the snapshot again at the app's rate now, so
+     * the card and the wait's armed rate agree on it. This re-reads the rate the app holds; it
+     * fetches nothing. Returns the snapshot before and the one it was made again as (null when
+     * there is none or it did not change).
+     */
+    private fun refreshSnapshot(): Pair<DepositUsdcPurpose.Request?, DepositUsdcPurpose.Request?> {
+        val request = snapshot as? DepositUsdcPurpose.Request
+        val refreshed = request?.let(payments::refreshed)
+        if (refreshed != null && refreshed != request) {
+            snapshot = refreshed
+        }
+        return request to refreshed
+    }
+
+    /**
+     * The retry row's tap: restates the landed deposit at the rate the app holds now. A bill shows
+     * when it fits; otherwise the row stays.
+     */
+    fun retryRestatement() {
+        refreshSnapshot()
+        val currency = snapshot.currencyOrNull() ?: return
+        val rate = snapshot.usdRateOrNull() ?: return
+        wait.retryRestatement(currency = currency, usdRate = rate)
     }
 
     /**
@@ -234,6 +263,8 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
     override fun onCleared() {
         resetJob?.cancel()
         stopPolling()
+        // The retry row belongs to this screen: leaving it drops a failed restatement.
+        wait.dismissUnrestated()
         super.onCleared()
     }
 

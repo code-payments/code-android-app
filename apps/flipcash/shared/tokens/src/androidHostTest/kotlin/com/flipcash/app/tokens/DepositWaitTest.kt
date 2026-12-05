@@ -112,7 +112,7 @@ class DepositWaitTest {
     }
 
     @Test
-    fun `a deposit that cannot be restated ends the wait with no bill`() {
+    fun `a deposit that cannot be restated ends the wait with no bill and keeps what it needs to try again`() {
         val wait = newWait()
         wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
 
@@ -121,6 +121,71 @@ class DepositWaitTest {
 
         assertNull(wait.state.value.armed)
         assertNull(wait.state.value.receipt)
+        val unrestated = assertNotNull(wait.state.value.unrestated)
+        assertEquals(OWNER, unrestated.owner)
+        assertEquals(CurrencyCode.CAD, unrestated.currency)
+        assertEquals(Long.MAX_VALUE, unrestated.usdcMicros)
+    }
+
+    @Test
+    fun `retrying a failed restatement at a rate that fits shows the bill and clears the failure`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(Long.MAX_VALUE))
+
+        wait.retryRestatement(CurrencyCode.CAD, rate("0.001"))
+
+        assertNull(wait.state.value.unrestated)
+        val receipt = assertNotNull(wait.state.value.receipt)
+        assertEquals(CurrencyCode.CAD, receipt.amount.currencyCode)
+    }
+
+    @Test
+    fun `retrying a failed restatement that still overflows keeps the failure and shows no bill`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(Long.MAX_VALUE))
+        val before = wait.state.value
+
+        wait.retryRestatement(CurrencyCode.CAD, rate("1.4325"))
+
+        assertEquals(before, wait.state.value)
+    }
+
+    @Test
+    fun `a retry with nothing failed does nothing`() {
+        val wait = newWait()
+
+        wait.retryRestatement(CurrencyCode.CAD, rate("1.4325"))
+
+        assertEquals(DepositWait.State(), wait.state.value)
+    }
+
+    @Test
+    fun `copying the address again supersedes a failed restatement`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(Long.MAX_VALUE))
+
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+
+        assertNull(wait.state.value.unrestated)
+        assertNotNull(wait.state.value.armed)
+    }
+
+    @Test
+    fun `dismissing a failed restatement and logging out both clear it`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(Long.MAX_VALUE))
+
+        wait.dismissUnrestated()
+        assertNull(wait.state.value.unrestated)
+
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(Long.MAX_VALUE))
+        wait.reset()
+        assertNull(wait.state.value.unrestated)
     }
 
     @Test

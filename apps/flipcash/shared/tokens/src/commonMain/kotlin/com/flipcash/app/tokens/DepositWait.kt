@@ -23,8 +23,8 @@ import javax.inject.Singleton
  * shows wherever the user is. It collects [UsdcDepositSweep.swept] for the whole session.
  *
  * [state] holds the armed deposit and the receipt together, so one update moves a wait from armed
- * to billed. A screen that reads "armed cleared and no receipt" knows the deposit landed but could
- * not be restated as a bill, and closes as Put in Wallet does.
+ * to billed. A deposit that landed but could not be restated as a bill clears [State.armed] and sets
+ * [State.unrestated]; the deposit screen offers a retry at a fresh rate ([retryRestatement]).
  */
 @Singleton
 class DepositWait(
@@ -53,11 +53,23 @@ class DepositWait(
     /** A landed deposit for the "You deposited" bill. */
     data class Receipt(val id: String, val amount: Fiat)
 
+    /**
+     * A deposit that landed but could not be restated for the bill (the figures overflowed a 64-bit
+     * amount). Kept so the deposit screen can offer to try again at a fresh rate.
+     */
+    data class Unrestated(
+        val owner: String,
+        val currency: CurrencyCode,
+        val usdcMicros: Long,
+    )
+
     data class State(
         /** The wait in progress, or null when no deposit address was copied since the last bill. */
         val armed: Armed? = null,
         /** The bill to show, or null when none is due. */
         val receipt: Receipt? = null,
+        /** The landed deposit that has no bill yet because it could not be restated, or null. */
+        val unrestated: Unrestated? = null,
     )
 
     private val _state = MutableStateFlow(State())
@@ -80,8 +92,35 @@ class DepositWait(
             // Copying again during one wait updates what the bill shows; the wait's start stays the
             // first copy, so a sweep that saw its USDC between the two copies still counts.
             val armedAt = current.armed?.takeIf { it.owner == owner }?.armedAt ?: clock()
-            current.copy(armed = Armed(owner, currency, usdRate, armedAt))
+            // A new copy starts a new wait, which supersedes a failed restatement from the last one.
+            current.copy(armed = Armed(owner, currency, usdRate, armedAt), unrestated = null)
         }
+    }
+
+    /**
+     * Tries again to restate a landed deposit that [State.unrestated] holds, in [currency] at the
+     * fresh [usdRate]. A bill shows when it fits; otherwise the state is left as it was.
+     */
+    fun retryRestatement(currency: CurrencyCode, usdRate: Rational) {
+        _state.update { current ->
+            val unrestated = current.unrestated ?: return@update current
+            val amount = restate(unrestated.usdcMicros, currency, usdRate) ?: return@update current
+            State(armed = current.armed, receipt = Receipt(UUID.randomUUID().toString(), amount))
+        }
+    }
+
+    /** Drops a failed restatement without a bill: the screen that offered the retry was left. */
+    fun dismissUnrestated() {
+        _state.update { if (it.unrestated == null) it else it.copy(unrestated = null) }
+    }
+
+    /** [usdcMicros] as a bill amount in [currency] at [usdRate], or null when it overflows on the way. */
+    private fun restate(usdcMicros: Long, currency: CurrencyCode, usdRate: Rational): Fiat? {
+        val digits = currency.fractionDigits
+        val quarks = depositedMinor(usdcMicros, usdRate, digits)?.let { minor ->
+            runCatching { Math.multiplyExact(minor, minorUnitMicros(digits)) }.getOrNull()
+        } ?: return null
+        return Fiat(quarks = quarks, currencyCode = currency)
     }
 
     /**
@@ -96,7 +135,7 @@ class DepositWait(
      * Records [deposit]: shows the bill when a wait armed by the same owner is open and the sweep saw
      * its USDC no earlier than the wait began, then ends that wait. A sweep for another owner, or
      * one that saw its USDC before the wait began, leaves the wait as it is. A deposit that can't be
-     * restated ends the wait with no bill.
+     * restated ends the wait with no bill and is kept in [State.unrestated] for a retry.
      */
     fun sweepLanded(deposit: SweptDeposit) {
         val usdcMicros = deposit.usdcMicros
@@ -104,20 +143,19 @@ class DepositWait(
             val armed = current.armed
                 ?.takeIf { it.owner == deposit.owner && deposit.observedAt >= it.armedAt }
                 ?: return@update current
-            val digits = armed.currency.fractionDigits
             // The bill's amount in micros; an overflow anywhere on the way means it can't be shown.
-            val quarks = depositedMinor(usdcMicros, armed.usdRate, digits)?.let { minor ->
-                runCatching { Math.multiplyExact(minor, minorUnitMicros(digits)) }.getOrNull()
-            }
-            if (quarks == null) {
+            val amount = restate(usdcMicros, armed.currency, armed.usdRate)
+            if (amount == null) {
                 trace(
                     tag = TAG,
                     message = "Deposit could not be restated for the bill: $usdcMicros in ${armed.currency}",
                     type = TraceType.Log,
                 )
-                return@update current.copy(armed = null)
+                return@update current.copy(
+                    armed = null,
+                    unrestated = Unrestated(armed.owner, armed.currency, usdcMicros),
+                )
             }
-            val amount = Fiat(quarks = quarks, currencyCode = armed.currency)
             State(armed = null, receipt = Receipt(UUID.randomUUID().toString(), amount))
         }
     }

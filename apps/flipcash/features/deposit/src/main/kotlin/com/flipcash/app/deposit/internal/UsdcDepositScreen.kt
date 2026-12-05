@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
@@ -80,6 +81,7 @@ internal fun UsdcDepositScreen(purpose: DepositUsdcPurpose) {
             state = state,
             onBack = { close() },
             onCopy = viewModel::copyAddress,
+            onRetry = viewModel::retryRestatement,
         )
         DepositReceiptHost(onPutInWallet = { close() })
     }
@@ -90,6 +92,7 @@ internal fun UsdcDepositContent(
     state: UsdcDepositViewModel.State,
     onBack: () -> Unit,
     onCopy: () -> Unit,
+    onRetry: () -> Unit = {},
 ) {
     CodeScaffold(
         topBar = {
@@ -157,8 +160,31 @@ internal fun UsdcDepositContent(
 
             AddressCard(address = state.address, onCopy = onCopy)
 
-            if (state.isWaiting) WaitingStatus()
+            // A landed deposit that couldn't be billed replaces the waiting badge with the retry row.
+            if (state.restatementFailed) {
+                RestatementRetry(onRetry = onRetry)
+            } else if (state.isWaiting) {
+                WaitingStatus()
+            }
         }
+    }
+}
+
+/** The existing "Not Delivered. Tap to retry" row: a tap restates the landed deposit again. */
+@Composable
+private fun RestatementRetry(onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onRetry)
+            .padding(vertical = CodeTheme.dimens.grid.x2),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.label_chatReceipt_notSent),
+            style = CodeTheme.typography.caption.copy(fontWeight = FontWeight.Bold),
+            color = CodeTheme.colors.errorText,
+        )
     }
 }
 
@@ -258,14 +284,31 @@ private fun previewState(
     card: UsdcDepositViewModel.Card? = null,
     isCopied: Boolean = false,
     isWaiting: Boolean = false,
+    restatementFailed: Boolean = false,
     isMoney: Boolean = false,
 ) = UsdcDepositViewModel.State(
     address = SAMPLE_ADDRESS,
     card = card,
     isCopied = isCopied,
     isWaiting = isWaiting,
+    restatementFailed = restatementFailed,
     isMoney = isMoney,
 )
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_RestatementFailed() {
+    UsdcDepositContent(
+        state = previewState(
+            card = UsdcDepositViewModel.Card("Needed to pay this request", "$10.00 USDC", null),
+            isCopied = true,
+            restatementFailed = true,
+        ),
+        onBack = {},
+        onCopy = {},
+    )
+}
 
 @Preview
 @PreviewWrapper(FlipcashThemeWrapper::class)
