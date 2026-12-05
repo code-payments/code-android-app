@@ -2355,4 +2355,15 @@
     <!-- A top-up's Dollars haven't shown yet. It is kept, so trying again waits on it and orders nothing. No frame draws this state. -->
     <string name="error_title_collectionTopUpPending">Money Still on Its Way</string>
     <string name="error_description_collectionTopUpPending">The money you added hasn\'t arrived yet. Try again shortly and you won\'t be charged again.</string>
+
+    <!-- The blocking Access Key backup prompt -->
+    <string name="title_accessKeyBackupPrompt">Save Your Access Key</string>
+    <string name="description_accessKeyBackupPrompt">Your Access Key is the only way to recover your account and money. Please keep it private and safe.</string>
+    <string name="action_saveAccessKeyToPhotos">Save Access Key to Photos</string>
+    <string name="hint_accessKeyBackupScreenshot">Or take a screenshot</string>
+    <string name="action_accessKeyBackupTookScreenshot">Took a Screenshot Instead?</string>
+    <string name="title_accessKeyBackupConfirmScreenshot">Did You Save Your Access Key?</string>
+    <string name="description_accessKeyBackupConfirmScreenshot">Make sure your screenshot shows all 12 words. It\'s the only way to recover your account.</string>
+    <string name="action_accessKeyBackupConfirmSaved">I\'ve Saved It</string>
+    <string name="action_goBack">Go Back</string>
 </resources>

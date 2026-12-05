@@ -1,0 +1,50 @@
+package com.flipcash.app.backupkey.internal
+
+import com.flipcash.app.accesskey.BaseAccessKeyViewModel
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
+import com.flipcash.app.core.backup.AccessKeyBackupPromptModel
+import com.flipcash.app.core.storage.MediaSaver
+import com.flipcash.libs.coroutines.DispatcherProvider
+import com.flipcash.services.user.UserManager
+import com.getcode.libs.qr.QRCodeGenerator
+import com.getcode.opencode.managers.MnemonicManager
+import com.getcode.util.resources.AndroidResourceHelper
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.update
+import javax.inject.Inject
+
+/**
+ * Renders the Access Key image for the blocking backup prompt and hands the prompt its state
+ * machine. The image comes from [BaseAccessKeyViewModel], so the prompt saves the same picture
+ * the Settings screen does.
+ */
+@HiltViewModel
+internal class AccessKeyBackupPromptViewModel @Inject constructor(
+    resources: AndroidResourceHelper,
+    mnemonicManager: MnemonicManager,
+    mediaSaver: MediaSaver,
+    userManager: UserManager,
+    qrCodeGenerator: QRCodeGenerator,
+    dispatchers: DispatcherProvider,
+    private val coordinator: AccessKeyBackupCoordinator,
+) : BaseAccessKeyViewModel(
+    resources,
+    mnemonicManager,
+    mediaSaver,
+    userManager,
+    qrCodeGenerator,
+    dispatchers,
+) {
+    /** One model per presentation of the prompt. */
+    fun newModel(): AccessKeyBackupPromptModel = AccessKeyBackupPromptModel(
+        // The save reports its own failure through the existing save-error bar.
+        writeImage = { saveBitmapToFile().getOrDefault(false) },
+        backedUp = coordinator::recordBackup,
+        finished = coordinator::promptDidFinish,
+    )
+
+    /** Drops the rendered image once the prompt has left, so the key isn't kept in memory. */
+    fun releaseImage() {
+        uiFlow.update { it.copy(accessKeyBitmap = null, accessKeyCroppedBitmap = null) }
+    }
+}

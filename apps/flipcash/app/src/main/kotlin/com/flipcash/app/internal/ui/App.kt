@@ -203,6 +203,7 @@ internal fun App(
                                     CoinbaseOnRampHandler {
                                         AppContent(
                                             reactionAlerts = viewModel.reactionAlerts,
+                                            accessKeyBackup = viewModel.accessKeyBackup,
                                             codeNavigator = codeNavigator,
                                             resultStateRegistry = resultStateRegistry,
                                             barManager = barManager,

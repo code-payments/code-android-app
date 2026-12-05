@@ -1,6 +1,8 @@
 package com.flipcash.app.backupkey.internal
 
 import com.flipcash.app.accesskey.BaseAccessKeyViewModel
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
+import com.flipcash.app.core.backup.AccessKeyBackupMethod
 import com.flipcash.app.core.storage.MediaSaver
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
@@ -22,6 +24,7 @@ internal class BackupKeyScreenViewModel @Inject constructor(
     userManager: UserManager,
     qrCodeGenerator: QRCodeGenerator,
     dispatchers: DispatcherProvider,
+    private val accessKeyBackup: AccessKeyBackupCoordinator,
 ) : BaseAccessKeyViewModel(
     resources,
     mnemonicManager,
@@ -31,6 +34,8 @@ internal class BackupKeyScreenViewModel @Inject constructor(
     dispatchers,
 ) {
     suspend fun saveImage(): Result<Unit> = saveBitmapToFile().map {
+        // A saved image is a backup, whichever screen it came from (spec A1).
+        accessKeyBackup.recordBackup(AccessKeyBackupMethod.Settings)
         delay(150)
         uiFlow.update { s -> s.copy(exportState = LoadingSuccessState(success = true)) }
         it
