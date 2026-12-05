@@ -908,6 +908,21 @@ class CollectionTopUpFlowTest {
         assertTrue(two?.button != null && two.footnote != null, "section 2 adds the minimum: $two")
     }
 
+    /**
+     * With the onramp off the tap opens Select Payment Method, so the button reads "Pay" and the
+     * Google Pay minimum footnote is not drawn: neither describes a top-up the payer can't make.
+     */
+    @Test
+    fun `with the onramp off the Request screen's label is Pay with no top-up footnote`() {
+        for (name in listOf("s1-no-balance", "s2-min-top-up")) {
+            setUp()
+            useCase(name)
+            every { payer.onRampIsOff() } returns true
+
+            assertEquals(null, directPayNow(flow()), "$name: no Add and Pay label or footnote")
+        }
+    }
+
     @Test
     fun `a balance that arrived after the label was drawn opens the sheet instead`() {
         useCase("s1-no-balance")

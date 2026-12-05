@@ -234,13 +234,17 @@ internal class RequestPayFlow(
      * balance funds it (sections 1 and 2), so the button is the top-up and [start] with `direct`
      * opens Google Pay without the sheet. Null when a balance funds part of it and Pay opens the
      * sheet. Planned as [start] plans it, in the collection's default currency.
+     *
+     * Null as well when the onramp is off: the tap then opens Select Payment Method, so the label
+     * reads "Pay" and the Google Pay minimum footnote, which describes a top-up the payer can't
+     * make, is not drawn.
      */
     fun directPay(amount: Flow<Fiat?>): Flow<CollectionDirectPayUi?> = combine(
         amount,
         collectionToken(pick = flowOf(null)),
         tokenCoordinator.tokenBalances.map { }.onStart { emit(Unit) },
     ) { amount, token, _ ->
-        if (amount == null) return@combine null
+        if (amount == null || payer.onRampIsOff()) return@combine null
         val plan = payments.planCollection(amount, token)?.takeIf { it.fundedByTopUpAlone } ?: return@combine null
         val short = fundingUi(plan, amount).short ?: return@combine null
         if (short.topUpIsAmount) CollectionDirectPayUi() else CollectionDirectPayUi(short.addButton, short.footnote)
