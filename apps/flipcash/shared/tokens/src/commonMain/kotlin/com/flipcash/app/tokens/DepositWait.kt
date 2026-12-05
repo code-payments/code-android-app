@@ -27,15 +27,28 @@ import javax.inject.Singleton
  * not be restated as a bill, and closes as Put in Wallet does.
  */
 @Singleton
-class DepositWait @Inject constructor(
+class DepositWait(
     sweep: UsdcDepositSweep,
-    @ApplicationScope scope: CoroutineScope,
+    scope: CoroutineScope,
+    private val clock: () -> Long = ::monotonicMillis,
 ) {
+    @Inject constructor(
+        sweep: UsdcDepositSweep,
+        @ApplicationScope scope: CoroutineScope,
+    ) : this(sweep, scope, ::monotonicMillis)
+
     /**
      * The currency the bill restates the deposit in, at the rate the deposit screen used. [owner] is
-     * the account that copied the address; only that account's sweep ends this wait.
+     * the account that copied the address; only that account's sweep ends this wait. [armedAt] is
+     * when the wait began, on [monotonicMillis]: only a sweep that saw its USDC at or after it counts.
+     * Copying again changes the currency and rate but keeps [armedAt].
      */
-    data class Armed(val owner: String, val currency: CurrencyCode, val usdRate: Rational)
+    data class Armed(
+        val owner: String,
+        val currency: CurrencyCode,
+        val usdRate: Rational,
+        val armedAt: Long,
+    )
 
     /** A landed deposit for the "You deposited" bill. */
     data class Receipt(val id: String, val amount: Fiat)
@@ -63,7 +76,12 @@ class DepositWait @Inject constructor(
 
     /** Starts [owner]'s wait for a deposit, restated in [currency] at [usdRate] once it lands. */
     fun arm(owner: String, currency: CurrencyCode, usdRate: Rational) {
-        _state.update { it.copy(armed = Armed(owner, currency, usdRate)) }
+        _state.update { current ->
+            // Copying again during one wait updates what the bill shows; the wait's start stays the
+            // first copy, so a sweep that saw its USDC between the two copies still counts.
+            val armedAt = current.armed?.takeIf { it.owner == owner }?.armedAt ?: clock()
+            current.copy(armed = Armed(owner, currency, usdRate, armedAt))
+        }
     }
 
     /**
@@ -75,14 +93,17 @@ class DepositWait @Inject constructor(
     }
 
     /**
-     * Records [deposit]: shows the bill when a wait armed by the same owner is open, then ends that
-     * wait. A sweep for another owner leaves the wait as it is. A deposit that can't be restated ends
-     * the wait with no bill.
+     * Records [deposit]: shows the bill when a wait armed by the same owner is open and the sweep saw
+     * its USDC no earlier than the wait began, then ends that wait. A sweep for another owner, or
+     * one that saw its USDC before the wait began, leaves the wait as it is. A deposit that can't be
+     * restated ends the wait with no bill.
      */
     fun sweepLanded(deposit: SweptDeposit) {
         val usdcMicros = deposit.usdcMicros
         _state.update { current ->
-            val armed = current.armed?.takeIf { it.owner == deposit.owner } ?: return@update current
+            val armed = current.armed
+                ?.takeIf { it.owner == deposit.owner && deposit.observedAt >= it.armedAt }
+                ?: return@update current
             val digits = armed.currency.fractionDigits
             // The bill's amount in micros; an overflow anywhere on the way means it can't be shown.
             val quarks = depositedMinor(usdcMicros, armed.usdRate, digits)?.let { minor ->

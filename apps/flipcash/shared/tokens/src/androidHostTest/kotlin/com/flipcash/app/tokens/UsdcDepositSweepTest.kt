@@ -44,6 +44,9 @@ class UsdcDepositSweepTest {
 
     private lateinit var sweep: UsdcDepositSweep
 
+    /** The clock the sweep stamps the moment it sees USDC with. */
+    private var clockNow = 4_200L
+
     @Before
     fun setUp() {
         every { owner.authorityPublicKey } returns ownerKey
@@ -62,6 +65,7 @@ class UsdcDepositSweepTest {
             backoffFactor = 1.0,
             pollInterval = 10.milliseconds,
             pollMaxAttempts = 2,
+            clock = { clockNow },
         )
     }
 
@@ -221,7 +225,44 @@ class UsdcDepositSweepTest {
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
         sweep.execute(owner)
         advanceUntilIdle()
-        assertEquals(listOf(SweptDeposit(owner = ownerKey.base58(), usdcMicros = 10_010_000L)), swept)
+        assertEquals(
+            listOf(SweptDeposit(owner = ownerKey.base58(), usdcMicros = 10_010_000L, observedAt = 4_200L)),
+            swept,
+        )
+    }
+
+    @Test
+    fun `stamps a deposit with when its USDC was seen, not when the swap or the poll finished`() = runTest(testDispatchers.dispatcher) {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+        stubUsdcAccount(balance = 2_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } coAnswers {
+            clockNow = 9_000L
+            Result.success(Unit)
+        }
+
+        sweep.execute(owner)
+        advanceUntilIdle()
+
+        assertEquals(listOf(4_200L), swept.map { it.observedAt })
+    }
+
+    @Test
+    fun `two transfers waiting in the account go out as one swap and one report for their sum`() = runTest(testDispatchers.dispatcher) {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+        stubUsdcAccount(balance = 3_000_000L + 4_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { transactionOperations.swapUsdc(owner, 7_000_000L) }
+        assertEquals(listOf(7_000_000L), swept.map { it.usdcMicros })
     }
 
     private fun TestScope.collectMilestones(): List<UsdcSweepMilestone> {

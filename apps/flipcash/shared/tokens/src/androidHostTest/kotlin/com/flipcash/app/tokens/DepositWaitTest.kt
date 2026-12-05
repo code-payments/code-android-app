@@ -28,11 +28,16 @@ class DepositWaitTest {
 
     private val scope = TestScope()
 
-    private fun newWait(scope: CoroutineScope = this.scope) = DepositWait(sweep, scope)
+    /** The clock the wait stamps arming with; tests move it to put a sweep before or after an arm. */
+    private var now = 1_000L
+
+    private fun newWait(scope: CoroutineScope = this.scope) = DepositWait(sweep, scope) { now }
 
     private fun rate(text: String) = requireNotNull(Rational.parse(text))
 
-    private fun landed(usdcMicros: Long, owner: String = OWNER) = SweptDeposit(owner, usdcMicros)
+    /** A sweep that saw its USDC at [observedAt], by default the current time on the wait's clock. */
+    private fun landed(usdcMicros: Long, owner: String = OWNER, observedAt: Long = now) =
+        SweptDeposit(owner, usdcMicros, observedAt)
 
     @Test
     fun `a landed deposit is restated in the armed currency, 6_99 USDC at 1_4325 CAD is 10_01`() {
@@ -120,7 +125,7 @@ class DepositWaitTest {
 
     @Test
     fun `the sweep's report reaches the wait for the whole session`() = runTest {
-        val wait = DepositWait(sweep, backgroundScope)
+        val wait = DepositWait(sweep, backgroundScope) { now }
         wait.arm(OWNER, CurrencyCode.USD, rate("1"))
         runCurrent()
 
@@ -134,7 +139,7 @@ class DepositWaitTest {
     @Test
     fun `the wait collects in the scope it is given and stops with it`() = runTest {
         val job = Job()
-        val wait = DepositWait(sweep, CoroutineScope(job + coroutineContext.minusKey(Job)))
+        val wait = DepositWait(sweep, CoroutineScope(job + coroutineContext.minusKey(Job))) { now }
         wait.arm(OWNER, CurrencyCode.USD, rate("1"))
         runCurrent()
         job.cancel()
@@ -194,6 +199,81 @@ class DepositWaitTest {
         wait.sweepLanded(landed(10_000_000L, owner = OTHER))
 
         assertNull(wait.state.value.receipt)
+        assertNull(wait.state.value.armed)
+    }
+
+    @Test
+    fun `a sweep that saw its USDC before the wait was armed leaves the wait armed and shows no bill`() {
+        val wait = newWait()
+        now = 2_000L
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+
+        wait.sweepLanded(landed(10_000_000L, observedAt = 1_999L))
+
+        assertNull(wait.state.value.receipt)
+        assertNotNull(wait.state.value.armed)
+    }
+
+    @Test
+    fun `a pre-arm sweep does not consume the wait, the sweep that saw USDC after arming still does`() {
+        val wait = newWait()
+        now = 2_000L
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+
+        wait.sweepLanded(landed(10_000_000L, observedAt = 500L))
+        wait.sweepLanded(landed(4_000_000L, observedAt = 2_500L))
+
+        assertEquals(4_000_000L, assertNotNull(wait.state.value.receipt).amount.quarks)
+        assertNull(wait.state.value.armed)
+    }
+
+    @Test
+    fun `a sweep that saw its USDC at the instant of arming counts`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+
+        wait.sweepLanded(landed(3_000_000L, observedAt = now))
+
+        assertNotNull(wait.state.value.receipt)
+    }
+
+    @Test
+    fun `copying again keeps the wait's start, so a sweep seen between the two copies still counts`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+        val firstCopy = now
+        now += 1_000L
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+
+        wait.sweepLanded(landed(6_990_000L, observedAt = firstCopy + 500L))
+
+        assertEquals(CurrencyCode.CAD, assertNotNull(wait.state.value.receipt).amount.currencyCode)
+    }
+
+    @Test
+    fun `a wait armed again after its bill starts afresh, so an older sweep does not count for it`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+        wait.sweepLanded(landed(1_000_000L))
+        wait.putInWallet()
+        now = 5_000L
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+
+        wait.sweepLanded(landed(2_000_000L, observedAt = 4_000L))
+
+        assertNull(wait.state.value.receipt)
+        assertNotNull(wait.state.value.armed)
+    }
+
+    @Test
+    fun `two transfers swept together give one bill for their sum`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+
+        // The sweep swaps the whole USDC balance in one swap, so both transfers are one deposit.
+        wait.sweepLanded(landed(3_000_000L + 4_000_000L))
+
+        assertEquals(7_000_000L, assertNotNull(wait.state.value.receipt).amount.quarks)
         assertNull(wait.state.value.armed)
     }
 

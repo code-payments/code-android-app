@@ -34,6 +34,7 @@ class UsdcDepositSweep(
     private val backoffFactor: Double = BACKOFF_FACTOR,
     private val pollInterval: Duration = POLL_INTERVAL,
     private val pollMaxAttempts: Int = POLL_MAX_ATTEMPTS,
+    private val clock: () -> Long = ::monotonicMillis,
 ) {
     @Inject constructor(
         transactionOperations: TransactionOperations,
@@ -50,6 +51,7 @@ class UsdcDepositSweep(
         backoffFactor = BACKOFF_FACTOR,
         pollInterval = POLL_INTERVAL,
         pollMaxAttempts = POLL_MAX_ATTEMPTS,
+        clock = ::monotonicMillis,
     )
 
     private val scope = CoroutineScope(dispatchers.IO + SupervisorJob())
@@ -98,6 +100,9 @@ class UsdcDepositSweep(
                 check(balance > 0L) { "USDC balance <= 0. nothing to sweep" }
                 balance
             } ?: return@launch
+            // When this sweep saw the USDC it is about to swap; a wait armed after this moment
+            // can't have been waiting for it.
+            val observedAt = clock()
             _milestones.tryEmit(UsdcSweepMilestone.UsdcSeen)
 
             // The Dollars the account held before this swap, so a balance that was already there
@@ -119,7 +124,13 @@ class UsdcDepositSweep(
                     interval = pollInterval,
                     maxAttempts = pollMaxAttempts,
                 ).onSuccess {
-                    _swept.tryEmit(SweptDeposit(owner = owner.authorityPublicKey.base58(), usdcMicros = amount))
+                    _swept.tryEmit(
+                        SweptDeposit(
+                            owner = owner.authorityPublicKey.base58(),
+                            usdcMicros = amount,
+                            observedAt = observedAt,
+                        )
+                    )
                 }.onFailure { error ->
                     // No bill: the wallet never showed the deposit, so the armed wait stays armed.
                     trace(
@@ -154,8 +165,11 @@ class UsdcDepositSweep(
 /**
  * A sweep that turned [usdcMicros] of USDC into Dollars for [owner], the account's authority key in
  * base58. The wait that armed it matches on [owner], so another account's sweep can't end it.
+ * [observedAt] is when the sweep saw that USDC, on [monotonicMillis]; a wait armed after it was not
+ * waiting for this deposit. [usdcMicros] is the account's whole USDC balance at that moment, so
+ * transfers that landed before the sweep read it are one deposit for their sum.
  */
-data class SweptDeposit(val owner: String, val usdcMicros: Long)
+data class SweptDeposit(val owner: String, val usdcMicros: Long, val observedAt: Long)
 
 enum class UsdcSweepMilestone {
     /** The sweep found a nonzero USDC balance. */
