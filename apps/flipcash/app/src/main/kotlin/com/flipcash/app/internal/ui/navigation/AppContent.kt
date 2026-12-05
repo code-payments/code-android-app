@@ -49,6 +49,7 @@ import com.flipcash.app.cardexpand.LocalCardExpansion
 import com.flipcash.app.backupkey.AccessKeyBackupPrompt
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
+import com.flipcash.app.core.backup.LocalAccessKeyBackup
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.shared.chat.alerts.LocalReactionAlerts
 import com.flipcash.shared.chat.alerts.ReactionAlertAction
@@ -225,6 +226,7 @@ internal fun AppContent(
         LocalTabBarVisibility provides tabBarVisibility,
         LocalFloatingToastHost provides toasts,
         LocalReactionAlerts provides reactionAlerts,
+        LocalAccessKeyBackup provides accessKeyBackup,
     ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Mark the nav content as the haze source so the frosted bar blurs whatever scrolls beneath it.
