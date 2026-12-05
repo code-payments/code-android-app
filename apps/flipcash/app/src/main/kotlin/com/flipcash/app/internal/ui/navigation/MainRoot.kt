@@ -271,6 +271,7 @@ internal fun buildNavGraphForLaunch(
                         target = AppRoute.OnboardingFlow(
                             phase = AppRoute.OnboardingFlow.Phase.Permissions,
                             skipContacts = true,
+                            skipNotifications = true, // new account: releasing to home completes onboarding
                         ),
                         allowBack = false,
                     )

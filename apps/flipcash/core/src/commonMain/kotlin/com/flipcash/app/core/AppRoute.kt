@@ -85,6 +85,11 @@ sealed interface AppRoute : NavKey, Parcelable {
         val fromDeeplink: Boolean = false,
         val resumeAt: ResumePoint = ResumePoint.Login,
         val skipContacts: Boolean = true,
+        /**
+         * Marks a new account, whose onboarding finishes in this phase. The Notifications step is no
+         * longer part of onboarding (push is asked for in-app when it is first useful), so this no
+         * longer changes the steps; it only says that releasing to home completes onboarding.
+         */
         val skipNotifications: Boolean = false,
     ) : AppRoute, FlowRoute {
         enum class Phase { Account, Permissions }
@@ -101,7 +106,6 @@ sealed interface AppRoute : NavKey, Parcelable {
                 }
                 Phase.Permissions -> buildList {
                     if (!skipContacts) add(OnboardingStep.ContactPermission)
-                    if (!skipNotifications) add(OnboardingStep.NotificationPermission)
                 }
             }
     }

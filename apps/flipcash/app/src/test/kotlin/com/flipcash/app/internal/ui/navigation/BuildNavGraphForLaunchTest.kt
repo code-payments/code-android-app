@@ -2,7 +2,6 @@ package com.flipcash.app.internal.ui.navigation
 
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.DisplayNameSource
-import com.flipcash.app.core.onboarding.OnboardingStep
 import com.flipcash.app.core.userprofile.UpdateProfileStep
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.services.models.chat.ChatId
@@ -189,7 +188,8 @@ class BuildNavGraphForLaunchTest {
         )
         val target = assertIs<AppRoute.OnboardingFlow>(route.target)
         assertEquals(AppRoute.OnboardingFlow.Phase.Permissions, target.phase)
-        assertEquals(listOf(OnboardingStep.NotificationPermission), target.initialStack)
+        assertEquals(emptyList(), target.initialStack, "the Notifications step is gone from onboarding")
+        assertEquals(true, target.skipNotifications, "marks a new account, so releasing to home completes onboarding")
     }
 
     @Test

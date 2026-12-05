@@ -8,7 +8,6 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.dispatchers.TestDispatchers
 import com.flipcash.app.core.DisplayNameSource
-import com.flipcash.app.core.onboarding.OnboardingStep
 import com.flipcash.app.core.userprofile.UpdateProfileStep
 import com.flipcash.app.login.router.LoginViewModel
 import com.flipcash.services.controllers.AccountController
@@ -166,13 +165,13 @@ class GroupMoneyOnboardingSpecTest {
     }
 
     @Test
-    fun `gate closed, the permissions phase after name still asks for notifications`() {
+    fun `B1, the permissions phase after name has no Notifications step`() {
         val afterName = AppRoute.OnboardingFlow(
             phase = AppRoute.OnboardingFlow.Phase.Permissions,
             skipContacts = true,
         )
 
-        assertEquals(listOf(OnboardingStep.NotificationPermission), afterName.initialStack)
+        assertEquals(emptyList(), afterName.initialStack)
     }
 
     // endregion
