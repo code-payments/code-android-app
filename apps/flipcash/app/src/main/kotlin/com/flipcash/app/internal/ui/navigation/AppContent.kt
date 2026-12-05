@@ -343,7 +343,6 @@ internal fun AppContent(
             visibility = barVisibility,
             searchMorph = searchMorph,
             hazeState = hazeState,
-            canSwitchAccounts = canSwitchAccounts,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .measured { if (it.height > tabBarHeight.value) tabBarHeight.value = it.height },

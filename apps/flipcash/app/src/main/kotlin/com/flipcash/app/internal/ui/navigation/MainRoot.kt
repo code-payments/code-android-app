@@ -15,9 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -29,8 +27,6 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.DisplayNameSource
 import com.flipcash.app.core.userprofile.UpdateProfileStep
 import com.flipcash.app.core.navigation.DeeplinkAction
-import com.flipcash.app.core.navigation.LocalNavBarShell
-import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.navigation.homeRoute
 import com.flipcash.app.core.navigation.launchRoute
 import com.flipcash.app.core.extensions.navigateAll
@@ -38,7 +34,6 @@ import com.flipcash.app.core.extensions.resolveBackStack
 import com.flipcash.app.router.LocalRouter
 import com.flipcash.app.router.Router
 import com.flipcash.app.core.chat.ChatIdentifier
-import com.flipcash.app.featureflags.LocalFeatureFlags
 import com.flipcash.app.login.groupMoneyNameRoute
 import com.flipcash.services.user.AuthState
 import com.flipcash.shared.chat.share.LocalPendingChatShares
@@ -58,7 +53,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 @Composable
@@ -72,8 +66,6 @@ internal fun MainRoot(
     val router = LocalRouter.current!!
     var showLogo by remember { mutableStateOf(true) }
     val pendingShares = LocalPendingChatShares.current
-    val featureFlags = LocalFeatureFlags.current
-    val composedShell by rememberUpdatedState(LocalNavBarShell.current)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -117,22 +109,12 @@ internal fun MainRoot(
                 // before the first real route is chosen; waiting here keeps the Loading
                 // screen up meanwhile.
                 val shareRoute = pendingShares?.let { claimShareRoute(it) }
-                // The bar's shell starts on Classic until the flag, override and staff
-                // flows load, so the route also waits for the shell the stored values give:
-                // a returning user never sees the other shell's tabs before their own.
-                navigator.routeReadyLaunch(
-                    expectedShell = { featureFlags.launchShell(userManager) },
-                    composedShell = snapshotFlow { composedShell },
-                    graph = {
-                        buildNavGraphForLaunch(
-                            state = state,
-                            router = router,
-                            deepLink = deepLink,
-                            shareRoute = shareRoute,
-                        )
-                    },
-                    onPendingAction = onPendingAction,
-                )
+                buildNavGraphForLaunch(
+                    state = state,
+                    router = router,
+                    deepLink = deepLink,
+                    shareRoute = shareRoute,
+                )?.let { navigator.applyLaunch(it, onPendingAction) }
                 showLogo = false
             },
             onShowLoading = { showLoading = true },
@@ -223,21 +205,6 @@ internal data class LaunchNavGraph(
 private fun List<NavKey>.startsWith(prefix: List<NavKey>): Boolean {
     if (size < prefix.size) return false
     return prefix.indices.all { i -> this[i]::class == prefix[i]::class }
-}
-
-/**
- * Routes a launch that reached [AuthState.Ready]: holds the Loading route until the bar draws the
- * shell [expectedShell] reads (see [awaitLaunchShell]), then builds the launch [graph] and applies it.
- */
-internal suspend fun CodeNavigator.routeReadyLaunch(
-    expectedShell: suspend () -> NavBarShell,
-    composedShell: Flow<NavBarShell>,
-    graph: () -> LaunchNavGraph?,
-    onPendingAction: (DeeplinkAction) -> Unit,
-    timeout: Duration = LaunchShellTimeout,
-) {
-    awaitLaunchShell(expectedShell(), composedShell, timeout)
-    graph()?.let { applyLaunch(it, onPendingAction) }
 }
 
 /**

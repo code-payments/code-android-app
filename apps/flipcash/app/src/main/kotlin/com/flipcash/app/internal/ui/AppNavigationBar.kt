@@ -6,25 +6,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.flipcash.core.R
-import com.getcode.ui.components.glass.floatingGlass
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -100,7 +93,7 @@ internal class AppNavigationBarVisibility(
     private val billUp: State<Boolean>,
     private val tabBarVisibility: TabBarVisibilityController,
     private val cardExpansion: CardExpansionController?,
-    private val shell: State<NavBarShell> = mutableStateOf(NavBarShell.Classic),
+    private val shell: State<NavBarShell> = mutableStateOf(NavBarShell.GroupMoney),
 ) {
     /**
      * The tab the bar highlights. Selection follows the base of the backstack (the tab "home"), so it
@@ -120,9 +113,8 @@ internal class AppNavigationBarVisibility(
      * tab, so they are drawn without the bar (see OffBarTabs).
      */
     val shown: Boolean by derivedStateOf {
-        // Search keeps the bar: its pill and button hand over to Search's field (SearchMorph), and
-        // come back from it, rather than the whole bar sliding away. Only Classic has the button
-        // that opens Search (see offersSearch).
+        // Search keeps the bar: its pill hands over to Search's field (SearchMorph), and comes
+        // back from it, rather than the whole bar sliding away.
         val top = navigator.currentRouteKey
         (shell.value.isTabHome(top) || top is AppRoute.Messaging.Search) &&
             bottomBarMessages.value.isEmpty() &&
@@ -164,13 +156,11 @@ internal class AppNavigationBarVisibility(
     val isVisible: Boolean get() = shown && !fadedOut
 
     /**
-     * Whether the soft edge under the bar is drawn (see [AppBottomScrollEdge]): only under
-     * [NavBarShell.GroupMoney], over its tab homes, while the bar is. Search, which keeps the bar,
-     * draws its own edge, and Classic has none.
+     * Whether the soft edge under the bar is drawn (see [AppBottomScrollEdge]): over the tab homes,
+     * while the bar is. Search, which keeps the bar, draws its own edge.
      */
     val showsBottomEdge: Boolean by derivedStateOf {
-        shell.value == NavBarShell.GroupMoney &&
-            shell.value.isTabHome(navigator.currentRouteKey) &&
+        shell.value.isTabHome(navigator.currentRouteKey) &&
             isVisible
     }
 }
@@ -210,11 +200,9 @@ internal fun AppNavigationBar(
     searchMorph: SearchMorph,
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
-    // The same gate as Switch Accounts in Advanced Features: beta flags unlocked, or staff.
-    canSwitchAccounts: Boolean = false,
 ) {
-    // The shell decides which tabs the pill draws. Under Classic every tab home is one of its tabs,
-    // so this is visibility.selectedTab; under GroupMoney a Scanner or You home falls back below.
+    // The shell decides which tabs the pill draws. A Scanner or You home is not one of them, so it
+    // falls back below.
     val shell = LocalNavBarShell.current
     val selectedTab = visibility.selectedTab?.takeIf { it in shell.tabs }
 
@@ -252,10 +240,8 @@ internal fun AppNavigationBar(
                     selectedTab = selectedTab ?: NavBarButton.Wallet,
                     chatListUnreadCount = chatListUnreadCount,
                 )
-                // Under Classic the search button sits at the bar's trailing end, apart from the
-                // tabs, where iOS puts its search tab. It is as tall as the pill, which sizes to its
-                // content. GroupMoney has no search button; its pill centres itself in the row, or
-                // starts at the screen's content margin when leftAligned.
+                // The pill centres itself in the row, or starts at the screen's content margin when
+                // leftAligned.
                 var pillHeight by remember { mutableStateOf(0.dp) }
                 val density = LocalDensity.current
                 Row(
@@ -293,27 +279,9 @@ internal fun AppNavigationBar(
                                 },
                                 hazeState = hazeState,
                                 avatar = avatar,
-                                onYouTabLongClick = youTabLongClick(canSwitchAccounts, navigator),
                                 shell = shell,
                                 leftAligned = leftAligned,
                             )
-                        }
-                    }
-                    if (shell.offersSearch) {
-                        Box(
-                            modifier = with(searchMorph) {
-                                Modifier
-                                    .size(pillHeight.takeIf { it > 0.dp } ?: SearchButtonFallbackSize)
-                                    .morphButton()
-                            },
-                        ) {
-                            if (chromeShown) {
-                                SearchButton(
-                                    modifier = Modifier.fillMaxSize(),
-                                    hazeState = hazeState,
-                                    onClick = searchMorph::open,
-                                )
-                            }
                         }
                     }
                 }
@@ -411,19 +379,8 @@ private val SoftEdgeLeadIn = 29.dp
 private val SoftEdgeBlurRadius = 6.dp
 
 /**
- * Whether the bar draws the search button beside the tabs. Only Classic does: the Group Money bar
- * holds Groups and Money alone (frames 1-01 and 1-02, node 13729:411), so it has no way into Search.
- */
-internal val NavBarShell.offersSearch: Boolean
-    get() = when (this) {
-        NavBarShell.Classic -> true
-        NavBarShell.GroupMoney -> false
-    }
-
-/**
- * What a long-press on the You tab does: open the account switcher as a sheet, or nothing while
- * [canSwitchAccounts] is closed. Mirrors iOS `HomeTabView.handleLongPress(on:)`. The Group Money
- * shell has no You tab, so the Money tab's avatar, which opens You, takes this long-press instead.
+ * What a long-press on the Money tab's avatar does: open the account switcher as a sheet, or
+ * nothing while [canSwitchAccounts] is closed. Mirrors iOS `HomeTabView.handleLongPress(on:)`.
  *
  * The switcher is the same screen Advanced Features pushes. At a sheet's root its app bar shows a
  * Close, and choosing an account logs out, which App.kt answers by replacing the stack — sheet
@@ -546,31 +503,3 @@ private fun rememberReadyProfile(): State<UserProfile?> {
             ?: flowOf(null)
     }.collectAsStateWithLifecycle(initialValue = null)
 }
-
-/** The bar's search button, a glass circle that grows into Search's field (see [SearchMorph]). */
-@Composable
-private fun SearchButton(
-    hazeState: HazeState?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .floatingGlass(hazeState)
-            .testTag("nav_search")
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Search,
-            contentDescription = stringResource(R.string.cd_searchChats),
-            tint = Color.White,
-            modifier = Modifier.size(SearchIconSize),
-        )
-    }
-}
-
-// The tab glyphs' size, so the search glyph sits level with them.
-private val SearchIconSize = 28.dp
-// Before the pill has been measured; about its height at the default font scale.
-private val SearchButtonFallbackSize = 64.dp

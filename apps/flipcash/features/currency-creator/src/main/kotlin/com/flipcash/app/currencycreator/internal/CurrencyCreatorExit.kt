@@ -2,7 +2,6 @@ package com.flipcash.app.currencycreator.internal
 
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.bill.Scannable
-import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.tokens.CurrencyCreatorResult
 import com.getcode.navigation.Sheet
 import com.getcode.navigation.core.CodeNavigator
@@ -18,17 +17,14 @@ import com.getcode.opencode.model.financial.Fiat
 internal fun CodeNavigator.exitCurrencyCreator(
     route: AppRoute.Token.CurrencyCreator,
     result: CurrencyCreatorResult,
-    shell: NavBarShell,
     launchBill: Scannable.Payable?,
     purchaseAmount: Fiat,
     requestNotifications: () -> Unit,
     showBill: (Scannable.Payable) -> Unit,
 ) {
     // With no sheet on the stack, hide() pops nothing, so a funded launch leaves the creator on
-    // the stack under its bill. The Group Money shell pops the creator instead. Classic still
-    // dead-ends there, as it has on code/cash since a12cf891b moved the wallet from a sheet to a
-    // tab; dropping the shell check fixes it.
-    val popsCreator = shell == NavBarShell.GroupMoney && backStack.none { it is Sheet }
+    // the stack under its bill, so the creator is popped instead.
+    val popsCreator = backStack.none { it is Sheet }
 
     // Once popped the creator is gone, and a second exit (the success button tapped again while
     // it animates out) would pop the screen under it and show the bill again.

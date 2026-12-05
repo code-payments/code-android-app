@@ -20,7 +20,6 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import com.flipcash.app.bill.customization.LocalBillPlaygroundController
 import com.flipcash.app.core.AppRoute
-import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.tokens.CurrencyCreatorResult
 import com.flipcash.app.tokens.LocalTransactionNotificationPrompt
 import com.flipcash.app.core.tokens.CurrencyCreatorStep
@@ -68,7 +67,6 @@ fun CurrencyCreatorFlowScreen(
     resultStateRegistry: NavResultStateRegistry,
 ) {
     val outerNavigator = LocalCodeNavigator.current
-    val shell = LocalNavBarShell.current
 
     val initialStack = route.rememberInitialStack<CurrencyCreatorStep>()
 
@@ -95,7 +93,6 @@ fun CurrencyCreatorFlowScreen(
             outerNavigator.exitCurrencyCreator(
                 route = route,
                 result = result,
-                shell = shell,
                 launchBill = state.launchBill,
                 purchaseAmount = state.purchaseAmount,
                 requestNotifications = { notificationPrompt.request() },

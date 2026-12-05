@@ -4,32 +4,21 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Unarchive
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.unit.dp
 import com.flipcash.app.tipping.internal.ChatSelectionActions
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_archive
@@ -37,16 +26,12 @@ import com.flipcash.core.resources.action_closeChatSelection
 import com.flipcash.core.resources.action_markAsRead
 import com.flipcash.core.resources.action_markAsUnread
 import com.flipcash.core.resources.action_mute
-import com.flipcash.core.resources.action_readAll
-import com.flipcash.core.resources.action_selectChats
 import com.flipcash.core.resources.action_unarchive
 import com.flipcash.core.resources.action_unmute
-import com.flipcash.core.resources.content_description_moreChatActions
 import com.flipcash.core.resources.title_chatsSelected
 import com.flipcash.shared.chat.ChatMuteToggle
 import com.flipcash.shared.chat.ChatReadToggle
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.extraLarge
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.CircularIconButton
 import com.getcode.util.resources.Res as UiRes
@@ -204,62 +189,6 @@ private fun SelectionBarButton(
             Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = iconModifier)
         } else if (painter != null) {
             Icon(painter = painterResource(painter), contentDescription = label, tint = tint, modifier = iconModifier)
-        }
-    }
-}
-
-/**
- * The "…" button on the Chats title bar's leading side, opposite `+` and drawn the same way, with
- * its menu: Select Chats, and Read All (disabled when nothing in the main list is unread). The menu
- * surface is the in-chat overflow's.
- */
-@Composable
-internal fun ChatListMoreButton(
-    canReadAll: Boolean,
-    onSelectChats: () -> Unit,
-    onReadAll: () -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        CircularIconButton(onClick = { expanded = true }, testTag = "action_chat_list_more") { size ->
-            Icon(
-                imageVector = Icons.Outlined.MoreHoriz,
-                contentDescription = stringResource(Res.string.content_description_moreChatActions),
-                tint = Color.White,
-                modifier = Modifier.requiredSize(size),
-            )
-        }
-        DropdownMenu(
-            expanded = expanded,
-            containerColor = CodeTheme.colors.brandLight,
-            shape = CodeTheme.shapes.extraLarge,
-            offset = DpOffset(x = 0.dp, y = CodeTheme.dimens.grid.x2),
-            onDismissRequest = { expanded = false },
-        ) {
-            // The app's colors, as ChatTopBar's menu sets them; M3's defaults are dark on this surface.
-            val itemColors = MenuDefaults.itemColors(
-                textColor = CodeTheme.colors.textMain,
-                disabledTextColor = CodeTheme.colors.textSecondary,
-            )
-            DropdownMenuItem(
-                modifier = Modifier.testTag("action_select_chats"),
-                colors = itemColors,
-                text = { Text(stringResource(Res.string.action_selectChats), style = CodeTheme.typography.textMedium) },
-                onClick = {
-                    expanded = false
-                    onSelectChats()
-                },
-            )
-            DropdownMenuItem(
-                modifier = Modifier.testTag("action_read_all"),
-                colors = itemColors,
-                text = { Text(stringResource(Res.string.action_readAll), style = CodeTheme.typography.textMedium) },
-                enabled = canReadAll,
-                onClick = {
-                    expanded = false
-                    onReadAll()
-                },
-            )
         }
     }
 }

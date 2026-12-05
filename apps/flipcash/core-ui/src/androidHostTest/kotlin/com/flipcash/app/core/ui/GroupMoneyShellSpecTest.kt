@@ -96,19 +96,6 @@ class GroupMoneyShellSpecTest {
     }
 
     @Test
-    fun `the classic bar keeps today's four tabs and labels`() {
-        setBar(NavBarShell.Classic)
-        listOf("nav_scanner", "nav_chats", "nav_wallet", "nav_tipcard").forEach {
-            composeRule.onNodeWithTag(it).assertExists()
-        }
-        listOf("Scan", "Chat", "Wallet", "You").forEach {
-            composeRule.onNodeWithText(it, useUnmergedTree = true).assertExists()
-        }
-        composeRule.onNodeWithText("Groups", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Money", useUnmergedTree = true).assertDoesNotExist()
-    }
-
-    @Test
     fun `the group money bar is sized to its two tabs and centred, not full width`() {
         setBar(NavBarShell.GroupMoney)
         val host = bounds(HOST)
@@ -124,22 +111,16 @@ class GroupMoneyShellSpecTest {
     }
 
     @Test
-    fun `the classic bar still spans the width it is given`() {
-        setBar(NavBarShell.Classic)
-        val host = bounds(HOST)
-        assertDpEquals(pillPadding, bounds("nav_scanner").left - host.left)
-        assertDpEquals(pillPadding, host.right - bounds("nav_tipcard").right)
-    }
-
-    @Test
-    fun `the bar defaults to the classic shell`() {
+    fun `the bar draws Groups and Money by default`() {
         composeRule.setContent {
             FlipcashPreview {
                 NavigationBar(state = rememberNavigationBarState(selectedTab = NavBarButton.Wallet))
             }
         }
-        composeRule.onNodeWithTag("nav_scanner").assertExists()
-        composeRule.onNodeWithTag("nav_tipcard").assertExists()
+        composeRule.onNodeWithTag("nav_chats").assertExists()
+        composeRule.onNodeWithTag("nav_wallet").assertExists()
+        composeRule.onNodeWithTag("nav_scanner").assertDoesNotExist()
+        composeRule.onNodeWithTag("nav_tipcard").assertDoesNotExist()
     }
 
     // region where the bar sits in the app's row
@@ -193,20 +174,6 @@ class GroupMoneyShellSpecTest {
             val onePixel = 1f / composeRule.density.density
             assertEquals(pair.first.value, pair.second.value, onePixel + 0.01f, "$what: $edge")
         }
-    }
-
-    @Test
-    fun `with the shell off the left-aligned flag leaves the classic bar spanning the row`() {
-        setRow(NavBarShell.Classic)
-        val host = bounds(HOST)
-        val off = glass(NavBarShell.Classic)
-        assertDpEquals(rowInset, off.left - host.left)
-        assertDpEquals(rowInset, host.right - off.right)
-
-        leftAligned = true
-        composeRule.waitForIdle()
-
-        assertSameGlass(off, glass(NavBarShell.Classic), "classic with the flag on")
     }
 
     @Test

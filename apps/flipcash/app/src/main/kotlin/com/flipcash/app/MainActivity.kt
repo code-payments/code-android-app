@@ -253,8 +253,8 @@ class MainActivity : FragmentActivity() {
      * The value is a comma-separated list of [FeatureFlag.key]s.
      *
      * `betaOverride: true` also turns on the beta override, which is otherwise reachable only
-     * from Settings after sign-in. With `group_money_ui_enabled` it opens the Group Money
-     * onboarding flow on the signed-out intro screen.
+     * from Settings after sign-in. A key that names no flag, such as the removed
+     * `group_money_ui_enabled`, is ignored.
      */
     private fun applyBetaFlagLaunchOverrides() {
         if (!BuildConfig.UI_TESTABLE) return

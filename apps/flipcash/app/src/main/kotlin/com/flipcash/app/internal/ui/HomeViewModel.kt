@@ -6,8 +6,6 @@ import com.flipcash.app.android.R
 import com.flipcash.app.appsettings.AppSettingValue
 import com.flipcash.app.appsettings.AppSettingsCoordinator
 import com.flipcash.app.auth.AuthManager
-import com.flipcash.app.core.navigation.NavBarShell
-import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.shareable.ShareSheetController
 import com.flipcash.app.userflags.UserFlagsCoordinator
@@ -21,7 +19,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -49,14 +46,6 @@ internal class HomeViewModel @Inject constructor(
         userFlags.resolvedFlags,
     ) { override, flags -> override || flags.isStaff.effectiveValue }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue = false)
-
-    /**
-     * Which tab set the bar draws: [NavBarShell.GroupMoney] when its flag is on, else today's
-     * [NavBarShell.Classic]. Starts on Classic until the flag store loads.
-     */
-    val navBarShell: StateFlow<NavBarShell> = featureFlagController.observe(FeatureFlag.GroupMoneyUi)
-        .map { NavBarShell.resolve(groupMoneyUi = it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue = NavBarShell.Classic)
 
     private val _requireBiometrics = MutableStateFlow<Boolean?>(null)
     val requireBiometrics = _requireBiometrics.stateIn(

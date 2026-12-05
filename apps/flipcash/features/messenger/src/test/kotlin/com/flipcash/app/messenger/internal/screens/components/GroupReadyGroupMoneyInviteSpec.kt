@@ -50,7 +50,6 @@ import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -58,7 +57,6 @@ import kotlin.time.Instant
  * Group Money phase 2, item 3: a group just created (frames 1-06 node 13729:642, 1-08 node
  * 13729:851). The transcript's ready card becomes a centred empty state under the same rule; the
  * header reads "1 person"; the composer has its + inside the Message field and a blue $ button.
- * The classic shell keeps today's incoming "Your Group Is Ready" bubble and the dark $ button.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -149,15 +147,6 @@ class GroupReadyGroupMoneyInviteSpec {
     }
 
     @Test
-    fun `classic keeps the ready card bubble`() {
-        showTranscript(NavBarShell.Classic)
-
-        composeRule.onNodeWithText("Your Group Is Ready").assertIsDisplayed()
-        composeRule.onNodeWithText("Invite people to join Road Trip").assertIsDisplayed()
-        composeRule.onNodeWithText("Your group is ready").assertDoesNotExist()
-    }
-
-    @Test
     fun `group money header reads the group name and 1 person`() {
         composeRule.setContent {
             CompositionLocalProvider(LocalNavBarShell provides NavBarShell.GroupMoney) {
@@ -211,14 +200,6 @@ class GroupReadyGroupMoneyInviteSpec {
         val fill = sendCashFill()
         val accent = dynamicDarkColorScheme(composeRule.activity).primary
         assertTrue(close(accent, fill), "\$ fill ${hex(fill)}, wanted ${hex(accent.toArgb())}")
-    }
-
-    @Test
-    fun `classic $ button stays dark`() {
-        showComposer(NavBarShell.Classic)
-
-        val fill = sendCashFill()
-        assertFalse(close(dynamicDarkColorScheme(composeRule.activity).primary, fill), "classic \$ should not be blue, was ${hex(fill)}")
     }
 
     /** The $ button's fill, read just inside its leading edge, clear of the glyph and the rim. */

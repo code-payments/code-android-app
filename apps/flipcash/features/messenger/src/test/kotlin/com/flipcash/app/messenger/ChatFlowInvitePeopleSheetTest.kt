@@ -61,14 +61,6 @@ class ChatFlowInvitePeopleSheetTest {
     }
 
     @Test
-    fun `classic keeps both invite people steps wrapping their content`() {
-        val entries = entriesUnder(NavBarShell.Classic)
-        invitePeopleSteps.forEach { step ->
-            assertEquals(true, entries(step).metadata[NavMetadataKeys.IsWrapContentSheet.key], "$step")
-        }
-    }
-
-    @Test
     fun `group money leaves the chat flow's other wrap-content sheets alone`() {
         val entries = entriesUnder(NavBarShell.GroupMoney)
         listOf(ChatStep.InviteHost, ChatStep.NewInviteLink, ChatStep.InviteLinkActions("00")).forEach { step ->
