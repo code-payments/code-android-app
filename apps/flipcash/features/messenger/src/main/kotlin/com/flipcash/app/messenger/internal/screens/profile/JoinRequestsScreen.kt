@@ -36,9 +36,6 @@ import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
-import com.flipcash.app.messenger.internal.screens.openInviteHost
-import com.flipcash.app.messenger.internal.screens.inviteOpensHost
-import com.flipcash.app.messenger.internal.screens.InviteEntry
 import com.flipcash.app.messenger.internal.screens.invitePeopleTarget
 import com.flipcash.app.messenger.internal.screens.openInvitePeople
 import androidx.compose.runtime.rememberCoroutineScope
@@ -109,13 +106,9 @@ internal fun JoinRequestsScreen(viewModel: ChatViewModel) {
                     viewModel.dispatchEvent(ChatViewModel.Event.InviteSheetOpened(GroupInviteSheetSource.PROFILE))
                     // A host goes straight to the share sheet, as the transcript's Invite People
                     // does, on the same link.
-                    when {
-                        inviteOpensHost(canInvite, InviteEntry.JoinRequests) ->
-                            navigator.openInviteHost { flowNavigator.navigateTo(ChatStep.ManageInvites) }
-                        else -> inviteScope.launch {
-                            val approve = state.chatId?.let { inviteHost.approveOn(it) } == true
-                            navigator.openInvitePeople(invitePeopleTarget(canInvite, approve))
-                        }
+                    inviteScope.launch {
+                        val approve = state.chatId?.let { inviteHost.approveOn(it) } == true
+                        navigator.openInvitePeople(invitePeopleTarget(canInvite, approve))
                     }
                 },
             )

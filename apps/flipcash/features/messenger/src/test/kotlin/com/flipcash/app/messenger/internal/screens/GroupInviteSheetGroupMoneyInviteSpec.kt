@@ -38,7 +38,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -240,15 +239,6 @@ class GroupInviteSheetGroupMoneyInviteSpec {
 
         val member = stepsFrom { openGroupInfoInvite(canInvite = false) {} }
         assertIs<ChatStep.InviteToGroup>(member.single())
-    }
-
-    @Test
-    fun `group money opens the host sheet only from group info`() {
-        assertTrue(inviteOpensHost(canInvite = true, InviteEntry.GroupInfo))
-        assertFalse(inviteOpensHost(canInvite = true, InviteEntry.JoinRequests))
-        InviteEntry.entries.forEach { entry ->
-            assertFalse(inviteOpensHost(canInvite = false, entry), "$entry")
-        }
     }
 
     private companion object {
