@@ -29,13 +29,15 @@ import com.flipcash.shared.chat.models.LinkCard
 import com.flipcash.shared.chat.models.captionRowsAround
 import com.flipcash.shared.chat.ui.DetectedMention
 import com.flipcash.shared.chat.ui.BareLinkCard
-import com.flipcash.shared.chat.ui.CASH_CARD_WIDTH_FRACTION
+import com.flipcash.shared.chat.ui.cashCardWidth
 import com.flipcash.shared.chat.ui.EmojiOnlyText
 import com.flipcash.shared.chat.ui.JumboEmoji
 import com.flipcash.shared.chat.ui.redactedText
 import com.flipcash.shared.chat.ui.redactedTextColor
 import com.flipcash.shared.chat.ui.buildMentionedText
 import com.flipcash.shared.chat.ui.drawMentionPills
+import com.flipcash.shared.chat.ui.ChatStyle
+import com.flipcash.shared.chat.ui.mentionSpanStyle
 import com.flipcash.shared.chat.ui.rememberEditedMarker
 import com.flipcash.shared.chat.ui.mentionSpacingContent
 import androidx.compose.runtime.getValue
@@ -251,11 +253,7 @@ fun ChatPhotoBubble(
                     card = linkCard,
                     isFromSelf = isFromSelf,
                     position = position.forCaption(),
-                    maxWidth = if (linkCard is LinkCard.Message) {
-                        maxWidth * CASH_CARD_WIDTH_FRACTION
-                    } else {
-                        maxWidth
-                    },
+                    maxWidth = if (linkCard is LinkCard.Message) cashCardWidth(maxWidth) else maxWidth,
                     onLongClick = onCardLongClick,
                     onDoubleClick = onCardDoubleClick,
                     interactive = interactive,
@@ -304,7 +302,7 @@ fun ChatPhotoBubble(
                 card = linkCard,
                 isFromSelf = isFromSelf,
                 position = if (leading == null) position.forCaption() else position,
-                maxWidth = if (linkCard is LinkCard.Message) maxWidth * CASH_CARD_WIDTH_FRACTION else maxWidth,
+                maxWidth = if (linkCard is LinkCard.Message) cashCardWidth(maxWidth) else maxWidth,
                 onLongClick = onCardLongClick,
                 onDoubleClick = onCardDoubleClick,
                 interactive = interactive,
@@ -351,14 +349,12 @@ private fun CaptionBubble(
     ) {
         // The same body a text bubble builds, so a handle here is a pill and a tap on it
         // opens the person, as it does in text.
+        val ink = ChatStyle.text(isFromSelf)
         val linkStyle = SpanStyle(
-            color = CodeTheme.colors.textMain,
+            color = ink,
             textDecoration = TextDecoration.Underline,
         )
-        val mentionStyle = SpanStyle(
-            color = CodeTheme.colors.textMain,
-            textDecoration = TextDecoration.None,
-        )
+        val mentionStyle = mentionSpanStyle()
         val currentOnMentionClick by rememberUpdatedState(onMentionClick)
         val mentionsTappable = onMentionClick != null
         val mentioned = remember(text, mentions, linkStyle, mentionStyle, mentionsTappable) {
@@ -395,12 +391,8 @@ private fun CaptionBubble(
             Text(
                 text = laidOut,
                 inlineContent = inlineContent,
-                style = CodeTheme.typography.textBody,
-                color = if (redacted) {
-                    redactedTextColor(CodeTheme.colors.textMain)
-                } else {
-                    CodeTheme.colors.textMain
-                },
+                style = ChatStyle.body,
+                color = if (redacted) redactedTextColor(ink) else ink,
                 onTextLayout = { layout = it },
                 modifier = Modifier
                     .testTag(PHOTO_CAPTION_TAG)
@@ -414,7 +406,7 @@ private fun CaptionBubble(
                     ),
             )
             if (isEdited) {
-                with(marker) { Label() }
+                with(marker) { Label(color = ChatStyle.mutedText(isFromSelf)) }
             }
         }
     }

@@ -3,6 +3,7 @@ package com.flipcash.shared.chat.ui
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.LinearEasing
@@ -113,11 +114,11 @@ object ChatAnimations {
     val attentionFade: TweenSpec<Float> = tween(durationMillis = 750, easing = LinearEasing)
 
     // The jump-to-bottom button. Stiffness is (2pi / response)^2, damping ratio is 1 - bounce.
-    // Entering — iOS jumpEnter: .spring(response: 0.3, bounce: 0.25), from 80%.
+    // It fades only, as iOS chat v2's does: a scale under the button's surface reads as a shrinking
+    // copy of the screen. Entering — iOS jumpEnter: .spring(response: 0.3, bounce: 0.25).
     val jumpEnter: SpringSpec<Float> = spring(dampingRatio = 0.75f, stiffness = 439f)
-    const val jumpScale = 0.8f
-    // Leaving — iOS jumpExit: .easeIn(duration: 0.15), to 80%. An accelerating tween with no bounce,
-    // so the button doesn't rebound as it goes.
+    // Leaving — iOS jumpExit: .easeIn(duration: 0.15). An accelerating tween with no bounce, so the
+    // button doesn't rebound as it goes.
     val jumpExit: TweenSpec<Float> = tween(durationMillis = 150, easing = FastOutLinearInEasing)
     // Its unread badge arriving, [badgeEnterDelayMs] after the button — iOS badgeEnter:
     // .spring(response: 0.25, bounce: 0.4), from 0, delayed 0.06s. Springs carry no delay in Compose,
@@ -131,8 +132,9 @@ object ChatAnimations {
 
     // Receipt label exit when a new message is sent — the row closes the gap on [reflow] while the
     // line fades out fast enough to be gone before the bubble below reaches it. iOS
-    // receiptExitFade: 0.08 s.
-    val receiptExit: ExitTransition = shrinkVertically(reflowIntSize) + fadeOut(tween(durationMillis = 80))
+    // receiptExitFade: 0.065 s, easeOut.
+    val receiptExit: ExitTransition =
+        shrinkVertically(reflowIntSize) + fadeOut(tween(durationMillis = 65, easing = EaseOut))
     // Its arrival on the row below, on the same spring, so one row grows as the other shrinks.
     val receiptEnter: EnterTransition = expandVertically(reflowIntSize) + fadeIn(reflowFloat)
 

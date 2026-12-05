@@ -134,8 +134,9 @@ class PinnedMessageRowTest {
         assertEquals(0, opened)
         assertEquals(0, unpinned)
 
-        // Off-centre, near the bubble's corner and Unpin's edge.
-        composeTestRule.onNodeWithTag("pinned_bubble_7").performTouchInput { click(topLeft + Offset(4f, 4f)) }
+        // Off-centre, near the bubble's leading edge and Unpin's. Not its corner: chat v2 rounds every
+        // corner to 20dp, and the clipped-away corner is no longer the bubble's to take.
+        composeTestRule.onNodeWithTag("pinned_bubble_7").performTouchInput { click(centerLeft + Offset(4f, 0f)) }
         composeTestRule.onNodeWithTag("action_unpin_7").performTouchInput { click(centerRight - Offset(2f, 0f)) }
         assertEquals(1, opened)
         assertEquals(1, unpinned)

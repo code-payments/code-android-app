@@ -33,14 +33,8 @@ class ColorTokenConformanceTest {
     private val slotTokens = colors.getValue("slots").jsonObject
     private val addedTokens = colors.getValue("noAndroidName").jsonObject
 
-    /**
-     * Token colours Android leaves where they are for now, by appearance, with the PR that moves
-     * them. The dark transcript is today's until chat v2 draws with the iOS fills.
-     */
-    private val deferred = mapOf(
-        "chat.incomingBubble.background" to setOf(DARK),
-        "chat.outgoingBubble.background" to setOf(DARK),
-    )
+    /** Token colours Android leaves where they are for now, by appearance, with the PR that moves them. */
+    private val deferred = emptyMap<String, Set<String>>()
 
     @Test
     fun `every slot matches its token in both appearances`() {
@@ -204,6 +198,17 @@ class ColorTokenConformanceTest {
             "Sentiment.negativeSecondary" to { it.sentiment.negativeSecondary },
             "chat.incomingBubble.background" to { it.chat.incomingBubble.background },
             "chat.outgoingBubble.background" to { it.chat.outgoingBubble.background },
+            "ChatStyle.sentText" to { it.chat.sentText },
+            "ChatStyle.secondaryText" to { it.chat.secondaryText },
+            "ChatStyle.accentColor" to { it.chat.accent },
+            "ChatStyle.accentTint" to { it.chat.accentTint },
+            "ChatStyle.accentRing" to { it.chat.accentRing },
+            "ChatStyle.quiet" to { it.chat.quiet },
+            "ChatStyle.avatarStroke" to { it.chat.avatarStroke },
+            "ChatStyle.replyIconColor" to { it.chat.replyIcon },
+            "ChatStyle.mentionText" to { it.chat.mentionText },
+            "ChatStyle.cardFill" to { it.chat.cardFill },
+            "ChatStyle.pillFill" to { it.chat.pillFill },
         )
 
         val material3Readers: Map<String, (Material3ColorScheme) -> Color> = mapOf(

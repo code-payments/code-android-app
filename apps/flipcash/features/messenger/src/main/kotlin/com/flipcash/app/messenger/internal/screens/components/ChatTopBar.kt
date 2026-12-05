@@ -19,11 +19,6 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Reply
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.PushPin
 import com.flipcash.app.messenger.internal.screens.openMessageShare
 import androidx.compose.material3.DropdownMenu
@@ -31,7 +26,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import com.flipcash.services.models.chat.ChatId
 import com.getcode.opencode.model.core.ID
-import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -44,7 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -67,7 +62,6 @@ import com.flipcash.shared.chat.models.ChatAction
 import com.flipcash.shared.chat.models.ChatActionHandler
 import com.flipcash.shared.chat.models.ChatListItem
 import com.flipcash.shared.chat.ui.MutedIndicator
-import com.flipcash.shared.chat.ui.media.ForwardArrow
 import com.flipcash.shared.chat.ui.media.rememberSavePhoto
 import com.flipcash.shared.chat.ui.media.rememberSavePhotos
 import com.flipcash.shared.chat.ui.media.savableStack
@@ -76,6 +70,8 @@ import com.flipcash.shared.chat.ui.media.savablePhoto
 import com.flipcash.shared.chat.ui.messageFullTime
 import com.getcode.navigation.core.CodeNavigator
 import com.getcode.theme.CodeTheme
+import com.getcode.util.resources.icons.CentralIcon
+import org.jetbrains.compose.resources.painterResource
 import com.getcode.theme.extraLarge
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
@@ -84,7 +80,6 @@ import com.getcode.ui.core.measured
 import com.getcode.ui.core.noRippleClickable
 import com.getcode.ui.utils.KeyboardController
 import com.getcode.ui.utils.rememberKeyboardController
-import androidx.compose.material.icons.outlined.MicOff
 
 @Composable
 internal fun ChatTopBar(
@@ -363,7 +358,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.action_copy),
-                    icon = Icons.Filled.ContentCopy,
+                    icon = painterResource(CentralIcon.squareBehindSquare1.res),
                     testTag = "action_copy_message",
                     onClick = { dispatch(ChatViewModel.Event.CopyMessage(body)) },
                 )
@@ -373,7 +368,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.action_savePhoto),
-                    icon = SavePhotoIcon,
+                    icon = painterResource(CentralIcon.arrowWallDown.res),
                     testTag = "action_save_photo",
                     // The bar stays up until the result lands: the save runs in its scope.
                     onClick = savePhoto,
@@ -384,7 +379,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.action_saveAllPhotos),
-                    icon = SaveAllIcon,
+                    icon = painterResource(CentralIcon.images3.res),
                     testTag = "action_save_all_photos",
                     onClick = saveAll,
                 )
@@ -394,7 +389,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.action_reply),
-                    icon = Icons.AutoMirrored.Filled.Reply,
+                    icon = painterResource(CentralIcon.arrowShareLeft.res),
                     testTag = "action_reply_message",
                     onClick = { dispatch(ChatViewModel.Event.ReplyRequested(selection)) },
                 )
@@ -404,7 +399,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.action_forwardMessage),
-                    icon = ForwardArrow,
+                    icon = painterResource(CentralIcon.arrowShareRight.res),
                     testTag = "action_share_message",
                     onClick = {
                         dispatch(ChatViewModel.Event.ShareMessageRequested)
@@ -419,7 +414,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(if (pinned) R.string.action_unpinMessage else R.string.action_pinMessage),
-                    icon = Icons.Filled.PushPin,
+                    icon = rememberVectorPainter(Icons.Filled.PushPin),
                     testTag = if (pinned) "action_unpin_message" else "action_pin_message",
                     onClick = {
                         dispatch(
@@ -437,7 +432,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.action_edit),
-                    icon = Icons.Outlined.Edit,
+                    icon = painterResource(CentralIcon.pencil2.res),
                     testTag = "action_edit_message",
                     onClick = {
                         dispatch(ChatViewModel.Event.EditMessage(selection.messageId, body))
@@ -449,7 +444,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.action_delete),
-                    icon = Icons.Filled.Delete,
+                    icon = painterResource(CentralIcon.trashCan.res),
                     testTag = "action_delete_message",
                     onClick = {
                         keyboard.hideIfVisible {
@@ -463,7 +458,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.title_report),
-                    icon = Icons.Filled.Feedback,
+                    icon = painterResource(CentralIcon.bubbleAlert.res),
                     testTag = "action_report_message",
                     // Unlike the others this one leaves the chat, so nothing on the way back
                     // dismisses the bar. Clearing it here means the transcript is at rest behind
@@ -485,7 +480,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.action_silenceMember, firstName),
-                    icon = Icons.Outlined.MicOff,
+                    icon = painterResource(CentralIcon.bubbleCrossed.res),
                     testTag = "action_silence_member",
                     onClick = onSilence,
                 )
@@ -495,7 +490,7 @@ private fun MessageSelectionBar(
             add(
                 MessageAction(
                     label = stringResource(R.string.action_removeMemberNamed, firstName),
-                    icon = Icons.Outlined.PersonRemove,
+                    icon = painterResource(CentralIcon.circleMinus.res),
                     testTag = "action_remove_member",
                     isDestructive = true,
                     onClick = onRemove,
@@ -542,7 +537,8 @@ private fun MessageSelectionBar(
 /** One thing the selection bar can do to the selected message. */
 private data class MessageAction(
     val label: String,
-    val icon: ImageVector,
+    /** A Central glyph, iOS chat v2's; Pin keeps the platform's own, as iOS keeps the system pin. */
+    val icon: Painter,
     val testTag: String,
     val isDestructive: Boolean = false,
     val onClick: () -> Unit,
@@ -614,7 +610,7 @@ private fun MessageActions(
         ) {
             inline.forEach { action ->
                 AppBarDefaults.IconAction(onClick = action.onClick, testTag = action.testTag) {
-                    Icon(imageVector = action.icon, contentDescription = action.label)
+                    Icon(painter = action.icon, contentDescription = action.label)
                 }
             }
             MessageOverflow(actions.drop(inline.size), overflowOnly)
@@ -648,7 +644,7 @@ private fun MessageOverflow(actions: List<MessageAction>, overflowOnly: List<Mes
                     text = { OverflowLabel(action.label, action.isDestructive) },
                     leadingIcon = {
                         Icon(
-                            imageVector = action.icon,
+                            painter = action.icon,
                             contentDescription = null,
                             modifier = Modifier.size(CodeTheme.dimens.grid.x5),
                             tint = if (action.isDestructive) CodeTheme.colors.textError else CodeTheme.colors.textMain,
@@ -668,7 +664,7 @@ private fun MessageOverflow(actions: List<MessageAction>, overflowOnly: List<Mes
                     text = { OverflowLabel(action.label, action.isDestructive) },
                     leadingIcon = {
                         Icon(
-                            imageVector = action.icon,
+                            painter = action.icon,
                             contentDescription = null,
                             modifier = Modifier.size(CodeTheme.dimens.grid.x5),
                             tint = if (action.isDestructive) CodeTheme.colors.textError else CodeTheme.colors.textMain,

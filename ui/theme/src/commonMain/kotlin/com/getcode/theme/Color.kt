@@ -112,10 +112,36 @@ data class SentimentColors(
     val negativeSecondary: Color,
 )
 
+/**
+ * The transcript's colours, iOS chat v2's `ChatStyle` palette. Each new role defaults to its dark
+ * value from the shared tokens; the Flipcash schemes set both appearances.
+ */
 data class ChatColors(
     val incomingBubble: Bubble,
     val outgoingBubble: Bubble,
     val typingIndicator: TypingIndicator,
+    /** Text on a sent bubble: the accent lifted most of the way to white (iOS `ChatStyle.sentText`). */
+    val sentText: Color = Color(0xFFE0F0FF),
+    /** Secondary transcript text: the money card's labels, a resting reaction count. */
+    val secondaryText: Color = Color(0x99EBEBF5),
+    /** The transcript's accent, for text and glyphs: the count of a reaction the viewer added. */
+    val accent: Color = Color(0xFF0A84FF),
+    /** The tint under a reaction the viewer added. */
+    val accentTint: Color = Color(0x290A84FF),
+    /** The ring around a reaction the viewer added. */
+    val accentRing: Color = Color(0x800A84FF),
+    /** Quiet transcript text and glyphs: the date separator, the add-reaction glyph. */
+    val quiet: Color = Color(0x80FFFFFF),
+    /** The hairline ring around a transcript avatar, so a dark photo still reads as a circle. */
+    val avatarStroke: Color = Color(0x0DFFFFFF),
+    /** The reply arrow a swiped row uncovers. */
+    val replyIcon: Color = Color(0x66FFFFFF),
+    /** An `@handle`'s text, the same on either sender's bubble. */
+    val mentionText: Color = Color(0xC4FFFFFF),
+    /** The money card's fill: neutral, so money reads the same under any accent. */
+    val cardFill: Color = Color(0xFF1C1C1E),
+    /** A reaction pill nobody here added. */
+    val pillFill: Color = Color(0x17FFFFFF),
 )
 
 data class TypingIndicator(

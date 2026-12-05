@@ -165,7 +165,7 @@ From PR 07:
   - haptics: `LocalVibrator|LocalHapticFeedback|performHapticFeedback`
 - **Tokens:** `CodeTheme.colors.*`, `CodeTheme.typography.*`, `CodeTheme.dimens.*`,
   `CodeTheme.shapes.*` and its extensions in `ui/theme/.../Shape.kt`, the specs in `ChatAnimations`,
-  and drawable resources. The `WhiteNN`/`BlackNN` constants count as **literals**: they do not
+  the transcript values in `ChatStyle` (`apps/flipcash/shared/chat-ui`), and drawable resources. The `WhiteNN`/`BlackNN` constants count as **literals**: they do not
   change with the appearance.
 - **Previews:** `@Preview` with `@PreviewWrapper(FlipcashThemeWrapper::class)`
   (`apps/flipcash/shared/theme/.../FlipcashPreview.kt`). `FlipcashPreview {}` is deprecated.
@@ -192,6 +192,10 @@ From PR 07:
 - **Narrowest test:** `./gradlew :<module>:testAndroidHostTest --tests '<Class>'` for a module
   with `src/commonMain` or `src/androidMain`; `./gradlew :<module>:testDebugUnitTest --tests '<Class>'`
   otherwise.
+- **Transcript values:** a bubble, row, money-card, pill or mention value lives in `ChatStyle`
+  (chat-ui commonMain) under its iOS constant's name, its colour in `ChatColors`. Change it there
+  and in the `chat` block of the plugin's `tokens/design-tokens.json` together;
+  `ChatStyleTokenConformanceTest` fails until both agree.
 - **Named springs:** a chat spring lives in `ChatAnimations` with a comment naming its iOS spring.
   Change both together, and the motion block of the plugin's `tokens/design-tokens.json` in a PR
   there.

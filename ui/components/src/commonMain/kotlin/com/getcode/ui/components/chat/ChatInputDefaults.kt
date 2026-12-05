@@ -10,10 +10,24 @@ import com.getcode.theme.CodeTheme
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 object ChatInputDefaults {
-    /** The field's own fill: a faint lift over the bar. A caller drawing its own glass passes transparent. */
+    /** The field's own fill: a faint lift over glass. A caller drawing its own glass passes transparent. */
     val ContainerColor = Color.White.copy(alpha = 0.03f)
+
+    /**
+     * The composer's solid surface, chat v2's replacement for glass: the field, the circle beside it,
+     * the reply strip and the jump-to-bottom button. Opaque, so it needs no blur behind it.
+     */
+    val TonalContainer: Color
+        @Composable get() = CodeTheme.colors.surfaceContainerHigh
+
+    /** The draft's type when the caller sets none: 16sp Medium. */
+    val DraftStyle: TextStyle
+        @Composable get() = CodeTheme.typography.textMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium)
 
     /** The field's padding around its controls; the attach menu's leading edge sits this far out from "+"'s. */
     val FieldPadding: Dp
@@ -36,7 +50,7 @@ object ChatInputDefaults {
      * above the `$` button, so it is named here rather than repeated.
      */
     val OutsideSpacing: Dp
-        @Composable get() = CodeTheme.dimens.staticGrid.x2
+        @Composable get() = 12.dp
 
     /**
      * The corner of the thumbnails the composer's header holds. The field's own corner is this plus
@@ -45,14 +59,14 @@ object ChatInputDefaults {
     val HeaderChipCorner: Dp
         @Composable get() = CodeTheme.dimens.staticGrid.x2
 
-    /** The 1dp rim on the field and the circle beside it: bright at the top edge, nearly gone at the bottom. */
+    /** The 1dp rim on a glass surface: bright at the top edge, nearly gone at the bottom. */
     val RimBrush: Brush = Brush.verticalGradient(
         listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f))
     )
 
     /**
-     * The glass behind the composer and the other floating surfaces it sits with. Layer
-     * [ContainerColor] and [RimBrush] over it as the composer does.
+     * The glass behind the floating surfaces that sit over the transcript. Layer [ContainerColor] and
+     * [RimBrush] over it.
      */
     @Composable
     fun glassMaterial(): HazeBlurStyle = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain)

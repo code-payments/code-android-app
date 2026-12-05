@@ -55,6 +55,8 @@ fun ChatQuotePanel(
     ground: Color? = null,
     /** Overrides the panel's own corners, for a panel nested in something other than a text bubble. */
     shape: Shape? = null,
+    /** The ink the snippet, amount and token take at their alphas: the bubble's body colour. */
+    ink: Color = CodeTheme.colors.textMain,
 ) {
     val accent = quote.accent ?: CodeTheme.colors.tertiary
     val name = quote.nameAccent ?: accent
@@ -115,9 +117,9 @@ fun ChatQuotePanel(
                 is ChatQuoteSnippet.Text -> Text(
                     text = labelInviteLinks(snippet.body, stringResource(Res.string.label_inviteLinkPreview)),
                     style = CodeTheme.typography.caption,
-                    // White alphas rather than the theme's secondary, which is a blue-grey: the
+                    // The ink's alphas rather than the theme's secondary, which is a blue-grey: the
                     // ground under this text is the author's colour, and a second hue muddies it.
-                    color = Color.White.copy(alpha = QuotePanelDefaults.snippetAlpha),
+                    color = ink.copy(alpha = QuotePanelDefaults.snippetAlpha),
                     maxLines = QuotePanelDefaults.snippetMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -128,7 +130,7 @@ fun ChatQuotePanel(
                         stringResource(Res.string.label_chat_media_photo),
                     ),
                     style = CodeTheme.typography.caption,
-                    color = Color.White.copy(alpha = QuotePanelDefaults.snippetAlpha),
+                    color = ink.copy(alpha = QuotePanelDefaults.snippetAlpha),
                     maxLines = QuotePanelDefaults.snippetMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -142,13 +144,13 @@ fun ChatQuotePanel(
                         Text(
                             text = cashInDisplayCurrency(snippet.amount, snippet.settledUsd).formatted(),
                             style = CodeTheme.typography.caption,
-                            color = Color.White.copy(alpha = QuotePanelDefaults.amountAlpha),
+                            color = ink.copy(alpha = QuotePanelDefaults.amountAlpha),
                             maxLines = 1,
                         )
                         Text(
                             text = snippet.tokenName,
                             style = CodeTheme.typography.caption,
-                            color = Color.White.copy(alpha = QuotePanelDefaults.tokenAlpha),
+                            color = ink.copy(alpha = QuotePanelDefaults.tokenAlpha),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

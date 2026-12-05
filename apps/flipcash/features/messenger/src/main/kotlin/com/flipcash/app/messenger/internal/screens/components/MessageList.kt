@@ -1,27 +1,21 @@
 package com.flipcash.app.messenger.internal.screens.components
 
 import androidx.compose.animation.core.Animatable
-import com.getcode.ui.core.addIf
-import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.coroutineScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.animation.core.tween
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,12 +27,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -68,12 +64,13 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
-import com.flipcash.app.messenger.internal.request.sharePaymentRunHead
+import com.flipcash.app.core.navigation.LocalNavBarShell
+import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.originsReached
+import com.flipcash.app.messenger.internal.request.sharePaymentRunHead
 import com.flipcash.features.messenger.R
-import dev.chrisbanes.haze.HazeState
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.MessagePointer
 import com.flipcash.shared.chat.UnreadBoundary
@@ -87,26 +84,31 @@ import com.flipcash.shared.chat.models.ReceiptStatus
 import com.flipcash.shared.chat.models.SeparatorConfig
 import com.flipcash.shared.chat.reactions.ReactionRefreshPlanner
 import com.flipcash.shared.chat.ui.ChatAnimations
+import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.shared.chat.ui.GroupInviteCardDefaults
-import com.flipcash.shared.chat.ui.GroupReadyEmptyState
 import com.flipcash.shared.chat.ui.GroupInviteLinkCard
+import com.flipcash.shared.chat.ui.GroupReadyEmptyState
 import com.flipcash.shared.chat.ui.QuickReactionStripPlacement
 import com.flipcash.shared.chat.ui.transcriptBubbleMaxWidth
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.chat.ChatInputDefaults
+import com.getcode.ui.core.addIf
 import com.getcode.ui.utils.rememberKeyboardController
 import com.getcode.util.vibration.LocalVibrator
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.dropWhile
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 internal fun MessageList(
@@ -125,7 +127,6 @@ internal fun MessageList(
     onReturnToOrigin: () -> Unit = {},
     onOriginsReached: (Set<Long>) -> Unit = {},
     onReachedNewest: () -> Unit = {},
-    hazeState: HazeState? = null,
     viewerCanInvite: Boolean = false,
     onInvitePeople: () -> Unit = {},
     composerInsets: ComposerInsets = rememberComposerInsets(),
@@ -419,7 +420,7 @@ internal fun MessageList(
             }
         }
         val listTopPad = CodeTheme.dimens.inset + contentPadding.calculateTopPadding()
-        val listSidePad = CodeTheme.dimens.inset
+        val listSidePad = ChatStyle.rowInset
         val listPadding = remember(density, listTopPad, listSidePad, listBottomPadPx) {
             TranscriptPadding(top = listTopPad, side = listSidePad, density = density, bottomPx = listBottomPadPx)
         }
@@ -739,8 +740,8 @@ internal fun MessageList(
                             // The newest row already keeps the tight gap under it; the dots add the rest.
                             gapAbove = when (gapAboveTypingRow(item, typingFrame.lastTypists)) {
                                 RowGap.Tight -> 0.dp
-                                RowGap.Normal -> CodeTheme.dimens.grid.x2 - CodeTheme.dimens.grid.x1
-                                RowGap.Wide -> CodeTheme.dimens.grid.x3 - CodeTheme.dimens.grid.x1
+                                RowGap.Normal -> ChatStyle.momentGap - ChatStyle.runGap
+                                RowGap.Wide -> ChatStyle.speakerGap - ChatStyle.runGap
                             },
                             model = typingRow,
                             presence = { dotsPresence.value },
@@ -842,7 +843,6 @@ internal fun MessageList(
                 visible = jumpVisible,
                 // No count until the list has settled: reads are gated on it, and so is the badge.
                 unreadCount = if (hasPositioned) unreadBelowCount else 0,
-                hazeState = hazeState,
                 onClick = {
                     if (returning) onReturnToOrigin() else jumpScope.launch { listState.scrollToNewest() }
                 },
@@ -850,12 +850,13 @@ internal fun MessageList(
                     .align(Alignment.BottomEnd)
                     // Rides the keyboard with the bar: lifted by the same amount, in the same pass.
                     .offset { IntOffset(0, -with(composerInsets) { liftPx() }) }
+                    // The padding places the drawn circle; the tap target reaches past it.
                     .padding(
                         bottom = jumpToBottomBottomOffset(
                             barHeight = contentPadding.calculateBottomPadding(),
                             barVerticalPadding = composerBarVerticalPadding,
                             composerGap = ChatInputDefaults.OutsideSpacing,
-                        ),
+                        ) - JumpToBottomTargetOutset,
                     )
                     .alignedToDollarColumn(
                         insets = composerInsets,

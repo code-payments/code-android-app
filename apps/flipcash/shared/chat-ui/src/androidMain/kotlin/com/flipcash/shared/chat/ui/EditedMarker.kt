@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.label_edited
+import androidx.compose.ui.graphics.Color
 import com.getcode.theme.CodeTheme
 import org.jetbrains.compose.resources.stringResource
 
@@ -57,16 +58,19 @@ internal class EditedMarker(
         ),
     ) { }
 
-    /** The label itself, in the bottom-trailing corner of the [BoxScope] the body sits in. */
+    /**
+     * The label itself, in the bottom-trailing corner of the [BoxScope] the body sits in, in [color]:
+     * a bubble passes its sender's muted ink ([ChatStyle.mutedText]).
+     */
     @Composable
-    fun BoxScope.Label(endPadding: Dp = 0.dp) {
+    fun BoxScope.Label(endPadding: Dp = 0.dp, color: Color = CodeTheme.colors.textSecondary) {
         Text(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = endPadding),
             text = label,
             style = style,
-            color = CodeTheme.colors.textSecondary,
+            color = color,
         )
     }
 }

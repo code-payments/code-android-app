@@ -1,9 +1,6 @@
 package com.flipcash.shared.chat.ui
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -16,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import com.flipcash.shared.chat.models.MessagePart
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -31,15 +27,9 @@ import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.shared.chat.models.ChatListItem
 import com.flipcash.shared.chat.models.SeparatorConfig
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.cornerRadius
-import com.getcode.theme.tiny
 import com.getcode.ui.core.addIf
 
 enum class BubblePosition { Solo, First, Middle, Last }
-
-private const val BUBBLE_MAX_WIDTH_FRACTION = 0.78f
-
-internal const val CASH_CARD_WIDTH_FRACTION = 0.64f
 
 /**
  * The widest transcript a width-filling row sizes against: 440dp, the widest phone. On a foldable or
@@ -60,15 +50,14 @@ val WidthFillingTranscriptCap: Dp = 440.dp
  * wide as this. A text bubble sizes to its text and stays uncapped.
  */
 fun transcriptBubbleMaxWidth(rowWidth: Dp, rowInset: Dp, fillsWidth: Boolean = false): Dp =
-    transcriptWidth(rowWidth, rowInset, fillsWidth) * BUBBLE_MAX_WIDTH_FRACTION
+    transcriptWidth(rowWidth, rowInset, fillsWidth) * ChatStyle.maxWidthFraction
 
 /**
- * A cash card's width, and a message link card's: a fraction of the inset row, capped as
- * [transcriptBubbleMaxWidth] caps a width-filling row (iOS's `ChatViewController.cashCardWidthFraction`
- * matches the fraction).
+ * A cash card's width, and a message link card's and a collection request's: the money card's own
+ * [ChatStyle.cardWidth], narrowed only when the row [rowWidth] wide can't hold it (iOS's
+ * `ChatViewController.cashCardWidth(available:)`).
  */
-fun cashCardWidth(rowWidth: Dp, rowInset: Dp): Dp =
-    (transcriptWidth(rowWidth, rowInset, fillsWidth = true) - rowInset * 2) * CASH_CARD_WIDTH_FRACTION
+fun cashCardWidth(rowWidth: Dp): Dp = minOf(ChatStyle.cardWidth, rowWidth)
 
 private fun transcriptWidth(rowWidth: Dp, rowInset: Dp, fillsWidth: Boolean): Dp {
     val full = rowWidth + rowInset * 2
@@ -81,7 +70,7 @@ private fun transcriptWidth(rowWidth: Dp, rowInset: Dp, fillsWidth: Boolean): Dp
  * [transcriptBubbleMaxWidth]; anything that sizes to its text takes the uncapped one.
  */
 fun bubbleMaxWidth(content: MessageContent, rowWidth: Dp, rowInset: Dp): Dp = when (content) {
-    is MessageContent.Cash -> cashCardWidth(rowWidth = rowWidth, rowInset = rowInset)
+    is MessageContent.Cash -> cashCardWidth(rowWidth = rowWidth)
     else -> transcriptBubbleMaxWidth(
         rowWidth = rowWidth,
         rowInset = rowInset,
@@ -144,24 +133,20 @@ private val JUMBO_EMOJI_SIZE = 44.sp
 internal const val JUMBO_EMOJI_TAG = "bubble_jumbo_emoji"
 
 /**
- * The bubble's own geometry. Named rather than inlined because the citation panel inside a reply
- * has to be laid out against it: a panel that picks its own corner radius and its own padding stops
- * matching the bubble the moment either of these moves.
+ * The bubble's own geometry, from [ChatStyle]. Named rather than inlined because the citation panel
+ * inside a reply has to be laid out against it: a panel that picks its own corner radius and its
+ * own padding stops matching the bubble the moment either of these moves.
  */
 internal object BubbleDefaults {
     /** The radius of a corner on the outside of a same-sender run. */
-    val cornerLarge: Dp
-        @Composable get() = CodeTheme.shapes.medium.cornerRadius()
+    val cornerLarge: Dp = ChatStyle.bubbleRadius
 
-    /** The flattened radius of a corner facing the rest of the run. */
-    val cornerSmall: Dp
-        @Composable get() = CodeTheme.shapes.tiny.cornerRadius()
+    /** The radius of a corner facing the rest of the run: the same as the outside, in chat v2. */
+    val cornerSmall: Dp = ChatStyle.joinedRadius
 
-    val paddingHorizontal: Dp
-        @Composable get() = CodeTheme.dimens.staticGrid.x3
+    val paddingHorizontal: Dp = ChatStyle.bubblePaddingX
 
-    val paddingVertical: Dp
-        @Composable get() = CodeTheme.dimens.staticGrid.x2
+    val paddingVertical: Dp = ChatStyle.bubblePaddingY
 
     /**
      * The gap between the citation panel and the bubble, the same on the top, leading and trailing
@@ -172,8 +157,7 @@ internal object BubbleDefaults {
      * The bubble's vertical margin, which is the narrower of its two insets: the body keeps the
      * wider horizontal one, so the panel reaches past the text on both sides the way it does on iOS.
      */
-    val surroundInset: Dp
-        @Composable get() = paddingVertical
+    val surroundInset: Dp = paddingVertical
 }
 
 @Composable
@@ -190,23 +174,18 @@ internal fun Bubble(
     verticalPadding: Dp = BubbleDefaults.paddingVertical,
     bare: Boolean = false,
     shape: Shape = bubbleShape(position, isFromSelf),
+    /** The surface under the content; the sender's bubble fill unless a money card passes its own. */
+    fill: Color? = null,
     attention: () -> Float = { 0f },
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val bubble = if (isFromSelf) {
-        CodeTheme.colors.chat.outgoingBubble
-    } else {
-        CodeTheme.colors.chat.incomingBubble
-    }
+    val fill = fill ?: ChatStyle.fill(isFromSelf)
     Box(
         modifier = modifier
             .widthIn(min = minWidth, max = maxWidth)
             .clip(shape)
-            .addIf(!bare && bubble.hasBorder) {
-                Modifier.border(1.dp, bubble.border, shape)
-            }
             .addIf(!bare) {
-                Modifier.background(bubble.background)
+                Modifier.background(fill)
             }
             // Over the content, not under it: a scrim behind the text would be hidden by the
             // bubble's own fill. Drawn here rather than as a background layer so it also lightens
@@ -244,48 +223,26 @@ internal fun Bubble(
     }
 }
 
-@Composable
+/**
+ * The outline of a bubble at [position] in its sender's run. Every corner takes the same radius in
+ * chat v2, so a joined corner no longer squares off and there is nothing to animate as a run grows.
+ * The shape caps each corner at half the bubble's height, which makes a one-line bubble a capsule.
+ */
 fun bubbleShape(position: BubblePosition, isFromSelf: Boolean): RoundedCornerShape {
-    val cornerSpec = spring<Dp>(dampingRatio = 0.68f, stiffness = 500f)
-
-    val targets = bubbleCorners(position, isFromSelf)
-
-    val topStart by animateDpAsState(targets.topStart, cornerSpec, label = "cTS")
-    val topEnd by animateDpAsState(targets.topEnd, cornerSpec, label = "cTE")
-    val bottomEnd by animateDpAsState(targets.bottomEnd, cornerSpec, label = "cBE")
-    val bottomStart by animateDpAsState(targets.bottomStart, cornerSpec, label = "cBS")
-
-    return RoundedCornerShape(topStart, topEnd, bottomEnd, bottomStart)
+    val corners = bubbleCorners(position, isFromSelf)
+    return RoundedCornerShape(corners.topStart, corners.topEnd, corners.bottomEnd, corners.bottomStart)
 }
 
-/** The corners [bubbleShape] settles on for a bubble at [position]. */
-@Composable
+/** The corners [bubbleShape] draws for a bubble at [position]. */
 internal fun bubbleCorners(position: BubblePosition, isFromSelf: Boolean): BubbleCorners {
     val l = BubbleDefaults.cornerLarge
     val s = BubbleDefaults.cornerSmall
 
     return when (position) {
         BubblePosition.Solo -> BubbleCorners(l, l, l, l)
-        BubblePosition.First -> if (isFromSelf) BubbleCorners(l, l, s, l) else BubbleCorners(
-            l,
-            l,
-            l,
-            s
-        )
-
-        BubblePosition.Middle -> if (isFromSelf) BubbleCorners(l, s, s, l) else BubbleCorners(
-            s,
-            l,
-            l,
-            s
-        )
-
-        BubblePosition.Last -> if (isFromSelf) BubbleCorners(l, s, l, l) else BubbleCorners(
-            s,
-            l,
-            l,
-            l
-        )
+        BubblePosition.First -> if (isFromSelf) BubbleCorners(l, l, s, l) else BubbleCorners(l, l, l, s)
+        BubblePosition.Middle -> if (isFromSelf) BubbleCorners(l, s, s, l) else BubbleCorners(s, l, l, s)
+        BubblePosition.Last -> if (isFromSelf) BubbleCorners(l, s, l, l) else BubbleCorners(s, l, l, l)
     }
 }
 

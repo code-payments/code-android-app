@@ -147,13 +147,13 @@ fun ContentBubble(
         val bubbleMaxWidth = bubbleMaxWidth(
             content = item.content,
             rowWidth = maxWidth,
-            rowInset = CodeTheme.dimens.inset,
+            rowInset = ChatStyle.rowInset,
         )
-        val messageCardWidth = cashCardWidth(rowWidth = maxWidth, rowInset = CodeTheme.dimens.inset)
+        val messageCardWidth = cashCardWidth(rowWidth = maxWidth)
         // A link card fills its width, so it takes the capped width even on a text message's row.
         val cardMaxWidth = transcriptBubbleMaxWidth(
             rowWidth = maxWidth,
-            rowInset = CodeTheme.dimens.inset,
+            rowInset = ChatStyle.rowInset,
             fillsWidth = true,
         )
 
@@ -394,6 +394,10 @@ fun ContentBubble(
                                 maxWidth = width,
                                 horizontalPadding = CodeTheme.dimens.grid.x3,
                                 verticalPadding = CodeTheme.dimens.grid.x3,
+                                // The neutral money card, as a cash message draws: its own fill,
+                                // every corner round.
+                                shape = ChatStyle.cardShape,
+                                fill = CodeTheme.colors.chat.cardFill,
                                 onClick = { cards.onOpen(widget.id) }.takeIf { interactive && state is RequestCardState.Ready },
                                 onLongClick = onLongClick?.takeIf { interactive },
                                 onDoubleClick = onDoubleClick?.takeIf { interactive },
@@ -591,16 +595,14 @@ private fun TextBubble(
         horizontalPadding = surround,
         attention = attention,
     ) {
+        // A link reads in the body's own ink, underlined, on either sender's bubble.
         val linkStyle = SpanStyle(
-            color = CodeTheme.colors.textMain,
+            color = ChatStyle.text(isFromSelf),
             textDecoration = TextDecoration.Underline,
         )
-        // The pill is what marks a mention, so its letters stay the body's own. A tappable span
-        // with no style of its own is drawn as a web link, underlined in the platform's colour.
-        val mentionStyle = SpanStyle(
-            color = CodeTheme.colors.textMain,
-            textDecoration = TextDecoration.None,
-        )
+        // The pill is what marks a mention. A tappable span with no style of its own is drawn as a
+        // web link, underlined in the platform's colour, so the handle carries its own.
+        val mentionStyle = mentionSpanStyle()
         // Read through the latest handler, so a recomposition that hands over a new lambda does
         // not rebuild the body; only whether mentions can be tapped at all is part of its key.
         val currentOnMentionClick by rememberUpdatedState(onMentionClick)
@@ -625,14 +627,13 @@ private fun TextBubble(
         }
         val body = mentioned?.text ?: AnnotatedString(bodyString)
         val handles = mentioned?.handles.orEmpty()
-        // Regular, not textMessage: Medium reads too heavy for bubble text in Roboto.
-        val bodyStyle = CodeTheme.typography.textBody.copy(
+        val bodyStyle = ChatStyle.body.copy(
             fontStyle = if (isTombstone) FontStyle.Italic else FontStyle.Normal,
         )
         val bodyColor = if (isTombstone) {
-            CodeTheme.colors.textSecondary
+            ChatStyle.mutedText(isFromSelf)
         } else {
-            CodeTheme.colors.textMain
+            ChatStyle.text(isFromSelf)
         }
 
         val marker = rememberEditedMarker()
@@ -689,6 +690,7 @@ private fun TextBubble(
                         quote = {
                             ChatQuotePanel(
                                 quote = quote,
+                                ink = ChatStyle.text(isFromSelf),
                                 onClick = onQuoteClick,
                                 onLongClick = onQuoteLongClick,
                                 onDoubleClick = onQuoteDoubleClick,
@@ -702,7 +704,7 @@ private fun TextBubble(
                 }
 
                 if (isEdited) {
-                    with(marker) { Label(endPadding = bodyInset) }
+                    with(marker) { Label(endPadding = bodyInset, color = ChatStyle.mutedText(isFromSelf)) }
                 }
             }
             if (web != null) {
@@ -936,12 +938,13 @@ private fun CashBubble(
     sendBack: SendBackRow? = null,
     onSendBack: (() -> Unit)? = null,
 ) {
-    // A Send Back row or Sent Back footer spans the bubble edge to edge along its bottom, so the
-    // bubble draws no inset of its own and the lines above carry it on every side, row or no row.
-    // Both sit below the bottom padding, so the last line has the same gap above either. Keeping the
-    // inset inside the animated column means a row arriving only adds its own height.
-    val insetH = BubbleDefaults.paddingHorizontal
-    val insetV = BubbleDefaults.paddingVertical
+    // A Send Back row or Sent Back footer spans the card edge to edge along its bottom, so the card
+    // draws no inset of its own and the lines above carry it on every side, row or no row. Both sit
+    // below the bottom padding, so the last line has the same gap above either. Keeping the inset
+    // inside the animated column means a row arriving only adds its own height.
+    //
+    // The neutral money card (iOS chat v2): its own fill and every corner round whatever its place
+    // in the sender's run, so money reads the same on either side.
     Bubble(
         isFromSelf = isFromSelf,
         position = position,
@@ -954,42 +957,52 @@ private fun CashBubble(
         attention = attention,
         horizontalPadding = Dp.Hairline,
         verticalPadding = Dp.Hairline,
+        shape = ChatStyle.cardShape,
+        fill = CodeTheme.colors.chat.cardFill,
     ) {
         // The same number the bill's "You received" sheet reads: a USDF payment converts from the
         // USD it settled at, anything else from today's rates.
         val whole = cashInDisplayCurrency(content.amount, content.settledUsd())
         val parts = content.multiReceiver
-        val secondary = CodeTheme.typography.caption.copy(fontWeight = FontWeight.Medium)
-        val amountStyle = CodeTheme.typography.displayMedium
+        val label = ChatStyle.cardLabel
+        val labelColor = CodeTheme.colors.chat.secondaryText
+        val amountStyle = ChatStyle.cardAmount
+        val amountColor = ChatStyle.text(isFromSelf = false)
+        val amountSize = TextAutoSize.StepBased(
+            minFontSize = ChatStyle.cardAmountMinSize,
+            maxFontSize = amountStyle.fontSize,
+        )
 
-        // Any line that lands after the bubble has drawn (the counterpart once names resolve, the
-        // token, the Send Back row or footer, the row giving way to Sent Back) moves the bubble's
+        // Any line that lands after the card has drawn (the counterpart once names resolve, the
+        // token, the Send Back row or footer, the row giving way to Sent Back) moves the card's
         // height on the transcript's reflow spring. The first measure is taken as is, so what is
-        // known when the bubble first draws is there at full height. The bubble's width is fixed,
-        // so only the height moves.
+        // known when the card first draws is there at full height. The card's width is fixed, so
+        // only the height moves.
         Column(modifier = Modifier.fillMaxWidth().animateContentSize(ChatAnimations.reflowIntSize)) {
-        // The gaps use the static grid, like the bubble's own padding, so each spec value maps
-        // down to the same 5dp step at every screen width.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = insetH, vertical = insetV)
-                .padding(vertical = CodeTheme.dimens.staticGrid.x1),
+                .padding(
+                    start = ChatStyle.cardPaddingX,
+                    end = ChatStyle.cardPaddingX,
+                    top = ChatStyle.cardPaddingTop,
+                    bottom = ChatStyle.cardPaddingBottom,
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
                 text = lines.caption.text(),
-                style = secondary,
-                color = CodeTheme.colors.textSecondary,
+                style = label,
+                color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
 
             // The amount and total read as one block: the total sits right under the amount, the
-            // tightest pair in the bubble, and the currency sits a small gap below the money, the
+            // tightest pair in the card, and the currency sits a small gap below the money, the
             // same gap whether or not there is a total.
             Column(
-                modifier = Modifier.padding(top = CodeTheme.dimens.staticGrid.x2),
+                modifier = Modifier.padding(top = ChatStyle.cardBlockGap),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (parts.size >= 2) {
@@ -997,17 +1010,13 @@ private fun CashBubble(
                         is CashAmountLine.Each -> {
                             val each = content.partInDisplayCurrency(amount.part).formatted()
                             val eachLine = amount.text(each)
-                            val secondaryColor = CodeTheme.colors.textSecondary
                             Text(
-                                text = remember(eachLine, each, secondaryColor) {
-                                    eachAmountText(eachLine, each, secondaryColor)
+                                text = remember(eachLine, each, labelColor) {
+                                    eachAmountText(eachLine, each, labelColor)
                                 },
                                 style = amountStyle,
-                                color = CodeTheme.colors.textMain,
-                                autoSize = TextAutoSize.StepBased(
-                                    minFontSize = 20.sp,
-                                    maxFontSize = amountStyle.fontSize,
-                                ),
+                                color = amountColor,
+                                autoSize = amountSize,
                                 maxLines = 1,
                             )
                         }
@@ -1015,29 +1024,23 @@ private fun CashBubble(
                         CashAmountLine.Whole -> Text(
                             text = whole.formatted(),
                             style = amountStyle,
-                            color = CodeTheme.colors.textMain,
-                            autoSize = TextAutoSize.StepBased(
-                                minFontSize = 20.sp,
-                                maxFontSize = amountStyle.fontSize,
-                            ),
+                            color = amountColor,
+                            autoSize = amountSize,
                             maxLines = 1,
                         )
                     }
                     Text(
                         text = stringResource(Res.string.label_groupSendTotal, whole.formatted()),
-                        style = secondary,
-                        color = CodeTheme.colors.textSecondary,
+                        style = label,
+                        color = labelColor,
                         maxLines = 1,
                     )
                 } else {
                     Text(
                         text = whole.formatted(),
                         style = amountStyle,
-                        color = CodeTheme.colors.textMain,
-                        autoSize = TextAutoSize.StepBased(
-                            minFontSize = 20.sp,
-                            maxFontSize = amountStyle.fontSize,
-                        ),
+                        color = amountColor,
+                        autoSize = amountSize,
                         maxLines = 1,
                     )
                 }
@@ -1052,7 +1055,7 @@ private fun CashBubble(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(CodeTheme.dimens.staticGrid.x2)
+                                .size(ChatStyle.cardBadgeSize)
                                 .background(Color(0xFF3F3F3F), CircleShape)
                         )
                         Box(
@@ -1067,20 +1070,20 @@ private fun CashBubble(
                         modifier = currencyGap,
                         tokenName = content.tokenName,
                         tokenImage = content.tokenImageUrl,
-                        imageSize = CodeTheme.dimens.staticGrid.x4,
+                        imageSize = ChatStyle.cardBadgeSize,
                         spacing = CodeTheme.dimens.grid.x1,
-                        textStyle = CodeTheme.typography.caption,
-                        textColor = CodeTheme.colors.textMain,
+                        textStyle = ChatStyle.cardToken,
+                        textColor = labelColor,
                     )
                 }
             }
 
             lines.counterpart?.let { counterpart ->
                 Text(
-                    modifier = Modifier.padding(top = CodeTheme.dimens.staticGrid.x2),
+                    modifier = Modifier.padding(top = ChatStyle.cardBlockGap),
                     text = counterpart.text(),
-                    style = secondary,
-                    color = CodeTheme.colors.textSecondary,
+                    style = label,
+                    color = labelColor,
                     maxLines = 1,
                     overflow = TextOverflow.MiddleEllipsis,
                 )

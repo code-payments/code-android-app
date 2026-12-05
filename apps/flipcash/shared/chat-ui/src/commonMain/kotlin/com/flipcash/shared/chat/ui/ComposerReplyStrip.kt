@@ -7,7 +7,6 @@ import com.flipcash.core.resources.label_inviteLinkPreview
 import com.flipcash.shared.chat.ui.media.QuotedPhotoThumbnail
 import com.flipcash.shared.chat.media.ChatMediaText
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,24 +39,15 @@ import com.flipcash.shared.chat.models.ChatQuote
 import com.flipcash.shared.chat.models.ChatQuoteSnippet
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.chat.ChatInputDefaults
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.hazeBlur
-import dev.chrisbanes.haze.blur.materials.HazeMaterials
 
 /**
  * The quoted original above the composer while a reply is being written: a card carrying a rule in
  * the author's own colour, their name over one or two lines of what they said, and the way out on
  * the trailing edge.
  *
- * The card is glass rather than a flat fill, matching iOS, so it reads as a surface floating over
- * the transcript rather than as part of the bar. That is also why the dismiss control is a filled
- * disc: the ground behind it samples whatever message is scrolled underneath, and a hairline glyph
- * on its own changed contrast as the transcript moved.
- *
- * The glass is the composer's own — the same [HazeMaterials.ultraThin] over the background, the same
- * hairline in the divider colour, and the same shape as the field and the send-cash button. The
- * strip sits directly above both, so anything else reads as a second, lighter surface.
+ * The card takes the composer's own tonal surface, [ChatInputDefaults.TonalContainer], and the same
+ * shape family as the field and the send-cash button: it sits directly above both, so anything else
+ * reads as a second surface. The dismiss control is a filled disc so it reads the same on any ground.
  *
  * Deliberately not [ChatQuotePanel], which sits inside a filled bubble and is tinted by the author's
  * colour rather than blurred.
@@ -67,22 +57,8 @@ fun ComposerReplyStrip(
     quote: ChatQuote,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    hazeState: HazeState? = null,
 ) {
     val shape = CodeTheme.shapes.medium
-    // The composer's material, not a brighter one: a tint of the background itself rather than of a
-    // grey lifted off it. `clip` must precede `hazeBlur` to bound the blur to the rounded rect.
-    // Falls back to the flat stand-in the bar's other controls use when the host has no HazeState to
-    // sample.
-    val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain)
-    val ground = if (hazeState != null) {
-        Modifier
-            .hazeBlur(HazeInput.Sources(hazeState), material)
-            // The input field's own fill over the same glass, so strip and field read as one surface.
-            .background(ChatInputDefaults.ContainerColor)
-    } else {
-        Modifier.background(Color.White.copy(alpha = 0.1f))
-    }
 
     Row(
         // heightIn before the intrinsic pass: `height(IntrinsicSize.Min)` enforces the incoming
@@ -92,8 +68,7 @@ fun ComposerReplyStrip(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .then(ground)
-            .border(CodeTheme.dimens.border, CodeTheme.colors.rowSeparator, shape)
+            .background(ChatInputDefaults.TonalContainer)
             .heightIn(min = ComposerReplyStripDefaults.minHeight)
             .height(IntrinsicSize.Min)
             .padding(end = ComposerReplyStripDefaults.trailingPadding),
