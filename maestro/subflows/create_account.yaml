@@ -1,4 +1,5 @@
-# Create a fresh account through onboarding, for flows that must run on a brand-new
+# Create a fresh account through onboarding (phone, code, email, name; Group Money skips the
+# Access Key step), for flows that must run on a brand-new
 # account (e.g. one-run-per-account setup). Sets the display name "Test User" during
 # onboarding. Enables beta flags at launch via BETA_FLAGS (comma-separated
 # FeatureFlag.key list; debug builds only).
@@ -13,14 +14,26 @@ appId: com.flipcash.app.android
 - extendedWaitUntil: { visible: { id: login_screen }, timeout: 15000 }
 - tapOn: { id: create_account_button }
 
-# Access key — take the "wrote it down" path (confirm the dialog).
-- extendedWaitUntil: { visible: { id: access_key_screen }, timeout: 15000 }
-- tapOn: "Wrote the 12 Words Down Instead?"
-- tapOn: "Wrote the 12 Words Down Instead?"
+# Phone — the backend test number +1 (500) 555-0000. The first "Phone number" node is the label,
+# the second is the field.
+- extendedWaitUntil: { visible: { id: phone_entry_screen }, timeout: 15000 }
+- tapOn: { text: "Phone number", index: 1 }
+- inputText: "5005550000"
+- tapOn: "Next"
 
-# Display name entry (follows the access key).
+# Verification code — the test number accepts all zeros. The code field takes focus on arrival.
+- extendedWaitUntil: { visible: { id: phone_code_screen }, timeout: 15000 }
+- inputText: "000000"
+
+# Email — a reserved example.com address, since the backend only checks the format.
+- extendedWaitUntil: { visible: { id: email_entry_screen }, timeout: 15000 }
+- tapOn: { text: "Email", index: 1 }
+- inputText: "groupmoney-check@example.com"
+- tapOn: "Next"
+
+# Display name entry.
 - extendedWaitUntil: { visible: { id: name_screen }, timeout: 15000 }
-- tapOn: { text: "Your Name" }
+- tapOn: { text: "Your name" }
 - inputText: "Test User"
 - tapOn: "Next"
 

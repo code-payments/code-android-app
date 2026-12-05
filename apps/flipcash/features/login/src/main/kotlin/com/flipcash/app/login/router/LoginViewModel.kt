@@ -68,7 +68,6 @@ class LoginViewModel @Inject constructor(
         data object LoggedInRequiresPayment : Event
         data object LogInFailed : Event
         data object OnAccountCreated : Event
-        data object CreateAccountSettled : Event
         data class GroupMoneyAccountReady(val requiresPurchase: Boolean) : Event
         data object CreateFailed : Event
         data class OnStoredAccountsChanged(val hasAccounts: Boolean) : Event
@@ -229,7 +228,6 @@ class LoginViewModel @Inject constructor(
             when (event) {
                 Event.CreateAccount -> { state -> state.copy(creatingAccount = LoadingSuccessState(loading = true)) }
                 Event.OnAccountCreated -> { state -> state.copy(creatingAccount = LoadingSuccessState(loading = false, success = true)) }
-                Event.CreateAccountSettled -> { state -> state.copy(creatingAccount = LoadingSuccessState()) }
                 is Event.GroupMoneyAccountReady -> { state -> state.copy(creatingAccount = LoadingSuccessState()) }
                 Event.CreateFailed -> { state -> state.copy(creatingAccount = LoadingSuccessState(loading = false)) }
 

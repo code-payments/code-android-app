@@ -35,7 +35,6 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -96,7 +95,6 @@ class GroupMoneyOnboardingSpecTest {
 
         verify(authManager).completeAccessKeyStep()
         assertTrue(LoginViewModel.Event.GroupMoneyAccountReady(requiresPurchase = false) in events)
-        assertFalse(LoginViewModel.Event.CreateAccountSettled in events, "would open the access key screen")
     }
 
     @Test

@@ -175,6 +175,8 @@ and it runs):
 
 - **Onboarding / account creation** uses the **backend test number** `+15005550000` with OTP `000000`
   (`create_account.yaml`). This is a backend test hook — no real SMS, no linkable identity.
+  The email step takes any well-formed address; `create_account.yaml` uses `groupmoney-check@example.com`
+  (reserved domain, nothing is sent).
 - **Linking a phone (e.g. for onramp verification)** — status: **blocked on code delivery.** What's verified:
   - A valid-format number is required (the emulator's own `555-521-5554` is an invalid NPA and is
     rejected at phone entry). A number like `+1 415-555-0100` is accepted and the code is requested.

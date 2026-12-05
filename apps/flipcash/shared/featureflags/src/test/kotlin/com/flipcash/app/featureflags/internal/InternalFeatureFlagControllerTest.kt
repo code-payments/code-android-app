@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.test.core.app.ApplicationProvider
 import com.flipcash.app.featureflags.FeatureFlag
+import com.flipcash.app.featureflags.isShownInLabs
 import com.flipcash.libs.coroutines.TestDispatcherProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -98,5 +99,14 @@ class InternalFeatureFlagControllerTest {
         testScheduler.advanceUntilIdle()
 
         assertFalse(controller.getOverride())
+    }
+
+    // The Group Money flag was removed, so Labs has no entry to toggle it.
+    @Test
+    fun `labs lists no flag for the removed group money key`() {
+        val listed = FeatureFlag.entries.filter {
+            it.isShownInLabs(showAllFlags = true, isStaff = true, onboarding = true)
+        }
+        assertTrue(listed.none { it.key == "group_money_ui_enabled" })
     }
 }
