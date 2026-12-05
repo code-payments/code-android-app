@@ -1,5 +1,6 @@
 package com.flipcash.app.backupkey
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -214,7 +215,11 @@ fun AccessKeyBackupPrompt(
     }
 }
 
-/** Reports system screenshots while the prompt is started (spec A5, API 34+). */
+/**
+ * Reports system screenshots while the prompt is started (spec A5, API 34+). The app's manifest
+ * declares DETECT_SCREEN_CAPTURE; this library module can't see it, so lint can't either.
+ */
+@SuppressLint("MissingPermission")
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 @Composable
 private fun ScreenCaptureEffect(onCapture: () -> Unit) {
