@@ -1,13 +1,11 @@
 package com.flipcash.app.tokens
 
-import com.flipcash.libs.coroutines.DispatcherProvider
 import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.utils.TraceType
 import com.getcode.utils.trace
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,10 +29,13 @@ import javax.inject.Singleton
 @Singleton
 class DepositWait @Inject constructor(
     sweep: UsdcDepositSweep,
-    dispatchers: DispatcherProvider,
+    @ApplicationScope scope: CoroutineScope,
 ) {
-    /** The currency the bill restates the deposit in, at the rate the deposit screen used. */
-    data class Armed(val currency: CurrencyCode, val usdRate: Rational)
+    /**
+     * The currency the bill restates the deposit in, at the rate the deposit screen used. [owner] is
+     * the account that copied the address; only that account's sweep ends this wait.
+     */
+    data class Armed(val owner: String, val currency: CurrencyCode, val usdRate: Rational)
 
     /** A landed deposit for the "You deposited" bill. */
     data class Receipt(val id: String, val amount: Fiat)
@@ -55,23 +56,33 @@ class DepositWait @Inject constructor(
     val hosts: StateFlow<List<String>> = _hosts.asStateFlow()
 
     init {
-        CoroutineScope(dispatchers.Default + SupervisorJob()).launch {
-            sweep.swept.collect { usdcMicros -> sweepLanded(usdcMicros) }
+        scope.launch {
+            sweep.swept.collect { deposit -> sweepLanded(deposit) }
         }
     }
 
-    /** Starts waiting for a deposit, restated in [currency] at [usdRate] once it lands. */
-    fun arm(currency: CurrencyCode, usdRate: Rational) {
-        _state.update { it.copy(armed = Armed(currency, usdRate)) }
+    /** Starts [owner]'s wait for a deposit, restated in [currency] at [usdRate] once it lands. */
+    fun arm(owner: String, currency: CurrencyCode, usdRate: Rational) {
+        _state.update { it.copy(armed = Armed(owner, currency, usdRate)) }
     }
 
     /**
-     * Records a sweep of [usdcMicros]: shows the bill when a wait is armed, then ends the wait. A
-     * deposit that can't be restated ends the wait with no bill.
+     * Drops the armed wait and any bill not yet put in the wallet, for a logout or an account switch:
+     * neither belongs to whoever signs in next.
      */
-    fun sweepLanded(usdcMicros: Long) {
+    fun reset() {
+        _state.value = State()
+    }
+
+    /**
+     * Records [deposit]: shows the bill when a wait armed by the same owner is open, then ends that
+     * wait. A sweep for another owner leaves the wait as it is. A deposit that can't be restated ends
+     * the wait with no bill.
+     */
+    fun sweepLanded(deposit: SweptDeposit) {
+        val usdcMicros = deposit.usdcMicros
         _state.update { current ->
-            val armed = current.armed ?: return@update current
+            val armed = current.armed?.takeIf { it.owner == deposit.owner } ?: return@update current
             val digits = armed.currency.fractionDigits
             // The bill's amount in micros; an overflow anywhere on the way means it can't be shown.
             val quarks = depositedMinor(usdcMicros, armed.usdRate, digits)?.let { minor ->

@@ -8,6 +8,7 @@ import com.getcode.opencode.model.accounts.AccountType
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import com.getcode.solana.keys.base58
 import com.flipcash.app.core.dispatchers.TestDispatchers
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -35,6 +36,7 @@ class UsdcDepositSweepTest {
     private val balancePoller: BalancePoller = mockk(relaxed = true)
 
     private val owner: AccountCluster = mockk(relaxed = true)
+    private val ownerKey = PublicKey(ByteArray(32) { 7 }.toList())
 
     private val testDispatchers = TestDispatchers(TestCoroutineScheduler())
 
@@ -42,6 +44,7 @@ class UsdcDepositSweepTest {
 
     @Before
     fun setUp() {
+        every { owner.authorityPublicKey } returns ownerKey
         coEvery {
             balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
         } returns Result.success(Fiat.Zero)
@@ -200,8 +203,8 @@ class UsdcDepositSweepTest {
     }
 
     @Test
-    fun `reports the USDC a swap turned into Dollars, and none when it fails`() = runTest(testDispatchers.dispatcher) {
-        val swept = mutableListOf<Long>()
+    fun `reports the USDC a swap turned into Dollars with its owner, and none when it fails`() = runTest(testDispatchers.dispatcher) {
+        val swept = mutableListOf<SweptDeposit>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             sweep.swept.collect { swept += it }
         }
@@ -215,7 +218,7 @@ class UsdcDepositSweepTest {
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
         sweep.execute(owner)
         advanceUntilIdle()
-        assertEquals(listOf(10_010_000L), swept)
+        assertEquals(listOf(SweptDeposit(owner = ownerKey.base58(), usdcMicros = 10_010_000L)), swept)
     }
 
     private fun TestScope.collectMilestones(): List<UsdcSweepMilestone> {

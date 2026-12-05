@@ -7,6 +7,7 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.session.DepositOperations
 import com.flipcash.app.session.internal.SessionStateHolder
+import com.flipcash.app.tokens.DepositWait
 import com.flipcash.app.tokens.UsdcDepositSweep
 import com.flipcash.core.R
 import com.flipcash.libs.coroutines.DispatcherProvider
@@ -34,6 +35,7 @@ class DepositDelegate @Inject constructor(
     private val stateHolder: SessionStateHolder,
     private val purchaseMethodController: PurchaseMethodController,
     private val usdcSweep: UsdcDepositSweep,
+    private val depositWait: DepositWait,
     private val userManager: UserManager,
     private val resources: ResourceHelper,
     private val analytics: FlipcashAnalytics,
@@ -105,5 +107,15 @@ class DepositDelegate @Inject constructor(
 
     fun cancelSweep() {
         usdcSweep.cancel()
+    }
+
+    /**
+     * Ends the signed-in account's deposit for a logout or an account switch: stops the sweep and
+     * drops the armed wait and any bill not yet put in the wallet, which belong to that account
+     * and not to whoever signs in next. A lifecycle pause calls [cancelSweep] alone.
+     */
+    fun endSession() {
+        cancelSweep()
+        depositWait.reset()
     }
 }

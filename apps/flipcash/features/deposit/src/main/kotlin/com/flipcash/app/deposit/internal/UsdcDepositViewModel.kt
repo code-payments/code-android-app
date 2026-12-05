@@ -163,8 +163,9 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
         val currency = purpose.currencyOrNull()
         val rate = purpose.usdRateOrNull()
         if (currency != null && rate != null) {
-            // Armed again on every copy, so the wait always reads the newest payload.
-            wait.arm(currency, rate)
+            // Armed again on every copy, so the wait always reads the newest payload. The address is
+            // the signed-in account's key, so only this account's sweep ends the wait.
+            wait.arm(owner = address, currency = currency, usdRate = rate)
         }
 
         localState.update { it.copy(isCopied = true) }

@@ -64,14 +64,15 @@ class UsdcDepositSweep(
      */
     val milestones: SharedFlow<UsdcSweepMilestone> = _milestones.asSharedFlow()
 
-    private val _swept = MutableSharedFlow<Long>(extraBufferCapacity = 2)
+    private val _swept = MutableSharedFlow<SweptDeposit>(extraBufferCapacity = 2)
 
     /**
-     * The USDC, in its own base unit (6 digits), each sweep turned into Dollars. Emitted when the
-     * swap returns success, just before [UsdcSweepMilestone.Swapped], so a collector that holds the
-     * amount has it by the time the milestone lands. [milestones] carries no amount.
+     * The USDC, in its own base unit (6 digits), each sweep turned into Dollars, with the account it
+     * belonged to. Emitted when the swap returns success, just before [UsdcSweepMilestone.Swapped],
+     * so a collector that holds the amount has it by the time the milestone lands. [milestones]
+     * carries no amount.
      */
-    val swept: SharedFlow<Long> = _swept.asSharedFlow()
+    val swept: SharedFlow<SweptDeposit> = _swept.asSharedFlow()
 
     fun execute(owner: AccountCluster) {
         if (activeJob?.isActive == true) return
@@ -106,7 +107,7 @@ class UsdcDepositSweep(
                 amount = amount,
             ).onSuccess {
                 trace(tag = TAG, message = "USDC→USDF sweep completed")
-                _swept.tryEmit(amount)
+                _swept.tryEmit(SweptDeposit(owner = owner.authorityPublicKey.base58(), usdcMicros = amount))
                 _milestones.tryEmit(UsdcSweepMilestone.Swapped)
                 balancePoller.awaitBalanceChange(
                     mint = Mint.usdf,
@@ -143,6 +144,12 @@ class UsdcDepositSweep(
         internal const val POLL_MAX_ATTEMPTS = 60
     }
 }
+
+/**
+ * A sweep that turned [usdcMicros] of USDC into Dollars for [owner], the account's authority key in
+ * base58. The wait that armed it matches on [owner], so another account's sweep can't end it.
+ */
+data class SweptDeposit(val owner: String, val usdcMicros: Long)
 
 enum class UsdcSweepMilestone {
     /** The sweep found a nonzero USDC balance. */

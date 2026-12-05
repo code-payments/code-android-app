@@ -209,7 +209,8 @@ class RealSessionController @Inject constructor(
                         // The next session's first foreground pass has to run, whatever this one did.
                         foregroundRefreshed.set(false)
                         stopPolling()
-                        depositDelegate.cancelSweep()
+                        // The armed deposit wait and its bill belong to the account that left.
+                        depositDelegate.endSession()
                         scope.launch { contactCoordinator.reset() }
                         scope.launch { chatCoordinator.teardown() }
                         featuredGroupsStore.reset()
