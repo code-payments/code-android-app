@@ -71,7 +71,37 @@ class CollectionFundingPlanner @Inject constructor(
         // An unavailable quote has no card today, as before it had a name; the payment method
         // sheet's Deposit row is decided where it reads the quote, not here.
         val suggested = quote.quote as? UsdcDepositQuote.Suggested ?: return null
-        return suggested.suggestion.toPurpose(amount.currencyCode, quote.usdRate)
+        return suggested.suggestion.toPurpose(
+            currency = amount.currencyCode,
+            usdRate = quote.usdRate,
+            requestMicros = amount.quarks,
+            payingMint = paying.base58(),
+        )
+    }
+
+    /**
+     * [request] made again at the app's rate as it stands now, for the moment the deposit address is
+     * copied: the card and the rate the wait is armed with then come from one new snapshot.
+     *
+     * This re-reads [Exchange.rateFor], the rate the app already holds in memory; it fetches nothing.
+     * A new suggestion replaces [request]; a quote that no longer suggests one (balances now cover it,
+     * or it can't be priced) keeps [request]'s figures at the new rate. [request] comes back as it is
+     * when it can't be made again (no inputs recorded) or the app holds no usable rate for its currency.
+     */
+    fun refreshed(request: DepositUsdcPurpose.Request): DepositUsdcPurpose.Request {
+        val currency = CurrencyCode.tryValueOf(request.currencyCode) ?: return request
+        if (request.payingMint.isEmpty()) return request
+        val paying = runCatching { Mint(request.payingMint) }.getOrNull() ?: return request
+        val amount = Fiat(quarks = request.requestMicros, currencyCode = currency)
+        val quote = depositQuote(amount, paying) ?: return request
+        val suggested = quote.quote as? UsdcDepositQuote.Suggested
+            ?: return request.copy(rate = quote.usdRate.toString())
+        return suggested.suggestion.toPurpose(
+            currency = currency,
+            usdRate = quote.usdRate,
+            requestMicros = request.requestMicros,
+            payingMint = request.payingMint,
+        )
     }
 
     /** A [UsdcDepositQuote] and the exact rate fraction it was made at. */

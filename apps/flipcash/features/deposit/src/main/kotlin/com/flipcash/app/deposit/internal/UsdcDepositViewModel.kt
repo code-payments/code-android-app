@@ -17,6 +17,7 @@ import com.flipcash.app.tokens.usdRateOrNull
 import com.flipcash.features.deposit.R
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.base58
@@ -44,7 +45,8 @@ import kotlin.time.Duration.Companion.seconds
  * The Deposit USDC screen: the owner authority's Solana address, what the request needs deposited, and
  * the wait that starts once the address is copied.
  *
- * Copying arms the app-scoped [DepositWait] at the payload's rate, so the bill still shows if this
+ * Copying makes the snapshot again at the app's current rate, then arms the app-scoped [DepositWait]
+ * at that snapshot's rate (the card shows the same snapshot), so the bill still shows if this
  * screen is left. While the screen is open it also asks the sweep to look again every
  * [POLL_INTERVAL]; the sweep ignores a call while it is running and backs off on an empty account,
  * so the effective cadence is the sweep's own (iOS polls on a fixed timer instead).
@@ -58,6 +60,7 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
     private val analytics: FlipcashAnalytics,
     private val wait: DepositWait,
     private val sweep: UsdcDepositSweep,
+    private val payments: CollectionFundingPlanner,
     private val dispatchers: DispatcherProvider,
 ) : ViewModel() {
 
@@ -95,7 +98,13 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
     private val address: String =
         userManager.accountCluster?.authorityPublicKey?.base58().orEmpty()
 
-    private val card: Card? = (purpose as? DepositUsdcPurpose.Request)?.let { request ->
+    /**
+     * The one snapshot the card and the armed rate both read: the payload the screen opened with,
+     * made again at the app's rate each time the address is copied.
+     */
+    private var snapshot: DepositUsdcPurpose = purpose
+
+    private fun cardFor(purpose: DepositUsdcPurpose): Card? = (purpose as? DepositUsdcPurpose.Request)?.let { request ->
         val currency = request.currencyOrNull()
         if (currency == null) {
             null
@@ -114,10 +123,12 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
         }
     }
 
+    private val card: Card? = cardFor(purpose)
+
     val state: StateFlow<State> = combine(localState, wait.state) { local, waiting ->
         State(
             address = address,
-            card = card,
+            card = local.card ?: card,
             isCopied = local.isCopied,
             isWaiting = waiting.armed != null,
             isMoney = purpose is DepositUsdcPurpose.Money,
@@ -160,15 +171,28 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
         )
         analytics.track(AddMoneyEvents.addressCopied(Mint.usdc.base58()))
 
-        val currency = purpose.currencyOrNull()
-        val rate = purpose.usdRateOrNull()
+        // The rate can move while the screen is open: make the snapshot again at the app's rate now,
+        // so the card and the wait's armed rate agree on it. This re-reads the rate the app holds.
+        val request = snapshot as? DepositUsdcPurpose.Request
+        val refreshed = request?.let(payments::refreshed)
+        if (refreshed != null && refreshed != request) {
+            snapshot = refreshed
+        }
+
+        val currency = snapshot.currencyOrNull()
+        val rate = snapshot.usdRateOrNull()
         if (currency != null && rate != null) {
-            // Armed again on every copy, so the wait always reads the newest payload. The address is
+            // Armed again on every copy, so the wait always reads the newest snapshot. The address is
             // the signed-in account's key, so only this account's sweep ends the wait.
             wait.arm(owner = address, currency = currency, usdRate = rate)
         }
 
-        localState.update { it.copy(isCopied = true) }
+        localState.update {
+            it.copy(
+                isCopied = true,
+                card = if (refreshed != null && refreshed != request) cardFor(refreshed) else it.card,
+            )
+        }
         resetJob?.cancel()
         resetJob = viewModelScope.launch(dispatchers.Default) {
             delay(COPIED_RESET)
@@ -203,7 +227,7 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
         super.onCleared()
     }
 
-    private data class LocalState(val isCopied: Boolean = false)
+    private data class LocalState(val isCopied: Boolean = false, val card: Card? = null)
 
     internal companion object {
         val COPIED_RESET = 1500.milliseconds

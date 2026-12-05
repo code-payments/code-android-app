@@ -24,12 +24,18 @@ sealed interface DepositUsdcPurpose : Parcelable {
     /**
      * Paying a request the balances can't cover: the card shows the suggested deposit and the way
      * back returns to the request. The figures are a `UsdcDepositSuggestion`'s.
+     *
+     * [requestMicros] (the request's amount in [currencyCode], in micros) and [payingMint] (base58) are
+     * what the suggestion was made for, so the screen can make it again when the rate has moved by
+     * the time the address is copied. Left at their defaults, the snapshot is never re-made.
      */
     @Parcelize
     @Serializable
     data class Request(
         override val currencyCode: String,
         override val rate: String,
+        val requestMicros: Long = 0L,
+        val payingMint: String = "",
         val haveMinor: Long,
         val addMinor: Long,
         val conversionFeesMinor: Long,
