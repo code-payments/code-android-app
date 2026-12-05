@@ -18,6 +18,7 @@ import com.flipcash.app.funding.PurchaseMethodState
 import com.flipcash.app.funding.PurchasePurpose
 import com.flipcash.app.funding.coinbaseOnRampAvailable
 import com.flipcash.app.funding.coinbaseOnRampOff
+import com.flipcash.app.funding.coinbaseOnRampSettled
 import com.flipcash.app.tokens.core.ReservesBalanceProvider
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.internal.model.thirdparty.OnRampProvider
@@ -82,10 +83,19 @@ class InternalPurchaseMethodController @Inject constructor(
             featureFlags.observeForceOnrampOff(),
             userManager.state.map { it.flags != null }.distinctUntilChanged(),
         ) { serverOffers, forceOff, flagsResolved ->
-            coinbaseOnRampAvailable(serverOffers, forceOff) to
-                coinbaseOnRampOff(flagsResolved, serverOffers, forceOff)
-        }.onEach { (coinbaseAvailable, coinbaseOff) ->
-            _state.update { it.copy(coinbaseOnRampAvailable = coinbaseAvailable, coinbaseOnRampOff = coinbaseOff) }
+            Triple(
+                coinbaseOnRampAvailable(serverOffers, forceOff),
+                coinbaseOnRampOff(flagsResolved, serverOffers, forceOff),
+                coinbaseOnRampSettled(flagsResolved, forceOff),
+            )
+        }.onEach { (coinbaseAvailable, coinbaseOff, settled) ->
+            _state.update {
+                it.copy(
+                    coinbaseOnRampAvailable = coinbaseAvailable,
+                    coinbaseOnRampOff = coinbaseOff,
+                    coinbaseOnRampSettled = settled,
+                )
+            }
         }.launchIn(scope)
 
         combine(

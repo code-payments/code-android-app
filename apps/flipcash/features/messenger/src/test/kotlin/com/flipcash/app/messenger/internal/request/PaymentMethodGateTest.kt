@@ -187,6 +187,35 @@ class PaymentMethodGateTest {
         assertFalse(f.state.value.open)
     }
 
+    /** A cold start: the flags are still loading when Pay is tapped, and they turn out to say off. */
+    @Test
+    fun `flags still loading are waited for before the method is chosen`() {
+        ready()
+        var off = false
+        every { payer.onRampIsOff() } answers { off }
+        coEvery { payer.awaitOnRampSettled() } coAnswers { off = true }
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertEquals(purpose, f.state.value.paymentMethod?.purpose)
+        assertFalse(f.state.value.open)
+        verify(exactly = 0) { payments.collectionTopUpCents(any(), any()) }
+    }
+
+    @Test
+    fun `flags that settle with the onramp on keep the Google Pay path`() {
+        ready()
+        every { payer.onRampIsOff() } returns false
+        coEvery { payer.awaitOnRampSettled() } returns Unit
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertNull(f.state.value.paymentMethod)
+        assertTrue(f.state.value.open)
+    }
+
     @Test
     fun `the onramp not known to be off keeps the Google Pay path`() {
         ready()

@@ -35,6 +35,13 @@ class OnRampAvailabilityTest {
     }
 
     @Test
+    fun `the onramp's state is settled once the flags resolve, or when a debug build forces it off`() {
+        assertFalse(coinbaseOnRampSettled(flagsResolved = false, forceOff = false))
+        assertTrue(coinbaseOnRampSettled(flagsResolved = true, forceOff = false))
+        assertTrue(coinbaseOnRampSettled(flagsResolved = false, forceOff = true))
+    }
+
+    @Test
     fun `force off counts without the flags`() {
         assertTrue(coinbaseOnRampOff(flagsResolved = false, serverOffers = true, forceOff = true))
     }

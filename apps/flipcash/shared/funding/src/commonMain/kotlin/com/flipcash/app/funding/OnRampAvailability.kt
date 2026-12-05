@@ -20,3 +20,11 @@ fun coinbaseOnRampAvailable(serverOffers: Boolean, forceOff: Boolean): Boolean =
  */
 fun coinbaseOnRampOff(flagsResolved: Boolean, serverOffers: Boolean, forceOff: Boolean): Boolean =
     if (forceOff) true else flagsResolved && !serverOffers
+
+/**
+ * Whether [coinbaseOnRampOff] is an answer yet: "not off" before the flags load means "not known",
+ * and the same value after they say the onramp is on. A caller that must tell the two apart (the
+ * payment method sheet, which routes a short payer by it) waits for this first. A debug build's
+ * [forceOff] settles it at once.
+ */
+fun coinbaseOnRampSettled(flagsResolved: Boolean, forceOff: Boolean): Boolean = forceOff || flagsResolved

@@ -237,13 +237,16 @@ internal class RequestPayFlow(
      *
      * Null as well when the onramp is off: the tap then opens Select Payment Method, so the label
      * reads "Pay" and the Google Pay minimum footnote, which describes a top-up the payer can't
-     * make, is not drawn.
+     * make, is not drawn. Re-evaluated when the flags change, so a cold start's top-up label
+     * becomes "Pay" once they resolve.
      */
     fun directPay(amount: Flow<Fiat?>): Flow<CollectionDirectPayUi?> = combine(
         amount,
         collectionToken(pick = flowOf(null)),
         tokenCoordinator.tokenBalances.map { }.onStart { emit(Unit) },
-    ) { amount, token, _ ->
+        // The label follows the flags: a cold start reads "not off" until they load.
+        payer.onRampIsOffChanges().map { }.onStart { emit(Unit) },
+    ) { amount, token, _, _ ->
         if (amount == null || payer.onRampIsOff()) return@combine null
         val plan = payments.planCollection(amount, token)?.takeIf { it.fundedByTopUpAlone } ?: return@combine null
         val short = fundingUi(plan, amount).short ?: return@combine null
@@ -750,7 +753,10 @@ internal class RequestPayFlow(
      * quote). [PaymentMethod.purpose] is what the Deposit USDC screen opens with: the suggestion, or
      * the unpriced payload (no amount card, bill at the held rate or USD 1:1).
      */
-    private fun paymentMethodFor(found: ShareToPay.Ready, token: Token): PaymentMethod? {
+    private suspend fun paymentMethodFor(found: ShareToPay.Ready, token: Token): PaymentMethod? {
+        // A cold start reads "not off" until the flags load, which would send a payer whose onramp
+        // is off to Google Pay. Wait for the answer (bounded), then choose.
+        payer.awaitOnRampSettled()
         if (!payer.onRampIsOff()) return null
         // The row is drawn only when the DM can be built, so a tap on it always opens something.
         val another = PayAnotherWay.canMessage(found.request)

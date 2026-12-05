@@ -44,9 +44,11 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -921,6 +923,26 @@ class CollectionTopUpFlowTest {
 
             assertEquals(null, directPayNow(flow()), "$name: no Add and Pay label or footnote")
         }
+    }
+
+    /** A cold start draws the Google Pay label before the flags load; it must follow them to "Pay". */
+    @Test
+    fun `the Request screen's label follows the onramp flags when they resolve`() {
+        useCase("s1-no-balance")
+        every { payer.onRampIsOff() } returns false
+        val changes = MutableSharedFlow<Boolean>()
+        every { payer.onRampIsOffChanges() } returns changes
+        val f = flow()
+        val seen = mutableListOf<CollectionDirectPayUi?>()
+
+        runBlocking {
+            val job = launch(Dispatchers.Unconfined) { f.directPay(flowOf(request.amount)).toList(seen) }
+            every { payer.onRampIsOff() } returns true
+            changes.emit(true)
+            job.cancel()
+        }
+
+        assertEquals(listOf(CollectionDirectPayUi(), null), seen)
     }
 
     @Test
