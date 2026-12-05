@@ -33,7 +33,7 @@ appId: com.flipcash.app.android
 
 # Display name entry.
 - extendedWaitUntil: { visible: { id: name_screen }, timeout: 15000 }
-- tapOn: { text: "Your name" }
+- tapOn: { text: "Your name", index: 1 }
 - inputText: "Test User"
 - tapOn: "Next"
 
