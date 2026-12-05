@@ -32,6 +32,7 @@ import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.user.UserManager
+import com.flipcash.app.core.backup.MessageSendObserver
 import com.flipcash.shared.chat.internal.DmOutgoingEncryption
 import com.flipcash.shared.chat.internal.sealing
 import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
@@ -126,6 +127,16 @@ class MessagingSendEncryptionTest {
         isFromSelf = true,
     )
 
+    private class CountingObserver(var failWith: Throwable? = null) : MessageSendObserver {
+        var accepted = 0
+        override suspend fun messageAccepted() {
+            accepted++
+            failWith?.let { throw it }
+        }
+    }
+
+    private val observer = CountingObserver()
+
     private val delegate by lazy {
         MessagingDelegate(
             chatController = chatController,
@@ -138,6 +149,7 @@ class MessagingSendEncryptionTest {
             stateHolder = mockk(relaxed = true),
             analytics = mockk(relaxed = true),
             senderResolver = mockk(relaxed = true),
+            sendObserver = observer,
             outgoing = DmOutgoingEncryption(
                 policy = E2eePolicy(),
                 crypto = ChatContentCrypto(FakeChatCipher, keys),
@@ -183,6 +195,38 @@ class MessagingSendEncryptionTest {
         coVerify { messages.confirmPending(chatId, clientMessageId, capture(stored)) }
         assertEquals(listOf(MessageContent.Text("hello")), stored.captured.content)
         assertEquals(MessageEncryption.Decrypted(wires.single().single() as MessageContent.Encrypted), stored.captured.encryption)
+    }
+
+    @Test
+    fun `B3 - a send the server accepts is reported to the observer`() = runTest {
+        storedChat(chat())
+        answerSends()
+
+        delegate.sendMessage(chatId, "hello", replyToMessageId = null).getOrThrow()
+
+        assertEquals(1, observer.accepted)
+    }
+
+    @Test
+    fun `B3 - a send the server refuses is not reported to the observer`() = runTest {
+        storedChat(chat())
+        answerSends()
+        coEvery { controller.sendMessage(chatId, any(), any()) } returns Result.failure(IllegalStateException("offline"))
+
+        delegate.sendMessage(chatId, "hello", replyToMessageId = null)
+
+        assertEquals(0, observer.accepted)
+    }
+
+    @Test
+    fun `B3 - an observer that throws does not fail an accepted send`() = runTest {
+        storedChat(chat())
+        answerSends()
+        observer.failWith = IllegalStateException("store unavailable")
+
+        delegate.sendMessage(chatId, "hello", replyToMessageId = null).getOrThrow()
+
+        assertEquals(1, observer.accepted)
     }
 
     @Test

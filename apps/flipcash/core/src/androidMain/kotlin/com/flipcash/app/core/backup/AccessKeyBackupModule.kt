@@ -7,6 +7,8 @@ import com.flipcash.libs.coroutines.DispatcherProvider
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +28,29 @@ internal object AccessKeyBackupCoordinatorModule {
         store = store,
         scope = CoroutineScope(SupervisorJob() + dispatchers.IO),
     )
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+internal object PushPromptModule {
+    @Provides
+    @Singleton
+    fun providePushPromptStore(@ApplicationContext context: Context): PushPromptStore =
+        DataStorePushPromptStore(context)
+
+    @Provides
+    @Singleton
+    fun provideFirstMessagePushAsk(
+        store: PushPromptStore,
+        coordinator: AccessKeyBackupCoordinator,
+    ): FirstMessagePushAsk = FirstMessagePushAsk(
+        store = store,
+        allowsPushAsk = { coordinator.state.value.allowsPushAsk },
+    )
+
+    /** The chat delegates see only the observer; the host in the app takes the ask itself. */
+    @Provides
+    fun provideMessageSendObserver(ask: FirstMessagePushAsk): MessageSendObserver = ask
 }
 
 /**
