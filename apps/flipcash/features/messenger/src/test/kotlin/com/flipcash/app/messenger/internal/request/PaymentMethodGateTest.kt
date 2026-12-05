@@ -286,6 +286,45 @@ class PaymentMethodGateTest {
         assertFalse(method.showPayAnotherWay)
     }
 
+    private fun sendLimit(next: Double) {
+        every { transactionController.limits } returns MutableStateFlow(
+            mockk(relaxed = true) {
+                every { sendLimitFor(any()) } returns mockk(relaxed = true) { every { nextTransaction } returns next }
+            },
+        )
+    }
+
+    @Test
+    fun `a request over the send limit offers no deposit, shows the limit error and keeps Pay Another Way`() {
+        ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))
+        every { payer.onRampIsOff() } returns true
+        sendLimit(next = 5.0)
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        val method = assertNotNull(f.state.value.paymentMethod)
+        assertFalse(method.showDeposit)
+        assertNull(method.purpose)
+        assertTrue(method.showPayAnotherWay)
+        assertEquals(1, BottomBarManager.messages.value.size)
+        f.payAnotherWay("Maya Lin")
+        assertTrue(screens.single() is AppRoute.Messaging.PendingDm)
+    }
+
+    @Test
+    fun `a request under the send limit offers the deposit and shows no error`() {
+        ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))
+        every { payer.onRampIsOff() } returns true
+        sendLimit(next = 50.0)
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertTrue(assertNotNull(f.state.value.paymentMethod).showDeposit)
+        assertEquals(0, BottomBarManager.messages.value.size)
+    }
+
     @Test
     fun `a request with a DM to offer shows the Pay Another Way row`() {
         ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))

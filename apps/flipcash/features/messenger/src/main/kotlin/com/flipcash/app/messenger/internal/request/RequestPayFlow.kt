@@ -750,7 +750,19 @@ internal class RequestPayFlow(
         if (!payer.onRampIsOff()) return null
         // The row is drawn only when the DM can be built, so a tap on it always opens something.
         val another = PayAnotherWay.canMessage(found.request)
-        return when (val offer = payments.collectionDepositOffer(found.amount, token)) {
+        val offer = payments.collectionDepositOffer(found.amount, token)
+        if (offer !is DepositOffer.Covered && overSendLimit(found.amount)) {
+            // A deposit can't make a payment over the per-transaction limit payable, so don't solicit
+            // one: say why, and leave Pay Another Way. With no DM to offer, the legacy path runs
+            // and meets the same limit check.
+            present(PayBlock.OverSendLimit)
+            return if (another) {
+                PaymentMethod(purpose = null, balanceLine = null, showDeposit = false, showPayAnotherWay = true)
+            } else {
+                null
+            }
+        }
+        return when (offer) {
             is DepositOffer.Covered -> null
             is DepositOffer.Suggested -> {
                 val purpose = offer.purpose
