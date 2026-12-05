@@ -12,6 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.text.AmountAnimatedInputUiModel
@@ -35,6 +38,13 @@ fun AmountWithKeypad(
     onDecimal: () -> Unit = { },
     /** Optional row rendered between the amount and the keypad (e.g. a Convert destination picker). */
     accessory: (@Composable () -> Unit)? = null,
+    /**
+     * The accessory's and keypad's opacity, read at draw time: a hosted swipe dims them as its
+     * thumb travels, and leaves the amount (in [amountField]) as it is.
+     */
+    dimAlpha: () -> Float = { 1f },
+    /** Takes the keypad out of touch and accessibility, so the amount can't change mid-send. */
+    keypadLocked: Boolean = false,
     amountField: @Composable BoxScope.() -> Unit,
 ) {
     Column(
@@ -52,20 +62,42 @@ fun AmountWithKeypad(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(bottom = CodeTheme.dimens.grid.x3),
+                    .padding(bottom = CodeTheme.dimens.grid.x3)
+                    .graphicsLayer { alpha = dimAlpha() },
             ) { it() }
         }
 
-        CodeKeyPad(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = CodeTheme.dimens.inset)
-                .weight(1f),
-            onNumber = onNumberPressed,
-            onClear = onBackspace,
-            onDecimal = onDecimal,
-            isDecimal = decimalPlaces > 0,
-        )
+                .weight(1f)
+                .graphicsLayer { alpha = dimAlpha() }
+                .then(if (keypadLocked) Modifier.clearAndSetSemantics { } else Modifier),
+        ) {
+            CodeKeyPad(
+                modifier = Modifier.fillMaxSize(),
+                onNumber = onNumberPressed,
+                onClear = onBackspace,
+                onDecimal = onDecimal,
+                isDecimal = decimalPlaces > 0,
+            )
+            if (keypadLocked) {
+                // On top of the keys, which read raw motion events and ignore consumption, so
+                // the touch never reaches them.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                )
+            }
+        }
     }
 }
 
@@ -81,6 +113,8 @@ fun BoxScope.AmountEntryField(
     decimalPlaces: Int = 2,
     hint: String = "",
     isError: Boolean = false,
+    /** The hint's opacity, read at draw time; amount entry dims it under a travelling swipe. */
+    hintAlpha: () -> Float = { 1f },
 ) {
     val networkObserver = LocalNetworkObserver.current
     val networkState by networkObserver.state.collectAsStateWithLifecycle()
@@ -103,6 +137,7 @@ fun BoxScope.AmountEntryField(
         networkState = networkState,
         textStyle = CodeTheme.typography.displayLarge,
         decimalPlaces = decimalPlaces,
+        captionAlpha = hintAlpha,
     )
 }
 
@@ -124,6 +159,8 @@ fun LargeAmountField(
     hint: String = "",
     isError: Boolean = false,
     caption: (@Composable () -> Unit)? = null,
+    /** The hint's and [caption]'s opacity, read at draw time; amount entry dims them under a travelling swipe. */
+    hintAlpha: () -> Float = { 1f },
 ) {
     val networkObserver = LocalNetworkObserver.current
     val networkState by networkObserver.state.collectAsStateWithLifecycle()
@@ -166,13 +203,15 @@ fun LargeAmountField(
                 CodeTheme.colors.textMain
             },
             decimalPlaces = decimalPlaces,
+            captionAlpha = hintAlpha,
         )
         caption?.let {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(top = CodeTheme.dimens.grid.x2),
+                    .padding(top = CodeTheme.dimens.grid.x2)
+                    .graphicsLayer { alpha = hintAlpha() },
             ) { it() }
         }
     }

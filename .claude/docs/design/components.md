@@ -17,7 +17,7 @@ desktop app; androidMain pieces do not.
 
 ```
 I need a button
-├── It commits money → SlideToConfirm
+├── It commits money → SlideToConfirm (label "Swipe to Send" / "Swipe to Pay" / "Swipe to Send Back")
 ├── It is the screen's next step → FlipcashButton(style = Filled), one per screen
 ├── It is a secondary action → FlipcashButton(style = Subtle)
 ├── It confirms something destructive (Leave, Log Out) → FlipcashButton(style = Destructive), in a tray
@@ -61,7 +61,7 @@ I need a list item
 | `FlipcashButton`, `FlipcashButtonStyle`, `FlipcashButtonSize`, `FlipcashButtonDefaults` | `C/components/button/FlipcashButton.kt` | any titled button | Styles `Filled` (`action` / `textAction`), `Subtle` (`actionSecondary` / `textMain`), `Destructive` (`bannerError` / the dark scheme's `textMain`, white in both appearances; disabled `bannerError` 10%, iOS's tray destructive capsule), `Filled05` (`action` 5% / `textMain`), `TextLink` (no fill, `textMain` 60%, 48 dp box), `Icon(CentralIcon)` (18 dp glyph, hugs). M3 `Button` / `FilledTonalButton` / `TextButton` in a `CircleShape`, bounded M3 ripple, M3's 48 dp touch target. Sizes `Regular` 56 dp, `Compact` 40 dp, `Pill` 32 dp with a `textSmall` label and 14 dp sides (iOS's `JoinRequestCapsuleStyle`, for an action inline in a list row). Disabled: fill at 10% (`Filled`), label `textMain` 20% (`TextLink` 30%). One-line label, shrinks to 0.8× (`TextAutoSize.StepBased`) then ellipsizes. `isLoading` shows a `textSecondary` spinner and `isSuccess` a `textMain` Central check, both over the disabled look; **neither ever calls `onClick`, whatever `enabled` says** (the gate is in `FlipcashButtonCore`, pinned by `FlipcashButtonTest`). Hugs its label: pass `fillMaxWidth()` for a full-width button |
 | `CodeButton`, `ButtonState`, `CodeButtonSpacer` | `A/theme/CodeButton.kt` | nothing new: deprecated | A shim over `FlipcashButton`: `Filled`→`Filled`, `Filled05`→`Filled05`, `Subtle`→`TextLink`, `Filled10`/`Filled20`/`Filled50`/`BgBlur20`/`Bordered`→`Subtle`; `overrideContentPadding` → `Compact`; `shape`, `contentPadding`, `style` and `sizeKey` ignored; `textColor` still replaces the enabled label colour. `ButtonState.colors()` returns the mapped style's colours as M2 `ButtonColors`. `CodeButtonSpacer` is an empty disabled text link |
 | `CircularIconButton` | `A/components/CircularIconButton.kt` | a round icon-only button | glass over a `hazeState` when one is passed |
-| `SlideToConfirm`, `SlideToConfirmDefaults` | `A/components/SlideToConfirm.kt` | the irreversible money commit | loading, success, disabled. Internals rebuilt in 12, signature unchanged |
+| `SlideToConfirm`, `SlideToConfirmDefaults` | `A/components/SlideToConfirm.kt` | the irreversible money commit | iOS's `SwipeControl`, values in `SwipeMetrics`. A 64 dp capsule track at `action` 7.5% with a 4 dp inset; an 84 dp opaque tonal thumb (`fillSelected` over the track) with a Central `arrowRight` 26, no lens. **Commit rule** (`SlideToConfirmDefaults.shouldCommit`): a release past 70% of the thumb's travel, or past 50% when its fling (platform spline decay) would carry it 200 dp further; never from rest, never while the finger is still down, never on a system-cancelled drag. End is where the thumb stops, inside the track. One commit path for a release and TalkBack's double tap (`semantics { onClick }`), gated on `enabled`, `isLoading`, `isSuccess` and a commit already waiting; pinned by `SlideToConfirmTest`. After `onConfirm` the thumb parks at the end with a spinner (`isLoading`) then a check (`isSuccess`); if neither turns on within 200 ms it returns (SendBackSheet relies on this). Press lifts the thumb 1.3× on spring(0.75, 439); snap spring(1, 247); idle nudge 16 dp every 4 s; label `textMedium` centred in the free track beside the resting thumb, alpha 1 − progress, shrinks to 0.7×, a 2.75 s shimmer while idle; disabled 0.4. Optional `isFailure` (a red track, a cross, a shake, Reject; the control owns the 600 ms beat, so a caller may clear it at once) and `onProgress` (0 at rest to 1 at the end, every frame). Haptics: VirtualKey on touch-down, GestureEnd on a release that doesn't commit, GestureThresholdActivate on commit. Reduced motion (`rememberAnimationScale` is 0): no lift (dims to 0.8), no nudge, shimmer or shake, and the thumb crossfades instead of travelling. TalkBack hears the label in every state (`contentDescription`). The commit rule needs Android dev sign-off before 12 merges |
 | `CodeToggleSwitch` | `C/theme/CodeSwitch.kt` | an on/off setting outside a row | an M3 `Switch`; in a row use `ListRowDefaults.Toggle` |
 | `CodeCheckbox` | `C/theme/CodeCheckbox.kt` | a tick box | |
 | `CodeRadioButton` | `C/theme/CodeRadioButton.kt` | one choice among several | |
@@ -154,7 +154,7 @@ I need a list item
 
 | Component | File | Use when | Notes |
 |---|---|---|---|
-| `AmountArea`, `AmountText`, `AmountTextAnimated` | `C/components/text/` | showing an amount | money: format through the callers' existing paths, never in the component |
+| `AmountArea`, `AmountText`, `AmountTextAnimated` | `C/components/text/` | showing an amount | money: format through the callers' existing paths, never in the component. `AmountArea(captionAlpha = { … })` dims the caption at draw time (amount entry under a travelling swipe) |
 | `AnimatedNumberText` | `C/components/text/AnimatedNumberText.kt` | a number whose digits roll on change | |
 | `ExpandableText` | `C/components/text/ExpandableText.kt` | long text with a "more" | |
 | Markup | `A/components/text/markup/` | text with links and styled spans | |
@@ -190,6 +190,7 @@ I need a list item
 | `CodeTheme.typography` (`CodeTypography`) | `ui/theme/.../Type.kt` | content text: iOS `AppFonts` roles at the same sizes (display, screen title, `textXL`…`textSmall`, `textMessage`, `textBody`, `textHeading`, caption, `accessKey`, keyboard, plus Android's link roles) in the bundled variable Roboto at 400, 500 or 600; the display roles set `tnum` |
 | `MaterialTheme.typography` (M3) | `ui/theme/.../Type.kt` (`material3Typography`), set by the bridge in `Theme.kt` | chrome only: M3 components (app bars, sheets, menus, snackbars, M3 buttons, dialogs) take the M3 type scale in the same Roboto |
 | `CodeTheme.dimens` (`grid.x1`…, `inset`) | `ui/theme/.../Dimens.kt` | spacing |
+| `SwipeMetrics`, `DurationBounce` | `ui/theme/.../SwipeMetrics.kt` | the swipe's fixed dp, opacities, commit thresholds, springs (iOS duration and bounce, mapped to `dampingRatio = 1 − bounce`, `stiffness = (2π/duration)²`) and timings; held to the tokens by `SwipeTokenConformanceTest` |
 | `ButtonMetrics` | `ui/theme/.../Dimens.kt` | the buttons' fixed dp: `Height` 56, `CompactHeight` 40, `TextLinkHeight` 48, `PillHeight` 32 and `PillInset` 14 (Android only, not shared tokens), `Gap` 12, `HorizontalInset` 20, `BottomEdgeInset` 20 (= `HorizontalInset`, iOS's `Metrics.buttonPadding`), `BottomEdgeInsetUnderTextLink` 32 (iOS's `Metrics.buttonPaddingUnderTextLink`), `MinimumScaleFactor` 0.8; held to the tokens' `metrics.button` and `metrics.bottomEdge` by `ButtonTokenConformanceTest` |
 | `CodeTheme.shapes` and `tiny`, `extraSmall`, `extraLarge`, `xxl` | `ui/theme/.../Shape.kt` | corner radii |
 | `ProvideColorScheme` | `ui/theme/.../Theme.kt` | swapping the scheme for a subtree, M3 included; `ProvideColorScheme(FlipcashDarkColors)` keeps a surface dark in both appearances; a module that can't see `FlipcashDarkColors` passes `LocalDarkColorScheme.current` |
@@ -216,5 +217,4 @@ Not in the code yet. Each PR moves its rows into the catalog above.
 | PR | Component | Where | Replaces |
 |---|---|---|---|
 | 02 | Every iOS colour role as a `CodeTheme.colors` slot, in `FlipcashDarkColors` and `FlipcashLightColors`; the M3 `MaterialTheme` bridge | `FlipcashDesignSystem.kt`, `ui/theme` | the M2 `debugColors()` root; `action` is renamed `billPill` |
-| 12 | `SlideToConfirm` internals | `A/components/SlideToConfirm.kt` | the current track and thumb |
 | 13 | Bleed engine, `LocalBleedPalette`, `BleedColorCache` | `ui/theme` commonMain `bleed/` | none |

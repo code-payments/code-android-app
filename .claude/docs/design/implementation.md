@@ -89,6 +89,23 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   git diff origin/code/cash... -U0 -- '*.kt' \
     | grep -nE '^\+.*(navigationBarsPadding\(\)|WindowInsets\.navigationBars|imePadding\(\))'
   ```
+### The swipe: one commit rule, one commit path
+
+- A swipe that commits money is `SlideToConfirm`. Its commit rule (past 70% of the thumb's travel,
+  or past 50% with a fling headed 200 dp further, never from rest) and its single commit path
+  (release and TalkBack, gated on `enabled`, `isLoading`, `isSuccess` and a waiting commit) live in
+  the component. Don't rebuild either at a call site, and don't call `onConfirm` from elsewhere.
+- The swipe stays closed until the thumb has settled back at Start, and only a drag that began
+  there can commit. Phase returns to Rest as the thumb starts back, and a touch then would commit
+  on the last swipe's position; gate on the settle, not the phase.
+- Compose delivers a system cancel (a shade pull, palm rejection) to a drag as a release with zero
+  velocity; only the pointer event tells them apart (a cancel arrives already consumed). The swipe
+  checks this so a cancelled drag past 70% never commits; keep that check if you touch its input.
+- The rule's numbers are tokens (`SwipeMetrics`, `metrics.swipe`). Changing them, or the rule,
+  changes when money moves: it needs an Android dev's sign-off and must keep `SlideToConfirmTest`
+  and `SwipeTokenConformanceTest` passing.
+- A screen around a swipe reads `onProgress` to dim or lock itself (amount entry dims to 10% and
+  locks its keypad while the thumb is off rest); it doesn't read the drag.
 
 ### minSdk 29, and Material 3 Expressive only where stable
 
@@ -240,7 +257,7 @@ From PR 07:
 
 - **Catalog:** `components.md` beside this file. It is a skeleton: judge reuse against it and
   `ui/components`, and treat a planned row as not built yet.
-- **Engineering rules:** the five sections above.
+- **Engineering rules:** the sections above.
 - **Android checks**, on top of the lenses:
   - Spring and tween specs follow the motion lens, not one-off values.
   - Haptics go through `LocalVibrator` or `LocalHapticFeedback`, one per event, and never fire from
