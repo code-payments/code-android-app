@@ -262,7 +262,39 @@ class PaymentMethodGateTest {
 
         f.start(REQUEST_ID, fund = true)
 
-        assertTrue(assertNotNull(f.state.value.paymentMethod).showDeposit)
+        val method = assertNotNull(f.state.value.paymentMethod)
+        assertTrue(method.showDeposit)
+        assertFalse(method.showPayAnotherWay)
+    }
+
+    @Test
+    fun `a suggestion with no DM to offer leaves out the Pay Another Way row`() {
+        ready(
+            real = mockk(relaxed = true) {
+                every { id } returns REQUEST_ID
+                every { collection } returns mockk(relaxed = true)
+                every { groupChatId } returns null
+            },
+        )
+        every { payer.onRampIsOff() } returns true
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        val method = assertNotNull(f.state.value.paymentMethod)
+        assertTrue(method.showDeposit)
+        assertFalse(method.showPayAnotherWay)
+    }
+
+    @Test
+    fun `a request with a DM to offer shows the Pay Another Way row`() {
+        ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))
+        every { payer.onRampIsOff() } returns true
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertTrue(assertNotNull(f.state.value.paymentMethod).showPayAnotherWay)
     }
 
     @Test

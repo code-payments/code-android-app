@@ -157,6 +157,8 @@ internal class RequestPayFlow(
         val purpose: DepositUsdcPurpose?,
         /** Whether the Deposit USDC row is drawn; decided where there is no suggestion by [showDepositWhenQuoteUnavailable]. */
         val showDeposit: Boolean = purpose != null,
+        /** Whether the Pay Another Way row is drawn: false when the request gives no DM to open (no group chat, no fixed amount). */
+        val showPayAnotherWay: Boolean = true,
         /** "You have {have}. Add {add} to pay.", above the rows; null when the balances hold nothing. */
         val balanceLine: String?,
     )
@@ -746,27 +748,34 @@ internal class RequestPayFlow(
      */
     private fun paymentMethodFor(found: ShareToPay.Ready, token: Token): PaymentMethod? {
         if (!payer.onRampIsOff()) return null
+        // The row is drawn only when the DM can be built, so a tap on it always opens something.
+        val another = PayAnotherWay.canMessage(found.request)
         return when (val offer = payments.collectionDepositOffer(found.amount, token)) {
             is DepositOffer.Covered -> null
             is DepositOffer.Suggested -> {
                 val purpose = offer.purpose
-                val currency = purpose.currencyOrNull() ?: return null
-                val line = UsdcDepositSuggestionFormatter(
-                    currency = currency,
-                    minorDigits = currency.fractionDigits,
-                    strings = ResourceUsdcDepositStrings(resources),
-                ).balanceLine(purpose.toSuggestion())
-                PaymentMethod(purpose = purpose, balanceLine = line)
+                // An unknown currency code can't be formatted, but the deposit is still the way to
+                // pay: the sheet opens without its balance line rather than falling to a top-up the
+                // onramp-off payer can't use.
+                val line = purpose.currencyOrNull()?.let { currency ->
+                    UsdcDepositSuggestionFormatter(
+                        currency = currency,
+                        minorDigits = currency.fractionDigits,
+                        strings = ResourceUsdcDepositStrings(resources),
+                    ).balanceLine(purpose.toSuggestion())
+                }
+                PaymentMethod(purpose = purpose, balanceLine = line, showPayAnotherWay = another)
             }
             // The sheet needs an action the payer can take: with the Deposit row left out and nobody to
             // message, there is none, so the legacy path handles it.
             is DepositOffer.Unavailable -> {
                 val deposit = showDepositWhenQuoteUnavailable()
-                if (deposit || PayAnotherWay.canMessage(found.request)) {
+                if (deposit || another) {
                     PaymentMethod(
                         purpose = offer.purpose.takeIf { deposit },
                         balanceLine = null,
                         showDeposit = deposit,
+                        showPayAnotherWay = another,
                     )
                 } else {
                     null

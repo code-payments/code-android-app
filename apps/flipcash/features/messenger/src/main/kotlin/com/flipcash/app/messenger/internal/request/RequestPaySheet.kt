@@ -132,6 +132,7 @@ internal fun RequestPaySheet(
             onPayAnotherWay = { onPayAnotherWay(requester) },
             onDismiss = onCancelPaymentMethod,
             showDeposit = method.showDeposit,
+            showPayAnotherWay = method.showPayAnotherWay,
         )
     }
     val held = remember { HeldPayFrame() }

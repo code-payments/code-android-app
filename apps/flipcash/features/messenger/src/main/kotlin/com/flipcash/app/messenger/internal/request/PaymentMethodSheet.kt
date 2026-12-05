@@ -42,6 +42,7 @@ internal fun PaymentMethodSheet(
     onPayAnotherWay: () -> Unit,
     onDismiss: () -> Unit,
     showDeposit: Boolean = true,
+    showPayAnotherWay: Boolean = true,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -55,6 +56,7 @@ internal fun PaymentMethodSheet(
             onPayAnotherWay = onPayAnotherWay,
             onCancel = onDismiss,
             showDeposit = showDeposit,
+            showPayAnotherWay = showPayAnotherWay,
         )
     }
 }
@@ -67,6 +69,7 @@ internal fun PaymentMethodContent(
     onPayAnotherWay: () -> Unit,
     onCancel: () -> Unit,
     showDeposit: Boolean = true,
+    showPayAnotherWay: Boolean = true,
 ) {
     Column(
         modifier = Modifier
@@ -96,12 +99,14 @@ internal fun PaymentMethodContent(
                 onClick = onDepositUsdc,
             )
         }
-        MethodRow(
-            modifier = Modifier.testTag("payment_method_another_way"),
-            title = stringResource(R.string.action_payAnotherWay),
-            subtitle = stringResource(R.string.label_payAnotherWayRowSubtitle, requesterName),
-            onClick = onPayAnotherWay,
-        )
+        if (showPayAnotherWay) {
+            MethodRow(
+                modifier = Modifier.testTag("payment_method_another_way"),
+                title = stringResource(R.string.action_payAnotherWay),
+                subtitle = stringResource(R.string.label_payAnotherWayRowSubtitle, requesterName),
+                onClick = onPayAnotherWay,
+            )
+        }
         CodeButton(
             modifier = Modifier.fillMaxWidth(),
             text = stringResource(R.string.action_cancel),
