@@ -10,10 +10,9 @@ import kotlin.math.ceil
 /**
  * The rate the suggestion divides by, and what Android's derivation does and doesn't share with iOS.
  *
- * iOS reads `Decimal(Double).description`; Android reads the shortest round-trip decimal string of the
- * `Double`. For a short rate both give the same reduced fraction; for a long one they can differ,
- * which can move a suggestion by a cent. The four short rates below are asserted equal to iOS's
- * fractions; the long rates are held to the rule's own guarantee instead.
+ * The rate is the shortest decimal that round-trips the wire double, reduced (`Rational.fromBits`);
+ * `rate_conversions` in the shared vectors pins it row by row (`RationalFromBitsTest`). Here a short
+ * rate is held to the fractions a plain decimal gives, and the suggestion to the Double estimate.
  */
 class UsdcDepositSuggestionRateTest {
 
@@ -55,7 +54,7 @@ class UsdcDepositSuggestionRateTest {
         for (value in rates) {
             val rate = assertNotNull(Rational.fromDouble(value), "rate $value")
             // 10 units of the request currency, nothing held: the buffered deposit in USD.
-            val suggestion = assertNotNull(
+            val suggestion = suggested(
                 suggestUsdcDeposit(
                     amountMicros = 10_000_000,
                     minorDigits = 2,
@@ -79,7 +78,7 @@ class UsdcDepositSuggestionRateTest {
     @Test
     fun `a USD request at 1 is exact and takes no rate`() {
         val rate = assertNotNull(Rational.fromDouble(1.0))
-        val suggestion = assertNotNull(
+        val suggestion = suggested(
             suggestUsdcDeposit(10_000_000, 2, isUsd = true, usdRate = rate, selected = null, lastPaid = null, dollarsId = "dollars", balances = emptyList()),
         )
         assertEquals(10_000_000L, suggestion.usdcMicros)
@@ -87,11 +86,31 @@ class UsdcDepositSuggestionRateTest {
     }
 
     @Test
-    fun `a USD request with a rate other than 1 is refused`() {
+    fun `a USD request with a rate other than 1 is unavailable for its rate`() {
         val rate = assertNotNull(Rational.parse("1.5"))
-        val thrown = runCatching {
-            suggestUsdcDeposit(10_000_000, 2, isUsd = true, usdRate = rate, selected = null, lastPaid = null, dollarsId = "dollars", balances = emptyList())
-        }.exceptionOrNull()
-        assertTrue(thrown is UsdcDepositSuggestionException.InvalidRate, "threw $thrown")
+        assertEquals(
+            UsdcDepositQuote.Unavailable(UsdcDepositUnavailable.Rate),
+            suggestUsdcDeposit(10_000_000, 2, isUsd = true, usdRate = rate, selected = null, lastPaid = null, dollarsId = "dollars", balances = emptyList()),
+        )
     }
+
+    @Test
+    fun `a missing rate is unavailable for its rate`() {
+        assertEquals(
+            UsdcDepositQuote.Unavailable(UsdcDepositUnavailable.Rate),
+            suggestUsdcDeposit(10_000_000, 2, isUsd = false, usdRate = null, selected = null, lastPaid = null, dollarsId = "dollars", balances = emptyList()),
+        )
+    }
+
+    @Test
+    fun `a negative amount is unavailable for its amount and does not throw`() {
+        val rate = assertNotNull(Rational.parse("1"))
+        assertEquals(
+            UsdcDepositQuote.Unavailable(UsdcDepositUnavailable.Amount),
+            suggestUsdcDeposit(-10_000_000, 2, isUsd = true, usdRate = rate, selected = null, lastPaid = null, dollarsId = "dollars", balances = emptyList()),
+        )
+    }
+
+    private fun suggested(quote: UsdcDepositQuote): UsdcDepositSuggestion =
+        (quote as? UsdcDepositQuote.Suggested)?.suggestion ?: error("expected a suggestion, got $quote")
 }

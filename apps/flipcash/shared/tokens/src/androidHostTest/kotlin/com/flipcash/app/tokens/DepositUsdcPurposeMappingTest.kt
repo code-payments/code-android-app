@@ -68,8 +68,8 @@ class DepositUsdcPurposeMappingTest {
         for (text in listOf("", "/", "1/", "/1", "0/1", "1/0", "-1/2", "1/2/3", "a/b", "1.5/2", "1e3/1")) {
             assertNull(Rational.parseFraction(text), text)
         }
-        assertNull(Rational.parseFraction("1".repeat(Rational.MAX_DIGITS + 2) + "/1"))
-        assertNotNull(Rational.parseFraction("1".repeat(Rational.MAX_DIGITS + 1) + "/1"))
+        assertNull(Rational.parseFraction("1".repeat(Rational.MAX_FRACTION_DIGITS + 1) + "/1"))
+        assertNotNull(Rational.parseFraction("1".repeat(Rational.MAX_FRACTION_DIGITS) + "/1"))
     }
 
     @Test

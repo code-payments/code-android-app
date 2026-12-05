@@ -74,9 +74,9 @@ class DepositWait @Inject constructor(
             val armed = current.armed ?: return@update current
             val digits = armed.currency.fractionDigits
             // The bill's amount in micros; an overflow anywhere on the way means it can't be shown.
-            val quarks = runCatching {
-                Math.multiplyExact(depositedMinor(usdcMicros, armed.usdRate, digits), minorUnitMicros(digits))
-            }.getOrNull()
+            val quarks = depositedMinor(usdcMicros, armed.usdRate, digits)?.let { minor ->
+                runCatching { Math.multiplyExact(minor, minorUnitMicros(digits)) }.getOrNull()
+            }
             if (quarks == null) {
                 trace(
                     tag = TAG,

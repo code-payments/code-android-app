@@ -5,7 +5,9 @@ import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.FundingBalance
 import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.TokenCoordinator
-import com.flipcash.app.tokens.UsdcDepositSuggestionException
+import com.flipcash.app.tokens.UsdcDepositQuote
+import com.flipcash.app.tokens.UsdcDepositUnavailable
+import com.flipcash.app.tokens.fiatMicrosFromUsd
 import com.flipcash.app.tokens.planCollectionFunding
 import com.flipcash.app.tokens.suggestUsdcDeposit
 import com.flipcash.app.tokens.toPurpose
@@ -20,7 +22,6 @@ import com.getcode.solana.keys.base58
 import java.math.BigDecimal
 import java.math.RoundingMode
 import javax.inject.Inject
-import kotlin.math.roundToLong
 
 /**
  * Turns the wallet into the funding planner's input and runs it. The pay sheet's gate, its fee
@@ -66,41 +67,68 @@ class CollectionFundingPlanner @Inject constructor(
      * currency's per US dollar.
      */
     fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? {
+        val quote = depositQuote(amount, paying) ?: return null
+        // An unavailable quote has no card today, as before it had a name; the payment method
+        // sheet's Deposit row is decided where it reads the quote, not here.
+        val suggested = quote.quote as? UsdcDepositQuote.Suggested ?: return null
+        return suggested.suggestion.toPurpose(amount.currencyCode, quote.usdRate)
+    }
+
+    /** A [UsdcDepositQuote] and the exact rate fraction it was made at. */
+    internal class RatedQuote(val quote: UsdcDepositQuote, val usdRate: Rational)
+
+    /**
+     * The quote for [amount] paid in [paying] from the balances as they stand, with the rate fraction
+     * it was made at; null with no rate for the request's currency or one that can't be a fraction.
+     *
+     * The rate is the shortest decimal of the wire double, reduced ([Rational.fromBits]): 1/1 for USD.
+     * Balances are floored from whole USD micros at that same fraction, so the quote never rests on
+     * more than the wallet holds.
+     */
+    internal fun depositQuote(amount: Fiat, paying: Mint): RatedQuote? {
         val currency = amount.currencyCode
         val rate = exchange.rateFor(currency) ?: return null
         val isUsd = currency == CurrencyCode.USD
         val usdRate = (if (isUsd) Rational.parse("1") else Rational.fromDouble(rate.fx)) ?: return null
-        val suggestion = try {
-            suggestUsdcDeposit(
-                amountMicros = amount.quarks,
-                minorDigits = currency.fractionDigits,
-                isUsd = isUsd,
-                usdRate = usdRate,
-                selected = paying.base58(),
-                lastPaid = null,
-                dollarsId = Mint.usdf.base58(),
-                balances = balances(rate),
-            )
-        } catch (_: UsdcDepositSuggestionException) {
-            null
-        }
-        return suggestion?.toPurpose(currency, usdRate)
+        val balances = balancesOrNull(rate)
+            ?: return RatedQuote(UsdcDepositQuote.Unavailable(UsdcDepositUnavailable.Range), usdRate)
+        val quote = suggestUsdcDeposit(
+            amountMicros = amount.quarks,
+            minorDigits = currency.fractionDigits,
+            isUsd = isUsd,
+            usdRate = usdRate,
+            selected = paying.base58(),
+            lastPaid = null,
+            dollarsId = Mint.usdf.base58(),
+            balances = balances,
+        )
+        return RatedQuote(quote, usdRate)
     }
 
     /**
-     * Every held balance, valued in [rate]'s currency at full precision. The wallet keeps balances
-     * in USD micros, so this multiplies by the rate once and rounds to the micro.
+     * Every held balance, valued in [rate]'s currency, floored to the micro from whole USD micros.
+     * Empty when the rate can't be a fraction or a balance overflows; [balancesOrNull] says which.
      */
-    fun balances(rate: Rate): List<FundingBalance> =
-        tokenCoordinator.cachedTokens().mapNotNull { token ->
+    fun balances(rate: Rate): List<FundingBalance> = balancesOrNull(rate).orEmpty()
+
+    /**
+     * [balances], or null when [rate] isn't a positive finite rate or any balance's value is past
+     * signed 64 bits: a wallet that can't be valued exactly is not valued at all.
+     */
+    internal fun balancesOrNull(rate: Rate): List<FundingBalance>? {
+        val usdRate = Rational.fromDouble(rate.fx) ?: return null
+        val balances = ArrayList<FundingBalance>()
+        for (token in tokenCoordinator.cachedTokens()) {
             val usd = tokenCoordinator.currentBalance(token.address)
-            if (usd.quarks <= 0L) return@mapNotNull null
-            FundingBalance(
+            if (usd.quarks <= 0L) continue
+            balances += FundingBalance(
                 id = token.address.base58(),
-                fiatMicros = (usd.quarks * rate.fx).roundToLong(),
+                fiatMicros = fiatMicrosFromUsd(usd.quarks, usdRate) ?: return null,
                 sellFeeBps = token.launchpadMetadata.sellFeeBpsOrHouseRate,
             )
         }
+        return balances
+    }
 
     /**
      * What to order for [plan]'s top-up, in USD cents: the top-up in the request's currency
