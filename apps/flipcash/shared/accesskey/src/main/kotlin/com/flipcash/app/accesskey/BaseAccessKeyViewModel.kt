@@ -169,7 +169,7 @@ abstract class BaseAccessKeyViewModel(
         }
     }
 
-    private fun showSaveError() {
+    protected fun showSaveError() {
         uiFlow.update { it.copy(exportState = LoadingSuccessState()) }
         BottomBarManager.showError(
             title = resources.getString(R.string.error_title_failedToSave),

@@ -142,6 +142,20 @@ sealed interface FeatureFlag<T: Any> {
         override val minTrack: FeatureTrack = FeatureTrack.Beta
     }
 
+    /**
+     * Makes the Access Key prompt's save to Photos fail, so the save-error path can be checked on a
+     * device without breaking MediaStore.
+     */
+    @FeatureFlagMarker
+    data object ForceAccessKeySaveFailure: FeatureFlag<Boolean> {
+        override val key: String = "force_access_key_save_failure"
+        override val default: Boolean = false
+        override val launched: Boolean = false
+        override val visible: Boolean = true
+        override val persistLogOut: Boolean = false
+        override val minTrack: FeatureTrack = FeatureTrack.Beta
+    }
+
     companion object {
         val entries: List<FeatureFlag<*>>
             get() = FeatureFlagEntries.entries
@@ -165,6 +179,7 @@ val FeatureFlag<*>.title: String
         FeatureFlag.ChatCashBill -> "Chat Cash Bill"
         FeatureFlag.LeftAlignedTabBar -> "Left-Aligned Tab Bar"
         FeatureFlag.NotificationsCardTestCadence -> "Notifications Card Test Cadence"
+        FeatureFlag.ForceAccessKeySaveFailure -> "Force Access Key Save Failure"
     }
 
 val FeatureFlag<*>.message: String
@@ -179,6 +194,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.ChatCashBill -> "Show the bill when someone sends you cash in the chat you have open."
         FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre."
         FeatureFlag.NotificationsCardTestCadence -> "When enabled, the Notifications are off card waits 3 minutes after notifications are first seen off and 7 minutes after each dismissal, instead of 3 days and 7 days."
+        FeatureFlag.ForceAccessKeySaveFailure -> "When enabled, saving the Access Key to Photos from the backup prompt fails, so the save error can be checked."
     }
 
 /**

@@ -4,6 +4,8 @@ import com.flipcash.app.accesskey.BaseAccessKeyViewModel
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.backup.AccessKeyBackupPromptModel
 import com.flipcash.app.core.storage.MediaSaver
+import com.flipcash.app.featureflags.FeatureFlag
+import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
 import com.getcode.libs.qr.QRCodeGenerator
@@ -27,6 +29,7 @@ internal class AccessKeyBackupPromptViewModel @Inject constructor(
     qrCodeGenerator: QRCodeGenerator,
     dispatchers: DispatcherProvider,
     private val coordinator: AccessKeyBackupCoordinator,
+    private val flags: FeatureFlagController,
 ) : BaseAccessKeyViewModel(
     resources,
     mnemonicManager,
@@ -38,7 +41,15 @@ internal class AccessKeyBackupPromptViewModel @Inject constructor(
     /** One model per presentation of the prompt. */
     fun newModel(): AccessKeyBackupPromptModel = AccessKeyBackupPromptModel(
         // The save reports its own failure through the existing save-error bar.
-        writeImage = { saveBitmapToFile().getOrDefault(false) },
+        writeImage = {
+            if (flags.get(FeatureFlag.ForceAccessKeySaveFailure)) {
+                // Labs switch for checking the save-error path on a device.
+                showSaveError()
+                false
+            } else {
+                saveBitmapToFile().getOrDefault(false)
+            }
+        },
         backedUp = coordinator::recordBackup,
         finished = coordinator::promptDidFinish,
     )
