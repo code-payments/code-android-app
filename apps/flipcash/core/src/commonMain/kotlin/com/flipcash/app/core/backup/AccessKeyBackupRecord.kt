@@ -30,4 +30,5 @@ enum class AccessKeyBackupMethod(val analyticsValue: String) {
     Screenshot("screenshot"),
     ScreenshotConfirmed("screenshot_confirmed"),
     Settings("settings"),
+    Login("login"),
 }

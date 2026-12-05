@@ -226,7 +226,7 @@ class AccessKeyBackupCoordinatorTest {
         coordinator.promptDidFinish()
         assertTrue(coordinator.isPresenting)
 
-        coordinator.recordBackup()
+        coordinator.recordBackup(AccessKeyBackupMethod.Photos)
         coordinator.promptDidFinish()
         assertFalse(coordinator.isPresenting)
     }
@@ -237,7 +237,7 @@ class AccessKeyBackupCoordinatorTest {
         coordinator.openOwner()
         coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
 
-        coordinator.recordBackup()
+        coordinator.recordBackup(AccessKeyBackupMethod.Photos)
 
         assertEquals(AccessKeyBackupRecord.BackedUp, store.records[owner])
         assertTrue(coordinator.isPresenting)
@@ -272,7 +272,7 @@ class AccessKeyBackupCoordinatorTest {
         val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
         coordinator.openOwner()
         coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
-        coordinator.recordBackup()
+        coordinator.recordBackup(AccessKeyBackupMethod.Photos)
         coordinator.promptDidFinish()
         assertFalse(coordinator.allowsPushAsk)
 
@@ -309,7 +309,7 @@ class AccessKeyBackupCoordinatorTest {
     fun `reset for testing puts the account back to owing a backup`() = runTest {
         val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
         coordinator.openOwner()
-        coordinator.recordBackup()
+        coordinator.recordBackup(AccessKeyBackupMethod.Photos)
         coordinator.promptDidFinish()
 
         coordinator.resetForTesting()

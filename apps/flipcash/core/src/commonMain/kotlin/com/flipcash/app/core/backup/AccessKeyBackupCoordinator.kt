@@ -1,8 +1,11 @@
 package com.flipcash.app.core.backup
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -77,6 +80,11 @@ class AccessKeyBackupCoordinator(
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    private val _backups = MutableSharedFlow<AccessKeyBackupMethod>(extraBufferCapacity = 4)
+
+    /** Each time an account moves to backed up, with how; feeds the "Access Key Backed Up" event. */
+    val backups: SharedFlow<AccessKeyBackupMethod> = _backups.asSharedFlow()
+
     /**
      * Switches to [owner]'s record, or to none when signed out. Transient state belongs to the
      * session, so it starts over; what the shell has on screen carries across.
@@ -147,7 +155,7 @@ class AccessKeyBackupCoordinator(
      * The Access Key was backed up. The record is written at once so a kill during the success
      * state does not lose it.
      */
-    fun recordBackup() {
+    fun recordBackup(method: AccessKeyBackupMethod) {
         var written: String? = null
         _state.update {
             written = null
@@ -158,7 +166,10 @@ class AccessKeyBackupCoordinator(
                 it.copy(record = AccessKeyBackupRecord.BackedUp)
             }
         }
-        written?.let { persist(it, AccessKeyBackupRecord.BackedUp) }
+        written?.let {
+            persist(it, AccessKeyBackupRecord.BackedUp)
+            _backups.tryEmit(method)
+        }
     }
 
     /** The prompt finished its success state and leaves; push asks wait for the next foreground. */
