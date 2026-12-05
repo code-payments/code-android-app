@@ -100,10 +100,14 @@ internal class CoordinatorDmStarting(private val coordinator: ChatCoordinator) :
  * Starting the pending DM: the one call that creates the chat. The idempotency key is minted once
  * and reused by every retry, so a retry after a lost response returns the chat the first attempt
  * made instead of a second one.
+ *
+ * A started chat stays [State.Started]: the first message is being queued and the screen is about
+ * to be replaced, so the composer stays locked and a second tap can't enqueue the text again under
+ * a fresh message id.
  */
 internal class PendingDmStart(private val dm: AppRoute.Messaging.PendingDm) {
 
-    enum class State { Idle, Starting, Failed }
+    enum class State { Idle, Starting, Started, Failed }
 
     private val key = IdempotencyKey.random()
     private val _state = MutableStateFlow(State.Idle)
@@ -118,7 +122,7 @@ internal class PendingDmStart(private val dm: AppRoute.Messaging.PendingDm) {
         }
         return using.startDm(dm.recipient, dm.rosterProof, key).fold(
             onSuccess = {
-                _state.value = State.Idle
+                _state.value = State.Started
                 it
             },
             onFailure = {

@@ -145,7 +145,19 @@ class PayAnotherWayTest {
         assertEquals(FakeStarter.DM_ID, started)
         assertEquals(listOf(requester), starter.calls.map { it.recipient })
         assertEquals(listOf(chat), starter.calls.map { it.rosterProof })
-        assertEquals(PendingDmStart.State.Idle, start.state.value)
+        assertEquals(PendingDmStart.State.Started, start.state.value)
+    }
+
+    @Test
+    fun `a started chat holds the composer locked, so a second send starts nothing`() = runTest {
+        val starter = FakeStarter()
+        val start = PendingDmStart(dm())
+
+        assertNotNull(start.start(starter))
+
+        assertNull(start.start(starter))
+        assertEquals(1, starter.calls.size)
+        assertEquals(PendingDmStart.State.Started, start.state.value)
     }
 
     @Test
@@ -159,7 +171,7 @@ class PayAnotherWayTest {
         assertNotNull(start.start(starter))
         assertEquals(2, starter.calls.size)
         assertEquals(starter.calls[0].key.bytes.toList(), starter.calls[1].key.bytes.toList())
-        assertEquals(PendingDmStart.State.Idle, start.state.value)
+        assertEquals(PendingDmStart.State.Started, start.state.value)
     }
 
     private class FakeDrafts : ChatDraftStore {

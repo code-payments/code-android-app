@@ -53,7 +53,12 @@ internal class PendingDmViewModel @AssistedInject constructor(
 
     fun send(text: String) {
         val message = text.trim()
-        if (message.isEmpty() || state.value == PendingDmStart.State.Starting) return
+        if (message.isEmpty() ||
+            state.value == PendingDmStart.State.Starting ||
+            state.value == PendingDmStart.State.Started
+        ) {
+            return
+        }
         viewModelScope.launch {
             // The payer can leave while the chat is being made. Dropping the answer then would
             // orphan a chat the server already has, and the typed message with it.

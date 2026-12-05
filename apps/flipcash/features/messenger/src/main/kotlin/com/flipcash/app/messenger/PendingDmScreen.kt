@@ -112,7 +112,7 @@ internal fun PendingDmContent(
                 }
             }
             ChatInput(
-                enabled = state != PendingDmStart.State.Starting,
+                enabled = state != PendingDmStart.State.Starting && state != PendingDmStart.State.Started,
                 hint = stringResource(R.string.hint_addAMessage),
                 state = text,
                 focusRequester = focus,
