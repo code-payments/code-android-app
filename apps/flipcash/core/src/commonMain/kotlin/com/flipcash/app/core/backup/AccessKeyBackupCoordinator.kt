@@ -1,0 +1,219 @@
+package com.flipcash.app.core.backup
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Where one account's backup record lives on this device. */
+interface AccessKeyBackupStore {
+    /**
+     * The record for [owner] after the one-time upgrade migration (spec A1), or null when nothing
+     * is stored, which reads as backed up.
+     */
+    suspend fun read(owner: String): AccessKeyBackupRecord?
+
+    /** Stores [record]. A backed-up account never goes back, so this leaves that record alone. */
+    suspend fun write(owner: String, record: AccessKeyBackupRecord)
+
+    /** Overwrites [owner]'s record, backed up or not. Debug builds only. */
+    suspend fun overwrite(owner: String, record: AccessKeyBackupRecord)
+}
+
+/**
+ * Decides when the blocking Access Key backup prompt presents for the signed-in account, and holds
+ * every push ask while it is owed (spec A1–A3, B5).
+ *
+ * The shell reports what is on screen, the session reports balance changes, and the root overlay
+ * shows the prompt while [State.isPresenting] is true. Every rule is in [AccessKeyBackupPolicy] and
+ * [PushAskGate].
+ */
+class AccessKeyBackupCoordinator(
+    private val store: AccessKeyBackupStore,
+    private val scope: CoroutineScope,
+) {
+
+    data class State(
+        /** The signed-in account the record belongs to. */
+        val owner: String? = null,
+        /** The account's backup record; null reads as backed up. */
+        val record: AccessKeyBackupRecord? = null,
+        /** Whether the root overlay shows the prompt. */
+        val isPresenting: Boolean = false,
+        /** True from the prompt's completion until the next foreground, while push asks wait (B5). */
+        val isAwaitingForegroundAfterPrompt: Boolean = false,
+        val isForegroundArmed: Boolean = false,
+        val isGroupsRootIdle: Boolean = false,
+        val hasOpenPresentation: Boolean = true,
+        val settlingHolds: Int = 0,
+    ) {
+        /** Whether the account is owed the prompt now (A2). */
+        val isEligible: Boolean get() = AccessKeyBackupPolicy.isEligible(record)
+
+        /** Whether the account still owes a backup, funded or not. */
+        val owesBackup: Boolean get() = record?.needsBackup == true
+
+        /** Whether any push ask or the notifications card may show (B5). */
+        val allowsPushAsk: Boolean
+            get() = PushAskGate.allows(
+                isBackupPromptPending = isEligible || isPresenting,
+                isAwaitingForegroundAfterPrompt = isAwaitingForegroundAfterPrompt,
+            )
+
+        /** Whether the Add Money processing screen may ask for push (B2). */
+        val allowsAddMoneyPushAsk: Boolean
+            get() = PushAskGate.allowsAddMoneyAsk(owesBackup = owesBackup, allowsPushAsk = allowsPushAsk)
+
+        internal val surface: AccessKeyBackupPolicy.Surface
+            get() = AccessKeyBackupPolicy.Surface(
+                isGroupsRootIdle = isGroupsRootIdle,
+                hasOpenPresentation = hasOpenPresentation,
+                isSettling = settlingHolds > 0,
+            )
+    }
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    /**
+     * Switches to [owner]'s record, or to none when signed out. Transient state belongs to the
+     * session, so it starts over; what the shell has on screen carries across.
+     */
+    suspend fun open(owner: String?) {
+        val record = owner?.let { store.read(it) }
+        _state.update {
+            evaluate(
+                it.copy(
+                    owner = owner,
+                    record = record,
+                    isPresenting = false,
+                    isAwaitingForegroundAfterPrompt = false,
+                    isForegroundArmed = false,
+                ),
+            )
+        }
+    }
+
+    /** Records what the shell has on screen. */
+    fun updateSurface(isGroupsRootIdle: Boolean, hasOpenPresentation: Boolean) {
+        _state.update {
+            if (it.isGroupsRootIdle == isGroupsRootIdle && it.hasOpenPresentation == hasOpenPresentation) {
+                it
+            } else {
+                evaluate(it.copy(isGroupsRootIdle = isGroupsRootIdle, hasOpenPresentation = hasOpenPresentation))
+            }
+        }
+    }
+
+    /** Latches funding from a balance update. */
+    fun balanceDidChange(holdsBalance: Boolean) {
+        var written: Pair<String, AccessKeyBackupRecord>? = null
+        _state.update {
+            written = null
+            val updated = AccessKeyBackupPolicy.funded(it.record, holdsBalance)
+            if (updated == it.record || updated == null || it.owner == null) {
+                it
+            } else {
+                written = it.owner to updated
+                evaluate(it.copy(record = updated))
+            }
+        }
+        written?.let { (owner, record) -> persist(owner, record) }
+    }
+
+    /**
+     * The app came to the foreground: the prompt may present over the restored screen, and push
+     * asks held after a completed prompt are released.
+     */
+    fun appDidBecomeActive() {
+        _state.update {
+            evaluate(it.copy(isAwaitingForegroundAfterPrompt = false, isForegroundArmed = true))
+        }
+    }
+
+    /** A processing screen or a settling payment is showing; the prompt waits until it ends. */
+    fun beginSettling() {
+        _state.update { it.copy(settlingHolds = it.settlingHolds + 1) }
+    }
+
+    /** Ends a hold from [beginSettling]. */
+    fun endSettling() {
+        _state.update { evaluate(it.copy(settlingHolds = maxOf(0, it.settlingHolds - 1))) }
+    }
+
+    /**
+     * The Access Key was backed up. The record is written at once so a kill during the success
+     * state does not lose it.
+     */
+    fun recordBackup() {
+        var written: String? = null
+        _state.update {
+            written = null
+            if (!it.owesBackup || it.owner == null) {
+                it
+            } else {
+                written = it.owner
+                it.copy(record = AccessKeyBackupRecord.BackedUp)
+            }
+        }
+        written?.let { persist(it, AccessKeyBackupRecord.BackedUp) }
+    }
+
+    /** The prompt finished its success state and leaves; push asks wait for the next foreground. */
+    fun promptDidFinish() {
+        _state.update {
+            if (!it.isPresenting || it.owesBackup) {
+                it
+            } else {
+                it.copy(
+                    isPresenting = false,
+                    isForegroundArmed = false,
+                    isAwaitingForegroundAfterPrompt = true,
+                )
+            }
+        }
+    }
+
+    /**
+     * Puts the account back to owing a backup, so the prompt can be exercised on a device. [record]
+     * is [AccessKeyBackupRecord.RequiredFunded] to owe the prompt at once, since the balance feed
+     * does not repeat a value it already reported.
+     */
+    fun resetForTesting(record: AccessKeyBackupRecord = AccessKeyBackupRecord.Required) {
+        var owner: String? = null
+        _state.update {
+            owner = it.owner
+            if (it.owner == null) {
+                it
+            } else {
+                evaluate(
+                    it.copy(
+                        record = record,
+                        isPresenting = false,
+                        isAwaitingForegroundAfterPrompt = false,
+                    ),
+                )
+            }
+        }
+        owner?.let { scope.launch { store.overwrite(it, record) } }
+    }
+
+    private fun persist(owner: String, record: AccessKeyBackupRecord) {
+        scope.launch { store.write(owner, record) }
+    }
+
+    private fun evaluate(state: State): State {
+        if (state.isPresenting) return state
+        // A foreground only counts for a prompt already owed; money that arrives later waits for
+        // the Groups root. The arm survives a settling payment or an open sheet.
+        val armed = state.isForegroundArmed && state.record == AccessKeyBackupRecord.RequiredFunded
+        val settled = state.copy(isForegroundArmed = armed)
+        return if (AccessKeyBackupPolicy.shouldPresent(settled.isEligible, armed, settled.surface)) {
+            settled.copy(isPresenting = true)
+        } else {
+            settled
+        }
+    }
+}

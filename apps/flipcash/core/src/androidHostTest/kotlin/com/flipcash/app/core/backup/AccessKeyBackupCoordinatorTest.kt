@@ -1,0 +1,321 @@
+package com.flipcash.app.core.backup
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Spec A1–A3 and B2/B5 as the coordinator applies them to a running session. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class AccessKeyBackupCoordinatorTest {
+
+    private class MemoryStore(private val startedInGroupMoney: Boolean) : AccessKeyBackupStore {
+        val records = mutableMapOf<String, AccessKeyBackupRecord>()
+        var writes = 0
+
+        override suspend fun read(owner: String): AccessKeyBackupRecord? {
+            val stored = records[owner]
+            val migrated = AccessKeyBackupPolicy.migrated(stored, startedInGroupMoney)
+            if (migrated != null && migrated != stored) {
+                records[owner] = migrated
+                writes++
+            }
+            return migrated
+        }
+
+        override suspend fun write(owner: String, record: AccessKeyBackupRecord) {
+            if (records[owner] == AccessKeyBackupRecord.BackedUp) return
+            writes++
+            records[owner] = record
+        }
+
+        override suspend fun overwrite(owner: String, record: AccessKeyBackupRecord) {
+            records[owner] = record
+        }
+    }
+
+    private val owner = "owner"
+
+    private fun TestScope.coordinator(
+        stored: AccessKeyBackupRecord?,
+        startedInGroupMoney: Boolean = true,
+        store: MemoryStore = MemoryStore(startedInGroupMoney),
+    ): Pair<AccessKeyBackupCoordinator, MemoryStore> {
+        if (stored != null) store.records[owner] = stored
+        val coordinator = AccessKeyBackupCoordinator(
+            store = store,
+            scope = TestScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        return coordinator to store
+    }
+
+    private suspend fun AccessKeyBackupCoordinator.openOwner() = open("owner")
+
+    private val AccessKeyBackupCoordinator.isPresenting get() = state.value.isPresenting
+    private val AccessKeyBackupCoordinator.record get() = state.value.record
+    private val AccessKeyBackupCoordinator.allowsPushAsk get() = state.value.allowsPushAsk
+
+    // A1
+
+    @Test
+    fun `A1 row 17a - the upgrade migration writes required for an account that started in Group Money`() = runTest {
+        val (coordinator, store) = coordinator(stored = null)
+        coordinator.openOwner()
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
+    }
+
+    @Test
+    fun `A1 row 17 - the upgrade migration writes nothing for an account made before Group Money`() = runTest {
+        val (coordinator, store) = coordinator(stored = null, startedInGroupMoney = false)
+        coordinator.openOwner()
+        assertNull(coordinator.record)
+        assertEquals(0, store.writes)
+    }
+
+    @Test
+    fun `A1 - a signed-out session holds no record and never prompts`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.open(null)
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        coordinator.appDidBecomeActive()
+        coordinator.balanceDidChange(holdsBalance = true)
+        assertNull(coordinator.record)
+        assertFalse(coordinator.isPresenting)
+    }
+
+    // A2
+
+    @Test
+    fun `A2 row 1 - money arriving on the Groups root presents the prompt`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertFalse(coordinator.isPresenting)
+
+        coordinator.balanceDidChange(holdsBalance = true)
+
+        assertTrue(coordinator.isPresenting)
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
+    }
+
+    @Test
+    fun `A2 row 1 - money arriving during a settling payment presents after it ends`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        coordinator.beginSettling()
+
+        coordinator.balanceDidChange(holdsBalance = true)
+        assertFalse(coordinator.isPresenting)
+
+        coordinator.endSettling()
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `A2 row 2 - money arriving in a chat waits for the Groups root`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.appDidBecomeActive()
+        coordinator.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = false)
+
+        coordinator.balanceDidChange(holdsBalance = true)
+        assertFalse(coordinator.isPresenting)
+
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `A2 row 2 - money arriving in a chat presents on the next foreground`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = false)
+        coordinator.balanceDidChange(holdsBalance = true)
+        assertFalse(coordinator.isPresenting)
+
+        coordinator.appDidBecomeActive()
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `A2 - a foreground before the account is funded does not arm the prompt`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.appDidBecomeActive()
+        coordinator.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = false)
+
+        coordinator.balanceDidChange(holdsBalance = true)
+
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `A2 row 4 - an account funded at upgrade presents at the next safe screen`() = runTest {
+        val (coordinator, _) = coordinator(stored = null)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = true)
+        coordinator.balanceDidChange(holdsBalance = true)
+        assertFalse(coordinator.isPresenting)
+
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `A2 row 15 - an account backed up in Settings is never prompted`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.BackedUp)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        coordinator.appDidBecomeActive()
+        coordinator.balanceDidChange(holdsBalance = true)
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `A2 rows 17 and 18 - an account made through the old onboarding is never prompted`() = runTest {
+        val (coordinator, _) = coordinator(stored = null, startedInGroupMoney = false)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        coordinator.appDidBecomeActive()
+        coordinator.balanceDidChange(holdsBalance = true)
+        assertFalse(coordinator.isPresenting)
+        assertTrue(coordinator.allowsPushAsk)
+    }
+
+    @Test
+    fun `A2 - funding stays latched when the balance returns to zero`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.balanceDidChange(holdsBalance = true)
+        coordinator.balanceDidChange(holdsBalance = false)
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
+    }
+
+    // A3
+
+    @Test
+    fun `A3 row 6 - a prompt killed mid-way presents again at the next launch`() = runTest {
+        val store = MemoryStore(startedInGroupMoney = true)
+        val (first, _) = coordinator(stored = AccessKeyBackupRecord.Required, store = store)
+        first.openOwner()
+        first.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        first.balanceDidChange(holdsBalance = true)
+        assertTrue(first.isPresenting)
+
+        val (relaunched, _) = coordinator(stored = null, store = store)
+        relaunched.openOwner()
+        relaunched.appDidBecomeActive()
+        relaunched.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = false)
+        assertTrue(relaunched.isPresenting)
+    }
+
+    @Test
+    fun `A3 - the prompt cannot finish before the backup is recorded`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(coordinator.isPresenting)
+
+        coordinator.promptDidFinish()
+        assertTrue(coordinator.isPresenting)
+
+        coordinator.recordBackup()
+        coordinator.promptDidFinish()
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `A6 - the backup is stored before the success state ends`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+
+        coordinator.recordBackup()
+
+        assertEquals(AccessKeyBackupRecord.BackedUp, store.records[owner])
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `A3 - an open sheet holds the prompt until it closes`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = true)
+        assertFalse(coordinator.isPresenting)
+
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(coordinator.isPresenting)
+    }
+
+    // B5
+
+    @Test
+    fun `B5 row 28 - push asks wait while the prompt is pending`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        assertFalse(coordinator.allowsPushAsk)
+
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(coordinator.isPresenting)
+        assertFalse(coordinator.allowsPushAsk)
+    }
+
+    @Test
+    fun `B5 - push asks wait until the next foreground after the prompt completes`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        coordinator.recordBackup()
+        coordinator.promptDidFinish()
+        assertFalse(coordinator.allowsPushAsk)
+
+        coordinator.appDidBecomeActive()
+        assertTrue(coordinator.allowsPushAsk)
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `B5 - an account that owes nothing allows push asks`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.BackedUp)
+        coordinator.openOwner()
+        assertTrue(coordinator.allowsPushAsk)
+    }
+
+    // B2
+
+    @Test
+    fun `B2 row 21 - Add Money does not ask for push while the account owes a backup`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        assertTrue(coordinator.allowsPushAsk)
+        assertFalse(coordinator.state.value.allowsAddMoneyPushAsk)
+    }
+
+    @Test
+    fun `B2 - Add Money asks for an account made through the old onboarding`() = runTest {
+        val (coordinator, _) = coordinator(stored = null, startedInGroupMoney = false)
+        coordinator.openOwner()
+        assertTrue(coordinator.state.value.allowsAddMoneyPushAsk)
+    }
+
+    @Test
+    fun `reset for testing puts the account back to owing a backup`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        coordinator.recordBackup()
+        coordinator.promptDidFinish()
+
+        coordinator.resetForTesting()
+
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
+        assertFalse(coordinator.state.value.isPresenting)
+    }
+}
