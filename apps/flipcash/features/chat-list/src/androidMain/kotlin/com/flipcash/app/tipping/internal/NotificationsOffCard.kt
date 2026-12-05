@@ -53,7 +53,10 @@ internal fun NotificationsOffCard(modifier: Modifier = Modifier) {
                 title = stringResource(Res.string.title_notificationStatusOff),
                 subtitle = stringResource(Res.string.subtitle_notificationsOffCard),
                 dismissLabel = stringResource(Res.string.action_dismiss),
-                onClick = { context.openAppNotificationSettings() },
+                onClick = {
+                    viewModel.onTapped()
+                    context.openAppNotificationSettings()
+                },
                 onDismiss = viewModel::dismiss,
             )
         }

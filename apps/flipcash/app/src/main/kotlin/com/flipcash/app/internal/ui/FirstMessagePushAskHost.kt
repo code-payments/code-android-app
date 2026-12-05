@@ -5,6 +5,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import com.flipcash.app.core.backup.FirstMessagePushAsk
+import com.flipcash.analytics.PushPromptTrigger
+import com.flipcash.app.analytics.FlipcashAnalytics
 import com.getcode.util.permissions.PermissionResult
 import com.getcode.util.permissions.rememberNotificationPermission
 import kotlinx.coroutines.flow.filter
@@ -16,8 +18,10 @@ import kotlinx.coroutines.flow.filter
  * dismissed prompt is fine: the notifications card picks up from there.
  */
 @Composable
-internal fun FirstMessagePushAskHost(ask: FirstMessagePushAsk) {
-    val permission = rememberNotificationPermission()
+internal fun FirstMessagePushAskHost(ask: FirstMessagePushAsk, analytics: FlipcashAnalytics) {
+    val permission = rememberNotificationPermission { result ->
+        pushPromptResultEvent(PushPromptTrigger.FIRST_MESSAGE, result)?.let(analytics::track)
+    }
     val currentPermission by rememberUpdatedState(permission)
 
     LaunchedEffect(ask) {

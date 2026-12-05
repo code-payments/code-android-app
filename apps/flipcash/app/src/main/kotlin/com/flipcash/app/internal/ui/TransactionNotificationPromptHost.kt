@@ -9,6 +9,8 @@ import com.flipcash.app.tokens.TransactionNotificationPrompt
 import com.flipcash.core.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
+import com.flipcash.analytics.PushPromptTrigger
+import com.flipcash.app.analytics.FlipcashAnalytics
 import com.getcode.util.permissions.PermissionResult
 import com.getcode.util.permissions.rememberNotificationPermission
 import kotlinx.coroutines.flow.filterNotNull
@@ -19,8 +21,10 @@ import kotlinx.coroutines.flow.filterNotNull
  * launcher that outlives the flow that requested it.
  */
 @Composable
-internal fun TransactionNotificationPromptHost(prompt: TransactionNotificationPrompt) {
-    val permission = rememberNotificationPermission()
+internal fun TransactionNotificationPromptHost(prompt: TransactionNotificationPrompt, analytics: FlipcashAnalytics) {
+    val permission = rememberNotificationPermission { result ->
+        pushPromptResultEvent(PushPromptTrigger.TRANSACTION, result)?.let(analytics::track)
+    }
     val currentPermission by rememberUpdatedState(permission)
     val title = stringResource(R.string.title_getNotified)
     val message = stringResource(R.string.description_getNotified)

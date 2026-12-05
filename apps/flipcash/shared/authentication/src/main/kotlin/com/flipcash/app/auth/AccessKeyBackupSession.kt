@@ -24,6 +24,7 @@ class AccessKeyBackupSession @Inject constructor(
     private val userManager: UserManager,
     private val tokenCoordinator: TokenCoordinator,
     private val coordinator: AccessKeyBackupCoordinator,
+    private val analytics: AccessKeyBackupAnalytics,
     dispatchers: DispatcherProvider,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.Default)
@@ -33,6 +34,7 @@ class AccessKeyBackupSession @Inject constructor(
     fun start() {
         if (started) return
         started = true
+        scope.launch { analytics.run() }
         scope.launch {
             userManager.state
                 .map { it.accountId?.base58 }

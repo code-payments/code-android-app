@@ -199,8 +199,8 @@ internal fun App(
                                 LocalTransactionNotificationPrompt provides viewModel.notificationPrompt,
                                 LocalSharedTransitionScope provides this,
                             ) {
-                                    TransactionNotificationPromptHost(viewModel.notificationPrompt)
-                                    FirstMessagePushAskHost(viewModel.firstMessagePushAsk)
+                                    TransactionNotificationPromptHost(viewModel.notificationPrompt, analytics)
+                                    FirstMessagePushAskHost(viewModel.firstMessagePushAsk, analytics)
                                     CoinbaseOnRampHandler {
                                         AppContent(
                                             reactionAlerts = viewModel.reactionAlerts,

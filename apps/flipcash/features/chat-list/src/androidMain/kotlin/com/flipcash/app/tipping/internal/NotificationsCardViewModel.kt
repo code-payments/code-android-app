@@ -2,6 +2,8 @@ package com.flipcash.app.tipping.internal
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.flipcash.analytics.events.PushEvents
+import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.backup.NotificationsCardCadence
 import com.flipcash.app.core.backup.NotificationsCardModel
@@ -25,6 +27,7 @@ internal class NotificationsCardViewModel @Inject constructor(
     private val model: NotificationsCardModel,
     private val coordinator: AccessKeyBackupCoordinator,
     private val flags: FeatureFlagController,
+    private val analytics: FlipcashAnalytics,
 ) : ViewModel() {
 
     private val notificationsEnabled = kotlinx.coroutines.flow.MutableStateFlow(true)
@@ -54,7 +57,12 @@ internal class NotificationsCardViewModel @Inject constructor(
         viewModelScope.launch { model.observe(enabled) }
     }
 
+    fun onTapped() {
+        analytics.track(PushEvents.barTapped())
+    }
+
     fun dismiss() {
+        analytics.track(PushEvents.barDismissed())
         viewModelScope.launch { model.dismiss() }
     }
 }
