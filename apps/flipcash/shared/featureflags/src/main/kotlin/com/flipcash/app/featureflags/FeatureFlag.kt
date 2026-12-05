@@ -2,7 +2,6 @@ package com.flipcash.app.featureflags
 
 import com.flipcash.app.featureflags.model.BackgroundResetTimeout
 import com.flipcash.app.ksp.annotations.FeatureFlagMarker
-import com.flipcash.shared.flags.BuildConfig
 
 enum class FeatureTrack {
     /** Visible to all users including production. */
@@ -145,21 +144,6 @@ sealed interface FeatureFlag<T: Any> {
         override val staffVisible: Boolean = true
     }
 
-    /**
-     * Debug builds only: never offers the Coinbase (Google Pay) onramp, even when the server does, so
-     * the USDC deposit paths show. Release builds hide it from Labs (`visible` is the build's
-     * `BuildConfig.DEBUG`, a constant R8 folds) and `coinbaseOnRampAvailable` ignores it there, so
-     * a stored value can't change a release build.
-     */
-    @FeatureFlagMarker
-    data object ForceOnrampOff: FeatureFlag<Boolean> {
-        override val key: String = "force_onramp_off_enabled"
-        override val default: Boolean = false
-        override val launched: Boolean = false
-        override val visible: Boolean = BuildConfig.DEBUG
-        override val persistLogOut: Boolean = false
-    }
-
     companion object {
         val entries: List<FeatureFlag<*>>
             get() = FeatureFlagEntries.entries
@@ -183,7 +167,8 @@ val FeatureFlag<*>.title: String
         FeatureFlag.ChatCashBill -> "Chat Cash Bill"
         FeatureFlag.GroupMoneyUi -> "Groups and Money"
         FeatureFlag.LeftAlignedTabBar -> "Left-Aligned Tab Bar"
-        FeatureFlag.ForceOnrampOff -> "Force Onramp Off"
+        // Flags that exist in only one build variant (the debug source set's).
+        else -> variantFlagTitle(this)
     }
 
 val FeatureFlag<*>.message: String
@@ -198,7 +183,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.ChatCashBill -> "Show the bill when someone sends you cash in the chat you have open."
         FeatureFlag.GroupMoneyUi -> "When enabled, the tab bar has two tabs, Groups and Money, in place of Scan, Chat, Wallet and You"
         FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre. Needs the Groups and Money flag on"
-        FeatureFlag.ForceOnrampOff -> "Debug builds only. If enabled, Google Pay through Coinbase is never offered, even when the server allows it, so the USDC deposit paths show."
+        else -> variantFlagMessage(this)
     }
 
 /**
