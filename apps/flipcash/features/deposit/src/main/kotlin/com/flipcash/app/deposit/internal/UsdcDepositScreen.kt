@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.theme.FlipcashThemeWrapper
@@ -59,6 +60,12 @@ internal fun UsdcDepositScreen(purpose: DepositUsdcPurpose) {
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val close by rememberUpdatedState { navigator.pop() }
+
+    // Looks for the deposit only while the screen is in the foreground (STARTED).
+    LifecycleStartEffect(viewModel) {
+        viewModel.onForegroundChanged(true)
+        onStopOrDispose { viewModel.onForegroundChanged(false) }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->

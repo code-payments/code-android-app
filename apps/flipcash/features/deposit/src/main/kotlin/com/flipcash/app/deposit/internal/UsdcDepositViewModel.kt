@@ -47,9 +47,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Copying makes the snapshot again at the app's current rate, then arms the app-scoped [DepositWait]
  * at that snapshot's rate (the card shows the same snapshot), so the bill still shows if this
- * screen is left. While the screen is open it also asks the sweep to look again every
- * [POLL_INTERVAL]; the sweep ignores a call while it is running and backs off on an empty account,
- * so the effective cadence is the sweep's own (iOS polls on a fixed timer instead).
+ * screen is left. While the screen is in the foreground ([onForegroundChanged]) it asks the sweep
+ * for the deposit on arrival and every [POLL_INTERVAL], armed or not, with one account read per
+ * tick (as iOS polls on a fixed timer); the sweep ignores a call while a sweep is running.
  */
 @HiltViewModel(assistedFactory = UsdcDepositViewModel.Factory::class)
 internal class UsdcDepositViewModel @AssistedInject constructor(
@@ -155,14 +155,13 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
             var wasArmed = false
             wait.state.collect { now ->
                 val armed = now.armed != null
-                if (armed) startPolling() else stopPolling()
                 if (wasArmed && !armed && now.receipt == null) _effects.trySend(Effect.Close)
                 wasArmed = armed
             }
         }
     }
 
-    /** Copies the address, arms the wait at the payload's rate and starts polling for the arrival. */
+    /** Copies the address and arms the wait at the payload's rate. */
     fun copyAddress() {
         if (address.isEmpty()) return
         clipboardManager.setText(
@@ -200,6 +199,16 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
         }
     }
 
+    /**
+     * The screen reports whether it is in the foreground. While it is, the deposit is looked for at
+     * once and then every [POLL_INTERVAL], whether or not the address has been copied: money sent
+     * before the copy, or from a wallet that never touched the clipboard, still lands. In the
+     * background nothing is asked.
+     */
+    fun onForegroundChanged(foreground: Boolean) {
+        if (foreground) startPolling() else stopPolling()
+    }
+
     private fun startPolling() {
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch(dispatchers.Default) {
@@ -218,7 +227,8 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
     // Mirrors `DepositDelegate.sweepIfNeeded`, which the session interface doesn't expose.
     private fun sweepIfNeeded() {
         val owner = userManager.accountCluster ?: return
-        if (userManager.authState.canAccessAuthenticatedApis) sweep.execute(owner)
+        // One look per tick: the tick is this screen's cadence, not the sweep's backoff.
+        if (userManager.authState.canAccessAuthenticatedApis) sweep.execute(owner, retry = false)
     }
 
     override fun onCleared() {

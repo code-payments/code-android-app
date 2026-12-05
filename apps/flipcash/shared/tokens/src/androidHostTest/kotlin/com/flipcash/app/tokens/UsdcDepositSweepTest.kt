@@ -127,6 +127,29 @@ class UsdcDepositSweepTest {
         }
     }
 
+    /** A foreground screen's poll asks once per tick, so its cadence is its own and not the backoff's. */
+    @Test
+    fun `a single check reads the account once and gives up without backing off`() = runTest(testDispatchers.dispatcher) {
+        stubUsdcAccount(balance = 0L)
+
+        sweep.execute(owner, retry = false)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { accountController.getAccount(any(), any(), any()) }
+        coVerify(exactly = 0) { transactionOperations.swapUsdc(any(), any()) }
+    }
+
+    @Test
+    fun `a single check that finds USDC sweeps it`() = runTest(testDispatchers.dispatcher) {
+        stubUsdcAccount(balance = 2_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner, retry = false)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { transactionOperations.swapUsdc(owner, 2_000_000L) }
+    }
+
     @Test
     fun `retries until balance appears then sweeps`() = runTest(testDispatchers.dispatcher) {
         var callCount = 0

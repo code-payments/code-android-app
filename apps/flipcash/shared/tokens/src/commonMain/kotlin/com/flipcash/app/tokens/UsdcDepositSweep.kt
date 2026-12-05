@@ -76,13 +76,32 @@ class UsdcDepositSweep(
      */
     val swept: SharedFlow<SweptDeposit> = _swept.asSharedFlow()
 
-    fun execute(owner: AccountCluster) {
+    /**
+     * Looks for USDC in [owner]'s account and swaps what it finds; a call while a sweep is running
+     * does nothing.
+     *
+     * With [retry] (the default) an empty account is read again with backoff, up to about a minute,
+     * for a deposit that is known to be on its way. Without it the account is read once and the
+     * sweep ends, for a caller that asks again on its own timer: the Deposit USDC screen, whose
+     * cadence is then its own and not the backoff's gaps of up to 32 seconds.
+     */
+    fun execute(owner: AccountCluster, retry: Boolean = true) {
         if (activeJob?.isActive == true) return
         activeJob = scope.launch {
             val amount = retryable(
-                maxRetries = maxRetries,
+                maxRetries = if (retry) maxRetries else 1,
                 delayDuration = initialDelay,
                 backoffFactor = backoffFactor,
+                // An empty account on a timer's single look is the normal case, not an error to trace.
+                onError = { startTime ->
+                    if (retry) {
+                        trace(
+                            tag = TAG,
+                            message = "No USDC after $maxRetries attempts in ${startTime.elapsedNow().inWholeMilliseconds} ms",
+                            type = TraceType.Error,
+                        )
+                    }
+                },
             ) {
                 val usdcAccount = accountController.getAccount(
                     accountOwner = owner,
