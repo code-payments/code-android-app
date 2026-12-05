@@ -8,8 +8,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.ui.AmountEntryField
 import com.flipcash.app.core.ui.AmountWithKeypad
@@ -36,6 +41,12 @@ fun AmountEntryScreen(
     val delegateState by controller.state.collectAsStateWithLifecycle()
     val config by controller.config.collectAsStateWithLifecycle()
 
+    // A hosted swipe's travel: everything but the amount, the swipe and an error dims as it grows,
+    // and the keypad locks while the thumb is off rest, so the amount can't change mid-send.
+    var swipeProgress by remember { mutableFloatStateOf(0f) }
+    val swipeOffRest by remember { derivedStateOf { swipeProgress > 0f } }
+    val dimAlpha = { 1f - (1f - SWIPE_MAX_DIM) * swipeProgress.coerceIn(0f, 1f) }
+
     CodeScaffold(
         topBar = { appBar?.invoke() },
         bottomBar = {
@@ -44,7 +55,8 @@ fun AmountEntryScreen(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .fillMaxWidth()
-                    .padding(horizontal = CodeTheme.dimens.inset)
+                    // The action slot: 32 from the screen's sides for the button and the swipe alike.
+                    .padding(horizontal = ACTION_SLOT_SIDE_INSET)
                     .padding(bottom = CodeTheme.dimens.grid.x2),
             ) {
                 when (config.action.style) {
@@ -71,6 +83,7 @@ fun AmountEntryScreen(
                             isLoading = config.action.loadingState.loading,
                             isSuccess = config.action.loadingState.success,
                             label = config.action.label.text,
+                            onProgress = { swipeProgress = it },
                         )
                     }
                 }
@@ -83,6 +96,8 @@ fun AmountEntryScreen(
             is AmountEntryHint.Error -> hint.text
         }
         val isError = config.hint is AmountEntryHint.Error
+        // An error stays bright while the rest dims.
+        val hintAlpha = if (isError) ({ 1f }) else dimAlpha
 
         AmountWithKeypad(
             modifier = Modifier
@@ -98,6 +113,8 @@ fun AmountEntryScreen(
                 ),
             decimalPlaces = delegateState.currency.fractionUnits,
             accessory = accessory,
+            dimAlpha = dimAlpha,
+            keypadLocked = swipeOffRest,
             onNumberPressed = { controller.onNumber(it) },
             onBackspace = { controller.onBackspace() },
             onDecimal = { controller.onDecimal() },
@@ -111,6 +128,7 @@ fun AmountEntryScreen(
                     isError = isError,
                     decimalPlaces = delegateState.currency.fractionUnits,
                     caption = headerCaption,
+                    hintAlpha = hintAlpha,
                 )
             } else {
                 AmountEntryField(
@@ -120,8 +138,15 @@ fun AmountEntryScreen(
                     hint = hintText,
                     isError = isError,
                     decimalPlaces = delegateState.currency.fractionUnits,
+                    hintAlpha = hintAlpha,
                 )
             }
         }
     }
 }
+
+/** The opacity everything but the amount, the swipe and an error falls to at the swipe's full travel. */
+private const val SWIPE_MAX_DIM = 0.1f
+
+/** The action slot's inset from the screen's sides (iOS's `ActionSlotInsets`). */
+private val ACTION_SLOT_SIDE_INSET = 32.dp

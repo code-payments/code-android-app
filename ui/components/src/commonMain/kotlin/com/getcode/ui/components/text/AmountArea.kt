@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Alignment.Companion.CenterHorizontally
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import org.jetbrains.compose.resources.painterResource
@@ -58,6 +59,8 @@ fun AmountArea(
     horizontalAlignment: Alignment.Horizontal = CenterHorizontally,
     /** Colour for the currency prefix and un-entered placeholder digits. */
     contentColor: Color = White,
+    /** The caption's opacity, read at draw time, so a screen can dim it every frame without recomposing. */
+    captionAlpha: () -> Float = { 1f },
     onClick: () -> Unit = {}
 ) {
     Column(
@@ -116,7 +119,9 @@ fun AmountArea(
             }
         }
         ValueHint(
-            modifier = Modifier.align(horizontalAlignment),
+            modifier = Modifier
+                .align(horizontalAlignment)
+                .graphicsLayer { alpha = captionAlpha() },
             showIcon = isAltCaption && isAltCaptionKinIcon,
             iconColor = altCaptionColor ?: CodeTheme.colors.brandLight,
             captionColor = if (isAltCaption) (altCaptionColor ?: CodeTheme.colors.textError) else CodeTheme.colors.textSecondary,

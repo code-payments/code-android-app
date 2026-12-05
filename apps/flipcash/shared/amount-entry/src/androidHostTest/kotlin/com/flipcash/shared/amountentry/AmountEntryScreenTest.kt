@@ -7,6 +7,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.ui.ConfirmationStyle
 import com.getcode.theme.DesignSystem
 import com.getcode.view.LoadingSuccessState
@@ -241,5 +245,82 @@ class AmountEntryScreenTest {
         composeTestRule.onNodeWithText("2").performClick()
         composeTestRule.onNodeWithText("3").performClick()
         assertEquals(listOf(1, 2, 3), controller.numbersPressed)
+    }
+
+    // ---------------------------------------------------------------
+    // Keypad lock under a hosted swipe
+    // ---------------------------------------------------------------
+
+    private fun slideController() = FakeController(
+        config = AmountEntryConfig(
+            canConfirm = true,
+            action = AmountEntryAction(
+                label = AmountEntryLabel.Plain("Swipe to Send"),
+                style = ConfirmationStyle.Slide,
+            ),
+        ),
+    )
+
+    @Test
+    fun `the keypad locks while the swipe's thumb is off rest and unlocks when it returns`() {
+        val controller = setScreen(slideController())
+        val five = composeTestRule.onNodeWithText("5").fetchSemanticsNode().boundsInRoot.center
+
+        // One finger holds the thumb partway along the track.
+        composeTestRule.onNodeWithText("Swipe to Send").performTouchInput {
+            down(0, Offset(40.dp.toPx(), centerY))
+            repeat(10) { moveBy(0, Offset(10.dp.toPx(), 0f), delayMillis = 16) }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("5").assertDoesNotExist()
+
+        // A second finger taps 5.
+        composeTestRule.onRoot().performTouchInput {
+            down(1, five)
+            up(1)
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(emptyList(), controller.numbersPressed)
+
+        // The first lifts slowly short of the commit, and the thumb springs back.
+        composeTestRule.onRoot().performTouchInput {
+            moveBy(0, Offset.Zero, delayMillis = 200)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("5").performClick()
+        assertEquals(listOf(5), controller.numbersPressed)
+    }
+
+    @Test
+    fun `a committed swipe keeps the keypad locked while the send runs and frees it after`() {
+        var confirms = 0
+        val controller = slideController()
+        setScreen(controller, onConfirm = {
+            confirms++
+            controller.updateConfig { it.copy(action = it.action.copy(loadingState = LoadingSuccessState(loading = true))) }
+        })
+        val five = composeTestRule.onNodeWithText("5").fetchSemanticsNode().boundsInRoot.center
+        composeTestRule.onNodeWithText("Swipe to Send").performTouchInput {
+            down(Offset(40.dp.toPx(), centerY))
+            repeat(20) { moveBy(Offset(width / 20f, 0f), delayMillis = 16) }
+            moveBy(Offset.Zero, delayMillis = 200)
+            up()
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(1, confirms)
+        composeTestRule.onNodeWithText("5").assertDoesNotExist()
+        // The thumb is parked with no finger on it: a plain tap on 5 must not reach the key.
+        composeTestRule.onRoot().performTouchInput {
+            down(five)
+            up()
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(emptyList(), controller.numbersPressed)
+
+        controller.updateConfig { it.copy(action = it.action.copy(loadingState = LoadingSuccessState())) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("5").performClick()
+        assertEquals(listOf(5), controller.numbersPressed)
     }
 }
