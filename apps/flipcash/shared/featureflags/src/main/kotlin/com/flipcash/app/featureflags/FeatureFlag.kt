@@ -156,6 +156,21 @@ sealed interface FeatureFlag<T: Any> {
         override val minTrack: FeatureTrack = FeatureTrack.Beta
     }
 
+    /**
+     * Counts the account as funded for the Access Key backup prompt. A fresh test account can't be
+     * funded on an emulator, so this lets the prompt's screens be checked there; the backed-up
+     * record still decides whether the prompt shows.
+     */
+    @FeatureFlagMarker
+    data object TreatAccessKeyBackupAsFunded: FeatureFlag<Boolean> {
+        override val key: String = "treat_access_key_backup_as_funded"
+        override val default: Boolean = false
+        override val launched: Boolean = false
+        override val visible: Boolean = true
+        override val persistLogOut: Boolean = false
+        override val minTrack: FeatureTrack = FeatureTrack.Beta
+    }
+
     companion object {
         val entries: List<FeatureFlag<*>>
             get() = FeatureFlagEntries.entries
@@ -180,6 +195,7 @@ val FeatureFlag<*>.title: String
         FeatureFlag.LeftAlignedTabBar -> "Left-Aligned Tab Bar"
         FeatureFlag.NotificationsCardTestCadence -> "Notifications Card Test Cadence"
         FeatureFlag.ForceAccessKeySaveFailure -> "Force Access Key Save Failure"
+        FeatureFlag.TreatAccessKeyBackupAsFunded -> "Treat Access Key Backup as Funded"
     }
 
 val FeatureFlag<*>.message: String
@@ -195,6 +211,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre."
         FeatureFlag.NotificationsCardTestCadence -> "When enabled, the Notifications are off card waits 3 minutes after notifications are first seen off and 7 minutes after each dismissal, instead of 3 days and 7 days."
         FeatureFlag.ForceAccessKeySaveFailure -> "When enabled, saving the Access Key to Photos from the backup prompt fails, so the save error can be checked."
+        FeatureFlag.TreatAccessKeyBackupAsFunded -> "When enabled, the Access Key backup prompt counts this account as funded, so it can be checked without a balance."
     }
 
 /**

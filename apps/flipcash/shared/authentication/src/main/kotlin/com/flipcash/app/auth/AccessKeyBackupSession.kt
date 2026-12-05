@@ -1,6 +1,8 @@
 package com.flipcash.app.auth
 
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
+import com.flipcash.app.featureflags.FeatureFlag
+import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
@@ -8,6 +10,7 @@ import com.getcode.utils.base58
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -25,6 +28,7 @@ class AccessKeyBackupSession @Inject constructor(
     private val tokenCoordinator: TokenCoordinator,
     private val coordinator: AccessKeyBackupCoordinator,
     private val analytics: AccessKeyBackupAnalytics,
+    private val flags: FeatureFlagController,
     dispatchers: DispatcherProvider,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.Default)
@@ -42,7 +46,11 @@ class AccessKeyBackupSession @Inject constructor(
                 .collectLatest { owner ->
                     coordinator.open(owner)
                     if (owner != null) {
-                        tokenCoordinator.hasAnyBalance.collect { coordinator.balanceDidChange(it) }
+                        combine(
+                            tokenCoordinator.hasAnyBalance,
+                            flags.observe(FeatureFlag.TreatAccessKeyBackupAsFunded),
+                        ) { holdsBalance, treatAsFunded -> holdsBalance || treatAsFunded }
+                            .collect { coordinator.balanceDidChange(it) }
                     }
                 }
         }
