@@ -31,7 +31,7 @@ import com.getcode.ui.theme.CodeButton
  * it up. Deposit USDC opens the deposit screen; Pay Another Way opens a DM with the requester.
  *
  * [balanceLine] sits above the rows and is null when the wallet holds nothing. [requesterName] is
- * the requester's first name, in the second row's subtitle.
+ * the requester's full display name, in the second row's subtitle.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

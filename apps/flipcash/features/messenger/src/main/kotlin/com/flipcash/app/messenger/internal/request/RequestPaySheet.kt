@@ -127,7 +127,7 @@ internal fun RequestPaySheet(
         val requester = memberName(members[pay.creator])
         PaymentMethodSheet(
             balanceLine = method.balanceLine,
-            requesterName = firstName(requester),
+            requesterName = requester,
             onDepositUsdc = onDepositUsdc,
             onPayAnotherWay = { onPayAnotherWay(requester) },
             onDismiss = onCancelPaymentMethod,
