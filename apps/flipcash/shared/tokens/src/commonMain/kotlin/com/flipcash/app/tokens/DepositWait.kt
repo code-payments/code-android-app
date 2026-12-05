@@ -81,6 +81,8 @@ class DepositWait(
     val hosts: StateFlow<List<String>> = _hosts.asStateFlow()
 
     init {
+        // The sweep keeps watching for the credit for as long as this account's wait is open.
+        sweep.isWaitLive = { owner -> _state.value.armed?.owner == owner }
         scope.launch {
             sweep.swept.collect { deposit -> sweepLanded(deposit) }
         }

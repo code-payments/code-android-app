@@ -11,12 +11,18 @@ import com.getcode.utils.TraceType
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.getcode.utils.network.retryable
 import com.getcode.utils.trace
+import com.getcode.opencode.model.financial.Fiat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -34,6 +40,8 @@ class UsdcDepositSweep(
     private val backoffFactor: Double = BACKOFF_FACTOR,
     private val pollInterval: Duration = POLL_INTERVAL,
     private val pollMaxAttempts: Int = POLL_MAX_ATTEMPTS,
+    private val slowPollInterval: Duration = SLOW_POLL_INTERVAL,
+    private val foreground: Flow<Boolean> = processForeground,
     private val clock: () -> Long = ::monotonicMillis,
 ) {
     @Inject constructor(
@@ -51,11 +59,22 @@ class UsdcDepositSweep(
         backoffFactor = BACKOFF_FACTOR,
         pollInterval = POLL_INTERVAL,
         pollMaxAttempts = POLL_MAX_ATTEMPTS,
+        slowPollInterval = SLOW_POLL_INTERVAL,
+        foreground = processForeground,
         clock = ::monotonicMillis,
     )
 
     private val scope = CoroutineScope(dispatchers.IO + SupervisorJob())
     private var activeJob: Job? = null
+
+    /**
+     * Whether [owner]'s wait for a deposit is still open (the base58 authority key of the account
+     * that armed it). The watch for the credit that follows a swap keeps going past its first
+     * [pollMaxAttempts] looks only while this says yes; `DepositWait` supplies it, since the wait
+     * depends on this sweep and not the other way round.
+     */
+    @Volatile
+    var isWaitLive: (owner: String) -> Boolean = { false }
 
     private val _milestones = MutableSharedFlow<UsdcSweepMilestone>(extraBufferCapacity = 2)
 
@@ -71,8 +90,9 @@ class UsdcDepositSweep(
      * The USDC, in its own base unit (6 digits), each sweep turned into Dollars, with the account it
      * belonged to. Emitted once the swap has returned success and the account's refreshed Dollars
      * balance is above what it was before the sweep, so a collector can show the deposit as in the
-     * wallet. It follows [UsdcSweepMilestone.Swapped], and a poll that times out emits nothing.
-     * [milestones] carries no amount.
+     * wallet. It follows [UsdcSweepMilestone.Swapped]. The balance is watched with no time limit
+     * while the wait is live, so a deposit that is slow to show still emits; a watch that ends
+     * because nobody is waiting emits nothing. [milestones] carries no amount.
      */
     val swept: SharedFlow<SweptDeposit> = _swept.asSharedFlow()
 
@@ -136,36 +156,54 @@ class UsdcDepositSweep(
             ).onSuccess {
                 trace(tag = TAG, message = "USDC→USDF sweep completed")
                 _milestones.tryEmit(UsdcSweepMilestone.Swapped)
-                balancePoller.awaitBalanceChange(
-                    mint = Mint.usdf,
-                    baseline = preSweep,
-                    predicate = { baseline, current -> current > baseline },
-                    interval = pollInterval,
-                    maxAttempts = pollMaxAttempts,
-                ).onSuccess {
-                    _swept.tryEmit(
-                        SweptDeposit(
-                            owner = owner.authorityPublicKey.base58(),
-                            usdcMicros = amount,
-                            observedAt = observedAt,
-                        )
-                    )
-                }.onFailure { error ->
-                    // No bill: the wallet never showed the deposit, so the armed wait stays armed.
-                    trace(
-                        tag = TAG,
-                        message = "USDF balance poll timed out: ${error.message}",
-                        type = TraceType.Log,
-                    )
-                }
+                // Watched on its own job: a deposit that never shows must not keep the next sweep
+                // from running, and the watch can outlast the sweep by as long as the wait is live.
+                val ownerKey = owner.authorityPublicKey.base58()
+                scope.launch { watchForCredit(ownerKey, preSweep, amount, observedAt) }
             }.onFailure { error ->
                 trace(tag = TAG, message = "USDC→USDF sweep failed: ${error.message}", error = error)
             }
         }
     }
 
+    /**
+     * Watches the Dollars balance for the rise [usdcMicros] of swept USDC causes, then reports the
+     * deposit. It never gives up while [owner]'s wait is live: the first [pollMaxAttempts] looks are
+     * [pollInterval] apart, the rest [slowPollInterval], and once the wait is gone (a bill showed,
+     * a logout, an account switch) the watch ends at its next look. It looks only while the app is
+     * in the foreground and picks up on return. A look that fails, as it does offline, is
+     * not a rise: the watch says nothing and looks again.
+     */
+    private suspend fun watchForCredit(owner: String, preSweep: Fiat, usdcMicros: Long, observedAt: Long) {
+        var looks = 0
+        while (true) {
+            // Nothing is asked while the app is hidden.
+            foreground.first { it }
+            val fast = looks < pollMaxAttempts
+            if (!fast && !isWaitLive(owner)) {
+                trace(tag = TAG, message = "No longer waiting for the credit; stopped watching", type = TraceType.Log)
+                return
+            }
+            val current = try {
+                balancePoller.refreshedBalance(Mint.usdf)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                trace(tag = TAG, message = "USDF balance look failed: ${e.message}", type = TraceType.Log)
+                null
+            }
+            if (current != null && current > preSweep) {
+                _swept.tryEmit(SweptDeposit(owner = owner, usdcMicros = usdcMicros, observedAt = observedAt))
+                return
+            }
+            looks++
+            delay(if (looks < pollMaxAttempts) pollInterval else slowPollInterval)
+        }
+    }
+
     fun cancel() {
-        activeJob?.cancel()
+        // The sweep and every credit watch it started.
+        scope.coroutineContext[Job]?.cancelChildren()
         activeJob = null
     }
 
@@ -178,6 +216,9 @@ class UsdcDepositSweep(
         internal const val BACKOFF_FACTOR = 2.0
         internal val POLL_INTERVAL = 1.seconds
         internal const val POLL_MAX_ATTEMPTS = 60
+
+        // After the first minute of looks the wait goes on at a slower cadence, with no end.
+        internal val SLOW_POLL_INTERVAL = 10.seconds
     }
 }
 

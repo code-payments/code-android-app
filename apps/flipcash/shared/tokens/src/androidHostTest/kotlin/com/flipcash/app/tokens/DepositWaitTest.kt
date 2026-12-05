@@ -3,6 +3,8 @@ package com.flipcash.app.tokens
 import com.getcode.opencode.model.financial.CurrencyCode
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -340,6 +342,27 @@ class DepositWaitTest {
 
         assertEquals(7_000_000L, assertNotNull(wait.state.value.receipt).amount.quarks)
         assertNull(wait.state.value.armed)
+    }
+
+    /** The sweep's watch for the credit keeps going exactly while the owner's wait is open. */
+    @Test
+    fun `the sweep keeps watching for the credit only while that owner's wait is armed`() {
+        val live = slot<(String) -> Boolean>()
+        val wait = newWait()
+        verify { sweep.isWaitLive = capture(live) }
+
+        assertFalse(live.captured(OWNER)) // nothing armed
+
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+        assertTrue(live.captured(OWNER))
+        assertFalse(live.captured(OTHER)) // another account's wait doesn't keep this watch going
+
+        wait.sweepLanded(landed(1_000_000L)) // the bill shows: the wait is over
+        assertFalse(live.captured(OWNER))
+
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+        wait.reset() // a logout
+        assertFalse(live.captured(OWNER))
     }
 
     private companion object {

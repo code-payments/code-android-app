@@ -15,8 +15,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.slot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -27,6 +27,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -47,13 +48,26 @@ class UsdcDepositSweepTest {
     /** The clock the sweep stamps the moment it sees USDC with. */
     private var clockNow = 4_200L
 
+    /** Whether the app is in the foreground, as the sweep's watch for the credit sees it. */
+    private val appForeground = MutableStateFlow(true)
+
+    /** Whether the wait for the deposit is still open, as the sweep's watch for the credit sees it. */
+    private var waitLive = false
+
+    /** The Dollars balance before the swap (the sweep's first read) and after it (every read since). */
+    private var preSweepBalance = Fiat.Zero
+    private var balanceNow = Fiat(1_000_000L, CurrencyCode.USD)
+
+    /** How many times the sweep has read the Dollars balance, the pre-sweep read included. */
+    private var balanceReads = 0
+
     @Before
     fun setUp() {
         every { owner.authorityPublicKey } returns ownerKey
-        coEvery { balancePoller.refreshedBalance(any()) } returns Fiat.Zero
-        coEvery {
-            balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
-        } returns Result.success(Fiat.Zero)
+        coEvery { balancePoller.refreshedBalance(any()) } coAnswers {
+            balanceReads++
+            if (balanceReads == 1) preSweepBalance else balanceNow
+        }
 
         sweep = UsdcDepositSweep(
             transactionOperations = transactionOperations,
@@ -65,13 +79,28 @@ class UsdcDepositSweepTest {
             backoffFactor = 1.0,
             pollInterval = 10.milliseconds,
             pollMaxAttempts = 2,
+            slowPollInterval = 50.milliseconds,
+            foreground = appForeground,
             clock = { clockNow },
         )
+        sweep.isWaitLive = { waitLive }
     }
 
     @After
     fun tearDown() {
         sweep.cancel()
+    }
+
+    /**
+     * A test of the watch for the credit, which has no end while the wait is live: `runTest` runs the
+     * scheduler to idle when the body returns, so the sweep is cancelled first, pass or fail.
+     */
+    private fun runWatchTest(body: suspend TestScope.() -> Unit) = runTest(testDispatchers.dispatcher) {
+        try {
+            body()
+        } finally {
+            sweep.cancel()
+        }
     }
 
     private fun stubUsdcAccount(balance: Long, type: AccountType = AccountType.AssociatedToken) {
@@ -246,6 +275,7 @@ class UsdcDepositSweepTest {
         assertEquals(emptyList(), swept)
 
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+        balanceReads = 0 // the second sweep reads its own pre-sweep balance first
         sweep.execute(owner)
         advanceUntilIdle()
         assertEquals(
@@ -297,32 +327,31 @@ class UsdcDepositSweepTest {
     }
 
     @Test
-    fun `polls for USDF balance above the pre-sweep balance on successful swap`() = runTest(testDispatchers.dispatcher) {
-        val preSweep = Fiat(5_000_000L, CurrencyCode.USD)
-        coEvery { balancePoller.refreshedBalance(Mint.usdf) } returns preSweep
+    fun `a Dollars balance that was already there is not the deposit, only a rise past it is`() = runWatchTest {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+        waitLive = true
+        preSweepBalance = Fiat(5_000_000L, CurrencyCode.USD)
+        balanceNow = Fiat(5_000_000L, CurrencyCode.USD) // as much as before: no deposit yet
         stubUsdcAccount(balance = 1_000_000L)
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
-        val predicate = slot<(Fiat, Fiat) -> Boolean>()
-        coEvery {
-            balancePoller.awaitBalanceChange(any(), any(), capture(predicate), any(), any())
-        } returns Result.success(Fiat(6_000_000L, CurrencyCode.USD))
 
         sweep.execute(owner)
-        advanceUntilIdle()
+        testScheduler.advanceTimeBy(500)
+        testScheduler.runCurrent()
+        assertEquals(emptyList(), swept)
 
-        coVerify {
-            balancePoller.awaitBalanceChange(
-                mint = Mint.usdf,
-                baseline = preSweep,
-                predicate = any(),
-                interval = 10.milliseconds,
-                maxAttempts = 2,
-            )
-        }
-        // A Dollars balance that was already there is not the deposit: only a rise past it counts.
-        assertEquals(false, predicate.captured(preSweep, preSweep))
-        assertEquals(false, predicate.captured(preSweep, Fiat(4_000_000L, CurrencyCode.USD)))
-        assertEquals(true, predicate.captured(preSweep, Fiat(5_000_001L, CurrencyCode.USD)))
+        balanceNow = Fiat(4_000_000L, CurrencyCode.USD) // lower: still none
+        testScheduler.advanceTimeBy(500)
+        testScheduler.runCurrent()
+        assertEquals(emptyList(), swept)
+
+        balanceNow = Fiat(5_000_001L, CurrencyCode.USD)
+        testScheduler.advanceTimeBy(500)
+        testScheduler.runCurrent()
+        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
     }
 
     @Test
@@ -341,11 +370,12 @@ class UsdcDepositSweepTest {
         sweep.execute(owner)
         advanceUntilIdle()
 
-        assertEquals(listOf("balance", "swap"), order)
+        // The watch for the credit that follows reads the balance again; the order up to the swap is what counts.
+        assertEquals(listOf("balance", "swap"), order.take(2))
     }
 
     @Test
-    fun `reports the bill only once the Dollars balance has risen, after the Swapped milestone`() = runTest(testDispatchers.dispatcher) {
+    fun `reports the bill only once the Dollars balance has risen, after the Swapped milestone`() = runWatchTest {
         val events = mutableListOf<String>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             sweep.milestones.collect { events += "milestone:$it" }
@@ -353,44 +383,43 @@ class UsdcDepositSweepTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             sweep.swept.collect { events += "swept:${it.usdcMicros}" }
         }
+        waitLive = true
         stubUsdcAccount(balance = 3_000_000L)
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
-        coEvery {
-            balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
-        } coAnswers {
-            kotlinx.coroutines.delay(500)
-            Result.success(Fiat(3_000_000L, CurrencyCode.USD))
-        }
+        balanceNow = Fiat.Zero // the Dollars have not shown yet
 
         sweep.execute(owner)
         testScheduler.advanceTimeBy(250)
         testScheduler.runCurrent()
         assertEquals(listOf("milestone:UsdcSeen", "milestone:Swapped"), events)
 
-        advanceUntilIdle()
+        balanceNow = Fiat(3_000_000L, CurrencyCode.USD)
+        testScheduler.advanceTimeBy(250)
+        testScheduler.runCurrent()
         assertEquals(listOf("milestone:UsdcSeen", "milestone:Swapped", "swept:3000000"), events)
     }
 
     @Test
-    fun `reports no bill when the Dollars balance never rises`() = runTest(testDispatchers.dispatcher) {
+    fun `with nobody waiting the watch ends after its first looks and reports no bill`() = runTest(testDispatchers.dispatcher) {
         val swept = mutableListOf<SweptDeposit>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             sweep.swept.collect { swept += it }
         }
+        waitLive = false
+        balanceNow = Fiat.Zero
         stubUsdcAccount(balance = 1_000_000L)
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
-        coEvery {
-            balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
-        } returns Result.failure(BalancePollError.Timeout(Mint.usdf, 2))
 
         sweep.execute(owner)
         advanceUntilIdle()
 
         assertEquals(emptyList(), swept)
+        // The pre-sweep read plus the two fast looks (`pollMaxAttempts`), then it stops.
+        assertEquals(3, balanceReads)
     }
 
     @Test
-    fun `does not poll for USDF balance when swap fails`() = runTest(testDispatchers.dispatcher) {
+    fun `does not watch the USDF balance when swap fails`() = runTest(testDispatchers.dispatcher) {
         stubUsdcAccount(balance = 1_000_000L)
         coEvery {
             transactionOperations.swapUsdc(any(), any())
@@ -399,25 +428,193 @@ class UsdcDepositSweepTest {
         sweep.execute(owner)
         advanceUntilIdle()
 
-        coVerify(exactly = 0) {
-            balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
-        }
+        // Only the pre-sweep read.
+        assertEquals(1, balanceReads)
     }
 
     @Test
-    fun `completes gracefully when USDF balance poll times out`() = runTest(testDispatchers.dispatcher) {
+    fun `keeps watching long past the old cap while the wait is live, then reports the credit`() = runWatchTest {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+        waitLive = true
+        balanceNow = Fiat.Zero
         stubUsdcAccount(balance = 1_000_000L)
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
-        coEvery {
-            balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
-        } returns Result.failure(BalancePollError.Timeout(Mint.usdf, 2))
 
         sweep.execute(owner)
-        advanceUntilIdle()
+        // The old cap was `pollMaxAttempts` (2 here) looks; a minute of looks later it is still waiting.
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+        assertEquals(emptyList(), swept)
+        assertTrue(balanceReads > 100, "looked well past the old cap: $balanceReads reads")
 
-        coVerify {
-            balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
+        balanceNow = Fiat(1_000_000L, CurrencyCode.USD)
+        testScheduler.advanceTimeBy(100)
+        testScheduler.runCurrent()
+        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
+    }
+
+    @Test
+    fun `stops watching once the credit lands`() = runWatchTest {
+        waitLive = true
+        balanceNow = Fiat(1_000_000L, CurrencyCode.USD)
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        val readsAtCredit = balanceReads
+
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+
+        assertEquals(readsAtCredit, balanceReads)
+    }
+
+    @Test
+    fun `stops watching when the wait is no longer live`() = runWatchTest {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
         }
+        waitLive = true
+        balanceNow = Fiat.Zero
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        testScheduler.advanceTimeBy(5_000)
+        testScheduler.runCurrent()
+        assertTrue(balanceReads > 3)
+
+        waitLive = false // the user left the flow: a logout, an account switch, or a bill already shown
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        val readsAfterLeaving = balanceReads
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+
+        assertEquals(readsAfterLeaving, balanceReads)
+        assertEquals(emptyList(), swept)
+    }
+
+    @Test
+    fun `asks nothing while the app is in the background and picks up on return`() = runWatchTest {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+        waitLive = true
+        balanceNow = Fiat(1_000_000L, CurrencyCode.USD) // the credit is already there
+        appForeground.value = false
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+        // Only the pre-sweep read: the watch is paused and the credit is not reported yet.
+        assertEquals(1, balanceReads)
+        assertEquals(emptyList(), swept)
+
+        appForeground.value = true
+        testScheduler.advanceTimeBy(100)
+        testScheduler.runCurrent()
+        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
+    }
+
+    @Test
+    fun `pauses mid-watch in the background and goes on in the foreground`() = runWatchTest {
+        waitLive = true
+        balanceNow = Fiat.Zero
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+
+        appForeground.value = false
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        val readsWhenHidden = balanceReads
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+        assertEquals(readsWhenHidden, balanceReads)
+
+        appForeground.value = true
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertTrue(balanceReads > readsWhenHidden)
+    }
+
+    @Test
+    fun `a look that fails keeps the wait going silently`() = runWatchTest {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+        waitLive = true
+        var offline = true
+        coEvery { balancePoller.refreshedBalance(any()) } coAnswers {
+            balanceReads++
+            when {
+                balanceReads == 1 -> Fiat.Zero
+                offline -> throw java.io.IOException("offline")
+                else -> Fiat(1_000_000L, CurrencyCode.USD)
+            }
+        }
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        testScheduler.advanceTimeBy(5_000)
+        testScheduler.runCurrent()
+        assertEquals(emptyList(), swept)
+        assertTrue(balanceReads > 3)
+
+        offline = false
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
+    }
+
+    @Test
+    fun `cancel stops the watch for the credit`() = runWatchTest {
+        waitLive = true
+        balanceNow = Fiat.Zero
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        sweep.cancel()
+        val readsAtCancel = balanceReads
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+
+        assertEquals(readsAtCancel, balanceReads)
+    }
+
+    @Test
+    fun `a watch for the credit does not keep the next sweep from running`() = runWatchTest {
+        waitLive = true
+        balanceNow = Fiat.Zero
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        sweep.execute(owner)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+
+        coVerify(exactly = 2) { transactionOperations.swapUsdc(any(), any()) }
     }
 
     @Test
@@ -469,6 +666,8 @@ class UsdcDepositSweepTest {
         // 1s + 2s + ... + 32s of waiting between the 7 attempts
         assertEquals(63, (0 until UsdcDepositSweep.MAX_RETRIES - 1).sumOf { 1 shl it })
         assertEquals(1.seconds, UsdcDepositSweep.POLL_INTERVAL)
+        // The first minute of looks is a second apart; after it the watch goes on, ten seconds apart.
         assertEquals(60.seconds, UsdcDepositSweep.POLL_INTERVAL * UsdcDepositSweep.POLL_MAX_ATTEMPTS)
+        assertEquals(10.seconds, UsdcDepositSweep.SLOW_POLL_INTERVAL)
     }
 }
