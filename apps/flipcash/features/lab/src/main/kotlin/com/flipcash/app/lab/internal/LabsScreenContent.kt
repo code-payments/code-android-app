@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContactMail
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Token
 import androidx.compose.material.Surface
 import androidx.compose.material3.HorizontalDivider
@@ -184,6 +185,14 @@ internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boole
                     icon = rememberVectorPainter(Icons.Default.Token),
                 ) {
                     navigator.navigate(AppRoute.UserFlags)
+                }
+            }
+            item(contentType = "list_item") {
+                ListItem(
+                    headline = stringResource(R.string.action_resetPushPrompts),
+                    icon = rememberVectorPainter(Icons.Default.NotificationsOff),
+                ) {
+                    viewModel.resetPushPrompts()
                 }
             }
 

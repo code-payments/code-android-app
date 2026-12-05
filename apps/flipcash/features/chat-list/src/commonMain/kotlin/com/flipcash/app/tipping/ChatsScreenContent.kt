@@ -137,6 +137,9 @@ fun ChatsScreenContent(
     // Select mode: a long press (with that chat) or Select Chats (with none) starts it.
     onStartSelection: (ChatId?) -> Unit = {},
     onToggleSelection: (ChatId) -> Unit = {},
+    // A warning that sits above the Archived row, such as "Notifications are off". It draws nothing
+    // when it has nothing to say, so the slot never changes the list's item count.
+    banner: @Composable () -> Unit = {},
 ) {
     val chats = state.chats
     // Item 1 from the first frame, so the chips never flash on. Saveable, so the position (chips
@@ -246,7 +249,8 @@ fun ChatsScreenContent(
                 // Its key never leaves the list, so animateItem only moves it; the row itself fades in
                 // and out inside the slot, while the rows below slide to make room or close the gap.
                 item(key = "archived", contentType = "archived") {
-                    Box(Modifier.animateItem().then(parkFiller.tracked("archived"))) {
+                    Column(Modifier.animateItem().then(parkFiller.tracked("archived"))) {
+                        banner()
                         AnimatedVisibility(
                             visible = state.showsArchivedRow,
                             enter = fadeIn(),

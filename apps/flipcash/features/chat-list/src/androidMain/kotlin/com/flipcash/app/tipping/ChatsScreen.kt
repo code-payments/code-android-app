@@ -23,6 +23,7 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.data.isLoading
 import com.flipcash.app.tipping.internal.HiltChatsViewModel
+import com.flipcash.app.tipping.internal.NotificationsOffCard
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_undo
 import com.flipcash.core.resources.message_chatsArchived
@@ -93,6 +94,7 @@ fun ChatsScreen() {
         onToggleRead = { chat -> viewModel.toggleRead(chat.chatId) },
         onStartSelection = viewModel::startSelection,
         onToggleSelection = viewModel::toggleSelection,
+        banner = { NotificationsOffCard() },
         topBar = {
             // Select mode takes the bar over, as a message selection does in a chat.
             ChatSelectionTopBar(

@@ -48,6 +48,11 @@ internal object PushPromptModule {
         allowsPushAsk = { coordinator.state.value.allowsPushAsk },
     )
 
+    @Provides
+    @Singleton
+    fun provideNotificationsCardModel(store: PushPromptStore): NotificationsCardModel =
+        NotificationsCardModel(store = store, now = System::currentTimeMillis)
+
     /** The chat delegates see only the observer; the host in the app takes the ask itself. */
     @Provides
     fun provideMessageSendObserver(ask: FirstMessagePushAsk): MessageSendObserver = ask

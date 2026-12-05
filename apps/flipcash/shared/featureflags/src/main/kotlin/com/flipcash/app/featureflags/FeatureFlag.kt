@@ -128,6 +128,20 @@ sealed interface FeatureFlag<T: Any> {
         override val staffVisible: Boolean = true
     }
 
+    /**
+     * Runs the "Notifications are off" card on 3 minute and 7 minute waits instead of 3 and 7 days,
+     * so it can be checked on a device in one sitting.
+     */
+    @FeatureFlagMarker
+    data object NotificationsCardTestCadence: FeatureFlag<Boolean> {
+        override val key: String = "notifications_card_test_cadence"
+        override val default: Boolean = false
+        override val launched: Boolean = false
+        override val visible: Boolean = true
+        override val persistLogOut: Boolean = false
+        override val minTrack: FeatureTrack = FeatureTrack.Beta
+    }
+
     companion object {
         val entries: List<FeatureFlag<*>>
             get() = FeatureFlagEntries.entries
@@ -150,6 +164,7 @@ val FeatureFlag<*>.title: String
         FeatureFlag.LinkDesktop -> "Link a Desktop"
         FeatureFlag.ChatCashBill -> "Chat Cash Bill"
         FeatureFlag.LeftAlignedTabBar -> "Left-Aligned Tab Bar"
+        FeatureFlag.NotificationsCardTestCadence -> "Notifications Card Test Cadence"
     }
 
 val FeatureFlag<*>.message: String
@@ -163,6 +178,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.LinkDesktop -> "When enabled, Settings shows Link a Desktop, which sends this account to the Flipcash desktop app over your local network"
         FeatureFlag.ChatCashBill -> "Show the bill when someone sends you cash in the chat you have open."
         FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre."
+        FeatureFlag.NotificationsCardTestCadence -> "When enabled, the Notifications are off card waits 3 minutes after notifications are first seen off and 7 minutes after each dismissal, instead of 3 days and 7 days."
     }
 
 /**
