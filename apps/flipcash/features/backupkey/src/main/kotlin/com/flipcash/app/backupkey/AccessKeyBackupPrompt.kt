@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -137,6 +138,9 @@ fun AccessKeyBackupPrompt(
         modifier = modifier
             .fillMaxSize()
             .background(CodeTheme.colors.background)
+            // The prompt covers the Groups list, which stays composed beneath it: take the touches
+            // so a drag or tap doesn't reach the hidden rows.
+            .pointerInput(Unit) {}
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = CodeTheme.dimens.inset)
             .padding(vertical = CodeTheme.dimens.grid.x4),
