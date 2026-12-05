@@ -5,7 +5,6 @@ import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.accounts.AccountFilter
 import com.getcode.opencode.model.accounts.AccountType
-import com.getcode.opencode.model.financial.Fiat
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.base58
 import com.getcode.utils.TraceType
@@ -68,9 +67,10 @@ class UsdcDepositSweep(
 
     /**
      * The USDC, in its own base unit (6 digits), each sweep turned into Dollars, with the account it
-     * belonged to. Emitted when the swap returns success, just before [UsdcSweepMilestone.Swapped],
-     * so a collector that holds the amount has it by the time the milestone lands. [milestones]
-     * carries no amount.
+     * belonged to. Emitted once the swap has returned success and the account's refreshed Dollars
+     * balance is above what it was before the sweep, so a collector can show the deposit as in the
+     * wallet. It follows [UsdcSweepMilestone.Swapped], and a poll that times out emits nothing.
+     * [milestones] carries no amount.
      */
     val swept: SharedFlow<SweptDeposit> = _swept.asSharedFlow()
 
@@ -100,6 +100,10 @@ class UsdcDepositSweep(
             } ?: return@launch
             _milestones.tryEmit(UsdcSweepMilestone.UsdcSeen)
 
+            // The Dollars the account held before this swap, so a balance that was already there
+            // doesn't pass for the deposit.
+            val preSweep = balancePoller.refreshedBalance(Mint.usdf)
+
             trace(tag = TAG, message = "Swapping $amount USDC to USDF", type = TraceType.Process)
 
             transactionOperations.swapUsdc(
@@ -107,15 +111,17 @@ class UsdcDepositSweep(
                 amount = amount,
             ).onSuccess {
                 trace(tag = TAG, message = "USDC→USDF sweep completed")
-                _swept.tryEmit(SweptDeposit(owner = owner.authorityPublicKey.base58(), usdcMicros = amount))
                 _milestones.tryEmit(UsdcSweepMilestone.Swapped)
                 balancePoller.awaitBalanceChange(
                     mint = Mint.usdf,
-                    baseline = Fiat.Zero,
-                    predicate = { _, current -> current.hasDisplayableValue },
+                    baseline = preSweep,
+                    predicate = { baseline, current -> current > baseline },
                     interval = pollInterval,
                     maxAttempts = pollMaxAttempts,
-                ).onFailure { error ->
+                ).onSuccess {
+                    _swept.tryEmit(SweptDeposit(owner = owner.authorityPublicKey.base58(), usdcMicros = amount))
+                }.onFailure { error ->
+                    // No bill: the wallet never showed the deposit, so the armed wait stays armed.
                     trace(
                         tag = TAG,
                         message = "USDF balance poll timed out: ${error.message}",

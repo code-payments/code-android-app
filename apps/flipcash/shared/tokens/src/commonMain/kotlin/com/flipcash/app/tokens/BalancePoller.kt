@@ -36,6 +36,16 @@ class BalancePoller @Inject constructor(
         pollUntil(mint, start, predicate, maxAttempts, interval, attempt = 0)
     }
 
+    /**
+     * The wallet balance for [mint] after one refresh from the network, or zero when it has none.
+     * A caller that waits for a deposit reads this before the deposit moves so it can wait for a
+     * rise past it instead of for any balance at all.
+     */
+    suspend fun refreshedBalance(mint: Mint): Fiat {
+        tokenCoordinator.updateTokenAccount(mint)
+        return tokenCoordinator.balanceForToken(mint).firstOrNull() ?: Fiat.Zero
+    }
+
     private tailrec suspend fun pollUntil(
         mint: Mint,
         baseline: Fiat,

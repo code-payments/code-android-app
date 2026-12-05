@@ -5,6 +5,7 @@ import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.accounts.AccountInfo
 import com.getcode.opencode.model.accounts.AccountType
+import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
@@ -14,6 +15,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -45,6 +47,7 @@ class UsdcDepositSweepTest {
     @Before
     fun setUp() {
         every { owner.authorityPublicKey } returns ownerKey
+        coEvery { balancePoller.refreshedBalance(any()) } returns Fiat.Zero
         coEvery {
             balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
         } returns Result.success(Fiat.Zero)
@@ -230,9 +233,15 @@ class UsdcDepositSweepTest {
     }
 
     @Test
-    fun `polls for USDF balance on successful swap`() = runTest(testDispatchers.dispatcher) {
+    fun `polls for USDF balance above the pre-sweep balance on successful swap`() = runTest(testDispatchers.dispatcher) {
+        val preSweep = Fiat(5_000_000L, CurrencyCode.USD)
+        coEvery { balancePoller.refreshedBalance(Mint.usdf) } returns preSweep
         stubUsdcAccount(balance = 1_000_000L)
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+        val predicate = slot<(Fiat, Fiat) -> Boolean>()
+        coEvery {
+            balancePoller.awaitBalanceChange(any(), any(), capture(predicate), any(), any())
+        } returns Result.success(Fiat(6_000_000L, CurrencyCode.USD))
 
         sweep.execute(owner)
         advanceUntilIdle()
@@ -240,12 +249,80 @@ class UsdcDepositSweepTest {
         coVerify {
             balancePoller.awaitBalanceChange(
                 mint = Mint.usdf,
-                baseline = Fiat.Zero,
+                baseline = preSweep,
                 predicate = any(),
                 interval = 10.milliseconds,
                 maxAttempts = 2,
             )
         }
+        // A Dollars balance that was already there is not the deposit: only a rise past it counts.
+        assertEquals(false, predicate.captured(preSweep, preSweep))
+        assertEquals(false, predicate.captured(preSweep, Fiat(4_000_000L, CurrencyCode.USD)))
+        assertEquals(true, predicate.captured(preSweep, Fiat(5_000_001L, CurrencyCode.USD)))
+    }
+
+    @Test
+    fun `reads the pre-sweep balance before the swap`() = runTest(testDispatchers.dispatcher) {
+        val order = mutableListOf<String>()
+        coEvery { balancePoller.refreshedBalance(Mint.usdf) } coAnswers {
+            order += "balance"
+            Fiat.Zero
+        }
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } coAnswers {
+            order += "swap"
+            Result.success(Unit)
+        }
+
+        sweep.execute(owner)
+        advanceUntilIdle()
+
+        assertEquals(listOf("balance", "swap"), order)
+    }
+
+    @Test
+    fun `reports the bill only once the Dollars balance has risen, after the Swapped milestone`() = runTest(testDispatchers.dispatcher) {
+        val events = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.milestones.collect { events += "milestone:$it" }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { events += "swept:${it.usdcMicros}" }
+        }
+        stubUsdcAccount(balance = 3_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+        coEvery {
+            balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
+        } coAnswers {
+            kotlinx.coroutines.delay(500)
+            Result.success(Fiat(3_000_000L, CurrencyCode.USD))
+        }
+
+        sweep.execute(owner)
+        testScheduler.advanceTimeBy(250)
+        testScheduler.runCurrent()
+        assertEquals(listOf("milestone:UsdcSeen", "milestone:Swapped"), events)
+
+        advanceUntilIdle()
+        assertEquals(listOf("milestone:UsdcSeen", "milestone:Swapped", "swept:3000000"), events)
+    }
+
+    @Test
+    fun `reports no bill when the Dollars balance never rises`() = runTest(testDispatchers.dispatcher) {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+        coEvery {
+            balancePoller.awaitBalanceChange(any(), any(), any(), any(), any())
+        } returns Result.failure(BalancePollError.Timeout(Mint.usdf, 2))
+
+        sweep.execute(owner)
+        advanceUntilIdle()
+
+        assertEquals(emptyList(), swept)
     }
 
     @Test
