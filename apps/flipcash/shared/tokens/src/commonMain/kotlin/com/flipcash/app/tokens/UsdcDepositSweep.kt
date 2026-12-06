@@ -147,7 +147,21 @@ class UsdcDepositSweep(
 
             // The Dollars the account held before this swap, so a balance that was already there
             // doesn't pass for the deposit.
-            val preSweep = balancePoller.refreshedBalance(Mint.usdf)
+            // A read that fails ends this attempt before the swap: the USDC stays where it is and
+            // the next execute (the deposit screen's timer, or the next trigger) sweeps it.
+            val preSweep = try {
+                balancePoller.refreshedBalance(Mint.usdf)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                trace(
+                    tag = TAG,
+                    message = "USDF balance read before the swap failed; leaving the USDC for the next sweep: ${e.message}",
+                    type = TraceType.Error,
+                    error = e,
+                )
+                return@launch
+            }
 
             trace(tag = TAG, message = "Swapping $amount USDC to USDF", type = TraceType.Process)
 
@@ -244,7 +258,17 @@ class UsdcDepositSweep(
                             val floor = watch.reportedAt?.let { maxOf(it, next.preSweep) } ?: next.preSweep
                             if (current <= floor) break
                             watch.pending.removeFirst()
-                            watch.reportedAt = current
+                            // The rise this credit accounts for is its own USDC (about 1:1 with the
+                            // Dollars it becomes) and no more, so a rise that covers two credits
+                            // leaves the second one's share for the next pass of this loop. Unless the rise
+                            // is under 1.5x the credit, which is one credit that landed a little
+                            // over or under its USDC: that takes the whole rise.
+                            val rise = current.quarks - floor.quarks
+                            watch.reportedAt = if (rise * 2 >= next.usdcMicros * 3) {
+                                Fiat(floor.quarks + next.usdcMicros, current.currencyCode)
+                            } else {
+                                current
+                            }
                             _swept.tryEmit(SweptDeposit(owner = owner, usdcMicros = next.usdcMicros, observedAt = next.observedAt))
                         }
                     }
