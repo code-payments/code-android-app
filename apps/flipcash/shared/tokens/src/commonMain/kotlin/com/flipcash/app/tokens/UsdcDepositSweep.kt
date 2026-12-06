@@ -297,6 +297,18 @@ class UsdcDepositSweep(
         true
     }
 
+    /**
+     * Pauses for the background: ends a sweep that is still looking for USDC, and leaves every
+     * watch for a credit as it is, with its pending deposits. A watch asks nothing while the app is
+     * hidden ([foreground]) and carries on when it returns, so a deposit swept just before the user
+     * left still gets its bill. It ends only when the wait settles or on [cancel].
+     */
+    fun pause() {
+        activeJob?.cancel()
+        activeJob = null
+    }
+
+    /** Stops the sweep and every watch, dropping what they owe: a logout or an account switch. */
     fun cancel() {
         // The sweep and every credit watch it started.
         scope.coroutineContext[Job]?.cancelChildren()

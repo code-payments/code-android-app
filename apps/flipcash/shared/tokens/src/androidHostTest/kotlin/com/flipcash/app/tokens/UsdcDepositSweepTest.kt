@@ -601,6 +601,44 @@ class UsdcDepositSweepTest {
     }
 
     @Test
+    fun `pausing for the background keeps the owed credit, and the watch reports it on return`() = runWatchTest {
+        val swept = collectSwept()
+        waitLive = true
+        readBalanceLive()
+        balanceNow = Fiat.Zero
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        advance(100) // swept; the credit has not shown
+
+        appForeground.value = false
+        sweep.pause()
+        advance(5_000)
+        balanceNow = Fiat(1_000_000L, CurrencyCode.USD) // the credit lands while the app is hidden
+        advance(5_000)
+        assertEquals(emptyList(), swept) // nothing is asked while hidden
+
+        appForeground.value = true
+        advance(100)
+
+        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
+    }
+
+    @Test
+    fun `pausing stops a sweep that is still looking for USDC`() = runWatchTest {
+        stubNoUsdcAccount()
+        sweep.execute(owner)
+        advance(5)
+        sweep.pause()
+        val looks = 3
+        advance(1_000)
+
+        coVerify(atMost = looks) { accountController.getAccount(any(), any(), any()) }
+        coVerify(exactly = 0) { transactionOperations.swapUsdc(any(), any()) }
+    }
+
+    @Test
     fun `a watch for the credit does not keep the next sweep from running`() = runWatchTest {
         waitLive = true
         balanceNow = Fiat.Zero

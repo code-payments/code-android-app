@@ -379,7 +379,7 @@ class RealSessionController @Inject constructor(
         // Reopens the pass for the next return to the foreground, which is what it is for.
         foregroundRefreshed.set(false)
         stopPolling()
-        depositDelegate.cancelSweep()
+        depositDelegate.pauseSweep()
         billingClient.disconnect()
 
         toastController.clear()

@@ -40,10 +40,11 @@ class DepositDelegateTest {
     }
 
     @Test
-    fun `pausing for the background stops the sweep and leaves the wait armed`() {
-        delegate.cancelSweep()
+    fun `pausing for the background keeps the credit watch and leaves the wait armed`() {
+        delegate.pauseSweep()
 
-        verify(exactly = 1) { sweep.cancel() }
+        verify(exactly = 1) { sweep.pause() }
+        verify(exactly = 0) { sweep.cancel() }
         verify(exactly = 0) { wait.reset() }
     }
 }

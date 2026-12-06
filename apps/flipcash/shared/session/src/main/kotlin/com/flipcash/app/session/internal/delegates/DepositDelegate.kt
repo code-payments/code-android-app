@@ -105,14 +105,26 @@ class DepositDelegate @Inject constructor(
         }
     }
 
+    /**
+     * Stops the sweep and the watch for its credit, for good: a logout or an account switch.
+     */
     fun cancelSweep() {
         usdcSweep.cancel()
     }
 
     /**
+     * Pauses for the background: stops a sweep that is still looking for USDC, and keeps the watch
+     * for a credit that is owed. The watch asks nothing while the app is hidden and goes on when it
+     * returns, so a deposit swept just before the user left still gets its bill.
+     */
+    fun pauseSweep() {
+        usdcSweep.pause()
+    }
+
+    /**
      * Ends the signed-in account's deposit for a logout or an account switch: stops the sweep and
      * drops the armed wait and any bill not yet put in the wallet, which belong to that account
-     * and not to whoever signs in next. A lifecycle pause calls [cancelSweep] alone.
+     * and not to whoever signs in next. A lifecycle pause calls [pauseSweep] alone.
      */
     fun endSession() {
         cancelSweep()
