@@ -1,6 +1,8 @@
 package com.flipcash.app.core.backup
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -51,6 +53,8 @@ class AccessKeyBackupCoordinator(
         val isGroupsRootIdle: Boolean = false,
         val hasOpenPresentation: Boolean = true,
         val settlingHolds: Int = 0,
+        /** Bumped each time [open] switches accounts, so a late read or write can tell it is stale. */
+        internal val generation: Int = 0,
     ) {
         /** Whether the account is owed the prompt now (A2). */
         val isEligible: Boolean get() = AccessKeyBackupPolicy.isEligible(record)
@@ -100,6 +104,7 @@ class AccessKeyBackupCoordinator(
         _state.update {
             evaluate(
                 it.copy(
+                    generation = it.generation + 1,
                     owner = owner,
                     record = record,
                     isPresenting = false,
@@ -121,20 +126,28 @@ class AccessKeyBackupCoordinator(
         }
     }
 
-    /** Latches funding from a balance update. */
-    fun balanceDidChange(holdsBalance: Boolean) {
-        var written: Pair<String, AccessKeyBackupRecord>? = null
-        _state.update {
-            written = null
-            val updated = AccessKeyBackupPolicy.funded(it.record, holdsBalance)
-            if (updated == it.record || updated == null || it.owner == null) {
-                it
-            } else {
-                written = it.owner to updated
-                evaluate(it.copy(record = updated))
+    /**
+     * Latches funding from a balance update. The record is stored before the state moves, so a
+     * prompt never presents for a latch that a kill would lose; a failed write leaves the account
+     * as it was.
+     */
+    suspend fun balanceDidChange(holdsBalance: Boolean) {
+        val current = _state.value
+        val owner = current.owner ?: return
+        val updated = AccessKeyBackupPolicy.funded(current.record, holdsBalance) ?: return
+        if (updated == current.record) return
+        val generation = current.generation
+        scope.async {
+            if (!write(owner, updated)) return@async
+            _state.update {
+                val latched = AccessKeyBackupPolicy.funded(it.record, holdsBalance)
+                if (it.generation != generation || latched == null || latched == it.record) {
+                    it
+                } else {
+                    evaluate(it.copy(record = latched))
+                }
             }
-        }
-        written?.let { (owner, record) -> persist(owner, record) }
+        }.await()
     }
 
     /**
@@ -158,24 +171,26 @@ class AccessKeyBackupCoordinator(
     }
 
     /**
-     * The Access Key was backed up. The record is written at once so a kill during the success
-     * state does not lose it.
+     * The Access Key was backed up. The record is stored before the account moves to backed up, so
+     * a kill during the success state does not lose it, and the "Access Key Backed Up" event only
+     * follows a stored record. Returns whether the account no longer owes a backup: false when the
+     * write failed or no account is open, true when it was already backed up.
      */
-    fun recordBackup(method: AccessKeyBackupMethod) {
-        var written: String? = null
-        _state.update {
-            written = null
-            if (!it.owesBackup || it.owner == null) {
-                it
-            } else {
-                written = it.owner
-                it.copy(record = AccessKeyBackupRecord.BackedUp)
+    suspend fun recordBackup(method: AccessKeyBackupMethod): Boolean {
+        val current = _state.value
+        val owner = current.owner ?: return false
+        if (!current.owesBackup) return true
+        val generation = current.generation
+        return scope.async {
+            if (!write(owner, AccessKeyBackupRecord.BackedUp)) return@async false
+            var moved = false
+            _state.update {
+                moved = it.generation == generation && it.owesBackup
+                if (moved) it.copy(record = AccessKeyBackupRecord.BackedUp) else it
             }
-        }
-        written?.let {
-            persist(it, AccessKeyBackupRecord.BackedUp)
-            _backups.tryEmit(method)
-        }
+            if (moved) _backups.tryEmit(method)
+            moved || _state.value.let { it.generation == generation && !it.owesBackup }
+        }.await()
     }
 
     /** The prompt finished its success state and leaves; push asks wait for the next foreground. */
@@ -217,8 +232,14 @@ class AccessKeyBackupCoordinator(
         owner?.let { scope.launch { store.overwrite(it, record) } }
     }
 
-    private fun persist(owner: String, record: AccessKeyBackupRecord) {
-        scope.launch { store.write(owner, record) }
+    /** Stores [record]; false when the store failed. */
+    private suspend fun write(owner: String, record: AccessKeyBackupRecord): Boolean = try {
+        store.write(owner, record)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     private fun evaluate(state: State): State {

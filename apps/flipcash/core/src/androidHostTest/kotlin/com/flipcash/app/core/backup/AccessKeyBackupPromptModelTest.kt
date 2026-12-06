@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccessKeyBackupPromptModelTest {
 
-    private class Harness(var writes: Boolean = true) {
+    private class Harness(var writes: Boolean = true, var recorded: Boolean = true) {
         val backups = mutableListOf<AccessKeyBackupMethod>()
         val pauses = mutableListOf<Long>()
         var finishedCount = 0
@@ -34,6 +34,7 @@ class AccessKeyBackupPromptModelTest {
                 backedUp = {
                     backups += it
                     statesAtBackup += model.state.value.buttonState
+                    recorded
                 },
                 finished = { finishedCount++ },
                 pause = { pauses += it },
@@ -42,7 +43,8 @@ class AccessKeyBackupPromptModelTest {
         }
     }
 
-    private fun TestScope.harness(writes: Boolean = true) = Harness(writes).also { it.build() }
+    private fun TestScope.harness(writes: Boolean = true, recorded: Boolean = true) =
+        Harness(writes, recorded).also { it.build() }
 
     @Test
     fun `A4 - a successful save records photos and plays the success state`() = runTest {
@@ -83,7 +85,7 @@ class AccessKeyBackupPromptModelTest {
         val h = Harness()
         val model = AccessKeyBackupPromptModel(
             writeImage = { error("insert failed") },
-            backedUp = { h.backups += it },
+            backedUp = { h.backups += it; true },
             finished = { h.finishedCount++ },
             pause = { },
         )
@@ -144,7 +146,7 @@ class AccessKeyBackupPromptModelTest {
         val h = Harness()
         val model = AccessKeyBackupPromptModel(
             writeImage = { h.writeCount++; true },
-            backedUp = { h.backups += it },
+            backedUp = { h.backups += it; true },
             finished = { h.finishedCount++ },
             pause = { kotlinx.coroutines.delay(it) },
         )
@@ -259,7 +261,7 @@ class AccessKeyBackupPromptModelTest {
         val h = Harness()
         val model = AccessKeyBackupPromptModel(
             writeImage = { h.writeCount++; true },
-            backedUp = { h.backups += it },
+            backedUp = { h.backups += it; true },
             finished = { h.finishedCount++ },
             pause = { kotlinx.coroutines.delay(it) },
         )
@@ -273,5 +275,28 @@ class AccessKeyBackupPromptModelTest {
 
         assertEquals(1, h.writeCount)
         assertEquals(1, h.finishedCount)
+    }
+
+    @Test
+    fun `A1 - a backup that was not stored keeps the prompt up and the button live`() = runTest {
+        val h = harness(recorded = false)
+
+        h.model.saveTapped()
+
+        assertEquals(ButtonState.Normal, h.model.state.value.buttonState)
+        assertEquals(0, h.finishedCount)
+        assertEquals(emptyList<Long>(), h.pauses)
+    }
+
+    @Test
+    fun `A1 - a screenshot whose backup was not stored plays no success state and takes input again`() = runTest {
+        val h = harness(recorded = false)
+
+        h.model.screenshotTaken()
+        h.model.screenshotTaken()
+
+        assertEquals(2, h.backups.size)
+        assertEquals(0, h.finishedCount)
+        assertEquals(ButtonState.Normal, h.model.state.value.buttonState)
     }
 }

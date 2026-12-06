@@ -14,13 +14,14 @@ import kotlinx.coroutines.flow.update
  *
  * @param writeImage Saves the Access Key image to Photos; true when it was written. It reports its
  * own failure to the user.
- * @param backedUp Called as soon as the backup exists, before the success state plays.
+ * @param backedUp Records the backup before the success state plays; true when the account no longer
+ * owes one. False means it was not stored, and the prompt stays up with the button live again.
  * @param finished Called when the success state ends and the prompt can leave.
  * @param pause Waits for the given milliseconds; injected so tests don't sit through the waits.
  */
 class AccessKeyBackupPromptModel(
     private val writeImage: suspend () -> Boolean,
-    private val backedUp: (AccessKeyBackupMethod) -> Unit,
+    private val backedUp: suspend (AccessKeyBackupMethod) -> Boolean,
     private val finished: () -> Unit,
     private val pause: suspend (milliseconds: Long) -> Unit = { delay(it) },
 ) {
@@ -61,7 +62,10 @@ class AccessKeyBackupPromptModel(
     suspend fun screenshotTaken() {
         if (!acceptsInput) return
         isAwaitingScreenshotSuccess = true
-        backedUp(AccessKeyBackupMethod.Screenshot)
+        if (!backedUp(AccessKeyBackupMethod.Screenshot)) {
+            isAwaitingScreenshotSuccess = false
+            return
+        }
         pause(ScreenshotSettleMilliseconds)
         if (!isActive && !hasLeft) {
             val waiter = CompletableDeferred<Unit>()
@@ -126,7 +130,11 @@ class AccessKeyBackupPromptModel(
     }
 
     private suspend fun succeed(method: AccessKeyBackupMethod) {
-        backedUp(method)
+        _state.update { it.copy(buttonState = ButtonState.Loading) }
+        if (!backedUp(method)) {
+            _state.update { it.copy(buttonState = ButtonState.Normal) }
+            return
+        }
         showSuccess()
     }
 

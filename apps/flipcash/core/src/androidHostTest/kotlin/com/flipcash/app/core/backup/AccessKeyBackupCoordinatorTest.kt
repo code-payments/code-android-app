@@ -1,6 +1,9 @@
 package com.flipcash.app.core.backup
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -28,7 +31,13 @@ class AccessKeyBackupCoordinatorTest {
             return migrated
         }
 
+        /** Held open by a test to check what moves before the write completes. */
+        var gate: CompletableDeferred<Unit>? = null
+        var failWrites = false
+
         override suspend fun write(owner: String, record: AccessKeyBackupRecord) {
+            gate?.await()
+            if (failWrites) throw IllegalStateException("disk full")
             if (records[owner] == AccessKeyBackupRecord.BackedUp) return
             writes++
             records[owner] = record
@@ -347,5 +356,90 @@ class AccessKeyBackupCoordinatorTest {
         assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
         assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
         assertFalse(coordinator.state.value.isPresenting)
+    }
+
+    // A1 (write-then-transition)
+
+    @Test
+    fun `the backup is not reported until its write completes`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        val events = mutableListOf<AccessKeyBackupMethod>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { coordinator.backups.collect { events += it } }
+        val gate = CompletableDeferred<Unit>().also { store.gate = it }
+
+        val result = async(UnconfinedTestDispatcher(testScheduler)) { coordinator.recordBackup(AccessKeyBackupMethod.Photos) }
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, coordinator.record)
+        assertTrue(events.isEmpty())
+        assertFalse(result.isCompleted)
+
+        gate.complete(Unit)
+
+        assertTrue(result.await())
+        assertEquals(AccessKeyBackupRecord.BackedUp, coordinator.record)
+        assertEquals(listOf(AccessKeyBackupMethod.Photos), events)
+        collector.cancel()
+    }
+
+    @Test
+    fun `a failed write leaves the account owing a backup and sends no event`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        val events = mutableListOf<AccessKeyBackupMethod>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { coordinator.backups.collect { events += it } }
+        store.failWrites = true
+
+        assertFalse(coordinator.recordBackup(AccessKeyBackupMethod.Photos))
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, coordinator.record)
+        assertTrue(events.isEmpty())
+        collector.cancel()
+    }
+
+    @Test
+    fun `the funded latch moves the account only after its write completes`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        val gate = CompletableDeferred<Unit>().also { store.gate = it }
+
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) { coordinator.balanceDidChange(holdsBalance = true) }
+
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+        assertFalse(coordinator.isPresenting)
+
+        gate.complete(Unit)
+        job.join()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, coordinator.record)
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `a failed latch write does not present the prompt`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        store.failWrites = true
+
+        coordinator.balanceDidChange(holdsBalance = true)
+
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `an account that is already backed up reports success without a second event`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.BackedUp)
+        coordinator.openOwner()
+        val events = mutableListOf<AccessKeyBackupMethod>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { coordinator.backups.collect { events += it } }
+
+        assertTrue(coordinator.recordBackup(AccessKeyBackupMethod.Photos))
+
+        assertTrue(events.isEmpty())
+        collector.cancel()
     }
 }
