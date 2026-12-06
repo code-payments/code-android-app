@@ -98,6 +98,17 @@ class CollectionTopUpLocks @Inject constructor() {
         val lock = guard.withLock { locks.getOrPut(requestId) { Mutex() } }
         return lock.withLock { block() }
     }
+
+    /** Runs [block] when no flow holds [requestId]'s lock; null, without waiting, when one does. */
+    suspend fun <T> tryWithLock(requestId: ID, block: suspend () -> T): T? {
+        val lock = guard.withLock { locks.getOrPut(requestId) { Mutex() } }
+        if (!lock.tryLock()) return null
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+        }
+    }
 }
 
 /**
@@ -169,8 +180,7 @@ class CollectionTopUp @Inject constructor(
      * all: a short delivery still clears, and the replan after it asks before any further top-up.
      */
     private suspend fun settle(requestId: ID, record: PendingTopUpRecord, owner: AccountCluster): TopUpResult {
-        val landedMicros = record.usdCents * MICROS_PER_CENT * LANDED_PERCENT / 100
-        if (dollarsMicros() >= record.baselineDollarsMicros + landedMicros) {
+        if (record.landedIn(dollarsMicros())) {
             store.clearPendingTopUp(requestId)
             return TopUpResult.Landed
         }
@@ -216,9 +226,6 @@ class CollectionTopUp @Inject constructor(
     private suspend fun refreshBalances(): Boolean = boundedOrSkip { tokenCoordinator.update() }
 
     private companion object {
-        const val MICROS_PER_CENT = 10_000L
-        const val LANDED_PERCENT = 98L
-
         /** A sweep usually lands in seconds; this waits about a minute before calling it pending. */
         const val SWEEP_CHECKS = 30
 
@@ -229,3 +236,10 @@ class CollectionTopUp @Inject constructor(
         val DELIVERY_WAIT = 300.seconds + PAY_PATH_DEADLINE
     }
 }
+
+private const val MICROS_PER_CENT = 10_000L
+private const val LANDED_PERCENT = 98L
+
+/** Whether a Dollars balance of [dollarsMicros] shows this top-up landed: its baseline plus 98% of the order, as iOS checks. */
+internal fun PendingTopUpRecord.landedIn(dollarsMicros: Long): Boolean =
+    dollarsMicros >= baselineDollarsMicros + usdCents * MICROS_PER_CENT * LANDED_PERCENT / 100

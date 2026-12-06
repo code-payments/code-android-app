@@ -63,6 +63,7 @@ class AccessKeyBackupCoordinator(
     private val store: AccessKeyBackupStore,
     private val scope: CoroutineScope,
     private val holdStore: AccessKeyHoldStore = MemoryHoldStore(),
+    private val topUps: AccessKeyTopUpCheck = AccessKeyTopUpCheck { _, _ -> KeptTopUp.None },
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
 
@@ -462,20 +463,24 @@ class AccessKeyBackupCoordinator(
         holdLock.withLock { armDeadline() }
     }
 
-    private suspend fun resolveHold(owner: String, generation: Int, hold: AccessKeyHoldRecord, until: Long?) {
+    private suspend fun resolveHold(owner: String, generation: Int, asked: AccessKeyHoldRecord, until: Long?) {
+        var hold = asked
         val resolution = if (hold.paid || hold.charge != Charge.Authorized) {
             // What the device saw settles it; the server can only say the same or "paid".
             if (hold.paid) Resolution.Paid else Resolution.NotCharged
         } else {
             val facts = holdSource?.let { source -> fetch(until) { source.requestFacts(owner, hold.requestId) } }
                 ?: RequestFacts.Unknown
-            val topUpPending = fetch(until) { holdStore.hasPendingTopUp(owner, hold.requestId) } ?: true
+            // A check that fails or runs out of time can't rule a top-up out, so it reads as pending.
+            val kept = fetch(until) { topUps.check(owner, hold.requestId) } ?: KeptTopUp.Pending
+            if (kept is KeptTopUp.Landed) hold = landTopUp(owner, generation, hold, kept.observedAtMillis, until) ?: return
             AccessKeyFunding.resolve(
                 intentStatus = facts.intentStatus,
                 payerRecordPaid = facts.payerRecordPaid,
                 charge = hold.charge,
                 requestState = facts.requestState,
-                topUpPending = topUpPending,
+                // Pending keeps the deadline from running for as long as the top-up stays unsettled.
+                topUpPending = kept == KeptTopUp.Pending,
                 sinceAnchor = (now() - hold.anchorAtMillis).milliseconds,
             )
         }
@@ -501,6 +506,34 @@ class AccessKeyBackupCoordinator(
             true
         }
         if (resolved) save(owner, generation, hold.requestId, until)
+    }
+
+    /**
+     * Moves [hold]'s anchor to [landedAt], when its kept top-up was seen landing (spec step 3), so
+     * its deadline runs from then. The check has already cleared the record, so the move is made
+     * even when the hold changed since it was read. Returns the moved hold to resolve, or null when
+     * it changed (its own change settles it) or is no longer open.
+     */
+    private suspend fun landTopUp(
+        owner: String,
+        generation: Int,
+        hold: AccessKeyHoldRecord,
+        landedAt: Long,
+        until: Long?,
+    ): AccessKeyHoldRecord? {
+        var unchanged = false
+        val moved = holdLock.withLock {
+            val state = _state.value
+            val latest = state.holds.firstOrNull { it.requestId == hold.requestId }
+            if (state.generation != generation || latest == null || !latest.isOpen) return@withLock null
+            unchanged = latest == hold
+            val moved = latest.copy(anchorAtMillis = maxOf(latest.anchorAtMillis, landedAt))
+            if (!replaceHold(generation, moved, bumpEpoch = true)) return@withLock null
+            armDeadline()
+            moved
+        } ?: return null
+        save(owner, generation, hold.requestId, until)
+        return moved.takeIf { unchanged }
     }
 
     /**

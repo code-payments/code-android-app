@@ -17,7 +17,6 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -156,20 +155,5 @@ class DataStoreCollectionFundingStoreTest {
 
         store.removeHold("aa01", hexRequest)
         assertEquals(listOf(resolved), store.holds("aa01"))
-    }
-
-    @Test
-    fun `a hold sees the pending top-up for its request`() = runTest {
-        assertFalse(store.hasPendingTopUp("aa01", hexRequest))
-
-        store.putPendingTopUp(requestId, PendingTopUpRecord("order-1", 500, 0, first.from))
-
-        assertTrue(store.hasPendingTopUp("aa01", hexRequest))
-        assertFalse(store.hasPendingTopUp("aa01", "05".repeat(32)))
-    }
-
-    @Test
-    fun `a hold for an account that is not signed in counts its top-up as pending`() = runTest {
-        assertTrue(store.hasPendingTopUp("bb02", hexRequest))
     }
 }

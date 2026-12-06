@@ -624,7 +624,6 @@ class AccessKeyBackupCoordinatorTest {
 
     private class FakeHoldStore : AccessKeyHoldStore {
         val stored = mutableMapOf<String, MutableMap<String, AccessKeyHoldRecord>>()
-        val pendingTopUps = mutableSetOf<String>()
 
         /** Every call suspends until cancelled, as a wedged disk would. */
         var hang = false
@@ -644,12 +643,27 @@ class AccessKeyBackupCoordinatorTest {
             stored[owner]?.remove(requestId)
         }
 
-        override suspend fun hasPendingTopUp(owner: String, requestId: String): Boolean {
-            if (hang) awaitCancellation()
-            return requestId in pendingTopUps
-        }
-
         fun of(owner: String) = stored[owner].orEmpty().values.toList()
+    }
+
+    /**
+     * The top-ups kept per request. A landed or failed one is cleared once it is reported, as the
+     * real check clears its record.
+     */
+    private class FakeTopUps : AccessKeyTopUpCheck {
+        val kept = mutableMapOf<String, KeptTopUp>()
+        var checks = 0
+
+        /** Every check suspends until cancelled, as a wedged balance fetch would. */
+        var hang = false
+
+        override suspend fun check(owner: String, requestId: String): KeptTopUp {
+            checks++
+            if (hang) awaitCancellation()
+            val top = kept[requestId] ?: return KeptTopUp.None
+            if (top != KeptTopUp.Pending) kept.remove(requestId)
+            return top
+        }
     }
 
     /** The server: every request open and unpaid, no feed items and empty holdings, until set. */
@@ -694,6 +708,7 @@ class AccessKeyBackupCoordinatorTest {
         val store: MemoryStore = MemoryStore(startedInGroupMoney = true),
         val holds: FakeHoldStore = FakeHoldStore(),
         val source: FakeSource = FakeSource(),
+        val topUps: FakeTopUps = FakeTopUps(),
     ) {
         private var scope = TestScope(UnconfinedTestDispatcher(test.testScheduler))
         var coordinator = make()
@@ -703,6 +718,7 @@ class AccessKeyBackupCoordinatorTest {
             store = store,
             scope = scope,
             holdStore = holds,
+            topUps = topUps,
             now = { Epoch + test.testScheduler.currentTime },
         ).also { it.setHoldSource(source) }
 
@@ -820,7 +836,7 @@ class AccessKeyBackupCoordinatorTest {
         val rig = rig()
         rig.launch()
         assertNotNull(rig.coordinator.beginHold("r1")).anchor()
-        rig.holds.pendingTopUps += "r1"
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
 
         rig.kill()
         rig.launch()
@@ -829,7 +845,7 @@ class AccessKeyBackupCoordinatorTest {
 
         val resumed = assertNotNull(rig.coordinator.beginHold("r1"))
         resumed.anchor()
-        rig.holds.pendingTopUps -= "r1"
+        rig.topUps.kept.remove("r1")
         resumed.paid()
         resumed.release()
         passCheckDelay()
@@ -843,7 +859,7 @@ class AccessKeyBackupCoordinatorTest {
         val rig = rig()
         rig.launch()
         assertNotNull(rig.coordinator.beginHold("r1")).anchor()
-        rig.holds.pendingTopUps += "r1"
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
 
         rig.kill()
         rig.launch()
@@ -867,7 +883,7 @@ class AccessKeyBackupCoordinatorTest {
         val rig = rig()
         rig.launch()
         assertNotNull(rig.coordinator.beginHold("r1")).anchor()
-        rig.holds.pendingTopUps += "r1"
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
 
         rig.kill()
         rig.source.facts["r1"] = RequestFacts(IntentStatus.AlreadyPaid, payerRecordPaid = true, RequestState.Open)
@@ -1063,9 +1079,9 @@ class AccessKeyBackupCoordinatorTest {
         val rig = rig()
         rig.launch(safeScreen = false)
         val hold = assertNotNull(rig.coordinator.beginHold("r1"))
-        rig.holds.pendingTopUps += "r1"
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
         hold.anchor() // the top-up landed
-        rig.holds.pendingTopUps -= "r1"
+        rig.topUps.kept.remove("r1")
         rig.source.balances[owner] = listOf(5_000_000uL)
         hold.release() // the send failed
 
@@ -1107,7 +1123,7 @@ class AccessKeyBackupCoordinatorTest {
         val rig = rig()
         rig.launch()
         assertNotNull(rig.coordinator.beginHold("r1")).anchor()
-        rig.holds.pendingTopUps += "r1"
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
 
         rig.kill()
         pass(30.minutes)
@@ -1119,7 +1135,7 @@ class AccessKeyBackupCoordinatorTest {
 
         val resumed = assertNotNull(rig.coordinator.beginHold("r1"))
         resumed.anchor()
-        rig.holds.pendingTopUps -= "r1"
+        rig.topUps.kept.remove("r1")
         rig.source.balances[owner] = listOf(0uL)
         resumed.paid()
         resumed.release()
@@ -1135,12 +1151,12 @@ class AccessKeyBackupCoordinatorTest {
         rig.launch()
         val hold = assertNotNull(rig.coordinator.beginHold("r1"))
         hold.anchor()
-        rig.holds.pendingTopUps += "r1"
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
 
         pass(12.minutes)
         assertTrue(rig.held)
         hold.anchor() // landed
-        rig.holds.pendingTopUps -= "r1"
+        rig.topUps.kept.remove("r1")
         rig.coordinator.balanceDidChange(holdsBalance = true)
         rig.coordinator.balanceDidChange(holdsBalance = false)
         hold.paid()
@@ -1280,6 +1296,89 @@ class AccessKeyBackupCoordinatorTest {
         pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
         assertTrue(charged.isCompleted, "charged() took longer than one timeout")
         hold.release()
+    }
+
+    @Test
+    fun `item 9 - a charge answers within one timeout when the top-up check never answers`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.source.hang = true
+        rig.holds.hang = true
+        rig.topUps.hang = true
+
+        // The server, the top-up check and the resolution write share the charge's one budget.
+        val charged = async { hold.charged(AccessKeyFunding.Charge.Authorized) }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(charged.isCompleted, "charged() took longer than one timeout")
+        assertTrue(rig.held, "a top-up check that never answered reads as still pending")
+        hold.release()
+    }
+
+    // Spec step 3, "Timed out": a top-up kept after its flow ended is settled at each resolve attempt.
+
+    @Test
+    fun `step 3 - an abandoned top-up that lands moves the anchor to the landing`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
+        hold.release() // the flow ended before the top-up landed
+        pass(30.minutes)
+        rig.coordinator.appDidBecomeActive()
+        assertTrue(rig.held, "a pending top-up holds the deadline")
+
+        val landedAt = Epoch + testScheduler.currentTime
+        rig.topUps.kept["r1"] = KeptTopUp.Landed(landedAt)
+        rig.coordinator.appDidBecomeActive()
+        assertEquals(landedAt, rig.holds.of(owner).single().anchorAtMillis)
+        assertNull(rig.holds.of(owner).single().resolution, "the landing starts a new window")
+
+        pass(AccessKeyFunding.HoldTimeout - 1.seconds)
+        assertTrue(rig.held)
+        pass(2.seconds)
+        assertEquals(AccessKeyFunding.Resolution.TimedOut, rig.holds.of(owner).single().resolution)
+        passCheckDelay()
+        assertFalse(rig.held)
+    }
+
+    @Test
+    fun `step 3 - an abandoned top-up whose order failed stops holding the deadline`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
+        hold.release()
+        pass(30.minutes)
+        rig.coordinator.appDidBecomeActive()
+        assertTrue(rig.held, "a pending top-up holds the deadline")
+
+        rig.topUps.kept["r1"] = KeptTopUp.Failed
+        rig.coordinator.appDidBecomeActive()
+        assertEquals(AccessKeyFunding.Resolution.TimedOut, rig.holds.of(owner).single().resolution)
+        passCheckDelay()
+        assertFalse(rig.held)
+    }
+
+    @Test
+    fun `step 3 - a pending top-up is checked again at each resolve attempt`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
+        hold.release()
+        pass(30.minutes)
+        val before = rig.topUps.checks
+
+        rig.coordinator.appDidBecomeActive()
+        rig.coordinator.requestDidRefresh("r1")
+
+        assertEquals(before + 2, rig.topUps.checks)
+        assertTrue(rig.held)
     }
 
     @Test

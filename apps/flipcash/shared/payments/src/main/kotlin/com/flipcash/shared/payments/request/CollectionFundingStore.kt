@@ -17,7 +17,6 @@ import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.core.ID
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.base58
-import com.getcode.utils.base58 as base58Owner
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -84,7 +83,7 @@ interface CollectionFundingStore {
 /**
  * [CollectionFundingStore] in a preferences file, per account, as the chat's stores are. It also
  * keeps the Access Key prompt's holds, beside the pending top-ups they wait on, under the owner the
- * coordinator opened ([holdOwner], the account id in base58).
+ * coordinator opened (the account id in base58).
  */
 @OptIn(ExperimentalStdlibApi::class)
 @Singleton
@@ -92,7 +91,6 @@ internal class DataStoreCollectionFundingStore(
     private val dataStore: DataStore<Preferences>,
     private val owners: Flow<String?>,
     private val currentOwner: () -> String?,
-    private val holdOwner: () -> String? = currentOwner,
 ) : CollectionFundingStore, AccessKeyHoldStore {
 
     @Inject
@@ -102,7 +100,6 @@ internal class DataStoreCollectionFundingStore(
         ),
         owners = userManager.state.map { it.accountId?.hexEncodedString() },
         currentOwner = { userManager.accountId?.hexEncodedString() },
-        holdOwner = { userManager.accountId?.base58Owner },
     )
 
     private val data: Flow<Preferences>
@@ -173,13 +170,6 @@ internal class DataStoreCollectionFundingStore(
 
     override suspend fun removeHold(owner: String, requestId: String) {
         dataStore.edit { it.remove(holdKey(owner, requestId)) }
-    }
-
-    /** True when [owner] is no longer signed in, so a hold for an account it can't read keeps holding. */
-    override suspend fun hasPendingTopUp(owner: String, requestId: String): Boolean {
-        if (holdOwner() != owner) return true
-        val hex = currentOwner() ?: return true
-        return data.first()[stringPreferencesKey("top-up-$hex-$requestId")] != null
     }
 
     private fun holdKeyPrefix(owner: String) = "access-key-hold-$owner-"

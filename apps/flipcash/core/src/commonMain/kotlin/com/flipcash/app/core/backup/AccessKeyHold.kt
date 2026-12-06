@@ -42,9 +42,33 @@ interface AccessKeyHoldStore {
     suspend fun holds(owner: String): List<AccessKeyHoldRecord>
     suspend fun putHold(owner: String, hold: AccessKeyHoldRecord)
     suspend fun removeHold(owner: String, requestId: String)
+}
 
-    /** Whether a top-up ordered for [requestId] has no known outcome yet; true when unsure. */
-    suspend fun hasPendingTopUp(owner: String, requestId: String): Boolean
+/**
+ * Settles a top-up kept for a hold's request when its outcome is now known (spec step 3, "Timed
+ * out"): the hold asks at each resolve attempt, so a top-up whose flow ended before it landed or
+ * failed doesn't hold the deadline forever.
+ */
+fun interface AccessKeyTopUpCheck {
+    /**
+     * What became of the top-up kept for [requestId]. Once it answers [KeptTopUp.Landed] or
+     * [KeptTopUp.Failed] the record is already cleared; [KeptTopUp.Pending] when unsure.
+     */
+    suspend fun check(owner: String, requestId: String): KeptTopUp
+}
+
+sealed interface KeptTopUp {
+    /** No top-up is kept for the request. */
+    data object None : KeptTopUp
+
+    /** A top-up is kept and its outcome isn't known yet, or the check couldn't tell. */
+    data object Pending : KeptTopUp
+
+    /** Its Dollars arrived, as seen at [observedAtMillis]. */
+    data class Landed(val observedAtMillis: Long) : KeptTopUp
+
+    /** The order is known to have failed. */
+    data object Failed : KeptTopUp
 }
 
 /**
@@ -117,6 +141,4 @@ class MemoryHoldStore : AccessKeyHoldStore {
     override suspend fun removeHold(owner: String, requestId: String) {
         holds[owner] = holds[owner].orEmpty() - requestId
     }
-
-    override suspend fun hasPendingTopUp(owner: String, requestId: String): Boolean = false
 }

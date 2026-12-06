@@ -522,6 +522,9 @@ class TokenCoordinator @Inject constructor(
         updateTokens()
     }
 
+    /** Fetches every token account and applies the balances; false when the fetch failed, so [currentBalance] is as last read. */
+    suspend fun refresh(): Boolean = updateTokens()
+
     suspend fun updateTokenAccount(token: Token) = updateTokenAccount(token.address)
 
     suspend fun getHistoricalMarketCapData(
