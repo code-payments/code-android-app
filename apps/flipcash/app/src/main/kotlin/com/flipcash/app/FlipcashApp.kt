@@ -22,6 +22,8 @@ import com.flipcash.app.bills.share.TipCodePreviewCache
 import com.getcode.opencode.repositories.EventRepository
 import com.getcode.utils.trace
 import dev.bmcreations.phantom.connect.PhantomSdk
+import com.flipcash.app.auth.AccessKeyBackupSession
+import com.flipcash.app.core.backup.AccessKeyBackupForeground
 import dagger.Lazy
 import com.flipcash.app.messenger.LinkPreviewStartup
 import com.flipcash.app.notifications.NotificationChannels
@@ -66,6 +68,13 @@ class FlipcashApp : Application(), Configuration.Provider, SingletonImageLoader.
     @Inject
     lateinit var linkPreviewStartup: Lazy<LinkPreviewStartup>
 
+    /** Follows the signed-in account's Access Key backup record and balance. */
+    @Inject
+    lateinit var accessKeyBackupSession: Lazy<AccessKeyBackupSession>
+
+    @Inject
+    lateinit var accessKeyBackupForeground: Lazy<AccessKeyBackupForeground>
+
     @Inject
     lateinit var workerFactory: Lazy<HiltWorkerFactory>
 
@@ -89,6 +98,8 @@ class FlipcashApp : Application(), Configuration.Provider, SingletonImageLoader.
         startupScope.launch {
             NotificationChannels.createAll(this@FlipcashApp, NotificationManagerCompat.from(this@FlipcashApp))
             authManager.get().init()
+            accessKeyBackupSession.get().start()
+            accessKeyBackupForeground.get().start()
             eventRepository.get()
             preferredCurrencyController.get()
             linkPreviewStartup.get()

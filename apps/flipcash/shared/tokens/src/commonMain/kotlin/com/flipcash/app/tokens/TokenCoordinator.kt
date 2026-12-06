@@ -518,7 +518,16 @@ class TokenCoordinator @Inject constructor(
         prefs[mintPreferenceKey]?.let { Mint(it) }
     }
 
-    suspend fun update() = updateTokens()
+    suspend fun update() {
+        updateTokens()
+    }
+
+    /**
+     * Fetches the balances and answers whether the account holds anything, as [hasAnyBalance] does;
+     * null when the fetch failed, so the caller never decides on a balance cached before it.
+     */
+    suspend fun fetchHoldsAnyBalance(): Boolean? =
+        if (updateTokens()) _state.value.balances.values.any { it.isPositive } else null
 
     suspend fun updateTokenAccount(token: Token) = updateTokenAccount(token.address)
 
@@ -585,10 +594,11 @@ class TokenCoordinator @Inject constructor(
 
     // region Internal — Network updates
 
-    private suspend fun updateTokens() {
+    /** Fetches every token account and applies the balances; false when the fetch failed. */
+    private suspend fun updateTokens(): Boolean {
         val owner = cluster.value ?: awaitCluster() ?: run {
             trace(tag = TAG, message = "Cannot update tokens: no authenticated user", type = TraceType.Error)
-            return
+            return false
         }
 
         trace(tag = TAG, message = "Fetching all token accounts", type = TraceType.Process)
@@ -596,7 +606,7 @@ class TokenCoordinator @Inject constructor(
         // Batch-refresh metadata for all known mints in a single RPC call, hydrating memory and
         // Room so the build below hits warm caches. It needs nothing from the accounts fetch, so
         // the two round trips overlap; the build waits for both.
-        coroutineScope {
+        return coroutineScope {
             val metadataRefresh = launch { refreshAllMetadata() }
             tokenController.fetchPrimaryAccounts(owner).map { accounts ->
                 metadataRefresh.join()
@@ -620,6 +630,7 @@ class TokenCoordinator @Inject constructor(
                     if (current == TokenSyncState.Unknown) TokenSyncState.Unavailable else current
                 }
             }
+            .isSuccess
     }
 
     /**

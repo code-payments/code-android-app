@@ -28,8 +28,10 @@ import com.flipcash.core.resources.title_noGroupChats
 import com.flipcash.core.resources.title_noUnreadChats
 import com.flipcash.core.resources.title_tabChat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -137,6 +139,11 @@ fun ChatsScreenContent(
     // Select mode: a long press (with that chat) or Select Chats (with none) starts it.
     onStartSelection: (ChatId?) -> Unit = {},
     onToggleSelection: (ChatId) -> Unit = {},
+    // A notice such as "Notifications are off": the list's first row after the chips, so it scrolls
+    // with the chats. It is composed only while on screen, so whatever decides [showsNotice] has to be
+    // observed by the caller, outside the list.
+    showsNotice: Boolean = false,
+    notice: @Composable () -> Unit = {},
 ) {
     val chats = state.chats
     // Item 1 from the first frame, so the chips never flash on. Saveable, so the position (chips
@@ -157,7 +164,7 @@ fun ChatsScreenContent(
     val visible = state.visibleChats
     // Everything between the chips and the filler, in list order.
     val parkKeys: List<Any> = remember(state.chats, state.hasNoChatsAtAll, visible) {
-        listOf<Any>("archived") + when {
+        listOf<Any>("notice", "archived") + when {
             !chats.isLoaded() -> listOf("loading")
             state.hasNoChatsAtAll -> listOf("empty")
             visible.isEmpty() -> listOf("empty_filter")
@@ -242,11 +249,25 @@ fun ChatsScreenContent(
                 }
 
                 // Always emitted, so item 1 exists from the first composition (including while
-                // loading) and the parked position has a stable anchor; empty when there is no row.
-                // Its key never leaves the list, so animateItem only moves it; the row itself fades in
-                // and out inside the slot, while the rows below slide to make room or close the gap.
+                // loading) and the parked position has a stable anchor; empty when there is no
+                // notice. At rest the list parks on it, so a notice is the first row under the bar.
+                item(key = "notice", contentType = "notice") {
+                    Column(Modifier.animateItem().then(parkFiller.tracked("notice"))) {
+                        AnimatedVisibility(
+                            visible = showsNotice,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically(),
+                        ) {
+                            notice()
+                        }
+                    }
+                }
+
+                // Always emitted too, empty when there is no row. Its key never leaves the list, so
+                // animateItem only moves it; the row itself fades in and out inside the slot, while
+                // the rows below slide to make room or close the gap.
                 item(key = "archived", contentType = "archived") {
-                    Box(Modifier.animateItem().then(parkFiller.tracked("archived"))) {
+                    Column(Modifier.animateItem().then(parkFiller.tracked("archived"))) {
                         AnimatedVisibility(
                             visible = state.showsArchivedRow,
                             enter = fadeIn(),

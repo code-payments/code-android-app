@@ -11,6 +11,8 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import com.flipcash.app.featureflags.BetaFeature
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
+import com.flipcash.app.featureflags.isOffered
+import com.flipcash.shared.flags.BuildConfig
 import com.flipcash.libs.coroutines.DispatcherProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -25,10 +27,22 @@ import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
 
-internal class InternalFeatureFlagController @Inject constructor(
-    @ApplicationContext private val context: Context,
+internal class InternalFeatureFlagController(
+    private val context: Context,
     private val dispatchers: DispatcherProvider,
+    /** Whether this is a debug build; [FeatureFlag.debugOnly] flags exist only in one. */
+    private val isDebugBuild: Boolean,
 ) : FeatureFlagController {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        dispatchers: DispatcherProvider,
+    ) : this(context, dispatchers, BuildConfig.DEBUG)
+
+    /** The flags this build lists in Labs. */
+    private val offeredEntries: List<FeatureFlag<*>>
+        get() = FeatureFlag.availableEntries.filter { it.isOffered(isDebugBuild) }
 
     companion object {
         private val FeatureFlag<*>.booleanPreferenceKey
@@ -114,6 +128,7 @@ internal class InternalFeatureFlagController @Inject constructor(
     }
 
     override suspend fun get(flag: FeatureFlag<*>): Boolean {
+        if (!flag.isOffered(isDebugBuild)) return flag.defaultEnabled
         return betaFlags.data.map { prefs ->
             if (flag.launched) return@map flag.defaultEnabled
             if (flag.isOptionFlag) {
@@ -125,7 +140,7 @@ internal class InternalFeatureFlagController @Inject constructor(
     }
 
     override fun observe(): StateFlow<List<BetaFeature>> = betaFlags.data.map { prefs ->
-        FeatureFlag.availableEntries
+        offeredEntries
             .map { flag ->
                 if (flag.isOptionFlag) {
                     val option = prefs[flag.optionPreferenceKey] ?: flag.defaultOption
@@ -142,7 +157,7 @@ internal class InternalFeatureFlagController @Inject constructor(
     }.stateIn(
         dataScope,
         started = SharingStarted.Eagerly,
-        FeatureFlag.availableEntries
+        offeredEntries
             .map { flag ->
                 if (flag.isOptionFlag) {
                     BetaFeature(flag, enabled = flag.defaultEnabled, selectedOption = flag.defaultOption)
@@ -153,7 +168,7 @@ internal class InternalFeatureFlagController @Inject constructor(
     )
 
     override fun observe(flag: FeatureFlag<*>): StateFlow<Boolean> = betaFlags.data.map { prefs ->
-        if (flag.launched) return@map flag.defaultEnabled
+        if (!flag.isOffered(isDebugBuild) || flag.launched) return@map flag.defaultEnabled
         if (flag.isOptionFlag) {
             val option = prefs[flag.optionPreferenceKey] ?: flag.defaultOption
             return@map flag.options.find { it.key == option }?.isDisabled != true

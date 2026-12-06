@@ -162,7 +162,6 @@ private fun PermissionsPhaseFlowHost(
     val outerNavigator = LocalCodeNavigator.current
     val checker = LocalPermissionChecker.current
     val contactConfig = PermissionConfigs.contacts()
-    val notificationConfig = PermissionConfigs.notifications()
     val analytics = rememberAnalytics()
 
     val userManager = LocalUserManager.current
@@ -175,12 +174,8 @@ private fun PermissionsPhaseFlowHost(
     // preventing a stale recomposition from triggering a spurious BackedOutOfRoot exit.
     val resumeAt = remember(permissionsSteps.map { it::class }) {
         val contactsGranted = checker.isGranted(contactConfig.permission)
-        val notificationsGranted = !notificationConfig.requiresRuntimeRequest ||
-            checker.isGranted(notificationConfig.permission)
-        val notificationsAt = permissionsSteps.indexOf(OnboardingStep.NotificationPermission)
         when {
             !route.skipContacts && !contactsGranted -> 0
-            notificationsAt >= 0 && !notificationsGranted -> notificationsAt
             else -> permissionsSteps.size // all granted, or no steps to show
         }
     }
@@ -203,8 +198,8 @@ private fun PermissionsPhaseFlowHost(
                 }
 
                 FlowExitReason.BackedOutOfRoot -> {
-                    // All permissions already granted, or a Group Money new account, whose
-                    // permissions phase has no steps. Only the new account completes onboarding here.
+                    // The permissions phase has no steps to show (contacts are asked for in-app, and
+                    // the Notifications step is gone). Only a new account completes onboarding here.
                     if (route.skipNotifications) analytics.track(AccountEvents.completeOnboarding())
                     trace(tag = "Onboarding", message = "Onboarding complete (permissions already granted) — releasing to $home", type = TraceType.Process)
                     userManager?.set(AuthState.Ready)
@@ -254,7 +249,11 @@ internal fun resolvePostAccountRoute(
     skipContacts: Boolean = true,
 ): AppRoute? {
     return when (result) {
-        is OnboardingResult.ProceedToVerification,
+        is OnboardingResult.ProceedToVerification -> AppRoute.OnboardingFlow(
+            phase = AppRoute.OnboardingFlow.Phase.Permissions,
+            skipContacts = skipContacts,
+            skipNotifications = true, // new account: releasing to home completes onboarding
+        )
         OnboardingResult.LoggedIn -> AppRoute.OnboardingFlow(
             phase = AppRoute.OnboardingFlow.Phase.Permissions,
             skipContacts = skipContacts,
@@ -282,6 +281,7 @@ private fun FlowNavigator<OnboardingStep, OnboardingResult>.proceedToNameOrPermi
                 target = AppRoute.OnboardingFlow(
                     phase = AppRoute.OnboardingFlow.Phase.Permissions,
                     skipContacts = true,
+                    skipNotifications = true, // new account: releasing to home completes onboarding
                 ),
                 allowBack = false,
             )

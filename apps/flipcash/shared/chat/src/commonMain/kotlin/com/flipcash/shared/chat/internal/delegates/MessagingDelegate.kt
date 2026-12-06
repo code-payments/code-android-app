@@ -2,6 +2,7 @@
 
 package com.flipcash.shared.chat.internal.delegates
 
+import com.flipcash.app.core.backup.MessageSendObserver
 import com.flipcash.shared.chat.ChatNotifications
 import com.flipcash.shared.chat.PaymentRequestNotSent
 import com.flipcash.shared.chat.link.OutgoingLinkPreview
@@ -128,7 +129,21 @@ class MessagingDelegate @Inject constructor(
     /** Opens encrypted pushes; without it, every push keeps the server's body. */
     private val incoming: IncomingMessageOpener? = null,
     private val previewImages: LinkPreviewImages = LinkPreviewImages.None,
+    /** Told when the server accepts a send, so the first one can raise the push ask (spec B3). */
+    private val sendObserver: MessageSendObserver = MessageSendObserver.None,
 ) : MessagingOperations {
+
+    /** Reports a send the server accepted; photo sends call this too, since they post through here. */
+    internal suspend fun messageAccepted() {
+        // The send is already confirmed; a failed ask must not turn it into an error.
+        try {
+            sendObserver.messageAccepted()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            trace(tag = TAG, message = "Couldn't record the first-message push ask", type = TraceType.Error, error = e)
+        }
+    }
 
     /**
      * Edits and deletes awaiting a server answer, per chat, keyed by message id.
@@ -657,6 +672,7 @@ class MessagingDelegate @Inject constructor(
 
                 metadataDataSource.updateLastMessageId(chatId, serverMessage.messageId)
                 metadataDataSource.updateLastActivity(chatId, serverMessage.timestamp.toEpochMilliseconds())
+                messageAccepted()
             }
             .onFailure { cause ->
                 // The server won't take this from this user in this chat; a retry gets the same answer.

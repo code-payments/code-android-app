@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
@@ -108,6 +109,7 @@ class RequestDetailsInsufficientFundsTest {
         userManager = userManager,
         resources = resources,
         analytics = RecordingAnalytics(),
+        accessKeyBackup = mockk<AccessKeyBackupCoordinator>(relaxed = true),
     ).also { it.open(ChatId(ByteArray(1)), "2") }
 
     @Test

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -19,6 +20,8 @@ import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.core.ui.buildNotifyButtonLabel
 import com.flipcash.app.core.ui.processing.FlowProcessingScreen
 import com.flipcash.app.theme.FlipcashPreview
+import com.flipcash.app.tokens.LocalTransactionNotificationPrompt
+import com.flipcash.app.tokens.pushAskOrigin
 import com.flipcash.app.tokens.ui.SwapViewModel
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
@@ -40,12 +43,23 @@ internal fun TokenTxProcessingScreen(
     } else {
         state
     }
-    TokenTxProcessingScreen(state = effectiveState, dispatch = viewModel::dispatchEvent)
+    // The notify button is hidden while the Access Key prompt is due or showing, and for Add Money
+    // while a backup is owed (spec B2, B5).
+    val prompt = LocalTransactionNotificationPrompt.current
+    val origin = effectiveState.purpose.pushAskOrigin()
+    val allowsNotifyAsk by remember(prompt, origin) { prompt.observeAllowsAsk(origin) }
+        .collectAsStateWithLifecycle(initialValue = prompt.allowsAsk(origin))
+    TokenTxProcessingScreen(
+        state = effectiveState,
+        allowsNotifyAsk = allowsNotifyAsk,
+        dispatch = viewModel::dispatchEvent,
+    )
 }
 
 @Composable
 private fun TokenTxProcessingScreen(
     state: SwapViewModel.State,
+    allowsNotifyAsk: Boolean = true,
     dispatch: (SwapViewModel.Event) -> Unit,
 ) {
     val notifications = rememberNotificationPermission()
@@ -78,7 +92,7 @@ private fun TokenTxProcessingScreen(
         bottomBar = {
             when (state.processingProgress.state) {
                 LoadingSuccessState.State.Idle -> Unit
-                LoadingSuccessState.State.Loading -> {
+                LoadingSuccessState.State.Loading -> if (allowsNotifyAsk) {
                     val notifyLabel = buildNotifyButtonLabel()
                     CodeButton(
                         modifier = Modifier

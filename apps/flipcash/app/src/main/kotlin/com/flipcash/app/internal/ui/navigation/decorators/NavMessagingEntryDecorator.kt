@@ -20,7 +20,7 @@ import com.getcode.utils.trace
 @Suppress("FunctionName")
 fun NavMessagingEntryDecorator(
     backStack: NavBackStack<NavKey>,
-    barManager: BarManager
+    barManager: BarManager,
 ): NavEntryDecorator<NavKey> {
     return NavEntryDecorator { entry ->
         val analytics = rememberAnalytics()
@@ -70,7 +70,7 @@ fun NavMessagingEntryDecorator(
 @Composable
 fun rememberNavMessagingEntryDecorator(
     backStack: NavBackStack<NavKey>,
-    barManager: BarManager
+    barManager: BarManager,
 ) = remember { NavMessagingEntryDecorator(backStack, barManager) }
 
 private fun NavKey.screenName(): String? {

@@ -385,6 +385,7 @@ class MediaSendDelegate internal constructor(
                 messaging.advanceReadPointer(chatId, serverMessage.messageId)
                 metadataDataSource.updateLastMessageId(chatId, serverMessage.messageId)
                 metadataDataSource.updateLastActivity(chatId, serverMessage.timestamp.toEpochMilliseconds())
+                messaging.messageAccepted()
                 finishSent(record, photo)
             }
             .onFailure { cause ->

@@ -10,6 +10,7 @@ import com.flipcash.analytics.events.PaymentRequestEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.internal.errors.showNetworkError
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.features.messenger.R
@@ -80,6 +81,7 @@ internal class RequestDetailsViewModel @Inject constructor(
     private val userManager: UserManager,
     private val resources: ResourceHelper,
     private val analytics: FlipcashAnalytics,
+    accessKeyBackup: AccessKeyBackupCoordinator,
 ) : ViewModel() {
 
     sealed interface Sheet {
@@ -219,6 +221,7 @@ internal class RequestDetailsViewModel @Inject constructor(
         userManager = userManager,
         resources = resources,
         analytics = analytics,
+        accessKeyBackup = accessKeyBackup,
         openScreen = { route -> effects.trySend(Effect.OpenScreen(route)) },
         verify = { route -> effects.trySend(Effect.Verify(route)) },
         onNothingToPay = {

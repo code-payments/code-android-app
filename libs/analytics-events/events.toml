@@ -182,6 +182,21 @@ SHARE = "Share"
 COPY = "Copy"
 DOWNLOAD = "Download"
 
+[lists.AccessKeyBackupHow]
+description = "The `Method` property on Access Key: Backed Up: how the Access Key was backed up."
+[lists.AccessKeyBackupHow.values]
+PHOTOS = "photos"
+SCREENSHOT = "screenshot"
+SCREENSHOT_CONFIRMED = "screenshot_confirmed"
+SETTINGS = "settings"
+LOGIN = "login"
+
+[lists.PushPromptTrigger]
+description = "The `Trigger` property on Push: Prompt Result: what led to the notification permission ask."
+[lists.PushPromptTrigger.values]
+FIRST_MESSAGE = "first_message"
+TRANSACTION = "transaction"
+
 [lists.GroupInviteSource]
 description = "The `Source` property on Group: Invite Followed: what the group was opened from."
 [lists.GroupInviteSource.values]
@@ -1045,6 +1060,41 @@ domain = "Profile"
 name = "Profile: Card Shown"
 builder = "cardShown"
 description = "A profile card was shown."
+
+# Access Key and push prompts
+
+[[event]]
+domain = "AccessKey"
+name = "Access Key: Prompt Shown"
+properties = []
+description = "The blocking Save Your Access Key prompt came up over the app."
+
+[[event]]
+domain = "AccessKey"
+name = "Access Key: Backed Up"
+properties = [{ name = "Method", type = "AccessKeyBackupHow" }]
+description = "The Access Key was backed up: saved to Photos from the prompt, a screenshot seen on the key image, a screenshot confirmed with I've Saved It (Android 13 and older), saved from Settings, or the account was restored from an Access Key (login)."
+
+[[event]]
+domain = "Push"
+name = "Push: Prompt Result"
+properties = [
+  { name = "Trigger", type = "PushPromptTrigger" },
+  { name = "Granted", type = "yes/no" },
+]
+description = "The system notification permission dialog was answered. Trigger says whether it followed the first accepted message or a transaction."
+
+[[event]]
+domain = "Push"
+name = "Push: Bar Tapped"
+properties = []
+description = "The Notifications are off card in the Groups list was tapped, opening the app's notification settings."
+
+[[event]]
+domain = "Push"
+name = "Push: Bar Dismissed"
+properties = []
+description = "The Notifications are off card was dismissed with its X."
 
 # Buttons
 

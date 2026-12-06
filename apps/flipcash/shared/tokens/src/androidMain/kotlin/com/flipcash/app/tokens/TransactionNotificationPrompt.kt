@@ -7,11 +7,17 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
+import com.flipcash.app.core.backup.PushAskOrigin
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,26 +34,42 @@ import javax.inject.Singleton
  * an event, so the request survives until the app-level host is there to take it. The host
  * [consume]s it, checks the live permission state (which needs a composition) and calls
  * [markShown] when it presents.
+ *
+ * While the Access Key prompt is due or showing, and for Add Money while the account owes a backup,
+ * the ask is dropped, not queued (spec B2, B5): the host checks [allowsAsk] when it takes the request,
+ * and processing screens hide their notify button on [observeAllowsAsk].
  */
 @Singleton
 class TransactionNotificationPrompt internal constructor(
     private val store: ShownStore,
+    private val backup: AccessKeyBackupCoordinator? = null,
 ) {
     @Inject
-    constructor(@ApplicationContext context: Context) : this(DataStoreShownStore(context))
+    constructor(
+        @ApplicationContext context: Context,
+        backup: AccessKeyBackupCoordinator,
+    ) : this(DataStoreShownStore(context), backup)
 
-    private val _pending = MutableStateFlow(false)
-    val pending: StateFlow<Boolean> = _pending.asStateFlow()
+    private val _pending = MutableStateFlow<PushAskOrigin?>(null)
+
+    /** The origin of the request waiting for the host, or null when there is none. */
+    val pending: StateFlow<PushAskOrigin?> = _pending.asStateFlow()
 
     /** Asks the host to consider showing the explainer. */
-    fun request() {
-        _pending.value = true
+    fun request(origin: PushAskOrigin = PushAskOrigin.Transaction) {
+        _pending.value = origin
     }
 
-    /** Clears [pending]; the host calls this when it takes the request. */
-    fun consume() {
-        _pending.value = false
-    }
+    /** Clears [pending] and returns its origin; the host calls this when it takes the request. */
+    fun consume(): PushAskOrigin? = _pending.getAndUpdate { null }
+
+    /** Whether a push ask from [origin] may show right now (B2, B5). */
+    fun allowsAsk(origin: PushAskOrigin): Boolean =
+        backup?.state?.value?.allowsPushAsk(origin) ?: true
+
+    /** [allowsAsk] as it changes, for screens that show their own notify button. */
+    fun observeAllowsAsk(origin: PushAskOrigin): Flow<Boolean> =
+        backup?.state?.map { it.allowsPushAsk(origin) }?.distinctUntilChanged() ?: flowOf(true)
 
     suspend fun hasBeenShown(): Boolean = store.shown()
 

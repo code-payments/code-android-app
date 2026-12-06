@@ -34,6 +34,8 @@ internal class HomeViewModel @Inject constructor(
     userFlags: UserFlagsCoordinator,
     val notificationPrompt: com.flipcash.app.tokens.TransactionNotificationPrompt,
     val reactionAlerts: com.flipcash.shared.chat.alerts.ReactionAlertController,
+    val accessKeyBackup: com.flipcash.app.core.backup.AccessKeyBackupCoordinator,
+    val firstMessagePushAsk: com.flipcash.app.core.backup.FirstMessagePushAsk,
 ) : ViewModel() {
 
     /**
