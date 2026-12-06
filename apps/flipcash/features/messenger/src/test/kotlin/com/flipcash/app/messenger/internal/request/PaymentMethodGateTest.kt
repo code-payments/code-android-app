@@ -577,6 +577,28 @@ class PaymentMethodGateTest {
         assertTrue(f.state.value.progress.isIdle)
     }
 
+    /**
+     * Spec, Inputs and range: a conversion past signed 64 bits is no value, never a large one. A huge
+     * finite rate puts a short wallet's balance past the request in the double conversion, so "covered"
+     * would pay, or past the Long range and wrap. Either way nothing is paid on a guess.
+     */
+    @Test
+    fun `with no plan, a short paying balance at a huge finite rate pays nothing`() {
+        for (fx in listOf(1e18, 1e19, 1e30, 1e300, Double.MAX_VALUE)) {
+            ready()
+            every { payer.onRampIsOff() } returns false
+            every { exchange.rateFor(any()) } returns Rate.oneToOne
+            val f = flow()
+            f.start(REQUEST_ID, fund = true)
+            planVanishes(payingBalanceMicros = 2_000_000)
+            every { exchange.rateFor(any()) } returns Rate(fx, CurrencyCode.USD)
+
+            f.onAddAndPay()
+        }
+
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any()) }
+    }
+
     @Test
     fun `a request under the send limit offers the deposit and shows no error`() {
         ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))

@@ -12,10 +12,12 @@ import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.flipcash.app.tokens.CollectionFundingPlan
+import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.ResourceCollectionFundingStrings
 import com.flipcash.app.tokens.ResourceUsdcDepositStrings
 import com.flipcash.app.tokens.UsdcDepositSuggestionFormatter
 import com.flipcash.app.tokens.currencyOrNull
+import com.flipcash.app.tokens.fiatMicrosFromUsd
 import com.flipcash.app.tokens.toSuggestion
 import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.solana.keys.base58
@@ -1063,12 +1065,17 @@ internal class RequestPayFlow(
 
     /**
      * Whether the paying balance alone covers [amount], valued at a rate that can price money. With
-     * no plan the wallet can't be planned, so only this is known: false when there is no such rate.
-     * As on iOS (`coversWithoutTopUp`).
+     * no plan the wallet can't be planned, so only this is known: false when there is no such rate,
+     * and false when the balance can't be valued at it inside signed 64 bits. A conversion that
+     * overflows is no value, never a large one that reads as covered. The rate must make the same
+     * exact fraction ([Rational.fromRate]) as the planner's balances, as on iOS (`coversWithoutTopUp`).
      */
     private fun payingBalanceCovers(amount: Fiat, token: Token): Boolean {
-        val rate = exchange.rateFor(amount.currencyCode)?.takeIf { it.fx.isFinite() && it.fx > 0.0 } ?: return false
-        return !amount.valueGreaterThan(tokenCoordinator.balanceForToken(token).convertingTo(rate))
+        val rate = exchange.rateFor(amount.currencyCode) ?: return false
+        val usdRate = Rational.fromRate(rate.fx) ?: return false
+        val balance = tokenCoordinator.balanceForToken(token)
+        fiatMicrosFromUsd(balance.quarks, usdRate) ?: return false
+        return !amount.valueGreaterThan(balance.convertingTo(rate))
     }
 
     /**
