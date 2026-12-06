@@ -174,6 +174,11 @@ internal class ChatApi @Inject constructor(
                         }
                     }
             )
+            is StartChatParameters.Dm -> requestBuilder.setDm(
+                RpcChatService.StartChatRequest.DmChatParameters.newBuilder()
+                    .setRecipient(parameters.recipient.asUserId())
+                    .setRosterProof(parameters.rosterProof.asChatId())
+            )
         }
 
         val request = requestBuilder

@@ -11,6 +11,9 @@ kotlin {
         androidResources {
             enable = true
         }
+        withDeviceTestBuilder {}.configure {
+            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        }
     }
 
     sourceSets {
@@ -62,6 +65,13 @@ kotlin {
             implementation(project(":apps:flipcash:shared:userflags"))
             implementation(project(":libs:datetime"))
             implementation(project(":libs:messaging"))
+        }
+        // The shared vectors live once, in the device-test assets; the host tests read the same file.
+        getByName("androidHostTest").resources.srcDir("src/androidDeviceTest/assets")
+        getByName("androidDeviceTest").dependencies {
+            implementation(libs.androidx.junit)
+            implementation(libs.junit)
+            implementation(libs.androidx.test.runner)
         }
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))

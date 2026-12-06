@@ -6,21 +6,27 @@ import com.flipcash.analytics.events.AddMoneyEvents
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.MainCoroutineRule
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.core.dispatchers.TestDispatchers
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.app.tokens.toMoneyPurpose
 import com.flipcash.app.tokens.WalletRevealCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.internal.model.thirdparty.OnRampProvider
 import com.flipcash.services.user.UserManager
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Rate
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -71,7 +77,7 @@ class BalanceViewModelTest {
     )
 
     @Test
-    fun `PresentDepositOptions always routes through add-money deposit options`() =
+    fun `PresentDepositOptions still routes through add-money deposit options for every other entry`() =
         runTest(mainCoroutineRule.dispatcher) {
             dispatchers = TestDispatchers(testScheduler)
             val route = mockk<AppRoute>(relaxed = true)
@@ -85,6 +91,46 @@ class BalanceViewModelTest {
             // the add-money sheet must now always be presented.
             coVerify(exactly = 1) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
             assertEquals(listOf(AddMoneyEvents.opened(AddMoneySource.BALANCE)), analytics.events)
+        }
+
+    @Test
+    fun `PresentMoneyDeposit opens Deposit USDC directly, with no picker`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            dispatchers = TestDispatchers(testScheduler)
+            val vm = createViewModel()
+            val routes = mutableListOf<AppRoute>()
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.eventFlow.filterIsInstance<WalletViewModel.Event.OpenScreen>().collect { routes += it.screen }
+            }
+
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(Rate(fx = 1.3712, currency = CurrencyCode.CAD)))
+            advanceUntilIdle()
+            job.cancel()
+
+            val route = routes.single() as AppRoute.Transfers.DepositUsdc
+            val expected: DepositUsdcPurpose? = Rate(fx = 1.3712, currency = CurrencyCode.CAD).toMoneyPurpose()
+            assertEquals(expected, route.purpose)
+            coVerify(exactly = 0) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
+            assertEquals(listOf(AddMoneyEvents.opened(AddMoneySource.BALANCE)), analytics.events)
+        }
+
+    @Test
+    fun `PresentMoneyDeposit keeps the wallet currency at a 1 to 1 placeholder when the rate has no fraction`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            dispatchers = TestDispatchers(testScheduler)
+            val vm = createViewModel()
+            val routes = mutableListOf<AppRoute>()
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.eventFlow.filterIsInstance<WalletViewModel.Event.OpenScreen>().collect { routes += it.screen }
+            }
+
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(Rate(fx = 0.0, currency = CurrencyCode.CAD)))
+            advanceUntilIdle()
+            job.cancel()
+
+            val route = routes.single() as AppRoute.Transfers.DepositUsdc
+            assertEquals(DepositUsdcPurpose.Money(currencyCode = "CAD", rate = "1/1"), route.purpose)
+            coVerify(exactly = 0) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
         }
 
     @Test

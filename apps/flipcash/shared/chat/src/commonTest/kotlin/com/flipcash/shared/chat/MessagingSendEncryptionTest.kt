@@ -363,6 +363,21 @@ class MessagingSendEncryptionTest {
     }
 
     @Test
+    fun `a first message sent as retryable settles Denied as failed, so its row offers a retry`() = runTest {
+        storedChat(chat())
+        answerSends()
+        coEvery { controller.sendMessage(chatId, any(), any()) } returns
+            Result.failure(SendMessageError.Denied())
+        coEvery { chatController.getChat(chatId, any()) } returns Result.failure(GetChatError.Other())
+
+        val result = delegate.sendMessage(chatId, "hello", replyToMessageId = null, retryableIfDenied = true)
+
+        assertIs<SendMessageError.Denied>(result.exceptionOrNull())
+        coVerify { messages.failPending(chatId, clientMessageId) }
+        coVerify(exactly = 0) { messages.denyPending(any(), any()) }
+    }
+
+    @Test
     fun `Denied re-reads the chat so its rules can hide the composer`() = runTest {
         val stored = chat()
         storedChat(stored)

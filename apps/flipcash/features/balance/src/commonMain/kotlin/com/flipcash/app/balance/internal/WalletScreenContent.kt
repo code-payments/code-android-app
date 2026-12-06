@@ -61,6 +61,7 @@ import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.cardexpand.LocalCardExpansion
 import com.flipcash.app.core.AppRoute
 import com.getcode.opencode.model.financial.LocalFiat
+import com.getcode.opencode.model.financial.Rate
 import com.getcode.solana.keys.Mint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -294,6 +295,7 @@ private fun WalletBody(
                     balance = reveal?.let { LocalFiat.fromUsd(it.totalBefore, tokenState.rate) }
                         ?: tokenState.totalBalance,
                     currencyCount = tokenState.tokens?.size ?: 0,
+                    rate = tokenState.rate,
                     balanceAlpha = { 1f - heroProgress() },
                     dispatchEvent = dispatchEvent,
                 )
@@ -537,6 +539,7 @@ private fun WalletBody(
 private fun MoneyHeader(
     balance: LocalFiat?,
     currencyCount: Int,
+    rate: Rate,
     balanceAlpha: () -> Float,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     modifier: Modifier = Modifier,
@@ -594,7 +597,9 @@ private fun MoneyHeader(
                 primary = true,
                 modifier = Modifier.weight(1f),
             ) {
-                dispatchEvent(WalletViewModel.Event.PresentDepositOptions)
+                // The Money tab goes straight to Deposit USDC; the picker stays for every other
+                // Add Money entry.
+                dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(rate))
             }
             MoneyActionButton(
                 text = stringResource(Res.string.action_withdraw),

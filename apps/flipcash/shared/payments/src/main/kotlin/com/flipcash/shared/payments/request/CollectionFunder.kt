@@ -1,5 +1,6 @@
 package com.flipcash.shared.payments.request
 
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.FundingBalance
 import com.flipcash.app.tokens.FundingLeg
@@ -103,8 +104,11 @@ class CollectionFunder @Inject constructor(
             refreshBalances()
             val rate = exchange.rateFor(amount.currencyCode)
                 ?: return@withLock Result.failure(ComputeVerifiedFiatError.StaleRate())
-            val balances = planner.balances(rate)
+            // A rate that can't value the wallet is a stale rate here, not an empty wallet: no plan, no leg.
+            val balances = planner.balancesOrNull(rate)
+                ?: return@withLock Result.failure(ComputeVerifiedFiatError.StaleRate())
             val plan = planner.plan(amount, paying.address, balances, rate)
+                ?: return@withLock Result.failure(ComputeVerifiedFiatError.StaleRate())
             // A short plan's legs describe the payment after a top-up, so none of them runs.
             if (!plan.payableWithoutTopUp) return@withLock Result.failure(CollectionFundingError.Short(plan))
             // Anything still kept (never seen, or CREATED) is left for paying to clear: a swap
@@ -265,6 +269,13 @@ class CollectionFunder @Inject constructor(
 
     /** How [amount] would be paid in [paying] from the balances as they stand; null with no rate. */
     fun plan(amount: Fiat, paying: Mint): CollectionFundingPlan? = planner.plan(amount, paying)
+
+    /** The USDC deposit that would let the balances as they stand pay [amount]; see [CollectionFundingPlanner.depositSuggestion]. */
+    fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? =
+        planner.depositSuggestion(amount, paying)
+
+    /** What a deposit can do for [amount]: suggested, not needed, or not suggestible; see [CollectionFundingPlanner.depositOffer]. */
+    fun depositOffer(amount: Fiat, paying: Mint): DepositOffer = planner.depositOffer(amount, paying)
 
     /** What to order for [plan]'s top-up of [amount], in USD cents; null with no top-up or no rate. */
     fun topUpUsdCents(plan: CollectionFundingPlan, amount: Fiat): Long? {

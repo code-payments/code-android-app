@@ -15,6 +15,7 @@ import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.app.tokens.core.ReservesBalanceProvider
 import com.flipcash.app.tokens.core.TotalBalanceProvider
 import com.getcode.opencode.controllers.AccountController
+import com.getcode.opencode.controllers.PrimaryAccountNotFoundException
 import com.getcode.opencode.controllers.TokenController
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.ui.WindowedRange
@@ -41,6 +42,8 @@ import com.getcode.utils.TraceType
 import com.getcode.utils.network.NetworkConnectivityListener
 import com.getcode.utils.network.retryable
 import com.getcode.utils.trace
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -146,7 +149,7 @@ class TokenCoordinator @Inject constructor(
     )
 
     private val cluster = MutableStateFlow<AccountCluster?>(null)
-    private val fetchingMints = ConcurrentHashMap.newKeySet<Mint>()
+    private val fetchingMints = ConcurrentHashMap<Mint, CompletableDeferred<Result<Unit>>>()
 
     /**
      * What this account holds in one mint: its USD [value], and the on-chain [tokenQuarks] behind
@@ -647,32 +650,65 @@ class TokenCoordinator @Inject constructor(
         }
     }
 
+    /**
+     * Refreshes [mint]'s account from the network. A failed fetch, a missing sign-in and a fetch
+     * already in flight are traced and skipped: the cached balance stays as it was. A caller that
+     * needs to know the balance is fresh uses [refreshTokenAccountOrThrow].
+     */
     suspend fun updateTokenAccount(mint: Mint) {
+        fetchTokenAccount(mint, awaitInFlight = false)
+    }
+
+    /**
+     * Refreshes [mint]'s account from the network and returns only when a fetch for this call
+     * succeeded, so the balance read after it is the server's. Throws the fetch's failure
+     * otherwise, and when nobody is signed in. A fetch already in flight for the mint is waited for
+     * and its own outcome is used, never skipped. A server that answers with no account for the mint
+     * is a success: the account holds nothing there.
+     */
+    suspend fun refreshTokenAccountOrThrow(mint: Mint) {
+        fetchTokenAccount(mint, awaitInFlight = true).getOrThrow()
+    }
+
+    private suspend fun fetchTokenAccount(mint: Mint, awaitInFlight: Boolean): Result<Unit> {
         val owner = cluster.value ?: run {
             trace(tag = TAG, message = "Cannot update token account: no authenticated user", type = TraceType.Error)
-            return
+            return Result.failure(IllegalStateException("Cannot update token account: no authenticated user"))
         }
 
-        if (!fetchingMints.add(mint)) {
+        val outcome = CompletableDeferred<Result<Unit>>()
+        val inFlight = fetchingMints.putIfAbsent(mint, outcome)
+        if (inFlight != null) {
             trace(tag = TAG, message = "Skipping duplicate fetch for ${mint.base58()}", type = TraceType.Process)
-            return
+            return if (awaitInFlight) inFlight.await() else Result.success(Unit)
         }
 
+        // Stays a failure if the fetch is cancelled, so a read waiting on this one doesn't hang.
+        var result: Result<Unit> = Result.failure(IllegalStateException("Token account fetch for ${mint.base58()} did not finish"))
         try {
-            tokenController.fetchTokenAccount(owner, mint, metadataProvider = this)
-                .onSuccess { tokenWithBalance ->
-                    applyTokenUpdates(listOf(tokenWithBalance))
-                    persistTokenState(listOf(tokenWithBalance))
-                    ensureValidTokenSelection()
-                }
-                .onFailure { error ->
-                    trace(tag = TAG, message = "Failed to update token account ${mint.base58()}: ${error.message}", type = TraceType.Error)
-                }
+            result = tokenController.fetchTokenAccount(owner, mint, metadataProvider = this)
+                .fold(
+                    onSuccess = { tokenWithBalance ->
+                        applyTokenUpdates(listOf(tokenWithBalance))
+                        persistTokenState(listOf(tokenWithBalance))
+                        ensureValidTokenSelection()
+                        Result.success(Unit)
+                    },
+                    onFailure = { error ->
+                        trace(tag = TAG, message = "Failed to update token account ${mint.base58()}: ${error.message}", type = TraceType.Error)
+                        if (error is PrimaryAccountNotFoundException) Result.success(Unit) else Result.failure(error)
+                    },
+                )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             trace(tag = TAG, message = "Exception updating token account ${mint.base58()}", error = e, type = TraceType.Error)
+            result = Result.failure(e)
         } finally {
             fetchingMints.remove(mint)
+            outcome.complete(result)
         }
+        return result
     }
 
     // endregion

@@ -150,6 +150,8 @@ val FeatureFlag<*>.title: String
         FeatureFlag.LinkDesktop -> "Link a Desktop"
         FeatureFlag.ChatCashBill -> "Chat Cash Bill"
         FeatureFlag.LeftAlignedTabBar -> "Left-Aligned Tab Bar"
+        // Flags that exist in only one build variant (the debug source set's).
+        else -> variantFlagTitle(this)
     }
 
 val FeatureFlag<*>.message: String
@@ -163,6 +165,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.LinkDesktop -> "When enabled, Settings shows Link a Desktop, which sends this account to the Flipcash desktop app over your local network"
         FeatureFlag.ChatCashBill -> "Show the bill when someone sends you cash in the chat you have open."
         FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre."
+        else -> variantFlagMessage(this)
     }
 
 /**

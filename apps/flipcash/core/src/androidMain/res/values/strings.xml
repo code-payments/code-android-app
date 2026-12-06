@@ -2355,4 +2355,34 @@
     <!-- A top-up's Dollars haven't shown yet. It is kept, so trying again waits on it and orders nothing. No frame draws this state. -->
     <string name="error_title_collectionTopUpPending">Money Still on Its Way</string>
     <string name="error_description_collectionTopUpPending">The money you added hasn\'t arrived yet. Try again shortly and you won\'t be charged again.</string>
+    <!-- Deposit USDC for a payment request (design source: non-us-payment). The card's label: exact amount vs. a buffered suggestion. -->
+    <string name="label_depositUsdcNeeded">Needed to pay this request</string>
+    <string name="label_depositUsdcSuggested">Suggested deposit</string>
+    <!-- %1$s is the USD amount, e.g. "$4.08". -->
+    <string name="label_depositUsdcCardAmount">%1$s USDC</string>
+    <!-- %1$s is the price-change buffer in the request currency, e.g. "$0.04". -->
+    <string name="label_depositUsdcIncludesPrice">Includes %1$s for potential price changes</string>
+    <!-- %1$s is the conversion fees, %2$s the price-change buffer. -->
+    <string name="label_depositUsdcIncludesFeesAndPrice">Includes %1$s for conversion fees and %2$s for potential price changes</string>
+    <!-- Select Payment Method sheet. %1$s is what the payer holds, %2$s what to add, %3$s the conversion fees. -->
+    <string name="label_depositUsdcBalanceAdd">You have %1$s. Add %2$s to pay.</string>
+    <string name="label_depositUsdcBalanceFees">You have %1$s. Add %2$s of conversion fees to pay.</string>
+    <string name="label_depositUsdcBalanceAddFees">You have %1$s. Add %2$s plus %3$s of conversion fees to pay.</string>
+    <!-- Deposit USDC screen (design source: non-us-payment). -->
+    <string name="label_depositUsdcInstruction">In your wallet or exchange, choose Send, select USDC on Solana, and paste this address</string>
+    <string name="label_depositUsdcAddress">Solana deposit address</string>
+    <string name="action_depositUsdcCopyAddress">Copy Deposit Address</string>
+    <string name="action_depositUsdcAddressCopied">Address Copied</string>
+    <string name="action_depositUsdcBackToRequest">Back to Request</string>
+    <string name="action_depositUsdcBackToMoney">Back to Money</string>
+    <string name="label_depositUsdcWaitingBadge">Waiting for Your Deposit</string>
+    <string name="label_depositUsdcWaitingCaption">Keep Flipcash open. Your deposit will show up here once it arrives.</string>
+    <!-- The bill when a deposit lands. -->
+    <string name="title_depositUsdcYouDeposited">You deposited</string>
+    <string name="action_depositUsdcPutInWallet">Put in Wallet</string>
+    <!-- Select Payment Method: a request the balances can't cover and the onramp can't top up. -->
+    <string name="title_selectPaymentMethod">Select Payment Method</string>
+    <string name="label_depositUsdcRowSubtitle">From a wallet or exchange</string>
+    <string name="action_payAnotherWay">Pay Another Way</string>
+    <string name="label_payAnotherWayRowSubtitle">Message %1$s privately to arrange payment</string>
 </resources>

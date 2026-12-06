@@ -70,6 +70,14 @@ class PaymentRequestPaymentDelegate @Inject constructor(
      */
     fun planCollection(amount: Fiat, paying: Token): CollectionFundingPlan? = funder.plan(amount, paying.address)
 
+    /**
+     * What a USDC deposit can do for a collection's [amount] paid in [paying] from the balances as
+     * they stand: the Deposit USDC route's payload, nothing to deposit, or no suggestion possible
+     * (the payer still owes the request). Used when the Google Pay top-up isn't offered.
+     */
+    fun collectionDepositOffer(amount: Fiat, paying: Token): DepositOffer =
+        funder.depositOffer(amount, paying.address)
+
     /** What to order, in USD cents, to add [plan]'s top-up for [amount]; null with none or no rate. */
     fun collectionTopUpCents(plan: CollectionFundingPlan, amount: Fiat): Long? = funder.topUpUsdCents(plan, amount)
 
