@@ -6,7 +6,11 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.getcode.ui.components.TopScrollEdge
@@ -46,6 +50,19 @@ fun ProfileTopScrollEdge(
         modifier = modifier,
         threshold = ProfileCoverHeight / 2,
     )
+}
+
+/**
+ * Whether a profile's cover still runs under the status bar and the app bar at [scrollState]'s
+ * offset, so the bar's controls and the status bar's icons sit on it.
+ */
+@Composable
+fun isCoverUnderBar(scrollState: ScrollState): Boolean {
+    val coverPastBarPx = with(LocalDensity.current) { (ProfileCoverHeight - profileTopScrollEdgeHeight()).toPx() }
+    val underBar by remember(scrollState, coverPastBarPx) {
+        derivedStateOf { scrollState.value < coverPastBarPx }
+    }
+    return underBar
 }
 
 // The status bar and the app bar's row of buttons.

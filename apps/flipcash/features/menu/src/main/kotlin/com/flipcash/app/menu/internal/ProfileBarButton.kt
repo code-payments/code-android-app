@@ -19,7 +19,7 @@ import dev.chrisbanes.haze.HazeState
  * the tab, Download on the card. It sits in an untitled [AppBarWithTitle] so it lands where every
  * other tab's trailing bar button does, and it frosts whatever is under it when given a [hazeState].
  * Given [onClose] (You drawn without the tab bar, under the Group Money shell), the bar leads with a
- * close. [iconSize] overrides the button's own glyph size, for a Central glyph drawn at its iOS size.
+ * close, on the same glass when given a [hazeState]. [iconSize] overrides the button's own glyph size, for a Central glyph drawn at its iOS size.
  */
 @Composable
 internal fun ProfileBarButton(
@@ -38,6 +38,7 @@ internal fun ProfileBarButton(
         onBackIconClicked = onClose,
         leadingDismiss = true,
         hazeState = hazeState,
+        glassNavigation = true,
         endContent = {
             // A round button's corner is already empty, so the dot sits on it with no offset.
             WithNotificationDot(isShown = showDot, offset = DpOffset.Zero) {

@@ -29,8 +29,9 @@ import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
 
 /**
- * The one action a profile pins to the bottom of its screen: a filled button, with an optional
- * [above] line over it and an optional text action ([secondaryText]) under it.
+ * The one action a profile pins to the bottom of its screen: a button in [style] (filled unless a
+ * caller asks otherwise), with an optional [above] line over it and an optional text action
+ * ([secondaryText]) under it.
  *
  * Given the [hazeState] the screen's scroll content draws into, the content runs on under the bar
  * and fades off the bottom of the screen: it blurs in and dims from the bar's top edge down over
@@ -53,6 +54,7 @@ fun ProfilePinnedActionBar(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isLoading: Boolean = false,
+    style: FlipcashButtonStyle = FlipcashButtonStyle.Filled,
     above: (@Composable () -> Unit)? = null,
     secondaryText: String? = null,
     onSecondaryClick: (() -> Unit)? = null,
@@ -114,6 +116,7 @@ fun ProfilePinnedActionBar(
                 .fillMaxWidth()
                 .padding(horizontal = CodeTheme.dimens.inset),
             text = text,
+            style = style,
             enabled = enabled,
             isLoading = isLoading,
             onClick = onClick,

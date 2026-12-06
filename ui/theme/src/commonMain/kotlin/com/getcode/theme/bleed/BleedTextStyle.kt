@@ -3,7 +3,9 @@ package com.getcode.theme.bleed
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.Modifier
 
 /**
  * A text colour on the Bleed page: white in dark or ink in light, at the style's opacity, and whether
@@ -29,3 +31,13 @@ data class BleedTextStyle(
         )
     }
 }
+
+/**
+ * Composites this element onto the page with [style]'s blend mode: additively for a vibrant style,
+ * so text (or a stroke) drawn in [BleedTextStyle.color] lets the page's colour through, and
+ * unchanged otherwise. Only for content drawn straight onto the page or onto a surface the element
+ * itself fills: an ancestor's offscreen layer (an alpha fade, a blur) makes the blend composite
+ * against that layer instead.
+ */
+fun Modifier.bleedBlend(style: BleedTextStyle): Modifier =
+    if (style.vibrant) graphicsLayer { blendMode = BlendMode.Plus } else this

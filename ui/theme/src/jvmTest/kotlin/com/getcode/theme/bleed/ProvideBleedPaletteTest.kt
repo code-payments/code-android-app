@@ -44,6 +44,20 @@ class ProvideBleedPaletteTest {
     }
 
     @Test
+    fun `read now paints an uncached image's colour on the first frame`() {
+        val cache = testCache(extractNow = { teal }) { CompletableDeferred<Unit>().await(); null }
+        scene { CompositionLocalProvider(LocalCodeColors provides dark) { Probe(cache, readNow = true) } }.using { it.render(0) }
+        assertEquals(cache.palette(teal, BleedSettings.Default, isDark = true), seen)
+    }
+
+    @Test
+    fun `without read now an uncached image starts on the placeholder`() {
+        val cache = testCache(extractNow = { teal }) { CompletableDeferred<Unit>().await(); null }
+        provided(cache, dark).using { it.render(0) }
+        assertEquals(BleedPalette.placeholder(dark), seen)
+    }
+
+    @Test
     fun `a resolve fades the palette in from the placeholder`() = assertResolveFades(animationScale = 1f)
 
     @Test
@@ -118,8 +132,8 @@ class ProvideBleedPaletteTest {
     }
 
     @Composable
-    private fun Probe(cache: BleedColorCache, key: String = "blob", image: ImageBitmap? = FakeImage) {
-        ProvideBleedPalette(key = key, image = image, cache = cache) { seen = BleedPalette.current }
+    private fun Probe(cache: BleedColorCache, key: String = "blob", image: ImageBitmap? = FakeImage, readNow: Boolean = false) {
+        ProvideBleedPalette(key = key, image = image, cache = cache, readNow = readNow) { seen = BleedPalette.current }
     }
 
     private fun provided(cache: BleedColorCache, scheme: ColorScheme) =

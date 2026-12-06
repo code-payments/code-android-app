@@ -26,7 +26,8 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   `fillSelected`, `backgroundRow`), never to black at the same alpha.
 - On a page coloured from an image (inside `ProvideBleedPalette`), content colours come from
   `BleedPalette.current` instead: its page, text, hairline and control colours are solved for
-  contrast on that image's colour in each appearance.
+  contrast on that image's colour in each appearance. A `FlipcashButton` there takes them through
+  `containerColor` / `contentColor`; nowhere else passes those.
 - Exempt: surfaces that stay dark in both appearances, which PR 02 wraps in
   `ProvideColorScheme(FlipcashDarkColors)` (the scanner, gold bar, tip card, received funds, the
   payment-request card, `TimeToPaySheet`, the group card, the chat camera and media viewer, the
@@ -141,10 +142,16 @@ From PR 07:
 
 - **A screen's top bar is `AppBarWithTitle`; a tab home's is `LargeTitleTopAppBar`.** Don't build
   a `Row` of a back button and a `Text`. Controls in either bar are `AppBarDefaults` controls or
-  `AppBarDefaults.IconAction`, not `CircularIconButton`. The profile pages still put it over their
-  cover photo (`ChatProfileScreen`, `GroupProfileScreen`, You's `ProfileBarButton`) until PR 14
-  settles legibility over imagery; Search and the scanner's gallery button are floating chrome, not
-  bars.
+  `AppBarDefaults.IconAction`, not `CircularIconButton`. The public group profile (PR 14) is a
+  transparent `AppBarWithTitle` over its cover, its controls in `LocalDarkColorScheme` while the
+  photo is behind them, filling with the page colour once the cover has scrolled under it. A popup
+  a control opens (the ⋯ menu) wraps itself in `ProvidePageColorScheme` to take the app's scheme
+  back, as a Popup inherits the bar's locals. The
+  private group profile and `ChatProfileScreen` hold their bar in `LocalDarkColorScheme` the same
+  way while a cover photo is under it (`isCoverUnderBar`), but their ⋯ stays on
+  `CircularIconButton` glass and `glassNavigation` puts the back on the same glass, so both read
+  on any photo; You's `ProfileBarButton` puts its close on its gear's glass the same way. Search
+  and the scanner's gallery button are floating chrome, not bars.
 - **A large title needs its scroll behavior wired.** `rememberLargeTitleScrollBehavior()` goes in
   the content composable, its `nestedScrollConnection` on the screen's `CodeScaffold` (a parent of
   the list), and the bar gets the behavior through a `topBar: @Composable

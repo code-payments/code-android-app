@@ -135,6 +135,9 @@ fun ContactAvatar(
  * [access] is the surface the picture is being read from. A stored download URL expires, and
  * re-minting one for a blob the caller doesn't own is only authorized by naming that surface —
  * [BlobAccessContext.profile] covers every avatar, given the id of the profile it belongs to.
+ *
+ * [onImage] receives the picture's pixels each time a rendition finishes loading (not its BlurHash),
+ * for a caller that reads them, such as a page coloured from the picture.
  */
 @Composable
 fun ContactAvatar(
@@ -143,19 +146,22 @@ fun ContactAvatar(
     access: BlobAccessContext,
     modifier: Modifier = Modifier,
     blurred: Boolean = false,
+    onImage: ((ImageBitmap) -> Unit)? = null,
 ) {
     ProfileAvatar(
         image = image,
         access = access,
         modifier = modifier,
         blurred = blurred,
+        onImage = onImage,
         fallback = { InitialsText(displayName) },
     )
 }
 
 /**
  * The blob-backed picture surface behind every avatar, and behind the profile cover, which is why
- * it takes the [background] shown while there is nothing to draw.
+ * it takes the [background] shown while there is nothing to draw. [onImage] receives each loaded
+ * rendition's pixels.
  */
 @Composable
 internal fun ProfileAvatar(
@@ -163,6 +169,7 @@ internal fun ProfileAvatar(
     access: BlobAccessContext,
     modifier: Modifier,
     blurred: Boolean = false,
+    onImage: ((ImageBitmap) -> Unit)? = null,
     background: Brush = Brush.linearGradient(CodeTheme.colors.contactAvatar.colors),
     fallback: @Composable BoxWithConstraintsScope.() -> Unit,
 ) {
@@ -250,6 +257,7 @@ internal fun ProfileAvatar(
                     contentScale = ContentScale.Crop,
                     contentDescription = null,
                     onError = { media.onLoadFailed() },
+                    onSuccess = onImage?.let { report -> { state -> report(state.result.image.asImageBitmap()) } },
                 )
             }
             if (isError) {
@@ -344,3 +352,6 @@ private fun BoxWithConstraintsScope.InitialsText(displayName: String) {
 }
 /** Wraps a decoded [ImageBitmap] as a Coil [coil3.Image] for request placeholders. */
 internal expect fun ImageBitmap.asCoilImage(): coil3.Image
+
+/** A loaded Coil [coil3.Image] as an [ImageBitmap], for a caller that reads its pixels. */
+internal expect fun coil3.Image.asImageBitmap(): ImageBitmap

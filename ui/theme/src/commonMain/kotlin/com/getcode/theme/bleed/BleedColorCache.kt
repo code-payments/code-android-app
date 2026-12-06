@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 class BleedColorCache internal constructor(
     private val scope: CoroutineScope,
     private val extract: suspend (ImageBitmap) -> BleedRgb?,
+    private val extractNow: (ImageBitmap) -> BleedRgb? = BleedColorExtractor::extractBlocking,
 ) {
     /** An empty cache that extracts on a background dispatcher. */
     constructor() : this(CoroutineScope(SupervisorJob() + Dispatchers.Default), BleedColorExtractor::extract)
@@ -72,6 +73,22 @@ class BleedColorCache internal constructor(
             }
         }
         return task.await()
+    }
+
+    /**
+     * Extracts the colour of [image] on the calling thread and caches it under [id], unless [id] is
+     * cached already, and returns it. For a tiny image, such as a decoded BlurHash, whose colour a
+     * page wants on its first frame; anything larger goes through [resolve], off the main thread.
+     */
+    internal fun seed(id: String, image: ImageBitmap): BleedRgb? {
+        colors[id]?.let { return it }
+        val color = try {
+            extractNow(image)
+        } catch (e: Exception) {
+            // As in [resolve]: an image that can't be read keeps the placeholder.
+            null
+        }
+        return color?.also { colors[id] = it }
     }
 
     companion object {

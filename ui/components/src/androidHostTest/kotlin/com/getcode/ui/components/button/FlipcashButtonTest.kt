@@ -51,6 +51,8 @@ class FlipcashButtonTest {
         FlipcashButtonStyle.TextLink,
         FlipcashButtonStyle.Filled05,
         FlipcashButtonStyle.Icon(CentralIcon.shareOs),
+        FlipcashButtonStyle.Destructive,
+        FlipcashButtonStyle.Outline,
     )
 
     @Test
@@ -103,6 +105,37 @@ class FlipcashButtonTest {
         composeTestRule.waitForIdle()
         button().assertIsEnabled().performClick()
         assertEquals(2, clicks)
+    }
+
+    @Test
+    fun `a Bleed page's own colours keep the gate in any style`() =
+        eachStyle { style, clicks ->
+            FlipcashButton(
+                "Leave Chat",
+                Modifier.testTag(TAG),
+                style = style,
+                isLoading = true,
+                containerColor = Color.DarkGray,
+                contentColor = Color.LightGray,
+            ) { clicks() }
+        }
+
+    @Test
+    fun `an idle button in a Bleed page's own colours fires once per tap`() {
+        var clicks = 0
+        composeTestRule.setContent {
+            DesignSystem {
+                FlipcashButton(
+                    "Share",
+                    Modifier.testTag(TAG),
+                    style = FlipcashButtonStyle.Outline,
+                    size = FlipcashButtonSize.Compact,
+                    contentColor = Color.LightGray,
+                ) { clicks++ }
+            }
+        }
+        button().assertIsEnabled().assertHeightIsEqualTo(ButtonMetrics.CompactHeight).performClick()
+        assertEquals(1, clicks)
     }
 
     @Test
