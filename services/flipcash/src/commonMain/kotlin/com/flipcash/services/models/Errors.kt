@@ -91,9 +91,11 @@ private fun Throwable?.hasStatusCode(codes: Set<Status.Code>): Boolean =
         }
     }
 
-// The codes iOS's `RPCError.Code.isDeterministicRejection` lists. Server faults (INTERNAL, UNKNOWN,
-// DATA_LOSS), contention (ABORTED) and rate limits (RESOURCE_EXHAUSTED) may clear on retry.
-private val refusalCodes = setOf(
+// The codes the client treats as a refusal of a cursor the server no longer has, plus INTERNAL: the
+// server fails a paging token that names a notification it dropped with INTERNAL rather than ignoring
+// it. Other server faults (UNKNOWN, DATA_LOSS), contention (ABORTED) and rate limits
+// (RESOURCE_EXHAUSTED) say nothing about the token.
+private val pagingTokenRejectionCodes = setOf(
     Status.Code.INVALID_ARGUMENT,
     Status.Code.NOT_FOUND,
     Status.Code.ALREADY_EXISTS,
@@ -102,6 +104,7 @@ private val refusalCodes = setOf(
     Status.Code.OUT_OF_RANGE,
     Status.Code.UNIMPLEMENTED,
     Status.Code.UNAUTHENTICATED,
+    Status.Code.INTERNAL,
 )
 
 // A test push the call dropped never reached anyone, so it reads as unreachable. Registration
@@ -139,13 +142,13 @@ sealed class GetActivityFeedMessagesError(
     data class Other(override val cause: Throwable? = null) : GetActivityFeedMessagesError(message = cause?.message, cause = cause), NotifiableError
 
     /**
-     * The server answered and refused the call outright, so the same call can't succeed again. A
-     * timeout, a dropped channel, a cancelled call or a server fault is not a refusal.
+     * The server answered and could not page from the token it was given, as it answers a token
+     * naming a notification it dropped. A timeout, a dropped channel or a cancelled call is not.
      */
-    val isRefusal: Boolean
+    val rejectsPagingToken: Boolean
         get() = when (this) {
             is NotFound -> true
-            is Other -> cause.hasStatusCode(refusalCodes)
+            is Other -> cause.hasStatusCode(pagingTokenRejectionCodes)
             is Denied, is Unrecognized -> false
         }
 }

@@ -243,13 +243,23 @@ class ServerAccessKeyHoldSourceTest {
     }
 
     @Test
+    fun `a cursor the server fails with INTERNAL reads the latest page`() = runTest {
+        // The server fails a token naming a notification it dropped with INTERNAL rather than ignoring it.
+        feed = { options -> if (options.token != null) Result.failure(answered(Status.Code.INTERNAL)) else Result.success(latest) }
+
+        val page = source().feedSince(owner, id(1).base58)
+
+        assertEquals(false, page?.cursorKnown)
+        assertEquals(42, page?.items?.single()?.timestampSeconds)
+    }
+
+    @Test
     fun `a feed read the server never answered leaves the check owed`() = runTest {
         // No answer, or one that says nothing about the cursor: the server may still have it.
         val unanswered = listOf(
             answered(Status.Code.DEADLINE_EXCEEDED),
             answered(Status.Code.UNAVAILABLE),
             answered(Status.Code.CANCELLED),
-            answered(Status.Code.INTERNAL),
             answered(Status.Code.UNKNOWN),
             answered(Status.Code.RESOURCE_EXHAUSTED),
             GetActivityFeedMessagesError.Other(cause = java.io.IOException("offline")),
