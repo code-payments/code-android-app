@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.navigation3.runtime.NavKey
@@ -84,6 +85,8 @@ internal fun MainRoot(
                 if (showLogo) {
                     Image(
                         painter = painterResource(R.drawable.ic_flipcash_logo_w_name),
+                        // White-baked: tinted so it takes the text colour in either appearance.
+                        colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
                         contentDescription = null,
                     )
                 }

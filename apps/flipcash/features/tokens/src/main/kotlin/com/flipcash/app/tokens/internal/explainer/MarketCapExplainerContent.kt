@@ -44,7 +44,6 @@ import com.flipcash.app.tokens.ui.MarketCapExplainerViewModel
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.bolded
-import com.getcode.theme.White05
 import com.getcode.ui.components.text.AnimatedNumberText
 import java.math.BigDecimal
 
@@ -247,7 +246,7 @@ private fun Card(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(White05, CodeTheme.shapes.medium)
+            .background(CodeTheme.colors.backgroundRow, CodeTheme.shapes.medium)
             .padding(CodeTheme.dimens.grid.x4),
     ) { content() }
 }

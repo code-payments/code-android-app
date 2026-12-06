@@ -37,7 +37,6 @@ import com.getcode.opencode.model.financial.toFiat
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.getcode.theme.bolded
 import com.getcode.utils.network.LocalNetworkObserver
 import com.getcode.utils.network.NetworkObserverStub
@@ -57,7 +56,7 @@ internal fun TransactionReceipt(
                 color = CodeTheme.colors.border,
                 shape = CodeTheme.shapes.medium
             )
-            .background(White05, CodeTheme.shapes.medium)
+            .background(CodeTheme.colors.backgroundRow, CodeTheme.shapes.medium)
             .padding(
                 horizontal = CodeTheme.dimens.grid.x4,
                 vertical = CodeTheme.dimens.grid.x8

@@ -54,6 +54,8 @@ import com.flipcash.app.core.navigation.LocalTabBarPadding
 import com.flipcash.app.menu.internal.MenuScreenViewModel.Event
 import com.flipcash.app.menu.internal.MenuScreenViewModel.ProfileState
 import com.flipcash.app.theme.FlipcashThemeWrapper
+import com.flipcash.app.theme.hairline
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.app.updates.LocalAppUpdater
 import com.flipcash.core.R as CoreR
 import com.flipcash.features.menu.R
@@ -67,8 +69,7 @@ import com.flipcash.shared.common.ui.profile.ProfileTopScrollEdge
 import com.flipcash.shared.common.ui.profile.ProfileStatsCard
 import com.flipcash.shared.common.ui.profile.rememberFeaturedGroupItems
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White
-import com.getcode.theme.White08
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.ui.core.verticalScrollStateGradient
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.sheetResignmentBehavior
@@ -246,12 +247,17 @@ private fun OwnProfileHeader(
                 }
             },
         )
-        SettingsGear(
-            modifier = Modifier.align(Alignment.TopEnd),
-            onClick = onSettings,
-            hazeState = hazeState,
-            onClose = onClose,
-        )
+        // Over a cover photo the gear draws light-on-dark in either appearance; over the grey
+        // placeholder it keeps the page's.
+        val gearScheme = if (profile?.coverPicture != null) FlipcashDarkColors else CodeTheme.colors
+        ProvideColorScheme(gearScheme) {
+            SettingsGear(
+                modifier = Modifier.align(Alignment.TopEnd),
+                onClick = onSettings,
+                hazeState = hazeState,
+                onClose = onClose,
+            )
+        }
     }
 }
 
@@ -307,6 +313,9 @@ private val UnclaimedTopSpacing: Dp
  *
  * [blurEnabled] is haze's own API-31 gate, surfaced so a preview can render what an API 29/30
  * device draws (see `Preview_UnclaimedTipCardPrompt_NoBlur`). Leave it at the default in app code.
+ *
+ * The card and the prompt on it stay dark in either appearance, as the tip card does: a light page
+ * keeps the dark card, laid on its own patch of the dark page.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -315,7 +324,7 @@ private fun UnclaimedTipCardPrompt(
     cardWidth: Dp,
     onClaim: () -> Unit,
     blurEnabled: Boolean = HazeBlurDefaults.isBlurEnabledByDefault(),
-) {
+) = ProvideColorScheme(FlipcashDarkColors) {
     val shape = RoundedCornerShape(cardWidth * TipCardCornerFraction)
     val hazeState = rememberHazeState()
     val placeholderName = stringResource(CoreR.string.label_tipCardNamePlaceholder)
@@ -325,7 +334,7 @@ private fun UnclaimedTipCardPrompt(
     // a layer in FRONT of its source rather than filtering it in place, so without an opaque ground
     // the sharp code would read straight through its own frosting.
     // The HazeBlurStyle builder is not a @Composable scope, so the theme read is hoisted above it.
-    val cardGround = White08.compositeOver(CodeTheme.colors.backgroundMain)
+    val cardGround = CodeTheme.colors.fillSubtle.compositeOver(CodeTheme.colors.backgroundMain)
     // Haze compares styles by identity, so an unremembered builder reads as a new style every
     // recomposition.
     val frosting = remember(blurEnabled, cardGround) {
@@ -356,8 +365,11 @@ private fun UnclaimedTipCardPrompt(
                 .consumeWindowInsets(WindowInsets.statusBarsIgnoringVisibility)
                 .size(cardWidth, cardWidth * TipCardAspectRatio)
                 .clip(shape)
-                .background(White08)
-                .border(PlaceholderBorderWidth, White.copy(alpha = 0.12f), shape),
+                // The black page the stand-in was drawn on, so the 8% wash reads the same on a light
+                // page (iOS `YouScreen` placeholderShape fill).
+                .background(CodeTheme.colors.backgroundMain)
+                .background(CodeTheme.colors.fillSubtle)
+                .border(PlaceholderBorderWidth, CodeTheme.colors.hairline(0.12f), shape),
             contentAlignment = Alignment.Center,
         ) {
             if (placeholder != null) {

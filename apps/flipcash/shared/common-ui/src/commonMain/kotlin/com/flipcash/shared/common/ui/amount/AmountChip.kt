@@ -15,11 +15,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.extraSmall
-import com.getcode.theme.White
-import com.getcode.theme.White10
 
 /**
- * A preset amount slot. Selected inverts to a solid white face — node 10127:118237's `$100`, and the
+ * A preset amount slot. Selected inverts to the action fill (white in dark, black in light) — node 10127:118237's `$100`, and the
  * paid-reaction sheet's `$10` (node 10330:18196).
  *
  * @param content the chip's face, drawn in the text colour that reads against the current fill.
@@ -35,7 +33,7 @@ fun AmountChip(
         modifier = modifier
             .height(AmountChipDefaults.Height)
             .clip(CodeTheme.shapes.extraSmall)
-            .background(if (selected) White else White10)
+            .background(if (selected) CodeTheme.colors.action else CodeTheme.colors.fillControl)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

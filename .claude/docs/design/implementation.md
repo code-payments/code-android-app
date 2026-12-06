@@ -24,6 +24,15 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   `Color.Unspecified` are fine.
 - A translucent white maps to the fill slot it stands for (`fillSubtle`, `fillControl`,
   `fillSelected`, `backgroundRow`), never to black at the same alpha.
+- The dark app must not move. When no role holds the literal's dark value, use the pairs in
+  `apps/flipcash/shared/theme/.../AppearanceColors.kt` (`textMuted`, `hairline`), which keep the
+  literal in dark and take a role in light, or add one there with the light value iOS chose for
+  that surface. White half-strength text becomes `textMuted()`, not
+  `textMain` at 50%: black at 50% fails 4.5:1 on white. White-on-colour (a check on the blue disc,
+  a glyph on a swipe action) is `onAction`, white in both.
+- A white-baked drawable drawn with `Image` gets `colorFilter = ColorFilter.tint(textMain)`, or is
+  drawn with `Icon`; a two-colour one needs a light variant chosen by `CodeTheme.colors.isDark`
+  (resources don't follow the in-app appearance), as `SelectionMark` does.
 - On a page coloured from an image (inside `ProvideBleedPalette`), content colours come from
   `BleedPalette.current` instead: its page, text, hairline and control colours are solved for
   contrast on that image's colour in each appearance. A `FlipcashButton` there takes them through
@@ -31,7 +40,10 @@ From PR 16 the app follows the system appearance, so a colour that does not come
 - Exempt: surfaces that stay dark in both appearances, which PR 02 wraps in
   `ProvideColorScheme(FlipcashDarkColors)` (the scanner, gold bar, tip card, received funds, the
   payment-request card, `TimeToPaySheet`, the group card, the chat camera and media viewer, the
-  access key), and the exporters that render them. A module that can't see `FlipcashDarkColors` (`ui/*`) uses
+  access key), the ones PR 15 added (the bill editor's controls on the bill's backdrop, the You
+  tab's unclaimed tip-card stand-in, a search currency card on its bill colours, the staff log
+  console, and the You tab's gear while a cover photo is under it), and the exporters that render
+  them. A module that can't see `FlipcashDarkColors` (`ui/*`) uses
   `ProvideColorScheme(LocalDarkColorScheme.current)`, or reads `LocalDarkColorScheme.current` for one
   value, as the destructive button's label does.
 - In the chat (`apps/flipcash/shared/chat-ui`, `features/messenger`), a value that is an alpha
@@ -65,7 +77,8 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   chat media viewer), matched from the start of the path, so a `ui/theme` package inside
   `ui/components` is still checked. A literal that must stay carries
   `// colour-literal: <reason>` on its line or the line above. It warns rather than fails until
-  the sweep is done; `-Pflipcash.colourLiterals.strict=true` fails instead.
+  the sweep is done; `-Pflipcash.colourLiterals.strict=true` fails instead. In the feature and
+  shared modules (15c) what is left is in a stay-dark surface, an exporter, or an alpha mask.
 - A colour one component draws that no slot carries goes in `ui/theme/.../ComponentColors.kt`,
   keyed by `isDark`, under iOS's name for it; never a literal at the call site.
 - A picture with a light variant ships it as `<name>_light` and is picked by

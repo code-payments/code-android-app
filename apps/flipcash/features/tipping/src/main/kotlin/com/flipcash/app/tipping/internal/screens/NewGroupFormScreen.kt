@@ -24,6 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.flipcash.app.theme.hairline
+import com.flipcash.app.theme.textMuted
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -63,11 +65,7 @@ import com.getcode.opencode.model.financial.Fiat
 import com.flipcash.shared.common.ui.amount.AmountChip
 import com.flipcash.shared.common.ui.amount.AmountChipDefaults
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
-import com.getcode.theme.White10
 import com.getcode.theme.rememberDynamicAccent
-import com.getcode.theme.White20
-import com.getcode.theme.White50
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.theme.CodeCircularProgressIndicator
@@ -212,7 +210,7 @@ internal fun NewGroupFormContent(
                         modifier = Modifier.padding(horizontal = CodeTheme.dimens.grid.x3),
                         text = stringResource(R.string.subtitle_privateGroupFootnote),
                         style = CodeTheme.typography.caption.copy(fontSize = 13.sp, lineHeight = 17.sp),
-                        color = White50,
+                        color = CodeTheme.colors.textMuted(),
                     )
                 }
             }
@@ -257,11 +255,11 @@ private fun CreateAction(
     // An incomplete draft dims the capsule rather than removing it: it is the only thing on screen
     // that says the form has an end, so it stays visible while it is inert.
     val container = when {
-        !enabled -> White10
+        !enabled -> CodeTheme.colors.fillControl
         else -> accent
     }
     val content = when {
-        !enabled -> White50
+        !enabled -> CodeTheme.colors.textMuted()
         else -> onAccent
     }
 
@@ -319,7 +317,7 @@ private fun IdentityCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(CodeTheme.shapes.extraSmall)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .padding(CodeTheme.dimens.grid.x5),
         horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
         verticalAlignment = Alignment.CenterVertically,
@@ -328,8 +326,8 @@ private fun IdentityCard(
             modifier = Modifier
                 .size(AvatarSize)
                 .clip(CircleShape)
-                .background(White05)
-                .border(CodeTheme.dimens.border, White20, CircleShape)
+                .background(CodeTheme.colors.backgroundRow)
+                .border(CodeTheme.dimens.border, CodeTheme.colors.hairline(0.2f), CircleShape)
                 .clickable(onClick = onPick),
             contentAlignment = Alignment.Center,
         ) {
@@ -362,7 +360,7 @@ private fun IdentityCard(
                     else -> Icon(
                         painter = painterResource(R.drawable.ic_camera),
                         contentDescription = null,
-                        tint = White50,
+                        tint = CodeTheme.colors.textMuted(),
                         modifier = Modifier.size(CameraIconSize),
                     )
                 }
@@ -391,7 +389,7 @@ private fun RequirementSection(
             modifier = Modifier.padding(horizontal = CodeTheme.dimens.grid.x3),
             text = stringResource(R.string.title_communityCurrency),
             style = LabelStyle,
-            color = White50,
+            color = CodeTheme.colors.textMuted(),
         )
 
         MintRow(state = state, onClick = onChangeCurrency)
@@ -405,14 +403,14 @@ private fun RequirementSection(
             ),
             text = stringResource(R.string.title_minimumBalanceRequired),
             style = LabelStyle,
-            color = White50,
+            color = CodeTheme.colors.textMuted(),
         )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(CodeTheme.shapes.extraSmall)
-                .background(White05)
+                .background(CodeTheme.colors.backgroundRow)
                 .padding(CodeTheme.dimens.grid.x3),
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.staticGrid.x2),
         ) {
@@ -467,7 +465,7 @@ private fun RequirementSection(
                 } ?: stringResource(R.string.subtitle_groupBalanceRequirement)
             },
             style = CodeTheme.typography.caption.copy(fontSize = 13.sp, lineHeight = 17.sp),
-            color = if (unsatisfied) CodeTheme.colors.textError else White50,
+            color = if (unsatisfied) CodeTheme.colors.textError else CodeTheme.colors.textMuted(),
         )
     }
 }
@@ -482,7 +480,7 @@ private fun MintRow(state: CreateGroupViewModel.State, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(MintRowRadius))
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .height(MintRowHeight)
             .clickable(onClick = onClick)
             .padding(horizontal = MintRowInset),
@@ -498,7 +496,7 @@ private fun MintRow(state: CreateGroupViewModel.State, onClick: () -> Unit) {
             modifier = Modifier
                 .size(MintIconSize)
                 .clip(CircleShape)
-                .background(White10),
+                .background(CodeTheme.colors.fillControl),
         )
 
         // No currency yet, or a picked token whose balance has since left the list: there is no

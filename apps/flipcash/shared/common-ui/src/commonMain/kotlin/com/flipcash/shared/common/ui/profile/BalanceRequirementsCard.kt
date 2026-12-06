@@ -31,7 +31,6 @@ import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.flipcash.shared.common.ui.resources.Res as CommonUiRes
 import com.flipcash.shared.common.ui.resources.label_balanceRequirementChat
 import com.flipcash.shared.common.ui.resources.label_balanceRequirementCommunityCurrency
@@ -90,7 +89,7 @@ fun BalanceRequirementsCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(CardRadius))
-                .background(White05),
+                .background(CodeTheme.colors.backgroundRow),
         ) {
             if (communityCurrency != null) {
                 CommunityCurrencyRow(onClick = onCommunityCurrencyClick, content = communityCurrency)

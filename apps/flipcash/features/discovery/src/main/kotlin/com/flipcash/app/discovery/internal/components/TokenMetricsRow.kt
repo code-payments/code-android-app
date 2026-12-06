@@ -270,7 +270,7 @@ fun RankBadge(
 internal fun SkeletonRankedTokenMetricsRow(rank: Int, modifier: Modifier = Modifier) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         val shimmerAlpha = rememberShimmerAlpha()
-        RankBadge(rank, color = Color.White.copy(alpha = shimmerAlpha))
+        RankBadge(rank, color = CodeTheme.colors.textMain.copy(alpha = shimmerAlpha))
         Spacer(Modifier.width(2.dp))
         // Icon placeholder
         Box(Modifier

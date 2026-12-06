@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.flipcash.app.theme.hairline
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.res.stringResource
@@ -79,7 +80,6 @@ import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.SocialLink
 import com.getcode.solana.keys.Mint
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White10
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.text.ExpandableText
 import com.getcode.ui.core.addIf
@@ -143,8 +143,8 @@ internal fun CurrencyInfoContentV2(
                                 CodeCircularProgressIndicator(
                                     modifier = Modifier.matchParentSize(),
                                     strokeWidth = grid.x1,
-                                    color = Color.White,
-                                    backgroundColor = Color.White.copy(0.30f),
+                                    color = CodeTheme.colors.textMain,
+                                    backgroundColor = CodeTheme.colors.textMain.copy(0.30f),
                                     strokeCap = StrokeCap.Butt,
                                 )
                             }
@@ -164,6 +164,8 @@ internal fun CurrencyInfoContentV2(
                                 Image(
                                     modifier = Modifier.matchParentSize(),
                                     painter = painterResource(R.drawable.ic_circle_exclamation_large),
+                                    // White-baked: tinted so it takes the text colour in either appearance.
+                                    colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
                                     contentDescription = null,
                                 )
                             }
@@ -485,7 +487,7 @@ private fun ActionTile(
             .alpha(if (enabled) 1f else DisabledActionTileAlpha)
             .height(CodeTheme.dimens.grid.x18)
             .clip(CodeTheme.shapes.small)
-            .background(White10)
+            .background(CodeTheme.colors.fillControl)
             .clickable(enabled = enabled, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -565,7 +567,8 @@ internal fun CurrencyInfoTitlePill(
     val shape = CircleShape
     val backdrop = CodeTheme.colors.backgroundMain
     val glassBlurRadius = CodeTheme.dimens.grid.x4
-    val glassTint = lerp(backdrop, Color.White, 0.18f)
+    // Toward the text colour: a lighter glass on the dark page, a grey one on the light page.
+    val glassTint = lerp(backdrop, CodeTheme.colors.textMain, 0.18f)
     // Real liquid glass over the scrolling content when a HazeState is supplied; falls back to a
     // translucent capsule otherwise. `clip` precedes `hazeBlur` so the blur is bounded to the pill.
     val fill = if (hazeState != null) {
@@ -580,12 +583,12 @@ internal fun CurrencyInfoTitlePill(
         Modifier
             .clip(shape)
             .hazeBlur(HazeInput.Sources(hazeState), liquidGlass)
-            .border(CodeTheme.dimens.border, Color.White.copy(alpha = 0.08f), shape)
+            .border(CodeTheme.dimens.border, CodeTheme.colors.hairline(0.08f), shape)
     } else {
         Modifier
             .clip(shape)
             .background(glassTint.copy(alpha = 0.9f), shape)
-            .border(CodeTheme.dimens.border, Color.White.copy(alpha = 0.08f), shape)
+            .border(CodeTheme.dimens.border, CodeTheme.colors.hairline(0.08f), shape)
     }
     Row(
         modifier = modifier

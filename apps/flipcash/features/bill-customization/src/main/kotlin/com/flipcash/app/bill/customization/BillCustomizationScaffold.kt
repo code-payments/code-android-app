@@ -41,8 +41,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.bill.customization.components.BillPlayground
 import com.flipcash.app.bills.AnimatedScannable
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.features.bill.playground.R
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.ui.core.measured
 import androidx.compose.foundation.clickable
 import com.getcode.ui.utils.AnimationUtils
@@ -126,14 +128,18 @@ fun BillPlaygroundScaffold(content: @Composable () -> Unit) {
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            TopBar(
-                modifier = Modifier.fillMaxWidth(),
-                canUndo = controller.canUndo,
-                canCopy = controller.canCopy,
-                onUndo = { controller.dispatchEvent(Event.Undo) },
-                onCopy = { controller.dispatchEvent(Event.Copy) },
-                onDone = { controller.cancel() },
-            )
+            // The editor's controls sit on the bill's backdrop, which stays dark in either
+            // appearance, so they keep the dark palette as the bill does.
+            ProvideColorScheme(FlipcashDarkColors) {
+                TopBar(
+                    modifier = Modifier.fillMaxWidth(),
+                    canUndo = controller.canUndo,
+                    canCopy = controller.canCopy,
+                    onUndo = { controller.dispatchEvent(Event.Undo) },
+                    onCopy = { controller.dispatchEvent(Event.Copy) },
+                    onDone = { controller.cancel() },
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -149,10 +155,12 @@ fun BillPlaygroundScaffold(content: @Composable () -> Unit) {
             Box(
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                BillPlayground(
-                    state = playgroundState,
-                ) { event ->
-                    controller.dispatchEvent(event)
+                ProvideColorScheme(FlipcashDarkColors) {
+                    BillPlayground(
+                        state = playgroundState,
+                    ) { event ->
+                        controller.dispatchEvent(event)
+                    }
                 }
             }
         }

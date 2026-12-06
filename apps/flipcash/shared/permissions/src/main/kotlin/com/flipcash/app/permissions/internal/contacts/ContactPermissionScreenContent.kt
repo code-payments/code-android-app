@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -117,6 +118,8 @@ private fun SimplifiedContactScreenContent(
             ) {
                 Image(
                     painter = painterResource(R.drawable.ic_send_large),
+                    // White-baked: tinted so it takes the text colour in either appearance.
+                    colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
                     contentDescription = null,
                 )
                 Column(

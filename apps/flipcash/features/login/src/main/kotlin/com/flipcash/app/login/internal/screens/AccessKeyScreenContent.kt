@@ -51,7 +51,6 @@ import com.getcode.manager.BottomBarManager
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White
 import com.getcode.ui.components.BlurredContent
 import com.getcode.ui.components.SelectionContainer
 import com.getcode.ui.components.button.FlipcashButton
@@ -277,7 +276,7 @@ private fun AccessKeyScreenContent(
                         bottom = CodeTheme.dimens.grid.x6
                     ),
                 style = CodeTheme.typography.textSmall.copy(textAlign = TextAlign.Center),
-                color = White,
+                color = CodeTheme.colors.textMain,
                 text = stringResource(R.string.subtitle_accessKeyDescription)
             )
         }
