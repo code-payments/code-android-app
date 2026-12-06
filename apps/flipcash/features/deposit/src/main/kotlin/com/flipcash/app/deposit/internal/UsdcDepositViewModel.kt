@@ -175,7 +175,7 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
         }
     }
 
-    /** Copies the address and arms the wait at the payload's rate. */
+    /** Copies the address and arms the wait at the snapshot's rate; Money reads the held rate (see [armedRate]). */
     fun copyAddress() {
         if (address.isEmpty()) return
         clipboardManager.setText(

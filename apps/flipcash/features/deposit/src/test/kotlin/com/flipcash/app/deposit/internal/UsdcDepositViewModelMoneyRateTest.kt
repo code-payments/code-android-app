@@ -5,6 +5,7 @@ import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.tokens.DepositWait
 import com.flipcash.app.tokens.Rational
+import com.flipcash.app.tokens.SweptDeposit
 import com.flipcash.app.tokens.UsdcDepositSweep
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
@@ -27,7 +28,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import com.flipcash.app.tokens.SweptDeposit
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
@@ -113,6 +113,20 @@ class UsdcDepositViewModelMoneyRateTest {
         val armed = assertNotNull(wait.state.value.armed)
         assertEquals(CurrencyCode.USD, armed.currency)
         assertEquals(rational("1/1"), armed.usdRate)
+    }
+
+    @Test
+    fun `a rate that could not price at the tap is priced at copy once the app holds a usable one`() {
+        // The wallet row was tapped with no usable rate, so the payload carries the currency at a placeholder.
+        held = null
+        val vm = viewModel(DepositUsdcPurpose.Money(currencyCode = "CAD", rate = "1/1"))
+
+        held = rational("3/2")
+        vm.copyAddress()
+
+        val armed = assertNotNull(wait.state.value.armed)
+        assertEquals(CurrencyCode.CAD, armed.currency)
+        assertEquals(rational("3/2"), armed.usdRate)
     }
 
     @Test

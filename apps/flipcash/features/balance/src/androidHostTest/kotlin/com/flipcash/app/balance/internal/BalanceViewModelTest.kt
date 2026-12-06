@@ -115,7 +115,7 @@ class BalanceViewModelTest {
         }
 
     @Test
-    fun `PresentMoneyDeposit opens Deposit USDC in USD at 1 to 1 when the rate has no fraction`() =
+    fun `PresentMoneyDeposit keeps the wallet currency at a 1 to 1 placeholder when the rate has no fraction`() =
         runTest(mainCoroutineRule.dispatcher) {
             dispatchers = TestDispatchers(testScheduler)
             val vm = createViewModel()
@@ -129,7 +129,7 @@ class BalanceViewModelTest {
             job.cancel()
 
             val route = routes.single() as AppRoute.Transfers.DepositUsdc
-            assertEquals(DepositUsdcPurpose.Money(currencyCode = "USD", rate = "1/1"), route.purpose)
+            assertEquals(DepositUsdcPurpose.Money(currencyCode = "CAD", rate = "1/1"), route.purpose)
             coVerify(exactly = 0) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
         }
 

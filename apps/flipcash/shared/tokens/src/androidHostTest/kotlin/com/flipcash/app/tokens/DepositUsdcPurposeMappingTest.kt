@@ -69,19 +69,21 @@ class DepositUsdcPurposeMappingTest {
     }
 
     @Test
-    fun `a rate that is no positive finite number falls back to the Money payload in USD at 1 to 1`() {
+    fun `a rate that is no positive finite number keeps the Money payload's currency at a 1 to 1 placeholder`() {
+        // The screen reads the rate again at Copy (M6) and bills USD 1:1 when that read isn't usable
+        // either, so the payload keeps the wallet's currency for a later usable rate to price.
         for (fx in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
             val purpose = Rate(fx = fx, currency = CurrencyCode.CAD).toMoneyPurpose()
-            assertEquals("USD", purpose.currencyCode, "fx $fx")
+            assertEquals("CAD", purpose.currencyCode, "fx $fx")
             assertEquals("1/1", purpose.rate, "fx $fx")
         }
     }
 
     @Test
-    fun `a rate too large or too small to route falls back to the Money payload in USD at 1 to 1`() {
+    fun `a rate too large or too small to route keeps the Money payload's currency at a 1 to 1 placeholder`() {
         for (fx in listOf(1e40, 1e-40, Double.MAX_VALUE, Double.MIN_VALUE)) {
             val purpose = Rate(fx = fx, currency = CurrencyCode.CAD).toMoneyPurpose()
-            assertEquals("USD", purpose.currencyCode, "fx $fx")
+            assertEquals("CAD", purpose.currencyCode, "fx $fx")
             assertEquals("1/1", purpose.rate, "fx $fx")
             assertNotNull(purpose.usdRateOrNull(), "fx $fx")
         }

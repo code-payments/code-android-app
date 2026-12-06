@@ -58,12 +58,14 @@ fun moneyPurpose(currency: CurrencyCode, usdRate: Rational): DepositUsdcPurpose.
 /**
  * The Money tab's payload for the wallet's currency. USD is exactly 1/1; any other currency's rate
  * is its per-dollar rate as a fraction. A rate that isn't finite and above zero, or whose fraction is
- * past signed 128 bits ([Rational.fromRate]), falls back to USD at 1/1, as [unpricedPurpose] does: a
- * deposit is USDC at 1:1 and needs no rate to open.
+ * past signed 128 bits ([Rational.fromRate]), keeps the currency at a 1/1 placeholder: a deposit is
+ * USDC at 1:1 and needs no rate to open, and the screen reads the rate again at Copy, pricing the bill
+ * in the wallet's currency when the app then holds a usable one and in USD at 1:1 when it doesn't
+ * (iOS `MoneyDepositBill.rate`).
  */
 fun Rate.toMoneyPurpose(): DepositUsdcPurpose.Money {
     val usdRate = (if (currency == CurrencyCode.USD) Rational.parse("1") else Rational.fromRate(fx))
-        ?: return DepositUsdcPurpose.Money(currencyCode = CurrencyCode.USD.name, rate = "1/1")
+        ?: return DepositUsdcPurpose.Money(currencyCode = currency.name, rate = "1/1")
     return moneyPurpose(currency, usdRate)
 }
 
