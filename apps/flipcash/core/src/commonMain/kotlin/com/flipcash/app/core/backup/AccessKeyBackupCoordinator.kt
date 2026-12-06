@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 /** Where one account's backup record lives on this device. */
@@ -55,6 +56,8 @@ class AccessKeyBackupCoordinator(
         val settlingHolds: Int = 0,
         /** Bumped each time [open] switches accounts, so a late read or write can tell it is stale. */
         internal val generation: Int = 0,
+        /** Whether [record] is the stored record for [owner]; false while the read is in flight. */
+        val isLoaded: Boolean = false,
     ) {
         /** Whether the account is owed the prompt now (A2). */
         val isEligible: Boolean get() = AccessKeyBackupPolicy.isEligible(record)
@@ -65,7 +68,8 @@ class AccessKeyBackupCoordinator(
         /** Whether any push ask or the notifications card may show (B5). */
         val allowsPushAsk: Boolean
             get() = PushAskGate.allows(
-                isBackupPromptPending = isEligible || isPresenting,
+                // An account whose record is still loading may owe the prompt, so asks wait for it.
+                isBackupPromptPending = isEligible || isPresenting || (owner != null && !isLoaded),
                 isAwaitingForegroundAfterPrompt = isAwaitingForegroundAfterPrompt,
             )
 
@@ -96,22 +100,29 @@ class AccessKeyBackupCoordinator(
     val backups: SharedFlow<AccessKeyBackupMethod> = _backups.asSharedFlow()
 
     /**
-     * Switches to [owner]'s record, or to none when signed out. Transient state belongs to the
-     * session, so it starts over; what the shell has on screen carries across.
+     * Switches to [owner]'s record, or to none when signed out. The previous account's prompt,
+     * latch and push gate end at once, before the read, so nothing of it can show for the new
+     * account while its record loads; the read applies only if [owner] is still the current account
+     * when it returns. Transient state belongs to the session, so it starts over; what the shell has
+     * on screen carries across, and so does a foreground that arrived before the first account
+     * loaded, since the launch's `onStart` can beat the read.
      */
     suspend fun open(owner: String?) {
-        val record = owner?.let { store.read(it) }
-        _state.update {
-            evaluate(
-                it.copy(
-                    generation = it.generation + 1,
-                    owner = owner,
-                    record = record,
-                    isPresenting = false,
-                    isAwaitingForegroundAfterPrompt = false,
-                    isForegroundArmed = false,
-                ),
+        val generation = _state.updateAndGet {
+            it.copy(
+                generation = it.generation + 1,
+                owner = owner,
+                record = null,
+                isLoaded = owner == null,
+                isPresenting = false,
+                isAwaitingForegroundAfterPrompt = false,
+                isForegroundArmed = it.isForegroundArmed && (it.owner == null || it.owner == owner),
             )
+        }.generation
+        if (owner == null) return
+        val record = store.read(owner)
+        _state.update {
+            if (it.generation != generation) it else evaluate(it.copy(record = record, isLoaded = true))
         }
     }
 
@@ -245,8 +256,10 @@ class AccessKeyBackupCoordinator(
     private fun evaluate(state: State): State {
         if (state.isPresenting) return state
         // A foreground only counts for a prompt already owed; money that arrives later waits for
-        // the Groups root. The arm survives a settling payment or an open sheet.
-        val armed = state.isForegroundArmed && state.record == AccessKeyBackupRecord.RequiredFunded
+        // the Groups root. The arm survives a settling payment or an open sheet, and an account
+        // whose record has not loaded yet.
+        val armed = state.isForegroundArmed &&
+            (!state.isLoaded || state.record == AccessKeyBackupRecord.RequiredFunded)
         val settled = state.copy(isForegroundArmed = armed)
         return if (AccessKeyBackupPolicy.shouldPresent(settled.isEligible, armed, settled.surface)) {
             settled.copy(isPresenting = true)

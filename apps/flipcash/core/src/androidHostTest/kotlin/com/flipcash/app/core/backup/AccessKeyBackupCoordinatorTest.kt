@@ -21,7 +21,11 @@ class AccessKeyBackupCoordinatorTest {
         val records = mutableMapOf<String, AccessKeyBackupRecord>()
         var writes = 0
 
+        /** Per-owner gates that hold a read open, to check what happens while it is in flight. */
+        val readGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
         override suspend fun read(owner: String): AccessKeyBackupRecord? {
+            readGates[owner]?.await()
             val stored = records[owner]
             val migrated = AccessKeyBackupPolicy.migrated(stored, startedInGroupMoney)
             if (migrated != null && migrated != stored) {
@@ -441,5 +445,84 @@ class AccessKeyBackupCoordinatorTest {
 
         assertTrue(events.isEmpty())
         collector.cancel()
+    }
+
+    // A2 (account switch) and A3 (cold launch)
+
+    @Test
+    fun `switching accounts ends the previous prompt before the new record is read`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(coordinator.isPresenting)
+        store.records["other"] = AccessKeyBackupRecord.BackedUp
+        val gate = CompletableDeferred<Unit>().also { store.readGates["other"] = it }
+
+        val opening = launch(UnconfinedTestDispatcher(testScheduler)) { coordinator.open("other") }
+
+        assertEquals("other", coordinator.state.value.owner)
+        assertFalse(coordinator.isPresenting)
+        assertNull(coordinator.record)
+        // The record is not known yet, so push asks keep waiting rather than reading as backed up.
+        assertFalse(coordinator.allowsPushAsk)
+
+        gate.complete(Unit)
+        opening.join()
+
+        assertEquals(AccessKeyBackupRecord.BackedUp, coordinator.record)
+        assertTrue(coordinator.allowsPushAsk)
+    }
+
+    @Test
+    fun `a read that returns after another switch is dropped`() = runTest {
+        val (coordinator, store) = coordinator(stored = null)
+        store.records["first"] = AccessKeyBackupRecord.RequiredFunded
+        store.records["second"] = AccessKeyBackupRecord.BackedUp
+        val gate = CompletableDeferred<Unit>().also { store.readGates["first"] = it }
+        val late = launch(UnconfinedTestDispatcher(testScheduler)) { coordinator.open("first") }
+
+        coordinator.open("second")
+        gate.complete(Unit)
+        late.join()
+
+        assertEquals("second", coordinator.state.value.owner)
+        assertEquals(AccessKeyBackupRecord.BackedUp, coordinator.record)
+    }
+
+    @Test
+    fun `a foreground that beats the first account load still arms the prompt`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.appDidBecomeActive()
+
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = false)
+
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `a foreground that beats the load does not arm an account that is not yet funded`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.appDidBecomeActive()
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = false)
+
+        coordinator.balanceDidChange(holdsBalance = true)
+
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `switching to another account drops the foreground arm`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = true)
+        coordinator.appDidBecomeActive()
+        store.records["other"] = AccessKeyBackupRecord.RequiredFunded
+
+        coordinator.open("other")
+        coordinator.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = false)
+
+        assertFalse(coordinator.isPresenting)
     }
 }
