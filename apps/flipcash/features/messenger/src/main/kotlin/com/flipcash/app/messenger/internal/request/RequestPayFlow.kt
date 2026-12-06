@@ -467,6 +467,14 @@ internal class RequestPayFlow(
      * tried before the sheet asks for a swipe (see [retryAfterTopUp]); a swipe's payment gets none.
      */
     private suspend fun pay(pending: ShareToPay.Ready, token: Token, owner: AccountCluster, retries: Int = 0) {
+        // The limit can be known or tighten after the sheet opened (a top-up landing, a refreshed
+        // limit): a funded payment is checked again here, as iOS's submitFundedCollection does, so a
+        // payment the server would refuse is never sent. The tap's own checks alert before they get here.
+        if (_state.value.funding && overSendLimit(pending.amount)) {
+            stopTopUp()
+            presentSendLimit(pending.request)
+            return
+        }
         retryAsksFirst = false
         if (_state.value.funding) payingPlan.value = payments.planCollection(pending.amount, token)
         _state.update { it.copy(progress = LoadingSuccessState(loading = true)) }
@@ -562,7 +570,11 @@ internal class RequestPayFlow(
                 }
                 val found = refetch(pending) ?: return@exclusive
                 val plan = payments.planCollection(found.amount, token)
-                if (plan == null || plan.payableWithoutTopUp) {
+                if (plan == null) {
+                    payOrOfferWithoutPlan(found, token, owner)
+                    return@exclusive
+                }
+                if (plan.payableWithoutTopUp) {
                     pay(found, token, owner)
                     return@exclusive
                 }
@@ -614,7 +626,11 @@ internal class RequestPayFlow(
         }
         if (!settled) return seen
         val plan = payments.planCollection(found.amount, token)
-        if (plan == null || plan.payableWithoutTopUp) {
+        if (plan == null) {
+            payOrOfferWithoutPlan(found, token, owner)
+            return null
+        }
+        if (plan.payableWithoutTopUp) {
             pay(found, token, owner)
             return null
         }
@@ -677,9 +693,12 @@ internal class RequestPayFlow(
                     return
                 }
                 val plan = payments.planCollection(found.amount, token)
-                if (plan == null || plan.payableWithoutTopUp) {
+                val covered = if (plan == null) payingBalanceCovers(found.amount, token) else plan.payableWithoutTopUp
+                if (covered) {
                     _state.update { it.copy(finishing = true, open = true) }
                     pay(found, token, owner, retries = PAY_RETRIES_AFTER_TOP_UP)
+                } else if (plan == null) {
+                    payOrOfferWithoutPlan(found, token, owner)
                 } else {
                     showShortState()
                 }
@@ -1040,6 +1059,37 @@ internal class RequestPayFlow(
         }
         if (overSendLimit(amount)) return PayBlock.OverSendLimit
         return null
+    }
+
+    /**
+     * Whether the paying balance alone covers [amount], valued at a rate that can price money. With
+     * no plan the wallet can't be planned, so only this is known: false when there is no such rate.
+     * As on iOS (`coversWithoutTopUp`).
+     */
+    private fun payingBalanceCovers(amount: Fiat, token: Token): Boolean {
+        val rate = exchange.rateFor(amount.currencyCode)?.takeIf { it.fx.isFinite() && it.fx > 0.0 } ?: return false
+        return !amount.valueGreaterThan(tokenCoordinator.balanceForToken(token).convertingTo(rate))
+    }
+
+    /**
+     * The sheet is open, and no plan can be made now (the rate can't price the wallet). A payer whose
+     * paying balance covers the request pays; otherwise the unquoted deposit is offered where the
+     * entry path offers it, and a payer with only the onramp is told the balance is short. Nothing is
+     * ordered or sent on a guess.
+     */
+    private suspend fun payOrOfferWithoutPlan(found: ShareToPay.Ready, token: Token, owner: AccountCluster) {
+        if (payingBalanceCovers(found.amount, token)) {
+            pay(found, token, owner)
+            return
+        }
+        when (val choice = paymentMethodFor(found, token)) {
+            is MethodChoice.Sheet -> showPaymentMethod(choice.method)
+            MethodChoice.Alerted -> stopTopUp()
+            MethodChoice.None -> {
+                stopTopUp()
+                present(PayBlock.OverBalance)
+            }
+        }
     }
 
     private fun overSendLimit(amount: Fiat): Boolean {

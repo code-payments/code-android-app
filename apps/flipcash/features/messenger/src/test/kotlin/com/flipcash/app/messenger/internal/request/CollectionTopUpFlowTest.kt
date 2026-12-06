@@ -623,6 +623,32 @@ class CollectionTopUpFlowTest {
         assertTrue(store.topUps.isEmpty())
     }
 
+    /**
+     * The limit is known only after the order went out, or tightens while it lands: the funded pay
+     * checks it again, so a payment the server would refuse is never sent, and the payer is told once.
+     */
+    @Test
+    fun `a send limit that appears while the top-up lands pays nothing and alerts once`() {
+        useCase("s4-add-then-pay")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        rail.delivery = CompletableDeferred()
+        val f = openSheet()
+        f.onAddAndPay()
+        assertEquals(1, rail.orders.size)
+        val limit = mockk<SendLimit>(relaxed = true) { every { nextTransaction } returns 1.0 }
+        every { transactionController.limits } returns MutableStateFlow<Limits?>(
+            mockk<Limits>(relaxed = true) { every { sendLimitFor(any()) } returns limit },
+        )
+
+        rail.delivery!!.complete(Unit)
+
+        assertEquals(0, paid)
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any()) }
+        assertEquals(1, BottomBarManager.messages.value.size, "one Transaction Limit Reached alert")
+        assertTrue(f.state.value.progress.isIdle)
+        assertEquals(false, f.state.value.finishing)
+    }
+
     @Test
     fun `a Google Pay gate keeps nothing and orders nothing`() {
         useCase("s4-add-then-pay")

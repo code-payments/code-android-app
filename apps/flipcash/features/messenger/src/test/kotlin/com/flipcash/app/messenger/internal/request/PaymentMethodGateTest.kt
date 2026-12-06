@@ -37,6 +37,7 @@ import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.util.resources.ResourceHelper
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -517,6 +518,63 @@ class PaymentMethodGateTest {
         val alert = BottomBarManager.messages.value.single()
         assertEquals(listOf(BottomBarAction.Ok), alert.actions)
         assertTrue(screens.isEmpty())
+    }
+
+    /**
+     * The sheet is open on a plan, then the rate can't price the wallet (no plan from here on). As on
+     * iOS (`coversWithoutTopUp`), a payer pays on the paying balance alone or is offered the deposit;
+     * nothing is sent on a hope.
+     */
+    private fun planVanishes(payingBalanceMicros: Long) {
+        every { payments.planCollection(any(), any()) } returns null
+        every { tokenCoordinator.balanceForToken(any<Token>()) } returns
+            Fiat(quarks = payingBalanceMicros, currencyCode = CurrencyCode.USD)
+        coEvery { payments.pay(any(), any(), any(), any()) } returns Result.success(Unit)
+    }
+
+    @Test
+    fun `with no plan, a paying balance that covers the request pays`() {
+        ready()
+        every { payer.onRampIsOff() } returns false
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+        planVanishes(payingBalanceMicros = 10_000_000)
+
+        f.onAddAndPay()
+
+        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `with no plan, a short paying balance pays nothing and offers the unquoted deposit`() {
+        ready()
+        every { payer.onRampIsOff() } returns false
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+        planVanishes(payingBalanceMicros = 2_000_000)
+        every { payer.onRampIsOff() } returns true
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Unavailable(unpriced)
+
+        f.onAddAndPay()
+
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any()) }
+        assertEquals(unpriced, f.state.value.paymentMethod?.purpose)
+        assertTrue(f.state.value.progress.isIdle)
+    }
+
+    @Test
+    fun `with no plan, a short paying balance and the onramp on pays nothing and says the balance is short`() {
+        ready()
+        every { payer.onRampIsOff() } returns false
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+        planVanishes(payingBalanceMicros = 2_000_000)
+
+        f.onAddAndPay()
+
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any()) }
+        verify(exactly = 1) { payer.presentInsufficientBalance(any(), any()) }
+        assertTrue(f.state.value.progress.isIdle)
     }
 
     @Test
