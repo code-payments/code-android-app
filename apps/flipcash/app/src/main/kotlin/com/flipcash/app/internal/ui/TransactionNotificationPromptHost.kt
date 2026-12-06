@@ -45,7 +45,12 @@ internal fun TransactionNotificationPromptHost(prompt: TransactionNotificationPr
                 title = title,
                 message = message,
                 actions = listOf(
-                    BottomBarAction(text = turnOn) { currentPermission.launch() },
+                    BottomBarAction(text = turnOn) {
+                        // The explainer may have waited behind the Access Key prompt: re-check the live
+                        // gate so a closed one drops the ask, and the tap only dismisses the explainer
+                        // (spec B5).
+                        if (prompt.allowsAsk(origin)) currentPermission.launch()
+                    },
                     BottomBarAction(
                         text = notNow,
                         style = BottomBarManager.BottomBarButtonStyle.Text,
