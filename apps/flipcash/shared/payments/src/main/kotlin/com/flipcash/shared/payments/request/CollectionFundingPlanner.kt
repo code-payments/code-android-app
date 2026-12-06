@@ -102,9 +102,12 @@ class CollectionFundingPlanner @Inject constructor(
      * copied: the card and the rate the wait is armed with then come from one new snapshot.
      *
      * This re-reads [Exchange.rateFor], the rate the app already holds in memory; it fetches nothing.
-     * A new suggestion replaces [request]; a quote that no longer suggests one (balances now cover it,
-     * or it can't be priced) keeps [request]'s figures at the new rate. [request] comes back as it is
-     * when it can't be made again (no inputs recorded) or the app holds no usable rate for its currency.
+     * A new suggestion replaces [request]. A quote that no longer suggests one (balances now cover it,
+     * or it can't be priced) leaves [request] whole, figures and rate together, as iOS keeps its held
+     * quote (`refreshedDepositQuote(after:)`): the card and the rate the wait is armed with must come
+     * from one snapshot, and the old figures at a new rate are neither. [request] also comes back as
+     * it is when it can't be made again (no inputs recorded) or the app holds no usable rate for its
+     * currency.
      */
     fun refreshed(request: DepositUsdcPurpose.Request): DepositUsdcPurpose.Request {
         val currency = CurrencyCode.tryValueOf(request.currencyCode) ?: return request
@@ -112,8 +115,7 @@ class CollectionFundingPlanner @Inject constructor(
         val paying = runCatching { Mint(request.payingMint) }.getOrNull() ?: return request
         val amount = Fiat(quarks = request.requestMicros, currencyCode = currency)
         val quote = depositQuote(amount, paying) ?: return request
-        val suggested = quote.quote as? UsdcDepositQuote.Suggested
-            ?: return request.copy(rate = quote.usdRate.toString())
+        val suggested = quote.quote as? UsdcDepositQuote.Suggested ?: return request
         return suggested.suggestion.toPurpose(
             currency = currency,
             usdRate = quote.usdRate,

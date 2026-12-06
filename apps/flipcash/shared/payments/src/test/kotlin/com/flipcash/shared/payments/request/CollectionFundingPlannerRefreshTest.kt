@@ -6,6 +6,8 @@ import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
+import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.base58
 import io.mockk.every
@@ -65,6 +67,35 @@ class CollectionFundingPlannerRefreshTest {
         assertNotEquals(request.usdcMicros, refreshed.usdcMicros)
         val amount = Fiat(quarks = 14_000_000L, currencyCode = CurrencyCode.CAD)
         assertEquals(planner.depositSuggestion(amount, Mint.usdf), refreshed)
+    }
+
+    @Test
+    fun `a quote that no longer suggests keeps the old figures and the old rate together`() {
+        val request = opened()
+        // A rate whose fraction is past signed 128 bits makes no quote at all.
+        cadPerUsd = 1e40
+        assertEquals(request, planner.refreshed(request))
+
+        // A representable rate whose quote is out of range is unavailable, not a suggestion.
+        cadPerUsd = 1e-30
+        assertEquals(request, planner.refreshed(request))
+
+        // A rate that is not usable at all.
+        cadPerUsd = Double.NaN
+        assertEquals(request, planner.refreshed(request))
+    }
+
+    @Test
+    fun `a wallet that now covers the request keeps the old figures and the old rate together`() {
+        val request = opened()
+        val covering = mockk<TokenCoordinator> {
+            every { cachedTokens() } returns listOf(Token.usdf)
+            every { currentBalance(Mint.usdf) } returns
+                Fiat(quarks = 100_000_000L, currencyCode = CurrencyCode.USD)
+        }
+        cadPerUsd = 1.5
+
+        assertEquals(request, CollectionFundingPlanner(covering, exchange).refreshed(request))
     }
 
     @Test
