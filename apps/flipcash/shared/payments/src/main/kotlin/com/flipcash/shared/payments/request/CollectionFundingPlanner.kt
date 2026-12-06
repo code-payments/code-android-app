@@ -37,19 +37,25 @@ class CollectionFundingPlanner @Inject constructor(
 ) {
 
     /**
-     * Plans paying [amount] in [paying] from the balances as they stand, or null with no rate for
-     * the request's currency.
+     * Plans paying [amount] in [paying] from the balances as they stand, or null when it can't be
+     * planned: no rate for the request's currency, a rate that isn't usable, or a balance that
+     * can't be valued at it. A wallet that can't be valued is not an empty wallet, so no plan is
+     * made rather than one that reads "short by the whole request" and orders a top-up. As on iOS
+     * (`fundingInputs`, `fundingPlan`), where the plan is nil.
      */
     fun plan(amount: Fiat, paying: Mint): CollectionFundingPlan? {
         val rate = exchange.rateFor(amount.currencyCode) ?: return null
-        return plan(amount, paying, balances(rate), rate)
+        val balances = balancesOrNull(rate) ?: return null
+        return plan(amount, paying, balances, rate)
     }
 
-    fun plan(amount: Fiat, paying: Mint, balances: List<FundingBalance>, rate: Rate): CollectionFundingPlan =
-        planCollectionFunding(
+    /** As [plan], over [balances] already valued at [rate]; null when [rate] isn't usable. */
+    fun plan(amount: Fiat, paying: Mint, balances: List<FundingBalance>, rate: Rate): CollectionFundingPlan? {
+        val minTopUp = minTopUpMicros(rate, amount.currencyCode.fractionDigits) ?: return null
+        return planCollectionFunding(
             amountMicros = amount.quarks,
             minorDigits = amount.currencyCode.fractionDigits,
-            minTopUpMicros = minTopUpMicros(rate, amount.currencyCode.fractionDigits),
+            minTopUpMicros = minTopUp,
             dollarsId = Mint.usdf.base58(),
             // The caller has already chosen: the pick in this sheet, else the last paid currency,
             // else Dollars.
@@ -57,6 +63,7 @@ class CollectionFundingPlanner @Inject constructor(
             lastPaid = null,
             balances = balances,
         )
+    }
 
     /**
      * The USDC deposit that lets the balances as they stand pay [amount] in [paying], as the route
@@ -193,10 +200,11 @@ class CollectionFundingPlanner @Inject constructor(
 
     /**
      * What to order for [plan]'s top-up, in USD cents: the top-up in the request's currency
-     * converted back at [rate] and rounded up, so what lands covers the plan. Null without one.
+     * converted back at [rate] and rounded up, so what lands covers the plan. Null without one, or
+     * when [rate] isn't usable.
      */
     fun topUpUsdCents(plan: CollectionFundingPlan, rate: Rate): Long? {
-        if (plan.topUpMicros <= 0L) return null
+        if (plan.topUpMicros <= 0L || !rate.pricesMoney()) return null
         val usdMicros = BigDecimal(plan.topUpMicros).divide(BigDecimal.valueOf(rate.fx), 0, RoundingMode.CEILING)
         return usdMicros.divide(BigDecimal(USD_MICROS_PER_CENT), 0, RoundingMode.CEILING).toLong()
     }
@@ -208,14 +216,22 @@ class CollectionFundingPlanner @Inject constructor(
 
         /**
          * The $5.00 minimum in [rate]'s currency, rounded up to its minor unit, as the spec has the
-         * caller convert it (group-collections spec, "Funding a payment").
+         * caller convert it (group-collections spec, "Funding a payment"). Null when [rate] isn't
+         * usable (not finite, or not above zero): there is no minimum to state.
          */
-        fun minTopUpMicros(rate: Rate, minorDigits: Int): Long {
+        fun minTopUpMicros(rate: Rate, minorDigits: Int): Long? {
+            if (!rate.pricesMoney()) return null
             val micros = BigDecimal(MIN_TOP_UP_USD_MICROS).multiply(BigDecimal.valueOf(rate.fx))
             val unit = BigDecimal.TEN.pow(MICRO_DIGITS - minorDigits.coerceIn(0, MICRO_DIGITS))
             return micros.divide(unit, 0, RoundingMode.CEILING).multiply(unit).toLong()
         }
 
         private const val MICRO_DIGITS = 6
+
+        /**
+         * A rate can price money only when it is finite and above zero. [Rate.isUsable] only rules out
+         * the ignore sentinel, so NaN, infinity, zero and negatives pass it.
+         */
+        private fun Rate.pricesMoney(): Boolean = fx.isFinite() && fx > 0.0
     }
 }

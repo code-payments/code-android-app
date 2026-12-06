@@ -104,8 +104,11 @@ class CollectionFunder @Inject constructor(
             refreshBalances()
             val rate = exchange.rateFor(amount.currencyCode)
                 ?: return@withLock Result.failure(ComputeVerifiedFiatError.StaleRate())
-            val balances = planner.balances(rate)
+            // A rate that can't value the wallet is a stale rate here, not an empty wallet: no plan, no leg.
+            val balances = planner.balancesOrNull(rate)
+                ?: return@withLock Result.failure(ComputeVerifiedFiatError.StaleRate())
             val plan = planner.plan(amount, paying.address, balances, rate)
+                ?: return@withLock Result.failure(ComputeVerifiedFiatError.StaleRate())
             // A short plan's legs describe the payment after a top-up, so none of them runs.
             if (!plan.payableWithoutTopUp) return@withLock Result.failure(CollectionFundingError.Short(plan))
             // Anything still kept (never seen, or CREATED) is left for paying to clear: a swap
