@@ -95,6 +95,11 @@ class AccessKeyBackupCoordinator(
         internal val holdEpoch: Int = 0,
         /** Every hold resolved but the end-of-hold check hasn't written a result yet. */
         val isHoldCheckOwed: Boolean = false,
+        /**
+         * Requests whose hold in memory may differ from the stored one: a write is queued, or one
+         * failed or ran out of time. The next foreground stores them again.
+         */
+        internal val unsavedHolds: Set<String> = emptySet(),
     ) {
         /** Whether a pass-through payment holds the account (balance updates don't fund it). */
         val isHeld: Boolean get() = holds.isNotEmpty()
@@ -148,8 +153,15 @@ class AccessKeyBackupCoordinator(
     @Volatile
     private var holdSource: AccessKeyHoldSource? = null
 
-    /** Serializes hold changes, so a write and its state update can't interleave with another. */
+    /**
+     * Serializes changes to the holds in memory, with the handles and timers that go with them.
+     * Nothing waits on the store or the server while holding it, so a payment's hold never queues
+     * behind a stuck write.
+     */
     private val holdLock = Mutex()
+
+    /** Serializes hold store writes, so the last one to run stores the newest hold (see [save]). */
+    private val storeLock = Mutex()
     private var nextHoldId = 0L
 
     /** Which handle may move each request's hold; an older one is stale. */
@@ -183,6 +195,7 @@ class AccessKeyBackupCoordinator(
                 holds = emptyList(),
                 holdEpoch = it.holdEpoch + 1,
                 isHoldCheckOwed = false,
+                unsavedHolds = emptySet(),
             )
         }.generation
         holdLock.withLock {
@@ -252,13 +265,19 @@ class AccessKeyBackupCoordinator(
 
     /**
      * The app came to the foreground: the prompt may present over the restored screen, push asks
-     * held after a completed prompt are released, and holds try to resolve or rerun an owed check.
+     * held after a completed prompt are released, holds the store missed are stored again, and holds
+     * try to resolve or rerun an owed check.
      */
     fun appDidBecomeActive() {
         val active = _state.updateAndGet {
             evaluate(it.copy(isAwaitingForegroundAfterPrompt = false, isForegroundArmed = true))
         }
-        if (active.isHeld) scope.launch { settleHolds() }
+        if (active.isHeld || active.unsavedHolds.isNotEmpty()) {
+            scope.launch {
+                saveUnsaved()
+                settleHolds()
+            }
+        }
     }
 
     /** A processing screen or a settling payment is showing; the prompt waits until it ends. */
@@ -278,10 +297,11 @@ class AccessKeyBackupCoordinator(
 
     /**
      * Holds the open account before a direct Google Pay payment opens the wallet sheet, or before a
-     * pending top-up resumes (spec, "Pass-through payments" step 1). The record is stored first, so
-     * a kill keeps it; a second payment on the same request reuses its start and cursor and moves
-     * its anchor. Returns this flow's handle, or null when no account is open or it can no longer
-     * become eligible, which needs no hold.
+     * pending top-up resumes (spec, "Pass-through payments" step 1). The record is stored before
+     * this returns, so a kill keeps it; a store that doesn't answer within the step's budget leaves
+     * the hold in memory, to be stored later. A second payment on the same request reuses its start
+     * and cursor and moves its anchor. Returns this flow's handle, or null when no account is open
+     * or it can no longer become eligible, which needs no hold.
      */
     suspend fun beginHold(requestId: String): AccessKeyHold? {
         val current = _state.value
@@ -297,14 +317,14 @@ class AccessKeyBackupCoordinator(
             val hold = state.holds.firstOrNull { it.requestId == requestId }
                 ?.copy(anchorAtMillis = at, charge = Charge.Authorized, paid = false, resolution = null)
                 ?: AccessKeyHoldRecord(requestId = requestId, startedAtMillis = at, anchorAtMillis = at, cursor = cursor)
-            // A failed write still holds in memory: the payment is about to run either way.
-            persist(owner, hold, until)
             if (!replaceHold(state.generation, hold, bumpEpoch = true)) return@withLock null
             val id = ++nextHoldId
             handles[requestId] = id
             armDeadline()
             AccessKeyHold(this, owner, requestId, id)
         }
+        // A failed write still holds in memory: the payment is about to run either way.
+        if (handle != null) save(owner, current.generation, requestId, until)
         return handle
     }
 
@@ -314,18 +334,21 @@ class AccessKeyBackupCoordinator(
      */
     suspend fun holdIfOpen(requestId: String): AccessKeyHold? {
         val until = budget()
-        return holdLock.withLock {
+        var generation = 0
+        val handle = holdLock.withLock {
             val state = _state.value
             val owner = state.owner ?: return@withLock null
             val hold = state.holds.firstOrNull { it.requestId == requestId && it.isOpen } ?: return@withLock null
             val moved = hold.copy(anchorAtMillis = now())
-            persist(owner, moved, until)
             if (!replaceHold(state.generation, moved, bumpEpoch = true)) return@withLock null
+            generation = state.generation
             val id = ++nextHoldId
             handles[requestId] = id
             armDeadline()
             AccessKeyHold(this, owner, requestId, id)
         }
+        if (handle != null) save(handle.owner, generation, requestId, until)
+        return handle
     }
 
     /** The request was fetched again; its hold tries to resolve. */
@@ -335,7 +358,7 @@ class AccessKeyBackupCoordinator(
         }
     }
 
-    // Each step a payment awaits gets one budget, lock wait and writes included (see [budget]).
+    // Each step a payment awaits gets one budget, store queue and writes included (see [budget]).
 
     internal suspend fun anchorHold(handle: AccessKeyHold) {
         moveHold(handle, budget(), bumpEpoch = true) { it.copy(anchorAtMillis = now()) }
@@ -370,14 +393,18 @@ class AccessKeyBackupCoordinator(
         until: Long,
         bumpEpoch: Boolean = false,
         transform: (AccessKeyHoldRecord) -> AccessKeyHoldRecord,
-    ): Boolean = holdLock.withLock {
-        if (!isCurrent(handle)) return@withLock false
-        val state = _state.value
-        val hold = state.holds.firstOrNull { it.requestId == handle.requestId && it.isOpen }
-            ?: return@withLock false
-        val moved = transform(hold)
-        persist(handle.owner, moved, until)
-        replaceHold(state.generation, moved, bumpEpoch).also { if (it) armDeadline() }
+    ): Boolean {
+        var generation = 0
+        val moved = holdLock.withLock {
+            if (!isCurrent(handle)) return@withLock false
+            val state = _state.value
+            val hold = state.holds.firstOrNull { it.requestId == handle.requestId && it.isOpen }
+                ?: return@withLock false
+            generation = state.generation
+            replaceHold(state.generation, transform(hold), bumpEpoch).also { if (it) armDeadline() }
+        }
+        if (moved) save(handle.owner, generation, handle.requestId, until)
+        return moved
     }
 
     /**
@@ -416,18 +443,16 @@ class AccessKeyBackupCoordinator(
             )
         }
         if (resolution == Resolution.Unknown) return
-        holdLock.withLock {
+        val resolved = holdLock.withLock {
             val state = _state.value
             val latest = state.holds.firstOrNull { it.requestId == hold.requestId }
             // A newer Pay tap or resume since the answers were asked for keeps it open.
             if (state.generation != generation || latest == null || !latest.isOpen ||
                 latest.anchorAtMillis != hold.anchorAtMillis
             ) {
-                return@withLock
+                return@withLock false
             }
-            val resolved = latest.copy(resolution = resolution)
-            persist(owner, resolved, until)
-            if (!replaceHold(generation, resolved, bumpEpoch = false)) return@withLock
+            if (!replaceHold(generation, latest.copy(resolution = resolution), bumpEpoch = false)) return@withLock false
             val after = _state.value
             if (after.holds.none(AccessKeyHoldRecord::isOpen)) {
                 tail?.cancel()
@@ -436,7 +461,9 @@ class AccessKeyBackupCoordinator(
                     runCheck(after.generation, after.holdEpoch)
                 }
             }
+            true
         }
+        if (resolved) save(owner, generation, hold.requestId, until)
     }
 
     /**
@@ -459,45 +486,85 @@ class AccessKeyBackupCoordinator(
             feed = page?.items,
             balances = balances,
         )
-        holdLock.withLock {
-            // The record write and the removes share one budget, so a stuck store holds the lock
-            // (and the next payment's hold) for one timeout at most.
-            val until = budget()
+        val checked = state.holds.map(AccessKeyHoldRecord::requestId)
+        // The store calls below run outside the lock, so a stuck store can't hold up a payment.
+        val funded = holdLock.withLock {
             val latest = _state.value
-            if (latest.generation != generation || latest.holdEpoch != epoch) return@withLock
-            val record = when (check) {
-                Check.Owed -> {
-                    putState(generation) { it.copy(isHoldCheckOwed = true) }
-                    return@withLock
-                }
-                Check.NotEligible -> latest.record
-                Check.Eligible -> {
-                    val funded = AccessKeyBackupPolicy.funded(latest.record, true)
-                    when {
-                        funded == null || funded == latest.record -> latest.record
-                        write(owner, funded, until) -> funded
-                        else -> {
-                            putState(generation) { it.copy(isHoldCheckOwed = true) }
-                            return@withLock
-                        }
-                    }
-                }
+            if (latest.generation != generation || latest.holdEpoch != epoch) return
+            if (check == Check.Owed) {
+                putState(generation) { it.copy(isHoldCheckOwed = true) }
+                return
             }
-            // A hold left behind reruns this check at the next launch, which lands the same way.
-            latest.holds.forEach { hold -> fetch(until) { holdStore.removeHold(owner, hold.requestId) } }
+            AccessKeyBackupPolicy.funded(latest.record, true)
+                ?.takeIf { check == Check.Eligible && it != latest.record }
+        }
+        // The record is stored before the holds go, so a kill between them reruns this check.
+        if (funded != null && !write(owner, funded)) {
+            holdLock.withLock {
+                if (_state.value.holdEpoch == epoch) putState(generation) { it.copy(isHoldCheckOwed = true) }
+            }
+            return
+        }
+        var cleared = false
+        holdLock.withLock {
             putState(generation) {
-                evaluate(it.copy(record = record, holds = emptyList(), isHoldCheckOwed = false))
+                val record = if (funded != null) AccessKeyBackupPolicy.funded(it.record, true) ?: it.record else it.record
+                cleared = it.holdEpoch == epoch
+                if (cleared) {
+                    evaluate(
+                        it.copy(
+                            record = record,
+                            holds = emptyList(),
+                            isHoldCheckOwed = false,
+                            unsavedHolds = it.unsavedHolds + checked,
+                        ),
+                    )
+                } else {
+                    // A hold begun during the write keeps the set for the next check. The funding
+                    // stored stands: the balances it read came before that hold began.
+                    it.copy(record = record)
+                }
             }
         }
+        // A hold the store keeps reruns this check at the next launch, which lands the same way.
+        if (cleared) checked.forEach { save(owner, generation, it) }
     }
 
     /** Reads [owner]'s stored holds; none when the read fails or doesn't answer. */
     private suspend fun readHolds(owner: String): List<AccessKeyHoldRecord> =
         fetch { holdStore.holds(owner) } ?: emptyList()
 
-    /** Stores [hold]; false when the store failed or didn't answer by [until]. */
-    private suspend fun persist(owner: String, hold: AccessKeyHoldRecord, until: Long? = null): Boolean =
-        fetch(until) { holdStore.putHold(owner, hold); true } ?: false
+    /**
+     * Stores [requestId]'s hold as memory has it once the store is free, or removes it when memory
+     * has none. Writes run one at a time and each reads memory when its turn comes, so the last to
+     * run stores the newest. The wait for the store counts against [until]; a write that fails or
+     * runs out of time leaves the request in [State.unsavedHolds] for the next foreground.
+     */
+    private suspend fun save(owner: String, generation: Int, requestId: String, until: Long? = null) {
+        fetch(until) {
+            storeLock.withLock {
+                val current = _state.value
+                if (current.generation != generation) return@withLock
+                val hold = current.holds.firstOrNull { it.requestId == requestId }
+                if (hold != null) holdStore.putHold(owner, hold) else holdStore.removeHold(owner, requestId)
+                putState(generation) { state ->
+                    // A change since the read has its own write queued behind this one.
+                    if (state.holds.firstOrNull { it.requestId == requestId } != hold) {
+                        state
+                    } else {
+                        state.copy(unsavedHolds = state.unsavedHolds - requestId)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Stores again each hold an earlier write missed. */
+    private suspend fun saveUnsaved() {
+        val state = _state.value
+        val owner = state.owner ?: return
+        state.unsavedHolds.forEach { save(owner, state.generation, it) }
+    }
 
     /** Puts [hold] in place of its request's, if [generation] is still open. Call under [holdLock]. */
     private fun replaceHold(generation: Int, hold: AccessKeyHoldRecord, bumpEpoch: Boolean): Boolean =
@@ -506,6 +573,7 @@ class AccessKeyBackupCoordinator(
                 holds = state.holds.filterNot { it.requestId == hold.requestId } + hold,
                 holdEpoch = if (bumpEpoch) state.holdEpoch + 1 else state.holdEpoch,
                 isHoldCheckOwed = false,
+                unsavedHolds = state.unsavedHolds + hold.requestId,
             )
         }
 
@@ -566,8 +634,8 @@ class AccessKeyBackupCoordinator(
         val HoldCheckDelay: Duration = 10.seconds
 
         /**
-         * How long a hold's server or store call may take before it counts as failed. Store calls
-         * run under the hold lock, so an unbounded one would stall the next payment's hold.
+         * How long a hold's server or store call may take before it counts as failed, and the
+         * budget each payment step's calls share.
          */
         val FetchTimeout: Duration = 15.seconds
     }

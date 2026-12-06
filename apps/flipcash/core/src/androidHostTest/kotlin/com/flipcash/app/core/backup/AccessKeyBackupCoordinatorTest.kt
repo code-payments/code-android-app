@@ -9,6 +9,7 @@ import kotlinx.coroutines.cancel
 import kotlin.test.assertNotNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1237,5 +1238,40 @@ class AccessKeyBackupCoordinatorTest {
         val next = async { rig.coordinator.beginHold("r3") }
         pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
         assertTrue(next.isCompleted, "beginHold waited behind every remove in turn")
+    }
+
+    @Test
+    fun `item 9 - a payment's hold waits one timeout at most behind background writes on a stuck store`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val held = listOf("r1", "r2").map { request ->
+            rig.source.facts[request] = RequestFacts(IntentStatus.AlreadyPaid, payerRecordPaid = true, RequestState.Open)
+            assertNotNull(rig.coordinator.beginHold(request))
+        }
+
+        // Both releases resolve their hold in the background; each resolution write then never answers.
+        rig.holds.hang = true
+        held.forEach { it.release() }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 100.milliseconds)
+        val next = async { rig.coordinator.beginHold("r3") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(next.isCompleted, "beginHold waited behind each background write in turn")
+    }
+
+    @Test
+    fun `item 9 - a hold the store missed is stored at the next foreground`() = runTest {
+        val rig = rig()
+        rig.launch()
+        rig.holds.hang = true
+        val begun = async { rig.coordinator.beginHold("r1") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertNotNull(begun.await())
+        assertTrue(rig.held, "the hold stays in memory when its write runs out of time")
+        assertTrue(rig.holds.of(owner).isEmpty())
+
+        rig.holds.hang = false
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+        assertEquals(listOf("r1"), rig.holds.of(owner).map { it.requestId })
     }
 }
