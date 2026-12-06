@@ -1,8 +1,8 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
-import com.getcode.theme.White05
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -351,7 +350,7 @@ private fun RequestHistoryRow(request: PaymentRequest, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.06f), shape)
+            .background(ChatStyle.wash(dark = 0.06f, light = 0.08f), shape)
             .clickable(onClick = onClick)
             .padding(CodeTheme.dimens.grid.x4)
             .semantics(mergeDescendants = true) {},
@@ -476,7 +475,7 @@ private fun SummaryRow(label: String, value: String, detail: String?, onClick: (
             .fillMaxWidth()
             .padding(bottom = CodeTheme.dimens.grid.x3)
             .clip(CodeTheme.shapes.medium)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .clickable(onClick = onClick)
             .padding(horizontal = CodeTheme.dimens.grid.x3, vertical = CodeTheme.dimens.grid.x3),
         verticalAlignment = Alignment.CenterVertically,

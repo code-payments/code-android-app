@@ -100,8 +100,6 @@ import com.getcode.solana.keys.Mint
 import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.theme.ProvideColorScheme
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
-import com.getcode.theme.White10
 import com.getcode.theme.bleed.BleedPalette
 import com.getcode.theme.bleed.bleedBlend
 import com.getcode.ui.components.AppBarDefaults
@@ -1038,7 +1036,7 @@ private fun JoinRequestsCard(count: Int, onClick: () -> Unit, modifier: Modifier
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .clickable(onClick = onClick)
             .padding(horizontal = CodeTheme.dimens.grid.x3, vertical = CodeTheme.dimens.grid.x3),
         verticalAlignment = Alignment.CenterVertically,
@@ -1061,7 +1059,7 @@ private fun JoinRequestsCard(count: Int, onClick: () -> Unit, modifier: Modifier
             modifier = Modifier
                 .heightIn(min = 20.dp)
                 .clip(CircleShape)
-                .background(White10)
+                .background(CodeTheme.colors.fillControl)
                 .padding(horizontal = 7.dp),
             contentAlignment = Alignment.Center,
         ) {

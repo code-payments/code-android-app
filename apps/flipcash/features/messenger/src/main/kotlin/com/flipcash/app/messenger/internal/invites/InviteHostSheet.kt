@@ -38,10 +38,8 @@ import androidx.compose.ui.unit.sp
 import com.flipcash.app.core.ui.shimmer
 import com.flipcash.app.messenger.internal.screens.LinkPillFrame
 import com.flipcash.features.messenger.R
+import com.flipcash.shared.chat.ui.ChatStyle
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White
-import com.getcode.theme.White08
-import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
@@ -114,8 +112,10 @@ private val CardGap = 12.dp
 private val HeaderToCardGap = 20.dp
 private val SheetBottomPadding = 20.dp
 
-// Figma 1m's pill sits darker than the card around it; no theme token is white at 0.06.
-private val LinkPillColor = Color(0x0FFFFFFF)
+// Figma 1m's pill sits darker than the card around it: white at 6% in dark, the system grey at 8%
+// over the card in light.
+private val LinkPillColor: Color
+    @Composable get() = ChatStyle.wash(dark = 0.06f, light = 0.08f)
 
 // iOS #1175's link card, which is the reference: content 20 in and 12 apart, and a 48-high capsule
 // pill with the link 16 in from its ends. Share Link stays the standard button.
@@ -128,7 +128,8 @@ private const val LinkPlaceholderFraction = 0.7f
 private val LinkPlaceholderHeight = 12.dp
 
 // The same resting bar the message link card's skeleton draws.
-private val LinkPlaceholderColor = Color.White.copy(alpha = 0.12f)
+private val LinkPlaceholderColor: Color
+    @Composable get() = ChatStyle.wash(dark = 0.12f, light = 0.16f)
 
 private const val ApproveFadeMillis = 220
 
@@ -140,7 +141,8 @@ private fun pillLinkStyle() = CodeTheme.typography.textMessage.copy(fontSize = 1
 @Composable
 private fun cardNoteStyle() = CodeTheme.typography.caption.copy(fontSize = 13.sp, lineHeight = 17.sp)
 
-private val CardNoteColor = White.copy(alpha = 0.68f)
+private val CardNoteColor: Color
+    @Composable get() = ChatStyle.ink(0.68f)
 
 /**
  * Crossfades what Approve New Members changes, and animates any change in height. [content] gets
@@ -176,7 +178,7 @@ private fun LinkCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(CodeTheme.shapes.medium)
-            .background(White08)
+            .background(CodeTheme.colors.fillSubtle)
             .padding(LinkCardPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -279,7 +281,7 @@ private fun SheetRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(CodeTheme.shapes.medium)
-            .background(White08)
+            .background(CodeTheme.colors.fillSubtle)
             .clickable(onClick = onClick)
             .padding(CodeTheme.dimens.grid.x3),
         verticalAlignment = Alignment.CenterVertically,

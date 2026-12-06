@@ -13,7 +13,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import com.flipcash.app.theme.FlipcashPreview
+import com.flipcash.app.theme.FlipcashTheme
+import com.getcode.theme.CodeTheme
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.alerts.ReactionAlertContent
 import com.flipcash.shared.chat.alerts.ReactionAlertContent.Kind
@@ -48,15 +49,20 @@ class ReactionAlertPillScreenshotTest {
 
     @Test fun boost() = render(content(Kind.Boost, boost = 500), "alert_boost.png")
 
+    /** The light appearance (PR 15b). */
+    @Test fun reactionLight() = render(content(Kind.Reaction), "alert_reaction_light.png", dark = false)
+
+    @Test fun boostLight() = render(content(Kind.Boost, boost = 500), "alert_boost_light.png", dark = false)
+
     @Test fun stacked() = render(
         content(Kind.Several, actors = listOf("Chloe", "Sam", "Jo"), emojis = listOf("🔥", "❤️", "😂")),
         "alert_stacked.png",
     )
 
-    private fun render(content: ReactionAlertContent, fileName: String) {
+    private fun render(content: ReactionAlertContent, fileName: String, dark: Boolean = true) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            Frame {
+            Frame(dark) {
                 ReactionAlertPill(content, animate = false)
             }
         }
@@ -71,9 +77,10 @@ class ReactionAlertPillScreenshotTest {
 
     // A dark-grey stage so the black pill reads against it.
     @Composable
-    private fun Frame(content: @Composable () -> Unit) {
-        FlipcashPreview(showBackground = false) {
-            Box(Modifier.background(Color(0xFF2A2A2A)).padding(12.dp), contentAlignment = Alignment.TopCenter) {
+    private fun Frame(dark: Boolean, content: @Composable () -> Unit) {
+        FlipcashTheme(darkTheme = dark) {
+            val stage = if (dark) Color(0xFF2A2A2A) else CodeTheme.colors.backgroundSecondary
+            Box(Modifier.background(stage).padding(12.dp), contentAlignment = Alignment.TopCenter) {
                 content()
             }
         }

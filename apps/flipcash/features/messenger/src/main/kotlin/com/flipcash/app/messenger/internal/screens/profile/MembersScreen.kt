@@ -212,7 +212,7 @@ internal fun MemberRow(
             if (isHost) {
                 Text(
                     modifier = Modifier
-                        .background(Color.White.copy(alpha = 0.1f), RoundedCornerShape(6.dp))
+                        .background(CodeTheme.colors.fillControl, RoundedCornerShape(6.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     text = stringResource(R.string.label_host),
                     style = CodeTheme.typography.caption,

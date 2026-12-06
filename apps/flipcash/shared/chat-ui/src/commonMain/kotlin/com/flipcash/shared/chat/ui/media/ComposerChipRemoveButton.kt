@@ -23,7 +23,7 @@ import com.getcode.ui.components.FlipcashIcon
 import com.getcode.util.resources.icons.CentralIcon
 
 /**
- * The remove button on a staged composer chip's top-end corner: a white Central ✕ disc named
+ * The remove button on a staged composer chip's top-end corner: a Central ✕ disc in the main text colour, named
  * [label], which calls [onClick].
  */
 @Composable
@@ -46,12 +46,12 @@ fun ComposerChipRemoveButton(
                 .size(GlyphSize / 2)
                 .background(CodeTheme.colors.backgroundMain, CircleShape),
         )
-        // White in both appearances, as on iOS: the button always sits over a photo or a dark card.
+        // The main text colour, as on iOS: white in dark, black in light, where the link card is pale.
         FlipcashIcon(
             icon = CentralIcon.circleXFilled,
             contentDescription = label,
             size = GlyphSize,
-            tint = Color.White,
+            tint = CodeTheme.colors.textMain,
         )
     }
 }

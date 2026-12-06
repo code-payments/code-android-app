@@ -175,7 +175,7 @@ internal fun AttachMenuRows(
                 Box(
                     modifier = Modifier
                         .size(grid.x8)
-                        .background(Color.White.copy(alpha = 0.08f), CircleShape),
+                        .background(CodeTheme.colors.fillSubtle, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     FlipcashIcon(
@@ -264,7 +264,6 @@ internal fun attachMetrics(): AttachMetrics {
 private const val ShotAimTauNanos = 30_000_000f
 private const val ShotProgressThreshold = 0.001f
 private const val BlurRadiusPx = 40
-private val Tint = Color(0xFF48484A)
 // Over a blur the tint stays mostly opaque: the blur isn't drawn on every device that reports it
 // enabled (emulators, some GPUs), and at 0.4 the composer showed through sharp behind the rows.
 private const val GlassTintAlpha = 0.85f
@@ -476,6 +475,7 @@ private fun AttachSurfaceWindow(
     val currentOnGone by rememberUpdatedState(onGone)
     val currentOnUncovering by rememberUpdatedState(onUncovering)
     val currentOnCovering by rememberUpdatedState(onCovering)
+    val currentTint by rememberUpdatedState(CodeTheme.colors.chat.attachTint)
 
     val rect = remember { Animatable(Rect.Zero, Rect.VectorConverter, Rect.VisibilityThreshold) }
     val radius = remember { Animatable(0f) }
@@ -724,6 +724,7 @@ private fun AttachSurfaceWindow(
                 blur = blurEnabled,
                 touchable = now == AttachPhase.Menu || (now == AttachPhase.Camera && !shot),
                 alpha = fade.value,
+                tint = currentTint,
             )
             // One frame after the surface first drew over "+", the bar's own "+" can hide.
             if (framesShown < 2 && ++framesShown == 2) currentOnCovering()
@@ -755,6 +756,9 @@ private fun SurfaceContent(
 ) {
     if (!ready) return
     val density = LocalDensity.current
+    // The glass's tint (ChatColors.attachTint) and "+"'s flat fill, white at 10% in dark.
+    val tint = CodeTheme.colors.chat.attachTint
+    val plusFill = CodeTheme.colors.fillControl
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
 
@@ -800,9 +804,9 @@ private fun SurfaceContent(
                 .drawBehind {
                     val glass = attachGlassAmount(rect.value, geometry.plus, plusBlendPx)
                     // Without cross-window blur there is no backdrop window: the tint is drawn here.
-                    if (!blur) drawRect(Tint.copy(alpha = SolidTintAlpha * glass))
+                    if (!blur) drawRect(tint.copy(alpha = SolidTintAlpha * glass))
                     // "+"'s flat fill, which the glass takes over from as the surface grows.
-                    if (!handedBack) drawRect(Color.White.copy(alpha = 0.10f * (1f - glass)))
+                    if (!handedBack) drawRect(plusFill, alpha = 1f - glass)
                 }
                 .pointerInput(Unit) { detectTapGestures { } },
         ) {
@@ -1038,7 +1042,7 @@ private class AttachWindow(private val anchor: View) {
      * which costs a window relayout per frame. Without blur the content window draws the tint, and
      * nothing is relaid out while the surface moves.
      */
-    fun update(rect: Rect, cornerPx: Float, glass: Float, blur: Boolean, touchable: Boolean, alpha: Float) {
+    fun update(rect: Rect, cornerPx: Float, glass: Float, blur: Boolean, touchable: Boolean, alpha: Float, tint: Color) {
         setTouchable(touchable)
         val window = backdrop.window ?: return
         if (!blur) {
@@ -1048,7 +1052,7 @@ private class AttachWindow(private val anchor: View) {
         window.decorView.alpha = alpha
         background.cornerRadius = cornerPx
         // "+"'s flat fill is drawn by the content; the backdrop is the glass, fading in with it.
-        background.setColor(Tint.copy(alpha = GlassTintAlpha).toArgb())
+        background.setColor(tint.copy(alpha = GlassTintAlpha).toArgb())
         background.alpha = (glass.coerceIn(0f, 1f) * 255).roundToInt()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             window.setBackgroundBlurRadius((BlurRadiusPx * glass.coerceIn(0f, 1f)).roundToInt())

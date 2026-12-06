@@ -375,8 +375,9 @@ object GroupInviteCardDefaults {
     /** The group header card's radius. */
     val SHAPE = RoundedCornerShape(12.dp)
 
-    /** The group header card's stroke: white at 10%. Also the avatar's ring. */
-    internal val STROKE = Color.White.copy(alpha = 0.1f)
+    /** The group header card's stroke, the row separator (white at 10% in dark). Also the avatar's ring. */
+    internal val STROKE: Color
+        @Composable get() = CodeTheme.colors.rowSeparator
 
     internal val BAND_HEIGHT = 46.dp
 

@@ -46,6 +46,9 @@ class ChatIdentityScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     // A saved device contact: name + number, handle line never applies.
     private val knownContact = ChatParticipant.Contact(
         DeviceContact(
@@ -78,7 +81,7 @@ class ChatIdentityScreenshotTest {
         val navigator = mockk<CodeNavigator>(relaxed = true)
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 Column(
                     modifier = Modifier.width(360.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -121,7 +124,7 @@ class ChatIdentityScreenshotTest {
         )
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 Column(
                     modifier = Modifier.width(360.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -156,7 +159,7 @@ class ChatIdentityScreenshotTest {
         val cropped = bitmap.trimmedToDrawnArea()
 
         val outDir = File("build/screenshots").apply { mkdirs() }
-        val file = File(outDir, name)
+        val file = File(outDir, appearanceName(name, dark))
         file.outputStream().use { cropped.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${cropped.width}x${cropped.height})")
     }
@@ -183,5 +186,19 @@ class ChatIdentityScreenshotTest {
         }
         if (right < left || bottom < top) return this
         return Bitmap.createBitmap(this, left, top, right - left + 1, bottom - top + 1)
+    }
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun rendersTopBarIdentityStatesLight() {
+        dark = false
+        rendersTopBarIdentityStates()
+    }
+
+    @Test
+    fun rendersLongNameTopBarLight() {
+        dark = false
+        rendersLongNameTopBar()
     }
 }

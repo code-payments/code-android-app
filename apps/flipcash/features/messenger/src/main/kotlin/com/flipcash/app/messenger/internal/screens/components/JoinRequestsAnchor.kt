@@ -20,7 +20,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -66,7 +65,7 @@ internal fun JoinRequestsAnchor(
             .hazeBlur(HazeInput.Sources(hazeState), chatGlassMaterial())
             .background(ChatInputDefaults.ContainerColor)
     } else {
-        Modifier.background(Color.White.copy(alpha = 0.1f))
+        Modifier.background(CodeTheme.colors.fillControl)
     }
 
     val unknownName = stringResource(R.string.title_unnamedUser)

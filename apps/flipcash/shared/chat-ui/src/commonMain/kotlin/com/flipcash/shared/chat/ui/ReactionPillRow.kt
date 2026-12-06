@@ -44,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -667,7 +666,7 @@ private fun ReactionPillChip(
     val paidAndReacted = boost != null && pill.selfReacted
     val fill by animateColorAsState(
         targetValue = when {
-            paidAndReacted -> ReactionBoostGold.copy(alpha = 0.10f)
+            paidAndReacted -> CodeTheme.colors.reactionBoost.copy(alpha = 0.10f)
             pill.selfReacted -> CodeTheme.colors.chat.accentTint
             else -> CodeTheme.colors.chat.pillFill
         },
@@ -680,7 +679,7 @@ private fun ReactionPillChip(
         label = "pill border",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (boost != null) ReactionBoostGold else CodeTheme.colors.chat.accentRing,
+        targetValue = if (boost != null) CodeTheme.colors.reactionBoost else CodeTheme.colors.chat.accentRing,
         animationSpec = ChatAnimations.reactionChangeColor,
         label = "pill border color",
     )
@@ -731,8 +730,9 @@ private fun ReactionPillChip(
                 Text(
                     text = boostCentsText(boost),
                     style = boostStyle,
-                    // Someone else's paid pill shows its amount at half white (node 10330:18057).
-                    color = if (paidAndReacted) ReactionBoostGold else Color.White.copy(alpha = 0.5f),
+                    // Someone else's paid pill shows its amount quiet, at half white in dark
+                    // (node 10330:18057).
+                    color = if (paidAndReacted) CodeTheme.colors.reactionBoost else CodeTheme.colors.chat.quiet,
                     modifier = Modifier.widthIn(min = boostWidth),
                 )
                 // A paid pill shows its count only once a second person has reacted.
@@ -764,7 +764,7 @@ private fun ReactionPillChip(
                     text = count.toString(),
                     style = countStyle,
                     color = when {
-                        paidAndReacted -> ReactionBoostGold.copy(alpha = 0.5f)
+                        paidAndReacted -> ChatStyle.boostCount
                         pill.selfReacted -> CodeTheme.colors.chat.accent
                         else -> CodeTheme.colors.chat.secondaryText
                     },

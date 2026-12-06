@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.Dp
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 import com.flipcash.shared.chat.ui.BubbleCorners
 import com.flipcash.services.chat.BlobOpenFailure
 import com.flipcash.services.models.chat.MediaItemRendition
@@ -312,16 +314,19 @@ internal fun MediaMessageBubble(
                             .fillMaxWidth(PhotoQuoteDefaults.maxWidthFraction)
                             .padding(inset),
                     ) {
-                        ChatQuotePanel(
-                            modifier = Modifier.testTag(PHOTO_QUOTE_TAG),
-                            quote = quote,
-                            shape = RoundedCornerShape(chip.topStart, chip.topEnd, chip.bottomEnd, chip.bottomStart),
-                            // Near-opaque so the snippet reads on any photo, light or dark.
-                            ground = CodeTheme.colors.backgroundMain.copy(alpha = PhotoQuoteDefaults.groundAlpha),
-                            onClick = onQuoteClick,
-                            onLongClick = onLongClick,
-                            onDoubleClick = onDoubleClick,
-                        )
+                        // Over the photo, so it keeps the dark ground and ink in either appearance (iOS).
+                        ProvideColorScheme(FlipcashDarkColors) {
+                            ChatQuotePanel(
+                                modifier = Modifier.testTag(PHOTO_QUOTE_TAG),
+                                quote = quote,
+                                shape = RoundedCornerShape(chip.topStart, chip.topEnd, chip.bottomEnd, chip.bottomStart),
+                                // Near-opaque so the snippet reads on any photo, light or dark.
+                                ground = CodeTheme.colors.backgroundMain.copy(alpha = PhotoQuoteDefaults.groundAlpha),
+                                onClick = onQuoteClick,
+                                onLongClick = onLongClick,
+                                onDoubleClick = onDoubleClick,
+                            )
+                        }
                     }
                 }
             }

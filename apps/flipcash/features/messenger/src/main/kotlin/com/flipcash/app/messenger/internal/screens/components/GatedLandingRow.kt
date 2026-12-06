@@ -73,7 +73,7 @@ internal fun GatedLandingRow(
                     fontSize = ChatStyle.authorNameSize,
                     fontWeight = FontWeight.Normal,
                 ),
-                color = CodeTheme.colors.textMain.copy(alpha = ChatStyle.authorNameAlpha),
+                color = CodeTheme.colors.chat.quiet,
             )
         }
         Row(

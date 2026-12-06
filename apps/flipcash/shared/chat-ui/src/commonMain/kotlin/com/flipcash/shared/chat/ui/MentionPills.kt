@@ -30,7 +30,9 @@ import com.getcode.theme.CodeTheme
  * web link. iOS's `MentionPill`, value for value.
  */
 internal object MentionPill {
-    val fill = Color.White.copy(alpha = 0.14f)
+    /** White at 14% in the dark appearance, black at 8% in light (iOS `MentionPill.fill`). */
+    val fill: Color
+        @Composable get() = ChatStyle.ink(dark = 0.14f, light = 0.08f)
 
     /** How far the pill reaches past the handle's letters, each side. */
     val padding = 5.75.dp
@@ -187,8 +189,8 @@ internal fun TextLayoutResult.mentionPillRects(
     }
 }
 
-/** Draws a capsule behind each of [handles], sized to [ChatStyle.mentionSize] in a [ChatStyle.body] line. */
-internal fun DrawScope.drawMentionPills(layout: TextLayoutResult, handles: List<TextRange>) {
+/** Draws a capsule of [fill] ([MentionPill.fill]) behind each of [handles], sized to [ChatStyle.mentionSize] in a [ChatStyle.body] line. */
+internal fun DrawScope.drawMentionPills(layout: TextLayoutResult, handles: List<TextRange>, fill: Color) {
     val padding = MentionPill.padding.toPx()
     val bodyPx = ChatStyle.bodySize.toPx()
     val mentionPx = ChatStyle.mentionSize.toPx()
@@ -197,7 +199,7 @@ internal fun DrawScope.drawMentionPills(layout: TextLayoutResult, handles: List<
     val radius = CornerRadius(height / 2f)
     handles.forEach { handle ->
         layout.mentionPillRects(handle, padding, height, centre).forEach { (topLeft, size) ->
-            drawRoundRect(color = MentionPill.fill, topLeft = topLeft, size = size, cornerRadius = radius)
+            drawRoundRect(color = fill, topLeft = topLeft, size = size, cornerRadius = radius)
         }
     }
 }

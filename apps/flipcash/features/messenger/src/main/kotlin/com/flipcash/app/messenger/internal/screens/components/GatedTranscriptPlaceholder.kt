@@ -18,8 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
-import com.getcode.theme.White10
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.chat.MessageNodeDefaults
 
@@ -49,7 +47,7 @@ internal fun GatedTranscriptPlaceholder(modifier: Modifier = Modifier) {
                 .align(Alignment.CenterHorizontally)
                 .size(width = SeparatorWidth, height = LabelHeight)
                 .clip(CodeTheme.shapes.extraSmall)
-                .background(White05),
+                .background(CodeTheme.colors.backgroundRow),
         )
 
         PlaceholderRow(widthFraction = 0.72f, bubbleHeight = ShortBubbleHeight)
@@ -69,7 +67,7 @@ private fun PlaceholderRow(widthFraction: Float, bubbleHeight: Dp) {
             modifier = Modifier
                 .requiredSize(CodeTheme.dimens.staticGrid.x6)
                 .clip(CircleShape)
-                .background(White10),
+                .background(CodeTheme.colors.fillControl),
         )
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -80,7 +78,7 @@ private fun PlaceholderRow(widthFraction: Float, bubbleHeight: Dp) {
                     .padding(start = CodeTheme.dimens.grid.x1)
                     .size(width = NameWidth, height = LabelHeight)
                     .clip(CodeTheme.shapes.extraSmall)
-                    .background(White05),
+                    .background(CodeTheme.colors.backgroundRow),
             )
             Box(
                 modifier = Modifier
@@ -93,7 +91,7 @@ private fun PlaceholderRow(widthFraction: Float, bubbleHeight: Dp) {
                             isNextInGroup = false,
                         )
                     )
-                    .background(White10),
+                    .background(CodeTheme.colors.fillControl),
             )
         }
     }

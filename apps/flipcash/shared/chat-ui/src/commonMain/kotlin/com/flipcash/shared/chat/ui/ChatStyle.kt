@@ -77,6 +77,52 @@ object ChatStyle {
 
     // endregion
 
+    // region Ink and fills per appearance
+
+    /**
+     * Text or a glyph at a strength per appearance: white at [dark] in the dark appearance, black at
+     * [light] in light (iOS `ChatStyle.ink`). Light usually needs a stronger ink than dark to hold
+     * 4.5:1, so the two are set apart.
+     */
+    @Composable
+    fun ink(dark: Float, light: Float = dark): Color =
+        CodeTheme.colors.textMain.copy(alpha = if (CodeTheme.colors.isDark) dark else light)
+
+    /**
+     * A translucent fill: white at [dark] in the dark appearance, the system grey (#787880) at
+     * [light] in light. Never black at the dark alpha, which reads as a smudge on white.
+     */
+    @Composable
+    fun wash(dark: Float, light: Float): Color = with(CodeTheme.colors) {
+        chat.wash.copy(alpha = if (isDark) dark else light)
+    }
+
+    /**
+     * A recessed fill, a well cut into its surface: black at [dark] in the dark appearance, the
+     * system grey (#747480) at [light] in light.
+     */
+    @Composable
+    fun recess(dark: Float, light: Float): Color = with(CodeTheme.colors) {
+        chat.recess.copy(alpha = if (isDark) dark else light)
+    }
+
+    /** A card's hairline outline: white at [dark] in the dark appearance, the row separator in light. */
+    @Composable
+    fun hairline(dark: Float): Color = with(CodeTheme.colors) {
+        if (isDark) chat.wash.copy(alpha = dark) else rowSeparator
+    }
+
+    /**
+     * The amount or count beside a boost: the boost gold at half in the dark appearance, the full
+     * (deeper) gold in light, where any fade falls under 4.5:1 (iOS `ChatStyle.boostCount`).
+     */
+    val boostCount: Color
+        @Composable get() = with(CodeTheme.colors) {
+            if (isDark) reactionBoost.copy(alpha = 0.5f) else reactionBoost
+        }
+
+    // endregion
+
     // region Group names and avatars
 
     /** A group author's name above their first bubble, in Regular. */
@@ -84,9 +130,6 @@ object ChatStyle {
 
     /** Between a group author's name and the first bubble of their run (iOS's column spacing). */
     val authorNameGap: Dp = 4.dp
-
-    /** How much of the main text colour a group author's name takes. */
-    const val authorNameAlpha: Float = 0.5f
 
     /** The avatar beside a group author's first bubble. */
     val authorAvatarSize: Dp = 28.dp

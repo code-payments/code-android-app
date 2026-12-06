@@ -1,5 +1,8 @@
 package com.flipcash.app.messenger.internal.invites
 
+import com.flipcash.app.messenger.internal.ScreenshotTheme
+import com.flipcash.app.messenger.internal.appearanceName
+
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
@@ -37,15 +40,18 @@ class InviteFramesScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     private fun render(name: String, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent { FlipcashPreview(showBackground = true) { content() } }
+        composeRule.setContent { ScreenshotTheme(dark) { content() } }
         repeat(12) { composeRule.mainClock.advanceTimeByFrame() }
 
         val root: View = composeRule.activity.findViewById(android.R.id.content)
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
-        val file = File(File("build/screenshots").apply { mkdirs() }, "invite_$name.png")
+        val file = File(File("build/screenshots").apply { mkdirs() }, appearanceName("invite_$name.png", dark))
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath}")
     }
@@ -87,4 +93,48 @@ class InviteFramesScreenshotTest {
 
     @Test fun frame2dChosen() = render("2d-chosen") { InviteFrame2dNewLinkChosen() }
     @Test fun frame2e() = render("2e") { InviteFrame2eEmpty() }
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun frame1mLight() {
+        dark = false
+        frame1m()
+    }
+
+    @Test
+    fun frame1fLight() {
+        dark = false
+        frame1f()
+    }
+
+    @Test
+    fun frame1gLight() {
+        dark = false
+        frame1g()
+    }
+
+    @Test
+    fun frame2aLight() {
+        dark = false
+        frame2a()
+    }
+
+    @Test
+    fun frame2bLight() {
+        dark = false
+        frame2b()
+    }
+
+    @Test
+    fun frame2cLight() {
+        dark = false
+        frame2c()
+    }
+
+    @Test
+    fun frame2eLight() {
+        dark = false
+        frame2e()
+    }
 }

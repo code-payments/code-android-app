@@ -54,7 +54,11 @@ class PhotoStackClipScreenshotTest {
     @Test
     fun wideFrontTallBehind() = check("photo_stack_wide_front.png", front = WIDE, behind = TALL)
 
-    private fun check(name: String, front: Photo, behind: Photo) {
+    /** The light appearance (PR 15b): the stack's chrome over photos is unchanged. */
+    @Test
+    fun tallFrontWideBehindLight() = check("photo_stack_tall_front_light.png", front = TALL, behind = WIDE, dark = false)
+
+    private fun check(name: String, front: Photo, behind: Photo, dark: Boolean = true) {
         // Loads on the calling thread, so both photos are drawn by the time the frame settles.
         SingletonImageLoader.setUnsafe(
             ImageLoader.Builder(composeRule.activity)
@@ -66,7 +70,7 @@ class PhotoStackClipScreenshotTest {
         var pose: StackCardPose? = null
         val look = PhotoStackLook(count = 2, behind = listOf(StackCardPhoto(blurHash = null, model = behind.bitmap())))
         composeRule.setContent {
-            FlipcashTheme {
+            FlipcashTheme(darkTheme = dark) {
                 radiusDp = BubbleDefaults.cornerLarge.value
                 pose = photoStackPoses(look).single()
                 Box(Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain).padding(24.dp)) {

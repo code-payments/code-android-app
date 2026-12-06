@@ -107,10 +107,16 @@ class CashBubbleScreenshotTest {
     )
 
     @Test
-    fun rendersEveryFrame() {
+    fun rendersEveryFrame() = renderEveryFrame(dark = true, fileName = "cash_bubbles.png")
+
+    /** The light appearance: the money card's raised #F2F2F7 with its text flipped (PR 15b). */
+    @Test
+    fun rendersEveryFrameLight() = renderEveryFrame(dark = false, fileName = "cash_bubbles_light.png")
+
+    private fun renderEveryFrame(dark: Boolean, fileName: String) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashTheme {
+            FlipcashTheme(darkTheme = dark) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -131,7 +137,7 @@ class CashBubbleScreenshotTest {
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
         val outDir = File("build/screenshots").apply { mkdirs() }
-        val file = File(outDir, "cash_bubbles.png")
+        val file = File(outDir, fileName)
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${bitmap.width}x${bitmap.height})")
     }

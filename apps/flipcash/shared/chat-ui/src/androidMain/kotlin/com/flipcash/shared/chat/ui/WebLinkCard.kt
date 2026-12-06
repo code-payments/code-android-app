@@ -37,11 +37,13 @@ internal const val WEB_LINK_IMAGE_TAG = "web_link_image"
 
 /** Width over height of the picture, the shape Open Graph images are sized for. */
 private const val IMAGE_ASPECT = 1.91f
-/** The app is dark only, so the panel and the chip are white at a low alpha over the bubble. */
-private val PANEL_FILL = Color.White.copy(alpha = 0.08f)
+/** The panel over the bubble: white at 8% in dark, the system grey at 12% in light (`fillSubtle`). */
+private val PANEL_FILL: Color
+    @Composable get() = CodeTheme.colors.fillSubtle
 
 /** A bare card's outline: the group invite card's stroke, so both bare cards draw the same edge. */
-private val BARE_STROKE = GroupInviteCardDefaults.STROKE
+private val BARE_STROKE: Color
+    @Composable get() = GroupInviteCardDefaults.STROKE
 private const val TITLE_LINES = 2
 private const val DESCRIPTION_LINES = 2
 
@@ -103,13 +105,14 @@ private fun WebPreview(
     // The link that was sent, never one the page named.
     val uriHandler = LocalUriHandler.current
     val shape = bareShape ?: RoundedCornerShape(CodeTheme.dimens.staticGrid.x2)
+    val bareStroke = BARE_STROKE
     Column(
         modifier = modifier
             .addIf(bareShape == null) { Modifier.padding(top = CodeTheme.dimens.staticGrid.x2) }
             .fillMaxWidth()
             // A bare card has no bubble for an edge, and a dark opaque page image can match the
             // chat's own colour; the outline is drawn over the image so the edge always shows.
-            .addIf(bareShape != null) { Modifier.border(CodeTheme.dimens.border, BARE_STROKE, shape) }
+            .addIf(bareShape != null) { Modifier.border(CodeTheme.dimens.border, bareStroke, shape) }
             .clip(shape)
             .background(PANEL_FILL)
             .testTag(WEB_LINK_CARD_TAG)
@@ -170,7 +173,7 @@ private fun SenderPreviewImage(photo: ChatPhoto) {
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(IMAGE_ASPECT)
-            .background(CodeTheme.colors.textMain.copy(alpha = 0.15f))
+            .background(ChatStyle.wash(dark = 0.15f, light = 0.16f))
             .testTag(WEB_LINK_IMAGE_TAG),
     )
 }
