@@ -123,6 +123,8 @@ class PaymentMethodGateTest {
         every { payments.collectionTopUpCents(any(), any()) } returns 1_000L
         every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Suggested(purpose)
         coEvery { payments.settleKeptConversions(any(), any()) } returns Result.success(false)
+        // The flags have loaded unless a test says they never do.
+        coEvery { payer.awaitOnRampSettled() } returns true
     }
 
     @After
@@ -193,7 +195,7 @@ class PaymentMethodGateTest {
         ready()
         var off = false
         every { payer.onRampIsOff() } answers { off }
-        coEvery { payer.awaitOnRampSettled() } coAnswers { off = true }
+        coEvery { payer.awaitOnRampSettled() } coAnswers { off = true; true }
         val f = flow()
 
         f.start(REQUEST_ID, fund = true)
@@ -203,11 +205,31 @@ class PaymentMethodGateTest {
         verify(exactly = 0) { payments.collectionTopUpCents(any(), any()) }
     }
 
+    /**
+     * The flags never load this session, so the bounded settle wait gives up (the relaxed mock's
+     * default answer is "did not settle") and [StartChattingPayer.onRampIsOff] keeps its "not off"
+     * default. The payer is routed as off, so Deposit USDC is on offer, and no Google Pay top-up starts.
+     */
+    @Test
+    fun `flags that never settle open Select Payment Method and start no top-up`() {
+        ready()
+        every { payer.onRampIsOff() } returns false
+        coEvery { payer.awaitOnRampSettled() } returns false
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertEquals(purpose, f.state.value.paymentMethod?.purpose)
+        assertFalse(f.state.value.open)
+        verify(exactly = 0) { payments.collectionTopUpCents(any(), any()) }
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
     @Test
     fun `flags that settle with the onramp on keep the Google Pay path`() {
         ready()
         every { payer.onRampIsOff() } returns false
-        coEvery { payer.awaitOnRampSettled() } returns Unit
+        coEvery { payer.awaitOnRampSettled() } returns true
         val f = flow()
 
         f.start(REQUEST_ID, fund = true)

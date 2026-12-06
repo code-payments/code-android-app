@@ -755,9 +755,12 @@ internal class RequestPayFlow(
      */
     private suspend fun paymentMethodFor(found: ShareToPay.Ready, token: Token): PaymentMethod? {
         // A cold start reads "not off" until the flags load, which would send a payer whose onramp
-        // is off to Google Pay. Wait for the answer (bounded), then choose.
-        payer.awaitOnRampSettled()
-        if (!payer.onRampIsOff()) return null
+        // is off to Google Pay. Wait for the answer (bounded), then choose. Flags that never settle
+        // are no answer either: route as off, so the payer can use Deposit USDC rather than a
+        // top-up the flags never confirmed (the cost: an eligible payer misses the card option
+        // until the flags load; the payer reports the timeout).
+        val settled = payer.awaitOnRampSettled()
+        if (settled && !payer.onRampIsOff()) return null
         // The row is drawn only when the DM can be built, so a tap on it always opens something.
         val another = PayAnotherWay.canMessage(found.request)
         val offer = payments.collectionDepositOffer(found.amount, token)
