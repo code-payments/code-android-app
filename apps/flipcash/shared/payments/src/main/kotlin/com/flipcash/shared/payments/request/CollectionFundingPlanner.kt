@@ -6,6 +6,7 @@ import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.planCollectionFunding
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.internal.extensions.fractionDigits
+import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.sellFeeBpsOrHouseRate
@@ -51,10 +52,19 @@ class CollectionFundingPlanner @Inject constructor(
         )
 
     /**
+     * The balances funding can move: [heldBalances] less those under the server's minimum transfer
+     * in [rate]'s currency. The planner keeps a balance from half a minor unit, but the server
+     * refuses a swap under a whole one, so a plan that sold one passed the sheet's gate and then
+     * failed funding with an amount too small to transfer.
+     */
+    fun balances(rate: Rate): List<FundingBalance> =
+        transferable(heldBalances(rate), minimumTransferMicros(rate.currency))
+
+    /**
      * Every held balance, valued in [rate]'s currency at full precision. The wallet keeps balances
      * in USD micros, so this multiplies by the rate once and rounds to the micro.
      */
-    fun balances(rate: Rate): List<FundingBalance> =
+    internal fun heldBalances(rate: Rate): List<FundingBalance> =
         tokenCoordinator.cachedTokens().mapNotNull { token ->
             val usd = tokenCoordinator.currentBalance(token.address)
             if (usd.quarks <= 0L) return@mapNotNull null
@@ -76,6 +86,20 @@ class CollectionFundingPlanner @Inject constructor(
     }
 
     internal companion object {
+        /**
+         * The server's minimum transfer in [currency], in micros: one unit of its smallest
+         * denomination, a cent in USD (flipcash2 proto comments). Outside USD it is unverified.
+         */
+        fun minimumTransferMicros(currency: CurrencyCode): Long {
+            var micros = 1L
+            repeat(MICRO_DIGITS - currency.fractionDigits.coerceIn(0, MICRO_DIGITS)) { micros *= 10 }
+            return micros
+        }
+
+        /** [balances] less those under [minimum], which the server won't move. */
+        fun transferable(balances: List<FundingBalance>, minimum: Long): List<FundingBalance> =
+            balances.filter { it.fiatMicros >= minimum }
+
         /** Google Pay's smallest top-up through Coinbase guest checkout: $5.00. */
         const val MIN_TOP_UP_USD_MICROS = 5_000_000L
         private const val USD_MICROS_PER_CENT = 10_000L

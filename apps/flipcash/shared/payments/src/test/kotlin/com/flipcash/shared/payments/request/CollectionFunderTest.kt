@@ -3,6 +3,7 @@ package com.flipcash.shared.payments.request
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.libs.currency.math.Curves
 import com.flipcash.libs.currency.math.Estimator
+import com.flipcash.app.tokens.FundingBalance
 import com.flipcash.app.tokens.FundingLeg
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.Exchange
@@ -32,6 +33,7 @@ import com.getcode.opencode.repositories.SwapRepository
 import com.getcode.opencode.utils.generate
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import com.getcode.solana.keys.base58
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -87,7 +89,7 @@ class CollectionFunderTest {
         every { decimals } returns 10
         every { launchpadMetadata } returns moonyLaunchpad
     }
-    private val tokens = listOf(Token.usdf, jeffy, bob, al, moony).associateBy { it.address }
+    private val tokens = listOf(Token.usdf, jeffy, bob, al, moony).associateByTo(mutableMapOf()) { it.address }
 
     /** Balances in USD micros, as the wallet holds them; a leg's result lands on [pending]. */
     private val balances = mutableMapOf<Mint, Long>()
@@ -186,8 +188,9 @@ class CollectionFunderTest {
         }
     }
 
-    private fun token(seed: Int) = mockk<Token>(relaxed = true) {
+    private fun token(seed: Int, symbol: String = "T$seed") = mockk<Token>(relaxed = true) {
         every { this@mockk.address } returns Mint(List(32) { seed.toByte() })
+        every { this@mockk.symbol } returns symbol
         every { launchpadMetadata } returns null
     }
 
@@ -668,16 +671,92 @@ class CollectionFunderTest {
     }
 
     @Test
-    fun `a leg under the minimum from a source holding less fails before any leg runs`() = runTest {
+    fun `a source holding under the minimum is left out and a larger one covers the payment`() = runTest {
         // Al's 0.8 cents isn't dust to the planner, but the server won't move less than a cent.
         hold(Token.usdf to "9.00", bob to "2.00", al to "0.008")
 
-        val result = fund(Fiat("10.00", CurrencyCode.USD), Token.usdf)
+        assertTrue(fund(Fiat("10.00", CurrencyCode.USD), Token.usdf).isSuccess)
 
-        assertIs<ComputeVerifiedFiatError.AmountBelowMinimum>(result.exceptionOrNull())
-        assertEquals(8_000L, legs.getValue(al.address).soldMicros, "the plan drains Al")
-        assertTrue(submitted.isEmpty(), "Bob's leg doesn't run either")
-        assertTrue(store.legs(requestId).isEmpty())
+        assertTrue(al.address !in legs, "the plan sells Al")
+        assertEquals(bob.address, submitted.single().from)
+    }
+
+    @Test
+    fun `a leg under the minimum the payment doesn't need is skipped`() = runTest {
+        // Dollars leave the payment 0.4 cents short, under the half cent it tolerates.
+        hold(Token.usdf to "9.996", al to "20.00")
+
+        assertTrue(fund(Fiat("10.00", CurrencyCode.USD), Token.usdf).isSuccess)
+
+        assertTrue(legs.getValue(al.address).soldMicros < MINIMUM_TRANSFER, "planned under a cent")
+        assertTrue(submitted.isEmpty(), "Al's leg is sent")
+    }
+
+    /**
+     * The wallet from the report: $10.87 of Dollars and fourteen community balances, the first four
+     * between half a cent and a cent, which the planner keeps but the server won't move.
+     */
+    private fun holdMix(): List<Token> {
+        val community = listOf(
+            "0.005", "0.006", "0.0075", "0.009",
+            "0.02", "0.03", "0.04", "0.05", "0.07",
+            "0.50", "1.20", "2.75", "4.00", "6.00",
+        ).mapIndexed { i, amount -> token(30 + i, symbol = "C${i + 1}") to amount }
+        community.forEach { (token, _) -> tokens[token.address] = token }
+        hold(Token.usdf to "10.87", *community.toTypedArray())
+        return community.map { it.first }
+    }
+
+    @Test
+    fun `a request the balances cover without their sub-cent ones pays without them`() = runTest {
+        val subCent = holdMix().take(4).map { it.address }
+        val amount = Fiat("20.00", CurrencyCode.USD)
+
+        assertEquals(true, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "the sheet offers to pay")
+        val result = fund(amount, Token.usdf)
+
+        assertTrue(result.isSuccess, "funding failed: ${result.exceptionOrNull()}")
+        assertTrue(subCent.none { it in legs }, "the plan sells a sub-cent balance")
+        assertEquals(10, submitted.size)
+        assertTrue(submitted.all { it.amount.localFiat.nativeAmount.quarks >= MINIMUM_TRANSFER })
+    }
+
+    @Test
+    fun `a request only the sub-cent balances would cover is short on the sheet and in funding`() = runTest {
+        holdMix()
+        val amount = Fiat("25.40", CurrencyCode.USD)
+        // Counting its sub-cent balances, the wallet covers the request with about a cent to spare.
+        val everyBalance = balances.map { (mint, micros) -> FundingBalance(mint.base58(), micros, sellFeeBps = 100) }
+        assertTrue(planner.plan(amount, Mint.usdf, everyBalance, usd).payableWithoutTopUp)
+
+        assertEquals(false, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "the sheet offers to pay")
+        val result = fund(amount, Token.usdf)
+
+        assertIs<CollectionFundingError.Short>(result.exceptionOrNull())
+        assertTrue(submitted.isEmpty())
+    }
+
+    @Test
+    fun `planning logs each source, leg and left-out balance, and no address`() = runTest {
+        holdMix()
+        val amount = Fiat("20.00", CurrencyCode.USD)
+
+        funder.plan(amount, Mint.usdf)
+        funder.plan(amount, Mint.usdf)
+        fund(amount, Token.usdf)
+
+        val sheet = logged.filter { it.startsWith("collection plan (sheet)") }
+        assertEquals(1, sheet.size, "the sheet logs each distinct plan once")
+        val pay = logged.single { it.startsWith("collection plan (pay)") }
+        assertTrue(
+            "sources USDF=10870000 C1=5000 C2=6000 C3=7500 C4=9000 C5=20000 " in pay,
+            pay,
+        )
+        assertTrue("left out under the minimum: C1=5000 C2=6000 C3=7500 C4=9000;" in pay, pay)
+        assertTrue("legs USDF=10870000 C5=20000 C6=30000 " in pay, pay)
+        assertTrue(pay.endsWith("; payable"), pay)
+        val addresses = tokens.keys.map { it.base58() }
+        logged.forEach { line -> addresses.forEach { assertTrue(it !in line, "logged an address: $line") } }
     }
 
     // settle: a retry that would top up settles what was kept first (spec, "Adding money and

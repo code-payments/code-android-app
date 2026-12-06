@@ -4,7 +4,11 @@ import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.TokenCoordinator
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
+import com.getcode.opencode.model.financial.Token
+import com.getcode.solana.keys.Mint
+import io.mockk.every
 import io.mockk.mockk
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,5 +56,27 @@ class CollectionFundingPlannerTest {
     @Test
     fun `a plan without a top-up orders nothing`() {
         assertNull(planner.topUpUsdCents(plan(0), Rate(1.0, CurrencyCode.USD)))
+    }
+
+    @Test
+    fun `a balance under the minimum transfer in the request currency is left out`() {
+        // USD micros held per mint.
+        val held = listOf(9_999L, 10_000L, 19_998L, 20_000L).mapIndexed { i, micros ->
+            mockk<Token>(relaxed = true) {
+                every { address } returns Mint(List(32) { (i + 1).toByte() })
+                every { launchpadMetadata } returns null
+            } to micros
+        }
+        val coordinator = mockk<TokenCoordinator> {
+            every { cachedTokens() } returns held.map { it.first }
+            every { currentBalance(any()) } answers {
+                Fiat(held.single { it.first.address == firstArg<Mint>() }.second, CurrencyCode.USD)
+            }
+        }
+        val planner = CollectionFundingPlanner(coordinator, mockk<Exchange>())
+
+        assertEquals(listOf(10_000L, 19_998L, 20_000L), planner.balances(Rate(1.0, CurrencyCode.USD)).map { it.fiatMicros })
+        // At half a euro to the dollar, only the two US cents reach a euro cent.
+        assertEquals(listOf(10_000L), planner.balances(Rate(0.5, CurrencyCode.EUR)).map { it.fiatMicros })
     }
 }

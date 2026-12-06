@@ -4,11 +4,12 @@ import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.FundingBalance
 import com.flipcash.app.tokens.FundingLeg
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.shared.payments.request.CollectionFundingPlanner.Companion.minimumTransferMicros
+import com.flipcash.shared.payments.request.CollectionFundingPlanner.Companion.transferable
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
-import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.ID
@@ -77,7 +78,7 @@ class CollectionFunder @Inject constructor(
     @androidx.annotation.VisibleForTesting
     internal var settleInterval: Duration = 1.seconds
 
-    /** Where each payability check is logged; tests swap it to read the lines. */
+    /** Where each plan and payability check is logged; tests swap it to read the lines. */
     @androidx.annotation.VisibleForTesting
     internal var log: (message: String, type: TraceType) -> Unit = { message, type ->
         trace(tag = "PaymentRequest", message = message, type = type)
@@ -87,10 +88,11 @@ class CollectionFunder @Inject constructor(
      * Makes [owner]'s [paying] balance cover [amount] (in the request's currency). Fails with
      * [CollectionFundingError.Short] when it would take adding money, and runs no leg then.
      *
-     * Plans once from the balances as fetched and runs that plan's legs, each once. A leg under the
-     * server's minimum transfer (one unit of [amount]'s currency) is raised to it when its source
-     * holds that much; otherwise funding fails with [ComputeVerifiedFiatError.AmountBelowMinimum]
-     * before any leg runs. A plan with no conversion returns at once.
+     * Plans once from the balances as fetched and runs that plan's legs, each once. The plan leaves
+     * out any balance under the server's minimum transfer (one unit of [amount]'s currency), as
+     * the sheet's plan does. A leg under that minimum is sent as [legSends] decides: skipped when
+     * the payment doesn't need it, else raised to the minimum. A plan with no conversion returns
+     * at once.
      *
      * After the legs, [awaitPayable] checks that [amount] prices whole in [paying], as the payment
      * will price it, re-reading the balances until it does. It never plans or starts another leg;
@@ -103,35 +105,119 @@ class CollectionFunder @Inject constructor(
             refreshBalances()
             val rate = exchange.rateFor(amount.currencyCode)
                 ?: return@withLock Result.failure(ComputeVerifiedFiatError.StaleRate())
-            val balances = planner.balances(rate)
+            val minimum = minimumTransferMicros(amount.currencyCode)
+            val held = planner.heldBalances(rate)
+            val balances = transferable(held, minimum)
             val plan = planner.plan(amount, paying.address, balances, rate)
+            val sends = legSends(plan, amount.quarks, balances, minimum)
+            log(planLine("pay", amount, paying.address.base58(), minimum, held, plan, sends), TraceType.Log)
             // A short plan's legs describe the payment after a top-up, so none of them runs.
             if (!plan.payableWithoutTopUp) return@withLock Result.failure(CollectionFundingError.Short(plan))
             // Anything still kept (never seen, or CREATED) is left for paying to clear: a swap
             // whose funding may yet land must not lose its ids to a later retry.
-            val conversions = plan.legs.filter { it.conversion }
-            if (conversions.isEmpty()) return@withLock Result.success(Unit)
-            val minimum = minimumTransferMicros(amount.currencyCode)
-            val legs = conversions.map { leg ->
-                atMinimum(leg, balances, minimum) ?: return@withLock Result.failure(ComputeVerifiedFiatError.AmountBelowMinimum())
+            if (plan.legs.none { it.conversion }) return@withLock Result.success(Unit)
+            if (sends.belowMinimum.isNotEmpty()) {
+                return@withLock Result.failure(ComputeVerifiedFiatError.AmountBelowMinimum())
             }
-            for (leg in legs) {
+            for (leg in sends.send) {
                 runLeg(requestId, leg, paying, balances, rate, owner, created)
                     .onFailure { return@withLock Result.failure(it) }
             }
             awaitPayable(amount, paying, minimum)
         }
 
+    /** [plan]'s conversions as [legSends] sends them. */
+    private class LegSends(
+        /** What the paying balance and the legs of at least the minimum leave of the amount. */
+        val uncoveredMicros: Long,
+        /** The legs to run, in plan order, each moving at least the minimum. */
+        val send: List<FundingLeg>,
+        /** Legs under the minimum left out, as planned: the payment doesn't need them. */
+        val skipped: List<FundingLeg>,
+        /** Legs under the minimum raised to it, as planned. */
+        val raised: List<FundingLeg>,
+        /** Legs under the minimum the payment needs whose source holds less: none can run. */
+        val belowMinimum: List<FundingLeg>,
+    )
+
     /**
-     * [leg] as it can be sent: as planned when it moves at least [minimum], raised to [minimum]
-     * when its source holds that much, null when its source holds less. The fee scales with it.
+     * [plan]'s conversions as they can be sent, as iOS sends them (CollectionFundingExecutor's
+     * `legSwaps`). The server refuses to move less than [minimum], so:
+     * - Legs under it are left out when the paying balance and the legs of at least [minimum]
+     *   leave [amountMicros] short by under half of [minimum]: the payment covers to within the
+     *   half unit the server allows.
+     * - Otherwise a leg under it is raised to [minimum] when its source holds that much, its fee
+     *   scaled with it, and is below the minimum when its source holds less.
      */
-    private fun atMinimum(leg: FundingLeg, balances: List<FundingBalance>, minimum: Long): FundingLeg? {
-        if (leg.soldMicros >= minimum) return leg
-        val held = balances.firstOrNull { it.id == leg.source } ?: return null
-        if (held.fiatMicros < minimum) return null
-        val fee = if (leg.soldMicros > 0) leg.feeMicros * minimum / leg.soldMicros else 0L
-        return leg.copy(soldMicros = minimum, feeMicros = fee, deliveredMicros = minimum - fee)
+    private fun legSends(
+        plan: CollectionFundingPlan,
+        amountMicros: Long,
+        balances: List<FundingBalance>,
+        minimum: Long,
+    ): LegSends {
+        val conversions = plan.legs.filter { it.conversion && it.soldMicros > 0 }
+        // A Dollars leg's share of a top-up isn't held yet, so it doesn't cover anything.
+        val paying = plan.legs.firstOrNull { !it.conversion && it.source == plan.payingCurrency }
+            ?.let { it.deliveredMicros - (it.dollarsSplit?.fromTopUpMicros ?: 0L) } ?: 0L
+        val covered = paying + conversions.filter { it.soldMicros >= minimum }.sumOf { it.deliveredMicros }
+        val uncovered = amountMicros - covered
+        val needsSmall = 2 * uncovered >= minimum
+
+        val send = mutableListOf<FundingLeg>()
+        val skipped = mutableListOf<FundingLeg>()
+        val raised = mutableListOf<FundingLeg>()
+        val belowMinimum = mutableListOf<FundingLeg>()
+        for (leg in conversions) {
+            when {
+                leg.soldMicros >= minimum -> send += leg
+                !needsSmall -> skipped += leg
+                (balances.firstOrNull { it.id == leg.source }?.fiatMicros ?: 0L) < minimum -> belowMinimum += leg
+                else -> {
+                    raised += leg
+                    val fee = leg.feeMicros * minimum / leg.soldMicros
+                    send += leg.copy(soldMicros = minimum, feeMicros = fee, deliveredMicros = minimum - fee)
+                }
+            }
+        }
+        return LegSends(uncovered, send, skipped, raised, belowMinimum)
+    }
+
+    /**
+     * One line describing a plan, for the `PaymentRequest` trace: each held balance with its
+     * fiatMicros, those left out under [minimum], each leg's soldMicros, and the legs under
+     * [minimum] skipped or raised and why. Balances are named by their currency's symbol, never
+     * by address.
+     */
+    private fun planLine(
+        where: String,
+        amount: Fiat,
+        paying: String,
+        minimum: Long,
+        held: List<FundingBalance>,
+        plan: CollectionFundingPlan,
+        sends: LegSends,
+    ): String {
+        val symbols = tokenCoordinator.cachedTokens().associate { token ->
+            token.address.base58() to token.symbol.ifBlank { token.name }.ifBlank { "?" }
+        }
+        fun name(id: String) = symbols[id] ?: "?"
+        fun List<Pair<String, Long>>.listed() =
+            if (isEmpty()) "none" else joinToString(" ") { (id, micros) -> "${name(id)}=$micros" }
+        fun List<FundingLeg>.sold() = map { it.source to it.soldMicros }.listed()
+
+        val leftOut = held.filter { it.fiatMicros < minimum }.map { it.id to it.fiatMicros }
+        val small = if (!plan.payableWithoutTopUp) "" else {
+            val need = if (2 * sends.uncoveredMicros >= minimum) "needed" else "not needed"
+            "; under the minimum, $need (uncovered ${sends.uncoveredMicros}):" +
+                " skipped ${sends.skipped.sold()}, raised ${sends.raised.sold()}," +
+                " source holds less ${sends.belowMinimum.sold()}"
+        }
+        val verdict = if (plan.payableWithoutTopUp) "payable" else
+            "short ${plan.shortfallMicros}, top-up ${plan.topUpMicros}"
+        return "collection plan ($where): ${amount.quarks} ${amount.currencyCode} in ${name(paying)}," +
+            " minimum $minimum; sources ${held.map { it.id to it.fiatMicros }.listed()}" +
+            "; left out under the minimum: ${leftOut.listed()}" +
+            "; legs ${plan.legs.sold()}$small; $verdict"
     }
 
     /**
@@ -263,8 +349,27 @@ class CollectionFunder @Inject constructor(
     /** Nothing is left to pay into [requestId], so nothing kept for it can be needed. */
     suspend fun forget(requestId: ID) = store.clear(requestId)
 
-    /** How [amount] would be paid in [paying] from the balances as they stand; null with no rate. */
-    fun plan(amount: Fiat, paying: Mint): CollectionFundingPlan? = planner.plan(amount, paying)
+    /** The last plan line the sheet logged: it plans again on every balance update. */
+    @Volatile
+    private var lastSheetLine: String? = null
+
+    /**
+     * How [amount] would be paid in [paying] from the balances as they stand; null with no rate.
+     * Each plan that differs from the last one is logged.
+     */
+    fun plan(amount: Fiat, paying: Mint): CollectionFundingPlan? {
+        val rate = exchange.rateFor(amount.currencyCode) ?: return null
+        val minimum = minimumTransferMicros(amount.currencyCode)
+        val held = planner.heldBalances(rate)
+        val balances = transferable(held, minimum)
+        val plan = planner.plan(amount, paying, balances, rate)
+        val line = planLine("sheet", amount, paying.base58(), minimum, held, plan, legSends(plan, amount.quarks, balances, minimum))
+        if (line != lastSheetLine) {
+            lastSheetLine = line
+            log(line, TraceType.Log)
+        }
+        return plan
+    }
 
     /** What to order for [plan]'s top-up of [amount], in USD cents; null with no top-up or no rate. */
     fun topUpUsdCents(plan: CollectionFundingPlan, amount: Fiat): Long? {
@@ -512,16 +617,6 @@ class CollectionFunder @Inject constructor(
         bounded("polling a conversion", POLL_BUDGET + PAY_PATH_DEADLINE) {
             transactions.pollSwapForState(record.swapId, owner, target)
         }
-
-    /**
-     * The server's minimum transfer in [currency], in micros: one unit of its smallest
-     * denomination, a cent in USD (flipcash2 proto comments). Outside USD it is unverified.
-     */
-    private fun minimumTransferMicros(currency: CurrencyCode): Long {
-        var micros = 1L
-        repeat(6 - currency.fractionDigits.coerceIn(0, 6)) { micros *= 10 }
-        return micros
-    }
 
     private companion object {
         const val SETTLE_CHECKS = 5
