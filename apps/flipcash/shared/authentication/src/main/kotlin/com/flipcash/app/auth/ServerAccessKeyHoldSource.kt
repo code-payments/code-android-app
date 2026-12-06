@@ -133,8 +133,9 @@ class ServerAccessKeyHoldSource internal constructor(
         repeat(MAX_PAGES) { pageIndex ->
             val result = queryFeed(QueryOptions(limit = PAGE_SIZE, token = token, descending = false))
             val page = result.getOrElse { error ->
-                // The server answers NotFound for a cursor it no longer has (spec 4.1).
-                return if (pageIndex == 0 && error is GetActivityFeedMessagesError.NotFound) {
+                // A server that refuses the stored cursor no longer has it (spec 4.1). A later page
+                // names an id the server just sent, and an unanswered read says nothing either way.
+                return if (pageIndex == 0 && error is GetActivityFeedMessagesError && error.isRefusal) {
                     FeedRead.CursorUnknown
                 } else {
                     FeedRead.Failed

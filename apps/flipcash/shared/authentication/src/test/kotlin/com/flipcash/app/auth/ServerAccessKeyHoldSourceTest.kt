@@ -16,12 +16,17 @@ import com.flipcash.services.models.QueryOptions
 import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.getcode.opencode.model.core.ID
 import com.getcode.utils.base58
+import io.grpc.Status
+import io.grpc.StatusException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class ServerAccessKeyHoldSourceTest {
@@ -202,12 +207,18 @@ class ServerAccessKeyHoldSourceTest {
         assertTrue(feedCalls.none { it.descending })
     }
 
+    /** The feed's answer for a status the server sent, as the paged feed service wraps it. */
+    private fun answered(code: Status.Code) = GetActivityFeedMessagesError.Other(cause = StatusException(code.toStatus()))
+
+    /** The latest page, by timestamp, that a dead cursor falls back to. */
+    private val latest = listOf(notification(id(3), NotificationMetadata.BoughtToken, seconds = 42))
+
     @Test
     fun `a cursor the server no longer has reads the latest page by timestamp`() = runTest {
         val cursor = id(1)
         feed = { options ->
-            if (options.token != null) Result.failure(GetActivityFeedMessagesError.NotFound())
-            else Result.success(listOf(notification(id(3), NotificationMetadata.BoughtToken, seconds = 42)))
+            if (options.token != null) Result.failure(answered(Status.Code.NOT_FOUND))
+            else Result.success(latest)
         }
 
         val page = source().feedSince(owner, cursor.base58)!!
@@ -217,6 +228,91 @@ class ServerAccessKeyHoldSourceTest {
         assertEquals(FeedKind.BoughtCrypto, item.kind)
         assertEquals(42, item.timestampSeconds)
         assertFalse(item.afterCursor)
+    }
+
+    @Test
+    fun `every refusal of the cursor reads the latest page`() = runTest {
+        val refusals = listOf(
+            Status.Code.INVALID_ARGUMENT, Status.Code.NOT_FOUND, Status.Code.ALREADY_EXISTS, Status.Code.PERMISSION_DENIED,
+            Status.Code.FAILED_PRECONDITION, Status.Code.OUT_OF_RANGE, Status.Code.UNIMPLEMENTED, Status.Code.UNAUTHENTICATED,
+        )
+        for (code in refusals) {
+            feed = { options -> if (options.token != null) Result.failure(answered(code)) else Result.success(latest) }
+            assertEquals(false, source().feedSince(owner, id(1).base58)?.cursorKnown, "$code")
+        }
+    }
+
+    @Test
+    fun `a feed read the server never answered leaves the check owed`() = runTest {
+        // No answer, or one that says nothing about the cursor: the server may still have it.
+        val unanswered = listOf(
+            answered(Status.Code.DEADLINE_EXCEEDED),
+            answered(Status.Code.UNAVAILABLE),
+            answered(Status.Code.CANCELLED),
+            answered(Status.Code.INTERNAL),
+            answered(Status.Code.UNKNOWN),
+            answered(Status.Code.RESOURCE_EXHAUSTED),
+            GetActivityFeedMessagesError.Other(cause = java.io.IOException("offline")),
+            GetActivityFeedMessagesError.Other(cause = RuntimeException("wrapped", StatusException(Status.UNAVAILABLE))),
+            GetActivityFeedMessagesError.Other(),
+            GetActivityFeedMessagesError.Denied(),
+            GetActivityFeedMessagesError.Unrecognized(),
+        )
+        for (error in unanswered) {
+            feedCalls.clear()
+            feed = { options -> if (options.token != null) Result.failure(error) else Result.success(latest) }
+            assertNull(source().feedSince(owner, id(1).base58), "$error ${error.cause}")
+            assertTrue(feedCalls.none { it.token == null }, "$error ${error.cause} read the latest page")
+        }
+    }
+
+    @Test
+    fun `a refusal after the first page leaves the check owed`() = runTest {
+        val cursor = id(1)
+        val firstPage = (2..ServerAccessKeyHoldSource.PAGE_SIZE + 1).map { notification(id(it)) }
+        feed = { options ->
+            when (options.token) {
+                cursor -> Result.success(firstPage)
+                null -> Result.success(latest)
+                else -> Result.failure(answered(Status.Code.NOT_FOUND))
+            }
+        }
+
+        assertNull(source().feedSince(owner, cursor.base58))
+    }
+
+    @Test
+    fun `a refused cursor whose latest page fails leaves the check owed`() = runTest {
+        feed = { options ->
+            if (options.token != null) Result.failure(answered(Status.Code.NOT_FOUND))
+            else Result.failure(answered(Status.Code.UNAVAILABLE))
+        }
+
+        assertNull(source().feedSince(owner, id(1).base58))
+    }
+
+    @Test
+    fun `a feed read cut off at any page answers nothing`() = runTest {
+        val cursor = id(1)
+        val fullPage = Result.success((2..ServerAccessKeyHoldSource.PAGE_SIZE + 1).map { notification(id(it)) })
+        val refused = Result.failure<List<ActivityFeedNotification>>(answered(Status.Code.NOT_FOUND))
+        // Each case answers the reads before its last one, which never answers.
+        val cases = mapOf<String, suspend (QueryOptions) -> Result<List<ActivityFeedNotification>>>(
+            "the first page" to { awaitCancellation() },
+            "a later page" to { if (it.token == cursor) fullPage else awaitCancellation() },
+            "the latest page after a refusal" to { if (it.token != null) refused else awaitCancellation() },
+        )
+        for ((name, read) in cases) {
+            val source = ServerAccessKeyHoldSource(
+                signedInOwner = { signedIn },
+                queryFeed = read,
+                intentStatus = { intent },
+                requestStatus = { request },
+                primaryQuarks = { quarks },
+                treatAsFunded = { false },
+            )
+            assertNull(withTimeoutOrNull(15.seconds) { source.feedSince(owner, cursor.base58) }, "$name answered")
+        }
     }
 
     @Test

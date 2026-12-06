@@ -82,6 +82,28 @@ private fun Throwable.isTransportCause(codes: Set<Status.Code>): Boolean = when 
 
 private val transportCodes = setOf(Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED)
 
+private fun Throwable?.hasStatusCode(codes: Set<Status.Code>): Boolean =
+    generateSequence(this) { it.cause }.take(8).any {
+        when (it) {
+            is StatusException -> it.status.code in codes
+            is StatusRuntimeException -> it.status.code in codes
+            else -> false
+        }
+    }
+
+// The codes iOS's `RPCError.Code.isDeterministicRejection` lists. Server faults (INTERNAL, UNKNOWN,
+// DATA_LOSS), contention (ABORTED) and rate limits (RESOURCE_EXHAUSTED) may clear on retry.
+private val refusalCodes = setOf(
+    Status.Code.INVALID_ARGUMENT,
+    Status.Code.NOT_FOUND,
+    Status.Code.ALREADY_EXISTS,
+    Status.Code.PERMISSION_DENIED,
+    Status.Code.FAILED_PRECONDITION,
+    Status.Code.OUT_OF_RANGE,
+    Status.Code.UNIMPLEMENTED,
+    Status.Code.UNAUTHENTICATED,
+)
+
 // A test push the call dropped never reached anyone, so it reads as unreachable. Registration
 // keeps CANCELLED out of transport. Coroutine cancellation never gets here: foldWithSuppression
 // rethrows it before the error is built.
@@ -115,6 +137,17 @@ sealed class GetActivityFeedMessagesError(
     class Unrecognized : GetActivityFeedMessagesError("Unrecognized"), NotifiableError
     class NotFound: GetActivityFeedMessagesError("Not found")
     data class Other(override val cause: Throwable? = null) : GetActivityFeedMessagesError(message = cause?.message, cause = cause), NotifiableError
+
+    /**
+     * The server answered and refused the call outright, so the same call can't succeed again. A
+     * timeout, a dropped channel, a cancelled call or a server fault is not a refusal.
+     */
+    val isRefusal: Boolean
+        get() = when (this) {
+            is NotFound -> true
+            is Other -> cause.hasStatusCode(refusalCodes)
+            is Denied, is Unrecognized -> false
+        }
 }
 
 sealed class CreatePoolError(
