@@ -288,6 +288,63 @@ class CollectionFunderTest {
         assertTrue(submitted.isEmpty())
     }
 
+    /** Funds an EUR request at [rate], as the exchange holds it: no planning pass of the fake's own. */
+    private suspend fun fundAt(rate: Rate?, amount: Fiat = Fiat("10.00", CurrencyCode.EUR), paying: Token = jeffy): Result<Unit> {
+        every { exchange.rateFor(CurrencyCode.EUR) } returns rate
+        return funder.fund(requestId, amount, paying, owner)
+    }
+
+    @Test
+    fun `no rate for the request's currency is a stale rate and runs no leg`() = runTest {
+        hold(Token.usdf to "30.00")
+
+        assertIs<ComputeVerifiedFiatError.StaleRate>(fundAt(rate = null).exceptionOrNull())
+
+        assertTrue(submitted.isEmpty())
+    }
+
+    @Test
+    fun `a rate that can't be a fraction is a stale rate and runs no leg`() = runTest {
+        hold(Token.usdf to "30.00")
+
+        for (fx in listOf(Double.NaN, Double.POSITIVE_INFINITY, 0.0, -0.5)) {
+            assertIs<ComputeVerifiedFiatError.StaleRate>(
+                fundAt(Rate(fx, CurrencyCode.EUR)).exceptionOrNull(),
+                "rate $fx",
+            )
+        }
+        assertTrue(submitted.isEmpty())
+    }
+
+    /** A wallet that can't be valued is not an empty one: that would read "short" and order a top-up. */
+    @Test
+    fun `a balance the rate overflows is a stale rate, not a short plan, and runs no leg`() = runTest {
+        // 9e12 dollars of micros is 9e18; at 0.5 it is fine, at 1.4 it passes signed 64 bits.
+        balances[Token.usdf.address] = 9_000_000_000_000_000_000L
+        balances[al.address] = 20_000_000L
+
+        val error = fundAt(Rate(1.4, CurrencyCode.EUR)).exceptionOrNull()
+
+        assertIs<ComputeVerifiedFiatError.StaleRate>(error)
+        assertTrue(submitted.isEmpty())
+    }
+
+    /**
+     * An empty wallet has no balance to overflow first, so the range fails in the minimum top-up and
+     * the planner makes no plan. A held balance would be caught by the balances check instead.
+     */
+    @Test
+    fun `a rate whose minimum top-up passes 64 bits is a stale rate and runs no leg`() = runTest {
+        for (fx in listOf(1e19, 1e30, 1e300)) {
+            assertIs<ComputeVerifiedFiatError.StaleRate>(
+                fundAt(Rate(fx, CurrencyCode.EUR)).exceptionOrNull(),
+                "rate $fx",
+            )
+        }
+
+        assertTrue(submitted.isEmpty())
+    }
+
     @Test
     fun `a leg is priced in the request's currency at its rate, a buy in Dollars`() = runTest {
         hold(Token.usdf to "30.00")
