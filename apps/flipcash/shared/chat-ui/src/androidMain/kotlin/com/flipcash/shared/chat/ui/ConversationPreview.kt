@@ -54,8 +54,8 @@ import kotlin.time.Duration.Companion.minutes
 
 internal val DefaultBrushStops = listOf(0f, 0.8f, 0.95f)
 internal fun bottomFadeBrush(stops: List<Float> = DefaultBrushStops) = Brush.verticalGradient(
-    stops[0] to Color.Black,
-    stops[1] to Color.Black,
+    stops[0] to Color.Black, // colour-literal: alpha mask
+    stops[1] to Color.Black, // colour-literal: alpha mask
     stops[2] to Color.Transparent,
 )
 
@@ -163,7 +163,7 @@ fun AnimatedConversationPreview(animate: Boolean = true, gradientColorStops: Lis
 
 internal fun Modifier.bubbleShadow(
     shape: Shape,
-    color: Color = Color.Black.copy(alpha = 0.2f),
+    color: Color = Color.Black.copy(alpha = 0.2f), // colour-literal: shadow
     blurRadius: Dp = 12.dp,
     offsetY: Dp = 4.dp,
 ): Modifier = drawBehind {

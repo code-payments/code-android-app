@@ -469,6 +469,7 @@ private fun DeckStack(
 @Composable
 private fun peekColor(depth: Float): Color {
     val back = (depth - 1f).coerceIn(0f, 1f)
+    // colour-literal: payment-request card, dark in both appearances
     return lerp(CodeTheme.colors.surfaceVariant, Color.White.copy(alpha = 0.08f), back)
 }
 
@@ -565,7 +566,7 @@ private fun StripFront(
                 Text(
                     text = stringResource(R.string.action_requestPay),
                     style = CodeTheme.typography.textMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.Black,
+                    color = Color.Black, // colour-literal: ink on the white Pay pill of a dark card
                 )
             }
         }
@@ -643,7 +644,7 @@ internal fun RequestProgressRing(
             Text(
                 text = if (closed) "✓" else "$",
                 style = glyphStyle,
-                color = Color.Black,
+                color = Color.Black, // colour-literal: glyph on a coloured disc
             )
         }
         overlay()

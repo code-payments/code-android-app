@@ -211,6 +211,7 @@ fun PaymentRequestCardContent(
                         .background(glyphFill, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
+                    // colour-literal: glyph on a coloured disc
                     Text(text = "$", style = CodeTheme.typography.textLarge, color = Color.Black)
                     PaidBadge(glyph = 34.dp, ended = ended, paid = standing is ViewerStanding.Paid)
                 }

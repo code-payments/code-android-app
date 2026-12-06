@@ -135,7 +135,7 @@ fun Modifier.pressable(
 private const val PRESSABLE_DISABLED_ALPHA = 0.5f
 
 
-fun Modifier.debugBounds(color: Color = Color.Magenta, shape: Shape = RectangleShape) =
+fun Modifier.debugBounds(color: Color = Color.Magenta, shape: Shape = RectangleShape) = // colour-literal: debug tool
     this.border(1.dp, color, shape)
 
 @OptIn(ExperimentalFoundationApi::class)

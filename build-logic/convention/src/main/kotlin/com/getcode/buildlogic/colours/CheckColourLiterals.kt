@@ -15,8 +15,9 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.UntrackedTask
 
 /**
- * Reports colour literals outside the theme modules as warnings, or fails the build on any when
- * [strict] is set. See [ColourLiterals] for what counts and how a line is let through.
+ * Fails the build on any colour literal outside the theme modules when [strict] is set (the
+ * default), or reports them as warnings. See [ColourLiterals] for what counts and how a line is let
+ * through.
  */
 @UntrackedTask(because = "Its output is the warnings it prints, which must show on every run")
 abstract class CheckColourLiterals : DefaultTask() {
@@ -52,7 +53,7 @@ abstract class CheckColourLiterals : DefaultTask() {
         val summary = "${found.size} colour literal(s) outside ui/theme in " +
             "${found.distinctBy { it.path }.size} file(s)."
         if (strict.get()) {
-            throw GradleException(found.joinToString("\n", postfix = "\n$summary") { it.describe() })
+            throw GradleException(found.joinToString("\n", postfix = "\n$summary") { it.describe(error = true) })
         }
         found.forEach { logger.warn(it.describe()) }
         logger.warn(summary)

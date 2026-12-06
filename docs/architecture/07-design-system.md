@@ -28,7 +28,7 @@ graph TD
 
 | Module | Role |
 |--------|------|
-| `:ui:theme` | Color, typography, shapes, spacing tokens, read through `CodeTheme`. Today one dark palette (the app forces `MODE_NIGHT_YES`); light and dark from the redesign stack (see [Theme](#theme)). |
+| `:ui:theme` | Color, typography, shapes, spacing tokens, read through `CodeTheme`. A light and a dark palette, picked by the system's appearance (see [Theme](#theme)). |
 | `:ui:components` | Reusable composables — app bars, buttons, pills, bottom sheets, list rows. Depends on `libs/currency`, `libs/models`, `libs/network/exchange`, and `ui/theme`. |
 | `:ui:core` | Lower-level Compose primitives, modifiers, and shared types (e.g. `RestrictionType`). Re-exported by components via `api(...)`. |
 | `:ui:resources` | Strings and drawables, behind `ResourceHelper` so non-Compose code can resolve them too. |
@@ -66,7 +66,7 @@ pieces (`:ui:scanner`, `:ui:biometrics`).
 **Today.** `DesignSystem()` in `:ui:theme` provides one dark `ColorScheme`, the
 typography and the dimensions through `CodeTheme`, under an M2 `MaterialTheme`.
 Flipcash builds its scheme in `apps/flipcash/shared/theme`
-(`FlipcashDesignSystem.kt`), and `FlipcashApp` forces `MODE_NIGHT_YES`.
+(`FlipcashDesignSystem.kt`). Before redesign PR 16, `FlipcashApp` forced `MODE_NIGHT_YES`.
 
 **Landing over the `android-handoff/*` stack.** The redesign brings Android to the
 iOS design, one PR at a time:
@@ -85,9 +85,14 @@ iOS design, one PR at a time:
   500 and 600, on Android and desktop. Content reads `CodeTheme.typography`, whose
   roles match iOS `AppFonts` by name and size; M3 chrome takes the M3 type scale in
   the same face.
-- **Light mode (15, 16).** 15 replaces the remaining colour literals with slots. From
-  16 the app follows the system appearance; `MODE_NIGHT_YES` is removed, with no
-  flag.
+- **Light mode (15, 16).** 15 replaces the remaining colour literals with slots, and
+  `checkColourLiterals` fails on a new one from 16. From 16 the app follows the system
+  appearance, with no flag: `MODE_NIGHT_YES` is removed, `MainActivity` handles `uiMode`
+  itself so a switch recomposes in place, the launch window and splash take
+  `values`/`values-night` colours, and a debug build can still pin an appearance in
+  Labs. The system bars' icons follow the appearance, and a full-screen surface that
+  stays dark asks for light icons with `StayDarkSystemBars()` (`SystemBarIcons` in
+  `:ui:theme`).
 - **Material 3 Expressive** only where it is stable in both pinned stacks (Jetpack
   material3 for androidMain, Compose Multiplatform material3 for commonMain), and
   nothing the design depends on needs more than minSdk 29.

@@ -65,6 +65,18 @@ fun isCoverUnderBar(scrollState: ScrollState): Boolean {
     return underBar
 }
 
+/** [isCoverUnderBar] for a profile in a lazy list whose first item is the header. */
+@Composable
+fun isCoverUnderBar(listState: LazyListState): Boolean {
+    val coverPastBarPx = with(LocalDensity.current) { (ProfileCoverHeight - profileTopScrollEdgeHeight()).toPx() }
+    val underBar by remember(listState, coverPastBarPx) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < coverPastBarPx
+        }
+    }
+    return underBar
+}
+
 // The status bar and the app bar's row of buttons.
 @Composable
 private fun profileTopScrollEdgeHeight(): Dp =

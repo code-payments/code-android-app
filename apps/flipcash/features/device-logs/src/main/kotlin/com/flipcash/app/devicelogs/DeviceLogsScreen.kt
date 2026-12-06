@@ -26,6 +26,7 @@ import com.flipcash.core.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.ProvideColorScheme
+import com.getcode.theme.StayDarkSystemBars
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.utils.TraceManager
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.onEach
  */
 @Composable
 fun DeviceLogsScreen() = ProvideColorScheme(FlipcashDarkColors) {
+    StayDarkSystemBars()
     val navigator = LocalCodeNavigator.current
     val context = LocalContext.current
     val viewModel = hiltViewModel<DeviceLogsScreenViewModel>()

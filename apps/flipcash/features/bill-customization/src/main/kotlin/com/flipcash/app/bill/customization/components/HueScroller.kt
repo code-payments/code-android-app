@@ -128,7 +128,7 @@ private fun Thumb(hsv: Hsv, modifier: Modifier = Modifier) {
                 color = thumbColor,
                 shape = CodeTheme.shapes.small
             )
-            .border(3.dp, Color.White, CodeTheme.shapes.small)
+            .border(3.dp, Color.White, CodeTheme.shapes.small)  // colour-literal: thumb ring over the picked colour
     )
 }
 
@@ -191,7 +191,7 @@ private fun DrawScope.drawColorStrip(hsv: () -> Hsv, window: Float) {
         if (tx <= w) {
             val tickTop = (h - tickHeight) / 2f
             drawRoundRect(
-                color = Color.White.copy(alpha = alphaForTick),
+                color = Color.White.copy(alpha = alphaForTick),  // colour-literal: ticks over the hue strip
                 topLeft = Offset(tx - tickWidthPx / 2f, tickTop),
                 size = Size(tickWidthPx, tickHeight),
                 CornerRadius(x = 1f, y = 1f),
@@ -204,7 +204,7 @@ private fun DrawScope.drawColorStrip(hsv: () -> Hsv, window: Float) {
 @Preview
 private fun ColorWheelPreview() {
     FlipcashPreview {
-        val hsv = Color(0xFF2D36FA).hsv
+        val hsv = Color(0xFF2D36FA).hsv  // colour-literal: preview seed colour
         var selectedHsv by remember {
             mutableStateOf(hsv)
         }

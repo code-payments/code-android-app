@@ -32,6 +32,7 @@ import com.flipcash.app.tokens.DepositWait
 import com.flipcash.shared.tokens.R
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.LocalDarkColorScheme
+import com.getcode.theme.StayDarkSystemBars
 import com.getcode.theme.White
 import com.getcode.ui.components.Modal
 import com.getcode.ui.components.text.AmountArea
@@ -105,6 +106,8 @@ fun DepositReceiptHost(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
+            // Light icons over the dark scrim while the bill is up.
+            StayDarkSystemBars()
             Box(
                 modifier = Modifier
                     .fillMaxSize()

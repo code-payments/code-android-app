@@ -49,8 +49,8 @@ internal fun StartChattingSheet(
         onDismissRequest = { if (!locked) onDismiss() },
         sheetState = sheetState,
         containerColor = CodeTheme.colors.backgroundMain,
+        properties = sheetBarIconProperties(),
     ) {
-        LightStatusBarIcons()
         ChatInitPaymentSheet(
             fee = state.fee?.formatted(),
             token = state.token,

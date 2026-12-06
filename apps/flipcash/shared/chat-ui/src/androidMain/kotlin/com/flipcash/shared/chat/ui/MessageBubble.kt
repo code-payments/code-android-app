@@ -1060,13 +1060,13 @@ private fun CashBubble(
                         Box(
                             modifier = Modifier
                                 .size(ChatStyle.cardBadgeSize)
-                                .background(Color(0xFF3F3F3F), CircleShape)
+                                .background(Color(0xFF3F3F3F), CircleShape) // colour-literal: preview only
                         )
                         Box(
                             modifier = Modifier
                                 .width(CodeTheme.dimens.staticGrid.x5)
                                 .height(CodeTheme.dimens.staticGrid.x1)
-                                .background(Color(0xFF3F3F3F), CircleShape)
+                                .background(Color(0xFF3F3F3F), CircleShape) // colour-literal: preview only
                         )
                     }
                 } else if (content.tokenName.isNotBlank()) {
@@ -1632,8 +1632,8 @@ private fun Preview_TextBubble_Reply() {
             messageId = 1L,
             authorName = "Alice",
             snippet = ChatQuoteSnippet.Text("are you still coming tonight?"),
-            accent = Color(0xFF5B8DEF),
-            nameAccent = Color(0xFF8FB4F5),
+            accent = Color(0xFF5B8DEF), // colour-literal: preview only
+            nameAccent = Color(0xFF8FB4F5), // colour-literal: preview only
         ),
     )
 }
@@ -1650,8 +1650,8 @@ private fun Preview_GroupedBubbles_Reply() {
         messageId = 1L,
         authorName = "Alice",
         snippet = ChatQuoteSnippet.Text("are you still coming tonight?"),
-        accent = Color(0xFF5B8DEF),
-        nameAccent = Color(0xFF8FB4F5),
+        accent = Color(0xFF5B8DEF), // colour-literal: preview only
+        nameAccent = Color(0xFF8FB4F5), // colour-literal: preview only
     )
     Column(verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.End) {
         TextBubble("First message", true, BubblePosition.First, 300.dp)

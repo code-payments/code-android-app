@@ -2,9 +2,10 @@ package com.getcode.buildlogic.colours
 
 /** A colour literal found outside the theme: where it is and the text that matched. */
 data class ColourLiteral(val path: String, val line: Int, val match: String) {
-    /** The line Gradle prints, in the compiler's `w:` shape so IDEs link it. */
-    fun describe(): String = "w: $path:$line: colour literal `$match` outside ui/theme; use a slot, " +
-        "a ComponentColors value, or mark the line `// colour-literal: <reason>`"
+    /** The line Gradle prints, in the compiler's `e:` or `w:` shape so IDEs link it. */
+    fun describe(error: Boolean = false): String = "${if (error) "e" else "w"}: $path:$line: colour literal " +
+        "`$match` outside ui/theme; use a slot, a ComponentColors value, or mark the line " +
+        "`// colour-literal: <reason>`"
 }
 
 /**
@@ -31,10 +32,13 @@ object ColourLiterals {
         "ui/theme/",
         "apps/flipcash/shared/theme/",
         // Surfaces that stay dark in either appearance: the camera and what is drawn over it,
-        // the bill and its art, and the full-screen media viewer.
+        // the bill and its art, the staff log console, the time-to-pay sheet, and the full-screen
+        // media viewer. The bill editor is checked: the currency creator draws it on the page.
         "ui/scanner/",
         "apps/flipcash/features/scanner/",
         "apps/flipcash/shared/bills/",
+        "apps/flipcash/features/device-logs/",
+        "apps/flipcash/features/messenger/src/main/kotlin/com/flipcash/app/messenger/internal/request/TimeToPaySheet.kt",
         "apps/flipcash/shared/chat-ui/src/androidMain/kotlin/com/flipcash/shared/chat/ui/media/",
         "apps/flipcash/shared/chat-ui/src/commonMain/kotlin/com/flipcash/shared/chat/ui/media/",
         // Icon vectors written as Kotlin; their fills are tinted at the call site.

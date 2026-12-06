@@ -82,8 +82,9 @@ private fun BillOverlayContent(modifier: Modifier) {
 
         // Scrim behind the bill when it's presented over app content — dims and blocks the content
         // beneath (and tap-to-dismisses) so the bill reads as a focused modal. Driven through the
-        // shared root [ScrimController] (its ScrimOverlay sits just below this overlay), so it uses
-        // the theme scrim colour. Skipped over the scanner tab, where the live camera stays visible.
+        // shared root [ScrimController] (its ScrimOverlay sits just below this overlay). It stays
+        // dark, as iOS's does: the dark scheme's scrim and light bar icons over a light page too.
+        // Skipped over the scanner tab, where the live camera stays visible.
         val scrimController = LocalScrimController.current
         // Resolve the tab UNDERNEATH any presented sheet, not the sheet route itself: a sheet opened
         // over the bill (the tip token / amount pickers) pushes a route whose tab is null, which
@@ -95,7 +96,7 @@ private fun BillOverlayContent(modifier: Modifier) {
         val showScrim = billState.bill != null && !overCamera
         LaunchedEffect(showScrim) {
             if (showScrim) {
-                scrimController.show(onDismiss = { session.dismissBill(PutInWallet) })
+                scrimController.show(stayDark = true, onDismiss = { session.dismissBill(PutInWallet) })
             } else {
                 scrimController.hide()
             }

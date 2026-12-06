@@ -1,37 +1,82 @@
 package com.flipcash.app.internal.ui
 
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.toArgb
+import com.flipcash.app.theme.FlipcashTheme
+import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalSystemBarIcons
 
 /**
- * Draws edge to edge behind transparent status and navigation bars whose icons read on an app drawn
- * in the dark appearance when [isDark] is true, and in the light one otherwise.
+ * Draws edge to edge behind transparent status and navigation bars, each bar's icons light when
+ * its flag is true (for a dark backdrop) and dark otherwise.
  */
-internal fun ComponentActivity.applySystemBarsAppearance(isDark: Boolean) {
-    val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { isDark }
-    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+internal fun ComponentActivity.applySystemBarsAppearance(
+    lightStatusBarIcons: Boolean,
+    lightNavigationBarIcons: Boolean = lightStatusBarIcons,
+) {
+    enableEdgeToEdge(
+        statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { lightStatusBarIcons },
+        navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { lightNavigationBarIcons },
+    )
     // An auto style asks the system to keep the navigation bar legible, which in 3-button
     // navigation draws a translucent scrim over the app; the icon appearance already carries it.
     window.isNavigationBarContrastEnforced = false
 }
 
+/** Whether the system is in its dark appearance, from the activity's configuration. */
+internal val ComponentActivity.systemIsDark: Boolean
+    get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
 /**
- * Keeps the activity's system bars in step with the app's appearance. Call it once, at the root of
- * the app's theme: a nested call inside a stay-dark surface would fight the root's.
- *
- * Known gap: in the light appearance (today only the debug Labs override) the full-screen stay-dark
- * surfaces (scanner, photo viewer, chat camera, group card) get dark bar icons. Following the system
- * appearance (redesign PR 16) needs a way for those surfaces to request light icons first.
+ * The app's root theme: [FlipcashTheme] in [darkTheme], with the activity's system bars and window
+ * background kept in step with it as the appearance changes in place.
+ */
+@Composable
+internal fun AppTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
+    SystemBarsAppearance(isDark = darkTheme)
+    FlipcashTheme(darkTheme = darkTheme) {
+        WindowBackground()
+        content()
+    }
+}
+
+/**
+ * Paints the activity's window in the theme's backgroundMain once the app draws. The window starts
+ * on the launch splash in the system's appearance, and a `uiMode` change doesn't recreate the
+ * activity, so without this a frame the app leaves transparent (an IME resize, a transition) would
+ * show the launch appearance's colour, and the splash mark before API 31.
+ */
+@Composable
+private fun WindowBackground() {
+    val activity = LocalActivity.current ?: return
+    val color = CodeTheme.colors.backgroundMain.toArgb()
+    LaunchedEffect(activity, color) {
+        activity.window.setBackgroundDrawable(ColorDrawable(color))
+    }
+}
+
+/**
+ * Keeps the activity's system bars in step with [LocalSystemBarIcons], which MainActivity provides:
+ * a bar no screen asks about follows [isDark], the app's appearance, and a full-screen surface that
+ * stays dark asks for light icons with `StayDarkSystemBars`. [AppTheme] calls it once.
  */
 @Composable
 internal fun SystemBarsAppearance(isDark: Boolean) {
+    val state = LocalSystemBarIcons.current ?: return
+    SideEffect { state.appIsDark = isDark }
     val activity = LocalActivity.current as? ComponentActivity ?: return
-    LaunchedEffect(activity, isDark) {
-        activity.applySystemBarsAppearance(isDark)
+    val status = state.lightStatusBarIcons
+    val navigation = state.lightNavigationBarIcons
+    LaunchedEffect(activity, status, navigation) {
+        activity.applySystemBarsAppearance(status, navigation)
     }
 }

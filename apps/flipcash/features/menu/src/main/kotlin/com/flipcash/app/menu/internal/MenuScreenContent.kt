@@ -67,9 +67,11 @@ import com.flipcash.shared.common.ui.profile.ProfileActionButton
 import com.flipcash.shared.common.ui.profile.ProfileHeader
 import com.flipcash.shared.common.ui.profile.ProfileTopScrollEdge
 import com.flipcash.shared.common.ui.profile.ProfileStatsCard
+import com.flipcash.shared.common.ui.profile.isCoverUnderBar
 import com.flipcash.shared.common.ui.profile.rememberFeaturedGroupItems
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.ProvideColorScheme
+import com.getcode.theme.SystemBarIcons
 import com.getcode.ui.core.verticalScrollStateGradient
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.utils.sheetResignmentBehavior
@@ -99,6 +101,14 @@ internal fun MenuScreenContent(viewModel: MenuScreenViewModel, onClose: (() -> U
     // is not padded for the status bar, so the gear takes that clearance for itself.
     // The whole list is the blur source, so the top edge frosts whatever scrolls under it.
     val hazeState = rememberHazeState()
+    // Light status bar icons while a cover photo is under them, the page's own past it.
+    val cover = when (val profileState = state.profileState) {
+        ProfileState.Unknown -> null
+        is ProfileState.Unclaimed -> profileState.profile?.coverPicture
+        is ProfileState.Named -> profileState.profile.coverPicture
+    }
+    val overCoverPhoto = cover != null && isCoverUnderBar(listState)
+    SystemBarIcons(lightStatusBarIcons = overCoverPhoto || CodeTheme.colors.isDark, lightNavigationBarIcons = null)
     CodeScaffold { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             LazyColumn(

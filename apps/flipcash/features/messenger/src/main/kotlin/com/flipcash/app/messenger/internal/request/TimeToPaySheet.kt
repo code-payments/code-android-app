@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.flipcash.app.messenger.internal.request.NewRequestDraft.Deadline
+import com.flipcash.app.messenger.internal.screens.profile.sheetBarIconProperties
 import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.features.messenger.R
 import com.getcode.theme.CodeTheme
@@ -119,6 +120,8 @@ internal fun TimeToPaySheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = CodeTheme.colors.backgroundMain,
+        // The sheet stays dark, so its own window's navigation bar draws light icons over it.
+        properties = sheetBarIconProperties(),
     ) {
         Column(
             modifier = Modifier

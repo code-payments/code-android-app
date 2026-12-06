@@ -238,7 +238,7 @@ internal fun JumpToBottomButton(
                                         fontWeight = FontWeight.SemiBold,
                                     ),
                                     // White on the focus blue in both appearances, as iOS's badge.
-                                    color = Color.White,
+                                    color = Color.White, // colour-literal: white on the focus-blue badge
                                 )
                             }
                         }
