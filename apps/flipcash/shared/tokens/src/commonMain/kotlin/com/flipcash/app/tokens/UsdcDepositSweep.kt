@@ -14,6 +14,7 @@ import com.getcode.utils.trace
 import com.getcode.opencode.model.financial.Fiat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
@@ -156,54 +157,126 @@ class UsdcDepositSweep(
             ).onSuccess {
                 trace(tag = TAG, message = "USDC→USDF sweep completed")
                 _milestones.tryEmit(UsdcSweepMilestone.Swapped)
-                // Watched on its own job: a deposit that never shows must not keep the next sweep
+                // Watched off this job: a deposit that never shows must not keep the next sweep
                 // from running, and the watch can outlast the sweep by as long as the wait is live.
-                val ownerKey = owner.authorityPublicKey.base58()
-                scope.launch { watchForCredit(ownerKey, preSweep, amount, observedAt) }
+                // One watch per account: a sweep that lands while it runs joins it.
+                watchForCredit(owner.authorityPublicKey.base58(), PendingCredit(preSweep, amount, observedAt))
             }.onFailure { error ->
                 trace(tag = TAG, message = "USDC→USDF sweep failed: ${error.message}", error = error)
             }
         }
     }
 
-    /**
-     * Watches the Dollars balance for the rise [usdcMicros] of swept USDC causes, then reports the
-     * deposit. It never gives up while [owner]'s wait is live: the first [pollMaxAttempts] looks are
-     * [pollInterval] apart, the rest [slowPollInterval], and once the wait is gone (a bill showed,
-     * a logout, an account switch) the watch ends at its next look. It looks only while the app is
-     * in the foreground and picks up on return. A look that fails, as it does offline, is
-     * not a rise: the watch says nothing and looks again.
-     */
-    private suspend fun watchForCredit(owner: String, preSweep: Fiat, usdcMicros: Long, observedAt: Long) {
+    /** A swept deposit whose Dollars have not shown yet. */
+    private class PendingCredit(val preSweep: Fiat, val usdcMicros: Long, val observedAt: Long)
+
+    /** [owner]'s one watch: the swept deposits it still owes a report for, oldest first. */
+    private class CreditWatch {
+        val pending = ArrayDeque<PendingCredit>()
+
+        /** The Dollars balance the last reported deposit showed at; the next deposit must rise past it. */
+        var reportedAt: Fiat? = null
+
+        /** Looks made since the last deposit joined, so each deposit gets its own fast looks. */
         var looks = 0
-        while (true) {
-            // Nothing is asked while the app is hidden.
-            foreground.first { it }
-            val fast = looks < pollMaxAttempts
-            if (!fast && !isWaitLive(owner)) {
-                trace(tag = TAG, message = "No longer waiting for the credit; stopped watching", type = TraceType.Log)
-                return
-            }
-            val current = try {
-                balancePoller.refreshedBalance(Mint.usdf)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                trace(tag = TAG, message = "USDF balance look failed: ${e.message}", type = TraceType.Log)
+        var job: Job? = null
+    }
+
+    private val watchLock = Any()
+    private val watches = HashMap<String, CreditWatch>()
+
+    /**
+     * Adds [credit] to [owner]'s watch for the Dollars balance, starting the watch when none is
+     * running. A second sweep that lands while it runs joins it, so there is never more than one
+     * watch per account and every deposit it sees is reported, in order.
+     */
+    private fun watchForCredit(owner: String, credit: PendingCredit) {
+        val toStart = synchronized(watchLock) {
+            val watch = watches.getOrPut(owner) { CreditWatch() }
+            watch.pending.addLast(credit)
+            watch.looks = 0
+            if (watch.job == null) {
+                scope.launch(start = CoroutineStart.LAZY) { runWatch(owner, watch) }.also { watch.job = it }
+            } else {
                 null
             }
-            if (current != null && current > preSweep) {
-                _swept.tryEmit(SweptDeposit(owner = owner, usdcMicros = usdcMicros, observedAt = observedAt))
-                return
-            }
-            looks++
-            delay(if (looks < pollMaxAttempts) pollInterval else slowPollInterval)
         }
+        toStart?.start()
+    }
+
+    /**
+     * Watches the Dollars balance for the rise each pending deposit causes, then reports it. A deposit
+     * must lift the balance past its own pre-sweep read and past the balance the deposit before it
+     * showed at, so one credit is never reported for two sweeps. It never gives up while [owner]'s
+     * wait is live: the first [pollMaxAttempts] looks after a deposit joins are [pollInterval] apart,
+     * the rest [slowPollInterval], and once the wait is gone (a bill showed, a logout, an account
+     * switch) the watch ends at its next look. It looks only while the app is in the foreground and
+     * picks up on return. A look that fails, as it does offline, is not a rise: the watch says
+     * nothing and looks again. The watch ends when nothing is pending.
+     */
+    private suspend fun runWatch(owner: String, watch: CreditWatch) {
+        try {
+            while (true) {
+                // Nothing is asked while the app is hidden.
+                foreground.first { it }
+                val fast = synchronized(watchLock) { watch.looks < pollMaxAttempts }
+                if (!fast && !isWaitLive(owner)) {
+                    // Leaves under the lock a joining sweep takes: one that joined since the check
+                    // above gets its fast looks, and one that arrives after starts a new watch.
+                    if (leaveIfSlow(owner, watch)) {
+                        trace(tag = TAG, message = "No longer waiting for the credit; stopped watching", type = TraceType.Log)
+                        return
+                    }
+                    continue
+                }
+                val current = try {
+                    balancePoller.refreshedBalance(Mint.usdf)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    trace(tag = TAG, message = "USDF balance look failed: ${e.message}", type = TraceType.Log)
+                    null
+                }
+                val delayFor = synchronized(watchLock) {
+                    if (current != null) {
+                        while (true) {
+                            val next = watch.pending.firstOrNull() ?: break
+                            val floor = watch.reportedAt?.let { maxOf(it, next.preSweep) } ?: next.preSweep
+                            if (current <= floor) break
+                            watch.pending.removeFirst()
+                            watch.reportedAt = current
+                            _swept.tryEmit(SweptDeposit(owner = owner, usdcMicros = next.usdcMicros, observedAt = next.observedAt))
+                        }
+                    }
+                    // Ending is decided under the lock a joining sweep takes, so none slips in unseen.
+                    if (watch.pending.isEmpty()) {
+                        if (watches[owner] === watch) watches.remove(owner)
+                        return
+                    }
+                    watch.looks++
+                    if (watch.looks < pollMaxAttempts) pollInterval else slowPollInterval
+                }
+                delay(delayFor)
+            }
+        } finally {
+            // A cancelled watch leaves the map too; one that ended above is already gone.
+            synchronized(watchLock) {
+                if (watches[owner] === watch) watches.remove(owner)
+            }
+        }
+    }
+
+    /** Ends [watch] when it has had all its fast looks, and says whether it did. */
+    private fun leaveIfSlow(owner: String, watch: CreditWatch): Boolean = synchronized(watchLock) {
+        if (watch.looks < pollMaxAttempts) return@synchronized false
+        if (watches[owner] === watch) watches.remove(owner)
+        true
     }
 
     fun cancel() {
         // The sweep and every credit watch it started.
         scope.coroutineContext[Job]?.cancelChildren()
+        synchronized(watchLock) { watches.clear() }
         activeJob = null
     }
 

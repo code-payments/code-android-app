@@ -617,6 +617,129 @@ class UsdcDepositSweepTest {
         coVerify(exactly = 2) { transactionOperations.swapUsdc(any(), any()) }
     }
 
+    /** Reads the Dollars balance as [balanceNow] at the moment of every read, the pre-sweep ones included. */
+    private fun readBalanceLive() {
+        coEvery { balancePoller.refreshedBalance(any()) } coAnswers {
+            balanceReads++
+            balanceNow
+        }
+    }
+
+    private fun TestScope.collectSwept(): List<SweptDeposit> {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+        return swept
+    }
+
+    private fun TestScope.advance(millis: Long) {
+        testScheduler.advanceTimeBy(millis)
+        testScheduler.runCurrent()
+    }
+
+    @Test
+    fun `two sweeps in a row each report their deposit as its own credit lands`() = runWatchTest {
+        val swept = collectSwept()
+        waitLive = true
+        readBalanceLive()
+        balanceNow = Fiat.Zero
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        stubUsdcAccount(balance = 1_000_000L)
+        sweep.execute(owner)
+        advance(100)
+        // The first deposit has not shown in Dollars when the second one is swept.
+        stubUsdcAccount(balance = 2_000_000L)
+        sweep.execute(owner)
+        advance(100)
+        coVerify(exactly = 1) { transactionOperations.swapUsdc(owner, 1_000_000L) }
+        coVerify(exactly = 1) { transactionOperations.swapUsdc(owner, 2_000_000L) }
+        assertEquals(emptyList(), swept)
+
+        // The first credit is one rise: it is the first deposit's, not the second's as well.
+        balanceNow = Fiat(1_000_000L, CurrencyCode.USD)
+        advance(100)
+        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
+
+        // The second needs a rise of its own.
+        advance(1_000)
+        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
+        balanceNow = Fiat(3_000_000L, CurrencyCode.USD)
+        advance(100)
+        assertEquals(listOf(1_000_000L, 2_000_000L), swept.map { it.usdcMicros })
+    }
+
+    @Test
+    fun `a second sweep joins the watch that is running, so only one looks at the balance`() = runWatchTest {
+        waitLive = true
+        readBalanceLive()
+        balanceNow = Fiat.Zero
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        stubUsdcAccount(balance = 1_000_000L)
+        sweep.execute(owner)
+        advance(100)
+        stubUsdcAccount(balance = 2_000_000L)
+        sweep.execute(owner)
+        // Past the second deposit's fast looks, so both are on the slow cadence (50 ms here).
+        advance(1_000)
+
+        val before = balanceReads
+        advance(1_000)
+
+        // Two watches would look 40 times in that second; one looks 20.
+        assertTrue(balanceReads - before in 19..21, "looked ${balanceReads - before} times in a second")
+    }
+
+    @Test
+    fun `a sweep after the last credit landed starts a fresh watch and still reports`() = runWatchTest {
+        val swept = collectSwept()
+        waitLive = true
+        readBalanceLive()
+        balanceNow = Fiat.Zero
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        stubUsdcAccount(balance = 1_000_000L)
+        sweep.execute(owner)
+        advance(100)
+        balanceNow = Fiat(1_000_000L, CurrencyCode.USD)
+        advance(100)
+        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
+        val readsWhenDone = balanceReads
+        advance(1_000)
+        assertEquals(readsWhenDone, balanceReads) // the watch ended with its last deposit
+
+        stubUsdcAccount(balance = 4_000_000L)
+        sweep.execute(owner)
+        advance(100)
+        balanceNow = Fiat(5_000_000L, CurrencyCode.USD)
+        advance(100)
+
+        assertEquals(listOf(1_000_000L, 4_000_000L), swept.map { it.usdcMicros })
+    }
+
+    @Test
+    fun `a sweep before the wait was armed reports nothing for a credit that shows after it`() = runWatchTest {
+        val swept = collectSwept()
+        waitLive = false // nobody has copied the address yet
+        readBalanceLive()
+        balanceNow = Fiat.Zero
+        stubUsdcAccount(balance = 1_000_000L)
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        advance(1_000) // the fast looks are over and the watch has ended
+        val reads = balanceReads
+
+        waitLive = true // the wait is armed after the sweep saw its USDC
+        balanceNow = Fiat(1_000_000L, CurrencyCode.USD)
+        advance(60_000)
+
+        assertEquals(emptyList(), swept)
+        assertEquals(reads, balanceReads)
+    }
+
     @Test
     fun `does not execute concurrently when job is active`() = runTest(testDispatchers.dispatcher) {
         stubUsdcAccount(balance = 1_000_000L)
