@@ -1068,7 +1068,9 @@ internal class RequestPayFlow(
      * no plan the wallet can't be planned, so only this is known: false when there is no such rate,
      * and false when the balance can't be valued at it inside signed 64 bits. A conversion that
      * overflows is no value, never a large one that reads as covered. The rate must make the same
-     * exact fraction ([Rational.fromRate]) as the planner's balances, as on iOS (`coversWithoutTopUp`).
+     * exact fraction ([Rational.fromRate]) as the planner's balances. This is the question iOS
+     * answers in `coversWithoutTopUp`, which guards the rate only with `fx > 0`; the overflow check
+     * is Android's.
      */
     private fun payingBalanceCovers(amount: Fiat, token: Token): Boolean {
         val rate = exchange.rateFor(amount.currencyCode) ?: return false
