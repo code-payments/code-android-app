@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.screens.components
 
+import com.flipcash.shared.chat.ui.ChatStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -43,8 +44,9 @@ import dev.chrisbanes.haze.rememberHazeState
  * Copy follows iOS `ConversationGatePanel`: `never` names the sender, a balance states the amount
  * as a sending requirement, staff names who may send.
  */
-/** The design's fill, drawn over the blur (node 10588:1969), matching iOS's tint. */
-private val PillTint = Color(0xFF1E1E1E).copy(alpha = 0.46f)
+/** The design's fill, drawn over the blur (node 10588:1969), matching iOS's tint. `ChatColors.glassTint`. */
+private val PillTint: Color
+    @Composable get() = CodeTheme.colors.chat.glassTint
 
 @Composable
 internal fun SpeakerGateBar(
@@ -99,7 +101,7 @@ internal fun SpeakerGateBar(
         Text(
             text = text,
             style = CodeTheme.typography.textMedium,
-            color = CodeTheme.colors.textMain.copy(alpha = 0.4f),
+            color = ChatStyle.ink(dark = 0.4f, light = 0.57f),
             textAlign = TextAlign.Center,
             maxLines = 2,
         )

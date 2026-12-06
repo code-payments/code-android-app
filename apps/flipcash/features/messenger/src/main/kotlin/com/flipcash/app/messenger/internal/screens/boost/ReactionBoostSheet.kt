@@ -1,8 +1,8 @@
 package com.flipcash.app.messenger.internal.screens.boost
 
+import com.flipcash.shared.chat.ui.ChatStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
@@ -33,7 +33,6 @@ import com.flipcash.shared.common.ui.amount.AmountChip
 import com.flipcash.shared.common.ui.amount.AmountChipDefaults
 import com.getcode.opencode.model.financial.Token
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White10
 import com.getcode.ui.components.SlideToConfirm
 import com.getcode.view.LoadingSuccessState
 
@@ -129,7 +128,7 @@ internal fun ReactionBoostSheet(
             )
             TokenSelectionPill(
                 token = token,
-                background = White10,
+                background = CodeTheme.colors.fillControl,
                 textStyle = CodeTheme.typography.textMedium,
                 imageSize = CodeTheme.dimens.staticGrid.x3,
                 contentPadding = PaddingValues(
@@ -195,8 +194,8 @@ private fun BoostEmojiPill(
     Box(
         modifier = Modifier
             .clip(shape)
-            .background(color = White10, shape = shape)
-            .border(width = 2.8.dp, color = Color.White.copy(alpha = 0.38f), shape = shape)
+            .background(color = CodeTheme.colors.fillControl, shape = shape)
+            .border(width = 2.8.dp, color = ChatStyle.ink(dark = 0.38f, light = 0.45f), shape = shape)
             .clickable(
                 enabled = canCycle,
                 onClickLabel = stringResource(R.string.action_switchPaidReaction),

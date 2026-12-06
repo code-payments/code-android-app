@@ -36,10 +36,13 @@ class InviteChatScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     private fun render(name: String, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 Column(Modifier.width(390.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) { content() }
             }
         }
@@ -47,7 +50,7 @@ class InviteChatScreenshotTest {
         val root: View = composeRule.activity.findViewById(android.R.id.content)
         val bitmap = Bitmap.createBitmap(root.width.coerceAtLeast(1), root.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
-        val file = File(File("build/screenshots").apply { mkdirs() }, name)
+        val file = File(File("build/screenshots").apply { mkdirs() }, appearanceName(name, dark))
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath}")
     }
@@ -83,5 +86,31 @@ class InviteChatScreenshotTest {
     @Test
     fun joinedWithYourInvite_5c() = render("invite_5c.png") {
         SystemMessageRow(text = "Alex joined with your invite link")
+    }
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun wrongKey_4dLight() {
+        dark = false
+        wrongKey_4d()
+    }
+
+    @Test
+    fun joinedWithInvite_5bLight() {
+        dark = false
+        joinedWithInvite_5b()
+    }
+
+    @Test
+    fun youJoinedWithInvite_5dLight() {
+        dark = false
+        youJoinedWithInvite_5d()
+    }
+
+    @Test
+    fun joinedWithYourInvite_5cLight() {
+        dark = false
+        joinedWithYourInvite_5c()
     }
 }

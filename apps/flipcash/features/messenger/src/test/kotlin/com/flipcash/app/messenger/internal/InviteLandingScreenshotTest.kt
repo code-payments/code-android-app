@@ -49,6 +49,9 @@ class InviteLandingScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     /**
      * [then], when given, replaces [state] after the first frames, as the view model does when
      * Join Group is pressed, so a button keeps the size it was laid out with.
@@ -62,7 +65,7 @@ class InviteLandingScreenshotTest {
         composeRule.mainClock.autoAdvance = false
         var current by mutableStateOf(state)
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 Box(Modifier.width(390.dp).height(844.dp)) {
                     GroupInviteContent(current, {}, {}, {}, {})
                     overlay()
@@ -80,7 +83,7 @@ class InviteLandingScreenshotTest {
         val root: View = composeRule.activity.findViewById(android.R.id.content)
         val bitmap = Bitmap.createBitmap(root.width.coerceAtLeast(1), root.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
-        val file = File(File("build/screenshots").apply { mkdirs() }, name)
+        val file = File(File("build/screenshots").apply { mkdirs() }, appearanceName(name, dark))
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${bitmap.width}x${bitmap.height})")
     }
@@ -112,4 +115,30 @@ class InviteLandingScreenshotTest {
 
     @Test fun notFound_3e() = render("invite_3e.png", InviteLandingSamples.notFound)
     @Test fun banned_3f() = render("invite_3f.png", InviteLandingSamples.banned)
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun invite_3aLight() {
+        dark = false
+        invite_3a()
+    }
+
+    @Test
+    fun expired_3cLight() {
+        dark = false
+        expired_3c()
+    }
+
+    @Test
+    fun notFound_3eLight() {
+        dark = false
+        notFound_3e()
+    }
+
+    @Test
+    fun banned_3fLight() {
+        dark = false
+        banned_3f()
+    }
 }

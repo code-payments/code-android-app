@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,18 +67,21 @@ object ReactionAlertPillSpec {
 
     /**
      * iOS's dark-tinted glass lands a few steps lighter than the app background (about 30 over 24),
-     * not darker, so the tint is a near-black grey rather than black.
+     * not darker, so the tint is a near-black grey rather than black. In light it is white, the
+     * frosted card iOS draws. `ChatColors.alertTint`.
      */
-    val Tint = Color(0xFF222224)
+    val Tint: Color
+        @Composable get() = CodeTheme.colors.chat.alertTint
     const val TINT_ALPHA = 0.6f
 
     /** Used where there is no backdrop to blur: the same grey, nearly opaque. */
     const val FLAT_ALPHA = 0.94f
 
-    val GlassStyle = HazeBlurStyle {
+    /** The card's glass over [tint]: a blur of what is behind it, tinted back toward the card. */
+    fun glassStyle(tint: Color) = HazeBlurStyle {
         blurRadius(24.dp)
-        backgroundColor(Tint)
-        colorEffects(listOf(HazeColorEffect.tint(Tint.copy(alpha = TINT_ALPHA))))
+        backgroundColor(tint)
+        colorEffects(listOf(HazeColorEffect.tint(tint.copy(alpha = TINT_ALPHA))))
     }
 }
 
@@ -97,10 +101,12 @@ fun ReactionAlertPill(
     animate: Boolean = true,
 ) {
     val shape = RoundedCornerShape(ReactionAlertPillSpec.CornerRadius)
+    val tint = ReactionAlertPillSpec.Tint
+    val glassStyle = remember(tint) { ReactionAlertPillSpec.glassStyle(tint) }
     val glass = if (hazeState != null) {
-        Modifier.hazeBlur(HazeInput.Sources(hazeState), ReactionAlertPillSpec.GlassStyle)
+        Modifier.hazeBlur(HazeInput.Sources(hazeState), glassStyle)
     } else {
-        Modifier.background(ReactionAlertPillSpec.Tint.copy(alpha = ReactionAlertPillSpec.FLAT_ALPHA))
+        Modifier.background(tint.copy(alpha = ReactionAlertPillSpec.FLAT_ALPHA))
     }
     Box(
         modifier = modifier
@@ -108,7 +114,7 @@ fun ReactionAlertPill(
             .fillMaxWidth()
             .clip(shape)
             .then(glass)
-            .border(0.5.dp, Color.White.copy(alpha = 0.12f), shape),
+            .border(0.5.dp, ChatStyle.hairline(dark = 0.12f), shape),
     ) {
         Crossfade(
             targetState = content,
@@ -243,7 +249,7 @@ private fun AlertAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.6f))
+            .background(CodeTheme.colors.chat.alertRing)
             .padding(ringWidth)
             .clip(CircleShape)
             .background(fill),
@@ -257,6 +263,7 @@ private fun AlertAvatar(
                 modifier = Modifier.size(size - ringWidth * 2),
             )
         } else {
+            // Black on the fixed pastel palette in both appearances: the fill does not change.
             Text(
                 text = name?.trim()?.firstOrNull()?.uppercase() ?: "?",
                 color = Color.Black,

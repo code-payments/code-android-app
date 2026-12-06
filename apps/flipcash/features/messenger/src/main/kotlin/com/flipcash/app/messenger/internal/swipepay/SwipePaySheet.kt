@@ -38,8 +38,6 @@ import com.getcode.navigation.scenes.InWindowSheetState
 import com.getcode.navigation.scenes.rememberInWindowSheetState
 import com.getcode.opencode.model.financial.Token
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
-import com.getcode.theme.White10
 import com.getcode.ui.components.SlideToConfirm
 import com.getcode.view.LoadingSuccessState
 
@@ -186,7 +184,7 @@ internal fun SwipePaySheet(
                 amount()
                 TokenSelectionPill(
                     token = state.token,
-                    background = White10,
+                    background = CodeTheme.colors.fillControl,
                     textStyle = CodeTheme.typography.textMedium,
                     imageSize = CodeTheme.dimens.staticGrid.x3,
                     contentPadding = PaddingValues(
@@ -208,7 +206,7 @@ internal fun SwipePaySheet(
                     TokenSelectionPill(
                         modifier = Modifier.height(CodeTheme.dimens.grid.x7),
                         token = state.token,
-                        background = White05,
+                        background = CodeTheme.colors.backgroundRow,
                         textStyle = CodeTheme.typography.textMedium.copy(fontSize = 17.sp),
                         imageSize = CodeTheme.dimens.staticGrid.x4,
                         contentPadding = PaddingValues(

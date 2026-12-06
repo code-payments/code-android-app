@@ -384,7 +384,7 @@ internal fun MessageRow(
                                 fontSize = ChatStyle.authorNameSize,
                                 fontWeight = FontWeight.Normal,
                             ),
-                            color = CodeTheme.colors.textMain.copy(alpha = ChatStyle.authorNameAlpha),
+                            color = CodeTheme.colors.chat.quiet,
                         )
                     }
                     Row(
@@ -674,7 +674,7 @@ private fun RevealedTime(
             .clearAndSetSemantics { },
         text = messageTimeOfDay(sentAt),
         style = CodeTheme.typography.caption,
-        color = Color.White,
+        color = CodeTheme.colors.textMain,
         textAlign = TextAlign.End,
         maxLines = 1,
     )

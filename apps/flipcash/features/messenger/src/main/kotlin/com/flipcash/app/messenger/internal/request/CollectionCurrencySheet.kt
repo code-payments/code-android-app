@@ -32,7 +32,6 @@ import com.getcode.opencode.model.financial.TokenWithLocalizedBalance
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.base58
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White20
 import com.getcode.ui.theme.CodeRadioButton
 import kotlinx.coroutines.launch
 
@@ -70,7 +69,7 @@ internal fun CollectionCurrencySheet(
                     .padding(top = CodeTheme.dimens.grid.x2)
                     .size(width = 36.dp, height = 5.dp)
                     .clip(CircleShape)
-                    .background(White20),
+                    .background(CodeTheme.colors.fillSelected),
             )
             Text(
                 modifier = Modifier

@@ -1,6 +1,7 @@
 package com.flipcash.shared.chat.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -12,9 +13,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import com.getcode.theme.CodeTheme
 
 /**
@@ -24,10 +26,12 @@ import com.getcode.theme.CodeTheme
  */
 @Composable
 fun ActionCapsule(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    val rim = StripRim
     Row(
         modifier = modifier
             .clip(CircleShape)
-            .background(StripSurface),
+            .background(StripSurface)
+            .then(if (rim.isSpecified) Modifier.border(Dp.Hairline, rim, CircleShape) else Modifier),
         horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.staticGrid.x1),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -54,7 +58,7 @@ fun ActionCapsuleButton(
         Icon(
             imageVector = icon,
             contentDescription = description,
-            tint = Color.White.copy(alpha = if (enabled) 1f else 0.4f),
+            tint = ChatStyle.ink(if (enabled) 1f else 0.4f),
         )
     }
 }

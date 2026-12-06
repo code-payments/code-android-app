@@ -57,9 +57,16 @@ fun ChatQuotePanel(
     shape: Shape? = null,
     /** The ink the snippet, amount and token take at their alphas: the bubble's body colour. */
     ink: Color = CodeTheme.colors.textMain,
+    /**
+     * The author's name darkened to read on a pale bubble, for the light appearance. In light the
+     * rule takes it too, as the raw stop all but vanishes into its own tint there (iOS).
+     */
+    lightName: Color? = null,
 ) {
     val accent = quote.accent ?: CodeTheme.colors.tertiary
-    val name = quote.nameAccent ?: accent
+    val adapted = lightName?.takeIf { !CodeTheme.colors.isDark }
+    val name = adapted ?: quote.nameAccent ?: accent
+    val rule = adapted ?: accent
     val photo = (quote.snippet as? ChatQuoteSnippet.Photo)?.takeIf { !it.redacted }
 
     Row(
@@ -91,7 +98,7 @@ fun ChatQuotePanel(
             modifier = Modifier
                 .width(QuotePanelDefaults.accentWidth)
                 .fillMaxHeight()
-                .background(accent),
+                .background(rule),
         )
 
         Column(
@@ -210,8 +217,17 @@ private object QuotePanelDefaults {
     val accentWidth: Dp
         @Composable get() = CodeTheme.dimens.thickBorder
     const val groundAlpha = 0.14f
-    const val snippetAlpha = 0.55f
-    const val amountAlpha = 0.75f
-    const val tokenAlpha = 0.35f
+
+    /** The snippet's share of the ink: 55% in dark, 70% in light, where a pale bubble needs more. */
+    val snippetAlpha: Float
+        @Composable get() = if (CodeTheme.colors.isDark) 0.55f else 0.7f
+
+    /** A quoted amount's share of the ink: 75% in dark, 85% in light. */
+    val amountAlpha: Float
+        @Composable get() = if (CodeTheme.colors.isDark) 0.75f else 0.85f
+
+    /** A quoted amount's token: 35% in dark, 65% in light. */
+    val tokenAlpha: Float
+        @Composable get() = if (CodeTheme.colors.isDark) 0.35f else 0.65f
     const val snippetMaxLines = 2
 }

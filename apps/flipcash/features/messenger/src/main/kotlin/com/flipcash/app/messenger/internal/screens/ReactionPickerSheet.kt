@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.screens
 
+import com.flipcash.shared.chat.ui.ChatStyle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -304,7 +305,7 @@ private fun EmojiGrid(
                             text = row.title.uppercase(),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = CodeTheme.colors.textMain.copy(alpha = 0.5f),
+                            color = CodeTheme.colors.chat.quiet,
                             modifier = Modifier
                                 .padding(horizontal = 16.dp)
                                 .padding(top = 20.dp, bottom = 12.dp),
@@ -443,7 +444,8 @@ private fun TonePicker(
         Column(
             modifier = Modifier
                 .clip(RoundedCornerShape(22.dp))
-                .background(ToneSurface)
+                // The quick reaction strip's surface, so the two long-press popups match.
+                .background(CodeTheme.colors.chat.stripSurface)
                 .padding(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -481,9 +483,6 @@ private class TonePickerPosition(private val gap: Int, private val margin: Int) 
         return IntOffset(x, y)
     }
 }
-
-/** The quick reaction strip's surface, so the two long-press popups match. */
-private val ToneSurface = Color(0xFF303030)
 private const val TONE_ROW = 5
 
 /**
@@ -580,7 +579,7 @@ private fun CategoryBar(
                         scaleY = indicatorScale
                     }
                     .clip(CircleShape)
-                    .background(CodeTheme.colors.textMain.copy(alpha = 0.14f)),
+                    .background(ChatStyle.wash(dark = 0.14f, light = 0.16f)),
             )
 
             Row(modifier = Modifier.fillMaxSize()) {
@@ -670,7 +669,8 @@ private fun SearchField(
             .height(SEARCH_FIELD_HEIGHT)
             .clip(CircleShape)
             .hazeBlur(HazeInput.Sources(hazeState), glass)
-            .background(Color.Black.copy(alpha = 0.26f))
+            // Black at 26% in dark; in light the system grey, a well in the white glass.
+            .background(ChatStyle.recess(dark = 0.26f, light = 0.12f))
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

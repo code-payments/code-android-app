@@ -668,7 +668,8 @@ private fun TextBubble(
                         if (handles.isEmpty()) {
                             Modifier
                         } else {
-                            Modifier.drawBehind { bodyLayout?.let { drawMentionPills(it, handles) } }
+                            val pillFill = MentionPill.fill
+                            Modifier.drawBehind { bodyLayout?.let { drawMentionPills(it, handles, pillFill) } }
                         }
                     ),
                 text = laidOut,
@@ -691,6 +692,7 @@ private fun TextBubble(
                             ChatQuotePanel(
                                 quote = quote,
                                 ink = ChatStyle.text(isFromSelf),
+                                lightName = quote.lightNameColor(),
                                 onClick = onQuoteClick,
                                 onLongClick = onQuoteLongClick,
                                 onDoubleClick = onQuoteDoubleClick,
@@ -762,6 +764,7 @@ private fun BareWebCard(
             if (quote != null) {
                 ChatQuotePanel(
                     quote = quote,
+                    lightName = quote.lightNameColor(),
                     onClick = onQuoteClick,
                     onLongClick = onQuoteLongClick,
                     onDoubleClick = onQuoteDoubleClick,
@@ -839,6 +842,7 @@ internal fun BareLinkCard(
             if (quote != null) {
                 ChatQuotePanel(
                     quote = quote,
+                    lightName = quote.lightNameColor(),
                     onClick = onQuoteClick,
                     onLongClick = onQuoteLongClick,
                     onDoubleClick = onDoubleClick,

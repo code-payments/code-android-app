@@ -35,6 +35,7 @@ import com.flipcash.shared.chat.ui.JumboEmoji
 import com.flipcash.shared.chat.ui.redactedText
 import com.flipcash.shared.chat.ui.redactedTextColor
 import com.flipcash.shared.chat.ui.buildMentionedText
+import com.flipcash.shared.chat.ui.MentionPill
 import com.flipcash.shared.chat.ui.drawMentionPills
 import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.shared.chat.ui.mentionSpanStyle
@@ -401,7 +402,8 @@ private fun CaptionBubble(
                         if (handles.isEmpty()) {
                             Modifier
                         } else {
-                            Modifier.drawBehind { layout?.let { drawMentionPills(it, handles) } }
+                            val pillFill = MentionPill.fill
+                            Modifier.drawBehind { layout?.let { drawMentionPills(it, handles, pillFill) } }
                         },
                     ),
             )

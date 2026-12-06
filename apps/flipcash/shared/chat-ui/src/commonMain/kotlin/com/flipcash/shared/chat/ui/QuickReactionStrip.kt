@@ -25,10 +25,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
@@ -103,13 +107,21 @@ private val GrowSpring = spring<Float>(dampingRatio = 0.9f, stiffness = 900f)
 private val PopSpring = spring<Float>(dampingRatio = 0.65f, stiffness = 1200f)
 
 /** iOS's pre-glass strip surface. */
-internal val StripSurface = Color(0xFF303030)
+internal val StripSurface: Color
+    @Composable get() = CodeTheme.colors.chat.stripSurface
 
-/** The "+"'s frost over the emoji passing under it: a blur tinted back toward the strip. */
-private val PlusGlass = HazeBlurStyle {
+/**
+ * The flat surface's hairline rim: none in the dark appearance, the row separator in light, where
+ * the white surface would otherwise sit edgeless on the white transcript (iOS 26 has its glass edge).
+ */
+internal val StripRim: Color
+    @Composable get() = if (CodeTheme.colors.isDark) Color.Unspecified else CodeTheme.colors.rowSeparator
+
+/** The "+"'s frost over the emoji passing under it: a blur tinted back toward [surface], the strip. */
+private fun plusGlass(surface: Color) = HazeBlurStyle {
     blurRadius(12.dp)
-    backgroundColor(StripSurface)
-    colorEffects(listOf(HazeColorEffect.tint(StripSurface.copy(alpha = 0.6f))))
+    backgroundColor(surface)
+    colorEffects(listOf(HazeColorEffect.tint(surface.copy(alpha = 0.6f))))
 }
 
 /**
@@ -162,6 +174,11 @@ fun QuickReactionStrip(
     val stripWidth = remember { mutableFloatStateOf(0f) }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
+    // A highlighted entry and the "+": white at 18% in dark, the system grey at 20% in light.
+    val highlight = ChatStyle.wash(dark = 0.18f, light = 0.2f)
+    val surface = StripSurface
+    val rim = StripRim
+    val plusGlass = remember(surface) { plusGlass(surface) }
     Box(
         modifier = modifier
             .widthIn(max = StripMaxWidth)
@@ -174,7 +191,20 @@ fun QuickReactionStrip(
                 // Fully opaque a third of the way through the growth, as the iOS capsule is.
                 alpha = (grow.value * 3f).coerceIn(0f, 1f)
             }
-            .then(if (glass != null) Modifier.floatingGlass(glass) else Modifier.background(StripSurface)),
+            .then(if (glass != null) Modifier.floatingGlass(glass) else Modifier.background(surface))
+            .then(
+                if (glass == null && rim.isSpecified) {
+                    Modifier.drawBehind {
+                        val minWidth = StripHeight.toPx()
+                        val edge = RevealCapsule(remaining(size.width, minWidth), growsFromEnd)
+                            .createOutline(size, layoutDirection, this)
+                        // Centred on the clip's edge, so half of the 2px stroke, one pixel, shows.
+                        drawOutline(edge, rim, style = Stroke(width = 2f))
+                    }
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.CenterEnd,
     ) {
         val density = LocalDensity.current
@@ -231,7 +261,7 @@ fun QuickReactionStrip(
                         .semantics { selected = entry.highlighted }
                         .size(ItemSize)
                         .clip(CircleShape)
-                        .background(if (entry.highlighted) Color.White.copy(alpha = 0.18f) else Color.Transparent)
+                        .background(if (entry.highlighted) highlight else Color.Transparent)
                         // A long-press does nothing here, so it plays no haptic either.
                         .combinedClickable(
                             onClick = { onToggle(entry.emoji) },
@@ -263,8 +293,8 @@ fun QuickReactionStrip(
                 .clip(CircleShape)
                 // The emoji scroll on under the "+" and show through it frosted, rather than being
                 // cut off at its edge.
-                .hazeBlur(HazeInput.Sources(haze), PlusGlass)
-                .background(Color.White.copy(alpha = 0.18f))
+                .hazeBlur(HazeInput.Sources(haze), plusGlass)
+                .background(highlight)
                 .combinedClickable(onClick = onOpenPicker, onLongClick = {}, hapticFeedbackEnabled = false),
             contentAlignment = Alignment.Center,
         ) {

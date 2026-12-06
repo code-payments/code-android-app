@@ -172,7 +172,7 @@ private fun UnsupportedMessageBubble(
             .widthIn(max = maxWidth)
             .background(CodeTheme.colors.chat.incomingBubble.background, shape)
             .dashedBorder(
-                color = Color.White.copy(alpha = 0.15f),
+                color = ChatStyle.ink(0.15f),
                 cornerRadius = BubbleDefaults.cornerLarge,
                 dash = 5.dp,
                 gap = 4.dp,
@@ -183,21 +183,21 @@ private fun UnsupportedMessageBubble(
         Text(
             text = stringResource(Res.string.title_messageUnsupported),
             style = CodeTheme.typography.textMedium,
-            color = Color.White.copy(alpha = 0.9f),
+            color = ChatStyle.ink(0.9f),
         )
         Text(
             text = stringResource(Res.string.subtitle_messageUnsupported),
             style = CodeTheme.typography.caption,
-            color = Color.White.copy(alpha = 0.55f),
+            color = ChatStyle.ink(dark = 0.55f, light = 0.6f),
         )
         if (actionLabel != null) {
             Text(
                 text = actionLabel,
                 style = CodeTheme.typography.textSmall,
-                color = Color.Black,
+                color = CodeTheme.colors.textAction,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color.White)
+                    .background(CodeTheme.colors.action)
                     .clickable(onClick = onAction)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             )
@@ -217,7 +217,7 @@ private fun HintedUndecryptableBubble(
     ) {
         Row(
             modifier = Modifier
-                .dashedBorder(color = Color.White.copy(alpha = 0.2f), cornerRadius = 12.dp, dash = 4.dp, gap = 3.dp)
+                .dashedBorder(color = ChatStyle.ink(0.2f), cornerRadius = 12.dp, dash = 4.dp, gap = 3.dp)
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -226,8 +226,8 @@ private fun HintedUndecryptableBubble(
                 modifier = Modifier.size(16.dp),
                 painter = painterResource(Res.drawable.ic_message_undecryptable),
                 contentDescription = null,
-                // The exported glyph carries its own colour.
-                tint = Color.Unspecified,
+                // The exported glyph is white at half; the tint keeps its alpha and takes the ink.
+                tint = CodeTheme.colors.textMain,
             )
             Text(
                 text = stringResource(Res.string.label_messageUndecryptable),
@@ -236,14 +236,14 @@ private fun HintedUndecryptableBubble(
                     fontWeight = FontWeight.Medium,
                     lineHeight = 22.sp,
                 ),
-                color = Color.White.copy(alpha = 0.55f),
+                color = ChatStyle.ink(dark = 0.55f, light = 0.6f),
             )
         }
         Text(
             modifier = Modifier.padding(start = 4.dp),
             text = hint,
             style = CodeTheme.typography.caption.copy(fontWeight = FontWeight.SemiBold),
-            color = Color.White.copy(alpha = 0.7f),
+            color = ChatStyle.ink(0.7f),
         )
     }
 }

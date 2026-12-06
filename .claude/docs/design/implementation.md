@@ -34,6 +34,26 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   access key), and the exporters that render them. A module that can't see `FlipcashDarkColors` (`ui/*`) uses
   `ProvideColorScheme(LocalDarkColorScheme.current)`, or reads `LocalDarkColorScheme.current` for one
   value, as the destructive button's label does.
+- In the chat (`apps/flipcash/shared/chat-ui`, `features/messenger`), a value that is an alpha
+  of white in dark goes through a `ChatStyle` helper that keeps the dark value and names the light
+  one: `ChatStyle.ink(dark, light)` (`textMain` at an alpha: labels, glyphs, borders drawn as ink),
+  `ChatStyle.wash(dark, light)` (white in dark, the `#787880` system grey in light: highlight
+  discs, skeletons, link pills), `ChatStyle.recess(dark, light)` (black in dark, `#747480` in
+  light: wells sunk into a card), `ChatStyle.hairline(dark)` (white at that alpha in dark,
+  `rowSeparator` in light) and `ChatStyle.boostCount`. Opaque chat surfaces are `ChatColors` roles
+  (`stripSurface`, `attachTint`, `alertTint`, `alertRing`, `glassTint`). A name colour drawn on a
+  light ground goes through `readableOnLightGround()` (`ChatQuote.lightNameColor()`,
+  `MentionSuggestionList`).
+- Also exempt, kept as literals: alpha masks (`DstIn` gradients drawn in `Color.Black`); chrome over
+  a photo (badges, scrims, the unavailable label, icon buttons over a cover); an object's own
+  colours (the ticket's `PAPER`/`INK`, the alert avatar's pastel palette and its black initials, a
+  glyph on a coloured disc); shadows (`bubbleShadow`); white on the focus-blue badge; and preview-
+  or inspection-only code. The user card and a photo's reply quote stay dark, as on iOS, through
+  `ProvideColorScheme(FlipcashDarkColors)`. The composer chip's remove button is not exempt: its
+  glyph is `textMain` over a `backgroundMain` dot, so it is a black disc in light, even over a
+  photo (iOS `ComposerChipStrip`).
+  These kept literals carry no `// colour-literal:` marker yet, so `checkColourLiterals` still
+  lists them among its warnings.
 - Check a diff with:
   ```bash
   git diff origin/code/cash... -U0 -- '*.kt' ':!ui/theme/**' ':!apps/flipcash/shared/theme/**' \

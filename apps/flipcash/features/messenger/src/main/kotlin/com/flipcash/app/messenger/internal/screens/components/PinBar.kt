@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.screens.components
 
+import com.flipcash.shared.chat.ui.ChatStyle
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
@@ -79,7 +80,7 @@ internal fun PinnedMessageBar(
             .hazeBlur(HazeInput.Sources(hazeState), chatGlassMaterial())
             .background(ChatInputDefaults.ContainerColor)
     } else {
-        Modifier.background(Color.White.copy(alpha = 0.1f))
+        Modifier.background(CodeTheme.colors.fillControl)
     }
 
     val showing = bar as? PinBar.Showing
@@ -143,7 +144,7 @@ internal fun PinnedMessageBar(
                             .fillMaxWidth(0.6f)
                             .height(CodeTheme.dimens.staticGrid.x2)
                             .clip(CircleShape)
-                            .background(CodeTheme.colors.textMain.copy(alpha = 0.3f)),
+                            .background(ChatStyle.wash(dark = 0.3f, light = 0.2f)),
                     )
                 }
             }

@@ -64,7 +64,6 @@ import com.flipcash.shared.chat.ui.ConversationReference
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.SearchInput
@@ -163,7 +162,7 @@ fun SharePickerScreen() {
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = ListInset).padding(top = 24.dp),
                                     text = stringResource(R.string.label_shareNoMatches, query),
                                     style = CodeTheme.typography.textSmall,
-                                    color = White50,
+                                    color = CodeTheme.colors.chat.quiet,
                                     textAlign = TextAlign.Center,
                                 )
                             }
@@ -213,7 +212,7 @@ private fun SectionHeader(title: String) {
             modifier = Modifier.padding(vertical = 12.dp),
             text = title,
             style = CodeTheme.typography.textSmall,
-            color = White50,
+            color = CodeTheme.colors.chat.quiet,
         )
         HorizontalDivider(color = CodeTheme.colors.rowSeparator)
     }
@@ -235,7 +234,7 @@ private fun ShareMessage(title: String, detail: String) {
         Text(
             text = detail,
             style = CodeTheme.typography.textSmall,
-            color = White50,
+            color = CodeTheme.colors.chat.quiet,
             textAlign = TextAlign.Center,
         )
     }
@@ -346,7 +345,7 @@ private fun ComposeBar(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             text = recipients,
             style = CodeTheme.typography.textSmall,
-            color = White50,
+            color = CodeTheme.colors.chat.quiet,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -354,7 +353,7 @@ private fun ComposeBar(
 }
 
 @Composable
-private fun Notice(text: String, color: Color = White50) {
+private fun Notice(text: String, color: Color = CodeTheme.colors.chat.quiet) {
     Text(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         text = text,
