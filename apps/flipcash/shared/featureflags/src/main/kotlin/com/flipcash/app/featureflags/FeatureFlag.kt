@@ -26,6 +26,12 @@ sealed interface FeatureFlag<T: Any> {
      * below [FeatureTrack.Production]. For staff-only UI that staff turn on for themselves.
      */
     val staffVisible: Boolean get() = false
+    /**
+     * A check-on-a-device switch that must not exist in a release build: the beta override is
+     * reachable there, and these flags change what the account sees or stores. A release build lists
+     * none of them and always reads [default].
+     */
+    val debugOnly: Boolean get() = false
     val options: List<FlagOption> get() = emptyList()
     val defaultOption: String
         get() = if (default is Enum<*>) (default as Enum<*>).name else ""
@@ -153,6 +159,7 @@ sealed interface FeatureFlag<T: Any> {
         override val launched: Boolean = false
         override val visible: Boolean = true
         override val persistLogOut: Boolean = false
+        override val debugOnly: Boolean = true
         override val minTrack: FeatureTrack = FeatureTrack.Beta
     }
 
@@ -168,6 +175,7 @@ sealed interface FeatureFlag<T: Any> {
         override val launched: Boolean = false
         override val visible: Boolean = true
         override val persistLogOut: Boolean = false
+        override val debugOnly: Boolean = true
         override val minTrack: FeatureTrack = FeatureTrack.Beta
     }
 
@@ -213,6 +221,9 @@ val FeatureFlag<*>.message: String
         FeatureFlag.ForceAccessKeySaveFailure -> "When enabled, saving the Access Key to Photos from the backup prompt fails, so the save error can be checked."
         FeatureFlag.TreatAccessKeyBackupAsFunded -> "When enabled, the Access Key backup prompt counts this account as funded, so it can be checked without a balance."
     }
+
+/** Whether this flag exists in a build: [FeatureFlag.debugOnly] flags exist only in debug builds. */
+fun FeatureFlag<*>.isOffered(isDebugBuild: Boolean): Boolean = !debugOnly || isDebugBuild
 
 /**
  * Whether Labs lists this flag. [showAllFlags] is the beta override (Labs keeps it on until the
