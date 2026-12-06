@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.util.resources.icons.CentralIcon
@@ -42,6 +45,63 @@ fun TrayOptionRow(
     modifier: Modifier = Modifier,
     icon: CentralIcon? = null,
     isSelected: Boolean = false,
+    enabled: Boolean = true,
+) {
+    TrayOptionRowSurface(
+        onClick = onClick,
+        // A button that reports its selection, as iOS's row adds the selected trait.
+        modifier = modifier.semantics { selected = isSelected },
+        isSelected = isSelected,
+        enabled = enabled,
+    ) {
+        if (icon != null) {
+            FlipcashIcon(icon, size = TrayMetrics.RowIconSize, tint = CodeTheme.colors.textMain)
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = CodeTheme.colors.textMain,
+            modifier = Modifier.weight(1f),
+        )
+        FlipcashIcon(
+            CentralIcon.checkmark1,
+            size = TrayMetrics.RowCheckSize,
+            tint = CodeTheme.colors.textMain,
+            modifier = Modifier.alpha(if (isSelected) 1f else 0f),
+        )
+    }
+}
+
+/**
+ * A choice in a tray that acts at once, with its own body: [content] (such as a title over a
+ * subtitle, and a trailing mark) on the option row's fill, with its press and haptic, padded
+ * [TrayMetrics.RowContentInset] top and bottom for a body taller than one line. [enabled] false
+ * drops the press.
+ */
+@Composable
+fun TrayOptionRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    TrayOptionRowSurface(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        verticalPadding = TrayMetrics.RowContentInset,
+        content = content,
+    )
+}
+
+@Composable
+private fun TrayOptionRowSurface(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    isSelected: Boolean = false,
+    enabled: Boolean = true,
+    verticalPadding: Dp = 0.dp,
+    content: @Composable RowScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(TrayMetrics.RowRadius)
     val interaction = remember { MutableInteractionSource() }
@@ -60,29 +120,13 @@ fun TrayOptionRow(
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
+                enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
             )
-            // A button that reports its selection, as iOS's row adds the selected trait.
-            .semantics { selected = isSelected }
-            .padding(horizontal = TrayMetrics.RowInset),
+            .padding(horizontal = TrayMetrics.RowInset, vertical = verticalPadding),
         horizontalArrangement = Arrangement.spacedBy(TrayMetrics.RowIconGap),
         verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            FlipcashIcon(icon, size = TrayMetrics.RowIconSize, tint = CodeTheme.colors.textMain)
-        }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = CodeTheme.colors.textMain,
-            modifier = Modifier.weight(1f),
-        )
-        FlipcashIcon(
-            CentralIcon.checkmark1,
-            size = TrayMetrics.RowCheckSize,
-            tint = CodeTheme.colors.textMain,
-            modifier = Modifier.alpha(if (isSelected) 1f else 0f),
-        )
-    }
+        content = content,
+    )
 }
