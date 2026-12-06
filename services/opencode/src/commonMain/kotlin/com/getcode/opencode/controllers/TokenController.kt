@@ -32,6 +32,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
+ * The server answered a token account lookup and the owner has no primary account for the mint.
+ * A look that ends this way did reach the network: the account holds nothing in that mint.
+ */
+class PrimaryAccountNotFoundException(message: String) : NoSuchElementException(message)
+
+/**
  * Stateless network gateway for token operations.
  *
  * This controller provides direct access to token-related network APIs
@@ -221,7 +227,7 @@ class TokenController @Inject constructor(
         return response.mapCatching { accountResponse ->
             val account = accountResponse.accounts.values
                 .firstOrNull { it.accountType == AccountType.Primary && it.mint == mint }
-                ?: throw NoSuchElementException("No primary account found for ${mint.base58()}")
+                ?: throw PrimaryAccountNotFoundException("No primary account found for ${mint.base58()}")
 
             buildTokenWithBalance(account, metadataProvider)
                 ?: throw IllegalStateException("Failed to build token with balance for ${mint.base58()}")
