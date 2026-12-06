@@ -82,6 +82,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
@@ -137,9 +141,11 @@ fun ChatsScreenContent(
     // Select mode: a long press (with that chat) or Select Chats (with none) starts it.
     onStartSelection: (ChatId?) -> Unit = {},
     onToggleSelection: (ChatId) -> Unit = {},
-    // A warning that sits above the Archived row, such as "Notifications are off". It draws nothing
-    // when it has nothing to say, so the slot never changes the list's item count.
-    banner: @Composable () -> Unit = {},
+    // A notice pinned above the list, under the title bar, such as "Notifications are off". It is
+    // hosted outside the lazy list, so scrolling never recomposes it away and what it observes keeps
+    // running; it draws nothing when it has nothing to say, and the list clears whatever height it
+    // takes.
+    notice: @Composable () -> Unit = {},
 ) {
     val chats = state.chats
     // Item 1 from the first frame, so the chips never flash on. Saveable, so the position (chips
@@ -192,6 +198,10 @@ fun ChatsScreenContent(
         topBar = topBar,
     ) { barPadding ->
         val circles = rememberSelectCircles(state.selection)
+        // The notice's height, read off its own layout, so the rows rest clear of it and slide as it
+        // animates in and out.
+        var noticeHeightPx by remember { mutableIntStateOf(0) }
+        val noticeHeight = with(LocalDensity.current) { noticeHeightPx.toDp() }
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier
@@ -210,7 +220,7 @@ fun ChatsScreenContent(
                     // The bar's height as content padding rather than as a layout inset: the viewport
                     // runs the full height and rows scroll under the bar, but at rest the first row
                     // still sits clear of it.
-                    top = barPadding.calculateTopPadding(),
+                    top = barPadding.calculateTopPadding() + noticeHeight,
                     // Clears the hoisted tab bar (zero in select mode, which hides it): keeps the
                     // last row reachable. Both paddings are measured out of `fillParentMaxSize`, so
                     // the empty states stay centered in the space the two bars leave visible.
@@ -250,7 +260,6 @@ fun ChatsScreenContent(
                 // and out inside the slot, while the rows below slide to make room or close the gap.
                 item(key = "archived", contentType = "archived") {
                     Column(Modifier.animateItem().then(parkFiller.tracked("archived"))) {
-                        banner()
                         AnimatedVisibility(
                             visible = state.showsArchivedRow,
                             enter = fadeIn(),
@@ -324,6 +333,18 @@ fun ChatsScreenContent(
                 listState = listState,
                 height = barPadding.calculateTopPadding(),
             )
+            // Above the list rather than a row in it (the first row is the chips, which rest scrolled
+            // out of view), on the screen's own background so rows pass beneath it.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(top = barPadding.calculateTopPadding())
+                    .background(CodeTheme.colors.background)
+                    .onSizeChanged { noticeHeightPx = it.height },
+            ) {
+                notice()
+            }
         }
     }
 }

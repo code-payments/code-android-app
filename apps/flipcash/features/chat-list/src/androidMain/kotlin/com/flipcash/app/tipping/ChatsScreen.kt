@@ -94,7 +94,8 @@ fun ChatsScreen() {
         onToggleRead = { chat -> viewModel.toggleRead(chat.chatId) },
         onStartSelection = viewModel::startSelection,
         onToggleSelection = viewModel::toggleSelection,
-        banner = { NotificationsOffCard() },
+        // Hidden while selecting, as the title bar is taken over (iOS TipConversationsScreen).
+        notice = { if (!state.isSelecting) NotificationsOffCard() },
         topBar = {
             // Select mode takes the bar over, as a message selection does in a chat.
             ChatSelectionTopBar(
