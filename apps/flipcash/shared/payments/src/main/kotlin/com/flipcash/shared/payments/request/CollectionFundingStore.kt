@@ -157,9 +157,13 @@ internal class DataStoreCollectionFundingStore(
         dataStore.edit { it[lastPaidKey(owner)] = mint.base58() }
     }
 
+    /**
+     * Reads past [data]'s catch: a read that fails must not be taken for "no holds", so the error
+     * reaches the coordinator, which leaves the account unloaded. A hold that won't decode is dropped.
+     */
     override suspend fun holds(owner: String): List<AccessKeyHoldRecord> {
         val prefix = holdKeyPrefix(owner)
-        return data.first().asMap().mapNotNull { (key, value) ->
+        return dataStore.data.first().asMap().mapNotNull { (key, value) ->
             if (key.name.startsWith(prefix)) (value as? String)?.let(::decodeHold) else null
         }
     }
