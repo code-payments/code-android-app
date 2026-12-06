@@ -261,6 +261,20 @@ internal sealed interface PrivateGroupJoin {
     }
 }
 
+/**
+ * How a group profile ends: Leave Chat at the foot of the scroll for any member, from either origin,
+ * and Open Chat pinned under it unless back already returns to the chat or a private group's
+ * non-member has the join bar in its place.
+ */
+internal data class GroupProfileFoot(val leaves: Boolean, val pinsOpenChat: Boolean) {
+    companion object {
+        fun resolve(isMember: Boolean, openedFromChat: Boolean, privateJoin: PrivateGroupJoin?) = GroupProfileFoot(
+            leaves = isMember,
+            pinsOpenChat = !openedFromChat && privateJoin == null,
+        )
+    }
+}
+
 /** How long ago a member joined, as a private group's Members list words it (node 11210:70). */
 internal sealed interface JoinAge {
     data object JustNow : JoinAge

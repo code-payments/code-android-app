@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +32,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -56,11 +56,14 @@ import com.flipcash.shared.common.ui.profile.ProfilePinnedActionBar
 import com.flipcash.shared.common.ui.profile.ProfileStatsCard
 import com.flipcash.shared.common.ui.profile.ProfileStatusChip
 import com.flipcash.shared.common.ui.profile.ProfileTopScrollEdge
+import com.flipcash.shared.common.ui.profile.isCoverUnderBar
 import com.flipcash.shared.common.ui.profile.joinedLabel
 import com.flipcash.shared.common.ui.profile.rememberFeaturedGroupItems
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalDarkColorScheme
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.BottomScrollEdge
 import com.getcode.ui.components.CircularIconButton
@@ -279,67 +282,78 @@ internal fun PersonProfileScreen(
                 )
             }
 
-            AppBarWithTitle(
-                onBackIconClicked = onBack,
-                hazeState = hazeState,
-                endContent = {
-                    if (person != null && !isSelf) {
-                        val density = LocalDensity.current
-                        var menuAnchorHeight by remember { mutableStateOf(0.dp) }
-                        Box(modifier = Modifier.onSizeChanged { menuAnchorHeight = with(density) { it.height.toDp() } }) {
-                            CircularIconButton(hazeState = hazeState, onClick = { menuOpen = true }) { size ->
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = stringResource(R.string.action_moreProfileActions),
-                                    tint = Color.White,
-                                    modifier = Modifier.requiredSize(size),
-                                )
-                            }
-                            ProfileMenu(
-                                expanded = menuOpen,
-                                items = profileMenuItems(
-                                    isBlocked = state.isBlocked,
-                                    hasDm = state.dmExists,
-                                    group = group,
-                                    userId = person.userId,
-                                ),
-                                groupTitle = group?.title,
-                                disabled = disabledProfileItems(group, person.userId),
-                                anchorHeight = menuAnchorHeight,
-                                onDismiss = { menuOpen = false },
-                                onItem = { item ->
-                                    viewModel.dispatchEvent(ChatProfileViewModel.Event.MenuActionPicked(item))
-                                    when (item) {
-                                        ChatProfileAction.Block ->
-                                            viewModel.dispatchEvent(ChatProfileViewModel.Event.BlockUser)
-                                        ChatProfileAction.Unblock ->
-                                            viewModel.dispatchEvent(ChatProfileViewModel.Event.Unblock)
-                                        // The picker is where muting and unmuting both live. Pushed
-                                        // on the outer navigator: it is a top-level route.
-                                        ChatProfileAction.Mute -> state.dmChatId?.let { chatId ->
-                                            navigator.push(AppRoute.Messaging.MuteChat(chatId, ChatType.TIP_DM))
-                                        }
-                                        ChatProfileAction.Silence -> group?.let {
-                                            navigator.push(
-                                                AppRoute.Messaging.SilenceUser(
-                                                    it.chatId, person.userId, person.firstName(), it.title,
-                                                )
-                                            )
-                                        }
-                                        ChatProfileAction.Remove -> group?.let {
-                                            moderation?.confirmRemove(it.chatId, person.userId, person.firstName(), it.title)
-                                        }
-                                        ChatProfileAction.Report ->
-                                            navigator.push(
-                                                AppRoute.Messaging.Report(ReportSubject.User(person.userId))
-                                            )
+            // Over a cover photo the bar's controls take the dark scheme in either appearance, so
+            // they read light on dark glass; past it, and in the menu they open, the page's.
+            val pageScheme = CodeTheme.colors
+            val overCoverPhoto = person?.profile?.coverPicture != null && isCoverUnderBar(scrollState)
+            ProvideColorScheme(if (overCoverPhoto) LocalDarkColorScheme.current else pageScheme) {
+                CompositionLocalProvider(LocalPageColorScheme provides pageScheme) {
+                    AppBarWithTitle(
+                        onBackIconClicked = onBack,
+                        hazeState = hazeState,
+                        glassNavigation = true,
+                        endContent = {
+                            if (person != null && !isSelf) {
+                                val density = LocalDensity.current
+                                var menuAnchorHeight by remember { mutableStateOf(0.dp) }
+                                Box(modifier = Modifier.onSizeChanged { menuAnchorHeight = with(density) { it.height.toDp() } }) {
+                                    CircularIconButton(hazeState = hazeState, onClick = { menuOpen = true }) { size ->
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = stringResource(R.string.action_moreProfileActions),
+                                            tint = CodeTheme.colors.textMain,
+                                            modifier = Modifier.requiredSize(size),
+                                        )
                                     }
-                                },
-                            )
-                        }
-                    }
-                },
-            )
+                                    ProvidePageColorScheme {
+                                        ProfileMenu(
+                                            expanded = menuOpen,
+                                            items = profileMenuItems(
+                                                isBlocked = state.isBlocked,
+                                                hasDm = state.dmExists,
+                                                group = group,
+                                                userId = person.userId,
+                                            ),
+                                            groupTitle = group?.title,
+                                            disabled = disabledProfileItems(group, person.userId),
+                                            anchorHeight = menuAnchorHeight,
+                                            onDismiss = { menuOpen = false },
+                                            onItem = { item ->
+                                                viewModel.dispatchEvent(ChatProfileViewModel.Event.MenuActionPicked(item))
+                                                when (item) {
+                                                    ChatProfileAction.Block ->
+                                                        viewModel.dispatchEvent(ChatProfileViewModel.Event.BlockUser)
+                                                    ChatProfileAction.Unblock ->
+                                                        viewModel.dispatchEvent(ChatProfileViewModel.Event.Unblock)
+                                                    // The picker is where muting and unmuting both live. Pushed
+                                                    // on the outer navigator: it is a top-level route.
+                                                    ChatProfileAction.Mute -> state.dmChatId?.let { chatId ->
+                                                        navigator.push(AppRoute.Messaging.MuteChat(chatId, ChatType.TIP_DM))
+                                                    }
+                                                    ChatProfileAction.Silence -> group?.let {
+                                                        navigator.push(
+                                                            AppRoute.Messaging.SilenceUser(
+                                                                it.chatId, person.userId, person.firstName(), it.title,
+                                                            )
+                                                        )
+                                                    }
+                                                    ChatProfileAction.Remove -> group?.let {
+                                                        moderation?.confirmRemove(it.chatId, person.userId, person.firstName(), it.title)
+                                                    }
+                                                    ChatProfileAction.Report ->
+                                                        navigator.push(
+                                                            AppRoute.Messaging.Report(ReportSubject.User(person.userId))
+                                                        )
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
 
             if (pinned != null) {
                 ProfilePinnedActionBar(

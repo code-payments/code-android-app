@@ -2378,4 +2378,32 @@
     <string name="label_depositUsdcRowSubtitle">From a wallet or exchange</string>
     <string name="action_payAnotherWay">Pay Another Way</string>
     <string name="label_payAnotherWayRowSubtitle">Message %1$s privately to arrange payment</string>
+    <!-- Public group profile (Bleed page) -->
+    <string name="subtitle_publicGroup">Public group</string>
+    <string name="subtitle_publicGroupMembers">Public group · %1$s</string>
+    <plurals name="title_publicGroupChattingThisWeek">
+        <item quantity="one">%1$d chatting this week</item>
+        <item quantity="other">%1$d chatting this week</item>
+    </plurals>
+    <string name="title_publicGroupQuietThisWeek">Quiet this week</string>
+    <string name="label_publicGroupLastMessage">Last message %1$s</string>
+    <string name="label_publicGroupPulseMeta">%1$s · %2$s</string>
+    <string name="label_publicGroupJustNow">just now</string>
+    <string name="label_publicGroupMinutesAgo">%1$dm ago</string>
+    <string name="label_publicGroupHoursAgo">%1$dh ago</string>
+    <plurals name="label_publicGroupDaysAgo">
+        <item quantity="one">%1$d day ago</item>
+        <item quantity="other">%1$d days ago</item>
+    </plurals>
+    <string name="label_publicGroupToJoinAndChat">to join and chat</string>
+    <string name="label_publicGroupToJoin">to join</string>
+    <string name="label_publicGroupToChat">to chat</string>
+    <string name="label_publicGroupOf">of</string>
+    <string name="label_publicGroupTokenPlaceholder">Token</string>
+    <string name="label_publicGroupAmountFor">%1$s %2$s</string>
+    <string name="label_publicGroupAmountOfTokenFor">%1$s of %2$s %3$s</string>
+    <string name="label_publicGroupTokenInfo">%1$s currency info</string>
+    <string name="label_publicGroupHostedBy">Hosted by</string>
+    <string name="label_publicGroupHostedByName">Hosted by %1$s</string>
+    <string name="action_publicGroupSeeChatters">See everyone chatting</string>
 </resources>

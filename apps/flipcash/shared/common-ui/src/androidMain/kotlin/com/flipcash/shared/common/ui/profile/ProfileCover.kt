@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -42,7 +43,8 @@ const val ProfileCoverAspectRatio = 375f / 214f
  * names the surface the picture is read from, which is what authorizes re-minting it.
  *
  * [height] is the profile's own by default. Pass [Dp.Unspecified] to size the cover from [modifier]
- * instead, e.g. with `aspectRatio(ProfileCoverAspectRatio)`.
+ * instead, e.g. with `aspectRatio(ProfileCoverAspectRatio)`. [onImage] receives the picture's pixels
+ * once its rendition loads, for a page coloured from it.
  */
 @Composable
 fun ProfileCover(
@@ -50,10 +52,12 @@ fun ProfileCover(
     access: BlobAccessContext,
     modifier: Modifier = Modifier,
     height: Dp = ProfileCoverHeight,
+    onImage: ((ImageBitmap) -> Unit)? = null,
 ) {
     ProfileAvatar(
         image = image,
         access = access,
+        onImage = onImage,
         modifier = modifier
             .fillMaxWidth()
             .then(if (height.isSpecified) Modifier.height(height) else Modifier),

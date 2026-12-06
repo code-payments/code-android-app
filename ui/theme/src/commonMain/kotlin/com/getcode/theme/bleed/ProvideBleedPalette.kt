@@ -21,6 +21,10 @@ import kotlinx.coroutines.withContext
  * pixels do. Until [key]'s colour resolves, or with a null [key] or [image], [content] keeps the
  * last colour this provider resolved, or the placeholder palette if none has; a resolve then fades
  * the palette in. Draws nothing itself.
+ *
+ * With [readNow], an [image] not yet cached is read on the spot rather than off the main thread, so
+ * the first frame already has its colour and nothing fades: for a tiny image only, such as a cover's
+ * decoded BlurHash standing in until its bytes load.
  */
 @Composable
 fun ProvideBleedPalette(
@@ -28,9 +32,14 @@ fun ProvideBleedPalette(
     image: ImageBitmap?,
     settings: BleedSettings = BleedSettings.Default,
     cache: BleedColorCache = BleedColorCache.Shared,
+    readNow: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colors = LocalCodeColors.current
+    if (readNow && key != null && image != null) {
+        // Before the read below, so the colour lands in the same frame.
+        remember(key, image) { cache.seed(key, image) }
+    }
     // The last colour this subtree resolved, held while a better image for the same subject (a
     // blurhash giving way to the real bytes) is still being read.
     var heldColor by remember { mutableStateOf<BleedRgb?>(null) }

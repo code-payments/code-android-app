@@ -88,5 +88,26 @@ class BleedColorCacheTest {
         assertEquals(BleedPalette.of(teal, BleedSettings.Default, isDark = true), dark)
     }
 
-    private fun cache(extract: suspend (ImageBitmap) -> BleedRgb?) = testCache(extract)
+    @Test
+    fun `a seed reads the colour now, caches it, and a later resolve reuses it`() = runBlocking {
+        val now = AtomicInteger()
+        val later = AtomicInteger()
+        val cache = testCache(extractNow = { now.incrementAndGet(); teal }) { later.incrementAndGet(); null }
+
+        assertEquals(teal, cache.seed("hash", FakeImage))
+        assertEquals(teal, cache.color("hash"))
+        assertEquals(teal, cache.seed("hash", FakeImage))
+        assertEquals(teal, cache.resolve("hash", FakeImage))
+        assertEquals(1, now.get())
+        assertEquals(0, later.get())
+    }
+
+    @Test
+    fun `a seed that cannot read the image leaves no colour`() {
+        val cache = testCache(extractNow = { error("unreadable") }) { teal }
+        assertNull(cache.seed("hash", FakeImage))
+        assertNull(cache.color("hash"))
+    }
+
+    private fun cache(extract: suspend (ImageBitmap) -> BleedRgb?) = testCache(extract = extract)
 }

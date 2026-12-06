@@ -15,12 +15,14 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -139,34 +141,58 @@ object AppBarDefaults {
         )
     }
 
-    /** The up arrow (Material Symbols Rounded `arrow_back`). [hazeState] is unused: the bar is tonal-free. */
+    /**
+     * The up arrow (Material Symbols Rounded `arrow_back`), on the bar control's circle unless
+     * [glass] puts it on the round glass button over [hazeState].
+     */
     @Composable
     fun UpNavigation(
         modifier: Modifier = Modifier,
-        @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null,
+        hazeState: HazeState? = null,
+        glass: Boolean = false,
         onClick: () -> Unit,
     ) {
-        IconAction(onClick = onClick, modifier = modifier, testTag = "action_back") {
+        NavigationControl(onClick, modifier, hazeState.takeIf { glass }, testTag = "action_back") {
             Icon(painter = painterResource(R.drawable.ic_symbol_arrow_back), contentDescription = "")
         }
     }
 
     /**
      * A ✕ that calls [onClick]. Given a [glyph], it draws that Central glyph at [CentralGlyphSize]
-     * instead of Material's ✕, for the screens whose iOS counterpart moved to Central.
+     * instead of Material's ✕, for the screens whose iOS counterpart moved to Central. It draws bare
+     * unless [glass] puts it on the round glass button over [hazeState].
      */
     @Composable
     fun Close(
         modifier: Modifier = Modifier,
-        @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null,
+        hazeState: HazeState? = null,
         glyph: CentralIcon? = null,
+        glass: Boolean = false,
         onClick: () -> Unit,
     ) {
-        IconAction(onClick = onClick, modifier = modifier, testTag = "action_close") {
+        NavigationControl(onClick, modifier, hazeState.takeIf { glass }, testTag = "action_close") {
             if (glyph != null) {
                 FlipcashIcon(icon = glyph, contentDescription = "", size = CentralGlyphSize)
             } else {
                 Icon(imageVector = Icons.Outlined.Close, contentDescription = "")
+            }
+        }
+    }
+
+    /** [IconAction], or the round glass button over [glassOver] when one is given. */
+    @Composable
+    private fun NavigationControl(
+        onClick: () -> Unit,
+        modifier: Modifier,
+        glassOver: HazeState?,
+        testTag: String,
+        content: @Composable () -> Unit,
+    ) {
+        if (glassOver == null) {
+            IconAction(onClick = onClick, modifier = modifier, testTag = testTag, content = content)
+        } else {
+            CircularIconButton(modifier = modifier, hazeState = glassOver, onClick = onClick, testTag = testTag) {
+                CompositionLocalProvider(LocalContentColor provides CodeTheme.colors.textMain, content = content)
             }
         }
     }
@@ -275,7 +301,8 @@ object AppBarDefaults {
  * Close (✕) when this screen can only leave its scope — the root of a sheet's own back stack, or a
  * flow that opted into [FlowDismissStyle.Close] — and a back arrow when it can pop within it.
  *
- * [contentPadding] is M3's: its top and bottom add to the bar's 64dp height.
+ * [contentPadding] is M3's: its top and bottom add to the bar's 64dp height. [glassNavigation] puts
+ * the nav control on the round glass button over [hazeState], for a bar over a cover photo.
  */
 @Composable
 fun AppBarWithTitle(
@@ -291,6 +318,7 @@ fun AppBarWithTitle(
     // the sheet-root Close, which sits on the trailing edge.
     leadingDismiss: Boolean = false,
     hazeState: HazeState? = null,
+    glassNavigation: Boolean = false,
     // A screen's own leading control, for a root screen with no back or close to put there. Ignored
     // when [onBackIconClicked] asks for the nav control.
     leadingContent: @Composable () -> Unit = { },
@@ -319,9 +347,9 @@ fun AppBarWithTitle(
         leftIcon = {
             if (showBack) {
                 if (leadingDismiss) {
-                    AppBarDefaults.Close(hazeState = hazeState) { onBackIconClicked() }
+                    AppBarDefaults.Close(hazeState = hazeState, glass = glassNavigation) { onBackIconClicked() }
                 } else if (!showClose) {
-                    AppBarDefaults.UpNavigation(hazeState = hazeState) { onBackIconClicked() }
+                    AppBarDefaults.UpNavigation(hazeState = hazeState, glass = glassNavigation) { onBackIconClicked() }
                 }
             } else {
                 leadingContent()
@@ -337,7 +365,7 @@ fun AppBarWithTitle(
         rightContents = {
             endContent()
             if (showClose) {
-                AppBarDefaults.Close(hazeState = hazeState) { onBackIconClicked() }
+                AppBarDefaults.Close(hazeState = hazeState, glass = glassNavigation) { onBackIconClicked() }
             }
         },
     )

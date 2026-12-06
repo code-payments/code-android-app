@@ -52,4 +52,28 @@ class PrivateGroupJoinTest {
     fun `a clock behind the server reads as just now`() {
         assertEquals(RequestAge.JustNow, RequestAge.of(at, at - 5.minutes))
     }
+
+    @Test
+    fun `a member leaves at the foot from either origin`() {
+        assertEquals(true, GroupProfileFoot.resolve(isMember = true, openedFromChat = true, privateJoin = null).leaves)
+        assertEquals(true, GroupProfileFoot.resolve(isMember = true, openedFromChat = false, privateJoin = null).leaves)
+    }
+
+    @Test
+    fun `a non-member has no Leave Chat`() {
+        assertEquals(false, GroupProfileFoot.resolve(isMember = false, openedFromChat = false, privateJoin = null).leaves)
+        assertEquals(false, GroupProfileFoot.resolve(isMember = false, openedFromChat = false, privateJoin = PrivateGroupJoin.Request).leaves)
+    }
+
+    @Test
+    fun `Open Chat is pinned only when the profile was not opened from the chat`() {
+        assertEquals(true, GroupProfileFoot.resolve(isMember = true, openedFromChat = false, privateJoin = null).pinsOpenChat)
+        assertEquals(false, GroupProfileFoot.resolve(isMember = true, openedFromChat = true, privateJoin = null).pinsOpenChat)
+    }
+
+    @Test
+    fun `a private non-member's join bar takes Open Chat's place`() {
+        assertEquals(false, GroupProfileFoot.resolve(isMember = false, openedFromChat = false, privateJoin = PrivateGroupJoin.Request).pinsOpenChat)
+        assertEquals(false, GroupProfileFoot.resolve(isMember = false, openedFromChat = false, privateJoin = PrivateGroupJoin.Requested(at)).pinsOpenChat)
+    }
 }
