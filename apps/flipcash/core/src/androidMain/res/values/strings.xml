@@ -684,6 +684,7 @@
 
     <string name="title_settingsSectionFeatures">Features</string>
     <string name="title_settingsSectionDeveloper">Developer</string>
+    <string name="title_settingsSectionPrompts">Prompts</string>
     <string name="title_settingsSectionContracts">Contracts</string>
     <string name="subtitle_settingsUserFlags">User Flags</string>
     <string name="title_settingsSectionAccount">Account</string>
@@ -2224,6 +2225,8 @@
     <string name="subtitle_notificationsOffCard">Tap to turn them on</string>
     <string name="action_resetPushPrompts">Reset Push Prompts</string>
     <string name="toast_pushPromptsReset">Push prompts reset</string>
+    <string name="action_resetAccessKeyBackup">Reset Access Key Backup</string>
+    <string name="toast_accessKeyBackupReset">Access Key backup reset</string>
     <string name="title_notificationStatusChecking">Checking…</string>
     <plurals name="title_notificationStatusThingsToCheck">
         <item quantity="one">%1$d thing to check</item>

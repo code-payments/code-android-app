@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContactMail
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Token
 import androidx.compose.material.Surface
@@ -26,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -36,6 +38,7 @@ import com.flipcash.app.featureflags.FlagOption
 import com.flipcash.app.featureflags.LocalFeatureFlags
 import com.flipcash.app.featureflags.message
 import com.flipcash.app.featureflags.title
+import com.flipcash.features.lab.BuildConfig
 import com.flipcash.features.lab.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
@@ -168,6 +171,25 @@ internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boole
                             textAlign = TextAlign.Center,
                         )
                     }
+                }
+            }
+        }
+
+        // Debug builds only, as on iOS: the prompt can't be owed again from a release build.
+        if (BuildConfig.DEBUG && showAllFlags) {
+            item(contentType = "section_header") {
+                SectionHeader(
+                    modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
+                    title = stringResource(R.string.title_settingsSectionPrompts)
+                )
+            }
+            item(contentType = "list_item") {
+                ListItem(
+                    modifier = Modifier.testTag("reset_access_key_backup"),
+                    headline = stringResource(R.string.action_resetAccessKeyBackup),
+                    icon = rememberVectorPainter(Icons.Default.Key),
+                ) {
+                    viewModel.resetAccessKeyBackup()
                 }
             }
         }
