@@ -81,8 +81,13 @@ class AccessKeyBackupCoordinator(
         val settlingHolds: Int = 0,
         /** Bumped each time [open] switches accounts, so a late read or write can tell it is stale. */
         internal val generation: Int = 0,
-        /** Whether [record] is the stored record for [owner]; false while the read is in flight. */
+        /**
+         * Whether [record] is the stored record for [owner]; false while the read is in flight, and
+         * after a read that failed until one succeeds.
+         */
         val isLoaded: Boolean = false,
+        /** The last read of [owner]'s record or holds failed; the next foreground reads again. */
+        internal val isLoadFailed: Boolean = false,
         /**
          * [owner]'s holds, open or resolved; a resolved one stays until the end-of-hold check has
          * written its result. Balance updates are ignored while any is here.
@@ -189,6 +194,7 @@ class AccessKeyBackupCoordinator(
                 owner = owner,
                 record = null,
                 isLoaded = owner == null,
+                isLoadFailed = false,
                 isPresenting = false,
                 isAwaitingForegroundAfterPrompt = false,
                 isForegroundArmed = it.isForegroundArmed && (it.owner == null || it.owner == owner),
@@ -204,10 +210,23 @@ class AccessKeyBackupCoordinator(
             tail?.cancel()
         }
         if (owner == null) return
-        val record = store.read(owner)
+        load(owner, generation)
+    }
+
+    /**
+     * Reads [owner]'s record and holds. A read that fails or doesn't answer in [FetchTimeout] leaves
+     * the account unloaded, so nothing is evaluated for it and push asks keep waiting, until a read
+     * at a later foreground succeeds; a failed holds read is never taken for no holds.
+     */
+    private suspend fun load(owner: String, generation: Int) {
+        val record = fetch { Loaded(store.read(owner)) }
         // Holds load with the record, so one a kill left behind is in place before the first
         // balance update is evaluated.
-        val holds = readHolds(owner)
+        val holds = record?.let { fetch { holdStore.holds(owner) } }
+        if (record == null || holds == null) {
+            putState(generation) { it.copy(isLoadFailed = true) }
+            return
+        }
         var opened = false
         _state.update {
             opened = it.generation == generation
@@ -216,8 +235,9 @@ class AccessKeyBackupCoordinator(
             } else {
                 evaluate(
                     it.copy(
-                        record = record,
+                        record = record.value,
                         isLoaded = true,
+                        isLoadFailed = false,
                         holds = holds,
                         isHoldCheckOwed = holds.isNotEmpty() && holds.none(AccessKeyHoldRecord::isOpen),
                     ),
@@ -226,6 +246,9 @@ class AccessKeyBackupCoordinator(
         }
         if (opened && holds.isNotEmpty()) scope.launch { settleHolds() }
     }
+
+    /** A read's answer, so a null record (backed up) is told apart from a failed read. */
+    private class Loaded<T>(val value: T)
 
     /** Records what the shell has on screen. */
     fun updateSurface(isGroupsRootIdle: Boolean, hasOpenPresentation: Boolean) {
@@ -269,8 +292,15 @@ class AccessKeyBackupCoordinator(
      * try to resolve or rerun an owed check.
      */
     fun appDidBecomeActive() {
+        var reload = false
         val active = _state.updateAndGet {
-            evaluate(it.copy(isAwaitingForegroundAfterPrompt = false, isForegroundArmed = true))
+            reload = it.isLoadFailed && it.owner != null
+            evaluate(it.copy(isAwaitingForegroundAfterPrompt = false, isForegroundArmed = true, isLoadFailed = false))
+        }
+        val owner = active.owner
+        if (reload && owner != null) {
+            scope.launch { load(owner, active.generation) }
+            return
         }
         if (active.isHeld || active.unsavedHolds.isNotEmpty()) {
             scope.launch {
@@ -529,10 +559,6 @@ class AccessKeyBackupCoordinator(
         // A hold the store keeps reruns this check at the next launch, which lands the same way.
         if (cleared) checked.forEach { save(owner, generation, it) }
     }
-
-    /** Reads [owner]'s stored holds; none when the read fails or doesn't answer. */
-    private suspend fun readHolds(owner: String): List<AccessKeyHoldRecord> =
-        fetch { holdStore.holds(owner) } ?: emptyList()
 
     /**
      * Stores [requestId]'s hold as memory has it once the store is free, or removes it when memory

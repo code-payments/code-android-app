@@ -1274,4 +1274,48 @@ class AccessKeyBackupCoordinatorTest {
         runCurrent()
         assertEquals(listOf("r1"), rig.holds.of(owner).map { it.requestId })
     }
+
+    @Test
+    fun `a record read that never answers leaves the account unloaded until a foreground reads it`() = runTest {
+        val rig = rig(AccessKeyBackupRecord.RequiredFunded)
+        val gate = CompletableDeferred<Unit>().also { rig.store.readGates[owner] = it }
+
+        val opening = async { rig.launch() }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(opening.isCompleted, "open waited on a read that never answers")
+        val state = rig.coordinator.state.value
+        assertFalse(state.isLoaded)
+        assertFalse(state.isPresenting)
+        assertFalse(state.allowsPushAsk, "a failed read is not read as backed up")
+
+        gate.complete(Unit)
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+        assertTrue(rig.coordinator.state.value.isLoaded)
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `a hold read that never answers is not read as no holds`() = runTest {
+        val rig = rig()
+        rig.holds.stored[owner] = mutableMapOf("r1" to AccessKeyHoldRecord("r1", Epoch, Epoch, cursor = "cursor"))
+        rig.holds.hang = true
+
+        val opening = async { rig.launch() }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(opening.isCompleted, "open waited on a hold read that never answers")
+        assertFalse(rig.coordinator.state.value.isLoaded)
+        // Money the hold passes through can't latch funding while its hold is unread.
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+        assertEquals(null, rig.record)
+        assertEquals(AccessKeyBackupRecord.Required, rig.store.records[owner])
+
+        rig.holds.hang = false
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+        assertTrue(rig.held)
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+    }
 }
