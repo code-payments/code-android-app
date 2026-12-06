@@ -438,6 +438,41 @@ private fun Preview_Money() {
     )
 }
 
+// The app is dark only (MODE_NIGHT_YES) and the theme has no light scheme, so these render dark.
+@Preview(fontScale = 2f)
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_Buffered_LargestFont() {
+    UsdcDepositContent(
+        state = previewState(
+            card = UsdcDepositViewModel.Card(
+                label = "Suggested deposit",
+                amount = "$7.26 USDC",
+                includes = "Includes C$0.04 for conversion fees and C$0.10 for potential price changes",
+            ),
+            isCopied = true,
+            isWaiting = true,
+        ),
+        onBack = {},
+        onCopy = {},
+    )
+}
+
+@Preview(fontScale = 2f)
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_RestatementFailed_LargestFont() {
+    UsdcDepositContent(
+        state = previewState(
+            card = UsdcDepositViewModel.Card("Needed to pay this request", "$10.00 USDC", null),
+            isCopied = true,
+            restatementFailed = true,
+        ),
+        onBack = {},
+        onCopy = {},
+    )
+}
+
 @Preview
 @PreviewWrapper(FlipcashThemeWrapper::class)
 @Composable

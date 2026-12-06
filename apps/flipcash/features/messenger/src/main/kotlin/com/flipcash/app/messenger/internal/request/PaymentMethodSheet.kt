@@ -188,6 +188,36 @@ private fun Preview_NoDeposit() {
     )
 }
 
+private const val NINETY_CHAR_NAME =
+    "Bartholomew-Alexander Montgomery-Featherstonehaugh the Third of Greater Westchester County"
+
+// The app is dark only (MODE_NIGHT_YES) and the theme has no light scheme, so these render dark.
+@Preview(fontScale = 2f)
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_LongName_LargestFont() {
+    PaymentMethodContent(
+        balanceLine = "You have $3.00. Add $7.01 plus $0.02 of conversion fees to pay.",
+        requesterName = NINETY_CHAR_NAME,
+        onDepositUsdc = {},
+        onPayAnotherWay = {},
+        onCancel = {},
+    )
+}
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_NinetyCharName() {
+    PaymentMethodContent(
+        balanceLine = null,
+        requesterName = NINETY_CHAR_NAME,
+        onDepositUsdc = {},
+        onPayAnotherWay = {},
+        onCancel = {},
+    )
+}
+
 @Preview
 @PreviewWrapper(FlipcashThemeWrapper::class)
 @Composable
