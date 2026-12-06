@@ -8,9 +8,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
-/** A cache whose extraction is [extract], run on a background dispatcher. */
-internal fun testCache(extract: suspend (ImageBitmap) -> BleedRgb?) =
-    BleedColorCache(CoroutineScope(SupervisorJob() + Dispatchers.Default), extract)
+/** A cache whose extraction is [extract], run on a background dispatcher, and whose first-frame read is [extractNow]. */
+internal fun testCache(
+    extractNow: (ImageBitmap) -> BleedRgb? = { error("not read now") },
+    extract: suspend (ImageBitmap) -> BleedRgb?,
+) = BleedColorCache(CoroutineScope(SupervisorJob() + Dispatchers.Default), extract, extractNow)
 
 /** An image for a faked extraction, which never reads it. */
 internal object FakeImage : ImageBitmap {

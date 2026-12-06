@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import coil3.asImage
+import coil3.toBitmap
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ImageInfo
@@ -24,3 +25,5 @@ internal actual fun argbToImageBitmap(pixels: IntArray, width: Int, height: Int)
 }
 
 internal actual fun ImageBitmap.asCoilImage(): coil3.Image = asSkiaBitmap().asImage()
+
+internal actual fun coil3.Image.asImageBitmap(): ImageBitmap = toBitmap().asComposeImageBitmap()
