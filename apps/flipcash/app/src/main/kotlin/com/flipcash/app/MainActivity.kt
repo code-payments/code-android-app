@@ -39,6 +39,7 @@ import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.featureflags.LocalFeatureFlags
 import com.flipcash.app.internal.ui.App
 import com.flipcash.app.internal.ui.applySystemBarsAppearance
+import com.flipcash.app.internal.ui.systemIsDark
 import com.flipcash.app.phone.LocalPhoneUtils
 import com.flipcash.app.phone.PhoneUtils
 import com.flipcash.app.router.LocalRouter
@@ -61,6 +62,8 @@ import com.flipcash.shared.tipping.TippingCoordinator
 import com.flipcash.app.analytics.LocalAnalytics
 import com.getcode.opencode.compose.LocalExchange
 import com.getcode.opencode.exchange.Exchange
+import com.getcode.theme.LocalSystemBarIcons
+import com.getcode.theme.SystemBarIconsState
 import com.getcode.ui.testing.LocalUiTesting
 import com.getcode.util.permissions.PermissionChecker
 import com.getcode.util.permissions.ProvidePermissionChecker
@@ -168,11 +171,17 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var depositWait: DepositWait
 
+    /** The system bars' icon requests; App applies them to the window. */
+    private val systemBarIcons = SystemBarIconsState(appIsDark = true)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleUncaughtException()
-        // Dark until the app's theme says otherwise, so the first frame's bar icons read on it.
-        applySystemBarsAppearance(isDark = true)
+        // The system's appearance until the app's theme says otherwise, so the first frame's bar
+        // icons read on the window background, which follows it too.
+        applySystemBarsAppearance(lightStatusBarIcons = systemIsDark)
+        // The same for the state's first read, before App's theme writes the app's appearance into it.
+        systemBarIcons.appIsDark = systemIsDark
 
         // Warm libphonenumber metadata off the main thread so the phone
         // verification / country picker screens are instant and never block
@@ -215,6 +224,7 @@ class MainActivity : FragmentActivity() {
                 LocalPendingChatShares provides pendingChatShares,
                 LocalDepositWait provides depositWait,
                 LocalUiTesting provides intent.getBooleanExtra(UI_TEST, false),
+                LocalSystemBarIcons provides systemBarIcons,
             ) {
                 ProvidePermissionChecker(permissionChecker) {
                     Rinku {

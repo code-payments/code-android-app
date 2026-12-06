@@ -1,6 +1,5 @@
 package com.getcode.navigation.scenes
 
-import android.os.Build
 import com.getcode.libs.parcelable.Parcelable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.SharedTransitionLayout
@@ -15,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,7 +30,6 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -57,6 +54,7 @@ import com.getcode.navigation.results.NavigationRetVal
 import com.getcode.navigation.scrim.LocalScrimController
 import com.getcode.navigation.scrim.ScrimOverlay
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.SystemBarIcons
 import com.getcode.ui.core.noRippleClickable
 import com.getcode.ui.utils.LocalSheetExpansionState
 import com.getcode.ui.utils.LocalSheetOverhang
@@ -316,16 +314,13 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                     dismiss(true)
                 }
 
-                // Force light status bar icons in the sheet overlay
-                val view = LocalView.current
-                SideEffect {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        view.rootView.windowInsetsController?.setSystemBarsAppearance(
-                            0, // clear → light (white) icons
-                            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-                        )
-                    }
-                }
+                // A bar over the sheet's own surface takes the sheet's appearance; one over the
+                // scrim is left to the screen beneath. A tray's card runs under the navigation bar.
+                val sheetIcons = CodeTheme.colors.isDark
+                SystemBarIcons(
+                    lightStatusBarIcons = if (isFullscreen) sheetIcons else null,
+                    lightNavigationBarIcons = sheetIcons,
+                )
 
                 Box(
                     Modifier

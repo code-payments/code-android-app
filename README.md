@@ -53,8 +53,7 @@ second phone scans it, and a peer-to-peer handshake settles the payment.
 ## Architecture
 
 A multi-module Gradle project (**100+ modules**) with a strictly layered, acyclic
-dependency graph. UI is Jetpack Compose (dark-only today; it follows the system appearance from
-`android-handoff/16`); dependencies are wired with
+dependency graph. UI is Jetpack Compose, in light or dark as the system's appearance is; dependencies are wired with
 Hilt and surfaced to Compose through `CompositionLocal`.
 
 ```mermaid

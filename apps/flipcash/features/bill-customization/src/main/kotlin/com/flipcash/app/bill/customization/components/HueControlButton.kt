@@ -42,7 +42,7 @@ internal fun HueControlButton(
             .clickable { onClick() }
             .padding(CodeTheme.dimens.thickBorder)
             .background(
-                color = Color.Black.copy(0.50f),
+                color = Color.Black.copy(0.50f),  // colour-literal: wash inside the hue ring
                 shape = CodeTheme.shapes.extraSmall
             )
             .padding(CodeTheme.dimens.grid.x3),
@@ -51,7 +51,7 @@ internal fun HueControlButton(
         Icon(
             painter = painterResource(R.drawable.ic_color_tune_hsl),
             contentDescription = "Color manipulation",
-            tint = Color.White
+            tint = Color.White  // colour-literal: icon on the wash inside the hue ring
         )
     }
 }
@@ -64,14 +64,14 @@ private fun Modifier.rainbowBackground(): Modifier = composed {
         drawRoundRect(
             brush = Brush.sweepGradient(
                 colorStops = arrayOf( // Starts at 3 o'clock
-                    0f to Color(0xFFBB3DFF),     // Purple starts at 3 o'clock (right)
-                    0.16f to Color(0xFFFF3D3D),  // Dark red
-                    0.22f to Color(0xFFFF7070),  // Light red
-                    0.38f to Color(0xFFFFC23D),  // Yellow
-                    0.58f to Color(0xFF54FF3D),  // Green
-                    0.81f to Color(0xFF3DEFFF),  // Cyan
-                    0.92f to Color(0xFF3DA8FF),  // Blue
-                    1f to Color(0xFFBB3DFF)      // Loops back to purple
+                    0f to Color(0xFFBB3DFF),  // colour-literal: hue ring stop; Purple starts at 3 o'clock (right)
+                    0.16f to Color(0xFFFF3D3D),  // colour-literal: hue ring stop; Dark red
+                    0.22f to Color(0xFFFF7070),  // colour-literal: hue ring stop; Light red
+                    0.38f to Color(0xFFFFC23D),  // colour-literal: hue ring stop; Yellow
+                    0.58f to Color(0xFF54FF3D),  // colour-literal: hue ring stop; Green
+                    0.81f to Color(0xFF3DEFFF),  // colour-literal: hue ring stop; Cyan
+                    0.92f to Color(0xFF3DA8FF),  // colour-literal: hue ring stop; Blue
+                    1f to Color(0xFFBB3DFF)  // colour-literal: hue ring stop; Loops back to purple
                 ),
                 center = center
             ),
@@ -81,7 +81,7 @@ private fun Modifier.rainbowBackground(): Modifier = composed {
             ),
         )
         drawRoundRect(
-            brush = SolidColor(Color.Black.copy(0.50f)),
+            brush = SolidColor(Color.Black.copy(0.50f)),  // colour-literal: wash inside the hue ring
             cornerRadius = CornerRadius(
                 small.topStart.toPx(size, density),
                 small.topEnd.toPx(size, density)

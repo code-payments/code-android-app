@@ -108,7 +108,7 @@ internal fun SaturationBrightnessGrid(
                     .drawBehind {
                         drawGradientsAndDots(
                             hue = currentHsv.h,
-                            dotColor = Color.White.copy(alpha = 0.09f),
+                            dotColor = Color.White.copy(alpha = 0.09f),  // colour-literal: dots over the colour field
                             shape = large
                         )
                     }
@@ -188,7 +188,7 @@ private fun BoxScope.Thumb(
                 )
                 .border(
                     width = CodeTheme.dimens.thickBorder,
-                    color = Color.White,
+                    color = Color.White,  // colour-literal: thumb ring over the picked colour
                     shape = CircleShape
                 )
         )
@@ -222,8 +222,8 @@ private fun DrawScope.drawGradientsAndDots(
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(
-                Color.Black.copy(alpha = 0.05f),
-                Color.Black.copy(alpha = 1f)
+                Color.Black.copy(alpha = 0.05f),  // colour-literal: value ramp of the colour field
+                Color.Black.copy(alpha = 1f)  // colour-literal: value ramp of the colour field
             )
         ),
         blendMode = BlendMode.Multiply,
@@ -273,7 +273,7 @@ private fun updatePosition(
 @Preview
 fun HueControlPreview() {
     FlipcashPreview {
-        val hsv = Color(0xFF3B66AD).hsv
+        val hsv = Color(0xFF3B66AD).hsv  // colour-literal: preview seed colour
         var selectedHsv by remember {
             mutableStateOf(hsv)
         }

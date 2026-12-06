@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,7 +31,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import com.getcode.theme.CodeTheme
 import com.getcode.theme.DesignSystem
+import com.getcode.theme.LocalSystemBarIcons
+import com.getcode.theme.SystemBarIconsState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,6 +87,35 @@ class InWindowTraySheetTest {
             }
         }
         composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun `the tray keys the navigation bar's icons to its own appearance while it is up`() {
+        var themeDark = false
+        lateinit var icons: SystemBarIconsState
+        composeTestRule.setContent {
+            DesignSystem {
+                themeDark = CodeTheme.colors.isDark
+                // The app's own appearance is the other one, so the tray's request shows.
+                icons = remember { SystemBarIconsState(appIsDark = !themeDark) }
+                CompositionLocalProvider(LocalSystemBarIcons provides icons) {
+                    if (open) {
+                        InWindowTraySheet(state = rememberInWindowSheetState(), onDismissRequest = {}) {
+                            Box(Modifier.fillMaxWidth().height(240.dp))
+                        }
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        assertEquals(themeDark, icons.lightNavigationBarIcons)
+        assertEquals(!themeDark, icons.lightStatusBarIcons)
+
+        open = false
+        composeTestRule.waitForIdle()
+
+        assertEquals(!themeDark, icons.lightNavigationBarIcons)
     }
 
     /** Whether TalkBack gets a node for [text]: none for one a modal layer covers. */

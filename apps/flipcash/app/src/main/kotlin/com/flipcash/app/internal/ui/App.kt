@@ -67,7 +67,6 @@ import com.flipcash.app.internal.ui.navigation.decorators.rememberNavMessagingEn
 import com.flipcash.app.onramp.CoinbaseOnRampHandler
 import com.flipcash.app.router.LocalRouter
 import com.flipcash.app.session.LocalSessionController
-import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.features.shareapp.R
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.services.user.AuthState
@@ -163,9 +162,7 @@ internal fun App(
         }
     }
 
-    val darkTheme = appIsDark()
-    SystemBarsAppearance(isDark = darkTheme)
-    FlipcashTheme(darkTheme = darkTheme) {
+    AppTheme(darkTheme = appIsDark()) {
         rememberQrBitmapPainter(
             content = stringResource(
                 R.string.app_download_link,
@@ -416,21 +413,28 @@ internal fun App(
     }
 
 /**
- * Whether the app draws in the dark appearance: always in release builds, and in debug builds as
- * the Labs Appearance override says.
+ * Whether the app draws in the dark appearance: the system's in release builds, and in debug builds
+ * as the Labs Appearance override says (the system's by default). A change of the system's
+ * appearance recomposes the app in place; MainActivity handles `uiMode` itself.
  */
 @Composable
 private fun appIsDark(): Boolean {
-    if (!BuildConfig.DEBUG) return true
+    val systemDark = isSystemInDarkTheme()
+    if (!BuildConfig.DEBUG) return systemDark
     val featureFlags = LocalFeatureFlags.current
     val option by remember(featureFlags) { featureFlags.getOption(FeatureFlag.Appearance) }
         .collectAsStateWithLifecycle()
-    val systemDark = isSystemInDarkTheme()
-    return when (AppearanceOverride.entries.firstOrNull { it.name == option }) {
-        AppearanceOverride.System -> systemDark
-        AppearanceOverride.Light -> false
-        AppearanceOverride.Dark, null -> true
-    }
+    return resolveAppIsDark(AppearanceOverride.entries.firstOrNull { it.name == option }, systemDark)
+}
+
+/**
+ * Whether the app draws dark under the Labs [override] when the system's appearance is dark when
+ * [systemDark]; no override follows the system.
+ */
+internal fun resolveAppIsDark(override: AppearanceOverride?, systemDark: Boolean): Boolean = when (override) {
+    AppearanceOverride.System, null -> systemDark
+    AppearanceOverride.Light -> false
+    AppearanceOverride.Dark -> true
 }
 
 @Composable

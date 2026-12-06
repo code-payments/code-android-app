@@ -667,6 +667,7 @@ private fun VoucherPiece(
             .drawWithContent {
                 drawContent()
                 if (spent) {
+                    // colour-literal: dims the ticket's own paper
                     drawRect(Color.Black, alpha = LinkCardDefaults.SPENT_DIM)
                 }
                 val edge = if (notchAtBottom) size.height else 0f
@@ -794,10 +795,10 @@ private object LinkCardDefaults {
      * token's bill is the token's own colour; a light card is neither, which is the point -- a cash
      * link is the one thing in a transcript someone can still pick up.
      */
-    val PAPER = Color(0xFFF2F0EA)
+    val PAPER = Color(0xFFF2F0EA) // colour-literal: the ticket's own paper
 
     /** What is printed on the paper. */
-    val INK = Color(0xFF14121F)
+    val INK = Color(0xFF14121F) // colour-literal: the ticket's own ink
 
     /** The outline left where a claimed voucher's stub was. */
     const val GHOST_ALPHA = 0.25f

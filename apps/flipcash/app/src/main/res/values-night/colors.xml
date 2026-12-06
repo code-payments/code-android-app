@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- backgroundMain and textMain in the dark appearance; see values/colors.xml. -->
+    <color name="splash_background">#FF121212</color>
+    <color name="splash_mark">#FFFFFFFF</color>
+</resources>

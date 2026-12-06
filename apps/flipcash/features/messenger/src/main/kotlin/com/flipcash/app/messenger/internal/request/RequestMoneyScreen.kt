@@ -65,6 +65,7 @@ import com.flipcash.services.models.chat.ChatId
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.messenger.internal.swipepay.LocalSwipePayCurrencyPicker
+import com.flipcash.app.messenger.internal.screens.profile.sheetBarIconProperties
 import com.getcode.navigation.core.LocalCodeNavigator
 import androidx.compose.runtime.CompositionLocalProvider
 import com.flipcash.services.models.paymentrequest.PaymentRequest
@@ -556,6 +557,7 @@ private fun ConfirmSendSheet(title: String, sending: Boolean, onSend: () -> Unit
         onDismissRequest = { if (!sending) onDismiss() },
         sheetState = sheetState,
         containerColor = CodeTheme.colors.backgroundMain,
+        properties = sheetBarIconProperties(),
     ) {
         Column(
             modifier = Modifier

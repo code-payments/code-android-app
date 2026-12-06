@@ -37,7 +37,7 @@ internal fun ControlPanelItem(
             .border(
                 border = BorderStroke(
                     width = CodeTheme.dimens.border,
-                    color = Color.White.copy(0.48f)
+                    color = CodeTheme.colors.textMain.copy(0.48f)
                 ),
                 shape = shape
             )

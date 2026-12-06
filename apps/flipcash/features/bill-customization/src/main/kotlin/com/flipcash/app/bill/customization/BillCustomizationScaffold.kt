@@ -195,18 +195,18 @@ private fun TopBar(
             )
             Image(
                 modifier = Modifier
-                    .background(Color.Black.copy(0.19f), CircleShape)
+                    .background(Color.Black.copy(0.19f), CircleShape)  // colour-literal: on the bill's backdrop, dark in either appearance
                     .clip(CircleShape)
                     .clickable(enabled = canUndo) { onUndo() }
                     .padding(2.dp),
                 painter = painterResource(R.drawable.ic_undo),
-                colorFilter = ColorFilter.tint(Color.White.copy(undoAlpha)),
+                colorFilter = ColorFilter.tint(Color.White.copy(undoAlpha)),  // colour-literal: on the bill's backdrop, dark in either appearance
                 contentDescription = null
             )
 
             Text(
                 modifier = Modifier
-                    .background(Color.Black.copy(0.19f), CircleShape)
+                    .background(Color.Black.copy(0.19f), CircleShape)  // colour-literal: on the bill's backdrop, dark in either appearance
                     .clip(CircleShape)
                     .clickable { onCopy() }
                     .padding(
@@ -219,7 +219,7 @@ private fun TopBar(
             )
             Text(
                 modifier = Modifier
-                    .background(Color.Black.copy(0.19f), CircleShape)
+                    .background(Color.Black.copy(0.19f), CircleShape)  // colour-literal: on the bill's backdrop, dark in either appearance
                     .clip(CircleShape)
                     .clickable { onDone() }
                     .padding(

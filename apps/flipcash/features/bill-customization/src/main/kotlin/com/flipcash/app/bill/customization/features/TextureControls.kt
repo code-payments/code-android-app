@@ -63,7 +63,7 @@ internal fun TextureControls(
                 )
 
                 val borderColor by animateColorAsState(
-                    if (isSelected) Color.White else Color.White.copy(0.6f)
+                    if (isSelected) CodeTheme.colors.textMain else CodeTheme.colors.textMain.copy(0.6f)
                 )
 
                 Box(
@@ -147,7 +147,7 @@ internal fun BlendModeTab(
     modifier: Modifier = Modifier,
 ) {
     val backgroundColor by animateColorAsState(
-        if (isSelected) Color.White.copy(0.30f) else Color.Transparent
+        if (isSelected) CodeTheme.colors.textMain.copy(0.30f) else Color.Transparent
     )
 
     val alpha by animateFloatAsState(
@@ -159,7 +159,7 @@ internal fun BlendModeTab(
             .alpha(alpha)
             .clickable(onClick = onClick),
         backgroundColor = backgroundColor,
-        contentColor = Color.White,
+        contentColor = CodeTheme.colors.textMain,
         text = stringResource(mode.labelRes),
         textStyle = CodeTheme.typography.textMedium,
         shape = CodeTheme.shapes.medium,

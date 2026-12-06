@@ -177,11 +177,11 @@ private fun FeatureTab(
     onClick: () -> Unit,
 ) {
     val backgroundColor by animateColorAsState(
-        if (isSelected) Color.White else Color.Transparent
+        if (isSelected) CodeTheme.colors.action else Color.Transparent
     )
 
     val contentColor by animateColorAsState(
-        if (isSelected) Color.Black else Color.White
+        if (isSelected) CodeTheme.colors.textAction else CodeTheme.colors.textMain
     )
 
     val alpha by animateFloatAsState(
@@ -193,7 +193,7 @@ private fun FeatureTab(
             .alpha(alpha)
             .presenceBorder(
                 width = CodeTheme.dimens.border,
-                color = Color.White,
+                color = CodeTheme.colors.textMain,
                 shape = CodeTheme.shapes.medium,
             )
             .clickable(onClick = onClick),
@@ -208,7 +208,7 @@ private fun FeatureTab(
 @Composable
 internal fun Modifier.presenceBorder(
     width: Dp = 2.dp,
-    color: Color = Color.White.copy(0.30f),
+    color: Color = CodeTheme.colors.textMain.copy(0.30f),
     shape: Shape = CodeTheme.shapes.small
 ): Modifier = this.border(
     width = width,

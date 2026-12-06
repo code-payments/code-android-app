@@ -80,6 +80,7 @@ import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.flipcash.app.messenger.internal.swipepay.SwipePaySheet
 import com.flipcash.app.messenger.internal.swipepay.SwipePayUiState
 import com.flipcash.app.messenger.internal.swipepay.rememberSwipePaySheetState
+import com.flipcash.app.messenger.internal.screens.profile.sheetBarIconProperties
 import kotlin.time.Instant
 import com.flipcash.app.core.verification.VerificationResult
 import com.getcode.navigation.core.LocalCodeNavigator
@@ -547,6 +548,7 @@ private fun ActionSheet(
         onDismissRequest = { if (!working) onDismiss() },
         sheetState = sheetState,
         containerColor = CodeTheme.colors.backgroundMain,
+        properties = sheetBarIconProperties(),
     ) {
         Column(
             modifier = Modifier

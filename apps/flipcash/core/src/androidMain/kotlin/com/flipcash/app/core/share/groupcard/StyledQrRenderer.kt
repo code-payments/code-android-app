@@ -47,6 +47,7 @@ fun GroupCardQr(matrix: QrMatrix, modifier: Modifier = Modifier) {
         )
         val unit = size.width / units
         scale(scaleX = unit, scaleY = unit, pivot = Offset.Zero) {
+            // colour-literal: exporter; the QR is drawn on the dark group card
             drawPath(path = path, color = Color.White)
         }
     }

@@ -78,7 +78,7 @@ internal fun ColorSlots(
                 modifier = Modifier.size(CodeTheme.dimens.staticGrid.x4),
                 painter = painterResource(R.drawable.ic_minus),
                 contentDescription = "Remove Color Slot",
-                tint = Color.White.copy(alpha),
+                tint = CodeTheme.colors.textMain.copy(alpha),
             )
         }
 
@@ -149,7 +149,7 @@ internal fun ColorSlots(
                 modifier = Modifier.size(CodeTheme.dimens.staticGrid.x4),
                 painter = painterResource(R.drawable.ic_plus),
                 contentDescription = "Add Color Slot",
-                tint = Color.White.copy(alpha),
+                tint = CodeTheme.colors.textMain.copy(alpha),
             )
         }
     }
@@ -165,7 +165,7 @@ private fun ColorSlot(
 ) {
 
     val borderColor by animateColorAsState(
-        if (selected) Color.White else Color.White.copy(0.22f),
+        if (selected) CodeTheme.colors.textMain else CodeTheme.colors.textMain.copy(0.22f),
         animationSpec = SelectedSlotAnimationSpec,
         label = "slot border color"
     )

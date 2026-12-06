@@ -99,6 +99,7 @@ import com.getcode.opencode.model.core.ID
 import com.getcode.solana.keys.Mint
 import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.theme.ProvideColorScheme
+import com.getcode.theme.SystemBarIcons
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.bleed.BleedPalette
 import com.getcode.theme.bleed.bleedBlend
@@ -736,6 +737,8 @@ private fun PrivateGroupScreen(
             // they read light on dark glass; past it, and in the menu they open, the page's.
             val pageScheme = CodeTheme.colors
             val overCoverPhoto = group.coverPicture != null && isCoverUnderBar(scrollState)
+            // The status bar's icons too: light over the photo, the page's own past it.
+            SystemBarIcons(lightStatusBarIcons = overCoverPhoto || pageScheme.isDark, lightNavigationBarIcons = null)
             ProvideColorScheme(if (overCoverPhoto) LocalDarkColorScheme.current else pageScheme) {
                 CompositionLocalProvider(LocalPageColorScheme provides pageScheme) {
                     AppBarWithTitle(

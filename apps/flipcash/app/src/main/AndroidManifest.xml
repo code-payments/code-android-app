@@ -86,8 +86,13 @@
             android:name="com.bugsnag.android.BUILD_UUID"
             android:value="${BUGSNAG_BUILD_UUID}" />
 
+        <!--
+             uiMode: a change of the system's appearance recomposes the app in place (App reads it
+             through isSystemInDarkTheme) instead of recreating the activity mid-scan or mid-send.
+        -->
         <activity
             android:name="com.flipcash.app.MainActivity"
+            android:configChanges="uiMode"
             android:exported="true"
             android:hardwareAccelerated="true"
             android:launchMode="singleTask"

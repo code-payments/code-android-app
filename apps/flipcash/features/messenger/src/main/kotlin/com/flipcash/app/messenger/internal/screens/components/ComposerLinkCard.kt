@@ -143,8 +143,9 @@ private fun Thumbnail(state: ComposerLinkPreviewState) {
                 )
                 if (state.imageUploading) {
                     // A scrim over the picture, so dark with a white spinner in either appearance.
+                    // colour-literal: chrome over a photo
                     Box(Modifier.size(ImageSize).background(Color.Black.copy(alpha = 0.35f)))
-                    Spinner(color = Color.White)
+                    Spinner(color = Color.White) // colour-literal: chrome over a photo
                 }
             }
             else -> FlipcashIcon(

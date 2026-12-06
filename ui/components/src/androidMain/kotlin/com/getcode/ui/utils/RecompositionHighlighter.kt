@@ -82,15 +82,15 @@ private val recomposeModifier =
                     when (numCompositionsSinceTimeout) {
                         // We need at least one composition to draw, so draw the smallest border
                         // color in blue.
-                        1L -> Color.Blue to 1f
+                        1L -> Color.Blue to 1f // colour-literal: debug tool
                         // 2 compositions is _probably_ okay.
-                        2L -> Color.Green to 2.dp.toPx()
+                        2L -> Color.Green to 2.dp.toPx() // colour-literal: debug tool
                         // 3 or more compositions before timeout may indicate an issue. lerp the
                         // color from yellow to red, and continually increase the border size.
                         else -> {
                             lerp(
-                                Color.Yellow.copy(alpha = 0.8f),
-                                Color.Red.copy(alpha = 0.5f),
+                                Color.Yellow.copy(alpha = 0.8f), // colour-literal: debug tool
+                                Color.Red.copy(alpha = 0.5f), // colour-literal: debug tool
                                 min(1f, (numCompositionsSinceTimeout - 1).toFloat() / 100f),
                             ) to numCompositionsSinceTimeout.toInt().dp.toPx()
                         }

@@ -71,6 +71,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.ColorScheme
 import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.theme.ProvideColorScheme
+import com.getcode.theme.SystemBarIcons
 import com.getcode.theme.bleed.BleedFade
 import com.getcode.theme.bleed.BleedPalette
 import com.getcode.theme.bleed.EasedStops
@@ -157,8 +158,12 @@ internal fun PublicGroupProfile(
         val hasCoverPhoto = content.cover != null
         var pinnedHeight by remember { mutableStateOf(0.dp) }
 
-        // Light icons over a cover photo in either appearance; past it, the page's own.
-        StatusBarIcons(light = palette.isDark || (hasCoverPhoto && !isPastCover))
+        // Light icons over a cover photo in either appearance; past it, and on the navigation
+        // bar, the page colour's own.
+        SystemBarIcons(
+            lightStatusBarIcons = palette.isDark || (hasCoverPhoto && !isPastCover),
+            lightNavigationBarIcons = palette.isDark,
+        )
 
         Box(
             modifier = modifier

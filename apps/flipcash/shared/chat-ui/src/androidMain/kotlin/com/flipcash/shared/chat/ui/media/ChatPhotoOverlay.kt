@@ -47,6 +47,7 @@ import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.label_chat_media_position
 import com.flipcash.shared.chat.media.ChatPhoto
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.StayDarkSystemBars
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -283,6 +284,9 @@ fun ChatPhotoOverlay(
         if (pagerState.currentPage == 0) source.fullModel else pages.getOrNull(pagerState.currentPage)?.model,
         onSaveResult,
     )
+
+    // The viewer's black ground fills the window, so the bars draw light icons until it closes.
+    if (!presentation.closing) StayDarkSystemBars()
 
     Box(
         modifier = modifier

@@ -1,7 +1,6 @@
 package com.flipcash.app
 
 import android.app.Application
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.NotificationManagerCompat
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
@@ -99,7 +98,6 @@ class FlipcashApp : Application(), Configuration.Provider, SingletonImageLoader.
         // Bound the on-disk footprint of cached share previews accumulated across sessions.
         tipCodePreviewCache.pruneOnStartup()
 
-        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         trace("app onCreate end")
     }
 

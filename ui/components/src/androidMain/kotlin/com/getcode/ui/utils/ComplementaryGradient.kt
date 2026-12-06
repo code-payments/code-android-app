@@ -31,6 +31,7 @@ fun generateLightNameColor(identifier: ID): Color? =
  */
 fun Color.readableOnLightGround(): Color {
     val (r, g, b) = darkenedForLightGround(red.toDouble(), green.toDouble(), blue.toDouble())
+    // colour-literal: built from computed components, not a literal
     return Color(red = r.toFloat(), green = g.toFloat(), blue = b.toFloat(), alpha = alpha)
 }
 

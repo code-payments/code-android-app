@@ -131,13 +131,13 @@ sealed interface FeatureFlag<T: Any> {
     }
 
     /**
-     * The appearance the app draws in: the system's, light or dark. Debug builds only; release builds
-     * never list it and stay dark. Kept through logout, as a device setting.
+     * The appearance the app draws in: the system's (the default), light or dark. Debug builds only;
+     * release builds never list it and follow the system. Kept through logout, as a device setting.
      */
     @FeatureFlagMarker
     data object Appearance : FeatureFlag<AppearanceOverride> {
         override val key: String = "appearance_override"
-        override val default = AppearanceOverride.Dark
+        override val default = AppearanceOverride.System
         override val launched: Boolean = false
         override val visible: Boolean = BuildConfig.DEBUG
         override val persistLogOut: Boolean = true

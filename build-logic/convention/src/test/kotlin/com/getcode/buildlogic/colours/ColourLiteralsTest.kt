@@ -83,6 +83,23 @@ class ColourLiteralsTest {
     }
 
     @Test
+    fun `exempts the staff log console and the time-to-pay sheet, not their neighbours or the bill editor`() {
+        // The currency creator draws the bill editor's controls on the page, which follows the appearance.
+        assertFalse(ColourLiterals.isExempt("apps/flipcash/features/bill-customization/src/main/kotlin/A.kt"))
+        assertTrue(ColourLiterals.isExempt("apps/flipcash/features/device-logs/src/main/kotlin/A.kt"))
+        val request = "apps/flipcash/features/messenger/src/main/kotlin/com/flipcash/app/messenger/internal/request/"
+        assertTrue(ColourLiterals.isExempt(request + "TimeToPaySheet.kt"))
+        assertFalse(ColourLiterals.isExempt(request + "RequestDeck.kt"))
+    }
+
+    @Test
+    fun `describes a literal as an error when the check is strict`() {
+        val found = ColourLiteral("ui/components/src/commonMain/kotlin/A.kt", 3, "Color.White")
+        assertTrue(found.describe(error = true).startsWith("e: ui/components/src/commonMain/kotlin/A.kt:3: "))
+        assertTrue(found.describe().startsWith("w: "))
+    }
+
+    @Test
     fun `checks a ui theme package that lives outside the theme module`() {
         assertFalse(ColourLiterals.isExempt("ui/components/src/commonMain/kotlin/com/getcode/ui/theme/CodeSwitch.kt"))
         assertFalse(ColourLiterals.isExempt("apps/flipcash/core-ui/src/commonMain/kotlin/com/getcode/ui/resources/A.kt"))
