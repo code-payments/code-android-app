@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -118,7 +120,7 @@ internal fun UsdcDepositContent(
                     .padding(horizontal = CodeTheme.dimens.inset)
                     .padding(bottom = CodeTheme.dimens.grid.x2)
                     .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
+                verticalArrangement = Arrangement.spacedBy(BUTTON_GAP),
             ) {
                 CodeButton(
                     // The label swaps to "Address Copied": say so to a screen reader too.
@@ -163,8 +165,8 @@ internal fun UsdcDepositContent(
 
             Text(
                 text = stringResource(R.string.label_depositUsdcInstruction),
-                style = CodeTheme.typography.textMedium,
-                color = CodeTheme.colors.textMain,
+                style = CodeTheme.typography.textSmall,
+                color = CodeTheme.colors.textSecondary,
             )
 
             AddressCard(address = state.address, onCopy = onCopy)
@@ -188,8 +190,11 @@ private fun RestatementRetry(isRetrying: Boolean, onRetry: () -> Unit) {
             // While a retry runs the row is dimmed and takes no taps; it comes back if it fails.
             .alpha(if (isRetrying) RETRYING_ALPHA else 1f)
             .clickable(enabled = !isRetrying, role = Role.Button, onClick = onRetry)
+            // The row is a tap target: 48dp tall at least, and announced when it replaces the wait.
+            .heightIn(min = RETRY_ROW_MIN_HEIGHT)
+            .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(vertical = CodeTheme.dimens.grid.x2),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.CenterStart,
     ) {
         Text(
             text = stringResource(R.string.label_chatReceipt_notSent),
@@ -213,7 +218,7 @@ private fun AmountCard(card: UsdcDepositViewModel.Card) {
         modifier = Modifier
             .cardSurface()
             .padding(CodeTheme.dimens.grid.x4),
-        verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
+        verticalArrangement = Arrangement.spacedBy(CARD_LINE_GAP),
     ) {
         Text(
             text = card.label,
@@ -242,7 +247,7 @@ private fun AddressCard(address: String, onCopy: () -> Unit) {
             .cardSurface()
             .clickable(role = Role.Button, onClick = onCopy)
             .padding(CodeTheme.dimens.grid.x4),
-        verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
+        verticalArrangement = Arrangement.spacedBy(CARD_LINE_GAP),
     ) {
         Text(
             text = stringResource(R.string.label_depositUsdcAddress),
@@ -261,7 +266,7 @@ private fun AddressCard(address: String, onCopy: () -> Unit) {
 private fun WaitingStatus() {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
     ) {
         Row(
@@ -271,15 +276,15 @@ private fun WaitingStatus() {
             PendingDot()
             Text(
                 text = stringResource(R.string.label_depositUsdcWaitingBadge),
-                style = CodeTheme.typography.textMedium,
-                color = CodeTheme.colors.textMain,
+                style = CodeTheme.typography.textSmall,
+                color = CodeTheme.colors.textSecondary,
             )
         }
         Text(
             text = stringResource(R.string.label_depositUsdcWaitingCaption),
             style = CodeTheme.typography.textSmall,
             color = CodeTheme.colors.textSecondary,
-            textAlign = TextAlign.Center,
+            textAlign = TextAlign.Start,
         )
     }
 }
@@ -318,6 +323,11 @@ private fun PendingDot() {
 private const val PENDING_DOT_PULSE_MILLIS = 1400
 private const val PENDING_DOT_MIN_ALPHA = 0.3f
 private const val RETRYING_ALPHA = 0.5f
+
+// The kit's 4/8 spacing steps; the theme's 5-grid has no 12 or 4.
+private val BUTTON_GAP = 12.dp
+private val CARD_LINE_GAP = 4.dp
+private val RETRY_ROW_MIN_HEIGHT = 48.dp
 
 private const val SAMPLE_ADDRESS = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
 

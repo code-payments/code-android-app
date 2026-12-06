@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import androidx.compose.ui.unit.dp
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
@@ -76,7 +77,7 @@ internal fun PaymentMethodContent(
             .navigationBarsPadding()
             .padding(horizontal = CodeTheme.dimens.inset)
             .padding(bottom = CodeTheme.dimens.grid.x4),
-        verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = stringResource(R.string.title_selectPaymentMethod),
@@ -131,7 +132,7 @@ private fun MethodRow(
             .background(CodeTheme.colors.surfaceVariant)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(CodeTheme.dimens.grid.x4),
-        verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = title,
