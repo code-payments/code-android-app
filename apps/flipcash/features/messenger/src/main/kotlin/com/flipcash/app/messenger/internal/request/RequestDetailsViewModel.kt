@@ -233,6 +233,7 @@ internal class RequestDetailsViewModel @Inject constructor(
         // Pay stays hidden even if the payer list is slow to show the viewer.
         onPaid = { _state.update { it.copy(callerPaid = true) } },
         payAnotherWayRoute = payAnotherWayRoute(chatCoordinator, chatDrafts),
+        requesterName = { id -> memberName(members.value[id], resources.getString(R.string.title_unnamedUser)) },
     )
 
     /** After Pay found a collection already paid, the payer list catches up with the refetch. */

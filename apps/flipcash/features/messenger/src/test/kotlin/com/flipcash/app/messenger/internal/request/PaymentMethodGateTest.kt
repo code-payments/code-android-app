@@ -22,10 +22,13 @@ import com.flipcash.shared.payments.request.CollectionTopUpLocks
 import com.flipcash.shared.payments.request.PaymentRequestPaymentDelegate
 import com.flipcash.shared.payments.request.PendingTopUpRecord
 import com.flipcash.shared.payments.request.ShareToPay
+import com.flipcash.features.messenger.R
+import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionController
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
@@ -142,7 +145,7 @@ class PaymentMethodGateTest {
         intentId = mockk(relaxed = true),
     ).also { coEvery { payments.prepare(any(), any()) } returns Result.success(it) }
 
-    private fun flow(): RequestPayFlow {
+    private fun flow(requesterName: (ID) -> String = { "" }): RequestPayFlow {
         val scope = CoroutineScope(Dispatchers.Unconfined).also(scopes::add)
         return RequestPayFlow(
             scope = scope,
@@ -160,6 +163,7 @@ class PaymentMethodGateTest {
             onNothingToPay = {},
             onPaid = {},
             payRetryInterval = Duration.ZERO,
+            requesterName = requesterName,
         ).also { f -> scope.launch { f.token.collect {} } }
     }
 
@@ -345,22 +349,50 @@ class PaymentMethodGateTest {
         )
     }
 
+    private fun labelActions() {
+        every { resources.getString(R.string.action_payAnotherWay) } returns "Pay Another Way"
+        every { resources.getString(R.string.action_ok) } returns "OK"
+    }
+
     @Test
-    fun `a request over the send limit offers no deposit, shows the limit error and keeps Pay Another Way`() {
+    fun `a request over the send limit with a DM puts Pay Another Way on the limit alert and opens no sheet`() {
+        labelActions()
         ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))
+        every { payer.onRampIsOff() } returns true
+        sendLimit(next = 5.0)
+        val f = flow(requesterName = { "Maya Lin" })
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertNull(f.state.value.paymentMethod)
+        val alert = BottomBarManager.messages.value.single()
+        assertEquals(listOf("Pay Another Way", "OK"), alert.actions.map { it.text.toString() })
+        assertTrue(screens.isEmpty())
+        alert.actions.first().onClick()
+        assertEquals("Maya Lin", (screens.single() as AppRoute.Messaging.PendingDm).recipientName)
+    }
+
+    @Test
+    fun `a request over the send limit with no DM to open shows the limit alert with OK only`() {
+        labelActions()
+        // No group chat to prove membership with, so there is nobody to message.
+        ready(
+            real = mockk(relaxed = true) {
+                every { id } returns REQUEST_ID
+                every { collection } returns mockk(relaxed = true)
+                every { groupChatId } returns null
+            },
+        )
         every { payer.onRampIsOff() } returns true
         sendLimit(next = 5.0)
         val f = flow()
 
         f.start(REQUEST_ID, fund = true)
 
-        val method = assertNotNull(f.state.value.paymentMethod)
-        assertFalse(method.showDeposit)
-        assertNull(method.purpose)
-        assertTrue(method.showPayAnotherWay)
-        assertEquals(1, BottomBarManager.messages.value.size)
-        f.payAnotherWay("Maya Lin")
-        assertTrue(screens.single() is AppRoute.Messaging.PendingDm)
+        assertNull(f.state.value.paymentMethod)
+        val alert = BottomBarManager.messages.value.single()
+        assertEquals(listOf(BottomBarAction.Ok), alert.actions)
+        assertTrue(screens.isEmpty())
     }
 
     @Test

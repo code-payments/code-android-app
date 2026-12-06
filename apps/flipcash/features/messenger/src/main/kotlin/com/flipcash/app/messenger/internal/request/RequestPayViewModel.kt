@@ -8,6 +8,7 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.user.UserManager
@@ -78,6 +79,7 @@ internal class RequestPayViewModel @Inject constructor(
         openScreen = { route -> effects.trySend(route) },
         verify = { route -> verifyEffects.trySend(route) },
         payAnotherWayRoute = payAnotherWayRoute(chatCoordinator, chatDrafts),
+        requesterName = { id -> memberName(members.value[id], resources.getString(R.string.title_unnamedUser)) },
     )
 
     private val chatId = MutableStateFlow<ChatId?>(null)

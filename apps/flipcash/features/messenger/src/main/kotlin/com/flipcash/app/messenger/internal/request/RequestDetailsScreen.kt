@@ -584,7 +584,7 @@ private fun ActionSheet(
 internal fun memberName(member: ChatMember?): String =
     memberName(member, stringResource(R.string.title_unnamedUser))
 
-private fun memberName(member: ChatMember?, fallback: String): String =
+internal fun memberName(member: ChatMember?, fallback: String): String =
     member?.let { chatterName(it.userProfile.displayName, it.userProfile.username, fallback) } ?: fallback
 
 /** A member's avatar, or an empty circle of the same size while the roster loads. */

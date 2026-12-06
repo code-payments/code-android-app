@@ -22,6 +22,7 @@ import com.getcode.solana.keys.base58
 import com.flipcash.app.core.tokens.brandedName
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.features.messenger.R
+import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingError
 import com.flipcash.shared.payments.request.CollectionTopUp
@@ -112,6 +113,8 @@ internal class RequestPayFlow(
     private val payRetryInterval: Duration = 2.seconds,
     /** Where Pay Another Way goes: the pending DM, or the requester's existing one with the draft in it. */
     private val payAnotherWayRoute: suspend (AppRoute.Messaging.PendingDm) -> AppRoute = { it },
+    /** The requester's display name, for the DM the send-limit alert's Pay Another Way opens. */
+    private val requesterName: (ID) -> String = { "" },
 ) {
     data class State(
         val requestId: ID? = null,
@@ -379,7 +382,12 @@ internal class RequestPayFlow(
         // No onramp to top up with: a short balance is covered by a deposit, not Google Pay. A
         // kept top-up is resumed as before, since it was ordered while the onramp was offered.
         if (kept == null) {
-            paymentMethodFor(found, token)?.let { method ->
+            val choice = paymentMethodFor(found, token)
+            if (choice is MethodChoice.Alerted) {
+                _state.update { it.copy(preparing = false) }
+                return
+            }
+            (choice as? MethodChoice.Sheet)?.method?.let { method ->
                 ready = found
                 collectionPick.value = null
                 _state.update {
@@ -558,9 +566,16 @@ internal class RequestPayFlow(
                     pay(found, token, owner)
                     return@exclusive
                 }
-                paymentMethodFor(found, token)?.let { method ->
-                    showPaymentMethod(method)
-                    return@exclusive
+                when (val choice = paymentMethodFor(found, token)) {
+                    is MethodChoice.Sheet -> {
+                        showPaymentMethod(choice.method)
+                        return@exclusive
+                    }
+                    MethodChoice.Alerted -> {
+                        stopTopUp()
+                        return@exclusive
+                    }
+                    MethodChoice.None -> Unit
                 }
                 val seen = payments.collectionTopUpCents(plan, found.amount) ?: run {
                     stopTopUp()
@@ -753,29 +768,30 @@ internal class RequestPayFlow(
      * quote). [PaymentMethod.purpose] is what the Deposit USDC screen opens with: the suggestion, or
      * the unpriced payload (no amount card, bill at the held rate or USD 1:1).
      */
-    private suspend fun paymentMethodFor(found: ShareToPay.Ready, token: Token): PaymentMethod? {
+    private suspend fun paymentMethodFor(found: ShareToPay.Ready, token: Token): MethodChoice {
         // A cold start reads "not off" until the flags load, which would send a payer whose onramp
         // is off to Google Pay. Wait for the answer (bounded), then choose. Flags that never settle
         // are no answer either: route as off, so the payer can use Deposit USDC rather than a
         // top-up the flags never confirmed (the cost: an eligible payer misses the card option
         // until the flags load; the payer reports the timeout).
         val settled = payer.awaitOnRampSettled()
-        if (settled && !payer.onRampIsOff()) return null
+        if (settled && !payer.onRampIsOff()) return MethodChoice.None
         // The row is drawn only when the DM can be built, so a tap on it always opens something.
         val another = PayAnotherWay.canMessage(found.request)
         val offer = payments.collectionDepositOffer(found.amount, token)
         if (offer !is DepositOffer.Covered && overSendLimit(found.amount)) {
             // A deposit can't make a payment over the per-transaction limit payable, so don't solicit
-            // one: say why, and leave Pay Another Way. With no DM to offer, the legacy path runs
-            // and meets the same limit check.
-            present(PayBlock.OverSendLimit)
-            return if (another) {
-                PaymentMethod(purpose = null, balanceLine = null, showDeposit = false, showPayAnotherWay = true)
-            } else {
-                null
+            // one: say why, on the alert that carries Pay Another Way when the DM can open (no
+            // method sheet over it). With no DM to offer, the alert has OK only and the legacy path
+            // runs and meets the same limit check.
+            if (!another) {
+                present(PayBlock.OverSendLimit)
+                return MethodChoice.None
             }
+            presentSendLimitWithPayAnotherWay(found.request)
+            return MethodChoice.Alerted
         }
-        return when (offer) {
+        val method: PaymentMethod? = when (offer) {
             is DepositOffer.Covered -> null
             is DepositOffer.Suggested -> {
                 val purpose = offer.purpose
@@ -807,6 +823,36 @@ internal class RequestPayFlow(
                 }
             }
         }
+        return method?.let(MethodChoice::Sheet) ?: MethodChoice.None
+    }
+
+    /** What [paymentMethodFor] decided: pay by the legacy path, open the sheet, or an alert already says what to do. */
+    private sealed interface MethodChoice {
+        data object None : MethodChoice
+        data class Sheet(val method: PaymentMethod) : MethodChoice
+        /** The send-limit alert is up with Pay Another Way on it; nothing else opens. */
+        data object Alerted : MethodChoice
+    }
+
+    /**
+     * "Transaction Limit Reached" with Pay Another Way beside OK: a deposit can't make the payment
+     * payable, so the way out is the requester's DM, the same one the method sheet's row opens.
+     */
+    private fun presentSendLimitWithPayAnotherWay(request: PaymentRequest) {
+        BottomBarManager.showAlert(
+            title = resources.getString(R.string.error_title_sendLimitReached),
+            message = resources.getString(R.string.error_description_sendLimitReached),
+            actions = listOf(
+                BottomBarAction(
+                    text = resources.getString(R.string.action_payAnotherWay),
+                    style = BottomBarManager.BottomBarButtonStyle.Filled,
+                ) { openPayAnotherWay(request, requesterName(request.creator)) },
+                BottomBarAction(
+                    text = resources.getString(R.string.action_ok),
+                    style = BottomBarManager.BottomBarButtonStyle.Text,
+                ) {},
+            ),
+        )
     }
 
     /** The swipe sheet gives way to Select Payment Method, with nothing ordered. */
@@ -835,8 +881,13 @@ internal class RequestPayFlow(
      */
     fun payAnotherWay(recipientName: String) {
         if (_state.value.paymentMethod == null) return
+        openPayAnotherWay(ready?.request, recipientName)
+    }
+
+    /** Closes whatever is up, then opens [request]'s requester's DM when one can be built. */
+    private fun openPayAnotherWay(request: PaymentRequest?, recipientName: String) {
         // Read before dismiss() drops the request.
-        val dm = ready?.request?.let { PayAnotherWay.dm(it, recipientName) }
+        val dm = request?.let { PayAnotherWay.dm(it, recipientName) }
         dismiss()
         if (dm == null) return
         scope.launch { openScreen(payAnotherWayRoute(dm)) }
