@@ -46,6 +46,8 @@ import com.getcode.manager.BottomBarManager
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.theme.ButtonState as CodeButtonState
 import com.getcode.ui.theme.CodeButton
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.Executor
@@ -93,6 +95,14 @@ fun AccessKeyBackupPrompt(
 
     // A prompt that replaces one which recorded the backup and left finishes it, not asks again.
     LaunchedEffect(model) { model.resumeIfBackedUp() }
+
+    // The prompt's own save error and confirmation cover the key: a capture then shows no key.
+    LaunchedEffect(model) {
+        BottomBarManager.messages
+            .map { messages -> messages.any { it.owner == AccessKeyBackupBarOwner } }
+            .distinctUntilChanged()
+            .collect { model.keyCoverChanged(it) }
+    }
 
     val isImageShowing = ui.accessKeyCroppedBitmap != null
     val currentIsImageShowing by rememberUpdatedState(isImageShowing)

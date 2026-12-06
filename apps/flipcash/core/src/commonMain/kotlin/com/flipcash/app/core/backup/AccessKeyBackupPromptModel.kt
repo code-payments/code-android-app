@@ -49,6 +49,8 @@ class AccessKeyBackupPromptModel(
 
     /** Set from a detected screenshot until its success state starts; input is ignored meanwhile. */
     private var isAwaitingScreenshotSuccess = false
+    /** True while the prompt's own error or confirmation covers the key (spec A5). */
+    private var isKeyCovered = false
     private var isActive = true
     private var hasLeft = false
     private var activeWaiter: CompletableDeferred<Unit>? = null
@@ -75,7 +77,8 @@ class AccessKeyBackupPromptModel(
      * the success state runs after the settle wait and once the app is resumed again (spec A5).
      */
     suspend fun screenshotTaken() {
-        if (!acceptsInput) return
+        // A capture while the prompt's own dialog covers the key shows no key, so it doesn't count.
+        if (!acceptsInput || isKeyCovered || _state.value.isConfirmingScreenshot) return
         isAwaitingScreenshotSuccess = true
         if (!backedUp(AccessKeyBackupMethod.Screenshot)) {
             isAwaitingScreenshotSuccess = false
@@ -107,6 +110,11 @@ class AccessKeyBackupPromptModel(
     /** "Go Back", the back gesture or a tap outside the confirmation. */
     fun screenshotConfirmationDismissed() {
         _state.update { it.copy(isConfirmingScreenshot = false) }
+    }
+
+    /** The prompt's own error or confirmation came up over the key, or went away. */
+    fun keyCoverChanged(isCovered: Boolean) {
+        isKeyCovered = isCovered
     }
 
     /** The activity resumed or paused; a screenshot success waiting on a paused one resumes. */

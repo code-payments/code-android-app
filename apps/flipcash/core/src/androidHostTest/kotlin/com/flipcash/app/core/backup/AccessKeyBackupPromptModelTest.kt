@@ -334,4 +334,32 @@ class AccessKeyBackupPromptModelTest {
         assertEquals(ButtonState.Normal, h.model.state.value.buttonState)
         assertEquals(0, h.finishedCount)
     }
+
+    @Test
+    fun `A5 - a capture while the prompt's own dialog covers the key is ignored`() = runTest {
+        val h = harness()
+
+        h.model.keyCoverChanged(true)
+        h.model.screenshotTaken()
+
+        assertTrue(h.backups.isEmpty())
+        assertEquals(ButtonState.Normal, h.model.state.value.buttonState)
+
+        // Once the dialog is gone a capture counts again.
+        h.model.keyCoverChanged(false)
+        h.model.screenshotTaken()
+
+        assertEquals(listOf(AccessKeyBackupMethod.Screenshot), h.backups)
+    }
+
+    @Test
+    fun `A5 - a capture while the confirmation is up is ignored`() = runTest {
+        val h = harness()
+
+        h.model.screenshotLinkTapped()
+        h.model.screenshotTaken()
+
+        assertTrue(h.backups.isEmpty())
+        assertTrue(h.model.state.value.isConfirmingScreenshot)
+    }
 }
