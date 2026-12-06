@@ -176,6 +176,9 @@ class AccessKeyBackupCoordinator(
 
     private val _backups = MutableSharedFlow<AccessKeyBackupMethod>(extraBufferCapacity = 4)
 
+    /** Accounts backed up in memory whose record the store hasn't taken yet. */
+    private val unsavedBackups = MutableStateFlow<Set<String>>(emptySet())
+
     /** Each time an account moves to backed up, with how; feeds the "Access Key Backed Up" event. */
     val backups: SharedFlow<AccessKeyBackupMethod> = _backups.asSharedFlow()
 
@@ -227,6 +230,8 @@ class AccessKeyBackupCoordinator(
             putState(generation) { it.copy(isLoadFailed = true) }
             return
         }
+        // A backup this process recorded stands, though its write hasn't landed yet.
+        val unsaved = owner in unsavedBackups.value && record.value?.needsBackup == true
         var opened = false
         _state.update {
             opened = it.generation == generation
@@ -235,7 +240,7 @@ class AccessKeyBackupCoordinator(
             } else {
                 evaluate(
                     it.copy(
-                        record = record.value,
+                        record = if (unsaved) AccessKeyBackupRecord.BackedUp else record.value,
                         isLoaded = true,
                         isLoadFailed = false,
                         holds = holds,
@@ -244,6 +249,7 @@ class AccessKeyBackupCoordinator(
                 )
             }
         }
+        if (opened && unsaved) scope.launch { saveBackup(owner) }
         if (opened && holds.isNotEmpty()) scope.launch { settleHolds() }
     }
 
@@ -288,10 +294,11 @@ class AccessKeyBackupCoordinator(
 
     /**
      * The app came to the foreground: the prompt may present over the restored screen, push asks
-     * held after a completed prompt are released, holds the store missed are stored again, and holds
-     * try to resolve or rerun an owed check.
+     * held after a completed prompt are released, backups and holds the store missed are stored
+     * again, and holds try to resolve or rerun an owed check.
      */
     fun appDidBecomeActive() {
+        unsavedBackups.value.forEach { scope.launch { saveBackup(it) } }
         var reload = false
         val active = _state.updateAndGet {
             reload = it.isLoadFailed && it.owner != null
@@ -667,26 +674,32 @@ class AccessKeyBackupCoordinator(
     }
 
     /**
-     * The Access Key was backed up. The record is stored before the account moves to backed up, so
-     * a kill during the success state does not lose it, and the "Access Key Backed Up" event only
-     * follows a stored record. Returns whether the account no longer owes a backup: false when the
-     * write failed or no account is open, true when it was already backed up.
+     * The Access Key was backed up. The account moves to backed up at once, so the success state
+     * shows whatever the store does, and the "Access Key Backed Up" event fires once. The record is
+     * stored after, best effort: a write that fails or doesn't answer is tried again at the next
+     * foreground. Returns whether the account no longer owes a backup: false when no account is
+     * open, true when it was already backed up.
      */
     suspend fun recordBackup(method: AccessKeyBackupMethod): Boolean {
         val current = _state.value
         val owner = current.owner ?: return false
         if (!current.owesBackup) return true
         val generation = current.generation
-        return scope.async {
-            if (!write(owner, AccessKeyBackupRecord.BackedUp)) return@async false
-            var moved = false
-            _state.update {
-                moved = it.generation == generation && it.owesBackup
-                if (moved) it.copy(record = AccessKeyBackupRecord.BackedUp) else it
-            }
-            if (moved) _backups.tryEmit(method)
-            moved || _state.value.let { it.generation == generation && !it.owesBackup }
-        }.await()
+        var moved = false
+        _state.update {
+            moved = it.generation == generation && it.owesBackup
+            if (moved) it.copy(record = AccessKeyBackupRecord.BackedUp) else it
+        }
+        if (!moved) return _state.value.let { it.generation == generation && !it.owesBackup }
+        _backups.tryEmit(method)
+        unsavedBackups.update { it + owner }
+        scope.launch { saveBackup(owner) }
+        return true
+    }
+
+    /** Stores [owner]'s backup; one that fails stays unsaved for the next foreground. */
+    private suspend fun saveBackup(owner: String) {
+        if (write(owner, AccessKeyBackupRecord.BackedUp)) unsavedBackups.update { it - owner }
     }
 
     /** The prompt finished its success state and leaves; push asks wait for the next foreground. */
@@ -725,7 +738,10 @@ class AccessKeyBackupCoordinator(
                 )
             }
         }
-        owner?.let { scope.launch { store.overwrite(it, record) } }
+        owner?.let { reset ->
+            unsavedBackups.update { it - reset }
+            scope.launch { store.overwrite(reset, record) }
+        }
     }
 
     /** Stores [record]; false when the store failed or didn't answer by [until]. */

@@ -396,7 +396,7 @@ class AccessKeyBackupCoordinatorTest {
     // A1 (write-then-transition)
 
     @Test
-    fun `the backup is not reported until its write completes`() = runTest {
+    fun `a backup on a store that never answers shows success at once and is stored at the next foreground`() = runTest {
         val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
         coordinator.openOwner()
         coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
@@ -406,31 +406,60 @@ class AccessKeyBackupCoordinatorTest {
 
         val result = async(UnconfinedTestDispatcher(testScheduler)) { coordinator.recordBackup(AccessKeyBackupMethod.Photos) }
 
-        assertEquals(AccessKeyBackupRecord.RequiredFunded, coordinator.record)
-        assertTrue(events.isEmpty())
-        assertFalse(result.isCompleted)
-
-        gate.complete(Unit)
-
+        assertTrue(result.isCompleted, "recordBackup waited on a write that never answers")
         assertTrue(result.await())
         assertEquals(AccessKeyBackupRecord.BackedUp, coordinator.record)
         assertEquals(listOf(AccessKeyBackupMethod.Photos), events)
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
+
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        store.gate = null
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(AccessKeyBackupRecord.BackedUp, store.records[owner])
+        assertEquals(listOf(AccessKeyBackupMethod.Photos), events)
+        gate.complete(Unit)
         collector.cancel()
     }
 
     @Test
-    fun `a failed write leaves the account owing a backup and sends no event`() = runTest {
+    fun `a backup whose write fails still shows success and is stored at the next foreground`() = runTest {
         val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
         coordinator.openOwner()
         val events = mutableListOf<AccessKeyBackupMethod>()
         val collector = launch(UnconfinedTestDispatcher(testScheduler)) { coordinator.backups.collect { events += it } }
         store.failWrites = true
 
-        assertFalse(coordinator.recordBackup(AccessKeyBackupMethod.Photos))
+        assertTrue(coordinator.recordBackup(AccessKeyBackupMethod.Photos))
 
-        assertEquals(AccessKeyBackupRecord.RequiredFunded, coordinator.record)
-        assertTrue(events.isEmpty())
+        assertEquals(AccessKeyBackupRecord.BackedUp, coordinator.record)
+        assertEquals(listOf(AccessKeyBackupMethod.Photos), events)
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
+
+        store.failWrites = false
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(AccessKeyBackupRecord.BackedUp, store.records[owner])
+        assertEquals(listOf(AccessKeyBackupMethod.Photos), events)
         collector.cancel()
+    }
+
+    @Test
+    fun `an unsaved backup stands when the account is opened again before the store takes it`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        store.failWrites = true
+        assertTrue(coordinator.recordBackup(AccessKeyBackupMethod.Photos))
+
+        coordinator.open("other")
+        store.failWrites = false
+        coordinator.openOwner()
+        runCurrent()
+
+        assertEquals(AccessKeyBackupRecord.BackedUp, coordinator.record)
+        assertEquals(AccessKeyBackupRecord.BackedUp, store.records[owner])
     }
 
     @Test
@@ -463,6 +492,22 @@ class AccessKeyBackupCoordinatorTest {
 
         assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
         assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `a funded latch on a store that never answers gives up within one timeout without prompting`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        val gate = CompletableDeferred<Unit>().also { store.gate = it }
+
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) { coordinator.balanceDidChange(holdsBalance = true) }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+
+        assertTrue(job.isCompleted, "balanceDidChange waited past its timeout on a write that never answers")
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+        assertFalse(coordinator.isPresenting)
+        gate.complete(Unit)
     }
 
     @Test
