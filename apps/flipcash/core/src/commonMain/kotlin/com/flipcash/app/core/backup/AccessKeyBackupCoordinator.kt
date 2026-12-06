@@ -3,6 +3,7 @@ package com.flipcash.app.core.backup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -12,6 +13,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlin.concurrent.Volatile
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The owner of the bar messages the Access Key prompt raises (its save error and screenshot
@@ -64,6 +68,13 @@ class AccessKeyBackupCoordinator(
         internal val generation: Int = 0,
         /** Whether [record] is the stored record for [owner]; false while the read is in flight. */
         val isLoaded: Boolean = false,
+        internal val directPaymentHolds: Int = 0,
+        /** True from a direct payment's start until its tail ends; balance updates are ignored. */
+        internal val isInDirectPayment: Boolean = false,
+        /** Bumped by every direct payment start and end, so an older tail's timer does nothing. */
+        internal val directPaymentEpoch: Int = 0,
+        /** A tail ended but its balance fetch failed; the next foreground tries again. */
+        internal val isDirectPaymentCheckOwed: Boolean = false,
     ) {
         /** Whether the account is owed the prompt now (A2). */
         val isEligible: Boolean get() = AccessKeyBackupPolicy.isEligible(record)
@@ -111,6 +122,9 @@ class AccessKeyBackupCoordinator(
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    @Volatile
+    private var balanceCheck: (suspend () -> Boolean?)? = null
+
     private val _backups = MutableSharedFlow<AccessKeyBackupMethod>(extraBufferCapacity = 4)
 
     /** Each time an account moves to backed up, with how; feeds the "Access Key Backed Up" event. */
@@ -134,6 +148,10 @@ class AccessKeyBackupCoordinator(
                 isPresenting = false,
                 isAwaitingForegroundAfterPrompt = false,
                 isForegroundArmed = it.isForegroundArmed && (it.owner == null || it.owner == owner),
+                directPaymentHolds = 0,
+                isInDirectPayment = false,
+                directPaymentEpoch = it.directPaymentEpoch + 1,
+                isDirectPaymentCheckOwed = false,
             )
         }.generation
         if (owner == null) return
@@ -155,12 +173,13 @@ class AccessKeyBackupCoordinator(
     }
 
     /**
-     * Latches funding from a balance update. The record is stored before the state moves, so a
-     * prompt never presents for a latch that a kill would lose; a failed write leaves the account
-     * as it was.
+     * Latches funding from a balance update, outside a direct payment and its tail. The record is
+     * stored before the state moves, so a prompt never presents for a latch that a kill would lose;
+     * a failed write leaves the account as it was.
      */
     suspend fun balanceDidChange(holdsBalance: Boolean) {
         val current = _state.value
+        if (current.isInDirectPayment) return
         val owner = current.owner ?: return
         val updated = AccessKeyBackupPolicy.funded(current.record, holdsBalance) ?: return
         if (updated == current.record) return
@@ -179,13 +198,15 @@ class AccessKeyBackupCoordinator(
     }
 
     /**
-     * The app came to the foreground: the prompt may present over the restored screen, and push
-     * asks held after a completed prompt are released.
+     * The app came to the foreground: the prompt may present over the restored screen, push asks
+     * held after a completed prompt are released, and a direct payment's failed balance check runs
+     * again.
      */
     fun appDidBecomeActive() {
-        _state.update {
+        val active = _state.updateAndGet {
             evaluate(it.copy(isAwaitingForegroundAfterPrompt = false, isForegroundArmed = true))
         }
+        if (active.isDirectPaymentCheckOwed) scope.launch { checkBalanceAfterDirectPayment() }
     }
 
     /** A processing screen or a settling payment is showing; the prompt waits until it ends. */
@@ -196,6 +217,75 @@ class AccessKeyBackupCoordinator(
     /** Ends a hold from [beginSettling]. */
     fun endSettling() {
         _state.update { evaluate(it.copy(settlingHolds = maxOf(0, it.settlingHolds - 1))) }
+    }
+
+    /**
+     * Sets how the balance is read when a direct payment's tail ends: a fresh fetch that answers
+     * whether the account holds money, or null when it could not be fetched. A cached balance would
+     * be the wrong answer here, since it can still be the top-up seen before the spend's update.
+     */
+    fun setBalanceCheck(check: suspend () -> Boolean?) {
+        balanceCheck = check
+    }
+
+    /**
+     * A direct Google Pay request payment started (spec A2 row 3): money it adds passes straight
+     * through to the request, so balance updates are ignored until its tail ends.
+     */
+    fun beginDirectPayment() {
+        _state.update {
+            it.copy(
+                directPaymentHolds = it.directPaymentHolds + 1,
+                isInDirectPayment = true,
+                directPaymentEpoch = it.directPaymentEpoch + 1,
+                isDirectPaymentCheckOwed = false,
+            )
+        }
+    }
+
+    /**
+     * Ends a hold from [beginDirectPayment]. Updates stay ignored for [DirectPaymentTail], then the
+     * balance is fetched once and counts if money is still held, such as a top-up a failed payment
+     * left behind. A direct payment that starts meanwhile cancels the check.
+     */
+    fun endDirectPayment() {
+        val ended = _state.updateAndGet {
+            it.copy(
+                directPaymentHolds = maxOf(0, it.directPaymentHolds - 1),
+                isInDirectPayment = true,
+                directPaymentEpoch = it.directPaymentEpoch + 1,
+            )
+        }
+        if (ended.directPaymentHolds > 0) return
+        val epoch = ended.directPaymentEpoch
+        scope.launch {
+            delay(DirectPaymentTail)
+            var due = false
+            _state.update {
+                due = it.directPaymentEpoch == epoch && it.directPaymentHolds == 0
+                if (due) it.copy(isInDirectPayment = false, isDirectPaymentCheckOwed = true) else it
+            }
+            if (due) checkBalanceAfterDirectPayment()
+        }
+    }
+
+    /**
+     * Applies a fresh balance once a direct payment's tail has ended. A fetch that fails latches
+     * nothing and leaves the check owed for the next foreground.
+     */
+    private suspend fun checkBalanceAfterDirectPayment() {
+        val holdsBalance = balanceCheck?.invoke() ?: return
+        var applies = false
+        _state.update {
+            applies = it.isDirectPaymentCheckOwed && !it.isInDirectPayment
+            if (applies) it.copy(isDirectPaymentCheckOwed = false) else it
+        }
+        if (applies) balanceDidChange(holdsBalance)
+    }
+
+    companion object {
+        /** How long balance updates stay ignored after a direct payment ends. */
+        val DirectPaymentTail: Duration = 10.seconds
     }
 
     /**

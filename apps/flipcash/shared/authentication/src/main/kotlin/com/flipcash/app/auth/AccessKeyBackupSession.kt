@@ -38,6 +38,13 @@ class AccessKeyBackupSession @Inject constructor(
     fun start() {
         if (started) return
         started = true
+        // A direct payment's tail ends on a fetched balance, never the cached one, which can still
+        // be the top-up seen before the spend.
+        coordinator.setBalanceCheck {
+            tokenCoordinator.fetchHoldsAnyBalance()?.let { holdsBalance ->
+                holdsBalance || flags.observe(FeatureFlag.TreatAccessKeyBackupAsFunded).value
+            }
+        }
         scope.launch { analytics.run() }
         scope.launch {
             userManager.state

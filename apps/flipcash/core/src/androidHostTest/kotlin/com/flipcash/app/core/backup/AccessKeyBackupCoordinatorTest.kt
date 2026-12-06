@@ -5,6 +5,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -541,5 +543,172 @@ class AccessKeyBackupCoordinatorTest {
         coordinator.updateSurface(isGroupsRootIdle = false, hasOpenPresentation = false)
 
         assertFalse(coordinator.isPresenting)
+    }
+
+    // A2 row 3: a direct Google Pay request payment
+
+    /** Stands in for a balance fetch: [holds] is what a fresh fetch reads, null when it fails. */
+    private class BalanceCheck(var holds: Boolean?) {
+        var calls = 0
+        val check: suspend () -> Boolean? = {
+            calls++
+            holds
+        }
+    }
+
+    private fun TestScope.passTail() {
+        advanceTimeBy(AccessKeyBackupCoordinator.DirectPaymentTail)
+        runCurrent()
+    }
+
+    @Test
+    fun `A2 row 3 - money that passes through a direct payment does not fund the account`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        val balance = BalanceCheck(holds = false)
+        coordinator.setBalanceCheck(balance.check)
+
+        coordinator.beginDirectPayment()
+        coordinator.balanceDidChange(holdsBalance = true) // the top-up landed
+        coordinator.balanceDidChange(holdsBalance = false) // and paid the request
+        coordinator.endDirectPayment()
+        passTail()
+
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
+        assertEquals(1, balance.calls)
+    }
+
+    @Test
+    fun `A2 row 3 - money still held when the tail ends funds the account`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        val balance = BalanceCheck(holds = true)
+        coordinator.setBalanceCheck(balance.check)
+
+        coordinator.beginDirectPayment()
+        coordinator.balanceDidChange(holdsBalance = true)
+        coordinator.balanceDidChange(holdsBalance = false)
+        coordinator.endDirectPayment()
+        // An incoming transfer during the tail is ignored as it arrives, then counted once it ends.
+        coordinator.balanceDidChange(holdsBalance = true)
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+
+        passTail()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, coordinator.record)
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
+    }
+
+    @Test
+    fun `A2 row 3 - a top-up kept by a failed payment funds the account when the tail ends`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        val balance = BalanceCheck(holds = true)
+        coordinator.setBalanceCheck(balance.check)
+
+        coordinator.beginDirectPayment()
+        coordinator.balanceDidChange(holdsBalance = true) // the top-up landed; the payment then failed
+        coordinator.endDirectPayment()
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+
+        passTail()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
+    }
+
+    @Test
+    fun `A2 row 3 - a second direct payment during the tail cancels the pending check`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        // Mid-way through the second payment its top-up is held, so a check then would latch.
+        val balance = BalanceCheck(holds = true)
+        coordinator.setBalanceCheck(balance.check)
+
+        coordinator.beginDirectPayment()
+        coordinator.balanceDidChange(holdsBalance = true)
+        coordinator.balanceDidChange(holdsBalance = false)
+        coordinator.endDirectPayment()
+        advanceTimeBy(AccessKeyBackupCoordinator.DirectPaymentTail / 2)
+        coordinator.beginDirectPayment()
+        coordinator.balanceDidChange(holdsBalance = true)
+        passTail()
+
+        assertEquals(0, balance.calls)
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+
+        balance.holds = false
+        coordinator.balanceDidChange(holdsBalance = false)
+        coordinator.endDirectPayment()
+        passTail()
+
+        assertEquals(1, balance.calls)
+        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
+    }
+
+    @Test
+    fun `A2 row 3 - a stale held balance cannot fund the account when the fetch fails`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        // Backgrounded after the top-up landed: the last balance seen holds money, the spend's
+        // update never arrives, and the fetch at the tail's end gets no answer.
+        val balance = BalanceCheck(holds = null)
+        coordinator.setBalanceCheck(balance.check)
+
+        coordinator.beginDirectPayment()
+        coordinator.balanceDidChange(holdsBalance = true)
+        coordinator.endDirectPayment()
+        passTail()
+
+        assertEquals(1, balance.calls)
+        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
+
+        // Back in the foreground the check runs again, and the fresh balance shows the money left.
+        balance.holds = false
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(2, balance.calls)
+        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
+    }
+
+    @Test
+    fun `A2 row 3 - a check that failed runs again at the next foreground and counts held money`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        val balance = BalanceCheck(holds = null)
+        coordinator.setBalanceCheck(balance.check)
+
+        coordinator.beginDirectPayment()
+        coordinator.balanceDidChange(holdsBalance = true)
+        coordinator.endDirectPayment()
+        passTail()
+        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
+
+        balance.holds = true
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
+
+        // Once answered, later foregrounds check nothing.
+        coordinator.appDidBecomeActive()
+        runCurrent()
+        assertEquals(2, balance.calls)
+    }
+
+    @Test
+    fun `switching accounts ends a direct payment's hold`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        store.records["other"] = AccessKeyBackupRecord.Required
+        coordinator.openOwner()
+        coordinator.setBalanceCheck(BalanceCheck(holds = true).check)
+
+        coordinator.beginDirectPayment()
+        coordinator.open("other")
+        coordinator.balanceDidChange(holdsBalance = true)
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records["other"])
+        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
     }
 }

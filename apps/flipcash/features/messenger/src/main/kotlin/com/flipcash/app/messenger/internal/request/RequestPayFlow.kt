@@ -6,6 +6,7 @@ import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.tokens.FundingSource
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
@@ -103,6 +104,11 @@ internal class RequestPayFlow(
     private val onPaid: () -> Unit = {},
     /** The wait before a payment that failed after a top-up is tried again. */
     private val payRetryInterval: Duration = 2.seconds,
+    /**
+     * Told when a Google Pay add-and-pay starts and ends, so the Dollars it adds and spends don't
+     * fund the account for the Access Key prompt.
+     */
+    private val accessKeyBackup: AccessKeyBackupCoordinator? = null,
 ) {
     data class State(
         val requestId: ID? = null,
@@ -489,7 +495,7 @@ internal class RequestPayFlow(
             return
         }
         _state.update { it.copy(progress = LoadingSuccessState(loading = true)) }
-        scope.launch {
+        launchDirectPayment {
             val token = token ?: this@RequestPayFlow.token.filterNotNull().first()
             topUp.exclusive(pending.request.id) {
                 val kept = topUp.resume(pending.request.id, owner)
@@ -519,6 +525,20 @@ internal class RequestPayFlow(
                 )
                 afterTopUp(found, token, owner, result)
             }
+        }
+    }
+
+    /**
+     * Launches [block] as a direct wallet payment for the Access Key prompt (spec A2 row 3): balance
+     * changes during it, and for a tail after it, don't fund the account. Ends on success, failure
+     * and cancellation alike.
+     */
+    private fun launchDirectPayment(block: suspend CoroutineScope.() -> Unit) = scope.launch {
+        accessKeyBackup?.beginDirectPayment()
+        try {
+            block()
+        } finally {
+            accessKeyBackup?.endDirectPayment()
         }
     }
 
@@ -564,7 +584,7 @@ internal class RequestPayFlow(
     private fun resumeTopUp(pending: ShareToPay.Ready, default: Token) {
         val owner = userManager.accountCluster ?: return
         _state.update { it.copy(progress = LoadingSuccessState(loading = true), finishing = true, open = true) }
-        scope.launch {
+        launchDirectPayment {
             topUp.exclusive(pending.request.id) {
                 // Read before the wait, which drops the record once the Dollars land.
                 val payingCurrency = topUp.kept(pending.request.id)?.payingCurrency
