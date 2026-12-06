@@ -514,7 +514,7 @@ fun ChatInput(
                         }
                         .defaultMinSize(minWidth = metrics.accessorySize, minHeight = metrics.accessorySize)
                         .clip(CircleShape)
-                        .background(Color.White, CircleShape)
+                        .background(CodeTheme.colors.action, CircleShape)
                         // Reads the current submit rather than the one the crossfade happens to
                         // be showing, so a tap mid-transition does what the composer is now for.
                         .clickable(enabled = sendVisible && enabled && sendEnabled) { submit.perform() },
@@ -734,12 +734,12 @@ private fun SendGlyph(submit: ChatInputSubmit) {
                         .graphicsLayer { alpha = if (busy) 0f else 1f },
                     text = target.label,
                     style = CodeTheme.typography.textMedium,
-                    color = Color.Black,
+                    color = CodeTheme.colors.textAction,
                 )
                 if (busy) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(CodeTheme.dimens.staticGrid.x4),
-                        color = Color.Black,
+                        color = CodeTheme.colors.textAction,
                         strokeWidth = CodeTheme.dimens.thickBorder,
                     )
                 }
@@ -749,7 +749,7 @@ private fun SendGlyph(submit: ChatInputSubmit) {
                 icon = CentralIcon.checkmark1,
                 modifier = Modifier.testTag("chat_confirm_edit_icon"),
                 size = SendGlyphSize,
-                tint = Color.Black,
+                tint = CodeTheme.colors.textAction,
                 contentDescription = "Confirm edit",
             )
         } else {
@@ -757,7 +757,7 @@ private fun SendGlyph(submit: ChatInputSubmit) {
                 icon = CentralIcon.arrowUp,
                 modifier = Modifier.testTag("chat_send_icon"),
                 size = SendGlyphSize,
-                tint = Color.Black,
+                tint = CodeTheme.colors.textAction,
                 contentDescription = "Send message",
             )
         }
@@ -768,7 +768,7 @@ private fun SendGlyph(submit: ChatInputSubmit) {
 @Composable
 private fun Preview_ChatInput_Empty() {
     DesignSystem {
-        Box(modifier = Modifier.background(Color(0xFF19191A))) {
+        Box(modifier = Modifier.background(CodeTheme.colors.backgroundMain)) {
             ChatInput(
                 modifier = Modifier.padding(15.dp),
                 submit = ChatInputSubmit.Send {},
@@ -781,7 +781,7 @@ private fun Preview_ChatInput_Empty() {
 @Composable
 private fun Preview_ChatInput_Typing() {
     DesignSystem {
-        Box(modifier = Modifier.background(Color(0xFF19191A))) {
+        Box(modifier = Modifier.background(CodeTheme.colors.backgroundMain)) {
             ChatInput(
                 modifier = Modifier.padding(15.dp),
                 submit = ChatInputSubmit.Send {},
@@ -795,7 +795,7 @@ private fun Preview_ChatInput_Typing() {
 @Composable
 private fun Preview_ChatInput_Action() {
     DesignSystem {
-        Box(modifier = Modifier.background(Color(0xFF19191A))) {
+        Box(modifier = Modifier.background(CodeTheme.colors.backgroundMain)) {
             ChatInput(
                 modifier = Modifier.padding(15.dp),
                 hint = "Add a message",
@@ -809,7 +809,7 @@ private fun Preview_ChatInput_Action() {
 @Composable
 private fun Preview_ChatInput_ActionBusy() {
     DesignSystem {
-        Box(modifier = Modifier.background(Color(0xFF19191A))) {
+        Box(modifier = Modifier.background(CodeTheme.colors.backgroundMain)) {
             ChatInput(
                 modifier = Modifier.padding(15.dp),
                 hint = "Add a message",
@@ -824,7 +824,7 @@ private fun Preview_ChatInput_ActionBusy() {
 @Composable
 private fun Preview_ChatInput_Editing() {
     DesignSystem {
-        Box(modifier = Modifier.background(Color(0xFF19191A))) {
+        Box(modifier = Modifier.background(CodeTheme.colors.backgroundMain)) {
             ChatInput(
                 modifier = Modifier.padding(15.dp),
                 submit = ChatInputSubmit.ConfirmEdit {},

@@ -440,7 +440,7 @@ fun Modifier.fadingEdge(
     brush: Brush = remember {
         Brush.verticalGradient(
             0f to Color.Transparent,
-            0.5f to Color.Black,
+            0.5f to Color.Black, // colour-literal: a DstIn mask; only its alpha counts
             1f to Color.Transparent
         )
     }
@@ -480,7 +480,7 @@ fun Modifier.dashedBorder(
 fun Modifier.blendMode(
     blendMode: BlendMode?,
     strength: Float = 1f,
-    blendColor: Color = Color.White
+    blendColor: Color = Color.White, // colour-literal: a blend operand, not a colour drawn as such
 ) = this
     .graphicsLayer {
         // Required for custom BlendMode + alpha to work correctly

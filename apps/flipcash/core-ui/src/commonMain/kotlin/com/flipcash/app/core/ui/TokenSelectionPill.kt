@@ -25,6 +25,7 @@ import com.getcode.opencode.model.financial.Token
 import com.getcode.theme.CodeTheme
 import com.getcode.util.resources.Res
 import com.getcode.util.resources.ic_dropdown
+import androidx.compose.ui.graphics.ColorFilter
 
 @Composable
 fun TokenSelectionPill(
@@ -72,7 +73,8 @@ fun TokenSelectionPill(
                     modifier = Modifier
                         .size(CodeTheme.dimens.grid.x4),
                     painter = painterResource(Res.drawable.ic_dropdown),
-                    contentDescription = ""
+                    contentDescription = "",
+                    colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
                 )
             }
         }
@@ -114,7 +116,8 @@ fun TokenSelectionPill(
                 modifier = Modifier
                     .width(CodeTheme.dimens.grid.x4),
                 painter = painterResource(Res.drawable.ic_dropdown),
-                contentDescription = ""
+                contentDescription = "",
+                colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
             )
         }
     }

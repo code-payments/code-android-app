@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
@@ -21,6 +20,8 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
+import com.getcode.theme.glassLift
+import com.getcode.theme.glassRim
 
 /**
  * Layout shared by the chrome that floats over the bottom of the screen: the navigation bar and the
@@ -50,10 +51,10 @@ object FloatingChrome {
 /**
  * The frosted "liquid glass" surface of the floating chrome, clipped to [shape].
  *
- * A wide blur of what lies beneath, plus a strong tint toward a grey lifted off the (near-black)
- * background at high alpha. Over empty or dark content it reads as a light frosted glass sitting
+ * A wide blur of what lies beneath, plus a strong tint toward a grey lifted off the background at
+ * high alpha (toward white in dark, toward `#787880` in light). Over empty or dark content it reads as a light frosted glass sitting
  * above the screen; over the vibrant cards the high alpha mutes their colour toward that same grey.
- * A faint bright rim gives the glass its edge.
+ * A faint rim (white in dark, black in light) gives the glass its edge.
  *
  * [hazeState] must belong to a `hazeSource` that does not contain this surface, or there is nothing
  * to blur. With no [hazeState] the surface is a near-opaque fill of the same tint.
@@ -64,7 +65,7 @@ fun Modifier.floatingGlass(
     shape: Shape = CircleShape,
 ): Modifier {
     val backdrop = CodeTheme.colors.backgroundMain
-    val glassTint = lerp(backdrop, Color.White, 0.18f)
+    val glassTint = lerp(backdrop, CodeTheme.colors.glassLift, 0.18f)
     val fill = if (hazeState != null) {
         // The HazeBlurStyle builder is not a @Composable scope, so theme reads are hoisted above it.
         val liquidGlass = remember(backdrop, glassTint) {
@@ -82,5 +83,5 @@ fun Modifier.floatingGlass(
     return this
         .clip(shape)
         .then(fill)
-        .border(CodeTheme.dimens.border, Color.White.copy(alpha = 0.08f), shape)
+        .border(CodeTheme.dimens.border, CodeTheme.colors.glassRim, shape)
 }

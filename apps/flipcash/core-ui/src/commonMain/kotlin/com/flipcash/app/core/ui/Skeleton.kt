@@ -15,12 +15,14 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.shimmerBase
 
 @Composable
 fun Modifier.shimmer(
     shape: Shape = CodeTheme.shapes.medium
 ): Modifier {
     val alpha = rememberShimmerAlpha()
+    val shimmer = CodeTheme.colors.shimmerBase
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     return this.drawWithCache {
@@ -28,7 +30,7 @@ fun Modifier.shimmer(
         onDrawBehind {
             drawOutline(
                 outline = outline,
-                color = Color.White.copy(alpha = alpha),
+                color = shimmer.copy(alpha = alpha),
             )
         }
     }

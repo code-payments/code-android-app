@@ -388,7 +388,7 @@ private fun TextInputWithIconsPreview() {
                     imageVector = Icons.Default.Search,
                     contentDescription = null,
                     modifier = Modifier.padding(start = 12.dp),
-                    tint = Color.White,
+                    tint = CodeTheme.colors.textMain,
                 )
             },
         )

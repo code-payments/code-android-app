@@ -14,14 +14,14 @@ sealed interface LineTrend {
         override val color: Color
             @Composable get() = CodeTheme.colors.success
         override val pressedColor: Color
-            @Composable get() = Color(0xFF113522)
+            @Composable get() = CodeTheme.colors.sentiment.positiveSecondary
     }
 
     data object Down : LineTrend {
         override val color: Color
             @Composable get() = CodeTheme.colors.error
         override val pressedColor: Color
-            @Composable get() = Color(0xFF3C2525)
+            @Composable get() = CodeTheme.colors.sentiment.negativeSecondary
     }
 }
 

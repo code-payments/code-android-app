@@ -85,7 +85,7 @@ internal fun AmountTextAnimated(
     textStyle: TextStyle,
     isClickable: Boolean,
     /** Colour for the currency prefix and the un-entered placeholder digits. */
-    contentColor: Color = Color.White,
+    contentColor: Color = CodeTheme.colors.textMain,
     /** Where the amount sits within the full width — centred by default, start for the v2 header. */
     horizontalArrangement: Arrangement.Horizontal = Arrangement.Center,
 ) {

@@ -31,6 +31,9 @@ import com.getcode.ui.utils.widthOrZero
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import com.getcode.theme.HostBadgeGold
+import com.getcode.theme.LocalDarkColorScheme
+import com.getcode.theme.onAccent
 
 sealed interface AvatarEndAction {
     val backgroundColor: Color
@@ -55,7 +58,7 @@ fun HostableAvatar(
         Image(
             modifier = Modifier.padding(5.dp),
             imageVector = Icons.Default.Person,
-            colorFilter = ColorFilter.tint(Color.White),
+            colorFilter = ColorFilter.tint(CodeTheme.colors.onAccent),
             contentDescription = null,
         )
     }
@@ -78,11 +81,12 @@ fun HostableAvatar(
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .layoutId("crown")
                         .size(getBadgeSize(size))
-                        .background(color = Color(0xFFE9C432), shape = CircleShape)
+                        .background(color = HostBadgeGold, shape = CircleShape)
                         .padding(4.dp),
                     painter = painterResource(R.drawable.ic_crown),
                     contentDescription = null,
-                    colorFilter = ColorFilter.tint(CodeTheme.colors.brand)
+                    // Dark ink on the gold in both appearances.
+                    colorFilter = ColorFilter.tint(LocalDarkColorScheme.current.backgroundMain)
                 )
             }
 

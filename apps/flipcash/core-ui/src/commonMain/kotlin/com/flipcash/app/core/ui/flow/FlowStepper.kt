@@ -90,7 +90,7 @@ private fun ColumnScope.StepperRow(
                 Icon(
                     painter = icon,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = CodeTheme.colors.textMain,
                     modifier = Modifier.size(24.dp),
                 )
             }
@@ -103,8 +103,8 @@ private fun ColumnScope.StepperRow(
                         .background(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.2f),
-                                    Color.White.copy(alpha = 0.05f),
+                                    CodeTheme.colors.fillSelected,
+                                    CodeTheme.colors.backgroundRow,
                                 ),
                             ),
                         ),

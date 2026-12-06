@@ -52,7 +52,7 @@ fun FlowStepBar(
                         .fillMaxWidth(0.8f)
                         .padding(horizontal = CodeTheme.dimens.grid.x3)
                         .height(CodeTheme.dimens.grid.x1),
-                    color = Color.White,
+                    color = CodeTheme.colors.textMain,
                     trackColor = CodeTheme.colors.rowSeparator,
                     gapSize = 0.dp,
                     drawStopIndicator = {}

@@ -73,6 +73,10 @@ gradlePlugin {
             id = "flipcash.service.boundary"
             implementationClass = "ServiceBoundaryConventionPlugin"
         }
+        register("colourLiterals") {
+            id = "flipcash.colour.literals"
+            implementationClass = "ColourLiteralsConventionPlugin"
+        }
         register("analyticsCatalogue") {
             id = "flipcash.analytics.catalogue"
             implementationClass = "AnalyticsCatalogueConventionPlugin"

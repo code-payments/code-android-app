@@ -40,6 +40,9 @@ import com.getcode.ui.components.text.AnimatedNumberText
 import com.getcode.ui.core.addIf
 import com.getcode.ui.utils.ConstraintMode
 import com.getcode.ui.utils.hexToColor
+import com.flipcash.app.theme.internal.FlipcashDarkColors
+import com.flipcash.app.theme.internal.Flipcash2ColorSpec
+import com.getcode.theme.ProvideColorScheme
 
 /**
  * A reusable bill-style card for a single token (Figma frame 8966:99811).
@@ -86,100 +89,104 @@ fun TokenCard(
     shape: Shape = CodeTheme.shapes.medium,
     onClick: (() -> Unit)? = null,
 ) {
-    val isUsdf = token.address == Mint.usdf
-    val brush = remember(token.billCustomizations, isUsdf) {
-        if (isUsdf) UsdfBrush else billCardBrush(token.billCustomizations)
-    }
+    // A miniature bill: its own palette and white ink in either appearance, as iOS pins it dark.
+    ProvideColorScheme(FlipcashDarkColors) {
+        val isUsdf = token.address == Mint.usdf
+        val brush = remember(token.billCustomizations, isUsdf) {
+            if (isUsdf) UsdfBrush else billCardBrush(token.billCustomizations)
+        }
 
-    // USDF's oversized "$" watermark (Figma 9120:15335): a bold white glyph bleeding off the
-    // top-right, drawn with mix-blend "overlay" at 30% so it reads as an emboss on the gold, not a
-    // solid mark. Pre-measured here; positioned per-frame in the draw layer once the card size is
-    // known. Font size is expressed in dp (via toSp) so the watermark ignores the user font scale.
-    val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
-    // Same inset the card content uses, so the "$" hangs off the top-right by one grid unit. Read in
-    // composition (it's theme-scoped) and captured for the draw layer; flips to 16dp on the 4pt grid.
-    val watermarkInset = CodeTheme.dimens.inset
-    val watermarkStyle = CodeTheme.typography.displayLarge
-    val watermark = remember(isUsdf, height, density, watermarkStyle) {
-        if (!isUsdf) null else textMeasurer.measure(
-            text = "$",
-            style = watermarkStyle.copy(
-                color = Color.White,
-                fontSize = with(density) { (height * WatermarkFontScale).toSp() },
-            ),
-        )
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(shape)
-            .background(brush)
-            // Sits above the gradient but below the header; clipped to the card's rounded shape
-            // (applied before this in the chain) and ignores the content padding (applied after).
-            .addIf(watermark != null) {
-                Modifier.drawWithContent {
-                    watermark?.let { glyph ->
-                        drawText(
-                            textLayoutResult = glyph,
-                            topLeft = Offset(
-                                x = size.width - glyph.size.width - watermarkInset.toPx(),
-                                y = -watermarkInset.toPx(),
-                            ),
-                            alpha = WatermarkAlpha,
-                            blendMode = BlendMode.Overlay,
-                        )
-                    }
-                    drawContent()
-                }
-            }
-            .border(CodeTheme.dimens.border, CodeTheme.colors.surfaceVariant, shape)
-            .addIf(onClick != null) { Modifier.clickable { onClick?.invoke() } }
-            .padding(CodeTheme.dimens.inset),
-    ) {
-        // Header: token icon + name (left) and appreciation pill + balance (right). Name and the
-        // right cluster split the row via weights so a long balance autosizes down within its half
-        // instead of colliding with the name.
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TokenIconWithName(
-                tokenName = displayName,
-                tokenImage = token.imageUrl,
-                imageSize = 24.dp,
-                textStyle = CodeTheme.typography.textSmall,
-                textColor = CodeTheme.colors.textMain,
-                spacing = CodeTheme.dimens.grid.x1,
+        // USDF's oversized "$" watermark (Figma 9120:15335): a bold white glyph bleeding off the
+        // top-right, drawn with mix-blend "overlay" at 30% so it reads as an emboss on the gold, not a
+        // solid mark. Pre-measured here; positioned per-frame in the draw layer once the card size is
+        // known. Font size is expressed in dp (via toSp) so the watermark ignores the user font scale.
+        val density = LocalDensity.current
+        val textMeasurer = rememberTextMeasurer()
+        // Same inset the card content uses, so the "$" hangs off the top-right by one grid unit. Read in
+        // composition (it's theme-scoped) and captured for the draw layer; flips to 16dp on the 4pt grid.
+        val watermarkInset = CodeTheme.dimens.inset
+        val watermarkStyle = CodeTheme.typography.displayLarge
+        val watermarkColor = CodeTheme.colors.textMain
+        val watermark = remember(isUsdf, height, density, watermarkStyle, watermarkColor) {
+            if (!isUsdf) null else textMeasurer.measure(
+                text = "$",
+                style = watermarkStyle.copy(
+                    color = watermarkColor,
+                    fontSize = with(density) { (height * WatermarkFontScale).toSp() },
+                ),
             )
+        }
 
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(height)
+                .clip(shape)
+                .background(brush)
+                // Sits above the gradient but below the header; clipped to the card's rounded shape
+                // (applied before this in the chain) and ignores the content padding (applied after).
+                .addIf(watermark != null) {
+                    Modifier.drawWithContent {
+                        watermark?.let { glyph ->
+                            drawText(
+                                textLayoutResult = glyph,
+                                topLeft = Offset(
+                                    x = size.width - glyph.size.width - watermarkInset.toPx(),
+                                    y = -watermarkInset.toPx(),
+                                ),
+                                alpha = WatermarkAlpha,
+                                blendMode = BlendMode.Overlay,
+                            )
+                        }
+                        drawContent()
+                    }
+                }
+                .border(CodeTheme.dimens.border, CodeTheme.colors.surfaceVariant, shape)
+                .addIf(onClick != null) { Modifier.clickable { onClick?.invoke() } }
+                .padding(CodeTheme.dimens.inset),
+        ) {
+            // Header: token icon + name (left) and appreciation pill + balance (right). Name and the
+            // right cluster split the row via weights so a long balance autosizes down within its half
+            // instead of colliding with the name.
             Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1, Alignment.End),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                appreciationText?.let {
-                    Text(
-                        modifier = Modifier
-                            .border(CodeTheme.dimens.border, Color.White, CodeTheme.shapes.tiny)
-                            .padding(horizontal = CodeTheme.dimens.grid.x1, vertical = CodeTheme.dimens.grid.x1 - 1.dp),
-                        text = it,
-                        style = CodeTheme.typography.caption,
-                        color = Color.White,
+                TokenIconWithName(
+                    tokenName = displayName,
+                    tokenImage = token.imageUrl,
+                    imageSize = 24.dp,
+                    textStyle = CodeTheme.typography.textSmall,
+                    textColor = CodeTheme.colors.textMain,
+                    spacing = CodeTheme.dimens.grid.x1,
+                )
+
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    appreciationText?.let {
+                        Text(
+                            modifier = Modifier
+                                .border(CodeTheme.dimens.border, CodeTheme.colors.textMain, CodeTheme.shapes.tiny)
+                                .padding(horizontal = CodeTheme.dimens.grid.x1, vertical = CodeTheme.dimens.grid.x1 - 1.dp),
+                            text = it,
+                            style = CodeTheme.typography.caption,
+                            color = CodeTheme.colors.textMain,
+                        )
+                    }
+                    AnimatedNumberText(
+                        value = balanceText,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = CodeTheme.typography.screenTitle,
+                        color = CodeTheme.colors.textMain,
+                        constraintMode = ConstraintMode.AutoSize(minimum = CodeTheme.typography.textMedium),
                     )
                 }
-                AnimatedNumberText(
-                    value = balanceText,
-                    modifier = Modifier.weight(1f, fill = false),
-                    style = CodeTheme.typography.screenTitle,
-                    color = Color.White,
-                    constraintMode = ConstraintMode.AutoSize(minimum = CodeTheme.typography.textMedium),
-                )
             }
         }
     }
@@ -199,7 +206,7 @@ private const val WatermarkAlpha = 0.30f
 
 /** Horizontal gradient brush from a token's bill-customization colors (matches the Figma cards). */
 fun billCardBrush(customizations: TokenBillCustomizations?): Brush {
-    val fallback = Color(0xFF06450F) // matches CashBill's no-customization fallback
+    val fallback = Flipcash2ColorSpec.cashBill // CashBill's no-customization fallback
     return when (val background = customizations?.background) {
         null -> Brush.horizontalGradient(listOf(fallback, fallback))
         is BillBackground.Solid -> {

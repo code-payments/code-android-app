@@ -12,13 +12,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.getcode.theme.White10
+import com.getcode.theme.CodeTheme
 
 /**
- * A slim rounded progress bar on a 10% white track. Restored from the username progress card
+ * A slim rounded progress bar on a `fillControl` track. Restored from the username progress card
  * (`0b8218c43e`), where it was private, so the update card can share it.
  *
- * Colour carries meaning: leave it white while [fraction] is partial and use a green only when the
+ * Colour carries meaning: leave it the main text colour while [fraction] is partial and use a green only when the
  * bar is full, since a green partial bar reads as done.
  */
 @Composable
@@ -33,7 +33,7 @@ fun CapsuleProgressBar(
             .fillMaxWidth()
             .height(height)
             .clip(CircleShape)
-            .background(White10),
+            .background(CodeTheme.colors.fillControl),
     ) {
         Box(
             modifier = Modifier

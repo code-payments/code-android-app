@@ -7,12 +7,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.Dp
-import com.getcode.theme.White
+import com.getcode.theme.CodeTheme
 
 @Composable
 fun CodeCircularProgressIndicator(
     modifier: Modifier = Modifier,
-    color: Color = White,
+    color: Color = CodeTheme.colors.textMain,
     strokeWidth: Dp = ProgressIndicatorDefaults.StrokeWidth,
     backgroundColor: Color = Color.Transparent,
     strokeCap: StrokeCap = StrokeCap.Round,
@@ -23,7 +23,7 @@ fun CodeCircularProgressIndicator(
 fun CodeCircularProgressIndicator(
     progress: Float,
     modifier: Modifier = Modifier,
-    color: Color = White,
+    color: Color = CodeTheme.colors.textMain,
     strokeWidth: Dp = ProgressIndicatorDefaults.StrokeWidth,
     backgroundColor: Color = Color.Transparent,
     strokeCap: StrokeCap = StrokeCap.Round,

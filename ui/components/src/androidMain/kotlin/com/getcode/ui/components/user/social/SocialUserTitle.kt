@@ -29,6 +29,7 @@ import com.getcode.model.social.user.SocialProfile
 import com.getcode.model.social.user.XExtraData
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.R
+import androidx.compose.ui.graphics.ColorFilter
 
 @Composable
 fun SenderNameDisplay(
@@ -145,7 +146,8 @@ fun SocialUserDisplay(
                     is SocialProfile.X -> {
                         Image(
                             painter = rememberVectorPainter(image = ImageVector.vectorResource(id = R.drawable.ic_twitter_x)),
-                            contentDescription = null
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
                         )
                     }
 

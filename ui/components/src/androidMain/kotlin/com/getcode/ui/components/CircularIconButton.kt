@@ -23,6 +23,8 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
+import com.getcode.theme.glassLift
+import com.getcode.theme.glassRim
 
 object CircularIconButtonDefaults {
     val ButtonSize: Dp
@@ -31,7 +33,6 @@ object CircularIconButtonDefaults {
 
 private val ButtonSize: Dp
     @Composable get() = CircularIconButtonDefaults.ButtonSize
-private val ButtonBackground = Color.White.copy(alpha = 0.1f)
 
 
 /**
@@ -61,7 +62,7 @@ fun CircularIconButton(
     } else if (hazeState != null) {
         val backdrop = CodeTheme.colors.backgroundMain
         val glassBlurRadius = CodeTheme.dimens.grid.x4
-        val glassTint = lerp(backdrop, Color.White, 0.18f)
+        val glassTint = lerp(backdrop, CodeTheme.colors.glassLift, 0.18f)
         // The HazeBlurStyle builder is not a @Composable scope, so theme reads are hoisted above it.
         val liquidGlass = remember(glassBlurRadius, backdrop, glassTint) {
             HazeBlurStyle {
@@ -73,10 +74,10 @@ fun CircularIconButton(
         Modifier
             .clip(CircleShape)
             .hazeBlur(HazeInput.Sources(hazeState), liquidGlass)
-            .border(CodeTheme.dimens.border, Color.White.copy(alpha = 0.08f), CircleShape)
+            .border(CodeTheme.dimens.border, CodeTheme.colors.glassRim, CircleShape)
     } else {
         Modifier
-            .background(ButtonBackground, CircleShape)
+            .background(CodeTheme.colors.fillControl, CircleShape)
             .clip(CircleShape)
     }
 

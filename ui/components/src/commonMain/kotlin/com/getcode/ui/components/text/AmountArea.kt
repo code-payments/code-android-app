@@ -27,7 +27,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.DesignSystem
-import com.getcode.theme.White
 import com.getcode.theme.bolded
 import com.getcode.ui.components.ConnectionStatus
 import androidx.compose.foundation.clickable
@@ -58,7 +57,7 @@ fun AmountArea(
     networkState: NetworkState = LocalNetworkObserver.current.state.value,
     horizontalAlignment: Alignment.Horizontal = CenterHorizontally,
     /** Colour for the currency prefix and un-entered placeholder digits. */
-    contentColor: Color = White,
+    contentColor: Color = CodeTheme.colors.textMain,
     /** The caption's opacity, read at draw time, so a screen can dim it every frame without recomposing. */
     captionAlpha: () -> Float = { 1f },
     onClick: () -> Unit = {}
@@ -86,7 +85,7 @@ fun AmountArea(
                             AnimatedNumberText(
                                 value = "${amountPrefix.orEmpty()}$amountText${amountSuffix.orEmpty()}",
                                 style = textStyle.copy(textAlign = TextAlign.Center),
-                                color = White,
+                                color = CodeTheme.colors.textMain,
                                 constraintMode = ConstraintMode.AutoSize(CodeTheme.typography.displaySmall)
                             )
                         }
