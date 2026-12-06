@@ -3,6 +3,8 @@ package com.flipcash.app.messenger.internal.request
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
+import com.flipcash.app.core.backup.AccessKeyFunding.Charge
+import com.flipcash.app.core.backup.AccessKeyHold
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.tokens.FundingBalance
@@ -98,6 +100,7 @@ class CollectionTopUpFlowTest {
     private val resources = mockk<ResourceHelper>(relaxed = true)
     private val owner = mockk<AccountCluster>(relaxed = true)
     private val accessKeyBackup = mockk<AccessKeyBackupCoordinator>(relaxed = true)
+    private val hold = mockk<AccessKeyHold>(relaxed = true)
     private val scopes = mutableListOf<CoroutineScope>()
 
     /** The device's store and Coinbase: both outlive a flow and a process. */
@@ -134,6 +137,8 @@ class CollectionTopUpFlowTest {
         every { tokenCoordinator.tokenBalances } returns flowOf(emptyList())
         every { tokenCoordinator.currentBalance(Mint.usdf) } answers { Fiat(quarks = dollarsMicros, currencyCode = CurrencyCode.USD) }
         every { payments.lastPaidCollectionCurrency() } returns MutableStateFlow(null)
+        coEvery { accessKeyBackup.beginHold(any()) } returns hold
+        coEvery { accessKeyBackup.holdIfOpen(any()) } returns hold
         every { payments.planCollection(any(), any()) } answers { planNow() }
         val planner = CollectionFundingPlanner(tokenCoordinator, exchange)
         every { payments.collectionTopUpCents(any(), any()) } answers { planner.topUpUsdCents(firstArg(), Rate.oneToOne) }
@@ -261,29 +266,36 @@ class CollectionTopUpFlowTest {
         assertEquals(listOf(1204L), rail.orders)
     }
 
-    /** Access Key spec A2 row 3: the Dollars a Google Pay add-and-pay adds don't fund the account. */
+    /**
+     * Access Key spec, "Pass-through payments": the hold is written before Google Pay opens, its
+     * anchor moves when the top-up lands, and the payment's success reports it paid. The flow
+     * releases its handle once the payment ends.
+     */
     @Test
-    fun `Add and Pay holds Access Key funding from before the top-up until after the payment`() {
+    fun `Add and Pay holds the Access Key prompt from before Google Pay until it reports the payment`() {
         useCase("s8-short-over-min")
-        rail.delivery = CompletableDeferred()
+        rail.googlePay = CompletableDeferred()
         val f = openSheet()
 
         f.onAddAndPay()
-        verify(exactly = 1) { accessKeyBackup.beginDirectPayment() }
-        verify(exactly = 0) { accessKeyBackup.endDirectPayment() }
+        // Google Pay is open: the hold is already written, and nothing has resolved it.
+        coVerify(exactly = 1) { accessKeyBackup.beginHold(REQUEST_HEX) }
+        verify(exactly = 0) { hold.release() }
 
-        rail.delivery!!.complete(Unit)
+        rail.googlePay!!.complete(Unit)
         assertEquals(1, paid)
         coVerifyOrder {
-            accessKeyBackup.beginDirectPayment()
+            accessKeyBackup.beginHold(REQUEST_HEX)
+            hold.anchor()
             payments.pay(any(), any(), any(), any())
-            accessKeyBackup.endDirectPayment()
+            hold.paid()
+            hold.release()
         }
-        verify(exactly = 1) { accessKeyBackup.endDirectPayment() }
+        coVerify(exactly = 0) { hold.charged(any()) }
     }
 
     @Test
-    fun `Add and Pay ends the Access Key hold when Google Pay charges nothing`() {
+    fun `Add and Pay resolves the hold as not charged when Google Pay charges nothing`() {
         useCase("s8-short-over-min")
         rail.payment = TopUpPayment.NotCharged
         val f = openSheet()
@@ -291,26 +303,80 @@ class CollectionTopUpFlowTest {
         f.onAddAndPay()
 
         assertEquals(0, paid)
-        verify(exactly = 1) { accessKeyBackup.beginDirectPayment() }
-        verify(exactly = 1) { accessKeyBackup.endDirectPayment() }
+        coVerify(exactly = 1) { hold.charged(Charge.Cancelled) }
+        coVerify(exactly = 0) { hold.paid() }
+        verify(exactly = 1) { hold.release() }
     }
 
     @Test
-    fun `a relaunch that finishes a kept top-up holds Access Key funding, and a kill ends the hold`() {
+    fun `a top-up order that fails resolves the hold as not charged`() {
+        useCase("s8-short-over-min")
+        rail.orderFailure = IllegalStateException("no order")
+        val f = openSheet()
+
+        f.onAddAndPay()
+
+        coVerify(exactly = 1) { hold.charged(Charge.TopUpFailed) }
+        verify(exactly = 1) { hold.release() }
+    }
+
+    @Test
+    fun `a top-up that never lands keeps the hold`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openSheet()
+
+        f.onAddAndPay()
+
+        assertEquals(0, paid)
+        coVerify(exactly = 0) { hold.charged(any()) }
+        coVerify(exactly = 0) { hold.paid() }
+        verify(exactly = 1) { hold.release() }
+    }
+
+    @Test
+    fun `a relaunch that finishes a kept top-up holds again, and a kill only releases the handle`() {
         useCase("s7-short-under-min")
         rail.googlePay = CompletableDeferred()
         flow().let(::openSheet).onAddAndPay()
-        verify(exactly = 0) { accessKeyBackup.endDirectPayment() }
+        verify(exactly = 0) { hold.release() }
 
-        // The process dies with Google Pay open: the hold ends with the scope.
+        // The process dies with Google Pay open: the handle goes, the hold record stays.
         scopes.forEach { it.cancel() }
-        verify(exactly = 1) { accessKeyBackup.endDirectPayment() }
+        verify(exactly = 1) { hold.release() }
+        coVerify(exactly = 0) { hold.charged(any()) }
 
         openSheet()
 
         assertEquals(1, paid)
-        verify(exactly = 2) { accessKeyBackup.beginDirectPayment() }
-        verify(exactly = 2) { accessKeyBackup.endDirectPayment() }
+        coVerify(exactly = 2) { accessKeyBackup.beginHold(REQUEST_HEX) }
+        coVerify(exactly = 1) { hold.paid() }
+        verify(exactly = 2) { hold.release() }
+    }
+
+    @Test
+    fun `a payment the balance covers takes an open hold instead of starting one`() {
+        useCase("s8-short-over-min")
+        val f = openSheet()
+        // Dollars arrive while the short state shows: the replan pays without a top-up.
+        dollarsMicros += input.getLong("amount_micros")
+
+        f.onAddAndPay()
+
+        assertEquals(1, paid)
+        coVerify(exactly = 0) { accessKeyBackup.beginHold(any()) }
+        coVerifyOrder {
+            accessKeyBackup.holdIfOpen(REQUEST_HEX)
+            payments.pay(any(), any(), any(), any())
+            hold.paid()
+        }
+    }
+
+    @Test
+    fun `opening the request tells a held request it refreshed`() {
+        useCase("s8-short-over-min")
+        openSheet()
+        verify(atLeast = 1) { accessKeyBackup.requestDidRefresh(REQUEST_HEX) }
     }
 
     /** Recovery 1: killed with Google Pay open, the relaunch waits on the kept top-up and pays once. */
@@ -1495,6 +1561,7 @@ class CollectionTopUpFlowTest {
         const val FIXTURE = "../../shared/tokens/src/androidHostTest/resources/collection_funding.json"
         const val DOLLARS = "dollars"
         val REQUEST_ID = listOf<Byte>(2)
+        const val REQUEST_HEX = "02"
         val OTHER_REQUEST_ID = listOf<Byte>(3)
         const val MICROS_PER_CENT = 10_000L
         const val MOONY_ID = "moony"

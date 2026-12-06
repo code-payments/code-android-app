@@ -1,7 +1,11 @@
 package com.flipcash.app.core.backup
 
+import com.flipcash.app.core.backup.AccessKeyFunding.Charge
+import com.flipcash.app.core.backup.AccessKeyFunding.Check
+import com.flipcash.app.core.backup.AccessKeyFunding.Resolution
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -13,8 +17,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
+import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -43,12 +52,18 @@ interface AccessKeyBackupStore {
  * every push ask while it is owed (spec A1–A3, B5).
  *
  * The shell reports what is on screen, the session reports balance changes, and the root overlay
- * shows the prompt while [State.isPresenting] is true. Every rule is in [AccessKeyBackupPolicy] and
- * [PushAskGate].
+ * shows the prompt while [State.isPresenting] is true. Every rule is in [AccessKeyBackupPolicy],
+ * [AccessKeyFunding] and [PushAskGate].
+ *
+ * A direct Google Pay request payment holds the account (spec, "Pass-through payments"): balance
+ * updates don't fund it from the hold's start until the end-of-hold check settles it. Holds are
+ * stored in [holdStore], so a kill keeps them, and [now] is the wall clock their deadlines run on.
  */
 class AccessKeyBackupCoordinator(
     private val store: AccessKeyBackupStore,
     private val scope: CoroutineScope,
+    private val holdStore: AccessKeyHoldStore = MemoryHoldStore(),
+    private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
 
     data class State(
@@ -68,14 +83,22 @@ class AccessKeyBackupCoordinator(
         internal val generation: Int = 0,
         /** Whether [record] is the stored record for [owner]; false while the read is in flight. */
         val isLoaded: Boolean = false,
-        internal val directPaymentHolds: Int = 0,
-        /** True from a direct payment's start until its tail ends; balance updates are ignored. */
-        internal val isInDirectPayment: Boolean = false,
-        /** Bumped by every direct payment start and end, so an older tail's timer does nothing. */
-        internal val directPaymentEpoch: Int = 0,
-        /** A tail ended but its balance fetch failed; the next foreground tries again. */
-        internal val isDirectPaymentCheckOwed: Boolean = false,
+        /**
+         * [owner]'s holds, open or resolved; a resolved one stays until the end-of-hold check has
+         * written its result. Balance updates are ignored while any is here.
+         */
+        val holds: List<AccessKeyHoldRecord> = emptyList(),
+        /**
+         * Bumped whenever a hold begins or its anchor moves, so an end-of-hold check started before
+         * then is dropped.
+         */
+        internal val holdEpoch: Int = 0,
+        /** Every hold resolved but the end-of-hold check hasn't written a result yet. */
+        val isHoldCheckOwed: Boolean = false,
     ) {
+        /** Whether a pass-through payment holds the account (balance updates don't fund it). */
+        val isHeld: Boolean get() = holds.isNotEmpty()
+
         /** Whether the account is owed the prompt now (A2). */
         val isEligible: Boolean get() = AccessKeyBackupPolicy.isEligible(record)
 
@@ -123,7 +146,16 @@ class AccessKeyBackupCoordinator(
     val state: StateFlow<State> = _state.asStateFlow()
 
     @Volatile
-    private var balanceCheck: (suspend () -> Boolean?)? = null
+    private var holdSource: AccessKeyHoldSource? = null
+
+    /** Serializes hold changes, so a write and its state update can't interleave with another. */
+    private val holdLock = Mutex()
+    private var nextHoldId = 0L
+
+    /** Which handle may move each request's hold; an older one is stale. */
+    private val handles = mutableMapOf<String, Long>()
+    private var deadline: Job? = null
+    private var tail: Job? = null
 
     private val _backups = MutableSharedFlow<AccessKeyBackupMethod>(extraBufferCapacity = 4)
 
@@ -148,17 +180,38 @@ class AccessKeyBackupCoordinator(
                 isPresenting = false,
                 isAwaitingForegroundAfterPrompt = false,
                 isForegroundArmed = it.isForegroundArmed && (it.owner == null || it.owner == owner),
-                directPaymentHolds = 0,
-                isInDirectPayment = false,
-                directPaymentEpoch = it.directPaymentEpoch + 1,
-                isDirectPaymentCheckOwed = false,
+                holds = emptyList(),
+                holdEpoch = it.holdEpoch + 1,
+                isHoldCheckOwed = false,
             )
         }.generation
+        holdLock.withLock {
+            handles.clear()
+            deadline?.cancel()
+            tail?.cancel()
+        }
         if (owner == null) return
         val record = store.read(owner)
+        // Holds load with the record, so one a kill left behind is in place before the first
+        // balance update is evaluated.
+        val holds = readHolds(owner)
+        var opened = false
         _state.update {
-            if (it.generation != generation) it else evaluate(it.copy(record = record, isLoaded = true))
+            opened = it.generation == generation
+            if (!opened) {
+                it
+            } else {
+                evaluate(
+                    it.copy(
+                        record = record,
+                        isLoaded = true,
+                        holds = holds,
+                        isHoldCheckOwed = holds.isNotEmpty() && holds.none(AccessKeyHoldRecord::isOpen),
+                    ),
+                )
+            }
         }
+        if (opened && holds.isNotEmpty()) scope.launch { settleHolds() }
     }
 
     /** Records what the shell has on screen. */
@@ -173,13 +226,13 @@ class AccessKeyBackupCoordinator(
     }
 
     /**
-     * Latches funding from a balance update, outside a direct payment and its tail. The record is
-     * stored before the state moves, so a prompt never presents for a latch that a kill would lose;
-     * a failed write leaves the account as it was.
+     * Latches funding from a balance update, unless a hold is in place. The record is stored before
+     * the state moves, so a prompt never presents for a latch that a kill would lose; a failed write
+     * leaves the account as it was.
      */
     suspend fun balanceDidChange(holdsBalance: Boolean) {
         val current = _state.value
-        if (current.isInDirectPayment) return
+        if (current.isHeld || !current.isLoaded) return
         val owner = current.owner ?: return
         val updated = AccessKeyBackupPolicy.funded(current.record, holdsBalance) ?: return
         if (updated == current.record) return
@@ -188,7 +241,7 @@ class AccessKeyBackupCoordinator(
             if (!write(owner, updated)) return@async
             _state.update {
                 val latched = AccessKeyBackupPolicy.funded(it.record, holdsBalance)
-                if (it.generation != generation || latched == null || latched == it.record) {
+                if (it.generation != generation || it.isHeld || latched == null || latched == it.record) {
                     it
                 } else {
                     evaluate(it.copy(record = latched))
@@ -199,14 +252,13 @@ class AccessKeyBackupCoordinator(
 
     /**
      * The app came to the foreground: the prompt may present over the restored screen, push asks
-     * held after a completed prompt are released, and a direct payment's failed balance check runs
-     * again.
+     * held after a completed prompt are released, and holds try to resolve or rerun an owed check.
      */
     fun appDidBecomeActive() {
         val active = _state.updateAndGet {
             evaluate(it.copy(isAwaitingForegroundAfterPrompt = false, isForegroundArmed = true))
         }
-        if (active.isDirectPaymentCheckOwed) scope.launch { checkBalanceAfterDirectPayment() }
+        if (active.isHeld) scope.launch { settleHolds() }
     }
 
     /** A processing screen or a settling payment is showing; the prompt waits until it ends. */
@@ -219,73 +271,294 @@ class AccessKeyBackupCoordinator(
         _state.update { evaluate(it.copy(settlingHolds = maxOf(0, it.settlingHolds - 1))) }
     }
 
-    /**
-     * Sets how the balance is read when a direct payment's tail ends: a fresh fetch that answers
-     * whether the account holds money, or null when it could not be fetched. A cached balance would
-     * be the wrong answer here, since it can still be the top-up seen before the spend's update.
-     */
-    fun setBalanceCheck(check: suspend () -> Boolean?) {
-        balanceCheck = check
+    /** Where holds read the server; the session sets it once at start. */
+    fun setHoldSource(source: AccessKeyHoldSource) {
+        holdSource = source
     }
 
     /**
-     * A direct Google Pay request payment started (spec A2 row 3): money it adds passes straight
-     * through to the request, so balance updates are ignored until its tail ends.
+     * Holds the open account before a direct Google Pay payment opens the wallet sheet, or before a
+     * pending top-up resumes (spec, "Pass-through payments" step 1). The record is stored first, so
+     * a kill keeps it; a second payment on the same request reuses its start and cursor and moves
+     * its anchor. Returns this flow's handle, or null when no account is open or it can no longer
+     * become eligible, which needs no hold.
      */
-    fun beginDirectPayment() {
-        _state.update {
-            it.copy(
-                directPaymentHolds = it.directPaymentHolds + 1,
-                isInDirectPayment = true,
-                directPaymentEpoch = it.directPaymentEpoch + 1,
-                isDirectPaymentCheckOwed = false,
-            )
+    suspend fun beginHold(requestId: String): AccessKeyHold? {
+        val current = _state.value
+        val owner = current.owner ?: return null
+        if (current.isLoaded && current.record != AccessKeyBackupRecord.Required) return null
+        val known = current.holds.firstOrNull { it.requestId == requestId }
+        val cursor = if (known != null) known.cursor else fetch { holdSource?.feedCursor(owner) }
+        val handle = holdLock.withLock {
+            val state = _state.value
+            if (state.owner != owner || state.generation != current.generation) return@withLock null
+            val at = now()
+            val hold = state.holds.firstOrNull { it.requestId == requestId }
+                ?.copy(anchorAtMillis = at, charge = Charge.Authorized, paid = false, resolution = null)
+                ?: AccessKeyHoldRecord(requestId = requestId, startedAtMillis = at, anchorAtMillis = at, cursor = cursor)
+            // A failed write still holds in memory: the payment is about to run either way.
+            persist(owner, hold)
+            if (!replaceHold(state.generation, hold, bumpEpoch = true)) return@withLock null
+            val id = ++nextHoldId
+            handles[requestId] = id
+            armDeadline()
+            AccessKeyHold(this, owner, requestId, id)
         }
+        return handle
     }
 
     /**
-     * Ends a hold from [beginDirectPayment]. Updates stay ignored for [DirectPaymentTail], then the
-     * balance is fetched once and counts if money is still held, such as a top-up a failed payment
-     * left behind. A direct payment that starts meanwhile cancels the check.
+     * A handle on [requestId]'s hold when one is open, with its anchor moved to now: a Pay tap that
+     * pays from the balance a held top-up left (row 3j). Null when there is none.
      */
-    fun endDirectPayment() {
-        val ended = _state.updateAndGet {
-            it.copy(
-                directPaymentHolds = maxOf(0, it.directPaymentHolds - 1),
-                isInDirectPayment = true,
-                directPaymentEpoch = it.directPaymentEpoch + 1,
-            )
+    suspend fun holdIfOpen(requestId: String): AccessKeyHold? = holdLock.withLock {
+        val state = _state.value
+        val owner = state.owner ?: return@withLock null
+        val hold = state.holds.firstOrNull { it.requestId == requestId && it.isOpen } ?: return@withLock null
+        val moved = hold.copy(anchorAtMillis = now())
+        persist(owner, moved)
+        if (!replaceHold(state.generation, moved, bumpEpoch = true)) return@withLock null
+        val id = ++nextHoldId
+        handles[requestId] = id
+        armDeadline()
+        AccessKeyHold(this, owner, requestId, id)
+    }
+
+    /** The request was fetched again; its hold tries to resolve. */
+    fun requestDidRefresh(requestId: String) {
+        if (_state.value.holds.any { it.requestId == requestId && it.isOpen }) {
+            scope.launch { settleHolds(only = requestId) }
         }
-        if (ended.directPaymentHolds > 0) return
-        val epoch = ended.directPaymentEpoch
+    }
+
+    internal suspend fun anchorHold(handle: AccessKeyHold) {
+        moveHold(handle, bumpEpoch = true) { it.copy(anchorAtMillis = now()) }
+    }
+
+    internal suspend fun chargeHold(handle: AccessKeyHold, charge: Charge) {
+        if (moveHold(handle) { it.copy(charge = charge) }) settleHolds(only = handle.requestId)
+    }
+
+    internal suspend fun payHold(handle: AccessKeyHold) {
+        if (moveHold(handle) { it.copy(paid = true) }) settleHolds(only = handle.requestId)
+    }
+
+    internal fun releaseHold(handle: AccessKeyHold) {
         scope.launch {
-            delay(DirectPaymentTail)
-            var due = false
-            _state.update {
-                due = it.directPaymentEpoch == epoch && it.directPaymentHolds == 0
-                if (due) it.copy(isInDirectPayment = false, isDirectPaymentCheckOwed = true) else it
+            val current = holdLock.withLock {
+                (isCurrent(handle)).also { if (it) handles.remove(handle.requestId) }
             }
-            if (due) checkBalanceAfterDirectPayment()
+            if (current) settleHolds(only = handle.requestId)
+        }
+    }
+
+    /** Whether [handle] is the newest on its request, for the account that is open. */
+    private fun isCurrent(handle: AccessKeyHold): Boolean =
+        _state.value.owner == handle.owner && handles[handle.requestId] == handle.id
+
+    /** Applies [transform] to [handle]'s open hold and stores it; false when the handle is stale. */
+    private suspend fun moveHold(
+        handle: AccessKeyHold,
+        bumpEpoch: Boolean = false,
+        transform: (AccessKeyHoldRecord) -> AccessKeyHoldRecord,
+    ): Boolean = holdLock.withLock {
+        if (!isCurrent(handle)) return@withLock false
+        val state = _state.value
+        val hold = state.holds.firstOrNull { it.requestId == handle.requestId && it.isOpen }
+            ?: return@withLock false
+        val moved = transform(hold)
+        persist(handle.owner, moved)
+        replaceHold(state.generation, moved, bumpEpoch).also { if (it) armDeadline() }
+    }
+
+    /**
+     * Tries to resolve each open hold (or just [only]'s) and reruns an owed end-of-hold check. The
+     * server answers first; a hold times out only when it doesn't settle it, failures included.
+     */
+    private suspend fun settleHolds(only: String? = null) {
+        val start = _state.value
+        val owner = start.owner ?: return
+        if (start.isHoldCheckOwed && start.holds.none(AccessKeyHoldRecord::isOpen)) {
+            runCheck(start.generation, start.holdEpoch)
+            return
+        }
+        start.holds
+            .filter { it.isOpen && (only == null || it.requestId == only) }
+            .forEach { resolveHold(owner, start.generation, it) }
+        holdLock.withLock { armDeadline() }
+    }
+
+    private suspend fun resolveHold(owner: String, generation: Int, hold: AccessKeyHoldRecord) {
+        val resolution = if (hold.paid || hold.charge != Charge.Authorized) {
+            // What the device saw settles it; the server can only say the same or "paid".
+            if (hold.paid) Resolution.Paid else Resolution.NotCharged
+        } else {
+            val facts = holdSource?.let { source -> fetch { source.requestFacts(owner, hold.requestId) } }
+                ?: RequestFacts.Unknown
+            val topUpPending = fetch { holdStore.hasPendingTopUp(owner, hold.requestId) } ?: true
+            AccessKeyFunding.resolve(
+                intentStatus = facts.intentStatus,
+                payerRecordPaid = facts.payerRecordPaid,
+                charge = hold.charge,
+                requestState = facts.requestState,
+                topUpPending = topUpPending,
+                sinceAnchor = (now() - hold.anchorAtMillis).milliseconds,
+            )
+        }
+        if (resolution == Resolution.Unknown) return
+        holdLock.withLock {
+            val state = _state.value
+            val latest = state.holds.firstOrNull { it.requestId == hold.requestId }
+            // A newer Pay tap or resume since the answers were asked for keeps it open.
+            if (state.generation != generation || latest == null || !latest.isOpen ||
+                latest.anchorAtMillis != hold.anchorAtMillis
+            ) {
+                return@withLock
+            }
+            val resolved = latest.copy(resolution = resolution)
+            persist(owner, resolved)
+            if (!replaceHold(generation, resolved, bumpEpoch = false)) return@withLock
+            val after = _state.value
+            if (after.holds.none(AccessKeyHoldRecord::isOpen)) {
+                tail?.cancel()
+                tail = scope.launch {
+                    delay(HoldCheckDelay)
+                    runCheck(after.generation, after.holdEpoch)
+                }
+            }
         }
     }
 
     /**
-     * Applies a fresh balance once a direct payment's tail has ended. A fetch that fails latches
-     * nothing and leaves the check owed for the next foreground.
+     * The end-of-hold check (step 4), for the hold set as it stood at [epoch]; a hold begun or moved
+     * since, or another account opened, drops its answer. Holds are deleted only once the result is
+     * written, so a failed fetch or write leaves the check owed for the next foreground.
      */
-    private suspend fun checkBalanceAfterDirectPayment() {
-        val holdsBalance = balanceCheck?.invoke() ?: return
-        var applies = false
-        _state.update {
-            applies = it.isDirectPaymentCheckOwed && !it.isInDirectPayment
-            if (applies) it.copy(isDirectPaymentCheckOwed = false) else it
+    private suspend fun runCheck(generation: Int, epoch: Int) {
+        val state = _state.value
+        if (state.generation != generation || state.holdEpoch != epoch) return
+        if (state.holds.isEmpty() || state.holds.any(AccessKeyHoldRecord::isOpen)) return
+        val owner = state.owner ?: return
+        val first = state.holds.minBy(AccessKeyHoldRecord::startedAtMillis)
+        val source = holdSource
+        val page = source?.let { fetch { it.feedSince(owner, first.cursor) } }
+        val balances = source?.let { fetch { it.balances(owner) } }
+        val check = AccessKeyFunding.endOfHold(
+            holdStartSeconds = first.startedAtMillis / 1000,
+            cursorKnown = page?.cursorKnown ?: false,
+            feed = page?.items,
+            balances = balances,
+        )
+        holdLock.withLock {
+            val latest = _state.value
+            if (latest.generation != generation || latest.holdEpoch != epoch) return@withLock
+            val record = when (check) {
+                Check.Owed -> {
+                    putState(generation) { it.copy(isHoldCheckOwed = true) }
+                    return@withLock
+                }
+                Check.NotEligible -> latest.record
+                Check.Eligible -> {
+                    val funded = AccessKeyBackupPolicy.funded(latest.record, true)
+                    when {
+                        funded == null || funded == latest.record -> latest.record
+                        write(owner, funded) -> funded
+                        else -> {
+                            putState(generation) { it.copy(isHoldCheckOwed = true) }
+                            return@withLock
+                        }
+                    }
+                }
+            }
+            latest.holds.forEach { hold ->
+                try {
+                    holdStore.removeHold(owner, hold.requestId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Left behind, it reruns this check at the next launch, which lands the same way.
+                }
+            }
+            putState(generation) {
+                evaluate(it.copy(record = record, holds = emptyList(), isHoldCheckOwed = false))
+            }
         }
-        if (applies) balanceDidChange(holdsBalance)
+    }
+
+    /** Reads [owner]'s stored holds; none when the read fails. */
+    private suspend fun readHolds(owner: String): List<AccessKeyHoldRecord> = try {
+        holdStore.holds(owner)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /** Stores [hold]; false when the store failed. */
+    private suspend fun persist(owner: String, hold: AccessKeyHoldRecord): Boolean = try {
+        holdStore.putHold(owner, hold)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Puts [hold] in place of its request's, if [generation] is still open. Call under [holdLock]. */
+    private fun replaceHold(generation: Int, hold: AccessKeyHoldRecord, bumpEpoch: Boolean): Boolean =
+        putState(generation) { state ->
+            state.copy(
+                holds = state.holds.filterNot { it.requestId == hold.requestId } + hold,
+                holdEpoch = if (bumpEpoch) state.holdEpoch + 1 else state.holdEpoch,
+                isHoldCheckOwed = false,
+            )
+        }
+
+    private fun putState(generation: Int, transform: (State) -> State): Boolean {
+        var applied = false
+        _state.update {
+            applied = it.generation == generation
+            if (applied) transform(it) else it
+        }
+        return applied
+    }
+
+    /**
+     * Wakes a resolve attempt at the next open hold's deadline still ahead. A deadline already past
+     * with the hold still open means a pending top-up holds it, so its landing moves the anchor.
+     * Call under [holdLock].
+     */
+    private fun armDeadline() {
+        deadline?.cancel()
+        val state = _state.value
+        val at = now()
+        val due = state.holds
+            .filter(AccessKeyHoldRecord::isOpen)
+            .map { it.anchorAtMillis + AccessKeyFunding.HoldTimeout.inWholeMilliseconds }
+            .filter { it > at }
+            .minOrNull() ?: return
+        val generation = state.generation
+        deadline = scope.launch {
+            delay((due - now()).milliseconds)
+            if (_state.value.generation == generation) scope.launch { settleHolds() }
+        }
+    }
+
+    /** [block], or null when it fails or doesn't answer in [FetchTimeout]. */
+    private suspend fun <T : Any> fetch(block: suspend () -> T?): T? = try {
+        withTimeoutOrNull(FetchTimeout) { block() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     companion object {
-        /** How long balance updates stay ignored after a direct payment ends. */
-        val DirectPaymentTail: Duration = 10.seconds
+        /** How long after the last open hold resolves the end-of-hold check runs (step 4). */
+        val HoldCheckDelay: Duration = 10.seconds
+
+        /** How long a hold's server call may take before it counts as failed. */
+        val FetchTimeout: Duration = 15.seconds
     }
 
     /**

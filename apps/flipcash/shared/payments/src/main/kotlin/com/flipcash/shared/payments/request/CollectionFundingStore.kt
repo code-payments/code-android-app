@@ -7,12 +7,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.flipcash.app.core.backup.AccessKeyFunding.Charge
+import com.flipcash.app.core.backup.AccessKeyFunding.Resolution
+import com.flipcash.app.core.backup.AccessKeyHoldRecord
+import com.flipcash.app.core.backup.AccessKeyHoldStore
 import com.flipcash.app.core.storage.PreferencesFiles
 import com.flipcash.services.user.UserManager
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.core.ID
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.base58
+import com.getcode.utils.base58 as base58Owner
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -76,14 +81,19 @@ interface CollectionFundingStore {
     suspend fun setLastPaid(mint: Mint)
 }
 
-/** [CollectionFundingStore] in a preferences file, per account, as the chat's stores are. */
+/**
+ * [CollectionFundingStore] in a preferences file, per account, as the chat's stores are. It also
+ * keeps the Access Key prompt's holds, beside the pending top-ups they wait on, under the owner the
+ * coordinator opened ([holdOwner], the account id in base58).
+ */
 @OptIn(ExperimentalStdlibApi::class)
 @Singleton
 internal class DataStoreCollectionFundingStore(
     private val dataStore: DataStore<Preferences>,
     private val owners: Flow<String?>,
     private val currentOwner: () -> String?,
-) : CollectionFundingStore {
+    private val holdOwner: () -> String? = currentOwner,
+) : CollectionFundingStore, AccessKeyHoldStore {
 
     @Inject
     constructor(preferencesFiles: PreferencesFiles, userManager: UserManager) : this(
@@ -92,6 +102,7 @@ internal class DataStoreCollectionFundingStore(
         ),
         owners = userManager.state.map { it.accountId?.hexEncodedString() },
         currentOwner = { userManager.accountId?.hexEncodedString() },
+        holdOwner = { userManager.accountId?.base58Owner },
     )
 
     private val data: Flow<Preferences>
@@ -148,6 +159,56 @@ internal class DataStoreCollectionFundingStore(
         val owner = currentOwner() ?: return
         dataStore.edit { it[lastPaidKey(owner)] = mint.base58() }
     }
+
+    override suspend fun holds(owner: String): List<AccessKeyHoldRecord> {
+        val prefix = holdKeyPrefix(owner)
+        return data.first().asMap().mapNotNull { (key, value) ->
+            if (key.name.startsWith(prefix)) (value as? String)?.let(::decodeHold) else null
+        }
+    }
+
+    override suspend fun putHold(owner: String, hold: AccessKeyHoldRecord) {
+        dataStore.edit { it[holdKey(owner, hold.requestId)] = encodeHold(hold) }
+    }
+
+    override suspend fun removeHold(owner: String, requestId: String) {
+        dataStore.edit { it.remove(holdKey(owner, requestId)) }
+    }
+
+    /** True when [owner] is no longer signed in, so a hold for an account it can't read keeps holding. */
+    override suspend fun hasPendingTopUp(owner: String, requestId: String): Boolean {
+        if (holdOwner() != owner) return true
+        val hex = currentOwner() ?: return true
+        return data.first()[stringPreferencesKey("top-up-$hex-$requestId")] != null
+    }
+
+    private fun holdKeyPrefix(owner: String) = "access-key-hold-$owner-"
+
+    private fun holdKey(owner: String, requestId: String) = stringPreferencesKey(holdKeyPrefix(owner) + requestId)
+
+    /** The cursor goes last and may hold the separator; an empty one is a cursor that was lost. */
+    private fun encodeHold(hold: AccessKeyHoldRecord): String = listOf(
+        hold.requestId,
+        hold.startedAtMillis,
+        hold.anchorAtMillis,
+        hold.charge.name,
+        hold.paid,
+        hold.resolution?.name.orEmpty(),
+        hold.cursor.orEmpty(),
+    ).joinToString(SEPARATOR)
+
+    private fun decodeHold(value: String): AccessKeyHoldRecord? = runCatching {
+        val fields = value.split(SEPARATOR, limit = 7)
+        AccessKeyHoldRecord(
+            requestId = fields[0],
+            startedAtMillis = fields[1].toLong(),
+            anchorAtMillis = fields[2].toLong(),
+            charge = Charge.valueOf(fields[3]),
+            paid = fields[4].toBooleanStrict(),
+            resolution = fields[5].takeIf { it.isNotEmpty() }?.let(Resolution::valueOf),
+            cursor = fields[6].takeIf { it.isNotEmpty() },
+        )
+    }.getOrNull()
 
     private fun legsKey(owner: String, requestId: ID) =
         stringSetPreferencesKey("legs-$owner-${requestId.hexEncodedString()}")

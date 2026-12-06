@@ -23,10 +23,12 @@ internal object AccessKeyBackupCoordinatorModule {
     @Singleton
     fun provideAccessKeyBackupCoordinator(
         store: AccessKeyBackupStore,
+        holdStore: AccessKeyHoldStore,
         dispatchers: DispatcherProvider,
     ): AccessKeyBackupCoordinator = AccessKeyBackupCoordinator(
         store = store,
         scope = CoroutineScope(SupervisorJob() + dispatchers.IO),
+        holdStore = holdStore,
     )
 }
 

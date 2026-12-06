@@ -522,13 +522,6 @@ class TokenCoordinator @Inject constructor(
         updateTokens()
     }
 
-    /**
-     * Fetches the balances and answers whether the account holds anything, as [hasAnyBalance] does;
-     * null when the fetch failed, so the caller never decides on a balance cached before it.
-     */
-    suspend fun fetchHoldsAnyBalance(): Boolean? =
-        if (updateTokens()) _state.value.balances.values.any { it.isPositive } else null
-
     suspend fun updateTokenAccount(token: Token) = updateTokenAccount(token.address)
 
     suspend fun getHistoricalMarketCapData(

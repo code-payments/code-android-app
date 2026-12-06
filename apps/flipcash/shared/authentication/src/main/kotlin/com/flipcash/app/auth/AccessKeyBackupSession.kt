@@ -29,6 +29,7 @@ class AccessKeyBackupSession @Inject constructor(
     private val coordinator: AccessKeyBackupCoordinator,
     private val analytics: AccessKeyBackupAnalytics,
     private val flags: FeatureFlagController,
+    private val holdSource: ServerAccessKeyHoldSource,
     dispatchers: DispatcherProvider,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.Default)
@@ -38,13 +39,9 @@ class AccessKeyBackupSession @Inject constructor(
     fun start() {
         if (started) return
         started = true
-        // A direct payment's tail ends on a fetched balance, never the cached one, which can still
-        // be the top-up seen before the spend.
-        coordinator.setBalanceCheck {
-            tokenCoordinator.fetchHoldsAnyBalance()?.let { holdsBalance ->
-                holdsBalance || flags.observe(FeatureFlag.TreatAccessKeyBackupAsFunded).value
-            }
-        }
+        // A direct payment's hold ends on fetched server state, never the cached balance, which can
+        // still be the top-up seen before the spend.
+        coordinator.setHoldSource(holdSource)
         scope.launch { analytics.run() }
         scope.launch {
             userManager.state

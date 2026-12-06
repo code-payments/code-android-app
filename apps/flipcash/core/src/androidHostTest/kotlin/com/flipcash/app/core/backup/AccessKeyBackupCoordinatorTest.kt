@@ -1,5 +1,15 @@
 package com.flipcash.app.core.backup
 
+import com.flipcash.app.core.backup.AccessKeyFunding.FeedItem
+import com.flipcash.app.core.backup.AccessKeyFunding.FeedKind
+import com.flipcash.app.core.backup.AccessKeyFunding.FeedState
+import com.flipcash.app.core.backup.AccessKeyFunding.IntentStatus
+import com.flipcash.app.core.backup.AccessKeyFunding.RequestState
+import kotlinx.coroutines.cancel
+import kotlin.test.assertNotNull
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -545,170 +555,549 @@ class AccessKeyBackupCoordinatorTest {
         assertFalse(coordinator.isPresenting)
     }
 
-    // A2 row 3: a direct Google Pay request payment
+    // Pass-through payments (spec, "Pass-through payments", rows 3–3n)
 
-    /** Stands in for a balance fetch: [holds] is what a fresh fetch reads, null when it fails. */
-    private class BalanceCheck(var holds: Boolean?) {
-        var calls = 0
-        val check: suspend () -> Boolean? = {
-            calls++
-            holds
+    private class FakeHoldStore : AccessKeyHoldStore {
+        val stored = mutableMapOf<String, MutableMap<String, AccessKeyHoldRecord>>()
+        val pendingTopUps = mutableSetOf<String>()
+
+        override suspend fun holds(owner: String) = stored[owner].orEmpty().values.toList()
+
+        override suspend fun putHold(owner: String, hold: AccessKeyHoldRecord) {
+            stored.getOrPut(owner) { mutableMapOf() }[hold.requestId] = hold
+        }
+
+        override suspend fun removeHold(owner: String, requestId: String) {
+            stored[owner]?.remove(requestId)
+        }
+
+        override suspend fun hasPendingTopUp(owner: String, requestId: String) = requestId in pendingTopUps
+
+        fun of(owner: String) = stored[owner].orEmpty().values.toList()
+    }
+
+    /** The server: every request open and unpaid, no feed items and empty holdings, until set. */
+    private class FakeSource : AccessKeyHoldSource {
+        val facts = mutableMapOf<String, RequestFacts>()
+        var factsFail = false
+        var feed: List<FeedItem>? = emptyList()
+        val balances = mutableMapOf<String, List<ULong>?>()
+
+        /** Holds the balance fetch open, to check what happens while a check loads. */
+        var balanceGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun feedCursor(owner: String) = "cursor"
+
+        override suspend fun requestFacts(owner: String, requestId: String): RequestFacts {
+            if (factsFail) throw IllegalStateException("offline")
+            return facts[requestId] ?: RequestFacts(IntentStatus.Ok, payerRecordPaid = false, RequestState.Open)
+        }
+
+        override suspend fun feedSince(owner: String, cursor: String?) =
+            feed?.let { FeedPage(cursorKnown = cursor != null, items = it) }
+
+        override suspend fun balances(owner: String): List<ULong>? {
+            balanceGate?.await()
+            return if (owner in balances) balances[owner] else listOf(0uL)
         }
     }
 
-    private fun TestScope.passTail() {
-        advanceTimeBy(AccessKeyBackupCoordinator.DirectPaymentTail)
+    /** One process: a kill cancels its scope, as the OS would, and a relaunch makes a new one. */
+    private inner class Rig(
+        val test: TestScope,
+        val store: MemoryStore = MemoryStore(startedInGroupMoney = true),
+        val holds: FakeHoldStore = FakeHoldStore(),
+        val source: FakeSource = FakeSource(),
+    ) {
+        private var scope = TestScope(UnconfinedTestDispatcher(test.testScheduler))
+        var coordinator = make()
+            private set
+
+        private fun make() = AccessKeyBackupCoordinator(
+            store = store,
+            scope = scope,
+            holdStore = holds,
+            now = { Epoch + test.testScheduler.currentTime },
+        ).also { it.setHoldSource(source) }
+
+        suspend fun launch(account: String = owner, safeScreen: Boolean = true) {
+            coordinator.updateSurface(isGroupsRootIdle = safeScreen, hasOpenPresentation = !safeScreen)
+            coordinator.open(account)
+        }
+
+        fun kill() {
+            scope.cancel()
+            scope = TestScope(UnconfinedTestDispatcher(test.testScheduler))
+            coordinator = make()
+        }
+
+        val record get() = coordinator.state.value.record
+        val prompts get() = coordinator.state.value.isPresenting
+        val held get() = coordinator.state.value.isHeld
+    }
+
+    private val Epoch = 1_800_000_000_000L
+
+    private fun TestScope.rig(record: AccessKeyBackupRecord = AccessKeyBackupRecord.Required) =
+        Rig(this).also { it.store.records[owner] = record }
+
+    private fun TestScope.pass(duration: Duration) {
+        advanceTimeBy(duration)
         runCurrent()
     }
 
+    /** Past the end-of-hold check's delay. */
+    private fun TestScope.passCheckDelay() = pass(AccessKeyBackupCoordinator.HoldCheckDelay + 1.seconds)
+
     @Test
-    fun `A2 row 3 - money that passes through a direct payment does not fund the account`() = runTest {
-        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
-        coordinator.openOwner()
-        val balance = BalanceCheck(holds = false)
-        coordinator.setBalanceCheck(balance.check)
+    fun `row 3 - money that passes through a direct Google Pay payment does not prompt`() = runTest {
+        val rig = rig()
+        rig.launch()
 
-        coordinator.beginDirectPayment()
-        coordinator.balanceDidChange(holdsBalance = true) // the top-up landed
-        coordinator.balanceDidChange(holdsBalance = false) // and paid the request
-        coordinator.endDirectPayment()
-        passTail()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor() // Pay tapped
+        rig.coordinator.balanceDidChange(holdsBalance = true) // the top-up landed
+        hold.anchor()
+        rig.coordinator.balanceDidChange(holdsBalance = false) // and paid the request
+        hold.paid()
+        hold.release()
+        passCheckDelay()
 
-        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
-        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
-        assertEquals(1, balance.calls)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.prompts)
+        assertFalse(rig.held)
+        assertTrue(rig.holds.of(owner).isEmpty())
     }
 
     @Test
-    fun `A2 row 3 - money still held when the tail ends funds the account`() = runTest {
-        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
-        coordinator.openOwner()
-        val balance = BalanceCheck(holds = true)
-        coordinator.setBalanceCheck(balance.check)
+    fun `item 3 - a balance update while the end-of-hold check loads does not fund the account`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.paid()
+        hold.release()
+        val gate = CompletableDeferred<Unit>().also { rig.source.balanceGate = it }
+        passCheckDelay()
 
-        coordinator.beginDirectPayment()
-        coordinator.balanceDidChange(holdsBalance = true)
-        coordinator.balanceDidChange(holdsBalance = false)
-        coordinator.endDirectPayment()
-        // An incoming transfer during the tail is ignored as it arrives, then counted once it ends.
-        coordinator.balanceDidChange(holdsBalance = true)
-        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
-
-        passTail()
-
-        assertEquals(AccessKeyBackupRecord.RequiredFunded, coordinator.record)
-        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
-    }
-
-    @Test
-    fun `A2 row 3 - a top-up kept by a failed payment funds the account when the tail ends`() = runTest {
-        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
-        coordinator.openOwner()
-        val balance = BalanceCheck(holds = true)
-        coordinator.setBalanceCheck(balance.check)
-
-        coordinator.beginDirectPayment()
-        coordinator.balanceDidChange(holdsBalance = true) // the top-up landed; the payment then failed
-        coordinator.endDirectPayment()
-        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
-
-        passTail()
-
-        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
-    }
-
-    @Test
-    fun `A2 row 3 - a second direct payment during the tail cancels the pending check`() = runTest {
-        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
-        coordinator.openOwner()
-        // Mid-way through the second payment its top-up is held, so a check then would latch.
-        val balance = BalanceCheck(holds = true)
-        coordinator.setBalanceCheck(balance.check)
-
-        coordinator.beginDirectPayment()
-        coordinator.balanceDidChange(holdsBalance = true)
-        coordinator.balanceDidChange(holdsBalance = false)
-        coordinator.endDirectPayment()
-        advanceTimeBy(AccessKeyBackupCoordinator.DirectPaymentTail / 2)
-        coordinator.beginDirectPayment()
-        coordinator.balanceDidChange(holdsBalance = true)
-        passTail()
-
-        assertEquals(0, balance.calls)
-        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
-
-        balance.holds = false
-        coordinator.balanceDidChange(holdsBalance = false)
-        coordinator.endDirectPayment()
-        passTail()
-
-        assertEquals(1, balance.calls)
-        assertEquals(AccessKeyBackupRecord.Required, coordinator.record)
-    }
-
-    @Test
-    fun `A2 row 3 - a stale held balance cannot fund the account when the fetch fails`() = runTest {
-        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
-        coordinator.openOwner()
-        // Backgrounded after the top-up landed: the last balance seen holds money, the spend's
-        // update never arrives, and the fetch at the tail's end gets no answer.
-        val balance = BalanceCheck(holds = null)
-        coordinator.setBalanceCheck(balance.check)
-
-        coordinator.beginDirectPayment()
-        coordinator.balanceDidChange(holdsBalance = true)
-        coordinator.endDirectPayment()
-        passTail()
-
-        assertEquals(1, balance.calls)
-        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
-
-        // Back in the foreground the check runs again, and the fresh balance shows the money left.
-        balance.holds = false
-        coordinator.appDidBecomeActive()
+        rig.coordinator.balanceDidChange(holdsBalance = true) // the cached balance, before the spend shows
+        gate.complete(Unit)
         runCurrent()
 
-        assertEquals(2, balance.calls)
-        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.prompts)
     }
 
     @Test
-    fun `A2 row 3 - a check that failed runs again at the next foreground and counts held money`() = runTest {
-        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
-        coordinator.openOwner()
-        val balance = BalanceCheck(holds = null)
-        coordinator.setBalanceCheck(balance.check)
+    fun `item 3 - a check that loads across a new hold drops its answer`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val first = assertNotNull(rig.coordinator.beginHold("r1"))
+        first.paid()
+        first.release()
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        val gate = CompletableDeferred<Unit>().also { rig.source.balanceGate = it }
+        passCheckDelay()
 
-        coordinator.beginDirectPayment()
-        coordinator.balanceDidChange(holdsBalance = true)
-        coordinator.endDirectPayment()
-        passTail()
-        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
-
-        balance.holds = true
-        coordinator.appDidBecomeActive()
+        assertNotNull(rig.coordinator.beginHold("r2")) // a second payment starts while it loads
+        gate.complete(Unit)
         runCurrent()
 
-        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records[owner])
-
-        // Once answered, later foregrounds check nothing.
-        coordinator.appDidBecomeActive()
-        runCurrent()
-        assertEquals(2, balance.calls)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertTrue(rig.held)
+        assertEquals(listOf("r2"), rig.coordinator.state.value.holds.filter { it.isOpen }.map { it.requestId })
     }
 
     @Test
-    fun `switching accounts ends a direct payment's hold`() = runTest {
-        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
-        store.records["other"] = AccessKeyBackupRecord.Required
-        coordinator.openOwner()
-        coordinator.setBalanceCheck(BalanceCheck(holds = true).check)
+    fun `item 3 - a check for one account does not fund the next`() = runTest {
+        val rig = rig()
+        rig.store.records["other"] = AccessKeyBackupRecord.Required
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.paid()
+        hold.release()
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        val gate = CompletableDeferred<Unit>().also { rig.source.balanceGate = it }
+        passCheckDelay()
 
-        coordinator.beginDirectPayment()
-        coordinator.open("other")
-        coordinator.balanceDidChange(holdsBalance = true)
+        rig.coordinator.open("other")
+        gate.complete(Unit)
+        runCurrent()
 
-        assertEquals(AccessKeyBackupRecord.RequiredFunded, store.records["other"])
-        assertEquals(AccessKeyBackupRecord.Required, store.records[owner])
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertEquals(AccessKeyBackupRecord.Required, rig.store.records["other"])
+        assertEquals(AccessKeyBackupRecord.Required, rig.store.records[owner])
+        assertFalse(rig.prompts)
+    }
+
+    @Test
+    fun `row 3a - a payment resumed after a kill does not prompt`() = runTest {
+        val rig = rig()
+        rig.launch()
+        assertNotNull(rig.coordinator.beginHold("r1")).anchor()
+        rig.holds.pendingTopUps += "r1"
+
+        rig.kill()
+        rig.launch()
+        rig.coordinator.balanceDidChange(holdsBalance = true) // the top-up, seen at launch
+        assertTrue(rig.held)
+
+        val resumed = assertNotNull(rig.coordinator.beginHold("r1"))
+        resumed.anchor()
+        rig.holds.pendingTopUps -= "r1"
+        resumed.paid()
+        resumed.release()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.prompts)
+    }
+
+    @Test
+    fun `row 3b - a kill after the charge holds while the outcome is unknown, then prompts on money`() = runTest {
+        val rig = rig()
+        rig.launch()
+        assertNotNull(rig.coordinator.beginHold("r1")).anchor()
+        rig.holds.pendingTopUps += "r1"
+
+        rig.kill()
+        rig.launch()
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+        pass(30.minutes)
+        assertTrue(rig.held)
+        assertFalse(rig.prompts)
+
+        // The request expired unpaid, and the top-up is still in the wallet.
+        rig.source.facts["r1"] = RequestFacts(IntentStatus.Ok, payerRecordPaid = false, RequestState.Expired)
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        rig.coordinator.requestDidRefresh("r1")
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3b - a kill after the charge does not prompt once the payment is found paid`() = runTest {
+        val rig = rig()
+        rig.launch()
+        assertNotNull(rig.coordinator.beginHold("r1")).anchor()
+        rig.holds.pendingTopUps += "r1"
+
+        rig.kill()
+        rig.source.facts["r1"] = RequestFacts(IntentStatus.AlreadyPaid, payerRecordPaid = true, RequestState.Open)
+        rig.launch()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.held)
+        assertFalse(rig.prompts)
+    }
+
+    @Test
+    fun `row 3c - a transfer received and spent during the hold prompts once it resolves`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        rig.coordinator.balanceDidChange(holdsBalance = true) // a friend's transfer
+        rig.coordinator.balanceDidChange(holdsBalance = false) // spent on the request
+        rig.source.feed = listOf(
+            FeedItem(FeedKind.DepositedCrypto, FeedState.Completed, timestampSeconds = 0, afterCursor = true),
+            FeedItem(FeedKind.ReceivedCrypto, FeedState.Completed, timestampSeconds = 0, afterCursor = true),
+        )
+        hold.paid()
+        hold.release()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3d - a send that timed out and lands within ten minutes does not prompt`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+        hold.release() // the send timed out: no outcome
+
+        pass(4.minutes)
+        rig.source.facts["r1"] = RequestFacts(IntentStatus.Ok, payerRecordPaid = true, RequestState.Open)
+        rig.coordinator.balanceDidChange(holdsBalance = false)
+        assertTrue(rig.held)
+
+        pass(AccessKeyFunding.HoldTimeout)
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.prompts)
+        assertFalse(rig.held)
+    }
+
+    @Test
+    fun `row 3e - a failed payment's top-up prompts ten minutes after the last Pay tap, at the next safe screen`() = runTest {
+        val rig = rig()
+        rig.launch(safeScreen = false)
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        hold.release() // the send failed; the request stays open
+
+        pass(AccessKeyFunding.HoldTimeout - 1.seconds)
+        assertTrue(rig.held)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+
+        pass(2.seconds)
+        passCheckDelay()
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertFalse(rig.prompts) // a sheet is still open
+
+        rig.coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `item 9 - a hold whose server calls fail times out at its deadline`() = runTest {
+        val rig = rig()
+        rig.launch()
+        assertNotNull(rig.coordinator.beginHold("r1")).release()
+        rig.source.factsFail = true
+        rig.source.balances[owner] = listOf(5_000_000uL)
+
+        pass(AccessKeyFunding.HoldTimeout + 1.seconds)
+        assertEquals(AccessKeyFunding.Resolution.TimedOut, rig.holds.of(owner).single().resolution)
+        passCheckDelay()
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+    }
+
+    @Test
+    fun `row 3f - a stale screen on another account does not end the new account's hold`() = runTest {
+        val rig = rig()
+        rig.store.records["other"] = AccessKeyBackupRecord.Required
+        rig.launch()
+        val onA = assertNotNull(rig.coordinator.beginHold("r1"))
+
+        rig.coordinator.open("other")
+        val onB = assertNotNull(rig.coordinator.beginHold("r2"))
+        rig.source.balances["other"] = listOf(5_000_000uL)
+        onA.paid()
+        onA.release()
+        passCheckDelay()
+
+        assertTrue(rig.held)
+        assertTrue(rig.coordinator.state.value.holds.single().isOpen)
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.prompts)
+        onB.release()
+    }
+
+    @Test
+    fun `item 5 - a stale screen on the same request does not end the newer hold`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val older = assertNotNull(rig.coordinator.beginHold("r1"))
+        val newer = assertNotNull(rig.coordinator.beginHold("r1"))
+
+        older.charged(AccessKeyFunding.Charge.Cancelled)
+        older.paid()
+        older.release()
+        passCheckDelay()
+
+        assertTrue(rig.held)
+        assertTrue(rig.coordinator.state.value.holds.single().isOpen)
+        newer.paid()
+        newer.release()
+        passCheckDelay()
+        assertFalse(rig.held)
+    }
+
+    @Test
+    fun `row 3g - a check whose fetch failed reruns at the next foreground and prompts if funded`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.paid()
+        hold.release()
+        rig.source.balances[owner] = null
+        passCheckDelay()
+        assertTrue(rig.coordinator.state.value.isHoldCheckOwed)
+        assertEquals(1, rig.holds.of(owner).size)
+
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+        assertTrue(rig.holds.of(owner).isEmpty())
+    }
+
+    @Test
+    fun `item 6 - a check whose write failed stays owed and keeps its holds`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.paid()
+        hold.release()
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        rig.store.failWrites = true
+        passCheckDelay()
+
+        assertTrue(rig.coordinator.state.value.isHoldCheckOwed)
+        assertEquals(1, rig.holds.of(owner).size)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+
+        rig.store.failWrites = false
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.store.records[owner])
+        assertTrue(rig.prompts)
+        assertTrue(rig.holds.of(owner).isEmpty())
+    }
+
+    @Test
+    fun `row 3h - a holding worth less than a cent funds the account when the hold ends`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        rig.source.balances[owner] = listOf(0uL, 1uL)
+        hold.paid()
+        hold.release()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3i - a top-up left by a failed send prompts after a relaunch past the deadline`() = runTest {
+        val rig = rig()
+        rig.launch(safeScreen = false)
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        rig.holds.pendingTopUps += "r1"
+        hold.anchor() // the top-up landed
+        rig.holds.pendingTopUps -= "r1"
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        hold.release() // the send failed
+
+        rig.kill()
+        pass(15.minutes)
+        rig.launch(safeScreen = false)
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertFalse(rig.prompts)
+        rig.coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3j - a second Pay tap restarts the ten minutes`() = runTest {
+        val rig = rig()
+        rig.launch()
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        val first = assertNotNull(rig.coordinator.beginHold("r1"))
+        first.anchor()
+        first.release() // failed
+
+        pass(8.minutes)
+        val second = assertNotNull(rig.coordinator.holdIfOpen("r1"))
+        second.release() // failed again
+
+        pass(AccessKeyFunding.HoldTimeout - 1.seconds)
+        assertTrue(rig.held)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+
+        pass(2.seconds)
+        passCheckDelay()
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+    }
+
+    @Test
+    fun `row 3k - a payment resumed thirty minutes after a kill does not prompt`() = runTest {
+        val rig = rig()
+        rig.launch()
+        assertNotNull(rig.coordinator.beginHold("r1")).anchor()
+        rig.holds.pendingTopUps += "r1"
+
+        rig.kill()
+        pass(30.minutes)
+        rig.source.balances[owner] = listOf(5_000_000uL) // landed while the app was dead
+        rig.launch()
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+        passCheckDelay()
+        assertTrue(rig.held)
+
+        val resumed = assertNotNull(rig.coordinator.beginHold("r1"))
+        resumed.anchor()
+        rig.holds.pendingTopUps -= "r1"
+        rig.source.balances[owner] = listOf(0uL)
+        resumed.paid()
+        resumed.release()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.prompts)
+    }
+
+    @Test
+    fun `row 3l - a top-up that takes twelve minutes then sends does not prompt`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.holds.pendingTopUps += "r1"
+
+        pass(12.minutes)
+        assertTrue(rig.held)
+        hold.anchor() // landed
+        rig.holds.pendingTopUps -= "r1"
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+        rig.coordinator.balanceDidChange(holdsBalance = false)
+        hold.paid()
+        hold.release()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.prompts)
+    }
+
+    @Test
+    fun `row 3m - a pending prompt still shows after a payment empties the wallet`() = runTest {
+        val rig = rig()
+        rig.launch(safeScreen = false)
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        hold.release()
+        pass(AccessKeyFunding.HoldTimeout + 1.seconds)
+        passCheckDelay()
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+
+        // Pay again from the balance the top-up left, which empties it.
+        rig.coordinator.holdIfOpen("r1")?.paid()
+        rig.coordinator.beginHold("r1")?.paid()
+        rig.coordinator.balanceDidChange(holdsBalance = false)
+        passCheckDelay()
+        rig.coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3n - a hold restored past its deadline resolves as paid when the server says so`() = runTest {
+        val rig = rig()
+        rig.launch()
+        assertNotNull(rig.coordinator.beginHold("r1")).anchor()
+
+        rig.kill()
+        pass(20.minutes)
+        rig.source.facts["r1"] = RequestFacts(IntentStatus.AlreadyPaid, payerRecordPaid = false, RequestState.Open)
+        rig.launch()
+        runCurrent()
+
+        assertEquals(AccessKeyFunding.Resolution.Paid, rig.holds.of(owner).single().resolution)
     }
 }

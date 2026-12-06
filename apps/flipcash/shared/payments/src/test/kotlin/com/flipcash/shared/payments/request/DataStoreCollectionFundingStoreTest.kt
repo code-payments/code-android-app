@@ -3,6 +3,9 @@ package com.flipcash.shared.payments.request
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.flipcash.app.core.backup.AccessKeyFunding.Charge
+import com.flipcash.app.core.backup.AccessKeyFunding.Resolution
+import com.flipcash.app.core.backup.AccessKeyHoldRecord
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.core.ID
 import com.getcode.solana.keys.Mint
@@ -14,6 +17,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -125,5 +129,47 @@ class DataStoreCollectionFundingStoreTest {
         owner.value = "bb02"
         assertNull(store.lastPaid().first())
         assertTrue(store.legs(requestId).isEmpty())
+    }
+
+    // Access Key holds (item 7): kept beside the pending top-ups, restored at launch.
+
+    private val hexRequest = "04".repeat(32)
+
+    @Test
+    fun `holds read back whole, per account`() = runTest {
+        val open = AccessKeyHoldRecord(hexRequest, startedAtMillis = 1_000, anchorAtMillis = 2_000, cursor = "a|b")
+        val resolved = AccessKeyHoldRecord(
+            requestId = "05".repeat(32),
+            startedAtMillis = 3_000,
+            anchorAtMillis = 4_000,
+            cursor = null,
+            charge = Charge.Declined,
+            paid = true,
+            resolution = Resolution.NotCharged,
+        )
+        store.putHold("aa01", open)
+        store.putHold("aa01", resolved)
+        store.putHold("bb02", open.copy(startedAtMillis = 9))
+
+        assertEquals(setOf(open, resolved), store.holds("aa01").toSet())
+        assertEquals(listOf(open.copy(startedAtMillis = 9)), store.holds("bb02"))
+
+        store.removeHold("aa01", hexRequest)
+        assertEquals(listOf(resolved), store.holds("aa01"))
+    }
+
+    @Test
+    fun `a hold sees the pending top-up for its request`() = runTest {
+        assertFalse(store.hasPendingTopUp("aa01", hexRequest))
+
+        store.putPendingTopUp(requestId, PendingTopUpRecord("order-1", 500, 0, first.from))
+
+        assertTrue(store.hasPendingTopUp("aa01", hexRequest))
+        assertFalse(store.hasPendingTopUp("aa01", "05".repeat(32)))
+    }
+
+    @Test
+    fun `a hold for an account that is not signed in counts its top-up as pending`() = runTest {
+        assertTrue(store.hasPendingTopUp("bb02", hexRequest))
     }
 }
