@@ -782,13 +782,9 @@ internal class RequestPayFlow(
         if (offer !is DepositOffer.Covered && overSendLimit(found.amount)) {
             // A deposit can't make a payment over the per-transaction limit payable, so don't solicit
             // one: say why, on the alert that carries Pay Another Way when the DM can open (no
-            // method sheet over it). With no DM to offer, the alert has OK only and the legacy path
-            // runs and meets the same limit check.
-            if (!another) {
-                present(PayBlock.OverSendLimit)
-                return MethodChoice.None
-            }
-            presentSendLimitWithPayAnotherWay(found.request)
+            // method sheet over it), or with OK alone when there is nobody to message. Either way the
+            // alert is the answer: nothing else opens, so no second alert follows on the same tap.
+            presentSendLimit(found.request)
             return MethodChoice.Alerted
         }
         val method: PaymentMethod? = when (offer) {
@@ -830,25 +826,32 @@ internal class RequestPayFlow(
     private sealed interface MethodChoice {
         data object None : MethodChoice
         data class Sheet(val method: PaymentMethod) : MethodChoice
-        /** The send-limit alert is up with Pay Another Way on it; nothing else opens. */
+        /** The send-limit alert is up (with Pay Another Way when the DM can open); nothing else opens. */
         data object Alerted : MethodChoice
     }
 
     /**
-     * "Transaction Limit Reached" with Pay Another Way beside OK: a deposit can't make the payment
-     * payable, so the way out is the requester's DM, the same one the method sheet's row opens.
+     * "Transaction Limit Reached", the one alert every pay path shows. When [request]'s requester
+     * can be messaged the actions are Pay Another Way (the same DM the method sheet's row opens) and
+     * Not Now; with nobody to message, OK alone.
      */
-    private fun presentSendLimitWithPayAnotherWay(request: PaymentRequest) {
+    private fun presentSendLimit(request: PaymentRequest?) {
+        val title = resources.getString(R.string.error_title_sendLimitReached)
+        val message = resources.getString(R.string.error_description_sendLimitReached)
+        if (request == null || !PayAnotherWay.canMessage(request)) {
+            BottomBarManager.showAlert(title, message)
+            return
+        }
         BottomBarManager.showAlert(
-            title = resources.getString(R.string.error_title_sendLimitReached),
-            message = resources.getString(R.string.error_description_sendLimitReached),
+            title = title,
+            message = message,
             actions = listOf(
                 BottomBarAction(
                     text = resources.getString(R.string.action_payAnotherWay),
                     style = BottomBarManager.BottomBarButtonStyle.Filled,
                 ) { openPayAnotherWay(request, requesterName(request.creator)) },
                 BottomBarAction(
-                    text = resources.getString(R.string.action_ok),
+                    text = resources.getString(R.string.action_notNow),
                     style = BottomBarManager.BottomBarButtonStyle.Text,
                 ) {},
             ),
@@ -1051,10 +1054,7 @@ internal class RequestPayFlow(
             // A share is a fixed amount, so the way out is another currency, not a smaller amount.
             message = R.string.description_insufficientBalanceToPayRequest,
         )
-        PayBlock.OverSendLimit -> BottomBarManager.showAlert(
-            resources.getString(R.string.error_title_sendLimitReached),
-            resources.getString(R.string.error_description_sendLimitReached),
-        )
+        PayBlock.OverSendLimit -> presentSendLimit(ready?.request)
     }
 
     /** Why a top-up couldn't start, as the Add Cash screen says it (SwapViewModel's purchase gates). */

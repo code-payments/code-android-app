@@ -352,6 +352,130 @@ class PaymentMethodGateTest {
     private fun labelActions() {
         every { resources.getString(R.string.action_payAnotherWay) } returns "Pay Another Way"
         every { resources.getString(R.string.action_ok) } returns "OK"
+        every { resources.getString(R.string.action_notNow) } returns "Not Now"
+    }
+
+    /** A request whose requester can be messaged, and one with nobody to message. */
+    private fun withDm() = ready(real = collectionRequest(List<Byte>(16) { 1 }, ChatId(ByteArray(32) { 3 })))
+
+    private fun withoutDm() = ready(
+        real = mockk(relaxed = true) {
+            every { id } returns REQUEST_ID
+            every { collection } returns mockk(relaxed = true)
+            every { groupChatId } returns null
+        },
+    )
+
+    /** Balances that cover the request, so the swipe reaches the send-limit check. */
+    private fun balancesCover() {
+        every { payments.planCollection(any(), any()) } returns planCollectionFunding(
+            amountMicros = 10_000_000,
+            minorDigits = 2,
+            minTopUpMicros = 5_000_000,
+            dollarsId = DOLLARS,
+            selected = null,
+            lastPaid = null,
+            balances = listOf(FundingBalance(DOLLARS, 10_000_000, 0)),
+        )
+    }
+
+    private fun assertLimitAlertWithDm(f: RequestPayFlow) {
+        val alert = BottomBarManager.messages.value.single()
+        assertEquals(listOf("Pay Another Way", "Not Now"), alert.actions.map { it.text.toString() })
+        alert.actions.first().onClick()
+        assertEquals("Maya Lin", (screens.single() as AppRoute.Messaging.PendingDm).recipientName)
+        assertNull(f.state.value.paymentMethod)
+    }
+
+    @Test
+    fun `Add and Pay over the send limit with a DM offers Pay Another Way and Not Now`() {
+        labelActions()
+        withDm()
+        every { payer.onRampIsOff() } returns false
+        sendLimit(next = 5.0)
+        val f = flow(requesterName = { "Maya Lin" })
+        f.start(REQUEST_ID, fund = true)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+
+        f.onAddAndPay()
+
+        assertLimitAlertWithDm(f)
+    }
+
+    @Test
+    fun `Add and Pay over the send limit with no DM shows OK only`() {
+        labelActions()
+        withoutDm()
+        every { payer.onRampIsOff() } returns false
+        sendLimit(next = 5.0)
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+
+        f.onAddAndPay()
+
+        assertEquals(listOf(BottomBarAction.Ok), BottomBarManager.messages.value.single().actions)
+        assertTrue(screens.isEmpty())
+    }
+
+    @Test
+    fun `the swipe over the send limit with a DM offers Pay Another Way and Not Now`() {
+        labelActions()
+        withDm()
+        balancesCover()
+        every { payer.onRampIsOff() } returns false
+        sendLimit(next = 5.0)
+        val f = flow(requesterName = { "Maya Lin" })
+        f.start(REQUEST_ID, fund = true)
+
+        f.confirm()
+
+        assertLimitAlertWithDm(f)
+    }
+
+    @Test
+    fun `the swipe over the send limit with no DM shows OK only`() {
+        labelActions()
+        withoutDm()
+        balancesCover()
+        every { payer.onRampIsOff() } returns false
+        sendLimit(next = 5.0)
+        val f = flow()
+        f.start(REQUEST_ID, fund = true)
+
+        f.confirm()
+
+        assertEquals(listOf(BottomBarAction.Ok), BottomBarManager.messages.value.single().actions)
+    }
+
+    /** The first alert already said it: the same tap must not fall through to a second one. */
+    @Test
+    fun `a direct top-up-only pay over the send limit with no DM shows one alert`() {
+        labelActions()
+        withoutDm()
+        every { payer.onRampIsOff() } returns true
+        sendLimit(next = 5.0)
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true, direct = true)
+
+        assertEquals(1, BottomBarManager.messages.value.size)
+        assertEquals(listOf(BottomBarAction.Ok), BottomBarManager.messages.value.single().actions)
+        assertFalse(f.state.value.open)
+        assertFalse(f.state.value.preparing)
+    }
+
+    @Test
+    fun `a non-direct pay over the send limit with no DM leaves no sheet open behind the alert`() {
+        labelActions()
+        withoutDm()
+        every { payer.onRampIsOff() } returns true
+        sendLimit(next = 5.0)
+        val f = flow()
+
+        f.start(REQUEST_ID, fund = true)
+
+        assertEquals(1, BottomBarManager.messages.value.size)
+        assertFalse(f.state.value.open)
     }
 
     @Test
@@ -366,7 +490,7 @@ class PaymentMethodGateTest {
 
         assertNull(f.state.value.paymentMethod)
         val alert = BottomBarManager.messages.value.single()
-        assertEquals(listOf("Pay Another Way", "OK"), alert.actions.map { it.text.toString() })
+        assertEquals(listOf("Pay Another Way", "Not Now"), alert.actions.map { it.text.toString() })
         assertTrue(screens.isEmpty())
         alert.actions.first().onClick()
         assertEquals("Maya Lin", (screens.single() as AppRoute.Messaging.PendingDm).recipientName)
