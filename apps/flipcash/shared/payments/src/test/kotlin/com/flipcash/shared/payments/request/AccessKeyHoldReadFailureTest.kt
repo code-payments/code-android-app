@@ -5,12 +5,14 @@ import androidx.datastore.preferences.core.Preferences
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.backup.AccessKeyBackupRecord
 import com.flipcash.app.core.backup.AccessKeyBackupStore
+import com.flipcash.app.core.backup.KeptTopUp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
@@ -44,6 +46,20 @@ class AccessKeyHoldReadFailureTest {
     @Test
     fun `a holds read that fails throws instead of reading as no holds`() = runTest {
         assertFailsWith<IOException> { store.holds(owner) }
+    }
+
+    @Test
+    fun `a kept top-up that can't be read stays pending instead of reading as none`() = runTest {
+        val check = KeptTopUpCheck(
+            signedInOwner = { owner },
+            store = store,
+            locks = CollectionTopUpLocks(),
+            dollarsMicros = { error("the balance is never fetched for a record that wasn't read") },
+            orderFailed = { error("the order is never looked up for a record that wasn't read") },
+            now = { 0L },
+        )
+
+        assertEquals(KeptTopUp.Pending, check.check(owner, requestId = "0a0b"))
     }
 
     @Test

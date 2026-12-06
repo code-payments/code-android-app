@@ -63,7 +63,7 @@ internal class KeptTopUpCheck internal constructor(
     }
 
     private suspend fun settle(owner: String, id: ID): KeptTopUp {
-        val record = store.pendingTopUp(id)
+        val record = store.readPendingTopUp(id)
         // The store reads the signed-in account's records, so a switch mid-read says nothing about this one.
         if (!signedIn(owner)) return KeptTopUp.Pending
         record ?: return KeptTopUp.None

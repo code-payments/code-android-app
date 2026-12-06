@@ -32,7 +32,7 @@ class KeptTopUpCheckTest {
         val topUps = mutableMapOf<ID, PendingTopUpRecord>()
         var clearFails = false
 
-        override suspend fun pendingTopUp(requestId: ID): PendingTopUpRecord? {
+        override suspend fun readPendingTopUp(requestId: ID): PendingTopUpRecord? {
             hangAt(Await.Read)
             return topUps[requestId]
         }

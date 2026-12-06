@@ -72,6 +72,13 @@ interface CollectionFundingStore {
 
     /** The top-up ordered for [requestId] whose outcome isn't known yet, or null. [clear] keeps it. */
     suspend fun pendingTopUp(requestId: ID): PendingTopUpRecord?
+
+    /**
+     * As [pendingTopUp], but a store that can't be read throws instead of answering null, so an
+     * Access Key hold never takes an unread record for "no top-up".
+     */
+    suspend fun readPendingTopUp(requestId: ID): PendingTopUpRecord?
+
     suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord)
     suspend fun clearPendingTopUp(requestId: ID)
 
@@ -135,6 +142,11 @@ internal class DataStoreCollectionFundingStore(
     override suspend fun pendingTopUp(requestId: ID): PendingTopUpRecord? {
         val owner = currentOwner() ?: return null
         return data.first()[topUpKey(owner, requestId)]?.let(::decodeTopUp)
+    }
+
+    override suspend fun readPendingTopUp(requestId: ID): PendingTopUpRecord? {
+        val owner = currentOwner() ?: return null
+        return dataStore.data.first()[topUpKey(owner, requestId)]?.let(::decodeTopUp)
     }
 
     override suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord) {
