@@ -470,39 +470,21 @@ class AccessKeyBackupCoordinator(
                     }
                 }
             }
-            latest.holds.forEach { hold ->
-                try {
-                    holdStore.removeHold(owner, hold.requestId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Left behind, it reruns this check at the next launch, which lands the same way.
-                }
-            }
+            // A hold left behind reruns this check at the next launch, which lands the same way.
+            latest.holds.forEach { hold -> fetch { holdStore.removeHold(owner, hold.requestId) } }
             putState(generation) {
                 evaluate(it.copy(record = record, holds = emptyList(), isHoldCheckOwed = false))
             }
         }
     }
 
-    /** Reads [owner]'s stored holds; none when the read fails. */
-    private suspend fun readHolds(owner: String): List<AccessKeyHoldRecord> = try {
-        holdStore.holds(owner)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        emptyList()
-    }
+    /** Reads [owner]'s stored holds; none when the read fails or doesn't answer. */
+    private suspend fun readHolds(owner: String): List<AccessKeyHoldRecord> =
+        fetch { holdStore.holds(owner) } ?: emptyList()
 
-    /** Stores [hold]; false when the store failed. */
-    private suspend fun persist(owner: String, hold: AccessKeyHoldRecord): Boolean = try {
-        holdStore.putHold(owner, hold)
-        true
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        false
-    }
+    /** Stores [hold]; false when the store failed or didn't answer. */
+    private suspend fun persist(owner: String, hold: AccessKeyHoldRecord): Boolean =
+        fetch { holdStore.putHold(owner, hold); true } ?: false
 
     /** Puts [hold] in place of its request's, if [generation] is still open. Call under [holdLock]. */
     private fun replaceHold(generation: Int, hold: AccessKeyHoldRecord, bumpEpoch: Boolean): Boolean =
@@ -557,7 +539,10 @@ class AccessKeyBackupCoordinator(
         /** How long after the last open hold resolves the end-of-hold check runs (step 4). */
         val HoldCheckDelay: Duration = 10.seconds
 
-        /** How long a hold's server call may take before it counts as failed. */
+        /**
+         * How long a hold's server or store call may take before it counts as failed. Store calls
+         * run under the hold lock, so an unbounded one would stall the next payment's hold.
+         */
         val FetchTimeout: Duration = 15.seconds
     }
 
@@ -623,15 +608,9 @@ class AccessKeyBackupCoordinator(
         owner?.let { scope.launch { store.overwrite(it, record) } }
     }
 
-    /** Stores [record]; false when the store failed. */
-    private suspend fun write(owner: String, record: AccessKeyBackupRecord): Boolean = try {
-        store.write(owner, record)
-        true
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        false
-    }
+    /** Stores [record]; false when the store failed or didn't answer. */
+    private suspend fun write(owner: String, record: AccessKeyBackupRecord): Boolean =
+        fetch { store.write(owner, record); true } ?: false
 
     private fun evaluate(state: State): State {
         if (state.isPresenting) return state

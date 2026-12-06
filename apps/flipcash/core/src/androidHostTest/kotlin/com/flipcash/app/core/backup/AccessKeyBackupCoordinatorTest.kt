@@ -13,6 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -561,17 +562,28 @@ class AccessKeyBackupCoordinatorTest {
         val stored = mutableMapOf<String, MutableMap<String, AccessKeyHoldRecord>>()
         val pendingTopUps = mutableSetOf<String>()
 
-        override suspend fun holds(owner: String) = stored[owner].orEmpty().values.toList()
+        /** Every call suspends until cancelled, as a wedged disk would. */
+        var hang = false
+
+        override suspend fun holds(owner: String): List<AccessKeyHoldRecord> {
+            if (hang) awaitCancellation()
+            return stored[owner].orEmpty().values.toList()
+        }
 
         override suspend fun putHold(owner: String, hold: AccessKeyHoldRecord) {
+            if (hang) awaitCancellation()
             stored.getOrPut(owner) { mutableMapOf() }[hold.requestId] = hold
         }
 
         override suspend fun removeHold(owner: String, requestId: String) {
+            if (hang) awaitCancellation()
             stored[owner]?.remove(requestId)
         }
 
-        override suspend fun hasPendingTopUp(owner: String, requestId: String) = requestId in pendingTopUps
+        override suspend fun hasPendingTopUp(owner: String, requestId: String): Boolean {
+            if (hang) awaitCancellation()
+            return requestId in pendingTopUps
+        }
 
         fun of(owner: String) = stored[owner].orEmpty().values.toList()
     }
@@ -586,17 +598,27 @@ class AccessKeyBackupCoordinatorTest {
         /** Holds the balance fetch open, to check what happens while a check loads. */
         var balanceGate: CompletableDeferred<Unit>? = null
 
-        override suspend fun feedCursor(owner: String) = "cursor"
+        /** Every call suspends until cancelled, as a server that never answers would. */
+        var hang = false
+
+        override suspend fun feedCursor(owner: String): String {
+            if (hang) awaitCancellation()
+            return "cursor"
+        }
 
         override suspend fun requestFacts(owner: String, requestId: String): RequestFacts {
+            if (hang) awaitCancellation()
             if (factsFail) throw IllegalStateException("offline")
             return facts[requestId] ?: RequestFacts(IntentStatus.Ok, payerRecordPaid = false, RequestState.Open)
         }
 
-        override suspend fun feedSince(owner: String, cursor: String?) =
-            feed?.let { FeedPage(cursorKnown = cursor != null, items = it) }
+        override suspend fun feedSince(owner: String, cursor: String?): FeedPage? {
+            if (hang) awaitCancellation()
+            return feed?.let { FeedPage(cursorKnown = cursor != null, items = it) }
+        }
 
         override suspend fun balances(owner: String): List<ULong>? {
+            if (hang) awaitCancellation()
             balanceGate?.await()
             return if (owner in balances) balances[owner] else listOf(0uL)
         }
@@ -1099,5 +1121,76 @@ class AccessKeyBackupCoordinatorTest {
         runCurrent()
 
         assertEquals(AccessKeyFunding.Resolution.Paid, rig.holds.of(owner).single().resolution)
+    }
+
+    // Item 9: a timeout bounds every await in what it covers, so each of these never answers.
+
+    @Test
+    fun `item 9 - a hold whose server calls never answer still times out and leaves the check owed`() = runTest {
+        val rig = rig()
+        rig.launch()
+        rig.source.hang = true
+        // The cursor fetch never answers either: the hold starts without one.
+        val begun = async { rig.coordinator.beginHold("r1") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertNotNull(begun.await()).release()
+
+        pass(AccessKeyFunding.HoldTimeout + 1.seconds)
+        pass(AccessKeyBackupCoordinator.FetchTimeout * 2)
+        assertEquals(AccessKeyFunding.Resolution.TimedOut, rig.holds.of(owner).single().resolution)
+
+        passCheckDelay()
+        pass(AccessKeyBackupCoordinator.FetchTimeout * 2)
+        assertTrue(rig.coordinator.state.value.isHoldCheckOwed)
+
+        rig.source.hang = false
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+    }
+
+    @Test
+    fun `item 9 - a hold store that never answers does not stop the next payment's hold`() = runTest {
+        val rig = rig()
+        rig.launch()
+        rig.holds.hang = true
+
+        val begun = async { rig.coordinator.beginHold("r1") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(begun.isCompleted, "beginHold waited on a store write that never answers")
+        val hold = assertNotNull(begun.await())
+        val paid = async { hold.paid() }
+        // Two bounded writes: the paid flag, then the hold's resolution.
+        pass(AccessKeyBackupCoordinator.FetchTimeout * 2 + 1.seconds)
+        assertTrue(paid.isCompleted, "paid() waited on a store write that never answers")
+        hold.release()
+
+        // The end-of-hold check's removes never answer either; the next hold still starts.
+        passCheckDelay()
+        pass(AccessKeyBackupCoordinator.FetchTimeout * 2)
+        val next = async { rig.coordinator.beginHold("r2") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(next.isCompleted, "beginHold waited behind a check stuck on the store")
+    }
+
+    @Test
+    fun `item 9 - a record write that never answers leaves the check owed`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.paid()
+        hold.release()
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        rig.store.gate = CompletableDeferred()
+
+        passCheckDelay()
+        pass(AccessKeyBackupCoordinator.FetchTimeout * 2)
+        assertTrue(rig.coordinator.state.value.isHoldCheckOwed, "the check is still waiting on the write")
+        assertEquals(1, rig.holds.of(owner).size)
+
+        val next = async { rig.coordinator.beginHold("r2") }
+        runCurrent()
+        assertTrue(next.isCompleted, "beginHold waited behind the stuck write")
     }
 }
