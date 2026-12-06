@@ -381,6 +381,17 @@ private fun Preview_Buffered() {
 @Preview
 @PreviewWrapper(FlipcashThemeWrapper::class)
 @Composable
+private fun Preview_NoRate() {
+    UsdcDepositContent(
+        state = previewState(),
+        onBack = {},
+        onCopy = {},
+    )
+}
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
 private fun Preview_Money() {
     UsdcDepositContent(
         state = previewState(isMoney = true),

@@ -153,6 +153,19 @@ private fun Preview_Starting() {
 @Preview
 @PreviewWrapper(FlipcashThemeWrapper::class)
 @Composable
+private fun Preview_Started() {
+    PendingDmContent(
+        recipientName = "Maya",
+        state = PendingDmStart.State.Started,
+        text = rememberTextFieldState(previewDraft),
+        onBack = {},
+        onSend = {},
+    )
+}
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
 private fun Preview_NotDelivered() {
     PendingDmContent(
         recipientName = "Maya",
