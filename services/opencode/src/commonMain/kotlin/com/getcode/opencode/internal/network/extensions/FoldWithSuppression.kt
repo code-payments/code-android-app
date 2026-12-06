@@ -25,7 +25,12 @@ fun <T, R> Result<T>.foldWithSuppression(
     }
 )
 
+/**
+ * Status has no equals, so the code is compared, not the instance. grpc-okhttp puts "Received
+ * Goaway" in the status description and sets no cause.
+ */
 private fun didReceiveGoAway(throwable: Throwable): Boolean =
-    (throwable is StatusException &&
-            throwable.status == Status.UNAVAILABLE &&
+    throwable is StatusException &&
+        throwable.status.code == Status.Code.UNAVAILABLE &&
+        (throwable.status.description?.contains("Goaway") == true ||
             throwable.cause?.message?.contains("Goaway") == true)
