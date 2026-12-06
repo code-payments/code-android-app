@@ -34,6 +34,7 @@ kotlin {
         androidMain.dependencies {
             implementation(project.dependencies.platform(libs.compose.bom))
             implementation(project(":libs:datetime"))
+            implementation(project(":libs:logging"))
             implementation(project(":libs:encryption:ed25519"))
             implementation(project(":libs:encryption:utils"))
             implementation(project(":libs:currency"))

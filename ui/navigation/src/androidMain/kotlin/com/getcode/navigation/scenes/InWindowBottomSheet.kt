@@ -157,6 +157,10 @@ fun InWindowBottomSheet(
  * [com.getcode.navigation.TraySheet] draws (see [TraySheetLayer]). A tap beside the card closes it
  * as the scrim does. Pass [InWindowSheetState.dismiss] as the card's `onClose`, so the X closes it
  * the one way every other close does.
+ *
+ * [showScrim] false draws no scrim and leaves the screen around the card live to touches and
+ * TalkBack, for a tray that asks something while the screen behind it stays in use; a tap there
+ * then reaches the screen rather than closing the tray.
  */
 @Composable
 fun InWindowTraySheet(
@@ -165,6 +169,7 @@ fun InWindowTraySheet(
     modifier: Modifier = Modifier,
     dismissOnScrimTap: Boolean = true,
     gesturesEnabled: Boolean = true,
+    showScrim: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     InWindowSheet(
@@ -174,6 +179,7 @@ fun InWindowTraySheet(
         dismissOnScrimTap = dismissOnScrimTap,
         gesturesEnabled = gesturesEnabled,
         sheetModifier = Modifier,
+        showScrim = showScrim,
     ) { requestClose ->
         TraySheetLayer(
             wrapContent = state.wrapContent,
@@ -192,6 +198,7 @@ private fun InWindowSheet(
     dismissOnScrimTap: Boolean,
     gesturesEnabled: Boolean,
     sheetModifier: Modifier,
+    showScrim: Boolean = true,
     content: @Composable (requestClose: () -> Unit) -> Unit,
 ) {
     val sheet = state.sheet
@@ -214,9 +221,14 @@ private fun InWindowSheet(
     BackHandler(enabled = true, onBack = requestClose)
 
     val scrimColor = CodeTheme.colors.scrim
-    // A dialog: TalkBack leaves out every node this covers, so only the sheet is reachable.
-    Box(modifier = modifier.fillMaxSize().semantics { dialog() }) {
-        Box(
+    // With a scrim, a dialog: TalkBack leaves out every node this covers, so only the sheet is
+    // reachable. Without one the screen behind stays in use, so it stays reachable too.
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (showScrim) Modifier.semantics { dialog() } else Modifier),
+    ) {
+        if (showScrim) Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {

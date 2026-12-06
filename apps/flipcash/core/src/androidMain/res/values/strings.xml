@@ -1430,6 +1430,7 @@
     <string name="action_selectChats">Select Chats</string>
     <string name="action_mute">Mute</string>
     <string name="action_unmute">Unmute</string>
+    <string name="action_gotIt">Got It</string>
     <string name="action_archive">Archive</string>
     <string name="action_unarchive">Unarchive</string>
     <string name="action_closeChatSelection">Close</string>

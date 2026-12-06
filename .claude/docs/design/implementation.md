@@ -28,7 +28,8 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   `ProvideColorScheme(FlipcashDarkColors)` (the scanner, gold bar, tip card, received funds, the
   payment-request card, `TimeToPaySheet`, the group card, the chat camera and media viewer, the
   access key), and the exporters that render them. A module that can't see `FlipcashDarkColors` (`ui/*`) uses
-  `ProvideColorScheme(LocalDarkColorScheme.current)`, as the bottom bar's banner actions do.
+  `ProvideColorScheme(LocalDarkColorScheme.current)`, or reads `LocalDarkColorScheme.current` for one
+  value, as the destructive button's label does.
 - Check a diff with:
   ```bash
   git diff origin/code/cash... -U0 -- '*.kt' ':!ui/theme/**' ':!apps/flipcash/shared/theme/**' \
@@ -144,8 +145,17 @@ From PR 07:
 ### Trays: the card on the sheet seam
 
 - **A tray is a `Tray` / `TrayStack` on a `TraySheet` route or in `InWindowTraySheet`,** never
-  M3 `ModalBottomSheet` and never `BottomBarManager`'s docked card (11 moves that body onto
-  trays). The sheet draws no surface; the card draws its own.
+  M3 `ModalBottomSheet`. The sheet draws no surface; the card draws its own. An alert, error or
+  confirm goes through `BottomBarManager`, which draws it as a tray: don't build one by hand.
+- **A pick that applies a request is select-then-confirm** (Mute, Restrict): `TrayOptionRow`s
+  only select, one CTA applies, `isLoading` while the request runs (the button's gate holds a
+  second tap) and the rows `enabled = false`; the tray closes when the answer is in, not on the
+  tap, and a failure raises the error tray after it. A choice that acts at once (the Add Money
+  picker) is the row alone, with no action bar.
+- **A tray closes by sliding down, and a touch can catch that slide.** Code that hides a tray and
+  then acts (runs a callback, pops a route) retries the hide until it is down and disables the
+  sheet's gestures while closing, as `BottomBarContainer` does; a caught slide otherwise strands
+  the tray.
 - **The detent never animates.** The card reports its taller height at once and its shorter one
   only after `TrayMotion.Resize` settles, and the keyboard lifts the card by an `offset`, outside
   the measure. A change that feeds an animated height into the card's measure, or puts

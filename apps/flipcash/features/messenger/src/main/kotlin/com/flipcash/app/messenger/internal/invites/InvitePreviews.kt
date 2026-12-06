@@ -98,7 +98,7 @@ private fun BottomBarFrame(show: (ResourceHelper) -> Unit) {
         show(resources)
         BottomBarManager.messages.value.last().also { BottomBarManager.clear() }
     }
-    BottomBarView(bottomBarMessage = message, onShown = {}, onClose = {}, onBackPressed = {})
+    BottomBarView(bottomBarMessage = message, onClose = {})
 }
 
 @Composable

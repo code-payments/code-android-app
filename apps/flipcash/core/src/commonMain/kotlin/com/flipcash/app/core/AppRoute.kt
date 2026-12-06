@@ -587,15 +587,15 @@ sealed interface AppRoute : NavKey, Parcelable {
          * chat flow behind it to ask which chat is meant. One route for both keeps the sheet and
          * the mute request in one place.
          *
-         * A [com.getcode.navigation.WrapContentSheet]: five rows at most, and whatever opened it is
-         * where you end up again once one is picked.
+         * A [com.getcode.navigation.TraySheet]: five rows and a confirm at most, and whatever opened
+         * it is where you end up again once one is applied.
          */
         @Serializable
         @Parcelize
         data class MuteChat(val chatId: ChatId, val chatType: ChatType) :
             Messaging,
             com.getcode.navigation.Sheet,
-            com.getcode.navigation.WrapContentSheet
+            com.getcode.navigation.TraySheet
 
         /**
          * The mute sheet for several chats at once, from the chat list's select mode: the duration
@@ -607,7 +607,7 @@ sealed interface AppRoute : NavKey, Parcelable {
         data class MuteChats(val chatIds: List<ChatId>, val chatTypes: List<ChatType>) :
             Messaging,
             com.getcode.navigation.Sheet,
-            com.getcode.navigation.WrapContentSheet
+            com.getcode.navigation.TraySheet
 
         /**
          * How long to silence [userId] in the group [chatId]. Carries the words the sheet shows
@@ -623,7 +623,7 @@ sealed interface AppRoute : NavKey, Parcelable {
             val groupTitle: String,
         ) : Messaging,
             com.getcode.navigation.Sheet,
-            com.getcode.navigation.WrapContentSheet
+            com.getcode.navigation.TraySheet
 
         /**
          * Where a share from another app picks the conversation it goes to. Opened by the app
@@ -665,14 +665,14 @@ sealed interface AppRoute : NavKey, Parcelable {
 
         /**
          * What end-to-end encryption covers in a DM, opened from the DM profile's footer. A
-         * [com.getcode.navigation.WrapContentSheet], for the reason [MuteChat] is one.
+         * [com.getcode.navigation.TraySheet], for the reason [MuteChat] is one.
          */
         @Serializable
         @Parcelize
         data object E2eeDmInfo :
             Messaging,
             com.getcode.navigation.Sheet,
-            com.getcode.navigation.WrapContentSheet
+            com.getcode.navigation.TraySheet
 
         /** The group counterpart of [E2eeDmInfo], opened from Group Info's footer. */
         @Serializable
@@ -680,7 +680,7 @@ sealed interface AppRoute : NavKey, Parcelable {
         data object E2eeGroupInfo :
             Messaging,
             com.getcode.navigation.Sheet,
-            com.getcode.navigation.WrapContentSheet
+            com.getcode.navigation.TraySheet
 
         /** [E2eeGroupInfo] for a private group, which is end-to-end encrypted (node 11210:71). */
         @Serializable
@@ -688,7 +688,7 @@ sealed interface AppRoute : NavKey, Parcelable {
         data object E2eePrivateGroupInfo :
             Messaging,
             com.getcode.navigation.Sheet,
-            com.getcode.navigation.WrapContentSheet
+            com.getcode.navigation.TraySheet
     }
 
     @Serializable

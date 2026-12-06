@@ -15,6 +15,8 @@ import com.flipcash.app.messenger.internal.screens.E2eeSheetKind
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.UserProfile
+import com.getcode.navigation.scenes.InWindowTraySheet
+import com.getcode.navigation.scenes.rememberInWindowSheetState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +27,7 @@ import java.io.File
 
 /**
  * Renders the end-to-end encryption surfaces to PNGs for comparison with the design: the DM
- * profile with its footer on and both learn-more sheets. Not an assertion test — it
+ * profile with its footer on and both learn-more trays, each on its tray sheet. Not an assertion test — it
  * writes to `build/screenshots/`, with the same mechanics as `ChatIdentityScreenshotTest`.
  *
  * The profiles are assembled from the screens' own pieces rather than the screens themselves,
@@ -49,12 +51,19 @@ class E2eeScreenshotTest {
         E2eeLearnMoreSheet(kind = E2eeSheetKind.Group, onDismiss = {})
     }
 
+    @Test
+    fun rendersPrivateGroupSheet() = render("e2ee_sheet_private_group.png") {
+        E2eeLearnMoreSheet(kind = E2eeSheetKind.PrivateGroup, onDismiss = {})
+    }
+
     private fun render(name: String, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) { content() }
+            FlipcashPreview(showBackground = true) {
+                InWindowTraySheet(state = rememberInWindowSheetState(), onDismissRequest = {}) { content() }
+            }
         }
-        repeat(10) { composeRule.mainClock.advanceTimeByFrame() }
+        repeat(120) { composeRule.mainClock.advanceTimeByFrame() }
 
         val root: View = composeRule.activity.findViewById(android.R.id.content)
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)

@@ -106,7 +106,7 @@ class InviteLandingScreenshotTest {
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
         Box(Modifier.align(Alignment.BottomCenter)) {
-            BottomBarView(bottomBarMessage = message, onShown = {}, onClose = {}, onBackPressed = {})
+            BottomBarView(bottomBarMessage = message, onClose = {})
         }
     }
 

@@ -15,6 +15,12 @@ import com.getcode.util.resources.ResourceHelper
 import com.getcode.utils.trace
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -57,52 +63,66 @@ internal class MuteChatViewModel @Inject constructor(
             .map { it?.metadata?.viewerState }
             .distinctUntilChanged()
 
+    private val _isWorking = MutableStateFlow(false)
+
+    /** True while a mute or unmute asked for here is in flight: the tray's CTA shows it loading. */
+    val isWorking: StateFlow<Boolean> = _isWorking.asStateFlow()
+
     /**
      * Nothing to report on success: `mute` stores the viewer state it answers with, and every
-     * surface showing the mute reads that store.
+     * surface showing the mute reads that store. [onDone] runs once the answer is in, either way;
+     * a failure has already raised the error tray by then.
      */
-    fun mute(chatId: ChatId, chatType: ChatType, option: MuteOption) = request(
-        errorTitle = R.string.error_title_failedToMute,
-        errorDescription = R.string.error_description_failedToMute,
-    ) {
-        chatCoordinator.mute(chatId, option.toMuteState())
-            .also { analytics.trackMuted(chatType, option, it) }
-    }
+    fun mute(chatId: ChatId, chatType: ChatType, option: MuteOption, onDone: () -> Unit = {}) =
+        request(onDone) { muteOne(chatId, chatType, option) }
 
     /**
      * The chat list's bulk Mute: [option] applied to every chat in [chatIds], already muted ones
-     * included. [chatTypes] pairs with [chatIds] by index, for each chat's own mute event.
+     * included, all at once. [chatTypes] pairs with [chatIds] by index, for each chat's own mute
+     * event. [onDone] runs once every answer is in.
      */
-    fun muteAll(chatIds: List<ChatId>, chatTypes: List<ChatType>, option: MuteOption) {
-        chatIds.zip(chatTypes).forEach { (chatId, chatType) -> mute(chatId, chatType, option) }
-    }
-
-    fun unmute(chatId: ChatId, chatType: ChatType) = request(
-        errorTitle = R.string.error_title_failedToUnmute,
-        errorDescription = R.string.error_description_failedToUnmute,
-    ) {
-        chatCoordinator.unmute(chatId)
-            .also { analytics.trackUnmuted(chatType, it) }
-    }
-
-    private fun request(
-        errorTitle: Int,
-        errorDescription: Int,
-        call: suspend () -> Result<Unit>,
-    ) {
-        viewModelScope.launch {
-            // The sheet closes on the tap, and this view model is scoped to the sheet's entry, so
-            // its scope is cancelled while the request is still in flight. Cancelling there would
-            // drop the answer the store is written from, and the error bar with it.
-            withContext(NonCancellable) {
-                call().onFailure {
-                    trace("failed to change chat mute - ${it.localizedMessage}")
-                    BottomBarManager.showError(
-                        title = resources.getString(errorTitle),
-                        message = resources.getString(errorDescription),
-                    )
-                }
+    fun muteAll(chatIds: List<ChatId>, chatTypes: List<ChatType>, option: MuteOption, onDone: () -> Unit = {}) =
+        request(onDone) {
+            coroutineScope {
+                chatIds.zip(chatTypes)
+                    .map { (chatId, chatType) -> async { muteOne(chatId, chatType, option) } }
+                    .awaitAll()
             }
+        }
+
+    fun unmute(chatId: ChatId, chatType: ChatType, onDone: () -> Unit = {}) = request(onDone) {
+        report(R.string.error_title_failedToUnmute, R.string.error_description_failedToUnmute) {
+            chatCoordinator.unmute(chatId)
+                .also { analytics.trackUnmuted(chatType, it) }
+        }
+    }
+
+    private suspend fun muteOne(chatId: ChatId, chatType: ChatType, option: MuteOption) =
+        report(R.string.error_title_failedToMute, R.string.error_description_failedToMute) {
+            chatCoordinator.mute(chatId, option.toMuteState())
+                .also { analytics.trackMuted(chatType, option, it) }
+        }
+
+    private suspend fun report(errorTitle: Int, errorDescription: Int, call: suspend () -> Result<Unit>) {
+        call().onFailure {
+            trace("failed to change chat mute - ${it.localizedMessage}")
+            BottomBarManager.showError(
+                title = resources.getString(errorTitle),
+                message = resources.getString(errorDescription),
+            )
+        }
+    }
+
+    /** Runs [work] unless a request is already in flight, then [onDone]. */
+    private fun request(onDone: () -> Unit, work: suspend () -> Unit) {
+        if (_isWorking.value) return
+        _isWorking.value = true
+        viewModelScope.launch {
+            // Scoped to the tray's entry, which a drag can close mid-request. Cancelling there
+            // would drop the answer the store is written from, and the error tray with it.
+            withContext(NonCancellable) { work() }
+            _isWorking.value = false
+            onDone()
         }
     }
 }
