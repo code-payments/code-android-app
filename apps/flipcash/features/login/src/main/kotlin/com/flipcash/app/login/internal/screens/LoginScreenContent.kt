@@ -20,7 +20,7 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -50,6 +50,7 @@ internal fun LoginRouterScreenContent(
     openBetaFlags: () -> Unit,
 ) {
     val context = LocalContext.current
+    val isDark = CodeTheme.colors.isDark
 
     Box(
         modifier = Modifier
@@ -68,6 +69,8 @@ internal fun LoginRouterScreenContent(
             ) {
                 Image(
                     painter = painterResource(R.drawable.ic_flipcash_logo_w_name_large),
+                    // White-baked: tinted so it takes the text colour in either appearance.
+                    colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
                     contentDescription = "",
                 )
             }
@@ -134,11 +137,11 @@ internal fun LoginRouterScreenContent(
                 onClick = { offset ->
                     bottomString.getStringAnnotations(tag = "tos", start = offset, end = offset)
                         .firstOrNull()?.let {
-                            ChromeTabsUtils.launchUrl(context, it.item)
+                            ChromeTabsUtils.launchUrl(context, it.item, isDark = isDark)
                         }
                     bottomString.getStringAnnotations(tag = "policy", start = offset, end = offset)
                         .firstOrNull()?.let {
-                            ChromeTabsUtils.launchUrl(context, it.item)
+                            ChromeTabsUtils.launchUrl(context, it.item, isDark = isDark)
                         }
                 }
             )
@@ -152,7 +155,7 @@ internal fun LoginRouterScreenContent(
                     .padding(top = CodeTheme.dimens.grid.x2),
                 onClick = openBetaFlags
             ) {
-                Icon(Icons.Filled.Science, contentDescription = null, tint = Color.White)
+                Icon(Icons.Filled.Science, contentDescription = null, tint = CodeTheme.colors.textMain)
             }
         }
     }

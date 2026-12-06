@@ -57,7 +57,6 @@ import com.flipcash.app.auth.push.PushRegistrationOutcome
 import com.flipcash.core.R
 import com.flipcash.shared.notifications.R as NotificationsR
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.getcode.ui.components.BottomScrollEdge
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonSize
@@ -504,7 +503,7 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit)
             .fillMaxWidth()
             // Clip before any clickable in [modifier] or inside, so ripples stay in the rounded corners.
             .clip(CodeTheme.shapes.medium)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .then(modifier),
     ) { content() }
 }

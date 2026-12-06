@@ -1,6 +1,5 @@
 package com.flipcash.app.login.internal.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,12 +28,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flipcash.app.core.ui.SelectionMark
 import com.flipcash.app.login.internal.SeedInputUiModel
 import com.flipcash.app.login.internal.SeedInputViewModel
 import com.flipcash.features.login.R
@@ -133,11 +132,11 @@ private fun SeedInputContent(
                     )
 
                     if (state.isValid) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_checked),
+                        SelectionMark(
+                            selected = true,
                             modifier = Modifier
                                 .height(CodeTheme.dimens.grid.x3),
-                            contentDescription = ""
+                            contentDescription = "",
                         )
                     }
                 }

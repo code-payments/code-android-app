@@ -23,8 +23,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.features.deposit.R
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White
-import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 import androidx.compose.foundation.clickable
 import com.getcode.ui.components.button.FlipcashButton
@@ -90,7 +88,7 @@ private fun DepositScreenContent(
                 )
                 .fillMaxWidth()
                 .height(CodeTheme.dimens.grid.x10)
-                .background(White05)
+                .background(CodeTheme.colors.backgroundRow)
                 .clickable { dispatchEvent(DepositViewModel.Event.CopyAddress) }
                 .padding(
                     start = CodeTheme.dimens.grid.x3,

@@ -26,12 +26,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import com.flipcash.app.tokens.DepositWait
 import com.flipcash.shared.tokens.R
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.theme.White
 import com.getcode.ui.components.Modal
 import com.getcode.ui.components.text.AmountArea
@@ -44,9 +44,6 @@ import java.util.UUID
 
 /** The session's [DepositWait], provided by `MainActivity`. Null in a preview, where no bill is shown. */
 val LocalDepositWait = staticCompositionLocalOf<DepositWait?> { null }
-
-/** The scrim behind the bill: the same dim the app's other modals draw over their screen. */
-private val ScrimColor = Color.Black.copy(alpha = 0.6f)
 
 /**
  * Presents the "You deposited" bill for a landed USDC deposit over its screen, once the app says so.
@@ -111,7 +108,8 @@ fun DepositReceiptHost(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ScrimColor)
+                    // A bill is presented dark, scrim included, in both appearances (BillOverlay's).
+                    .background(LocalDarkColorScheme.current.scrim)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

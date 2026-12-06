@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -202,7 +201,8 @@ private fun SelectCircle(selected: Boolean) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = Color.White,
+                    // White on the blue disc in either appearance.
+                    tint = CodeTheme.colors.onAction,
                     modifier = Modifier.requiredSize(CodeTheme.dimens.staticGrid.x3),
                 )
             }

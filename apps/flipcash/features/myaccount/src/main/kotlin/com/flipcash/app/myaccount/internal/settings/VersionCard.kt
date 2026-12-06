@@ -13,6 +13,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
+import com.flipcash.app.theme.frostedCardTint
+import com.flipcash.app.theme.textMuted
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -27,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
@@ -35,13 +36,8 @@ import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.core.R
 import com.flipcash.shared.common.ui.profile.ProfileActionButton
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
-import com.getcode.theme.White10
 import com.getcode.ui.components.CapsuleProgressBar
 import com.getcode.ui.core.noRippleClickable
-
-/** Flipcash2 spec text green (#73EAA4); the theme's `successText` still resolves to the fill green. */
-private val UpdateTextGreen = Color(0xFF73EAA4)
 
 /**
  * The compact version card at the bottom of Settings (Figma, A8 columns of section 11435:162).
@@ -66,7 +62,7 @@ internal fun VersionCard(
     } else {
         Modifier
             .clip(shape)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .noRippleClickable(onClick = onClick)
     }
     val build = stringResource(
@@ -115,7 +111,7 @@ internal fun VersionCard(
                         stringResource(R.string.title_versionCard, versionName),
                         state.versionName?.let { stringResource(R.string.subtitle_versionAvailable, it) }
                             ?: stringResource(R.string.title_newVersionAvailable),
-                        UpdateTextGreen,
+                        CodeTheme.colors.textSuccess,
                     )
                     is VersionCardState.Downloading -> Triple(
                         state.versionName?.let { stringResource(R.string.title_updateDownloading, it) }
@@ -142,7 +138,7 @@ internal fun VersionCard(
                 VersionCardState.Debug -> Text(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(White10)
+                        .background(CodeTheme.colors.fillControl)
                         .padding(horizontal = CodeTheme.dimens.grid.x2, vertical = CodeTheme.dimens.grid.x1),
                     text = stringResource(R.string.label_debugBuild),
                     style = CodeTheme.typography.caption,
@@ -161,13 +157,13 @@ internal fun VersionCard(
                 is VersionCardState.Downloading -> Text(
                     text = "${(state.fraction * 100).toInt()}%",
                     style = CodeTheme.typography.caption,
-                    color = Color.White.copy(alpha = 0.5f),
+                    color = CodeTheme.colors.textMuted(darkAlpha = 0.5f),
                 )
                 is VersionCardState.Ready -> ProfileActionButton(
                     modifier = Modifier.widthIn(min = 86.dp),
                     text = stringResource(R.string.action_restart),
                     onClick = onRestart,
-                    contentColor = UpdateTextGreen,
+                    contentColor = CodeTheme.colors.textSuccess,
                 )
             }
         }
@@ -176,8 +172,8 @@ internal fun VersionCard(
         is VersionCardState.Downloading -> CapsuleProgressBar(
             modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
             fraction = state.fraction,
-            // White while partial: a green partial bar reads as done.
-            color = Color.White,
+            // The text colour while partial: a green partial bar reads as done.
+            color = CodeTheme.colors.textMain,
             height = 4.dp,
         )
         is VersionCardState.Ready -> CapsuleProgressBar(
@@ -191,10 +187,13 @@ internal fun VersionCard(
     }
 }
 
-/** Figma pinned card: #1C1C1D at 62% over a Haze blur, 1dp white 10% stroke. */
+/**
+ * Figma pinned card: a frosted tint over a Haze blur ([frostedCardTint]: #1C1C1D at 62% in dark,
+ * white at 80% in light) with a 1dp row-separator stroke (white 10% in dark).
+ */
 @Composable
 private fun Modifier.pinnedGlass(hazeState: HazeState?, shape: Shape): Modifier {
-    val tint = Color(0xFF1C1C1D).copy(alpha = 0.62f)
+    val tint = CodeTheme.colors.frostedCardTint
     val backdrop = CodeTheme.colors.backgroundMain
     val fill = if (hazeState != null) {
         val style = remember(backdrop) {
@@ -208,7 +207,7 @@ private fun Modifier.pinnedGlass(hazeState: HazeState?, shape: Shape): Modifier 
     } else {
         Modifier.background(tint.compositeOver(backdrop), shape)
     }
-    return this.clip(shape).then(fill).border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+    return this.clip(shape).then(fill).border(1.dp, CodeTheme.colors.rowSeparator, shape)
 }
 
 @Preview

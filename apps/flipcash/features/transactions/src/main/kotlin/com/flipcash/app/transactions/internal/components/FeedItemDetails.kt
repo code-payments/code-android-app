@@ -12,7 +12,6 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight.Companion.W600
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,7 +36,7 @@ internal fun FeedItemDetails(
             .wrapContentHeight()
             .background(
                 CodeTheme.colors.backgroundMain
-                    .copy(.93f).compositeOver(Color.White)
+                    .copy(.93f).compositeOver(CodeTheme.colors.textMain)
             )
             .padding(
                 horizontal = CodeTheme.dimens.inset,

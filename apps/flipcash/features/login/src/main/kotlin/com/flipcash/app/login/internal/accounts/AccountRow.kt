@@ -1,7 +1,6 @@
 package com.flipcash.app.login.internal.accounts
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,10 +15,10 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.flipcash.app.core.ui.SelectionMark
 import com.flipcash.app.core.ui.inDisplayCurrency
 import com.flipcash.app.core.ui.shimmer
 import com.flipcash.features.login.R
@@ -49,10 +48,8 @@ internal fun AccountRow(
         horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
     ) {
         // The same mark as the region, token and group-invite pickers.
-        Image(
-            painter = painterResource(
-                if (isCurrent) R.drawable.ic_checked else R.drawable.ic_unchecked
-            ),
+        SelectionMark(
+            selected = isCurrent,
             contentDescription = if (isCurrent) {
                 stringResource(R.string.subtitle_currentAccount)
             } else {

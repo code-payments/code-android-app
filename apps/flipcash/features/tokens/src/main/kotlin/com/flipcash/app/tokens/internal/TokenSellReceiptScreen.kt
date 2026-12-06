@@ -27,7 +27,6 @@ import com.flipcash.features.tokens.R
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.TokenWithBalance
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.getcode.theme.bolded
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.bottomEdgePadding
@@ -119,7 +118,7 @@ private fun SellReceipt(
                 color = CodeTheme.colors.border,
                 shape = CodeTheme.shapes.medium
             )
-            .background(White05, CodeTheme.shapes.medium)
+            .background(CodeTheme.colors.backgroundRow, CodeTheme.shapes.medium)
             .padding(
                 horizontal = CodeTheme.dimens.grid.x4,
                 vertical = CodeTheme.dimens.inset

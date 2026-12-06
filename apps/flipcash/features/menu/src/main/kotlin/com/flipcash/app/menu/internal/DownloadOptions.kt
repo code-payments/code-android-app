@@ -10,12 +10,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.share.TipCodeExportFormat
+import com.flipcash.app.theme.textMuted
 import com.flipcash.features.menu.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White
-import com.getcode.theme.White50
 import com.getcode.util.resources.ResourceHelper
 
 /**
@@ -70,19 +69,19 @@ private fun formatAction(
             Text(
                 text = title,
                 style = CodeTheme.typography.textMedium,
-                color = White,
+                color = CodeTheme.colors.textMain,
             )
             Text(
                 text = subtitle,
                 style = CodeTheme.typography.caption,
-                color = White50,
+                color = CodeTheme.colors.textMuted(),
             )
         }
         Icon(
             modifier = Modifier.size(32.dp),
             painter = painterResource(iconRes),
             contentDescription = null,
-            tint = White,
+            tint = CodeTheme.colors.textMain,
         )
     },
 )

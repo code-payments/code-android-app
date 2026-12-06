@@ -25,7 +25,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -41,6 +40,7 @@ import com.flipcash.app.core.ui.transitions.SharedTransition
 import com.flipcash.app.core.ui.transitions.sharedBoundsTransition
 import com.flipcash.app.core.userprofile.UpdateProfileResult
 import com.flipcash.app.core.userprofile.UpdateProfileStep
+import com.flipcash.app.theme.textMuted
 import com.flipcash.core.R
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.common.ui.ContactAvatar
@@ -48,7 +48,6 @@ import com.flipcash.shared.common.ui.profile.ProfileCover
 import com.flipcash.shared.common.ui.profile.ProfileCoverAspectRatio
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.bottomEdgePadding
@@ -220,7 +219,7 @@ private fun PhotoSelectionScreenContent(
                                     Icon(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = null,
-                                        tint = if (isCover) CodeTheme.colors.textSecondary else White50,
+                                        tint = if (isCover) CodeTheme.colors.textSecondary else CodeTheme.colors.textMuted(),
                                         modifier = Modifier.size(48.dp),
                                     )
                                 }
@@ -237,7 +236,7 @@ private fun PhotoSelectionScreenContent(
                         ),
                         text = state.name.ifBlank { stringResource(R.string.placeholder_profileDisplayName) },
                         style = CodeTheme.typography.displaySmall,
-                        color = Color.White,
+                        color = CodeTheme.colors.textMain,
                     )
                 }
             }
