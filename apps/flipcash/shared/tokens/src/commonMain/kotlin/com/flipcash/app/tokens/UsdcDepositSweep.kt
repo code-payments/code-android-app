@@ -88,12 +88,13 @@ class UsdcDepositSweep(
     private val _swept = MutableSharedFlow<SweptDeposit>(extraBufferCapacity = 2)
 
     /**
-     * The USDC, in its own base unit (6 digits), each sweep turned into Dollars, with the account it
-     * belonged to. Emitted once the swap has returned success and the account's refreshed Dollars
-     * balance is above what it was before the sweep, so a collector can show the deposit as in the
-     * wallet. It follows [UsdcSweepMilestone.Swapped]. The balance is watched with no time limit
-     * while the wait is live, so a deposit that is slow to show still emits; a watch that ends
-     * because nobody is waiting emits nothing. [milestones] carries no amount.
+     * The USDC, in its own base unit (6 digits), the sweeps turned into Dollars, with the account it
+     * belonged to. One emission covers every sweep still owed: it comes once the Dollars balance has
+     * risen past its pre-sweep level by at least their total, so a collector can show the deposit as
+     * in the wallet. A partial rise emits nothing. It follows [UsdcSweepMilestone.Swapped]. The
+     * balance is watched with no time limit while the wait is live, so a deposit that is slow to show
+     * still emits; a watch that ends because nobody is waiting emits nothing. [milestones] carries
+     * no amount.
      */
     val swept: SharedFlow<SweptDeposit> = _swept.asSharedFlow()
 
@@ -109,6 +110,10 @@ class UsdcDepositSweep(
     fun execute(owner: AccountCluster, retry: Boolean = true) {
         if (activeJob?.isActive == true) return
         activeJob = scope.launch {
+            // The start of the read that found the USDC. It is stamped before the read, not after
+            // the response: a Copy that lands while the read is in flight can't have been waiting
+            // for funds the read was already looking at.
+            var observedAt = 0L
             val amount = retryable(
                 maxRetries = if (retry) maxRetries else 1,
                 delayDuration = initialDelay,
@@ -124,6 +129,7 @@ class UsdcDepositSweep(
                     }
                 },
             ) {
+                val readStartedAt = clock()
                 val usdcAccount = accountController.getAccount(
                     accountOwner = owner,
                     requestingOwner = owner,
@@ -138,11 +144,9 @@ class UsdcDepositSweep(
 
                 val balance = usdcAccount?.balance ?: 0L
                 check(balance > 0L) { "USDC balance <= 0. nothing to sweep" }
+                observedAt = readStartedAt
                 balance
             } ?: return@launch
-            // When this sweep saw the USDC it is about to swap; a wait armed after this moment
-            // can't have been waiting for it.
-            val observedAt = clock()
             _milestones.tryEmit(UsdcSweepMilestone.UsdcSeen)
 
             // The Dollars the account held before this swap, so a balance that was already there
@@ -188,9 +192,6 @@ class UsdcDepositSweep(
     private class CreditWatch {
         val pending = ArrayDeque<PendingCredit>()
 
-        /** The Dollars balance the last reported deposit showed at; the next deposit must rise past it. */
-        var reportedAt: Fiat? = null
-
         /** Looks made since the last deposit joined, so each deposit gets its own fast looks. */
         var looks = 0
         var job: Job? = null
@@ -219,9 +220,10 @@ class UsdcDepositSweep(
     }
 
     /**
-     * Watches the Dollars balance for the rise each pending deposit causes, then reports it. A deposit
-     * must lift the balance past its own pre-sweep read and past the balance the deposit before it
-     * showed at, so one credit is never reported for two sweeps. It never gives up while [owner]'s
+     * Watches the Dollars balance for the rise the pending deposits cause, then reports them as one
+     * credit for their total. The balance must rise past the oldest pending deposit's pre-sweep read
+     * by at least that total, so a balance that was already there is not the deposit and a partial
+     * rise reports nothing. It never gives up while [owner]'s
      * wait is live: the first [pollMaxAttempts] looks after a deposit joins are [pollInterval] apart,
      * the rest [slowPollInterval], and once the wait is gone (a bill showed, a logout, an account
      * switch) the watch ends at its next look. It looks only while the app is in the foreground and
@@ -252,24 +254,24 @@ class UsdcDepositSweep(
                     null
                 }
                 val delayFor = synchronized(watchLock) {
-                    if (current != null) {
-                        while (true) {
-                            val next = watch.pending.firstOrNull() ?: break
-                            val floor = watch.reportedAt?.let { maxOf(it, next.preSweep) } ?: next.preSweep
-                            if (current <= floor) break
-                            watch.pending.removeFirst()
-                            // The rise this credit accounts for is its own USDC (about 1:1 with the
-                            // Dollars it becomes) and no more, so a rise that covers two credits
-                            // leaves the second one's share for the next pass of this loop. Unless the rise
-                            // is under 1.5x the credit, which is one credit that landed a little
-                            // over or under its USDC: that takes the whole rise.
-                            val rise = current.quarks - floor.quarks
-                            watch.reportedAt = if (rise * 2 >= next.usdcMicros * 3) {
-                                Fiat(floor.quarks + next.usdcMicros, current.currencyCode)
-                            } else {
-                                current
-                            }
-                            _swept.tryEmit(SweptDeposit(owner = owner, usdcMicros = next.usdcMicros, observedAt = next.observedAt))
+                    val oldest = watch.pending.firstOrNull()
+                    if (current != null && oldest != null) {
+                        // The swap returns what it was given and takes no fee, so the deposits
+                        // pending are credited once the balance has risen past the oldest one's
+                        // pre-sweep read by at least their total. Two deposits swept before the
+                        // first credit are one report for the sum, never one for a partial rise.
+                        val parts = watch.pending.map { SweptPart(it.usdcMicros, it.observedAt) }
+                        val total = parts.fold(0L) { sum, part -> saturatingAdd(sum, part.usdcMicros) }
+                        if (current.quarks - oldest.preSweep.quarks >= total) {
+                            watch.pending.clear()
+                            _swept.tryEmit(
+                                SweptDeposit(
+                                    owner = owner,
+                                    usdcMicros = total,
+                                    observedAt = parts.maxOf { it.observedAt },
+                                    parts = parts,
+                                ),
+                            )
                         }
                     }
                     // Ending is decided under the lock a joining sweep takes, so none slips in unseen.
@@ -332,13 +334,31 @@ class UsdcDepositSweep(
 }
 
 /**
- * A sweep that turned [usdcMicros] of USDC into Dollars for [owner], the account's authority key in
- * base58. The wait that armed it matches on [owner], so another account's sweep can't end it.
- * [observedAt] is when the sweep saw that USDC, on [monotonicMillis]; a wait armed after it was not
- * waiting for this deposit. [usdcMicros] is the account's whole USDC balance at that moment, so
- * transfers that landed before the sweep read it are one deposit for their sum.
+ * The USDC that turned into Dollars for [owner], the account's authority key in base58, as one
+ * credit. The wait that armed it matches on [owner], so another account's sweep can't end it.
+ * [usdcMicros] is the total of every sweep behind the credit (each sweep swaps the account's whole
+ * USDC balance, so transfers that landed before it read are one deposit for their sum). [observedAt]
+ * is the latest moment a sweep saw its USDC, on [monotonicMillis], taken before the account read.
  */
-data class SweptDeposit(val owner: String, val usdcMicros: Long, val observedAt: Long)
+data class SweptDeposit(
+    val owner: String,
+    val usdcMicros: Long,
+    val observedAt: Long,
+    /**
+     * The sweeps behind one credit, each with the moment it saw its USDC. [usdcMicros] is their
+     * sum and [observedAt] the latest. The wait counts only the parts that saw their USDC after it
+     * was armed, so a deposit that was already there is not billed on a later copy.
+     */
+    val parts: List<SweptPart> = listOf(SweptPart(usdcMicros, observedAt)),
+)
+
+/** One sweep inside a [SweptDeposit]: [usdcMicros] it swapped, seen at [observedAt]. */
+data class SweptPart(val usdcMicros: Long, val observedAt: Long)
+
+internal fun saturatingAdd(a: Long, b: Long): Long {
+    val sum = a + b
+    return if (((a xor sum) and (b xor sum)) < 0) Long.MAX_VALUE else sum
+}
 
 enum class UsdcSweepMilestone {
     /** The sweep found a nonzero USDC balance. */

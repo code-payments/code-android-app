@@ -134,17 +134,19 @@ class DepositWait(
     }
 
     /**
-     * Records [deposit]: shows the bill when a wait armed by the same owner is open and the sweep saw
-     * its USDC no earlier than the wait began, then ends that wait. A sweep for another owner, or
-     * one that saw its USDC before the wait began, leaves the wait as it is. A deposit that can't be
-     * restated ends the wait with no bill and is kept in [State.unrestated] for a retry.
+     * Records [deposit]: shows one bill when a wait armed by the same owner is open, for the sweeps
+     * in it that saw their USDC no earlier than the wait began (their sum), then ends that wait. A
+     * sweep for another owner, or none that saw its USDC after the wait began, leaves the wait as it
+     * is. A deposit that can't be restated ends the wait with no bill and is kept in
+     * [State.unrestated] for a retry.
      */
     fun sweepLanded(deposit: SweptDeposit) {
-        val usdcMicros = deposit.usdcMicros
         _state.update { current ->
-            val armed = current.armed
-                ?.takeIf { it.owner == deposit.owner && deposit.observedAt >= it.armedAt }
-                ?: return@update current
+            val armed = current.armed?.takeIf { it.owner == deposit.owner } ?: return@update current
+            // Only the sweeps that saw their USDC at or after the wait began were waited for.
+            val counted = deposit.parts.filter { it.observedAt >= armed.armedAt }
+            if (counted.isEmpty()) return@update current
+            val usdcMicros = counted.fold(0L) { sum, part -> saturatingAdd(sum, part.usdcMicros) }
             // The bill's amount in micros; an overflow anywhere on the way means it can't be shown.
             val amount = restate(usdcMicros, armed.currency, armed.usdRate)
             if (amount == null) {

@@ -268,6 +268,7 @@ class UsdcDepositSweepTest {
             sweep.swept.collect { swept += it }
         }
 
+        balanceNow = Fiat(10_010_000L, CurrencyCode.USD)
         stubUsdcAccount(balance = 10_010_000L)
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.failure(RuntimeException("boom"))
         sweep.execute(owner)
@@ -290,6 +291,7 @@ class UsdcDepositSweepTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             sweep.swept.collect { swept += it }
         }
+        balanceNow = Fiat(2_000_000L, CurrencyCode.USD)
         stubUsdcAccount(balance = 2_000_000L)
         coEvery { transactionOperations.swapUsdc(any(), any()) } coAnswers {
             clockNow = 9_000L
@@ -303,11 +305,38 @@ class UsdcDepositSweepTest {
     }
 
     @Test
+    fun `stamps a deposit before the account read starts, so a copy during the read does not count`() = runTest(testDispatchers.dispatcher) {
+        val swept = mutableListOf<SweptDeposit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            sweep.swept.collect { swept += it }
+        }
+        balanceNow = Fiat(2_000_000L, CurrencyCode.USD)
+        val before = clockNow
+        coEvery { accountController.getAccount(any(), any(), any()) } coAnswers {
+            clockNow = before + 3_000L // the read takes a while; the payer copies the address meanwhile
+            Result.success(
+                mockk<AccountInfo> {
+                    every { accountType } returns AccountType.AssociatedToken
+                    every { balance } returns 2_000_000L
+                    every { address } returns mockk<PublicKey>(relaxed = true)
+                },
+            )
+        }
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        sweep.execute(owner)
+        advanceUntilIdle()
+
+        assertEquals(listOf(before), swept.map { it.observedAt })
+    }
+
+    @Test
     fun `two transfers waiting in the account go out as one swap and one report for their sum`() = runTest(testDispatchers.dispatcher) {
         val swept = mutableListOf<SweptDeposit>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             sweep.swept.collect { swept += it }
         }
+        balanceNow = Fiat(7_000_000L, CurrencyCode.USD)
         stubUsdcAccount(balance = 3_000_000L + 4_000_000L)
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
 
@@ -348,7 +377,12 @@ class UsdcDepositSweepTest {
         testScheduler.runCurrent()
         assertEquals(emptyList(), swept)
 
-        balanceNow = Fiat(5_000_001L, CurrencyCode.USD)
+        balanceNow = Fiat(5_999_999L, CurrencyCode.USD) // a rise, but short of the 1_000_000 swept
+        testScheduler.advanceTimeBy(500)
+        testScheduler.runCurrent()
+        assertEquals(emptyList(), swept)
+
+        balanceNow = Fiat(6_000_000L, CurrencyCode.USD)
         testScheduler.advanceTimeBy(500)
         testScheduler.runCurrent()
         assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
@@ -677,88 +711,62 @@ class UsdcDepositSweepTest {
     }
 
     @Test
-    fun `two sweeps in a row each report their deposit as its own credit lands`() = runWatchTest {
+    fun `two sweeps before the first credit are reported once, for their total, when the balance has risen by it`() = runWatchTest {
         val swept = collectSwept()
         waitLive = true
         readBalanceLive()
         balanceNow = Fiat.Zero
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
 
-        stubUsdcAccount(balance = 1_000_000L)
+        stubUsdcAccount(balance = 10_000_000L)
         sweep.execute(owner)
         advance(100)
         // The first deposit has not shown in Dollars when the second one is swept.
-        stubUsdcAccount(balance = 2_000_000L)
+        stubUsdcAccount(balance = 10_000_000L)
         sweep.execute(owner)
         advance(100)
-        coVerify(exactly = 1) { transactionOperations.swapUsdc(owner, 1_000_000L) }
-        coVerify(exactly = 1) { transactionOperations.swapUsdc(owner, 2_000_000L) }
+        coVerify(exactly = 2) { transactionOperations.swapUsdc(owner, 10_000_000L) }
         assertEquals(emptyList(), swept)
 
-        // The first credit is one rise: it is the first deposit's, not the second's as well.
-        balanceNow = Fiat(1_000_000L, CurrencyCode.USD)
-        advance(100)
-        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
-
-        // The second needs a rise of its own.
+        // One of the two has landed: a partial rise reports nothing.
+        balanceNow = Fiat(10_000_000L, CurrencyCode.USD)
         advance(1_000)
-        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
-        balanceNow = Fiat(3_000_000L, CurrencyCode.USD)
+        assertEquals(emptyList(), swept)
+
+        balanceNow = Fiat(20_000_000L, CurrencyCode.USD)
         advance(100)
-        assertEquals(listOf(1_000_000L, 2_000_000L), swept.map { it.usdcMicros })
+        assertEquals(listOf(20_000_000L), swept.map { it.usdcMicros })
+
+        // Reported once: the watch is over and nothing more follows.
+        advance(5_000)
+        assertEquals(listOf(20_000_000L), swept.map { it.usdcMicros })
     }
 
     @Test
-    fun `two credits that land between two looks are both reported from that one look`() = runWatchTest {
+    fun `two credits that land between two looks are reported once, from that one look`() = runWatchTest {
         val swept = collectSwept()
         waitLive = true
         readBalanceLive()
         balanceNow = Fiat.Zero
         coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
 
-        stubUsdcAccount(balance = 1_000_000L)
+        stubUsdcAccount(balance = 10_000_000L)
         sweep.execute(owner)
         advance(100)
-        stubUsdcAccount(balance = 2_000_000L)
+        stubUsdcAccount(balance = 1_000_000L)
         sweep.execute(owner)
         advance(100)
         assertEquals(emptyList(), swept)
 
         // Both landed before the next look, which sees the sum.
-        balanceNow = Fiat(3_000_000L, CurrencyCode.USD)
+        balanceNow = Fiat(11_000_000L, CurrencyCode.USD)
         advance(100)
 
-        assertEquals(listOf(1_000_000L, 2_000_000L), swept.map { it.usdcMicros })
+        assertEquals(listOf(11_000_000L), swept.map { it.usdcMicros })
     }
 
     @Test
-    fun `a second sweep read before the first credit landed is not reported on the first credit's rise`() = runWatchTest {
-        val swept = collectSwept()
-        waitLive = true
-        readBalanceLive()
-        balanceNow = Fiat.Zero
-        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
-
-        stubUsdcAccount(balance = 1_000_000L)
-        sweep.execute(owner)
-        advance(100)
-        stubUsdcAccount(balance = 2_000_000L)
-        sweep.execute(owner)
-        advance(100)
-
-        // Only the first credit has landed.
-        balanceNow = Fiat(1_000_000L, CurrencyCode.USD)
-        advance(1_000)
-        assertEquals(listOf(1_000_000L), swept.map { it.usdcMicros })
-
-        // The second one, when it lands, is reported once.
-        balanceNow = Fiat(3_000_000L, CurrencyCode.USD)
-        advance(100)
-        assertEquals(listOf(1_000_000L, 2_000_000L), swept.map { it.usdcMicros })
-    }
-
-    @Test
-    fun `a first credit that lands a hair over its USDC does not stand in for the second`() = runWatchTest {
+    fun `the first credit of two lands a hair over its USDC and still does not stand in for both`() = runWatchTest {
         val swept = collectSwept()
         waitLive = true
         readBalanceLive()
@@ -774,6 +782,24 @@ class UsdcDepositSweepTest {
 
         balanceNow = Fiat(10_010_000L, CurrencyCode.USD)
         advance(1_000)
+
+        assertEquals(emptyList(), swept)
+    }
+
+    @Test
+    fun `a single credit that lands a little over reports what was swept, not the size of the rise`() = runWatchTest {
+        val swept = collectSwept()
+        waitLive = true
+        readBalanceLive()
+        balanceNow = Fiat.Zero
+        coEvery { transactionOperations.swapUsdc(any(), any()) } returns Result.success(Unit)
+
+        stubUsdcAccount(balance = 10_000_000L)
+        sweep.execute(owner)
+        advance(100)
+
+        balanceNow = Fiat(15_000_000L, CurrencyCode.USD)
+        advance(200)
 
         assertEquals(listOf(10_000_000L), swept.map { it.usdcMicros })
     }
