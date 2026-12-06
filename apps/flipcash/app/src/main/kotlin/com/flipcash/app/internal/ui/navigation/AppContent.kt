@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import com.flipcash.app.core.backup.AccessKeyBackupBarOwner
 import com.flipcash.app.core.extensions.returnToGroupsRoot
 import com.flipcash.app.internal.ui.AppNavigationBarVisibility
 import com.flipcash.app.internal.ui.accessKeyBackupSurface
@@ -245,12 +246,7 @@ internal fun AppContent(
                     // that has to be answered, so it sits above everything the entry draws — the
                     // bill overlay and its scrim included (the tip card's own modal would otherwise
                     // cover the insufficient-balance prompt raised from it).
-                    rememberNavMessagingEntryDecorator(
-                        codeNavigator.backStack,
-                        barManager,
-                        // The prompt's own overlay hosts bars while it is up, above the whole app.
-                        suppressBars = { isBackupPresenting },
-                    ),
+                    rememberNavMessagingEntryDecorator(codeNavigator.backStack, barManager),
                     // The bill draws above screen content but is skipped for sheet entries, so
                     // NavDisplay paints the sheet scene above the bill-bearing base entry — sheets
                     // open OVER the bill. See NavBillOverlayEntryDecorator.
@@ -383,14 +379,20 @@ internal fun AppContent(
         ReactionAlertHost(controller = reactionAlerts, hazeState = hazeState)
 
         // The blocking Access Key backup prompt, over everything: it has no route, so nothing can
-        // navigate past it, and it leaves only when the backup is recorded (spec A3). Bars raised
-        // while it is up (the save error, the screenshot confirmation) draw above it, since the
-        // entries' own bar hosts stand down.
-        if (isBackupPresenting && !isBiometricsLocked()) {
+        // navigate past it, and it leaves only when the backup is recorded (spec A3). It hosts its
+        // own bars (the save error, the screenshot confirmation) above itself. While it is up the
+        // ordinary hosts, on every entry and nested sheet, show nothing: other bars wait in the
+        // queue and show once it leaves.
+        val showsBackupPrompt = isBackupPresenting && !isBiometricsLocked()
+        DisposableEffect(showsBackupPrompt, barManager) {
+            barManager.hold(if (showsBackupPrompt) AccessKeyBackupBarOwner else null)
+            onDispose { barManager.hold(null) }
+        }
+        if (showsBackupPrompt) {
             // Completion lands on the Groups root before the overlay lifts, so the screen it
             // reveals is the root and not the chat it covered (spec A6).
             AccessKeyBackupPrompt(onCompleted = { codeNavigator.returnToGroupsRoot() })
-            BottomBarContainer(barManager.barMessages) { }
+            BottomBarContainer(remember(barManager) { barManager.scoped(AccessKeyBackupBarOwner) }) { }
         }
 
         // The expanded currency-info overlay is hosted INSIDE the wallet nav entry (see CardExpandHost),

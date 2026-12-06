@@ -1,6 +1,7 @@
 package com.flipcash.app.backupkey.internal
 
 import com.flipcash.app.accesskey.BaseAccessKeyViewModel
+import com.flipcash.app.core.backup.AccessKeyBackupBarOwner
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.backup.AccessKeyBackupPromptModel
 import com.flipcash.app.core.storage.MediaSaver
@@ -38,6 +39,9 @@ internal class AccessKeyBackupPromptViewModel @Inject constructor(
     qrCodeGenerator,
     dispatchers,
 ) {
+    // The prompt hosts its own bars above everything, so its save error is drawn there.
+    override val barOwner: String = AccessKeyBackupBarOwner
+
     /** One model per presentation of the prompt. */
     fun newModel(onCompleted: () -> Unit = {}): AccessKeyBackupPromptModel = AccessKeyBackupPromptModel(
         // The save reports its own failure through the existing save-error bar.

@@ -13,6 +13,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
+/**
+ * The owner of the bar messages the Access Key prompt raises (its save error and screenshot
+ * confirmation), so its overlay hosts them and no other host does.
+ */
+const val AccessKeyBackupBarOwner = "access-key-backup"
+
 /** Where one account's backup record lives on this device. */
 interface AccessKeyBackupStore {
     /**

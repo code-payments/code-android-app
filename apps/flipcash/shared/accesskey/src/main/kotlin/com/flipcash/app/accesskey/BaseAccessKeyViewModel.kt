@@ -169,11 +169,15 @@ abstract class BaseAccessKeyViewModel(
         }
     }
 
+    /** The overlay that hosts this screen's bars, or null when the ordinary hosts do. */
+    protected open val barOwner: String? = null
+
     protected fun showSaveError() {
         uiFlow.update { it.copy(exportState = LoadingSuccessState()) }
         BottomBarManager.showError(
             title = resources.getString(R.string.error_title_failedToSave),
             message = resources.getString(R.string.error_description_failedToSave),
+            owner = barOwner,
         )
     }
 

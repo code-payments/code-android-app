@@ -91,6 +91,12 @@ object BottomBarManager {
         val id: Long = UUID.randomUUID().mostSignificantBits,
         val callSite: String? = null,
         val checkbox: BottomBarCheckbox? = null,
+        /**
+         * The root overlay that answers this message, or null for the ordinary hosts. A message with
+         * an owner shows only in that overlay's host (see `BarManager.scoped`), so one raised for it
+         * is never drawn under it, and while the overlay holds the bars the ordinary ones wait.
+         */
+        val owner: String? = null,
     ) {
         constructor(
             title: String = "",
@@ -309,6 +315,7 @@ object BottomBarManager {
         additionalInfo: Map<String, Any?> = emptyMap(),
         actions: List<BottomBarAction> = listOf(BottomBarAction.Ok),
         showCancel: Boolean = false,
+        owner: String? = null,
         noinline onDismiss: (fromAction: Boolean) -> Unit = { },
     ) {
         val callSite = Throwable().stackTrace
@@ -327,6 +334,7 @@ object BottomBarManager {
                 showScrim = true,
                 onClose = { onDismiss(it.index != -1) },
                 callSite = callSite,
+                owner = owner,
             )
         )
     }

@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.backupkey.internal.AccessKeyBackupPromptViewModel
+import com.flipcash.app.core.backup.AccessKeyBackupBarOwner
 import com.flipcash.app.core.backup.AccessKeyBackupPromptModel.ButtonState
 import com.flipcash.core.R
 import com.getcode.manager.BottomBarAction
@@ -115,21 +116,26 @@ fun AccessKeyBackupPrompt(
     LaunchedEffect(state.isConfirmingScreenshot) {
         if (!state.isConfirmingScreenshot) return@LaunchedEffect
         BottomBarManager.showMessage(
-            title = confirmTitle,
-            message = confirmMessage,
-            actions = listOf(
-                BottomBarAction(
-                    text = confirmSaved,
-                    onClick = { scope.launch { model.screenshotConfirmed() } },
+            BottomBarManager.BottomBarMessage(
+                title = confirmTitle,
+                subtitle = confirmMessage,
+                actions = listOf(
+                    BottomBarAction(
+                        text = confirmSaved,
+                        onClick = { scope.launch { model.screenshotConfirmed() } },
+                    ),
+                    BottomBarAction(
+                        text = goBack,
+                        style = BottomBarManager.BottomBarButtonStyle.Filled50,
+                        onClick = { model.screenshotConfirmationDismissed() },
+                    ),
                 ),
-                BottomBarAction(
-                    text = goBack,
-                    style = BottomBarManager.BottomBarButtonStyle.Filled50,
-                    onClick = { model.screenshotConfirmationDismissed() },
-                ),
-            ),
-            // Back and a tap outside answer like "Go Back".
-            onDismiss = { model.screenshotConfirmationDismissed() },
+                showCancel = false,
+                type = BottomBarManager.BottomBarMessageType.DEFAULT,
+                // Back and a tap outside answer like "Go Back".
+                onClose = { model.screenshotConfirmationDismissed() },
+                owner = AccessKeyBackupBarOwner,
+            )
         )
     }
 

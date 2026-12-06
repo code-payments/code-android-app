@@ -21,9 +21,6 @@ import com.getcode.utils.trace
 fun NavMessagingEntryDecorator(
     backStack: NavBackStack<NavKey>,
     barManager: BarManager,
-    // True while a root overlay hosts the bars itself, so the entry leaves them to it: a bar drawn
-    // here would sit under the overlay, where nobody can answer it.
-    suppressBars: () -> Boolean = { false },
 ): NavEntryDecorator<NavKey> {
     return NavEntryDecorator { entry ->
         val analytics = rememberAnalytics()
@@ -34,7 +31,7 @@ fun NavMessagingEntryDecorator(
                 isSheet = entry.metadata[NavMetadataKeys.IsSheet.key] == true,
                 coversScreen = entry.metadata[NavMetadataKeys.IsFullscreenSheet.key] == true,
             )
-            if (hosts && !suppressBars()) {
+            if (hosts) {
                 BottomBarContainer(barManager.barMessages) { message ->
                     trace(
                         message = "bottom bar message shown [${message.type.name}]",
@@ -74,8 +71,7 @@ fun NavMessagingEntryDecorator(
 fun rememberNavMessagingEntryDecorator(
     backStack: NavBackStack<NavKey>,
     barManager: BarManager,
-    suppressBars: () -> Boolean = { false },
-) = remember { NavMessagingEntryDecorator(backStack, barManager, suppressBars) }
+) = remember { NavMessagingEntryDecorator(backStack, barManager) }
 
 private fun NavKey.screenName(): String? {
     val prefix = AppRoute::class.java.name
