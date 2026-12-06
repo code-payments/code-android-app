@@ -93,10 +93,10 @@ class SendBackBubbleScreenshotTest {
     private var rowHeight = Dp.Unspecified
     private var hairline = Dp.Unspecified
 
-    private fun show(items: List<Pair<String, ChatListItem.ContentBubble>>) {
+    private fun show(items: List<Pair<String, ChatListItem.ContentBubble>>, dark: Boolean = true) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashTheme {
+            FlipcashTheme(darkTheme = dark) {
                 footerHeight = CodeTheme.dimens.grid.x9
                 rowHeight = CodeTheme.dimens.grid.x11
                 hairline = CodeTheme.dimens.border
@@ -277,13 +277,19 @@ class SendBackBubbleScreenshotTest {
     }
 
     @Test
-    fun rendersEveryFrame() {
-        show(frames)
+    fun rendersEveryFrame() = renderEveryFrame(dark = true, fileName = "send_back_bubbles.png")
+
+    /** The light appearance (PR 15b). */
+    @Test
+    fun rendersEveryFrameLight() = renderEveryFrame(dark = false, fileName = "send_back_bubbles_light.png")
+
+    private fun renderEveryFrame(dark: Boolean, fileName: String) {
+        show(frames, dark)
         val root: View = composeRule.activity.findViewById(android.R.id.content)
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
         val outDir = File("build/screenshots").apply { mkdirs() }
-        val file = File(outDir, "send_back_bubbles.png")
+        val file = File(outDir, fileName)
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${bitmap.width}x${bitmap.height})")
     }

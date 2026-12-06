@@ -41,6 +41,9 @@ class E2eeScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     @Test
     fun rendersDmSheet() = render("e2ee_sheet_dm.png") {
         E2eeLearnMoreSheet(kind = E2eeSheetKind.Dm, onDismiss = {})
@@ -59,7 +62,7 @@ class E2eeScreenshotTest {
     private fun render(name: String, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 InWindowTraySheet(state = rememberInWindowSheetState(), onDismissRequest = {}) { content() }
             }
         }
@@ -69,8 +72,28 @@ class E2eeScreenshotTest {
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
         val outDir = File("build/screenshots").apply { mkdirs() }
-        val file = File(outDir, name)
+        val file = File(outDir, appearanceName(name, dark))
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${bitmap.width}x${bitmap.height})")
+    }
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun rendersDmSheetLight() {
+        dark = false
+        rendersDmSheet()
+    }
+
+    @Test
+    fun rendersGroupSheetLight() {
+        dark = false
+        rendersGroupSheet()
+    }
+
+    @Test
+    fun rendersPrivateGroupSheetLight() {
+        dark = false
+        rendersPrivateGroupSheet()
     }
 }

@@ -98,8 +98,6 @@ import com.getcode.navigation.core.CodeNavigator
 import com.getcode.navigation.results.NavResultOrCanceled
 import com.getcode.navigation.results.navigateForResult
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
-import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.chat.ChatInput
@@ -656,7 +654,7 @@ private fun GroupInviteSheetContent(
                 modifier = Modifier.padding(top = CodeTheme.dimens.grid.x1),
                 text = stringResource(R.string.label_inviteLinkSendHint),
                 style = CodeTheme.typography.textSmall,
-                color = White50,
+                color = CodeTheme.colors.chat.quiet,
             )
             Row(
                 modifier = Modifier
@@ -719,7 +717,7 @@ private fun InviteLinkTile(
             .alpha(if (enabled) 1f else DimmedAlpha)
             .heightIn(min = CodeTheme.dimens.grid.x19)
             .clip(CodeTheme.shapes.extraSmall)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = CodeTheme.dimens.grid.x2, vertical = CodeTheme.dimens.grid.x3),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -734,7 +732,7 @@ private fun InviteLinkTile(
         Text(
             text = label,
             style = CodeTheme.typography.textSmall,
-            color = White50,
+            color = CodeTheme.colors.chat.quiet,
             textAlign = TextAlign.Center,
         )
     }
@@ -755,7 +753,7 @@ internal fun InviteLinkPill(link: InviteLinkState, modifier: Modifier = Modifier
                     Text(
                         text = stringResource(R.string.label_creatingInviteLink),
                         style = CodeTheme.typography.textMedium,
-                        color = White50,
+                        color = CodeTheme.colors.chat.quiet,
                     )
                 }
                 is InviteLinkState.Ready -> LinkPillText(elideInviteUrl(link.url))
@@ -768,7 +766,7 @@ internal fun InviteLinkPill(link: InviteLinkState, modifier: Modifier = Modifier
             Text(
                 text = inviteMetaLine(link.expiresAt, link.useCount, link.maxUses),
                 style = CodeTheme.typography.textSmall,
-                color = White50,
+                color = CodeTheme.colors.chat.quiet,
             )
         }
     }
@@ -785,7 +783,7 @@ internal fun PlainLinkPill(url: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun LinkPillFrame(
     modifier: Modifier = Modifier,
-    color: Color = White05,
+    color: Color = CodeTheme.colors.backgroundRow,
     shape: Shape = CodeTheme.shapes.extraSmall,
     horizontalPadding: Dp = CodeTheme.dimens.grid.x3,
     verticalPadding: Dp = CodeTheme.dimens.grid.x3,
@@ -826,7 +824,7 @@ private fun RecentChatsHeader() {
             modifier = Modifier.padding(vertical = CodeTheme.dimens.grid.x3),
             text = stringResource(R.string.label_recentChats),
             style = CodeTheme.typography.textSmall,
-            color = White50,
+            color = CodeTheme.colors.chat.quiet,
         )
         HorizontalDivider(color = CodeTheme.colors.rowSeparator)
     }
@@ -912,15 +910,16 @@ private fun InviteComposer(
     onInvite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // One fill, node 10329:11963's 46% #1E1E1E, over a blur of the rows beneath. ChatInput's own
+    // One fill, node 10329:11963's 46% #1E1E1E in dark (ChatColors.glassTint), over a blur of the rows beneath. ChatInput's own
     // fill is dropped because stacking it on the tint made the pill opaque and hid its edges.
     // The HazeBlurStyle builder is not a @Composable scope, so the theme read is hoisted above it.
     val backdrop = CodeTheme.colors.surface
-    val glass = remember(backdrop) {
+    val tint = CodeTheme.colors.chat.glassTint
+    val glass = remember(backdrop, tint) {
         HazeBlurStyle {
             blurRadius(ComposerBlurRadius)
             backgroundColor(backdrop)
-            colorEffects(listOf(HazeColorEffect.tint(ComposerFill)))
+            colorEffects(listOf(HazeColorEffect.tint(tint)))
         }
     }
     val message = rememberTextFieldState()
@@ -944,7 +943,6 @@ private fun InviteComposer(
 // Node 10330:19387 and its children. Fixed rather than the theme's inset, which narrows on small
 // screens, because the design holds these at 20 at every width.
 private val ListInset = 20.dp
-private val ComposerFill = Color(0x751E1E1E)
 private val ComposerBlurRadius = 24.dp
 private val HeaderPadding = 16.dp
 // More above than below. AppBarWithTitle holds its height fixed and ignores HeaderPadding's bottom,

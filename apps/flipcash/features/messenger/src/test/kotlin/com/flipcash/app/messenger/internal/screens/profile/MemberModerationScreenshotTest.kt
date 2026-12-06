@@ -1,5 +1,8 @@
 package com.flipcash.app.messenger.internal.screens.profile
 
+import com.flipcash.app.messenger.internal.ScreenshotTheme
+import com.flipcash.app.messenger.internal.appearanceName
+
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
@@ -41,6 +44,9 @@ class MemberModerationScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     private val now = Instant.fromEpochSeconds(1_800_000_000)
     private val restricted = SilenceState.Until(now + 6.hours + 12.minutes)
 
@@ -52,7 +58,7 @@ class MemberModerationScreenshotTest {
     private fun renderRow(actions: MemberActions, silence: SilenceState?, file: String) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 Column(modifier = Modifier.width(360.dp)) {
                     MemberSwipeRow(
                         actions = actions,
@@ -82,7 +88,7 @@ class MemberModerationScreenshotTest {
     private fun renderSheet(actions: MemberActions, silence: SilenceState?, file: String) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 Box(modifier = Modifier.width(400.dp).background(CodeTheme.colors.surface)) {
                     MemberSheetContent(
                         profile = profile,
@@ -138,7 +144,7 @@ class MemberModerationScreenshotTest {
         val cropped = bitmap.trimmedToDrawnArea()
 
         val outDir = File("build/screenshots").apply { mkdirs() }
-        val file = File(outDir, name)
+        val file = File(outDir, appearanceName(name, dark))
         file.outputStream().use { cropped.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${cropped.width}x${cropped.height})")
     }
@@ -161,5 +167,37 @@ class MemberModerationScreenshotTest {
         }
         if (right < left || bottom < top) return this
         return Bitmap.createBitmap(this, left, top, right - left + 1, bottom - top + 1)
+    }
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun rendersSwipedRowLight() {
+        dark = false
+        rendersSwipedRow()
+    }
+
+    @Test
+    fun rendersSwipedRestrictedRowLight() {
+        dark = false
+        rendersSwipedRestrictedRow()
+    }
+
+    @Test
+    fun rendersHostSheetLight() {
+        dark = false
+        rendersHostSheet()
+    }
+
+    @Test
+    fun rendersHostSheetOnRestrictedMemberLight() {
+        dark = false
+        rendersHostSheetOnRestrictedMember()
+    }
+
+    @Test
+    fun rendersMemberSheetLight() {
+        dark = false
+        rendersMemberSheet()
     }
 }

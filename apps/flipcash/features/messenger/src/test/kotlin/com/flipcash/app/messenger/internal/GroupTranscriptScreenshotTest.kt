@@ -65,6 +65,9 @@ class GroupTranscriptScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     private val noah =
         SenderIdentity(userId = listOf<Byte>(1), displayName = "Noah Parker", picture = null)
     private val chloe =
@@ -100,7 +103,7 @@ class GroupTranscriptScreenshotTest {
         )
 
         composeRule.setContent {
-            FlipcashThemeWrapper().Wrap {
+            ScreenshotTheme(dark) {
                 val messages = flowOf(PagingData.from(items)).collectAsLazyPagingItems()
                 Transcript(messages)
             }
@@ -124,7 +127,7 @@ class GroupTranscriptScreenshotTest {
         )
 
         composeRule.setContent {
-            FlipcashThemeWrapper().Wrap {
+            ScreenshotTheme(dark) {
                 Transcript(flowOf(PagingData.from(items)).collectAsLazyPagingItems())
             }
         }
@@ -160,7 +163,7 @@ class GroupTranscriptScreenshotTest {
         )
 
         composeRule.setContent {
-            FlipcashThemeWrapper().Wrap {
+            ScreenshotTheme(dark) {
                 Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     Transcript(flowOf(PagingData.from(alone)).collectAsLazyPagingItems())
                     Transcript(flowOf(PagingData.from(withDate)).collectAsLazyPagingItems())
@@ -205,7 +208,7 @@ class GroupTranscriptScreenshotTest {
 
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashThemeWrapper().Wrap {
+            ScreenshotTheme(dark) {
                 val messages = flowOf(PagingData.from(items)).collectAsLazyPagingItems()
                 Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     states.forEach { state ->
@@ -265,7 +268,7 @@ class GroupTranscriptScreenshotTest {
         val cropped = bitmap.trimmedToDrawnArea()
 
         val outDir = File("build/screenshots").apply { mkdirs() }
-        val file = File(outDir, name)
+        val file = File(outDir, appearanceName(name, dark))
         file.outputStream().use { cropped.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${cropped.width}x${cropped.height})")
     }
@@ -289,5 +292,31 @@ class GroupTranscriptScreenshotTest {
         }
         if (right < left || bottom < top) return this
         return Bitmap.createBitmap(this, left, top, right - left + 1, bottom - top + 1)
+    }
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun rendersGroupTranscriptLight() {
+        dark = false
+        rendersGroupTranscript()
+    }
+
+    @Test
+    fun omitsNameLineForBlankDisplayNameLight() {
+        dark = false
+        omitsNameLineForBlankDisplayName()
+    }
+
+    @Test
+    fun rendersUnreadDividerLight() {
+        dark = false
+        rendersUnreadDivider()
+    }
+
+    @Test
+    fun rendersTranscriptFromOutsideTheGroupLight() {
+        dark = false
+        rendersTranscriptFromOutsideTheGroup()
     }
 }

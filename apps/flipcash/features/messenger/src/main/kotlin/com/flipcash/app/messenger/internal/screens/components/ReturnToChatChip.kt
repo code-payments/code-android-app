@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.screens.components
 
+import com.flipcash.shared.chat.ui.ChatStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,7 +55,8 @@ internal fun ReturnToChatChip(
             )
             .background(ChatInputDefaults.ContainerColor)
     } else {
-        Modifier.background(Color.White.copy(alpha = 0.12f))
+        // White at 12% in dark, the system grey at 16% in light (iOS MessageLinkBackChip).
+        Modifier.background(ChatStyle.wash(dark = 0.12f, light = 0.16f))
     }
     Row(
         modifier = modifier

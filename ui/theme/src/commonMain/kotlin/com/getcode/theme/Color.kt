@@ -146,6 +146,29 @@ data class ChatColors(
     val cardFill: Color = Color(0xFF1C1C1E),
     /** A reaction pill nobody here added. */
     val pillFill: Color = Color(0x17FFFFFF),
+    /**
+     * The base of a translucent chat fill, drawn at an alpha per appearance: white in dark, the
+     * system grey #787880 in light. Read through `ChatStyle.wash`, never at full strength.
+     */
+    val wash: Color = Color.White,
+    /**
+     * The base of a recessed chat fill, a well cut into its surface: black in dark, the system grey
+     * #747480 in light. Read through `ChatStyle.recess`, never at full strength.
+     */
+    val recess: Color = Color.Black,
+    /** An opaque floating strip over the transcript: the quick-reaction strip, the skin-tone picker. */
+    val stripSurface: Color = Color(0xFF303030),
+    /** The attach panel's glass tint: a mid grey in dark, the raised grey in light. */
+    val attachTint: Color = Color(0xFF48484A),
+    /** The reaction alert's glass tint: a near-black grey in dark, white in light. */
+    val alertTint: Color = Color(0xFF222224),
+    /** The ring that parts overlapping alert avatars: black 60% in dark, white 80% in light. */
+    val alertRing: Color = Color(0x99000000),
+    /**
+     * The tint of the chat's glass pills over the transcript (the read-only gate panel, the invite
+     * sheet's composer): #1E1E1E at 46% in dark, the system grey at 12% in light.
+     */
+    val glassTint: Color = Color(0x751E1E1E),
 )
 
 data class TypingIndicator(

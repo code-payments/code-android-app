@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.screens.components
 
+import com.flipcash.shared.chat.ui.ChatStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,7 +59,8 @@ internal fun ComposerLinkCard(
                 modifier = Modifier
                     .widthIn(max = MaxCardWidth)
                     .clip(RoundedCornerShape(CardCorner))
-                    .background(Color.Black.copy(alpha = 0.25f))
+                    // Black at 25% in dark, the system grey at 8% in light (iOS ComposerChipStrip).
+                    .background(ChatStyle.recess(dark = 0.25f, light = 0.08f))
                     .padding(grid.x3)
                     // Keeps the text clear of the remove button in the top-end corner.
                     .padding(end = grid.x4)
@@ -140,24 +142,25 @@ private fun Thumbnail(state: ComposerLinkPreviewState) {
                     modifier = Modifier.size(ImageSize),
                 )
                 if (state.imageUploading) {
+                    // A scrim over the picture, so dark with a white spinner in either appearance.
                     Box(Modifier.size(ImageSize).background(Color.Black.copy(alpha = 0.35f)))
-                    Spinner()
+                    Spinner(color = Color.White)
                 }
             }
             else -> FlipcashIcon(
                 icon = CentralIcon.chainLink4,
                 size = 24.dp,
-                tint = Color.White.copy(alpha = 0.6f),
+                tint = ChatStyle.ink(0.6f),
             )
         }
     }
 }
 
 @Composable
-private fun Spinner() {
+private fun Spinner(color: Color = CodeTheme.colors.textMain) {
     CodeCircularProgressIndicator(
         strokeWidth = CodeTheme.dimens.thickBorder,
-        color = Color.White,
+        color = color,
         modifier = Modifier.size(CodeTheme.dimens.staticGrid.x4),
     )
 }

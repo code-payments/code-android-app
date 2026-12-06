@@ -23,7 +23,6 @@ import com.flipcash.shared.chat.models.ChatActionHandler
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.solana.keys.Mint
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.view.LoadingSuccessState
 import dev.chrisbanes.haze.HazeInput
@@ -174,7 +173,7 @@ private fun GatePanel(modifier: Modifier, hazeState: HazeState?, content: @Compo
             .clip(shape)
             .then(if (hazeState != null) Modifier.hazeBlur(HazeInput.Sources(hazeState), material) else Modifier)
             .background(CodeTheme.colors.backgroundMain.copy(alpha = 0.3f))
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .padding(horizontal = CodeTheme.dimens.grid.x1)
             .padding(top = CodeTheme.dimens.grid.x2, bottom = CodeTheme.dimens.grid.x1),
         horizontalAlignment = Alignment.CenterHorizontally,

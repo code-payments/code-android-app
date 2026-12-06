@@ -34,6 +34,9 @@ class SpeakerGateBarScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     @Test
     fun rendersNeverPanel() = render(ChatRuleRequirement.Never, "speaker_gate_never.png")
 
@@ -47,7 +50,7 @@ class SpeakerGateBarScreenshotTest {
     private fun render(requirement: ChatRuleRequirement, fileName: String) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 SpeakerGateBar(
                     requirement = requirement,
                     hazeState = rememberHazeState(),
@@ -61,8 +64,28 @@ class SpeakerGateBarScreenshotTest {
         val root: View = composeRule.activity.findViewById(android.R.id.content)
         val bitmap = Bitmap.createBitmap(root.width.coerceAtLeast(1), root.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
-        val file = File("build/screenshots").apply { mkdirs() }.resolve(fileName)
+        val file = File("build/screenshots").apply { mkdirs() }.resolve(appearanceName(fileName, dark))
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath}")
+    }
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun rendersNeverPanelLight() {
+        dark = false
+        rendersNeverPanel()
+    }
+
+    @Test
+    fun rendersCreatorPanelLight() {
+        dark = false
+        rendersCreatorPanel()
+    }
+
+    @Test
+    fun rendersUnsupportedPanelLight() {
+        dark = false
+        rendersUnsupportedPanel()
     }
 }

@@ -36,10 +36,16 @@ class UndecryptableBubbleScreenshotTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun rendersUndecryptableBubble() {
+    fun rendersUndecryptableBubble() = render(dark = true, fileName = "undecryptable_bubble.png")
+
+    /** The light appearance (PR 15b). */
+    @Test
+    fun rendersUndecryptableBubbleLight() = render(dark = false, fileName = "undecryptable_bubble_light.png")
+
+    private fun render(dark: Boolean, fileName: String) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashTheme {
+            FlipcashTheme(darkTheme = dark) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -64,7 +70,7 @@ class UndecryptableBubbleScreenshotTest {
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
         val outDir = File("build/screenshots").apply { mkdirs() }
-        val file = File(outDir, "undecryptable_bubble.png")
+        val file = File(outDir, fileName)
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${bitmap.width}x${bitmap.height})")
     }

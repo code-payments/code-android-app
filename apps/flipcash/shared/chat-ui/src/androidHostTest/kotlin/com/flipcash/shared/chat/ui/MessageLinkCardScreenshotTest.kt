@@ -92,10 +92,14 @@ class MessageLinkCardScreenshotTest {
     @Test
     fun rendersEveryState() = render(states, "message_link_card.png")
 
-    private fun render(states: List<State>, fileName: String) {
+    /** The light appearance (PR 15b). */
+    @Test
+    fun rendersEveryStateLight() = render(states, "message_link_card_light.png", dark = false)
+
+    private fun render(states: List<State>, fileName: String, dark: Boolean = true) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashTheme {
+            FlipcashTheme(darkTheme = dark) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()

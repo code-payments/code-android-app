@@ -42,7 +42,6 @@ import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.bottomEdgePadding
@@ -185,7 +184,7 @@ internal fun EditGroupPictureScreen(chatViewModel: ChatViewModel) {
                                     Icon(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = null,
-                                        tint = White50,
+                                        tint = CodeTheme.colors.chat.quiet,
                                         modifier = Modifier.size(48.dp),
                                     )
                                 }

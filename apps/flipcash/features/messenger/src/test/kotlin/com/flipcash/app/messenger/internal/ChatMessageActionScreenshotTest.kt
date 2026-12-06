@@ -46,6 +46,9 @@ class ChatMessageActionScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     private val sentAt = Instant.fromEpochSeconds(1_000)
 
     private fun bubble(
@@ -90,7 +93,7 @@ class ChatMessageActionScreenshotTest {
 
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 Column(
                     modifier = Modifier.width(360.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -125,7 +128,7 @@ class ChatMessageActionScreenshotTest {
 
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 Column(modifier = Modifier.width(360.dp)) {
                     ChatTopBar(
                         navigator = mockk(relaxed = true),
@@ -156,7 +159,7 @@ class ChatMessageActionScreenshotTest {
         val cropped = bitmap.trimmedToDrawnArea()
 
         val outDir = File("build/screenshots").apply { mkdirs() }
-        val file = File(outDir, name)
+        val file = File(outDir, appearanceName(name, dark))
         file.outputStream().use { cropped.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${cropped.width}x${cropped.height})")
     }
@@ -180,5 +183,19 @@ class ChatMessageActionScreenshotTest {
         }
         if (right < left || bottom < top) return this
         return Bitmap.createBitmap(this, left, top, right - left + 1, bottom - top + 1)
+    }
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun rendersSelectionBarCapabilityStatesLight() {
+        dark = false
+        rendersSelectionBarCapabilityStates()
+    }
+
+    @Test
+    fun rendersSelectionBarWithSendTimeLight() {
+        dark = false
+        rendersSelectionBarWithSendTime()
     }
 }

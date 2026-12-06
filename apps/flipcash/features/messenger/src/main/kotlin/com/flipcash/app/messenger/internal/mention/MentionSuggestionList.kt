@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.getcode.ui.utils.generateComplementaryColorPalette
+import com.getcode.ui.utils.readableOnLightGround
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.chat.MemberMatch
 import com.flipcash.shared.common.ui.ContactAvatar
@@ -174,10 +175,16 @@ internal object MentionSuggestionListDefaults {
     /** Lines a divider up with the name: the row's leading padding, the avatar and the gap after it. */
     val dividerInset = horizontalPadding + avatar + gap
 
-    /** iOS's secondary label, #EBEBF5 at 60%. */
-    val usernameColor = Color(0xFFEBEBF5).copy(alpha = 0.6f)
+    /** iOS's secondary label: #EBEBF5 at 60% in dark, a deeper grey in light (`ChatColors.secondaryText`). */
+    val usernameColor: Color
+        @Composable get() = CodeTheme.colors.chat.secondaryText
 }
 
 @Composable
-private fun nameColor(userId: List<Byte>): Color? =
-    remember(userId) { generateComplementaryColorPalette(userId)?.second }
+private fun nameColor(userId: List<Byte>): Color? {
+    // In light the palette's stop is darkened until it reads on the pale list (iOS adaptiveNameColor).
+    val dark = CodeTheme.colors.isDark
+    return remember(userId, dark) {
+        generateComplementaryColorPalette(userId)?.second?.let { if (dark) it else it.readableOnLightGround() }
+    }
+}

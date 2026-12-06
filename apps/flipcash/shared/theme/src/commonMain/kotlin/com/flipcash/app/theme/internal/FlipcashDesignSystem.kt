@@ -85,7 +85,8 @@ object Flipcash2ColorSpec {
     /**
      * The transcript in the light appearance: iOS chat v2's opaque received gray and blue sent
      * tint, with no bubble borders. The typing row reads the received fill, and its dots are the
-     * received text at 30%, as iOS draws them. The app draws them from PR 16 on.
+     * received text at 30%, as iOS draws them. The translucent fills take the system grey, and the
+     * floating strips turn white. The app draws them from PR 16 on.
      */
     val lightChatColors = ChatColors(
         incomingBubble = Bubble(background = Color(0xFFE9E9EB), border = Color.Transparent),
@@ -106,6 +107,13 @@ object Flipcash2ColorSpec {
         mentionText = Color(0xC4000000),
         cardFill = Color(0xFFF2F2F7),
         pillFill = Color(0x1F767680),
+        wash = Color(0xFF787880),
+        recess = Color(0xFF747480),
+        stripSurface = Color.White,
+        attachTint = Color(0xFFF2F2F7),
+        alertTint = Color.White,
+        alertRing = Color(0xCCFFFFFF),
+        glassTint = Color(0x1F767680),
     )
 }
 

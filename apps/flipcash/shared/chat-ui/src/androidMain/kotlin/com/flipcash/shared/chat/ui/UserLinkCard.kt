@@ -27,7 +27,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -44,7 +43,9 @@ import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.chat.models.LinkCard
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.flipcash.shared.common.ui.rememberBlurHashPainter
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.ui.core.addIf
 import kotlin.time.Instant
 
@@ -90,56 +91,59 @@ internal fun UserLinkCard(
     val tap = onClick.takeIf { resolved != null }
     val accessible = LocalDensity.current.fontScale >= UserLinkCardDefaults.ACCESSIBILITY_FONT_SCALE
     // The picture's BlurHash filling the card, never the photo itself. With no picture the tint
-    // lies over the chat's own ground.
+    // lies over the chat's own ground. Dark in either appearance, as iOS draws it: the ground is the
+    // person's own picture under a black tint, so the card keeps the dark scheme's ink and edges.
     val backdrop = rememberBlurHashPainter(resolved?.blurHash)
 
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(CodeTheme.colors.backgroundMain)
-            .addIf(backdrop != null) { Modifier.cropBehind(backdrop!!) }
-            .background(Color.Black.copy(alpha = UserLinkCardDefaults.TINT_OPACITY))
-            .border(CodeTheme.dimens.border, GroupInviteCardDefaults.STROKE, shape)
-            .then(
-                when {
-                    tap != null -> Modifier.combinedClickable(
-                        onLongClick = onLongClick,
-                        onDoubleClick = onDoubleClick,
-                        onClick = tap,
-                        // The row's select plays the tick; a second, platform haptic doubles it.
-                        hapticFeedbackEnabled = false,
-                    )
-                    // Nothing to open, but a long press and a double tap still have to reach the
-                    // transcript.
-                    onLongClick != null || onDoubleClick != null ->
-                        Modifier.pointerInput(onLongClick, onDoubleClick) {
-                            detectTapGestures(
-                                onLongPress = { onLongClick?.invoke() },
-                                onDoubleTap = onDoubleClick?.let { double -> { double() } },
-                            )
-                        }
-                    else -> Modifier
-                },
-            )
-            .padding(
-                start = UserLinkCardDefaults.LEADING_PADDING,
-                end = UserLinkCardDefaults.TRAILING_PADDING,
-                top = UserLinkCardDefaults.VERTICAL_PADDING,
-                bottom = UserLinkCardDefaults.VERTICAL_PADDING,
-            ),
-    ) {
-        if (accessible) {
-            Column(verticalArrangement = Arrangement.spacedBy(UserLinkCardDefaults.AVATAR_GAP)) {
-                Avatar(card, resolved)
-                Identity(card, resolved, accessible = true)
-            }
-        } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(UserLinkCardDefaults.AVATAR_GAP),
-            ) {
-                Avatar(card, resolved)
-                Identity(card, resolved, accessible = false)
+    ProvideColorScheme(FlipcashDarkColors) {
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .background(CodeTheme.colors.backgroundMain)
+                .addIf(backdrop != null) { Modifier.cropBehind(backdrop!!) }
+                .background(ChatStyle.recess(dark = UserLinkCardDefaults.TINT_OPACITY, light = UserLinkCardDefaults.TINT_OPACITY))
+                .border(CodeTheme.dimens.border, GroupInviteCardDefaults.STROKE, shape)
+                .then(
+                    when {
+                        tap != null -> Modifier.combinedClickable(
+                            onLongClick = onLongClick,
+                            onDoubleClick = onDoubleClick,
+                            onClick = tap,
+                            // The row's select plays the tick; a second, platform haptic doubles it.
+                            hapticFeedbackEnabled = false,
+                        )
+                        // Nothing to open, but a long press and a double tap still have to reach the
+                        // transcript.
+                        onLongClick != null || onDoubleClick != null ->
+                            Modifier.pointerInput(onLongClick, onDoubleClick) {
+                                detectTapGestures(
+                                    onLongPress = { onLongClick?.invoke() },
+                                    onDoubleTap = onDoubleClick?.let { double -> { double() } },
+                                )
+                            }
+                        else -> Modifier
+                    },
+                )
+                .padding(
+                    start = UserLinkCardDefaults.LEADING_PADDING,
+                    end = UserLinkCardDefaults.TRAILING_PADDING,
+                    top = UserLinkCardDefaults.VERTICAL_PADDING,
+                    bottom = UserLinkCardDefaults.VERTICAL_PADDING,
+                ),
+        ) {
+            if (accessible) {
+                Column(verticalArrangement = Arrangement.spacedBy(UserLinkCardDefaults.AVATAR_GAP)) {
+                    Avatar(card, resolved)
+                    Identity(card, resolved, accessible = true)
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(UserLinkCardDefaults.AVATAR_GAP),
+                ) {
+                    Avatar(card, resolved)
+                    Identity(card, resolved, accessible = false)
+                }
             }
         }
     }
@@ -220,7 +224,7 @@ private fun Identity(
             Text(
                 text = it,
                 style = CodeTheme.typography.caption,
-                color = CodeTheme.colors.textMain.copy(alpha = UserLinkCardDefaults.HANDLE_OPACITY),
+                color = ChatStyle.ink(UserLinkCardDefaults.HANDLE_OPACITY),
                 maxLines = lines(1),
                 overflow = TextOverflow.Ellipsis,
             )
@@ -229,7 +233,7 @@ private fun Identity(
             Text(
                 text = it,
                 style = CodeTheme.typography.caption,
-                color = CodeTheme.colors.textMain.copy(alpha = UserLinkCardDefaults.DETAIL_OPACITY),
+                color = ChatStyle.ink(UserLinkCardDefaults.DETAIL_OPACITY),
                 maxLines = lines(1),
                 overflow = TextOverflow.Ellipsis,
             )

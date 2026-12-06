@@ -56,8 +56,6 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.navigation.results.NavResultOrCanceled
 import com.getcode.navigation.results.navigateForResult
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
-import com.getcode.theme.White50
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.ChoiceRow
@@ -215,13 +213,13 @@ private fun InviteSection(
             modifier = Modifier.padding(start = CodeTheme.dimens.grid.x2, bottom = CodeTheme.dimens.grid.x1),
             text = header,
             style = CodeTheme.typography.textSmall,
-            color = White50,
+            color = CodeTheme.colors.chat.quiet,
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(CodeTheme.shapes.small)
-                .background(White05),
+                .background(CodeTheme.colors.backgroundRow),
         ) {
             invites.forEachIndexed { index, invite ->
                 if (index > 0) HorizontalDivider(color = CodeTheme.colors.rowSeparator)
@@ -260,7 +258,7 @@ private fun InviteRow(invite: HostInvite, isCurrent: Boolean, onClick: (() -> Un
             Text(
                 text = invite.detailLine(),
                 style = CodeTheme.typography.textSmall,
-                color = White50,
+                color = CodeTheme.colors.chat.quiet,
             )
         }
         if (isCurrent) CurrentChip()
@@ -268,7 +266,7 @@ private fun InviteRow(invite: HostInvite, isCurrent: Boolean, onClick: (() -> Un
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
-                tint = White50,
+                tint = CodeTheme.colors.chat.quiet,
             )
         }
     }
@@ -279,7 +277,7 @@ private fun CurrentChip() {
     Text(
         modifier = Modifier
             .clip(CircleShape)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .padding(horizontal = CodeTheme.dimens.grid.x2, vertical = 2.dp),
         text = stringResource(R.string.label_inviteCurrent),
         style = CodeTheme.typography.textSmall,
@@ -425,7 +423,7 @@ internal fun NewInviteLinkContent(
         Text(
             text = stringResource(R.string.label_inviteExpiresHeader),
             style = CodeTheme.typography.textSmall,
-            color = White50,
+            color = CodeTheme.colors.chat.quiet,
         )
         SlidingChipRow(
             options = InviteExpiry.entries,
@@ -437,7 +435,7 @@ internal fun NewInviteLinkContent(
         Text(
             text = stringResource(R.string.label_inviteWhoCanJoin),
             style = CodeTheme.typography.textSmall,
-            color = White50,
+            color = CodeTheme.colors.chat.quiet,
         )
         SlidingChipRow(
             options = InviteUses.entries,

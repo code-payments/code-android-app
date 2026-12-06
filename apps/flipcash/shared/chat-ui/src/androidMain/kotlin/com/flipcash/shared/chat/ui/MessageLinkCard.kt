@@ -423,22 +423,29 @@ private fun CardButton(text: String, onClick: (() -> Unit)?) {
 
 /** Node 11493:201, as iOS's `LinkMessageCardContent.Layout` carries it. */
 internal object MessageLinkCardDefaults {
-    /** Panel fill: white at 8%. */
-    val FILL = Color.White.copy(alpha = 0.08f)
+    /** Panel fill: white at 8% in dark (`fillSubtle`). */
+    val FILL: Color
+        @Composable get() = CodeTheme.colors.fillSubtle
 
-    /** Panel stroke: white at 10%, the group card's. */
-    val STROKE = Color.White.copy(alpha = 0.1f)
+    /** Panel stroke: the row separator, the group card's. */
+    val STROKE: Color
+        @Composable get() = CodeTheme.colors.rowSeparator
 
-    /** Skeleton bars, the placeholder avatar and the thumbnail's ground. */
-    val BAR = Color.White.copy(alpha = 0.12f)
+    /** Skeleton bars, the placeholder avatar and the thumbnail's ground: white at 12% in dark, the system grey at 16% in light. */
+    val BAR: Color
+        @Composable get() = ChatStyle.wash(dark = 0.12f, light = 0.16f)
 
-    /** The excerpt: white at 88%. */
-    val EXCERPT = Color.White.copy(alpha = 0.88f)
+    /** The excerpt: ink at 88%. */
+    val EXCERPT: Color
+        @Composable get() = ChatStyle.ink(0.88f)
 
-    /** Meta, footer and dim body lines: white at 60%. */
-    val SECONDARY = Color.White.copy(alpha = 0.6f)
+    /** Meta, footer and dim body lines: ink at 60%. */
+    val SECONDARY: Color
+        @Composable get() = ChatStyle.ink(0.6f)
 
-    val CHEVRON = Color.White.copy(alpha = 0.42f)
+    /** The chevron: white at 42% in dark, black at 50% in light. */
+    val CHEVRON: Color
+        @Composable get() = ChatStyle.ink(dark = 0.42f, light = 0.5f)
 
     val SHAPE = RoundedCornerShape(12.dp)
     val PADDING = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 13.dp)

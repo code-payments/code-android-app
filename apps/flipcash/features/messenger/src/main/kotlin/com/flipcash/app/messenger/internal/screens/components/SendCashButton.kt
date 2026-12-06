@@ -102,7 +102,7 @@ internal fun RowScope.SendCashButton(
         targetValue = when {
             blue -> accent
             isTyping -> ChatInputDefaults.TonalContainer
-            else -> Color.White
+            else -> CodeTheme.colors.action
         },
         animationSpec = colorSpec,
         label = "send button background",
@@ -111,7 +111,7 @@ internal fun RowScope.SendCashButton(
         targetValue = when {
             blue -> onAccent
             isTyping -> CodeTheme.colors.textMain
-            else -> Color.Black
+            else -> CodeTheme.colors.textAction
         },
         animationSpec = colorSpec,
         label = "send button content",

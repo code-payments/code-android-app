@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger
 
+import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.flipcash.app.messenger.internal.swipepay.SwipePaySheet
 import com.flipcash.app.messenger.internal.swipepay.SwipePayUiState
@@ -77,7 +78,6 @@ import com.getcode.navigation.flow.FlowHost
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.flipcash.app.messenger.internal.currencysend.CurrencySendStep
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.flipcash.shared.amountentry.AmountEntryHint
 import com.flipcash.app.messenger.internal.screens.foldStyledLetters
 import com.getcode.ui.components.BottomScrollEdge
@@ -89,7 +89,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
-import com.getcode.theme.White50
 import com.getcode.ui.core.unboundedClickable
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
@@ -158,9 +157,9 @@ fun CurrencySendScreen(mint: Mint, resultStateRegistry: NavResultStateRegistry) 
                             available?.let {
                                 Text(
                                     text = it,
-                                    // Medium 16 in #ffffff8c.
+                                    // Medium 16 in #ffffff8c in dark.
                                     style = CodeTheme.typography.textMessage,
-                                    color = Color(0x8CFFFFFF),
+                                    color = ChatStyle.ink(dark = 0.55f, light = 0.6f),
                                 )
                             }
                         }
@@ -326,9 +325,9 @@ private fun RecipientSearchField(state: androidx.compose.foundation.text.input.T
         maxLines = 1,
         shape = RoundedCornerShape(CodeTheme.dimens.grid.x2),
         colors = inputColors(
-            backgroundColor = Color(0x14FFFFFF),
+            backgroundColor = CodeTheme.colors.fillSubtle,
             borderColor = Color.Transparent,
-            placeholderColor = White50,
+            placeholderColor = CodeTheme.colors.chat.quiet,
         ),
         leadingIcon = {
             Icon(
@@ -337,7 +336,7 @@ private fun RecipientSearchField(state: androidx.compose.foundation.text.input.T
                     .size(CodeTheme.dimens.staticGrid.x4),
                 imageVector = Icons.Filled.Search,
                 contentDescription = null,
-                tint = White50,
+                tint = CodeTheme.colors.chat.quiet,
             )
         },
         trailingIcon = {
@@ -349,7 +348,7 @@ private fun RecipientSearchField(state: androidx.compose.foundation.text.input.T
                         .size(CodeTheme.dimens.staticGrid.x4),
                     imageVector = Icons.Outlined.Close,
                     contentDescription = null,
-                    tint = White50,
+                    tint = CodeTheme.colors.chat.quiet,
                 )
             }
         },
@@ -441,7 +440,7 @@ private fun SwipeToSendSheet(
                         Text(
                             text = "@${it.removePrefix("@")}",
                             style = CodeTheme.typography.textSmall,
-                            color = Color(0x8CFFFFFF),
+                            color = ChatStyle.ink(dark = 0.55f, light = 0.6f),
                         )
                     }
                 }

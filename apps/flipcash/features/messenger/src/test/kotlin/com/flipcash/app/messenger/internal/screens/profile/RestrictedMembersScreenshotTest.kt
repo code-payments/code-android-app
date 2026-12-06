@@ -1,5 +1,8 @@
 package com.flipcash.app.messenger.internal.screens.profile
 
+import com.flipcash.app.messenger.internal.ScreenshotTheme
+import com.flipcash.app.messenger.internal.appearanceName
+
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
@@ -38,6 +41,9 @@ class RestrictedMembersScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    /** The appearance the next render draws in; a `…Light` test sets it. */
+    private var dark = true
+
     private fun user(id: Int, name: String, silence: SilenceState? = null, ban: BanState? = null) = RestrictedUser(
         userProfile = UserProfile(
             displayName = name, socialAccounts = emptyList(), phoneNumber = null, email = null,
@@ -50,7 +56,7 @@ class RestrictedMembersScreenshotTest {
     private fun render(kind: RestrictedKind, users: List<RestrictedUser>, pending: Int?, file: String) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
+            ScreenshotTheme(dark) {
                 Column(modifier = Modifier.width(360.dp)) {
                     users.forEach { u ->
                         RestrictedRow(
@@ -100,7 +106,7 @@ class RestrictedMembersScreenshotTest {
         val cropped = bitmap.trimmedToDrawnArea()
 
         val outDir = File("build/screenshots").apply { mkdirs() }
-        val file = File(outDir, name)
+        val file = File(outDir, appearanceName(name, dark))
         file.outputStream().use { cropped.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("SCREENSHOT_WRITTEN: ${file.absolutePath} (${cropped.width}x${cropped.height})")
     }
@@ -123,5 +129,19 @@ class RestrictedMembersScreenshotTest {
         }
         if (right < left || bottom < top) return this
         return Bitmap.createBitmap(this, left, top, right - left + 1, bottom - top + 1)
+    }
+
+    // The light appearance of each state above (PR 15b).
+
+    @Test
+    fun rendersSilencedListLight() {
+        dark = false
+        rendersSilencedList()
+    }
+
+    @Test
+    fun rendersRemovedListLight() {
+        dark = false
+        rendersRemovedList()
     }
 }

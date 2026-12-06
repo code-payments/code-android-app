@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.screens
 
+import com.flipcash.shared.chat.ui.ChatStyle
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -143,13 +144,20 @@ private fun SheetSection(
                 FlipcashIcon(
                     icon = if (isEncrypted) CentralIcon.circleCheck else CentralIcon.circleMinus,
                     size = bulletSize,
-                    tint = if (isEncrypted) CodeTheme.colors.success else CodeTheme.colors.textSecondary,
+                    // The success green in dark; its deeper text shade in light, as iOS's.
+                    tint = if (!isEncrypted) {
+                        CodeTheme.colors.textSecondary
+                    } else if (CodeTheme.colors.isDark) {
+                        CodeTheme.colors.success
+                    } else {
+                        CodeTheme.colors.textSuccess
+                    },
                     modifier = Modifier.padding(top = bulletTop),
                 )
                 Text(
                     text = stringResource(item),
                     style = itemStyle,
-                    color = CodeTheme.colors.textMain.copy(alpha = ItemAlpha),
+                    color = ChatStyle.ink(ItemAlpha),
                 )
             }
         }

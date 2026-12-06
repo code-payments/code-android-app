@@ -30,7 +30,6 @@ import com.flipcash.reporting.ReportReason
 import com.getcode.navigation.flow.FlowDismissStyle
 import com.getcode.navigation.flow.LocalFlowDismissStyle
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.button.FlipcashButton
@@ -155,7 +154,7 @@ internal fun ReasonSelectionContent(
  * One choice: a radio, its label, and the line of scope under it.
  *
  * Built here rather than on [com.getcode.ui.components.ChoiceRow], which is a card with an icon
- * and a single line and no notion of being selected. The card shape and [White05] fill are taken
+ * and a single line and no notion of being selected. The card shape and backgroundRow fill are taken
  * from it so the two read as the same family.
  *
  * The whole row is the target — [selectable] on the row, `null` on the radio — so the radio is a
@@ -173,7 +172,7 @@ private fun ReportReasonRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(CodeTheme.shapes.extraSmall)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .selectable(
                 selected = selected,
                 role = Role.RadioButton,

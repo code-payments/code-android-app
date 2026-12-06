@@ -20,7 +20,6 @@ import com.flipcash.features.messenger.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.opencode.model.financial.Token
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White10
 import com.getcode.ui.components.SlideToConfirm
 import com.getcode.view.LoadingSuccessState
 import kotlinx.coroutines.flow.Flow
@@ -80,7 +79,7 @@ internal fun ChatInitPaymentSheet(
 
             TokenSelectionPill(
                 token = token,
-                background = White10,
+                background = CodeTheme.colors.fillControl,
                 textStyle = CodeTheme.typography.textMedium,
                 imageSize = CodeTheme.dimens.staticGrid.x3,
                 contentPadding = PaddingValues(

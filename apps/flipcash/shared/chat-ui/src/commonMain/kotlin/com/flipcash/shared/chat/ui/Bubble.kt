@@ -180,6 +180,8 @@ internal fun Bubble(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val fill = fill ?: ChatStyle.fill(isFromSelf)
+    // The attention flash lightens the bubble in dark and darkens it in light (iOS attentionWash).
+    val attentionInk = CodeTheme.colors.textMain
     Box(
         modifier = modifier
             .widthIn(min = minWidth, max = maxWidth)
@@ -198,7 +200,7 @@ internal fun Bubble(
                 drawContent()
                 val strength = attention()
                 if (strength > 0f) {
-                    drawRect(Color.White, alpha = ATTENTION_SCRIM_ALPHA * strength)
+                    drawRect(attentionInk, alpha = ATTENTION_SCRIM_ALPHA * strength)
                 }
             }
             .addIf(onClick != null || onLongClick != null || onDoubleClick != null) {

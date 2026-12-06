@@ -66,15 +66,35 @@ class ShareProfileWidgetScreenshotTest {
         PreviewShareProfileWidget(state = LinkCard.User.State.NotFound, username = "satoshi")
     }
 
+    /** The own card and the group-ready card in the light appearance (PR 15b). */
+    @Test
+    fun rendersOwnProfileLight() = render("share_profile_widget_light.png", whiteButton = false, dark = false) {
+        ShareProfileWidgetBubble(
+            displayName = "Brad Burnham",
+            username = "brad_burnham_2",
+            profilePicture = null,
+            userId = null,
+            isFromSelf = false,
+            position = BubblePosition.Solo,
+            maxWidth = 290.dp,
+            onShare = {},
+        )
+        PreviewShareProfileWidget(
+            state = previewUserResolved(name = "Satoshi Nakamoto", handle = "@satoshi", blurHash = null),
+            username = "satoshi",
+        )
+        GroupReadyCardBubble(groupName = "Brothers", onInvite = {})
+    }
+
     @Test
     fun rendersGroupReadyCard() = render("group_ready_card.png") {
         GroupReadyCardBubble(groupName = "Brothers", onInvite = {})
     }
 
-    private fun render(name: String, whiteButton: Boolean = true, content: @Composable () -> Unit) {
+    private fun render(name: String, whiteButton: Boolean = true, dark: Boolean = true, content: @Composable () -> Unit) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            FlipcashTheme {
+            FlipcashTheme(darkTheme = dark) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()

@@ -56,7 +56,6 @@ import com.getcode.opencode.model.core.ID
 import com.getcode.theme.CodeTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import com.getcode.theme.White05
 
 /**
  * The share-profile widget as it sits in a transcript. The widget carries only [username], which
@@ -240,7 +239,7 @@ internal fun WidgetCardBubble(
         onLongClick = onLongClick,
         onDoubleClick = onDoubleClick,
         modifier = modifier
-            .background(White05, shape)
+            .background(CodeTheme.colors.backgroundRow, shape)
             .border(CodeTheme.dimens.border, ShareProfileWidgetDefaults.STROKE, shape),
         attention = attention,
     ) {
@@ -275,7 +274,7 @@ internal fun WidgetCardBubble(
                     Text(
                         text = subtitle,
                         style = if (messageTypography) CodeTheme.typography.textMessage else CodeTheme.typography.caption,
-                        color = if (messageTypography) CodeTheme.colors.textMain else CodeTheme.colors.textMain.copy(alpha = 0.5f),
+                        color = if (messageTypography) CodeTheme.colors.textMain else CodeTheme.colors.chat.quiet,
                         textAlign = if (avatar != null) TextAlign.Center else TextAlign.Start,
                         maxLines = if (avatar != null) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
@@ -322,8 +321,9 @@ internal object ShareProfileWidgetDefaults {
     val BUTTON_ICON = 20.dp
     val LINE_GAP = 2.dp
 
-    /** The card's outline: white at 8%, the nearest token to the design's 7%. */
-    val STROKE = Color.White.copy(alpha = 0.08f)
+    /** The card's outline: white at 8% in dark, the nearest step to the design's 7%; the row separator in light. */
+    val STROKE: Color
+        @Composable get() = ChatStyle.hairline(dark = 0.08f)
 }
 
 /** A lookup that answers with [state], for the previews and the screenshot test. */
