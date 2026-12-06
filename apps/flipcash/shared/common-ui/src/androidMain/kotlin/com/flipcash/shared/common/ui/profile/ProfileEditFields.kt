@@ -29,7 +29,6 @@ import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.MediaItem
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.getcode.ui.components.ListRowDefaults
 import com.getcode.ui.components.glass.floatingGlass
 import dev.chrisbanes.haze.hazeSource
@@ -141,7 +140,7 @@ fun CameraBadge(modifier: Modifier = Modifier) {
             .clip(CircleShape)
             // Opaque, so the avatar doesn't show through the tinted fill.
             .background(CodeTheme.colors.backgroundMain)
-            .background(White05),
+            .background(CodeTheme.colors.backgroundRow),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -172,7 +171,7 @@ fun FieldCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(CodeTheme.shapes.medium)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .clickable(onClick = onClick)
             .padding(horizontal = grid.x3, vertical = grid.x2),
         verticalAlignment = Alignment.CenterVertically,

@@ -1,6 +1,6 @@
 package com.flipcash.app.userprofile.internal.featuredgroups
 
-import androidx.compose.foundation.Image
+import com.flipcash.app.core.ui.SelectionMark
 import com.getcode.theme.ButtonMetrics
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.bottomEdge
@@ -35,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -154,12 +153,7 @@ private fun EditFeaturedGroupsScreenContent(
                                 vertical = CodeTheme.dimens.staticGrid.x2,
                             ),
                         trailing = {
-                            Image(
-                                painter = painterResource(
-                                    if (selected) R.drawable.ic_checked else R.drawable.ic_unchecked
-                                ),
-                                contentDescription = null,
-                            )
+                            SelectionMark(selected = selected)
                         },
                     )
                 }

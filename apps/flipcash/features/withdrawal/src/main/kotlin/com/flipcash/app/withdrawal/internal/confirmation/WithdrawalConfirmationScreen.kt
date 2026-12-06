@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flipcash.app.theme.textMuted
 import com.flipcash.app.withdrawal.WithdrawalViewModel
 import com.flipcash.app.withdrawal.internal.components.DestinationBox
 import com.flipcash.app.withdrawal.internal.components.TransactionReceipt
@@ -23,7 +24,6 @@ import com.flipcash.features.withdrawal.R
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.TokenWithBalance
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White40
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.theme.CodeScaffold
@@ -98,7 +98,7 @@ private fun TransferInfo(
 
         Image(
             imageVector = Icons.Default.ArrowDownward,
-            colorFilter = ColorFilter.tint(White40),
+            colorFilter = ColorFilter.tint(CodeTheme.colors.textMuted(darkAlpha = 0.4f)),
             contentDescription = ""
         )
 

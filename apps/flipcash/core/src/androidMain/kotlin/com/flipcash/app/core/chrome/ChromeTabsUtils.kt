@@ -12,13 +12,19 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.net.toUri
+import com.flipcash.app.theme.internal.FlipcashLightColors
 import com.flipcash.core.R
 import com.getcode.theme.Brand
 
 object ChromeTabsUtils {
+    /**
+     * Opens [url] in a Custom Tab styled for the app's appearance: [isDark] is the app's, not the
+     * system's, so a forced-dark release on a light system still opens a dark toolbar.
+     */
     fun launchUrl(
         context: Context,
         url: String,
+        isDark: Boolean,
         showBack: Boolean = false
     ) {
         val mCustomTabsServiceConnection: CustomTabsServiceConnection?
@@ -55,12 +61,27 @@ object ChromeTabsUtils {
                     .setNavigationBarColor(Color.Transparent.toAGColor())
                     .build()
             )
+            // Chrome would follow the system appearance; pin it to the app's instead.
+            .setColorScheme(
+                if (isDark) CustomTabsIntent.COLOR_SCHEME_DARK else CustomTabsIntent.COLOR_SCHEME_LIGHT
+            )
+            .setColorSchemeParams(
+                CustomTabsIntent.COLOR_SCHEME_LIGHT,
+                CustomTabColorSchemeParams.Builder()
+                    .setToolbarColor(FlipcashLightColors.backgroundMain.toAGColor())
+                    .setNavigationBarDividerColor(Color.Transparent.toAGColor())
+                    .setNavigationBarColor(Color.Transparent.toAGColor())
+                    .build()
+            )
 
         if (showBack) {
             ContextCompat.getDrawable(
                 context,
                 R.drawable.ic_arrow_back
-            )?.toBitmap()?.let { backArrow ->
+            )?.mutate()?.apply {
+                // The arrow is drawn white; on the white light toolbar it takes the light ink.
+                if (!isDark) setTint(FlipcashLightColors.textMain.toArgb())
+            }?.toBitmap()?.let { backArrow ->
                 builder.setCloseButtonIcon(backArrow)
             }
         }

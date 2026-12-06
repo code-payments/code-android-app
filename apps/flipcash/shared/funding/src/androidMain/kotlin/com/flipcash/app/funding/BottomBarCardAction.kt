@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -41,7 +40,7 @@ fun bottomBarCardAction(
             Text(
                 text = title,
                 style = CodeTheme.typography.textMedium,
-                color = Color.White,
+                color = CodeTheme.colors.textMain,
             )
             Text(
                 text = subtitle,
@@ -50,11 +49,11 @@ fun bottomBarCardAction(
             )
         }
         if (tintIcon) {
-            // Monochrome glyph (phantom, QR, reserves) — tint white and size square.
+            // Monochrome glyph (phantom, QR, reserves) — tint it the text colour and size it square.
             Icon(
                 modifier = Modifier.size(32.dp),
                 painter = painterResource(iconRes),
-                tint = Color.White,
+                tint = CodeTheme.colors.textMain,
                 contentDescription = null,
             )
         } else {

@@ -15,11 +15,11 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.devicelink.DesktopLinkHost
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.ui.components.button.FlipcashButton
 import io.github.alexzhirkevich.qrose.rememberQrCodePainter
 
@@ -42,7 +42,8 @@ fun DesktopLinkScreen(state: DesktopLinkHost.State?, onRetry: () -> Unit, modifi
                     contentDescription = "Link code",
                     modifier = Modifier
                         .size(240.dp)
-                        .background(Color.White, RoundedCornerShape(12.dp))
+                        // White in either appearance: a reader needs dark modules on a light ground.
+                        .background(LocalDarkColorScheme.current.textMain, RoundedCornerShape(12.dp))
                         .padding(12.dp),
                 )
             }

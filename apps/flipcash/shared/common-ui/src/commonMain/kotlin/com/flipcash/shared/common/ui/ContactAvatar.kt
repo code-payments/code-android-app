@@ -39,6 +39,7 @@ import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.MediaItem
 import com.getcode.opencode.model.core.ID
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.ui.core.addIf
 
 @Composable
@@ -312,7 +313,10 @@ private fun UnknownContactAvatar(
         Image(
             imageVector = Icons.Default.Person,
             contentDescription = null,
-            colorFilter = ColorFilter.tint(CodeTheme.colors.textSecondary),
+            // The gradient stays dark in both appearances, so its ink comes from the dark scheme.
+            colorFilter = ColorFilter.tint(
+                LocalDarkColorScheme.current.textMain.copy(alpha = UnknownGlyphAlpha),
+            ),
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -346,10 +350,15 @@ private fun BoxWithConstraintsScope.InitialsText(displayName: String) {
         modifier = Modifier.align(Alignment.Center),
         text = initials,
         style = CodeTheme.typography.textSmall.copy(fontSize = fontSize),
-        color = CodeTheme.colors.textSecondary,
+        // White on the always-dark gradient, as iOS draws it, in both appearances.
+        color = LocalDarkColorScheme.current.textMain,
         textAlign = TextAlign.Center,
     )
 }
+
+/** The unknown-person glyph's opacity over the dark scheme's `textMain`. */
+private const val UnknownGlyphAlpha = 0.6f
+
 /** Wraps a decoded [ImageBitmap] as a Coil [coil3.Image] for request placeholders. */
 internal expect fun ImageBitmap.asCoilImage(): coil3.Image
 

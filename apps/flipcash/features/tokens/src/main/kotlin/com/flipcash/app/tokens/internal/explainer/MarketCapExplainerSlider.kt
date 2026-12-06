@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +41,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
+import com.flipcash.app.theme.hairline
+import com.flipcash.app.theme.sliderThumb
 import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -133,10 +134,10 @@ internal fun MarketCapExplainerSlider(
                         }
                         .shadow((4f * (1f - glass)).dp, CircleShape)
                         .background(
-                            lerp(Color.White, CodeTheme.colors.toggleUncheckedTrackColor.copy(alpha = 0.45f), glass),
+                            lerp(CodeTheme.colors.sliderThumb, CodeTheme.colors.toggleUncheckedTrackColor.copy(alpha = 0.45f), glass),
                             CircleShape,
                         )
-                        .border(1.dp, Color.White.copy(alpha = 0.28f * glass), CircleShape),
+                        .border(1.dp, CodeTheme.colors.hairline(0.28f).let { it.copy(alpha = it.alpha * glass) }, CircleShape),
                 )
             },
             track = { state ->

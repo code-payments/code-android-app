@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.ui.ScreenFrame
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White20
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -58,7 +57,7 @@ private fun ContactRowPlaceholder(row: ContactRow) {
         Box(
             modifier = Modifier
                 .size(CodeTheme.dimens.staticGrid.x7)
-                .background(White20, CircleShape),
+                .background(CodeTheme.colors.fillSelected, CircleShape),
         )
         Spacer(modifier = Modifier.width(CodeTheme.dimens.grid.x2))
         Column(
@@ -68,13 +67,13 @@ private fun ContactRowPlaceholder(row: ContactRow) {
                 modifier = Modifier
                     .fillMaxWidth(row.nameFraction)
                     .height(CodeTheme.dimens.grid.x2)
-                    .background(White20, barShape),
+                    .background(CodeTheme.colors.fillSelected, barShape),
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth(row.subtitleFraction)
                     .height(CodeTheme.dimens.grid.x2)
-                    .background(White20, barShape),
+                    .background(CodeTheme.colors.fillSelected, barShape),
             )
         }
     }

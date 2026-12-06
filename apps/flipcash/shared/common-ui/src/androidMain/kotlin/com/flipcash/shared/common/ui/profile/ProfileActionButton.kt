@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White10
 
 private val ActionHeight = 38.dp
 private val ActionIconSize = 22.dp
@@ -45,7 +44,7 @@ fun ProfileActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     contentColor: Color = CodeTheme.colors.textMain,
-    containerColor: Color = White10,
+    containerColor: Color = CodeTheme.colors.fillControl,
 ) {
     ActionCapsule(
         onClick = onClick,
@@ -90,7 +89,7 @@ private fun ActionCapsule(
     onClick: () -> Unit,
     modifier: Modifier,
     contentPadding: Dp,
-    containerColor: Color = White10,
+    containerColor: Color = CodeTheme.colors.fillControl,
     content: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }

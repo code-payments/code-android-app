@@ -21,7 +21,6 @@ import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.flipcash.shared.common.ui.resources.Res
 import com.flipcash.shared.common.ui.resources.text_profileStatEmpty
 import com.flipcash.shared.common.ui.resources.title_profileDateJoined
@@ -47,7 +46,7 @@ fun ProfileStatsCard(
             .fillMaxWidth()
             .height(StatsCardHeight)
             .clip(CodeTheme.shapes.medium)
-            .background(White05),
+            .background(CodeTheme.colors.backgroundRow),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Stat(

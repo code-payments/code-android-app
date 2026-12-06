@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -50,7 +50,7 @@ internal fun ProfileBarButton(
                     Icon(
                         painter = painterResource(icon),
                         contentDescription = contentDescription,
-                        tint = Color.White,
+                        tint = CodeTheme.colors.textMain,
                         modifier = Modifier.requiredSize(iconSize ?: size),
                     )
                 }

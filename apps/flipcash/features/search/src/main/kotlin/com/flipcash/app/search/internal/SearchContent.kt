@@ -62,6 +62,8 @@ import com.flipcash.app.search.SearchBackButton
 import com.flipcash.app.search.SearchClose
 import com.flipcash.app.search.SearchFieldHost
 import com.flipcash.app.search.DefaultSearchFieldHost
+import com.flipcash.app.theme.internal.FlipcashDarkColors
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.ui.components.BottomScrollEdge
 import com.getcode.ui.components.TopScrollEdge
 import dev.chrisbanes.haze.HazeInput
@@ -564,6 +566,18 @@ private fun CurrencyCard(
 ) {
     val token = result.token
     val card = remember(token) { currencyCardFigures(token) }
+    // A miniature bill: its own colours and white text in either appearance.
+    ProvideColorScheme(FlipcashDarkColors) { CurrencyCardFace(result, card, onClick, modifier) }
+}
+
+@Composable
+private fun CurrencyCardFace(
+    result: CurrencyResult,
+    card: CurrencyCardFigures,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    val token = result.token
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(CodeTheme.dimens.grid.x4))
@@ -579,7 +593,7 @@ private fun CurrencyCard(
             Text(
                 text = token.name,
                 style = CodeTheme.typography.textMedium,
-                color = Color.White,
+                color = CodeTheme.colors.textMain,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -589,7 +603,7 @@ private fun CurrencyCard(
             Text(
                 text = it.inDisplayCurrency().abbreviated(),
                 style = CodeTheme.typography.displaySmall,
-                color = Color.White,
+                color = CodeTheme.colors.textMain,
                 maxLines = 1,
             )
         }
@@ -611,7 +625,7 @@ private fun CardLine(text: String) {
     Text(
         text = text,
         style = CodeTheme.typography.caption,
-        color = Color.White,
+        color = CodeTheme.colors.textMain,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -725,7 +739,7 @@ private fun SearchBar(
                 Icon(
                     imageVector = Icons.Outlined.Forum,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = CodeTheme.colors.textMain,
                     modifier = Modifier.requiredSize(size),
                 )
             }
@@ -742,7 +756,7 @@ private fun SearchBar(
             Icon(
                 imageVector = Icons.Outlined.Close,
                 contentDescription = stringResource(R.string.cd_searchClose),
-                tint = Color.White,
+                tint = CodeTheme.colors.textMain,
                 modifier = Modifier.requiredSize(size),
             )
         }

@@ -27,7 +27,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import com.flipcash.app.theme.FlipcashPreview
@@ -152,19 +151,19 @@ private fun OtpBox(
             .clickable(onClick = onClick)
             .border(
                 border = if (isHighlighted)
-                    BorderStroke(CodeTheme.dimens.thickBorder, color = Color.White.copy(0.34f))
+                    BorderStroke(CodeTheme.dimens.thickBorder, color = CodeTheme.colors.textMain.copy(0.34f))
                 else
                     BorderStroke(CodeTheme.dimens.border, color = CodeTheme.colors.border),
                 shape = CodeTheme.shapes.small
             )
-            .background(Color.White.copy(alpha = 0.1f)),
+            .background(CodeTheme.colors.fillControl),
     ) {
         Text(
             text = character,
             modifier = Modifier
                 .align(Alignment.Center),
             style = CodeTheme.typography.displayExtraSmall,
-            color = Color.White,
+            color = CodeTheme.colors.textMain,
         )
     }
 }

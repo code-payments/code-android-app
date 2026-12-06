@@ -25,7 +25,6 @@ import com.flipcash.app.core.ui.inDisplayCurrency
 import com.flipcash.app.core.ui.ReceiptLineItem
 import com.flipcash.app.core.ui.TokenIconWithName
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.FlipcashIcon
@@ -350,7 +349,7 @@ private fun DetailsCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(White05, CodeTheme.shapes.extraSmall)
+            .background(CodeTheme.colors.backgroundRow, CodeTheme.shapes.extraSmall)
             .padding(CodeTheme.dimens.grid.x3),
         verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
         content = content,

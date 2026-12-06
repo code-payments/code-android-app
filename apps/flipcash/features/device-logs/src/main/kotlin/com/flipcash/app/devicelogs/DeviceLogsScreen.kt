@@ -1,5 +1,6 @@
 package com.flipcash.app.devicelogs
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,9 +21,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.flipcash.app.core.android.IntentUtils
 import com.flipcash.app.devicelogs.internal.DeviceLogsScreen
 import com.flipcash.app.devicelogs.internal.DeviceLogsScreenViewModel
+import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.core.R
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.utils.TraceManager
@@ -30,8 +33,12 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 
+/**
+ * The staff log console. It stays dark in either appearance, as a terminal: its log levels are
+ * coloured for a dark ground.
+ */
 @Composable
-fun DeviceLogsScreen() {
+fun DeviceLogsScreen() = ProvideColorScheme(FlipcashDarkColors) {
     val navigator = LocalCodeNavigator.current
     val context = LocalContext.current
     val viewModel = hiltViewModel<DeviceLogsScreenViewModel>()
@@ -39,7 +46,9 @@ fun DeviceLogsScreen() {
     var overflowOpen by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CodeTheme.colors.backgroundMain),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         AppBarWithTitle(

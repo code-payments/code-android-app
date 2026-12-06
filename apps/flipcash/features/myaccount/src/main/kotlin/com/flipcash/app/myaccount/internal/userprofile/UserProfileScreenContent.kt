@@ -64,7 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.sp
 import com.flipcash.app.core.util.abbreviatedLink
 import com.flipcash.services.models.chat.BlobAccessContext
-import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 import com.getcode.ui.core.verticalScrollStateGradient
 import kotlinx.coroutines.delay
@@ -395,7 +394,7 @@ private fun TipCardLinkRow(
         modifier = modifier
             .height(CodeTheme.dimens.grid.x8)
             .clip(CodeTheme.shapes.extraSmall)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .clickable {
                 onCopy()
                 copyToken++
@@ -408,12 +407,12 @@ private fun TipCardLinkRow(
             modifier = Modifier.size(20.dp),
             painter = painterResource(R.drawable.ic_chain_link),
             contentDescription = null,
-            tint = Color.White,
+            tint = CodeTheme.colors.textMain,
         )
         Text(
             text = link.abbreviatedLink(),
             style = CodeTheme.typography.textSmall.copy(fontSize = 15.sp),
-            color = Color.White.copy(alpha = 0.7f),
+            color = CodeTheme.colors.textMain.copy(alpha = 0.7f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -428,7 +427,7 @@ private fun TipCardLinkRow(
                     if (showCheck) R.drawable.ic_check_circle else R.drawable.ic_copy
                 ),
                 contentDescription = null,
-                tint = Color.White,
+                tint = CodeTheme.colors.textMain,
             )
         }
     }
@@ -633,7 +632,8 @@ private fun CopySwipeRow(
                 Icon(
                     imageVector = Icons.Default.ContentCopy,
                     contentDescription = null,
-                    tint = Color.White,
+                    // White on the swipe's coloured ground in either appearance.
+                    tint = CodeTheme.colors.onAction,
                     modifier = Modifier.requiredSize(CodeTheme.dimens.staticGrid.x5),
                 )
             }

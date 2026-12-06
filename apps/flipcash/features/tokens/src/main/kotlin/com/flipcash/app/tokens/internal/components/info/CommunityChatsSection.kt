@@ -28,16 +28,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
+import com.flipcash.app.theme.textMuted
 import com.flipcash.app.tokens.ui.CommunityChatHoldings
 import com.flipcash.features.tokens.R
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 
-/** The Figma "snippet" text colour, #ffffff8c, for secondary lines on a dark card. */
-internal val SnippetText = Color(0x8CFFFFFF)
+/**
+ * The Figma "snippet" text colour for secondary lines on a card: white 55% (#ffffff8c) in dark, the
+ * secondary grey in light (iOS `walletTextMuted`).
+ */
+internal val SnippetText: Color
+    @Composable get() = CodeTheme.colors.textMuted(darkAlpha = 0x8C / 255f)
 
 /**
  * "Top Community Chats", its info button and View All (nodes 11622:1616-1620): a 19 SemiBold title,
@@ -99,7 +103,7 @@ internal fun Modifier.communityCard(onClick: (() -> Unit)?): Modifier = this
     .fillMaxWidth()
     .height(CodeTheme.dimens.grid.x13)
     .clip(CodeTheme.shapes.medium)
-    .background(White05)
+    .background(CodeTheme.colors.backgroundRow)
     .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     .padding(horizontal = CodeTheme.dimens.grid.x3)
 
