@@ -17,12 +17,16 @@ import kotlinx.coroutines.flow.update
  * @param backedUp Records the backup before the success state plays; true when the account no longer
  * owes one. False means it was not stored, and the prompt stays up with the button live again.
  * @param finished Called when the success state ends and the prompt can leave.
+ * @param resumesSuccess True when the account is already backed up as this prompt starts: an earlier
+ * presentation recorded the backup and left (a biometric lock covered it) before its success state
+ * finished. [resumeIfBackedUp] then plays the success state and finishes, instead of asking again.
  * @param pause Waits for the given milliseconds; injected so tests don't sit through the waits.
  */
 class AccessKeyBackupPromptModel(
     private val writeImage: suspend () -> Boolean,
     private val backedUp: suspend (AccessKeyBackupMethod) -> Boolean,
     private val finished: () -> Unit,
+    private val resumesSuccess: Boolean = false,
     private val pause: suspend (milliseconds: Long) -> Unit = { delay(it) },
 ) {
 
@@ -37,7 +41,10 @@ class AccessKeyBackupPromptModel(
         val isConfirmingScreenshot: Boolean = false,
     )
 
-    private val _state = MutableStateFlow(State())
+    // A resumed prompt never offers the save again, so its button starts out busy.
+    private val _state = MutableStateFlow(
+        State(buttonState = if (resumesSuccess) ButtonState.Loading else ButtonState.Normal),
+    )
     val state: StateFlow<State> = _state.asStateFlow()
 
     /** Set from a detected screenshot until its success state starts; input is ignored meanwhile. */
@@ -48,6 +55,14 @@ class AccessKeyBackupPromptModel(
 
     private val acceptsInput: Boolean
         get() = _state.value.buttonState == ButtonState.Normal && !isAwaitingScreenshotSuccess
+
+    /**
+     * Plays the success state and finishes when this prompt took over from one that already
+     * recorded the backup (spec A6). Does nothing for a prompt that still owes one.
+     */
+    suspend fun resumeIfBackedUp() {
+        if (resumesSuccess) showSuccess()
+    }
 
     /** The user tapped "Save Access Key to Photos". */
     suspend fun saveTapped() {

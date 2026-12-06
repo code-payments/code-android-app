@@ -91,6 +91,9 @@ fun AccessKeyBackupPrompt(
         onPauseOrDispose { model.activeChanged(false) }
     }
 
+    // A prompt that replaces one which recorded the backup and left finishes it, not asks again.
+    LaunchedEffect(model) { model.resumeIfBackedUp() }
+
     val isImageShowing = ui.accessKeyCroppedBitmap != null
     val currentIsImageShowing by rememberUpdatedState(isImageShowing)
     val onScreenshot = {

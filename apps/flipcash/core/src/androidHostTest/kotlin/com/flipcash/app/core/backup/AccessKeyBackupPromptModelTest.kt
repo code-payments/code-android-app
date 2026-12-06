@@ -16,7 +16,11 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccessKeyBackupPromptModelTest {
 
-    private class Harness(var writes: Boolean = true, var recorded: Boolean = true) {
+    private class Harness(
+        var writes: Boolean = true,
+        var recorded: Boolean = true,
+        val resumesSuccess: Boolean = false,
+    ) {
         val backups = mutableListOf<AccessKeyBackupMethod>()
         val pauses = mutableListOf<Long>()
         var finishedCount = 0
@@ -37,14 +41,18 @@ class AccessKeyBackupPromptModelTest {
                     recorded
                 },
                 finished = { finishedCount++ },
+                resumesSuccess = resumesSuccess,
                 pause = { pauses += it },
             )
             return model
         }
     }
 
-    private fun TestScope.harness(writes: Boolean = true, recorded: Boolean = true) =
-        Harness(writes, recorded).also { it.build() }
+    private fun TestScope.harness(
+        writes: Boolean = true,
+        recorded: Boolean = true,
+        resumesSuccess: Boolean = false,
+    ) = Harness(writes, recorded, resumesSuccess).also { it.build() }
 
     @Test
     fun `A4 - a successful save records photos and plays the success state`() = runTest {
@@ -298,5 +306,32 @@ class AccessKeyBackupPromptModelTest {
         assertEquals(2, h.backups.size)
         assertEquals(0, h.finishedCount)
         assertEquals(ButtonState.Normal, h.model.state.value.buttonState)
+    }
+
+    @Test
+    fun `A6 - a prompt that takes over a recorded backup plays success and finishes without asking again`() = runTest {
+        val h = harness(resumesSuccess = true)
+
+        // Busy from the first frame, so the save is not offered while the success state is due.
+        assertEquals(ButtonState.Loading, h.model.state.value.buttonState)
+        h.model.saveTapped()
+        assertEquals(0, h.writeCount)
+
+        h.model.resumeIfBackedUp()
+
+        assertTrue(h.backups.isEmpty())
+        assertEquals(ButtonState.Success, h.model.state.value.buttonState)
+        assertEquals(listOf(150L, 500L), h.pauses)
+        assertEquals(1, h.finishedCount)
+    }
+
+    @Test
+    fun `A6 - a prompt that still owes a backup does not resume`() = runTest {
+        val h = harness()
+
+        h.model.resumeIfBackedUp()
+
+        assertEquals(ButtonState.Normal, h.model.state.value.buttonState)
+        assertEquals(0, h.finishedCount)
     }
 }

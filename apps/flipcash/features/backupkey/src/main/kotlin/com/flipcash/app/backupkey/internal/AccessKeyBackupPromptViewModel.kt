@@ -60,6 +60,9 @@ internal class AccessKeyBackupPromptViewModel @Inject constructor(
             onCompleted()
             coordinator.promptDidFinish()
         },
+        // The coordinator records the backup before the success state, so a prompt that finds the
+        // account backed up is the replacement for one that left during it.
+        resumesSuccess = !coordinator.state.value.owesBackup,
     )
 
     /** Drops the rendered image once the prompt has left, so the key isn't kept in memory. */
