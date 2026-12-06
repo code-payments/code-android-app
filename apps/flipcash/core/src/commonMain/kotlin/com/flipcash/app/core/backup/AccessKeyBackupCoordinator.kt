@@ -287,8 +287,9 @@ class AccessKeyBackupCoordinator(
         val current = _state.value
         val owner = current.owner ?: return null
         if (current.isLoaded && current.record != AccessKeyBackupRecord.Required) return null
+        val until = budget()
         val known = current.holds.firstOrNull { it.requestId == requestId }
-        val cursor = if (known != null) known.cursor else fetch { holdSource?.feedCursor(owner) }
+        val cursor = if (known != null) known.cursor else fetch(until) { holdSource?.feedCursor(owner) }
         val handle = holdLock.withLock {
             val state = _state.value
             if (state.owner != owner || state.generation != current.generation) return@withLock null
@@ -297,7 +298,7 @@ class AccessKeyBackupCoordinator(
                 ?.copy(anchorAtMillis = at, charge = Charge.Authorized, paid = false, resolution = null)
                 ?: AccessKeyHoldRecord(requestId = requestId, startedAtMillis = at, anchorAtMillis = at, cursor = cursor)
             // A failed write still holds in memory: the payment is about to run either way.
-            persist(owner, hold)
+            persist(owner, hold, until)
             if (!replaceHold(state.generation, hold, bumpEpoch = true)) return@withLock null
             val id = ++nextHoldId
             handles[requestId] = id
@@ -311,17 +312,20 @@ class AccessKeyBackupCoordinator(
      * A handle on [requestId]'s hold when one is open, with its anchor moved to now: a Pay tap that
      * pays from the balance a held top-up left (row 3j). Null when there is none.
      */
-    suspend fun holdIfOpen(requestId: String): AccessKeyHold? = holdLock.withLock {
-        val state = _state.value
-        val owner = state.owner ?: return@withLock null
-        val hold = state.holds.firstOrNull { it.requestId == requestId && it.isOpen } ?: return@withLock null
-        val moved = hold.copy(anchorAtMillis = now())
-        persist(owner, moved)
-        if (!replaceHold(state.generation, moved, bumpEpoch = true)) return@withLock null
-        val id = ++nextHoldId
-        handles[requestId] = id
-        armDeadline()
-        AccessKeyHold(this, owner, requestId, id)
+    suspend fun holdIfOpen(requestId: String): AccessKeyHold? {
+        val until = budget()
+        return holdLock.withLock {
+            val state = _state.value
+            val owner = state.owner ?: return@withLock null
+            val hold = state.holds.firstOrNull { it.requestId == requestId && it.isOpen } ?: return@withLock null
+            val moved = hold.copy(anchorAtMillis = now())
+            persist(owner, moved, until)
+            if (!replaceHold(state.generation, moved, bumpEpoch = true)) return@withLock null
+            val id = ++nextHoldId
+            handles[requestId] = id
+            armDeadline()
+            AccessKeyHold(this, owner, requestId, id)
+        }
     }
 
     /** The request was fetched again; its hold tries to resolve. */
@@ -331,16 +335,20 @@ class AccessKeyBackupCoordinator(
         }
     }
 
+    // Each step a payment awaits gets one budget, lock wait and writes included (see [budget]).
+
     internal suspend fun anchorHold(handle: AccessKeyHold) {
-        moveHold(handle, bumpEpoch = true) { it.copy(anchorAtMillis = now()) }
+        moveHold(handle, budget(), bumpEpoch = true) { it.copy(anchorAtMillis = now()) }
     }
 
     internal suspend fun chargeHold(handle: AccessKeyHold, charge: Charge) {
-        if (moveHold(handle) { it.copy(charge = charge) }) settleHolds(only = handle.requestId)
+        val until = budget()
+        if (moveHold(handle, until) { it.copy(charge = charge) }) settleHolds(only = handle.requestId, until = until)
     }
 
     internal suspend fun payHold(handle: AccessKeyHold) {
-        if (moveHold(handle) { it.copy(paid = true) }) settleHolds(only = handle.requestId)
+        val until = budget()
+        if (moveHold(handle, until) { it.copy(paid = true) }) settleHolds(only = handle.requestId, until = until)
     }
 
     internal fun releaseHold(handle: AccessKeyHold) {
@@ -359,6 +367,7 @@ class AccessKeyBackupCoordinator(
     /** Applies [transform] to [handle]'s open hold and stores it; false when the handle is stale. */
     private suspend fun moveHold(
         handle: AccessKeyHold,
+        until: Long,
         bumpEpoch: Boolean = false,
         transform: (AccessKeyHoldRecord) -> AccessKeyHoldRecord,
     ): Boolean = holdLock.withLock {
@@ -367,15 +376,16 @@ class AccessKeyBackupCoordinator(
         val hold = state.holds.firstOrNull { it.requestId == handle.requestId && it.isOpen }
             ?: return@withLock false
         val moved = transform(hold)
-        persist(handle.owner, moved)
+        persist(handle.owner, moved, until)
         replaceHold(state.generation, moved, bumpEpoch).also { if (it) armDeadline() }
     }
 
     /**
      * Tries to resolve each open hold (or just [only]'s) and reruns an owed end-of-hold check. The
      * server answers first; a hold times out only when it doesn't settle it, failures included.
+     * [until] is the caller's budget, when a payment waits on this.
      */
-    private suspend fun settleHolds(only: String? = null) {
+    private suspend fun settleHolds(only: String? = null, until: Long? = null) {
         val start = _state.value
         val owner = start.owner ?: return
         if (start.isHoldCheckOwed && start.holds.none(AccessKeyHoldRecord::isOpen)) {
@@ -384,18 +394,18 @@ class AccessKeyBackupCoordinator(
         }
         start.holds
             .filter { it.isOpen && (only == null || it.requestId == only) }
-            .forEach { resolveHold(owner, start.generation, it) }
+            .forEach { resolveHold(owner, start.generation, it, until) }
         holdLock.withLock { armDeadline() }
     }
 
-    private suspend fun resolveHold(owner: String, generation: Int, hold: AccessKeyHoldRecord) {
+    private suspend fun resolveHold(owner: String, generation: Int, hold: AccessKeyHoldRecord, until: Long?) {
         val resolution = if (hold.paid || hold.charge != Charge.Authorized) {
             // What the device saw settles it; the server can only say the same or "paid".
             if (hold.paid) Resolution.Paid else Resolution.NotCharged
         } else {
-            val facts = holdSource?.let { source -> fetch { source.requestFacts(owner, hold.requestId) } }
+            val facts = holdSource?.let { source -> fetch(until) { source.requestFacts(owner, hold.requestId) } }
                 ?: RequestFacts.Unknown
-            val topUpPending = fetch { holdStore.hasPendingTopUp(owner, hold.requestId) } ?: true
+            val topUpPending = fetch(until) { holdStore.hasPendingTopUp(owner, hold.requestId) } ?: true
             AccessKeyFunding.resolve(
                 intentStatus = facts.intentStatus,
                 payerRecordPaid = facts.payerRecordPaid,
@@ -416,7 +426,7 @@ class AccessKeyBackupCoordinator(
                 return@withLock
             }
             val resolved = latest.copy(resolution = resolution)
-            persist(owner, resolved)
+            persist(owner, resolved, until)
             if (!replaceHold(generation, resolved, bumpEpoch = false)) return@withLock
             val after = _state.value
             if (after.holds.none(AccessKeyHoldRecord::isOpen)) {
@@ -450,6 +460,9 @@ class AccessKeyBackupCoordinator(
             balances = balances,
         )
         holdLock.withLock {
+            // The record write and the removes share one budget, so a stuck store holds the lock
+            // (and the next payment's hold) for one timeout at most.
+            val until = budget()
             val latest = _state.value
             if (latest.generation != generation || latest.holdEpoch != epoch) return@withLock
             val record = when (check) {
@@ -462,7 +475,7 @@ class AccessKeyBackupCoordinator(
                     val funded = AccessKeyBackupPolicy.funded(latest.record, true)
                     when {
                         funded == null || funded == latest.record -> latest.record
-                        write(owner, funded) -> funded
+                        write(owner, funded, until) -> funded
                         else -> {
                             putState(generation) { it.copy(isHoldCheckOwed = true) }
                             return@withLock
@@ -471,7 +484,7 @@ class AccessKeyBackupCoordinator(
                 }
             }
             // A hold left behind reruns this check at the next launch, which lands the same way.
-            latest.holds.forEach { hold -> fetch { holdStore.removeHold(owner, hold.requestId) } }
+            latest.holds.forEach { hold -> fetch(until) { holdStore.removeHold(owner, hold.requestId) } }
             putState(generation) {
                 evaluate(it.copy(record = record, holds = emptyList(), isHoldCheckOwed = false))
             }
@@ -482,9 +495,9 @@ class AccessKeyBackupCoordinator(
     private suspend fun readHolds(owner: String): List<AccessKeyHoldRecord> =
         fetch { holdStore.holds(owner) } ?: emptyList()
 
-    /** Stores [hold]; false when the store failed or didn't answer. */
-    private suspend fun persist(owner: String, hold: AccessKeyHoldRecord): Boolean =
-        fetch { holdStore.putHold(owner, hold); true } ?: false
+    /** Stores [hold]; false when the store failed or didn't answer by [until]. */
+    private suspend fun persist(owner: String, hold: AccessKeyHoldRecord, until: Long? = null): Boolean =
+        fetch(until) { holdStore.putHold(owner, hold); true } ?: false
 
     /** Puts [hold] in place of its request's, if [generation] is still open. Call under [holdLock]. */
     private fun replaceHold(generation: Int, hold: AccessKeyHoldRecord, bumpEpoch: Boolean): Boolean =
@@ -526,13 +539,26 @@ class AccessKeyBackupCoordinator(
         }
     }
 
-    /** [block], or null when it fails or doesn't answer in [FetchTimeout]. */
-    private suspend fun <T : Any> fetch(block: suspend () -> T?): T? = try {
-        withTimeoutOrNull(FetchTimeout) { block() }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
+    /**
+     * When an operation that starts now must be done: [FetchTimeout] from now. Every call inside it
+     * passes this to [fetch], so the operation as a whole, lock waits included, takes no longer.
+     */
+    private fun budget(): Long = now() + FetchTimeout.inWholeMilliseconds
+
+    /**
+     * [block], or null when it fails or doesn't answer in [FetchTimeout] or by [until], whichever
+     * comes first. A call whose budget has run out fails without running.
+     */
+    private suspend fun <T : Any> fetch(until: Long? = null, block: suspend () -> T?): T? {
+        val limit = until?.let { minOf(FetchTimeout, (it - now()).milliseconds) } ?: FetchTimeout
+        if (!limit.isPositive()) return null
+        return try {
+            withTimeoutOrNull(limit) { block() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     companion object {
@@ -608,9 +634,9 @@ class AccessKeyBackupCoordinator(
         owner?.let { scope.launch { store.overwrite(it, record) } }
     }
 
-    /** Stores [record]; false when the store failed or didn't answer. */
-    private suspend fun write(owner: String, record: AccessKeyBackupRecord): Boolean =
-        fetch { store.write(owner, record); true } ?: false
+    /** Stores [record]; false when the store failed or didn't answer by [until]. */
+    private suspend fun write(owner: String, record: AccessKeyBackupRecord, until: Long? = null): Boolean =
+        fetch(until) { store.write(owner, record); true } ?: false
 
     private fun evaluate(state: State): State {
         if (state.isPresenting) return state

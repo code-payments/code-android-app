@@ -1160,9 +1160,9 @@ class AccessKeyBackupCoordinatorTest {
         pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
         assertTrue(begun.isCompleted, "beginHold waited on a store write that never answers")
         val hold = assertNotNull(begun.await())
+        // Two writes, the paid flag and the hold's resolution, share one budget.
         val paid = async { hold.paid() }
-        // Two bounded writes: the paid flag, then the hold's resolution.
-        pass(AccessKeyBackupCoordinator.FetchTimeout * 2 + 1.seconds)
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
         assertTrue(paid.isCompleted, "paid() waited on a store write that never answers")
         hold.release()
 
@@ -1192,5 +1192,50 @@ class AccessKeyBackupCoordinatorTest {
         val next = async { rig.coordinator.beginHold("r2") }
         runCurrent()
         assertTrue(next.isCompleted, "beginHold waited behind the stuck write")
+    }
+
+    @Test
+    fun `item 9 - each pay step answers within one timeout when the server and the store never answer`() = runTest {
+        val rig = rig()
+        rig.launch()
+        rig.source.hang = true
+        rig.holds.hang = true
+
+        // The cursor fetch and the hold write share one budget, so Google Pay opens on time.
+        val begun = async { rig.coordinator.beginHold("r1") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(begun.isCompleted, "beginHold took longer than one timeout")
+        val hold = assertNotNull(begun.await())
+
+        val anchored = async { hold.anchor() }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(anchored.isCompleted, "anchor() took longer than one timeout")
+
+        // The charge write and the resolution write share one budget, so the failure shows on time.
+        val charged = async { hold.charged(AccessKeyFunding.Charge.TopUpFailed) }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(charged.isCompleted, "charged() took longer than one timeout")
+        hold.release()
+    }
+
+    @Test
+    fun `item 9 - an end-of-hold check stuck on the store holds the next payment for one timeout at most`() = runTest {
+        val rig = rig()
+        rig.launch()
+        listOf("r1", "r2").forEach { request ->
+            val hold = assertNotNull(rig.coordinator.beginHold(request))
+            hold.paid()
+            hold.release()
+        }
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        runCurrent()
+        assertEquals(2, rig.holds.of(owner).size)
+
+        // The check writes the record, then each remove never answers.
+        rig.holds.hang = true
+        passCheckDelay()
+        val next = async { rig.coordinator.beginHold("r3") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(next.isCompleted, "beginHold waited behind every remove in turn")
     }
 }
