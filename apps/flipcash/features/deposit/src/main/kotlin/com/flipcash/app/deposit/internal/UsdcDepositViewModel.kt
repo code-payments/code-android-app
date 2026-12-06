@@ -186,8 +186,7 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
 
         val (request, refreshed) = refreshSnapshot()
 
-        val currency = snapshot.currencyOrNull()
-        val rate = snapshot.usdRateOrNull()
+        val (currency, rate) = armedRate()
         if (currency != null && rate != null) {
             // Armed again on every copy, so the wait always reads the newest snapshot. The address is
             // the signed-in account's key, so only this account's sweep ends the wait.
@@ -205,6 +204,20 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
             delay(COPIED_RESET)
             localState.update { it.copy(isCopied = false) }
         }
+    }
+
+    /**
+     * The currency and rate the wait is armed with at this Copy. A Money payload is read fresh: its
+     * rate is the one held when the wallet row was tapped, so this re-reads the rate the app holds now
+     * (memory only, no fetch), and with none usable the bill is USD at 1:1. As on iOS
+     * (`UsdcDepositScreen.copied`, `MoneyDepositBill.rate`). Any other payload arms at its snapshot.
+     */
+    private fun armedRate(): Pair<CurrencyCode?, Rational?> {
+        val current = snapshot
+        if (current !is DepositUsdcPurpose.Money) return current.currencyOrNull() to current.usdRateOrNull()
+        val currency = current.currencyOrNull() ?: return CurrencyCode.USD to USD_PAR
+        val held = payments.heldRate(currency) ?: return CurrencyCode.USD to USD_PAR
+        return currency to held
     }
 
     /**
