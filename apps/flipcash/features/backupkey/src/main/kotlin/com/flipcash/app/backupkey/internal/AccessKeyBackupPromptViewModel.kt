@@ -39,7 +39,7 @@ internal class AccessKeyBackupPromptViewModel @Inject constructor(
     dispatchers,
 ) {
     /** One model per presentation of the prompt. */
-    fun newModel(): AccessKeyBackupPromptModel = AccessKeyBackupPromptModel(
+    fun newModel(onCompleted: () -> Unit = {}): AccessKeyBackupPromptModel = AccessKeyBackupPromptModel(
         // The save reports its own failure through the existing save-error bar.
         writeImage = {
             if (flags.get(FeatureFlag.ForceAccessKeySaveFailure)) {
@@ -51,7 +51,11 @@ internal class AccessKeyBackupPromptViewModel @Inject constructor(
             }
         },
         backedUp = coordinator::recordBackup,
-        finished = coordinator::promptDidFinish,
+        finished = {
+            // Route first: the prompt lifts the moment the coordinator finishes it.
+            onCompleted()
+            coordinator.promptDidFinish()
+        },
     )
 
     /** Drops the rendered image once the prompt has left, so the key isn't kept in memory. */

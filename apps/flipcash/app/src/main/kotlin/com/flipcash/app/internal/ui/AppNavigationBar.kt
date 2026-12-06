@@ -152,6 +152,13 @@ internal class AppNavigationBarVisibility(
             billUp.value
     }
 
+    /**
+     * The bill or a bottom-bar prompt is up. Neither is a route, so the back stack alone does not
+     * show them, and the Access Key prompt must not present under either.
+     */
+    val isOverlayUp: Boolean
+        get() = bottomBarMessages.value.isNotEmpty() || billUp.value
+
     /** On screen and not faded out by a card expansion. */
     val isVisible: Boolean get() = shown && !fadedOut
 

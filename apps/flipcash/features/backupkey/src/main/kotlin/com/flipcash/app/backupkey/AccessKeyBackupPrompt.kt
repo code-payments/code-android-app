@@ -61,12 +61,15 @@ fun AccessKeyBackupPrompt(
     modifier: Modifier = Modifier,
     /** Reports a screenshot the system detected while the key shows, for tests and debug builds. */
     debugScreenshotTrigger: ((onScreenshot: () -> Unit) -> Unit)? = null,
+    /** Runs when the success state ends, before the prompt leaves, so the host can route first. */
+    onCompleted: () -> Unit = {},
 ) {
     // A fresh key per presentation, so a second presentation (or another account) renders its own
     // image instead of reusing the last one.
     val viewModelKey = remember { UUID.randomUUID().toString() }
     val viewModel = hiltViewModel<AccessKeyBackupPromptViewModel>(key = viewModelKey)
-    val model = remember(viewModel) { viewModel.newModel() }
+    val currentOnCompleted by rememberUpdatedState(onCompleted)
+    val model = remember(viewModel) { viewModel.newModel(onCompleted = { currentOnCompleted() }) }
 
     val ui by viewModel.uiFlow.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()

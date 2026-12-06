@@ -145,3 +145,16 @@ fun CodeNavigator.openChatFromSearch(chat: AppRoute.Messaging.Chat) {
         push(chat)
     }
 }
+
+/**
+ * Lands on the Groups tab root: a chat or screen pushed over it is popped, and any other tab is
+ * replaced by it. Used when the Access Key prompt completes (spec A6), so the screen revealed under
+ * the lifting prompt is the root and not whatever the foreground restored.
+ */
+fun CodeNavigator.returnToGroupsRoot() {
+    when {
+        backStack.lastOrNull() == AppRoute.Tabs.Chats -> Unit
+        backStack.firstOrNull() == AppRoute.Tabs.Chats -> popUntil { it == AppRoute.Tabs.Chats }
+        else -> replaceAll(AppRoute.Tabs.Chats)
+    }
+}

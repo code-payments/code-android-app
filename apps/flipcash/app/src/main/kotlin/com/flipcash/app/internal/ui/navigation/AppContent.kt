@@ -11,7 +11,9 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import com.flipcash.app.core.extensions.returnToGroupsRoot
 import com.flipcash.app.internal.ui.AppNavigationBarVisibility
+import com.flipcash.app.internal.ui.accessKeyBackupSurface
 import com.flipcash.app.internal.ui.rememberAppNavigationBarVisibility
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.toast.FloatingToastHost
@@ -130,17 +132,6 @@ internal fun AppContent(
     onPendingAction: (DeeplinkAction) -> Unit = {},
     canSwitchAccounts: Boolean = false,
 ) {
-    // The backup prompt waits for the Groups tab root with nothing pushed or presented over it
-    // (spec A2), so the coordinator is told where the user is as the back stack changes.
-    LaunchedEffect(accessKeyBackup, codeNavigator.backStack) {
-        snapshotFlow { codeNavigator.backStack.lastOrNull() == AppRoute.Tabs.Chats }
-            .collect { atGroupsRoot ->
-                accessKeyBackup.updateSurface(
-                    isGroupsRootIdle = atGroupsRoot,
-                    hasOpenPresentation = !atGroupsRoot,
-                )
-            }
-    }
     val backupState by accessKeyBackup.state.collectAsStateWithLifecycle()
     val isBackupPresenting = backupState.isPresenting
 
@@ -158,6 +149,20 @@ internal fun AppContent(
     val tabBarVisibility = remember { TabBarVisibilityController() }
     val barVisibility = rememberAppNavigationBarVisibility(codeNavigator, tabBarVisibility, cardExpansion)
     val searchMorph = remember(codeNavigator) { SearchMorph(codeNavigator) }
+
+    // The backup prompt reads the route and the modal state separately (spec A2, A3): in use it
+    // waits for the Groups tab root with nothing drawn over it, while a foreground presents over any
+    // restored route and waits only for a modal to close. The bill and bars are not routes, so the
+    // visibility model, which already watches both, supplies them.
+    LaunchedEffect(accessKeyBackup, codeNavigator.backStack, barVisibility) {
+        snapshotFlow { accessKeyBackupSurface(codeNavigator.backStack, barVisibility.isOverlayUp) }
+            .collect { surface ->
+                accessKeyBackup.updateSurface(
+                    isGroupsRootIdle = surface.isGroupsRootIdle,
+                    hasOpenPresentation = surface.hasOpenPresentation,
+                )
+            }
+    }
     // Where Scanner and You close back to under the Group Money shell, which has no tab for either.
     val offBarTabs = rememberOffBarTabs(codeNavigator)
     // Read through a State by the Money entry, which takes the You tab's long press under the
@@ -382,7 +387,9 @@ internal fun AppContent(
         // while it is up (the save error, the screenshot confirmation) draw above it, since the
         // entries' own bar hosts stand down.
         if (isBackupPresenting && !isBiometricsLocked()) {
-            AccessKeyBackupPrompt()
+            // Completion lands on the Groups root before the overlay lifts, so the screen it
+            // reveals is the root and not the chat it covered (spec A6).
+            AccessKeyBackupPrompt(onCompleted = { codeNavigator.returnToGroupsRoot() })
             BottomBarContainer(barManager.barMessages) { }
         }
 
