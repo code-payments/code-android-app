@@ -10,8 +10,10 @@ import com.flipcash.app.core.backup.NotificationsCardModel
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,7 +36,28 @@ internal class NotificationsCardViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { model.load() }
+        scheduleDueRefresh()
     }
+
+    /**
+     * The card judges against the last evaluation, so a card that comes due while the screen stays
+     * open needs a refresh at that moment. The wait restarts whenever the dates change (a denial
+     * seen, a dismissal, a resume) or the cadence flag flips, so a stale wait never fires.
+     */
+    private fun scheduleDueRefresh() {
+        viewModelScope.launch {
+            combine(model.state, notificationsEnabled, flags.observe(FeatureFlag.NotificationsCardTestCadence)) { state, enabled, testCadence ->
+                if (enabled) null else model.millisUntilDue(cadence(testCadence), state)
+            }.collectLatest { wait ->
+                if (wait == null) return@collectLatest
+                delay(wait)
+                model.refresh()
+            }
+        }
+    }
+
+    private fun cadence(testCadence: Boolean) =
+        if (testCadence) NotificationsCardCadence.Debug else NotificationsCardCadence.Standard
 
     val isVisible: StateFlow<Boolean> = combine(
         model.state,
@@ -42,11 +65,10 @@ internal class NotificationsCardViewModel @Inject constructor(
         notificationsEnabled,
         flags.observe(FeatureFlag.NotificationsCardTestCadence),
     ) { state, backup, enabled, testCadence ->
-        val cadence = if (testCadence) NotificationsCardCadence.Debug else NotificationsCardCadence.Standard
         model.isVisible(
             notificationsEnabled = enabled,
             allowsPushAsk = backup.allowsNotificationsCard,
-            cadence = cadence,
+            cadence = cadence(testCadence),
             state = state,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)

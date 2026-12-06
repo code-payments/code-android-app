@@ -83,6 +83,40 @@ class NotificationsCardModelTest {
     }
 
     @Test
+    fun `B4 row 23 - millisUntilDue gives the wait left, and none before a denial or once evaluated as due`() = runTest {
+        val (model, clock) = model()
+        assertNull(model.millisUntilDue(standard))
+
+        model.observe(notificationsEnabled = false)
+        assertEquals(standard.afterDenial.inWholeMilliseconds, model.millisUntilDue(standard))
+        assertEquals(debug.afterDenial.inWholeMilliseconds, model.millisUntilDue(debug))
+
+        clock.advance(standard.afterDenial.inWholeMilliseconds - 1_000)
+        assertEquals(1_000L, model.millisUntilDue(standard))
+
+        // Due since the last evaluation: wait nothing, so the refresh runs now.
+        clock.advance(5_000)
+        assertEquals(0L, model.millisUntilDue(standard))
+
+        // Evaluated as due: the state already shows the card, nothing left to schedule.
+        model.refresh()
+        assertNull(model.millisUntilDue(standard))
+    }
+
+    @Test
+    fun `B4 row 24 - a dismissal pushes the due moment out by the dismissal wait`() = runTest {
+        val (model, clock) = model()
+        model.observe(notificationsEnabled = false)
+        clock.advance(4.days.inWholeMilliseconds)
+        model.refresh()
+        model.dismiss()
+
+        assertEquals(standard.afterDismissal.inWholeMilliseconds, model.millisUntilDue(standard))
+        clock.advance(standard.afterDismissal.inWholeMilliseconds)
+        assertEquals(0L, model.millisUntilDue(standard))
+    }
+
+    @Test
     fun `B4 row 24 - every later dismissal waits the full week again`() = runTest {
         val (model, clock) = model()
         model.observe(notificationsEnabled = false)

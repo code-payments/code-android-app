@@ -85,4 +85,15 @@ class NotificationsCardModel(
     /** The earliest moment the card may show, or null before a denial is observed. */
     fun dueAt(cadence: NotificationsCardCadence, state: State = _state.value): Long? =
         state.deniedAt?.let { cadence.dueAt(it, state.dismissedAt) }
+
+    /**
+     * How long until the card comes due, so a refresh can be scheduled for that moment: null when no
+     * denial is recorded or the card is already due as of [State.evaluatedAt] (the state itself
+     * already shows it), zero when it came due since the last evaluation.
+     */
+    fun millisUntilDue(cadence: NotificationsCardCadence, state: State = _state.value): Long? {
+        val due = dueAt(cadence, state) ?: return null
+        if (due <= state.evaluatedAt) return null
+        return (due - now()).coerceAtLeast(0L)
+    }
 }
