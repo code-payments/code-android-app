@@ -511,6 +511,24 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
+    fun `a backup recorded while a funded latch write is in flight stays backed up`() = runTest {
+        val (coordinator, store) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        val gate = CompletableDeferred<Unit>().also { store.gate = it }
+        val latch = launch(UnconfinedTestDispatcher(testScheduler)) { coordinator.balanceDidChange(holdsBalance = true) }
+
+        assertTrue(coordinator.recordBackup(AccessKeyBackupMethod.Settings))
+        gate.complete(Unit)
+        latch.join()
+        runCurrent()
+
+        assertEquals(AccessKeyBackupRecord.BackedUp, coordinator.record)
+        assertEquals(AccessKeyBackupRecord.BackedUp, store.records[owner])
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
     fun `an account that is already backed up reports success without a second event`() = runTest {
         val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.BackedUp)
         coordinator.openOwner()
