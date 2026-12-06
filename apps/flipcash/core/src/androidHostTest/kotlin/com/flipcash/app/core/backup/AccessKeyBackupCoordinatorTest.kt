@@ -1345,7 +1345,7 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
-    fun `step 3 - an abandoned top-up whose order failed stops holding the deadline`() = runTest {
+    fun `step 3 - an abandoned top-up whose order failed resolves not charged`() = runTest {
         val rig = rig()
         rig.launch()
         val hold = assertNotNull(rig.coordinator.beginHold("r1"))
@@ -1358,9 +1358,42 @@ class AccessKeyBackupCoordinatorTest {
 
         rig.topUps.kept["r1"] = KeptTopUp.Failed
         rig.coordinator.appDidBecomeActive()
-        assertEquals(AccessKeyFunding.Resolution.TimedOut, rig.holds.of(owner).single().resolution)
+        assertEquals(AccessKeyFunding.Resolution.NotCharged, rig.holds.of(owner).single().resolution)
         passCheckDelay()
         assertFalse(rig.held)
+    }
+
+    @Test
+    fun `step 3 - a top-up order that failed inside the window resolves not charged at once`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Failed
+        hold.release()
+
+        // Well inside the window: a failed order doesn't wait for the deadline.
+        rig.coordinator.appDidBecomeActive()
+
+        assertEquals(AccessKeyFunding.Resolution.NotCharged, rig.holds.of(owner).single().resolution)
+        passCheckDelay()
+        assertFalse(rig.held)
+    }
+
+    @Test
+    fun `step 3 - a request the server reports paid resolves paid even when its top-up failed`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Failed
+        rig.source.facts["r1"] = RequestFacts(IntentStatus.AlreadyPaid, payerRecordPaid = true, RequestState.Open)
+        hold.release()
+
+        // Read before the end-of-hold check clears the resolved hold.
+        rig.coordinator.appDidBecomeActive()
+
+        assertEquals(AccessKeyFunding.Resolution.Paid, rig.holds.of(owner).single().resolution)
     }
 
     @Test

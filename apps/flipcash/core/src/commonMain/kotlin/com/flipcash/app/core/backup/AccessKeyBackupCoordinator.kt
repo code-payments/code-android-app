@@ -477,7 +477,8 @@ class AccessKeyBackupCoordinator(
             AccessKeyFunding.resolve(
                 intentStatus = facts.intentStatus,
                 payerRecordPaid = facts.payerRecordPaid,
-                charge = hold.charge,
+                // A top-up order that failed is a charge that didn't happen (spec, "Not charged").
+                charge = if (kept == KeptTopUp.Failed) Charge.TopUpFailed else hold.charge,
                 requestState = facts.requestState,
                 // Pending keeps the deadline from running for as long as the top-up stays unsettled.
                 topUpPending = kept == KeptTopUp.Pending,
