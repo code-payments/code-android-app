@@ -14,8 +14,8 @@ import kotlin.test.assertTrue
 
 /**
  * `rate_conversions` in `deposit_suggestion.json`: the wire double to the fraction both apps size a
- * deposit from. These run wherever the app does (the same class is the instrumented check on a
- * device), because the conversion is the part a platform's own number printing could change.
+ * deposit from. `RationalFromBitsDeviceTest` runs the same rows on a device, because the conversion
+ * is the part a platform's own number printing could change.
  */
 class RationalFromBitsTest {
 
