@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -19,20 +20,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
+
+/** The X's tap target, kept at the minimum touch size whatever the grid preset scales to. */
+private val DismissTarget = 44.dp
+
+/** How far the X sits in from the card's trailing edge. */
+private val DismissInset = 12.dp
+
+/** The card never gets shorter than this, so a one-line subtitle still reads as a card. */
+private val MinHeight = 70.dp
 
 /**
  * A persistent warning in the list, such as "Notifications are off": a warning glyph, a title and a
- * subtitle, with an X at the end. The whole card is the tap target; the X dismisses it and takes a
- * 44 dp target of its own, so a stray tap near the edge lands on the card instead of closing it.
+ * subtitle on a neutral row, with an X at the end. The title and subtitle wrap rather than clip. The
+ * whole card is the tap target; the X dismisses it and takes a 44 dp target of its own, so a stray
+ * tap near the edge lands on the card instead of closing it.
  *
  * [dismissLabel] is the X's accessibility label.
  */
@@ -45,50 +54,55 @@ fun WarningCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val error = CodeTheme.colors.bannerError
-    // The error colour as a wash over the page, so the card reads as a warning without leaving the
-    // dark ground; the glyph is the same colour lifted toward the text so it stays legible on it.
-    val fill = error.copy(alpha = 0.22f).compositeOver(CodeTheme.colors.background)
-    val glyph = lerp(error, CodeTheme.colors.textMain, 0.45f)
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = MinHeight)
             .clip(CodeTheme.shapes.large)
-            .background(fill)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = CodeTheme.dimens.grid.x3),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
+            .background(CodeTheme.colors.surfaceVariant)
+            .clickable(role = Role.Button, onClick = onClick),
     ) {
-        Icon(
-            imageVector = Icons.Rounded.PriorityHigh,
-            contentDescription = null,
-            tint = glyph,
-            modifier = Modifier.size(CodeTheme.dimens.staticGrid.x6),
-        )
-        Column(
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .padding(vertical = CodeTheme.dimens.grid.x3),
+                .fillMaxWidth()
+                .align(Alignment.CenterStart)
+                // Leave the X's slot clear so the text wraps before it.
+                .padding(
+                    start = CodeTheme.dimens.grid.x3,
+                    end = DismissTarget + DismissInset * 2,
+                    top = CodeTheme.dimens.grid.x3,
+                    bottom = CodeTheme.dimens.grid.x3,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
         ) {
-            Text(
-                text = title,
-                style = CodeTheme.typography.textMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = CodeTheme.colors.textMain,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Icon(
+                imageVector = Icons.Rounded.PriorityHigh,
+                contentDescription = null,
+                tint = CodeTheme.colors.bannerError,
+                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x6),
             )
-            Text(
-                text = subtitle,
-                style = CodeTheme.typography.textSmall,
-                color = CodeTheme.colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = CodeTheme.typography.textMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = CodeTheme.colors.textMain,
+                )
+                Text(
+                    text = subtitle,
+                    style = CodeTheme.typography.textSmall,
+                    color = CodeTheme.colors.textSecondary,
+                )
+            }
         }
         Box(
             modifier = Modifier
-                .size(CodeTheme.dimens.staticGrid.x11)
+                .align(Alignment.CenterEnd)
+                .padding(end = DismissInset)
+                .size(DismissTarget)
                 .clip(CircleShape)
                 .clickable(onClick = onDismiss)
                 .semantics { role = Role.Button }
