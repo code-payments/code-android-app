@@ -1,12 +1,12 @@
 package com.flipcash.app.backupkey
 
+import com.flipcash.app.accesskey.AccessKeyImage
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,19 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.Text
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
@@ -179,22 +177,13 @@ fun AccessKeyBackupPrompt(
                 color = CodeTheme.colors.textMain,
             )
 
-            Box(
+            AccessKeyImage(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
                     .padding(vertical = CodeTheme.dimens.grid.x4),
-                contentAlignment = Alignment.Center,
-            ) {
-                ui.accessKeyCroppedBitmap?.let { bitmap ->
-                    Image(
-                        modifier = Modifier.fillMaxSize(),
-                        bitmap = bitmap.asImageBitmap(),
-                        contentScale = ContentScale.Fit,
-                        contentDescription = ui.wordsFormatted,
-                    )
-                }
-            }
+                bitmap = ui.accessKeyCroppedBitmap,
+                contentDescription = ui.wordsFormatted,
+            )
 
             Text(
                 modifier = Modifier
