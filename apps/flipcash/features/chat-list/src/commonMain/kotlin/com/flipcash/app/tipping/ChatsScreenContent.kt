@@ -28,8 +28,10 @@ import com.flipcash.core.resources.title_noGroupChats
 import com.flipcash.core.resources.title_noUnreadChats
 import com.flipcash.core.resources.title_tabChat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -82,10 +84,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
@@ -141,10 +139,10 @@ fun ChatsScreenContent(
     // Select mode: a long press (with that chat) or Select Chats (with none) starts it.
     onStartSelection: (ChatId?) -> Unit = {},
     onToggleSelection: (ChatId) -> Unit = {},
-    // A notice pinned above the list, under the title bar, such as "Notifications are off". It is
-    // hosted outside the lazy list, so scrolling never recomposes it away and what it observes keeps
-    // running; it draws nothing when it has nothing to say, and the list clears whatever height it
-    // takes.
+    // A notice such as "Notifications are off": the list's first row after the chips, so it scrolls
+    // with the chats. It is composed only while on screen, so whatever decides [showsNotice] has to be
+    // observed by the caller, outside the list.
+    showsNotice: Boolean = false,
     notice: @Composable () -> Unit = {},
 ) {
     val chats = state.chats
@@ -166,7 +164,7 @@ fun ChatsScreenContent(
     val visible = state.visibleChats
     // Everything between the chips and the filler, in list order.
     val parkKeys: List<Any> = remember(state.chats, state.hasNoChatsAtAll, visible) {
-        listOf<Any>("archived") + when {
+        listOf<Any>("notice", "archived") + when {
             !chats.isLoaded() -> listOf("loading")
             state.hasNoChatsAtAll -> listOf("empty")
             visible.isEmpty() -> listOf("empty_filter")
@@ -198,10 +196,6 @@ fun ChatsScreenContent(
         topBar = topBar,
     ) { barPadding ->
         val circles = rememberSelectCircles(state.selection)
-        // The notice's height, read off its own layout, so the rows rest clear of it and slide as it
-        // animates in and out.
-        var noticeHeightPx by remember { mutableIntStateOf(0) }
-        val noticeHeight = with(LocalDensity.current) { noticeHeightPx.toDp() }
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier
@@ -220,7 +214,7 @@ fun ChatsScreenContent(
                     // The bar's height as content padding rather than as a layout inset: the viewport
                     // runs the full height and rows scroll under the bar, but at rest the first row
                     // still sits clear of it.
-                    top = barPadding.calculateTopPadding() + noticeHeight,
+                    top = barPadding.calculateTopPadding(),
                     // Clears the hoisted tab bar (zero in select mode, which hides it): keeps the
                     // last row reachable. Both paddings are measured out of `fillParentMaxSize`, so
                     // the empty states stay centered in the space the two bars leave visible.
@@ -255,9 +249,23 @@ fun ChatsScreenContent(
                 }
 
                 // Always emitted, so item 1 exists from the first composition (including while
-                // loading) and the parked position has a stable anchor; empty when there is no row.
-                // Its key never leaves the list, so animateItem only moves it; the row itself fades in
-                // and out inside the slot, while the rows below slide to make room or close the gap.
+                // loading) and the parked position has a stable anchor; empty when there is no
+                // notice. At rest the list parks on it, so a notice is the first row under the bar.
+                item(key = "notice", contentType = "notice") {
+                    Column(Modifier.animateItem().then(parkFiller.tracked("notice"))) {
+                        AnimatedVisibility(
+                            visible = showsNotice,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically(),
+                        ) {
+                            notice()
+                        }
+                    }
+                }
+
+                // Always emitted too, empty when there is no row. Its key never leaves the list, so
+                // animateItem only moves it; the row itself fades in and out inside the slot, while
+                // the rows below slide to make room or close the gap.
                 item(key = "archived", contentType = "archived") {
                     Column(Modifier.animateItem().then(parkFiller.tracked("archived"))) {
                         AnimatedVisibility(
@@ -333,18 +341,6 @@ fun ChatsScreenContent(
                 listState = listState,
                 height = barPadding.calculateTopPadding(),
             )
-            // Above the list rather than a row in it (the first row is the chips, which rest scrolled
-            // out of view), on the screen's own background so rows pass beneath it.
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .padding(top = barPadding.calculateTopPadding())
-                    .background(CodeTheme.colors.background)
-                    .onSizeChanged { noticeHeightPx = it.height },
-            ) {
-                notice()
-            }
         }
     }
 }

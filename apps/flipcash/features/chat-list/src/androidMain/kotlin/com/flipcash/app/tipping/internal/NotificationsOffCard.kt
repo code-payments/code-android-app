@@ -3,22 +3,15 @@ package com.flipcash.app.tipping.internal
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_dismiss
 import com.flipcash.core.resources.subtitle_notificationsOffCard
@@ -28,39 +21,43 @@ import com.getcode.ui.components.WarningCard
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The "Notifications are off" card (spec B4). Tapping it opens the app's notification settings; the
- * X hides it until the cadence's dismissal wait has passed. It draws nothing while notifications
- * are on or the Access Key prompt is holding push asks.
+ * The view model behind the "Notifications are off" card (spec B4), with the system setting read on
+ * every resume. Call it from the screen, not from the card: the card is a lazy row, composed only
+ * while on screen, and the resume check has to run while it is scrolled away too.
  */
 @Composable
-internal fun NotificationsOffCard(modifier: Modifier = Modifier) {
+internal fun rememberNotificationsCard(): NotificationsCardViewModel {
     val viewModel = hiltViewModel<NotificationsCardViewModel>()
     val context = LocalContext.current
-    val visible by viewModel.isVisible.collectAsStateWithLifecycle()
-
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.onResumed(NotificationManagerCompat.from(context).areNotificationsEnabled())
     }
+    return viewModel
+}
 
-    AnimatedVisibility(
-        visible = visible,
-        modifier = modifier,
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically(),
-    ) {
-        Box(Modifier.padding(horizontal = CodeTheme.dimens.inset, vertical = CodeTheme.dimens.grid.x1)) {
-            WarningCard(
-                title = stringResource(Res.string.title_notificationStatusOff),
-                subtitle = stringResource(Res.string.subtitle_notificationsOffCard),
-                dismissLabel = stringResource(Res.string.action_dismiss),
-                onClick = {
-                    viewModel.onTapped()
-                    context.openAppNotificationSettings()
-                },
-                onDismiss = viewModel::dismiss,
-            )
-        }
-    }
+/**
+ * The "Notifications are off" card as a list row. Tapping it opens the app's notification settings;
+ * the X hides it until the cadence's dismissal wait has passed. Whether it shows is
+ * [NotificationsCardViewModel.isVisible], which the caller reads.
+ */
+@Composable
+internal fun NotificationsOffCard(
+    viewModel: NotificationsCardViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    WarningCard(
+        // The row insets iOS gives the card: the screen inset at the sides, 8 above and below.
+        modifier = modifier.padding(horizontal = CodeTheme.dimens.inset, vertical = 8.dp),
+        title = stringResource(Res.string.title_notificationStatusOff),
+        subtitle = stringResource(Res.string.subtitle_notificationsOffCard),
+        dismissLabel = stringResource(Res.string.action_dismiss),
+        onClick = {
+            viewModel.onTapped()
+            context.openAppNotificationSettings()
+        },
+        onDismiss = viewModel::dismiss,
+    )
 }
 
 private fun Context.openAppNotificationSettings() {

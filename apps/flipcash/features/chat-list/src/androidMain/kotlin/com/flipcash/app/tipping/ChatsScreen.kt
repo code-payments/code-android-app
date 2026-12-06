@@ -24,6 +24,7 @@ import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.data.isLoading
 import com.flipcash.app.tipping.internal.HiltChatsViewModel
 import com.flipcash.app.tipping.internal.NotificationsOffCard
+import com.flipcash.app.tipping.internal.rememberNotificationsCard
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_undo
 import com.flipcash.core.resources.message_chatsArchived
@@ -54,6 +55,9 @@ fun ChatsScreen() {
     val toasts = LocalFloatingToastHost.current
     val scope = rememberCoroutineScope()
     val undoLabel = stringResource(Res.string.action_undo)
+    // Observed here rather than in the card's row, which the list drops while it is scrolled away.
+    val notificationsCard = rememberNotificationsCard()
+    val showsNotificationsCard by notificationsCard.isVisible.collectAsStateWithLifecycle()
 
     // Archive with one Undo for everything it took: the swipe passes one chat, select mode several.
     val archiveWithUndo: (List<ChatId>) -> Unit = { ids ->
@@ -95,7 +99,8 @@ fun ChatsScreen() {
         onStartSelection = viewModel::startSelection,
         onToggleSelection = viewModel::toggleSelection,
         // Hidden while selecting, as the title bar is taken over (iOS TipConversationsScreen).
-        notice = { if (!state.isSelecting) NotificationsOffCard() },
+        showsNotice = showsNotificationsCard && !state.isSelecting,
+        notice = { NotificationsOffCard(notificationsCard) },
         topBar = {
             // Select mode takes the bar over, as a message selection does in a chat.
             ChatSelectionTopBar(
