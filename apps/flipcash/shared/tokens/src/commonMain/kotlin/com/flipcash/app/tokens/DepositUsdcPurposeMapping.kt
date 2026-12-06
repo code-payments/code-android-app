@@ -57,11 +57,12 @@ fun moneyPurpose(currency: CurrencyCode, usdRate: Rational): DepositUsdcPurpose.
 
 /**
  * The Money tab's payload for the wallet's currency. USD is exactly 1/1; any other currency's rate
- * is its per-dollar rate as a fraction. A rate that can't be written as a fraction falls back to USD
- * at 1/1, as [unpricedPurpose] does: a deposit is USDC at 1:1 and needs no rate to open.
+ * is its per-dollar rate as a fraction. A rate that isn't finite and above zero, or whose fraction is
+ * past signed 128 bits ([Rational.fromRate]), falls back to USD at 1/1, as [unpricedPurpose] does: a
+ * deposit is USDC at 1:1 and needs no rate to open.
  */
 fun Rate.toMoneyPurpose(): DepositUsdcPurpose.Money {
-    val usdRate = (if (currency == CurrencyCode.USD) Rational.parse("1") else Rational.fromDouble(fx))
+    val usdRate = (if (currency == CurrencyCode.USD) Rational.parse("1") else Rational.fromRate(fx))
         ?: return DepositUsdcPurpose.Money(currencyCode = CurrencyCode.USD.name, rate = "1/1")
     return moneyPurpose(currency, usdRate)
 }

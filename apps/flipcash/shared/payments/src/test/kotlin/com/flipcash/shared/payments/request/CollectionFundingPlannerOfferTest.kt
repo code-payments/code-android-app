@@ -63,10 +63,29 @@ class CollectionFundingPlannerOfferTest {
     }
 
     @Test
-    fun `an amount that cannot be suggested for still opens the screen at the rate the app holds`() {
+    fun `an amount that cannot be suggested for opens the screen in USD at 1 to 1`() {
         val offer = assertIs<DepositOffer.Unavailable>(planner.depositOffer(cad(-1L), Mint.usdf))
 
-        assertEquals(DepositUsdcPurpose.Unpriced(currencyCode = "CAD", rate = "7/5"), offer.purpose)
+        assertEquals(DepositUsdcPurpose.Unpriced(currencyCode = "USD", rate = "1/1"), offer.purpose)
+    }
+
+    @Test
+    fun `a rate too large to hold is unavailable and opens the screen in USD at 1 to 1`() {
+        cadRate = Rate(1e40, CurrencyCode.CAD)
+
+        val offer = assertIs<DepositOffer.Unavailable>(planner.depositOffer(cad(14_000_000L), Mint.usdf))
+
+        assertEquals(DepositUsdcPurpose.Unpriced(currencyCode = "USD", rate = "1/1"), offer.purpose)
+    }
+
+    @Test
+    fun `a representable rate whose quote is out of range opens the screen in USD at 1 to 1`() {
+        // 1e-30 holds as a fraction, but 14 CAD at that rate is more USDC than fits 64 bits.
+        cadRate = Rate(1e-30, CurrencyCode.CAD)
+
+        val offer = assertIs<DepositOffer.Unavailable>(planner.depositOffer(cad(14_000_000L), Mint.usdf))
+
+        assertEquals(DepositUsdcPurpose.Unpriced(currencyCode = "USD", rate = "1/1"), offer.purpose)
     }
 
     @Test

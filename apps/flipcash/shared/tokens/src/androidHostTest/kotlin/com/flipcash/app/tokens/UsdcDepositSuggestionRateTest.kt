@@ -49,6 +49,25 @@ class UsdcDepositSuggestionRateTest {
     }
 
     @Test
+    fun `a rate whose fraction is past signed 128 bits is rejected, as iOS rejects it`() {
+        // 1e40 is a 134-bit numerator; 1e-40 a 134-bit denominator. Neither could be read back from a route.
+        assertNull(Rational.fromRate(1e40))
+        assertNull(Rational.fromRate(1e-40))
+        assertNull(Rational.fromRate(Double.MAX_VALUE))
+        assertNull(Rational.fromRate(Double.MIN_VALUE))
+        // Not a usable rate at all.
+        for (value in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertNull(Rational.fromRate(value), "rate $value")
+        }
+        // 1e30 and 1e-30 are 100-bit parts: they stay, and the route text reads back to the same rate.
+        for (value in listOf(1e30, 1e-30, 1.3712, 1450.25)) {
+            val rate = assertNotNull(Rational.fromRate(value), "rate $value")
+            assertEquals(Rational.fromDouble(value), rate, "rate $value")
+            assertEquals(rate, Rational.parseFraction(rate.toString()), "rate $value")
+        }
+    }
+
+    @Test
     fun `the suggestion never falls under the Double estimate and sits at most a cent over`() {
         val rates = listOf(1.3712, 0.7301234567891234, 157.123456789, 1.0 / 3.0, 1450.25, 18.4567, 0.9234)
         for (value in rates) {

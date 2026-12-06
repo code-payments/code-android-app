@@ -304,6 +304,9 @@ class Rational private constructor(val numerator: BigInteger, val denominator: B
          * The fraction for the double with these IEEE-754 [bits]: its shortest round-trip decimal, read
          * exactly and reduced to lowest terms. Null when it isn't finite and above zero. Does not call
          * the platform's number printing, whose digits differ between JDK and ART releases.
+         *
+         * This is the conversion alone and has no size limit; a rate the app uses goes through
+         * [fromRate].
          */
         fun fromBits(bits: Long): Rational? {
             val decimal = shortestDecimal(bits)?.stripTrailingZeros() ?: return null
@@ -318,6 +321,21 @@ class Rational private constructor(val numerator: BigInteger, val denominator: B
 
         /** [fromBits] of [value]'s bits. */
         fun fromDouble(value: Double): Rational? = fromBits(value.toRawBits())
+
+        /**
+         * The USD rate for the wire double [value]: [fromDouble], or null when either part of the
+         * fraction is past signed 128 bits, which is what iOS's `UsdRate` accepts. A rate that comes out
+         * always fits a route's [MAX_FRACTION_DIGITS] digits, so it survives the trip to the deposit
+         * screen and back.
+         */
+        fun fromRate(value: Double): Rational? {
+            // A decimal exponent past the limit can't fit 128 bits: don't build 10^308 to find that out.
+            val scale = (shortestDecimal(value.toRawBits()) ?: return null).stripTrailingZeros().scale()
+            if (scale > MAX_FRACTION_DIGITS || -scale > MAX_FRACTION_DIGITS) return null
+            return fromDouble(value)?.takeIf {
+                it.numerator.bitLength() <= SIGNED_128_BITS && it.denominator.bitLength() <= SIGNED_128_BITS
+            }
+        }
 
         private fun reduced(numerator: BigInteger, denominator: BigInteger): Rational {
             val divisor = numerator.gcd(denominator)

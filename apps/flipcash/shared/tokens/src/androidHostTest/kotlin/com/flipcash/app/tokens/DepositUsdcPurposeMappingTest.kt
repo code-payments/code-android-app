@@ -78,6 +78,16 @@ class DepositUsdcPurposeMappingTest {
     }
 
     @Test
+    fun `a rate too large or too small to route falls back to the Money payload in USD at 1 to 1`() {
+        for (fx in listOf(1e40, 1e-40, Double.MAX_VALUE, Double.MIN_VALUE)) {
+            val purpose = Rate(fx = fx, currency = CurrencyCode.CAD).toMoneyPurpose()
+            assertEquals("USD", purpose.currencyCode, "fx $fx")
+            assertEquals("1/1", purpose.rate, "fx $fx")
+            assertNotNull(purpose.usdRateOrNull(), "fx $fx")
+        }
+    }
+
+    @Test
     fun `parseFraction reads what toString writes and a plain decimal`() {
         for (text in listOf("1.3712", "0.9234", "18.4567", "1450.25", "1")) {
             val rate = requireNotNull(Rational.parse(text))

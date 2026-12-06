@@ -74,7 +74,9 @@ class CollectionFundingPlanner @Inject constructor(
      * What the payment method sheet offers for [amount] paid in [paying]: a [DepositOffer.Suggested]
      * deposit, [DepositOffer.Covered] when the balances already pay it, or [DepositOffer.Unavailable]
      * when no suggestion can be made (no usable rate, an amount or balance out of range). Unavailable
-     * is not covered: the payer still owes the request.
+     * is not covered: the payer still owes the request. Whatever the reason, the screen opens with no
+     * amount card and the arrival bill restates at USD 1:1, as on iOS (`depositOffer(for:)`): a rate
+     * that could not price the request is not trusted to restate the deposit either.
      */
     fun depositOffer(amount: Fiat, paying: Mint): DepositOffer {
         val quote = depositQuote(amount, paying)
@@ -82,7 +84,7 @@ class CollectionFundingPlanner @Inject constructor(
         return when (val result = quote.quote) {
             is UsdcDepositQuote.Covered -> DepositOffer.Covered
             is UsdcDepositQuote.Unavailable -> DepositOffer.Unavailable(
-                unpricedPurpose(currency = amount.currencyCode, usdRate = quote.usdRate),
+                unpricedPurpose(currency = null, usdRate = null),
             )
             is UsdcDepositQuote.Suggested -> DepositOffer.Suggested(
                 result.suggestion.toPurpose(
@@ -135,7 +137,7 @@ class CollectionFundingPlanner @Inject constructor(
         val currency = amount.currencyCode
         val rate = exchange.rateFor(currency) ?: return null
         val isUsd = currency == CurrencyCode.USD
-        val usdRate = (if (isUsd) Rational.parse("1") else Rational.fromDouble(rate.fx)) ?: return null
+        val usdRate = (if (isUsd) Rational.parse("1") else Rational.fromRate(rate.fx)) ?: return null
         val balances = balancesOrNull(rate)
             ?: return RatedQuote(UsdcDepositQuote.Unavailable(UsdcDepositUnavailable.Range), usdRate)
         val quote = suggestUsdcDeposit(
@@ -162,7 +164,7 @@ class CollectionFundingPlanner @Inject constructor(
      * signed 64 bits: a wallet that can't be valued exactly is not valued at all.
      */
     internal fun balancesOrNull(rate: Rate): List<FundingBalance>? {
-        val usdRate = Rational.fromDouble(rate.fx) ?: return null
+        val usdRate = Rational.fromRate(rate.fx) ?: return null
         val balances = ArrayList<FundingBalance>()
         for (token in tokenCoordinator.cachedTokens()) {
             val usd = tokenCoordinator.currentBalance(token.address)
