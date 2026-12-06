@@ -3,7 +3,6 @@ package com.getcode.ui.components
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.getBoundsInRoot
@@ -75,9 +74,42 @@ class WarningCardTest {
         assertEquals(0, dismissals)
     }
 
+    // The house checklist-card row, as the iOS WarningCard lays it out.
     @Test
-    fun `a short card holds the 70dp minimum height`() {
+    fun `the glyph sits 16dp in from the card's leading and top edges in a 24dp frame`() {
         show()
-        composeTestRule.onNodeWithTag("card").assertHeightIsAtLeast(70.dp)
+        val card = composeTestRule.onNodeWithTag("card").getBoundsInRoot()
+        val glyph = composeTestRule.onNodeWithTag("warning_card_glyph", useUnmergedTree = true).getBoundsInRoot()
+        assertEquals(16f, (glyph.left - card.left).value, 0.5f)
+        assertEquals(16f, (glyph.top - card.top).value, 0.5f)
+        assertEquals(24f, (glyph.right - glyph.left).value, 0.5f)
+        assertEquals(24f, (glyph.bottom - glyph.top).value, 0.5f)
+    }
+
+    @Test
+    fun `the text starts 12dp after the glyph, level with its top`() {
+        show()
+        val glyph = composeTestRule.onNodeWithTag("warning_card_glyph", useUnmergedTree = true).getBoundsInRoot()
+        val title = composeTestRule.onNodeWithText("Notifications are off", useUnmergedTree = true).getBoundsInRoot()
+        assertEquals(12f, (title.left - glyph.right).value, 0.5f)
+        assertEquals(glyph.top.value, title.top.value, 0.5f)
+    }
+
+    @Test
+    fun `the subtitle sits 4dp below the title and 16dp above the card's bottom edge`() {
+        show()
+        val card = composeTestRule.onNodeWithTag("card").getBoundsInRoot()
+        val title = composeTestRule.onNodeWithText("Notifications are off", useUnmergedTree = true).getBoundsInRoot()
+        val subtitle = composeTestRule.onNodeWithText("Turn them on", useUnmergedTree = true).getBoundsInRoot()
+        assertEquals(4f, (subtitle.top - title.bottom).value, 0.5f)
+        assertEquals(16f, (card.bottom - subtitle.bottom).value, 0.5f)
+    }
+
+    @Test
+    fun `the X is centred on the card's height`() {
+        show()
+        val card = composeTestRule.onNodeWithTag("card").getBoundsInRoot()
+        val x = composeTestRule.onNodeWithTag("warning_card_dismiss").getBoundsInRoot()
+        assertEquals(((card.top + card.bottom) / 2).value, ((x.top + x.bottom) / 2).value, 0.5f)
     }
 }

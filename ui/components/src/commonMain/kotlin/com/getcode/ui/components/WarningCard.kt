@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -24,9 +23,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.White05
+import com.getcode.theme.extraSmall
 
 /** The X's tap target, kept at the minimum touch size whatever the grid preset scales to. */
 private val DismissTarget = 44.dp
@@ -34,8 +34,12 @@ private val DismissTarget = 44.dp
 /** How far the X sits in from the card's trailing edge. */
 private val DismissInset = 12.dp
 
-/** The card never gets shorter than this, so a one-line subtitle still reads as a card. */
-private val MinHeight = 70.dp
+// The house checklist-card row, as the iOS WarningCard lays it out. Fixed sizes, not grid steps,
+// so a grid preset doesn't move them.
+private val CardPadding = 16.dp
+private val GlyphFrame = 24.dp
+private val GlyphToText = 12.dp
+private val TitleToBody = 4.dp
 
 /**
  * A persistent warning in the list, such as "Notifications are off": a warning glyph, a title and a
@@ -57,38 +61,42 @@ fun WarningCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = MinHeight)
-            .clip(CodeTheme.shapes.large)
-            .background(CodeTheme.colors.surfaceVariant)
+            .clip(CodeTheme.shapes.extraSmall)
+            // The neutral row fill (iOS backgroundRow); the glyph carries the warning.
+            .background(White05)
             .clickable(role = Role.Button, onClick = onClick),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.CenterStart)
                 // Leave the X's slot clear so the text wraps before it.
                 .padding(
-                    start = CodeTheme.dimens.grid.x3,
+                    start = CardPadding,
                     end = DismissTarget + DismissInset * 2,
-                    top = CodeTheme.dimens.grid.x3,
-                    bottom = CodeTheme.dimens.grid.x3,
+                    top = CardPadding,
+                    bottom = CardPadding,
                 ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(GlyphToText),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.PriorityHigh,
-                contentDescription = null,
-                tint = CodeTheme.colors.bannerError,
-                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x6),
-            )
+            Box(
+                modifier = Modifier.size(GlyphFrame).testTag("warning_card_glyph"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PriorityHigh,
+                    contentDescription = null,
+                    tint = CodeTheme.colors.bannerError,
+                    modifier = Modifier.size(GlyphFrame),
+                )
+            }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(TitleToBody),
             ) {
                 Text(
                     text = title,
-                    style = CodeTheme.typography.textMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = CodeTheme.typography.textMedium,
                     color = CodeTheme.colors.textMain,
                 )
                 Text(
