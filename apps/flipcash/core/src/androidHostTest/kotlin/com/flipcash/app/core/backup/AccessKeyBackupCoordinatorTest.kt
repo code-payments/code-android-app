@@ -295,6 +295,23 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
+    fun `B5 - the notifications card hides only while the prompt is pending or showing`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.RequiredFunded)
+        coordinator.openOwner()
+        assertFalse(coordinator.state.value.allowsNotificationsCard)
+
+        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(coordinator.isPresenting)
+        assertFalse(coordinator.state.value.allowsNotificationsCard)
+
+        // After completion pushes ask waits for the foreground, but the card does not.
+        coordinator.recordBackup(AccessKeyBackupMethod.Photos)
+        coordinator.promptDidFinish()
+        assertFalse(coordinator.allowsPushAsk)
+        assertTrue(coordinator.state.value.allowsNotificationsCard)
+    }
+
+    @Test
     fun `B5 - an account that owes nothing allows push asks`() = runTest {
         val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.BackedUp)
         coordinator.openOwner()

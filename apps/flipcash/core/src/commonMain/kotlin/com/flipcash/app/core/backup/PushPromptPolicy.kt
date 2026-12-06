@@ -17,11 +17,17 @@ enum class PushAskOrigin {
 object PushAskGate {
 
     /**
-     * Whether a push ask or the notifications card may show: never while the Access Key prompt is
-     * pending or showing, and not again until the app next comes to the foreground after it completes.
+     * Whether a push ask may show: never while the Access Key prompt is pending or showing, and not
+     * again until the app next comes to the foreground after it completes.
      */
     fun allows(isBackupPromptPending: Boolean, isAwaitingForegroundAfterPrompt: Boolean): Boolean =
         !isBackupPromptPending && !isAwaitingForegroundAfterPrompt
+
+    /**
+     * Whether the notifications card may show (spec B5): only the pending or showing prompt hides it.
+     * The wait for the next foreground holds asks, not the card, which waits on its own cadence.
+     */
+    fun allowsCard(isBackupPromptPending: Boolean): Boolean = !isBackupPromptPending
 
     /**
      * Whether an Add Money flow may ask (spec B2): not while the account owes a backup, since that

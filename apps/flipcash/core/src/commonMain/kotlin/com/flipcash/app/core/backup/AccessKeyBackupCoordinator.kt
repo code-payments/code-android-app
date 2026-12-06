@@ -71,13 +71,24 @@ class AccessKeyBackupCoordinator(
         /** Whether the account still owes a backup, funded or not. */
         val owesBackup: Boolean get() = record?.needsBackup == true
 
-        /** Whether any push ask or the notifications card may show (B5). */
+        /** Whether the prompt is owed, showing, or can't be ruled out yet (B5). */
+        private val isBackupPromptPending: Boolean
+            // An account whose record is still loading may owe the prompt, so asks wait for it.
+            get() = isEligible || isPresenting || (owner != null && !isLoaded)
+
+        /** Whether any push ask may show (B5). */
         val allowsPushAsk: Boolean
             get() = PushAskGate.allows(
-                // An account whose record is still loading may owe the prompt, so asks wait for it.
-                isBackupPromptPending = isEligible || isPresenting || (owner != null && !isLoaded),
+                isBackupPromptPending = isBackupPromptPending,
                 isAwaitingForegroundAfterPrompt = isAwaitingForegroundAfterPrompt,
             )
+
+        /**
+         * Whether the notifications card may show (B5): hidden only while the prompt is pending or
+         * showing. The post-completion foreground wait holds push asks, not the card.
+         */
+        val allowsNotificationsCard: Boolean
+            get() = PushAskGate.allowsCard(isBackupPromptPending)
 
         /** Whether the Add Money processing screen may ask for push (B2). */
         val allowsAddMoneyPushAsk: Boolean

@@ -45,7 +45,7 @@ internal class NotificationsCardViewModel @Inject constructor(
         val cadence = if (testCadence) NotificationsCardCadence.Debug else NotificationsCardCadence.Standard
         model.isVisible(
             notificationsEnabled = enabled,
-            allowsPushAsk = backup.allowsPushAsk,
+            allowsPushAsk = backup.allowsNotificationsCard,
             cadence = cadence,
             state = state,
         )
