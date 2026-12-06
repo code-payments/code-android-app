@@ -7,9 +7,11 @@ import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.backup.AccessKeyBackupRecord
 import com.flipcash.app.core.backup.AccessKeyBackupStore
 import com.flipcash.app.core.backup.PushAskOrigin
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -91,6 +93,59 @@ class TransactionNotificationPromptTest {
         val prompt = TransactionNotificationPrompt(store(), openedCoordinator(AccessKeyBackupRecord.RequiredFunded))
         assertFalse(prompt.allowsAsk(PushAskOrigin.Transaction))
         assertFalse(prompt.allowsAsk(PushAskOrigin.AddMoney))
+    }
+
+    /** Holds [shown] until the test releases it, so the gate can change while it loads. */
+    private class GatedShownStore : TransactionNotificationPrompt.ShownStore {
+        val gate = CompletableDeferred<Unit>()
+        var marked = false
+        override suspend fun shown(): Boolean {
+            gate.await()
+            return false
+        }
+        override suspend fun markShown() {
+            marked = true
+        }
+    }
+
+    @Test
+    fun `B5 - an ask the Access Key prompt closes while shown loads is dropped`() = runTest {
+        val coordinator = openedCoordinator(AccessKeyBackupRecord.Required)
+        val store = GatedShownStore()
+        val prompt = TransactionNotificationPrompt(store, coordinator)
+        prompt.request(PushAskOrigin.Transaction)
+
+        val claim = async { prompt.claim(permissionNotRequested = { true }) }
+        testScheduler.runCurrent()
+        // Money lands while the shown flag loads: the Access Key prompt is now due.
+        coordinator.balanceDidChange(holdsBalance = true)
+        assertFalse(prompt.allowsAsk(PushAskOrigin.Transaction))
+        store.gate.complete(Unit)
+
+        assertNull(claim.await())
+        assertFalse(store.marked)
+    }
+
+    @Test
+    fun `a claim marks the explainer shown and returns its origin`() = runTest {
+        val store = GatedShownStore().apply { gate.complete(Unit) }
+        val prompt = TransactionNotificationPrompt(store, openedCoordinator(AccessKeyBackupRecord.BackedUp))
+        prompt.request(PushAskOrigin.AddMoney)
+
+        assertEquals(PushAskOrigin.AddMoney, prompt.claim(permissionNotRequested = { true }))
+        assertTrue(store.marked)
+        assertNull(prompt.claim(permissionNotRequested = { true }))
+    }
+
+    @Test
+    fun `a claim is dropped once the OS has been asked`() = runTest {
+        val store = GatedShownStore().apply { gate.complete(Unit) }
+        val prompt = TransactionNotificationPrompt(store, openedCoordinator(AccessKeyBackupRecord.BackedUp))
+        prompt.request()
+
+        assertNull(prompt.claim(permissionNotRequested = { false }))
+        assertFalse(store.marked)
+        assertNull(prompt.pending.value)
     }
 
     @Test

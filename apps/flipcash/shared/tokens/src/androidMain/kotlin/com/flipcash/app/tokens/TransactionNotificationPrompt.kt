@@ -71,6 +71,22 @@ class TransactionNotificationPrompt internal constructor(
     fun observeAllowsAsk(origin: PushAskOrigin): Flow<Boolean> =
         backup?.state?.map { it.allowsPushAsk(origin) }?.distinctUntilChanged() ?: flowOf(true)
 
+    /**
+     * Takes the pending request and decides whether the host presents the explainer for it: the
+     * gate allows it, it was never shown, and [permissionNotRequested] says the OS has not been
+     * asked. Returns the origin after marking the explainer shown, or null to drop the request.
+     */
+    suspend fun claim(permissionNotRequested: () -> Boolean): PushAskOrigin? {
+        // Consumed before the gate check so a held-back ask is dropped, not queued (spec B2, B5).
+        val origin = consume() ?: return null
+        if (!allowsAsk(origin)) return null
+        if (hasBeenShown() || !permissionNotRequested()) return null
+        // The Access Key prompt can become due while the shown flag loads: check the gate again.
+        if (!allowsAsk(origin)) return null
+        markShown()
+        return origin
+    }
+
     suspend fun hasBeenShown(): Boolean = store.shown()
 
     /** Persists that the explainer was presented. "Not Now" counts; it is never shown again. */

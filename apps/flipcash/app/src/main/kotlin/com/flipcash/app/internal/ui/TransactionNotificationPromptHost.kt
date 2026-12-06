@@ -33,14 +33,10 @@ internal fun TransactionNotificationPromptHost(prompt: TransactionNotificationPr
 
     LaunchedEffect(prompt) {
         prompt.pending.filterNotNull().collect {
-            // Consumed before the gate check so a held-back ask is dropped, not queued (spec B2, B5).
-            val origin = prompt.consume() ?: return@collect
-            if (!prompt.allowsAsk(origin)) return@collect
             // Auto-granted OS versions report Granted, so this never shows there.
-            if (prompt.hasBeenShown() || currentPermission.status != PermissionResult.NotRequested) {
-                return@collect
-            }
-            prompt.markShown()
+            val origin = prompt.claim(
+                permissionNotRequested = { currentPermission.status == PermissionResult.NotRequested },
+            ) ?: return@collect
             BottomBarManager.showMessage(
                 title = title,
                 message = message,
