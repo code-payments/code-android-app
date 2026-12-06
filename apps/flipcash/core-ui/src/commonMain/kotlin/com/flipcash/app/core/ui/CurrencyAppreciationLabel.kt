@@ -20,9 +20,9 @@ import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.money.formattedAppreciation
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White20
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.text.AnimatedNumberText
+import com.getcode.theme.pillOutline
 
 /** Controls the visual treatment of the appreciation badge. */
 enum class AppreciationStyle {
@@ -64,7 +64,7 @@ fun CurrencyAppreciationLabel(
                 Modifier
                     .border(
                         width = CodeTheme.dimens.border,
-                        color = White20,
+                        color = CodeTheme.colors.pillOutline,
                         shape = MaterialTheme.shapes.extraSmall,
                     )
                     .padding(

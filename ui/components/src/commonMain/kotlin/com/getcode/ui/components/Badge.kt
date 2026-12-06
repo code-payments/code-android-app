@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.onAccent
 
 
 private fun Modifier.squareMinSize(): Modifier = layout { measurable, constraints ->
@@ -50,8 +51,8 @@ fun unreadCountLabel(count: Int): String = if (count > 99) "99+" else count.toSt
 fun Badge(
     count: Int,
     modifier: Modifier = Modifier,
-    color: Color = CodeTheme.colors.brand,
-    contentColor: Color = Color.White,
+    color: Color = CodeTheme.colors.unreadIndicator,
+    contentColor: Color = CodeTheme.colors.onAccent,
     textStyle: TextStyle = CodeTheme.typography.caption.copy(fontWeight = FontWeight.SemiBold),
     scale: Float = 1f,
     contentPadding: PaddingValues = PaddingValues(

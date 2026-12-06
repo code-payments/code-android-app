@@ -33,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
@@ -48,12 +47,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.DesignSystem
-import com.getcode.theme.White
-import com.getcode.theme.White10
 import kotlinx.coroutines.launch
 
 /**
- * A row of preset chips with one white highlight that slides to the chosen chip, and fades out
+ * A row of preset chips on `fillControl` capsules with one `action`-coloured highlight (white in
+ * dark, black in light) that slides to the chosen chip, and fades out
  * when [selected] is null (a choice none of the chips stands for). The chips share the row's width
  * equally, as iOS's SlidingChipPicker does. A label too wide for its chip shrinks by up to 20%,
  * like iOS's minimumScaleFactor(0.8), and past that wraps at the space, so none is cut. Every chip
@@ -94,6 +92,8 @@ fun <T> SlidingChipRow(
             }
         }
     }
+    val chipFill = CodeTheme.colors.fillControl
+    val highlightFill = CodeTheme.colors.action
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val gap = 6.dp
         val textWidth = with(LocalDensity.current) {
@@ -109,17 +109,17 @@ fun <T> SlidingChipRow(
                 .selectableGroup()
                 .drawBehind {
                     bounds.values.forEach { chip ->
-                        drawRoundRect(White10, chip.topLeft, chip.size, CornerRadius(chip.height / 2))
+                        drawRoundRect(chipFill, chip.topLeft, chip.size, CornerRadius(chip.height / 2))
                     }
                     val chip = highlight.value
-                    drawRoundRect(White, chip.topLeft, chip.size, CornerRadius(chip.height / 2), alpha = shown.value)
+                    drawRoundRect(highlightFill, chip.topLeft, chip.size, CornerRadius(chip.height / 2), alpha = shown.value)
                 },
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
             options.forEachIndexed { index, option ->
                 val isSelected = option == selected
                 val color by animateColorAsState(
-                    targetValue = if (isSelected) Color.Black else CodeTheme.colors.textMain,
+                    targetValue = if (isSelected) CodeTheme.colors.textAction else CodeTheme.colors.textMain,
                     animationSpec = chipMotion(reducedMotion),
                     label = "chip text",
                 )

@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.getcode.ui.components.text.NumberInputHelper.Companion.DECIMAL_SEPARATOR
 import com.getcode.ui.components.text.NumberInputHelper.Companion.GROUPING_SEPARATOR
+import com.getcode.theme.CodeTheme
 
 @Composable
 fun DigitContainer(
@@ -63,7 +64,7 @@ fun DigitContainer(
                 density = density,
                 placeholderEnter = zeroEnter,
                 placeholderExit = zeroExit,
-                placeholderColor = Color.White
+                placeholderColor = CodeTheme.colors.textMain
             )
             // Other digits and commas
             for (i in 1 until maxDigits) {

@@ -32,7 +32,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White
 import com.getcode.theme.bolded
 
 @Composable
@@ -57,7 +56,7 @@ internal fun RowScope.AmountLeadingIcons(
                 .padding(end = CodeTheme.dimens.grid.x2)
                 .align(CenterVertically),
             size = 16.dp,
-            tint = White,
+            tint = CodeTheme.colors.textMain,
         )
     } else {
         Spacer(modifier = Modifier.requiredWidth(CodeTheme.dimens.grid.x3))
@@ -120,7 +119,7 @@ fun AmountText(
                     }
                 },
             text = amountText,
-            color = White,
+            color = CodeTheme.colors.textMain,
             style = scaledTextStyle,
             maxLines = 1,
             softWrap = false,

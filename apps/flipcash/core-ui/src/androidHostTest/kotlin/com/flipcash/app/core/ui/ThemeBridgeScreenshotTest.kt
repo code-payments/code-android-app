@@ -32,10 +32,11 @@ import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.app.theme.internal.FlipcashLightColors
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.ColorScheme
-import com.getcode.theme.White10
+import com.getcode.theme.toMaterial3
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeSegmentedControl
 import com.getcode.ui.theme.CodeToggleSwitch
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -84,6 +85,16 @@ class ThemeBridgeScreenshotTest {
 
     @Test
     fun toggleSwitchTrackTakesSuccess_light() = toggleSwitchTrackTakesSuccess(dark = false)
+
+    @Test
+    fun secondaryContainerTakesFillSelected() {
+        listOf(true, false).forEach { dark ->
+            val colors = scheme(dark)
+            val m3 = colors.toMaterial3()
+            assertEquals("secondaryContainer, dark=$dark", colors.fillSelected, m3.secondaryContainer)
+            assertEquals("onSecondaryContainer, dark=$dark", colors.textMain, m3.onSecondaryContainer)
+        }
+    }
 
     @Test
     fun segmentedControlLabelShowsOnItsSegment_dark() = segmentedControlLabelShowsOnItsSegment(dark = true)
@@ -165,7 +176,7 @@ class ThemeBridgeScreenshotTest {
             }
         }
         val container = pixels[pixels.width / 4, pixels.height / 2 - 12]
-        assertNear("selected segment", White10.compositeOver(scheme(dark).backgroundMain), container)
+        assertNear("selected segment", scheme(dark).fillControl.compositeOver(scheme(dark).backgroundMain), container)
         assertLabelShows("selected segment label", pixels, container, right = pixels.width / 2)
     }
 

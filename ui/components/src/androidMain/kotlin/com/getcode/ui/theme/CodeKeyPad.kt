@@ -29,18 +29,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.Transparent
-import com.getcode.theme.White10
 import com.getcode.ui.components.R
 import androidx.compose.foundation.clickable
 import java.text.DecimalFormatSymbols
+import androidx.compose.ui.graphics.ColorFilter
 
 
 @Composable
@@ -124,11 +122,13 @@ private fun KeyBoardButton(
     val scale by transition.animateFloat(label = "") { isSelected ->
         if (!isSelected) 1f else 1.5f
     }
+    val pressedFill = CodeTheme.colors.fillControl
     val bgColor by transition.animateColor(label = "") { isSelected ->
-        if (!isSelected) Transparent else White10
+        if (!isSelected) pressedFill.copy(alpha = 0f) else pressedFill
     }
 
-    val ripple = remember { ripple(bounded = false, color = Color.White) }
+    val ink = CodeTheme.colors.textMain
+    val ripple = remember(ink) { ripple(bounded = false, color = ink) }
     CompositionLocalProvider(LocalIndication provides ripple) {
         Box(
             modifier = modifier
@@ -153,7 +153,7 @@ private fun KeyBoardButton(
                 .clickable { buttonPressed = false },
             contentAlignment = Alignment.Center
         ) {
-            CompositionLocalProvider(LocalContentColor provides Color.White) {
+            CompositionLocalProvider(LocalContentColor provides ink) {
                 if (resId != null) {
                     Image(
                         modifier = Modifier
@@ -164,7 +164,8 @@ private fun KeyBoardButton(
                                 scaleY = scale
                             ),
                         painter = painterResource(id = resId),
-                        contentDescription = ""
+                        contentDescription = "",
+                        colorFilter = ColorFilter.tint(ink),
                     )
                 } else if (text != null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

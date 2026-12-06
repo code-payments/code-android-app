@@ -6,8 +6,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
-import com.getcode.theme.White10
 import com.getcode.ui.components.SegmentedControl
 
 @Composable
@@ -25,12 +23,12 @@ fun <T> CodeSegmentedControl(
         space = 0.dp,
         modifier = modifier,
         colors = SegmentedButtonDefaults.colors(
-            activeBorderColor = White10,
+            activeBorderColor = CodeTheme.colors.fillControl,
             activeContentColor = CodeTheme.colors.textMain,
             inactiveContentColor = CodeTheme.colors.textSecondary,
-            activeContainerColor = White10,
-            inactiveContainerColor = White05,
-            inactiveBorderColor = White05,
+            activeContainerColor = CodeTheme.colors.fillControl,
+            inactiveContainerColor = CodeTheme.colors.backgroundRow,
+            inactiveBorderColor = CodeTheme.colors.backgroundRow,
         ),
         onSelectionChanged = onSelectionChanged,
     )

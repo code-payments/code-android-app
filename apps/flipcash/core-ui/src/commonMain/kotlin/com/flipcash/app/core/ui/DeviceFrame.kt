@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.dp
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.ic_device_frame
 import com.flipcash.core.resources.ic_screen_frame
+import com.getcode.theme.CodeTheme
+import com.flipcash.core.resources.ic_device_frame_light
 
 @Composable
 fun ScreenFrame(
@@ -45,7 +47,10 @@ fun DeviceFrame(
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.TopCenter) {
         Image(
-            painter = painterResource(Res.drawable.ic_device_frame),
+            // In light the bezel fades out at the bottom instead of darkening (iOS's DeviceFrame-light).
+            painter = painterResource(
+                if (CodeTheme.colors.isDark) Res.drawable.ic_device_frame else Res.drawable.ic_device_frame_light
+            ),
             contentDescription = "",
         )
         // Inner viewport clipped to frame edge

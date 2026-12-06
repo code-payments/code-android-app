@@ -32,7 +32,7 @@ internal fun Digit(
     modifier: Modifier = Modifier,
     enter: EnterTransition? = null,
     exit: ExitTransition? = null,
-    color: Color = Color.White,
+    color: Color = CodeTheme.colors.textMain,
 ) {
     val staticX4 = CodeTheme.dimens.staticGrid.x4
     val defaultEnter = defaultDigitEnter(initialOffsetY = with(density) { -(staticX4).roundToPx() })

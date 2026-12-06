@@ -39,7 +39,20 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   git diff origin/code/cash... -U0 -- '*.kt' ':!ui/theme/**' ':!apps/flipcash/shared/theme/**' \
     | grep -nE '^\+.*(Color\.(White|Black)\b|Color\(0x|\b(White|Black)[0-9]{2}\b)'
   ```
-- PR 15 sweeps the existing literals and adds a lint rule for this.
+- PR 15 sweeps the existing literals. `./gradlew checkColourLiterals` (in `flipcashTestDebug`)
+  warns about every colour literal in a main source set under `ui` or `apps` outside the exempt
+  roots (`ui/theme/`, `apps/flipcash/shared/theme/`, `ui/resources/`, the scanner, the bills, the
+  chat media viewer), matched from the start of the path, so a `ui/theme` package inside
+  `ui/components` is still checked. A literal that must stay carries
+  `// colour-literal: <reason>` on its line or the line above. It warns rather than fails until
+  the sweep is done; `-Pflipcash.colourLiterals.strict=true` fails instead.
+- A colour one component draws that no slot carries goes in `ui/theme/.../ComponentColors.kt`,
+  keyed by `isDark`, under iOS's name for it; never a literal at the call site.
+- A picture with a light variant ships it as `<name>_light` and is picked by
+  `CodeTheme.colors.isDark`; a white-baked drawable without one is tinted `textMain` where it is
+  drawn.
+- Stay dark in light as well: the TopBar's coloured banner (its ink and divider are fixed) and
+  `TokenCard`, which is pinned to the dark scheme like the other money cards.
 
 ### Type: a role, three weights, the bundled face
 

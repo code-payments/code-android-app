@@ -114,7 +114,7 @@ internal fun PhantomConnectConfirmationScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
-                        painter = painterResource(R.drawable.ic_phantom_buy_connect),
+                        painter = painterResource(if (CodeTheme.colors.isDark) R.drawable.ic_phantom_buy_connect else R.drawable.ic_phantom_buy_connect_light),
                         contentDescription = null,
                     )
                 }
@@ -217,7 +217,7 @@ internal fun PhantomTransactionConfirmationScreen() {
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
-                        painter = painterResource(R.drawable.ic_phantom_connected),
+                        painter = painterResource(if (CodeTheme.colors.isDark) R.drawable.ic_phantom_connected else R.drawable.ic_phantom_connected_light),
                         contentDescription = null,
                     )
                 }

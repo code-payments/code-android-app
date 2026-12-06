@@ -5,29 +5,35 @@ import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White
+import com.getcode.theme.onAccent
+import com.getcode.theme.switchDisabledCheckedTrack
+import com.getcode.theme.switchDisabledThumb
+import com.getcode.theme.switchUncheckedBorder
 
 object CodeToggleSwitchDefaults {
 
     private const val DISABLED_ALPHA = 0.38f
 
     val colors: SwitchColors
-        @Composable get() = SwitchDefaults.colors(
-            disabledCheckedThumbColor = Color(0x80B2B9B5),
-            disabledUncheckedThumbColor = Color(0x80B2B9B5),
-            disabledCheckedTrackColor = Color(0xFF2A8A4B),
-            disabledUncheckedTrackColor = CodeTheme.colors.toggleUncheckedTrackColor.copy(DISABLED_ALPHA),
-            checkedThumbColor = White,
-            uncheckedThumbColor = White,
-            checkedTrackColor = CodeTheme.colors.success,
-            uncheckedTrackColor = CodeTheme.colors.toggleUncheckedTrackColor,
-            uncheckedBorderColor = Color.White.copy(0.15f),
-            checkedBorderColor = CodeTheme.colors.success,
-            disabledUncheckedBorderColor = CodeTheme.colors.toggleUncheckedTrackColor.copy(DISABLED_ALPHA),
-            disabledCheckedBorderColor = Color(0xFF2A8A4B),
-        )
+        @Composable get() {
+            val colors = CodeTheme.colors
+            return SwitchDefaults.colors(
+                disabledCheckedThumbColor = colors.switchDisabledThumb,
+                disabledUncheckedThumbColor = colors.switchDisabledThumb,
+                disabledCheckedTrackColor = colors.switchDisabledCheckedTrack,
+                disabledUncheckedTrackColor = colors.toggleUncheckedTrackColor.copy(DISABLED_ALPHA),
+                // White in both appearances, as iOS's switch thumb is.
+                checkedThumbColor = colors.onAccent,
+                uncheckedThumbColor = colors.onAccent,
+                checkedTrackColor = colors.success,
+                uncheckedTrackColor = colors.toggleUncheckedTrackColor,
+                uncheckedBorderColor = colors.switchUncheckedBorder,
+                checkedBorderColor = colors.success,
+                disabledUncheckedBorderColor = colors.toggleUncheckedTrackColor.copy(DISABLED_ALPHA),
+                disabledCheckedBorderColor = colors.switchDisabledCheckedTrack,
+            )
+        }
 }
 
 @Composable

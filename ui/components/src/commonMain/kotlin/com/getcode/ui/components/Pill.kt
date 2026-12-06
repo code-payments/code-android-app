@@ -15,15 +15,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import com.getcode.theme.Black50
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.onPillGround
+import com.getcode.theme.pillGround
 
 @Composable
 fun Pill(
     text: String,
     modifier: Modifier = Modifier,
-    backgroundColor: Color = Black50,
-    contentColor: Color = Color.White,
+    backgroundColor: Color = CodeTheme.colors.pillGround,
+    contentColor: Color = CodeTheme.colors.onPillGround,
     shape: CornerBasedShape = CircleShape,
     textStyle: TextStyle = CodeTheme.typography.caption,
     contentPadding: PaddingValues = PaddingValues(
@@ -50,8 +51,8 @@ fun Pill(
 @Composable
 fun Pill(
     modifier: Modifier = Modifier,
-    backgroundColor: Color = Black50,
-    contentColor: Color = CodeTheme.colors.onAction,
+    backgroundColor: Color = CodeTheme.colors.pillGround,
+    contentColor: Color = CodeTheme.colors.onPillGround,
     shape: CornerBasedShape = CircleShape,
     contentPadding: PaddingValues = PaddingValues(
         horizontal = CodeTheme.dimens.grid.x2,

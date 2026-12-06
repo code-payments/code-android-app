@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.UnreadDot
 
 /**
  * A small filled dot that marks an icon as needing attention, ringed in the background colour so
@@ -22,7 +21,7 @@ import com.getcode.theme.UnreadDot
 @Composable
 fun NotificationDot(
     modifier: Modifier = Modifier,
-    color: Color = UnreadDot,
+    color: Color = CodeTheme.colors.unreadIndicator,
     ring: Color = CodeTheme.colors.backgroundMain,
 ) {
     // The ring sits outside the fill: the dot plus a 2dp stroke.

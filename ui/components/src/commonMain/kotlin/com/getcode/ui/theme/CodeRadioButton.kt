@@ -7,17 +7,22 @@ import androidx.compose.material3.RadioButtonColors
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import com.getcode.theme.White
-import com.getcode.theme.White50
+import com.getcode.theme.CodeTheme
 
 object CodeRadioButtonDefaults {
     val colors: RadioButtonColors
-        @Composable get() = RadioButtonDefaults.colors(
-            selectedColor = White,
-            unselectedColor = White50,
-            disabledSelectedColor = White.copy(ContentAlpha.disabled),
-            disabledUnselectedColor = White50.copy(ContentAlpha.disabled),
-        )
+        @Composable get() {
+            val colors = CodeTheme.colors
+            // A ring in the main text colour, as iOS's RadioButton strokes it.
+            return RadioButtonDefaults.colors(
+                selectedColor = colors.textMain,
+                unselectedColor = colors.textMain.copy(alpha = UNSELECTED_ALPHA),
+                disabledSelectedColor = colors.textMain.copy(alpha = ContentAlpha.disabled),
+                disabledUnselectedColor = colors.textMain.copy(alpha = ContentAlpha.disabled),
+            )
+        }
+
+    private const val UNSELECTED_ALPHA = 0.5f
 }
 
 @Composable

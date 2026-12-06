@@ -62,6 +62,7 @@ import com.getcode.theme.DesignSystem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import com.getcode.theme.onAccent
 
 /**
  * Dots in a bubble, led by an overlapping stack of the last [MaxAvatars] of [typists]. An empty
@@ -215,7 +216,7 @@ private fun <T> AvatarStack(
                                 val otherCenterX =
                                     (other.slot.value - entry.slot.value) * stepPx + radius * otherScale
                                 drawCircle(
-                                    color = Color.Black.copy(alpha = other.presence.value),
+                                    color = Color.Black.copy(alpha = other.presence.value), // colour-literal: a DstOut mask; only its alpha counts
                                     radius = (radius * otherScale + ringPx) / myScale,
                                     center = Offset(otherCenterX / myScale, center.y),
                                     blendMode = BlendMode.DstOut,
@@ -388,11 +389,11 @@ fun PreviewTypingIndicator() {
 
 @Composable
 private fun PreviewAvatar(name: String) {
-    val colors = listOf(Color(0xFFE0A458), Color(0xFF5B8DEF), Color(0xFF3FB68B), Color(0xFFD9637C))
+    val colors = listOf(Color(0xFFE0A458), Color(0xFF5B8DEF), Color(0xFF3FB68B), Color(0xFFD9637C)) // colour-literal: preview stand-ins for photos
     Box(
         modifier = Modifier.background(colors[(name.first() - 'A') % colors.size]),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = name, color = Color.White, style = CodeTheme.typography.caption)
+        Text(text = name, color = CodeTheme.colors.onAccent, style = CodeTheme.typography.caption)
     }
 }
