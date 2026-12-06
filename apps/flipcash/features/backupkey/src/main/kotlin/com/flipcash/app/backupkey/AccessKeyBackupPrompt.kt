@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -27,10 +26,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -193,21 +194,23 @@ fun AccessKeyBackupPrompt(
             )
 
             // The hint and the link share one box, so the primary button never moves between them.
+            // The link is always laid out and only drawn once it applies, which sizes the box to the
+            // link at any font scale; the hint grows it if the hint is taller.
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(CodeTheme.dimens.grid.x11),
+                modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                if (showsLink) {
-                    CodeButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { model.screenshotLinkTapped() },
-                        text = stringResource(R.string.action_accessKeyBackupTookScreenshot),
-                        buttonState = CodeButtonState.Subtle,
-                        enabled = state.buttonState == ButtonState.Normal,
-                    )
-                } else {
+                CodeButton(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (showsLink) 1f else 0f)
+                        .then(if (showsLink) Modifier else Modifier.clearAndSetSemantics { }),
+                    onClick = { model.screenshotLinkTapped() },
+                    text = stringResource(R.string.action_accessKeyBackupTookScreenshot),
+                    buttonState = CodeButtonState.Subtle,
+                    enabled = showsLink && state.buttonState == ButtonState.Normal,
+                )
+                if (!showsLink) {
                     Text(
                         text = stringResource(R.string.hint_accessKeyBackupScreenshot),
                         style = CodeTheme.typography.textMedium.copy(textAlign = TextAlign.Center),
