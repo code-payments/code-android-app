@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.tokens.DepositWait
+import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.SweptDeposit
 import com.flipcash.app.tokens.UsdcDepositSweep
 import com.flipcash.libs.coroutines.DispatcherProvider
@@ -11,19 +12,24 @@ import com.flipcash.services.user.AuthState
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
 import com.getcode.util.resources.ResourceHelper
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -56,11 +62,6 @@ class UsdcDepositViewModelRestatementTest {
         every { accountCluster } returns cluster
         every { authState } returns AuthState.Ready
     }
-    private val dispatchers = mockk<DispatcherProvider> {
-        every { Default } returns dispatcher
-        every { Main } returns dispatcher
-        every { IO } returns dispatcher
-    }
     private val owner = key.base58()
 
     // A rate the deposit overflows at, and one it fits at.
@@ -89,9 +90,19 @@ class UsdcDepositViewModelRestatementTest {
         fxBufferApplied = false,
     )
 
-    private fun viewModel(refreshedRate: String = overflowing): UsdcDepositViewModel {
+    /** The rate the app holds when the retry reads it; null is no usable rate. */
+    private var held: Rational? = Rational.parseFraction(fitting)
+    private var heldReads = 0
+
+    private fun viewModel(default: CoroutineDispatcher = dispatcher): UsdcDepositViewModel {
+        val dispatchers = mockk<DispatcherProvider> {
+            every { Default } returns default
+            every { Main } returns dispatcher
+            every { IO } returns default
+        }
         val payments = mockk<CollectionFundingPlanner> {
-            every { refreshed(any()) } returns request(refreshedRate)
+            every { refreshed(any()) } returns request(overflowing)
+            every { heldRate(CurrencyCode.CAD) } answers { heldReads++; held }
         }
         return UsdcDepositViewModel(
             purpose = request(overflowing),
@@ -108,7 +119,8 @@ class UsdcDepositViewModelRestatementTest {
 
     private fun landedButUnrestated(vm: UsdcDepositViewModel) {
         vm.copyAddress()
-        wait.sweepLanded(SweptDeposit(owner = owner, usdcMicros = Long.MAX_VALUE, observedAt = 2_000L))
+        // Overflows once restated at 1.4325, fits at 1:1 and at 1/1000.
+        wait.sweepLanded(SweptDeposit(owner = owner, usdcMicros = 7_000_000_000_000_000_000L, observedAt = 2_000L))
     }
 
     @Test
@@ -126,40 +138,54 @@ class UsdcDepositViewModelRestatementTest {
     }
 
     @Test
-    fun `retrying at a rate that fits shows the bill and clears the row`() {
-        val vm = viewModel(refreshedRate = fitting)
+    fun `retrying at the rate the app holds shows the bill and clears the row`() {
+        val vm = viewModel()
         landedButUnrestated(vm)
 
         vm.retryRestatement()
 
         assertFalse(vm.state.value.restatementFailed)
-        assertNotNull(wait.state.value.receipt)
+        assertEquals(CurrencyCode.CAD, requireNotNull(wait.state.value.receipt).amount.currencyCode)
+    }
+
+    @Test
+    fun `retrying with no usable rate restates in USD at 1 to 1`() {
+        held = null
+        val vm = viewModel()
+        landedButUnrestated(vm)
+
+        vm.retryRestatement()
+
+        assertFalse(vm.state.value.restatementFailed)
+        assertEquals(CurrencyCode.USD, requireNotNull(wait.state.value.receipt).amount.currencyCode)
     }
 
     @Test
     fun `retrying at a rate that still overflows keeps the row and shows no bill`() {
-        val vm = viewModel(refreshedRate = overflowing)
+        held = Rational.parseFraction(overflowing)
+        val vm = viewModel()
         landedButUnrestated(vm)
 
         vm.retryRestatement()
 
         assertTrue(vm.state.value.restatementFailed)
+        assertFalse(vm.state.value.isRetrying)
         assertNull(wait.state.value.receipt)
     }
 
     @Test
-    fun `copying the address again replaces the retry row with the waiting badge`() {
+    fun `copying the address again keeps the retry row and shows the wait`() {
         val vm = viewModel()
         landedButUnrestated(vm)
 
         vm.copyAddress()
 
-        assertFalse(vm.state.value.restatementFailed)
+        assertTrue(vm.state.value.restatementFailed)
         assertTrue(vm.state.value.isWaiting)
     }
 
     @Test
-    fun `leaving the screen drops the retry row`() {
+    fun `leaving the screen keeps the failed restatement for the next visit`() {
         val vm = viewModel()
         landedButUnrestated(vm)
 
@@ -167,6 +193,28 @@ class UsdcDepositViewModelRestatementTest {
         onCleared.isAccessible = true
         onCleared.invoke(vm)
 
-        assertNull(wait.state.value.unrestated)
+        assertNotNull(wait.state.value.unrestated)
+        assertTrue(viewModel().state.value.restatementFailed)
+    }
+
+    @Test
+    fun `while a retry runs the row is busy and a second tap is ignored, and it comes back on failure`() {
+        held = Rational.parseFraction(overflowing)
+        // A retry that runs off the main dispatcher, so it can be seen mid-way.
+        val scheduler = TestCoroutineScheduler()
+        val background = StandardTestDispatcher(scheduler)
+        val vm = viewModel(default = background)
+        landedButUnrestated(vm)
+        heldReads = 0
+
+        vm.retryRestatement()
+        assertTrue(vm.state.value.isRetrying)
+        vm.retryRestatement()
+        scheduler.advanceUntilIdle()
+
+        assertEquals(1, heldReads)
+        assertFalse(vm.state.value.isRetrying)
+        assertTrue(vm.state.value.restatementFailed)
+        assertNull(wait.state.value.receipt)
     }
 }

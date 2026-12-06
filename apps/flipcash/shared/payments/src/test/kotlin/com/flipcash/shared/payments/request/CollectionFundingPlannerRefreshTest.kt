@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /**
  * The Deposit USDC screen's card and the rate it arms the wait with come from one snapshot, and the
@@ -104,6 +105,24 @@ class CollectionFundingPlannerRefreshTest {
         every { exchange.rateFor(CurrencyCode.CAD) } returns null
 
         assertEquals(request, planner.refreshed(request))
+    }
+
+    @Test
+    fun `the held rate is 1 to 1 for USD and the exchange's rate as a fraction otherwise`() {
+        assertEquals("1/1", planner.heldRate(CurrencyCode.USD).toString())
+        assertEquals("7/5", planner.heldRate(CurrencyCode.CAD).toString())
+    }
+
+    @Test
+    fun `no held rate when the exchange has none or an unusable one`() {
+        every { exchange.rateFor(CurrencyCode.CAD) } returns null
+        assertNull(planner.heldRate(CurrencyCode.CAD))
+
+        every { exchange.rateFor(CurrencyCode.CAD) } returns Rate(1e40, CurrencyCode.CAD)
+        assertNull(planner.heldRate(CurrencyCode.CAD))
+
+        every { exchange.rateFor(CurrencyCode.CAD) } returns Rate(Double.NaN, CurrencyCode.CAD)
+        assertNull(planner.heldRate(CurrencyCode.CAD))
     }
 
     @Test

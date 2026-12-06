@@ -164,29 +164,83 @@ class DepositWaitTest {
     }
 
     @Test
-    fun `copying the address again supersedes a failed restatement`() {
+    fun `copying the address again keeps a failed restatement until it is restated`() {
         val wait = newWait()
         wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
         wait.sweepLanded(landed(Long.MAX_VALUE))
 
         wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
 
-        assertNull(wait.state.value.unrestated)
+        assertEquals(Long.MAX_VALUE, assertNotNull(wait.state.value.unrestated).usdcMicros)
         assertNotNull(wait.state.value.armed)
     }
 
     @Test
-    fun `dismissing a failed restatement and logging out both clear it`() {
+    fun `the next deposit's bill covers the failed amount too and clears the failure`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        // 7e18 micros overflows at 1.4325 but not at 1:1.
+        wait.sweepLanded(landed(7_000_000_000_000_000_000L))
+        assertNotNull(wait.state.value.unrestated)
+
+        wait.arm(OWNER, CurrencyCode.USD, rate("1"))
+        wait.sweepLanded(landed(1_000_000_000_000_000_000L))
+
+        val receipt = assertNotNull(wait.state.value.receipt)
+        assertEquals(8_000_000_000_000_000_000L, receipt.amount.quarks)
+        assertNull(wait.state.value.unrestated)
+        assertNull(wait.state.value.armed)
+    }
+
+    @Test
+    fun `a failed amount that cannot be added to the next one is dropped for the new bill`() {
         val wait = newWait()
         wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
         wait.sweepLanded(landed(Long.MAX_VALUE))
 
-        wait.dismissUnrestated()
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(10_000_000L))
+
+        val receipt = assertNotNull(wait.state.value.receipt)
+        // 10 USDC at 1.4325 is 14.325 CAD, floored to the cent.
+        assertEquals(14_320_000L, receipt.amount.quarks)
         assertNull(wait.state.value.unrestated)
+    }
+
+    @Test
+    fun `a next deposit that also fails keeps the combined amount for the retry`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(7_000_000_000_000_000_000L))
 
         wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(1_000_000_000_000_000_000L))
+
+        assertEquals(8_000_000_000_000_000_000L, assertNotNull(wait.state.value.unrestated).usdcMicros)
+        assertNull(wait.state.value.receipt)
+    }
+
+    @Test
+    fun `another account's failed restatement is not added to this account's bill`() {
+        val wait = newWait()
+        wait.arm("other", CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(Long.MAX_VALUE, owner = "other"))
+
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
+        wait.sweepLanded(landed(10_000_000L))
+
+        assertEquals(14_320_000L, assertNotNull(wait.state.value.receipt).amount.quarks)
+        assertNull(wait.state.value.unrestated)
+    }
+
+    @Test
+    fun `logging out clears a failed restatement`() {
+        val wait = newWait()
+        wait.arm(OWNER, CurrencyCode.CAD, rate("1.4325"))
         wait.sweepLanded(landed(Long.MAX_VALUE))
+
         wait.reset()
+
         assertNull(wait.state.value.unrestated)
     }
 

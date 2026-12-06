@@ -55,7 +55,8 @@ class DepositWait(
 
     /**
      * A deposit that landed but could not be restated for the bill (the figures overflowed a 64-bit
-     * amount). Kept so the deposit screen can offer to try again at a fresh rate.
+     * amount). Kept until it is restated, across leaving the screen and copying the address again, so
+     * the deposit screen can offer to try again at the rate the app holds; the next bill adds it in.
      */
     data class Unrestated(
         val owner: String,
@@ -94,8 +95,13 @@ class DepositWait(
             // Copying again during one wait updates what the bill shows; the wait's start stays the
             // first copy, so a sweep that saw its USDC between the two copies still counts.
             val armedAt = current.armed?.takeIf { it.owner == owner }?.armedAt ?: clock()
-            // A new copy starts a new wait, which supersedes a failed restatement from the last one.
-            current.copy(armed = Armed(owner, currency, usdRate, armedAt), unrestated = null)
+            // A deposit that landed but couldn't be restated stays until it is restated (a retry, or
+            // the next bill adding it in), across leaving the screen and copying again. Only another
+            // account's does not carry over.
+            current.copy(
+                armed = Armed(owner, currency, usdRate, armedAt),
+                unrestated = current.unrestated?.takeIf { it.owner == owner },
+            )
         }
     }
 
@@ -109,11 +115,6 @@ class DepositWait(
             val amount = restate(unrestated.usdcMicros, currency, usdRate) ?: return@update current
             State(armed = current.armed, receipt = Receipt(UUID.randomUUID().toString(), amount))
         }
-    }
-
-    /** Drops a failed restatement without a bill: the screen that offered the retry was left. */
-    fun dismissUnrestated() {
-        _state.update { if (it.unrestated == null) it else it.copy(unrestated = null) }
     }
 
     /** [usdcMicros] as a bill amount in [currency] at [usdRate], or null when it overflows on the way. */
@@ -146,7 +147,11 @@ class DepositWait(
             // Only the sweeps that saw their USDC at or after the wait began were waited for.
             val counted = deposit.parts.filter { it.observedAt >= armed.armedAt }
             if (counted.isEmpty()) return@update current
-            val usdcMicros = counted.fold(0L) { sum, part -> saturatingAdd(sum, part.usdcMicros) }
+            val pending = counted.fold(0L) { sum, part -> saturatingAdd(sum, part.usdcMicros) }
+            // A deposit an earlier bill couldn't restate is part of this one; when the two can't be
+            // added in 64 bits, this bill is for the new deposit alone, as on iOS.
+            val failedBefore = current.unrestated?.takeIf { it.owner == armed.owner }?.usdcMicros ?: 0L
+            val usdcMicros = runCatching { Math.addExact(failedBefore, pending) }.getOrDefault(pending)
             // The bill's amount in micros; an overflow anywhere on the way means it can't be shown.
             val amount = restate(usdcMicros, armed.currency, armed.usdRate)
             if (amount == null) {

@@ -8,6 +8,7 @@ import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.core.extensions.setText
 import com.flipcash.app.tokens.DepositWait
+import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.ResourceUsdcDepositStrings
 import com.flipcash.app.tokens.UsdcDepositSuggestionFormatter
 import com.flipcash.app.tokens.UsdcDepositSweep
@@ -19,6 +20,7 @@ import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.getcode.opencode.internal.extensions.fractionDigits
+import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.base58
 import com.getcode.util.resources.ResourceHelper
@@ -81,6 +83,8 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
          * of the waiting badge.
          */
         val restatementFailed: Boolean = false,
+        /** A retry is running: the row is dimmed and ignores taps until it ends. */
+        val isRetrying: Boolean = false,
         val isMoney: Boolean,
     )
 
@@ -137,6 +141,7 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
             isCopied = local.isCopied,
             isWaiting = waiting.armed != null,
             restatementFailed = waiting.unrestated?.owner == address,
+            isRetrying = local.isRetrying,
             isMoney = purpose is DepositUsdcPurpose.Money,
         )
     }.stateIn(
@@ -222,10 +227,22 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
      * when it fits; otherwise the row stays.
      */
     fun retryRestatement() {
-        refreshSnapshot()
-        val currency = snapshot.currencyOrNull() ?: return
-        val rate = snapshot.usdRateOrNull() ?: return
-        wait.retryRestatement(currency = currency, usdRate = rate)
+        val unrestated = wait.state.value.unrestated?.takeIf { it.owner == address } ?: return
+        if (localState.value.isRetrying) return
+        localState.update { it.copy(isRetrying = true) }
+        viewModelScope.launch(dispatchers.Default) {
+            try {
+                // The rate the app holds now; with none usable, the deposit restates in USD at 1:1.
+                val held = payments.heldRate(unrestated.currency)
+                if (held != null) {
+                    wait.retryRestatement(currency = unrestated.currency, usdRate = held)
+                } else {
+                    wait.retryRestatement(currency = CurrencyCode.USD, usdRate = USD_PAR)
+                }
+            } finally {
+                localState.update { it.copy(isRetrying = false) }
+            }
+        }
     }
 
     /**
@@ -263,14 +280,19 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
     override fun onCleared() {
         resetJob?.cancel()
         stopPolling()
-        // The retry row belongs to this screen: leaving it drops a failed restatement.
-        wait.dismissUnrestated()
+        // A failed restatement stays in the wait: the next visit shows the retry row again.
         super.onCleared()
     }
 
-    private data class LocalState(val isCopied: Boolean = false, val card: Card? = null)
+    private data class LocalState(
+        val isCopied: Boolean = false,
+        val card: Card? = null,
+        val isRetrying: Boolean = false,
+    )
 
     internal companion object {
+        private val USD_PAR = requireNotNull(Rational.parse("1"))
+
         val COPIED_RESET = 1500.milliseconds
         val POLL_INTERVAL = 5.seconds
     }

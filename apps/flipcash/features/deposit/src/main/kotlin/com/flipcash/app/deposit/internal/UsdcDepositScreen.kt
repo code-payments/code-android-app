@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
@@ -170,7 +171,7 @@ internal fun UsdcDepositContent(
 
             // A landed deposit that couldn't be billed replaces the waiting badge with the retry row.
             if (state.restatementFailed) {
-                RestatementRetry(onRetry = onRetry)
+                RestatementRetry(isRetrying = state.isRetrying, onRetry = onRetry)
             } else if (state.isWaiting) {
                 WaitingStatus()
             }
@@ -180,11 +181,13 @@ internal fun UsdcDepositContent(
 
 /** The existing "Not Delivered. Tap to retry" row: a tap restates the landed deposit again. */
 @Composable
-private fun RestatementRetry(onRetry: () -> Unit) {
+private fun RestatementRetry(isRetrying: Boolean, onRetry: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onRetry)
+            // While a retry runs the row is dimmed and takes no taps; it comes back if it fails.
+            .alpha(if (isRetrying) RETRYING_ALPHA else 1f)
+            .clickable(enabled = !isRetrying, role = Role.Button, onClick = onRetry)
             .padding(vertical = CodeTheme.dimens.grid.x2),
         contentAlignment = Alignment.Center,
     ) {
@@ -314,6 +317,7 @@ private fun PendingDot() {
 
 private const val PENDING_DOT_PULSE_MILLIS = 1400
 private const val PENDING_DOT_MIN_ALPHA = 0.3f
+private const val RETRYING_ALPHA = 0.5f
 
 private const val SAMPLE_ADDRESS = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
 

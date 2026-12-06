@@ -124,6 +124,17 @@ class CollectionFundingPlanner @Inject constructor(
         )
     }
 
+    /**
+     * The rate the app holds for [currency] as an exact fraction, for restating a landed deposit: 1/1
+     * for USD, else [Exchange.rateFor] as [Rational.fromRate]. Null when the app holds none or it
+     * isn't usable. This reads memory; it fetches nothing.
+     */
+    fun heldRate(currency: CurrencyCode): Rational? {
+        if (currency == CurrencyCode.USD) return Rational.parse("1")
+        val rate = exchange.rateFor(currency) ?: return null
+        return Rational.fromRate(rate.fx)
+    }
+
     /** A [UsdcDepositQuote] and the exact rate fraction it was made at. */
     internal class RatedQuote(val quote: UsdcDepositQuote, val usdRate: Rational)
 
