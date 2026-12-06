@@ -146,6 +146,7 @@ sealed interface FeatureFlag<T: Any> {
         override val visible: Boolean = true
         override val persistLogOut: Boolean = false
         override val minTrack: FeatureTrack = FeatureTrack.Beta
+        override val debugOnly: Boolean = true
     }
 
     /**

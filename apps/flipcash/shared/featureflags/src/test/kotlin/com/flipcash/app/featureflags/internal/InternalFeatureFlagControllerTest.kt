@@ -44,6 +44,7 @@ class InternalFeatureFlagControllerTest {
     private val debugOnlyFlags = listOf(
         FeatureFlag.ForceAccessKeySaveFailure,
         FeatureFlag.TreatAccessKeyBackupAsFunded,
+        FeatureFlag.NotificationsCardTestCadence,
     )
 
     // A flag that is meant to be cleared on logout.
@@ -117,7 +118,7 @@ class InternalFeatureFlagControllerTest {
     }
 
     @Test
-    fun `the Access Key test flags are marked debug only`() {
+    fun `the device test flags are marked debug only`() {
         assertTrue(debugOnlyFlags.all { it.debugOnly })
         assertTrue(FeatureFlag.entries.filter { it.debugOnly }.toSet() == debugOnlyFlags.toSet())
     }
