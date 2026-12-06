@@ -1,11 +1,17 @@
 package com.flipcash.app.deposit.internal
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -172,14 +178,31 @@ internal fun UsdcDepositContent(
             AddressCard(address = state.address, onCopy = onCopy)
 
             // A landed deposit that couldn't be billed replaces the waiting badge with the retry row.
-            if (state.restatementFailed) {
-                RestatementRetry(isRetrying = state.isRetrying, onRetry = onRetry)
-            } else if (state.isWaiting) {
-                WaitingStatus()
+            // They swap with a short fade and no movement, so there is nothing to drop for reduced motion.
+            val status = when {
+                state.restatementFailed -> DepositStatus.Retry
+                state.isWaiting -> DepositStatus.Waiting
+                else -> DepositStatus.None
+            }
+            AnimatedContent(
+                targetState = status,
+                transitionSpec = {
+                    (fadeIn(tween(STATUS_FADE_MILLIS)) togetherWith fadeOut(tween(STATUS_FADE_MILLIS)))
+                        .using(SizeTransform(clip = false) { _, _ -> snap() })
+                },
+                label = "depositStatus",
+            ) { target ->
+                when (target) {
+                    DepositStatus.Retry -> RestatementRetry(isRetrying = state.isRetrying, onRetry = onRetry)
+                    DepositStatus.Waiting -> WaitingStatus()
+                    DepositStatus.None -> Unit
+                }
             }
         }
     }
 }
+
+private enum class DepositStatus { None, Waiting, Retry }
 
 /** The existing "Not Delivered. Tap to retry" row: a tap restates the landed deposit again. */
 @Composable
@@ -323,6 +346,7 @@ private fun PendingDot() {
 private const val PENDING_DOT_PULSE_MILLIS = 1400
 private const val PENDING_DOT_MIN_ALPHA = 0.3f
 private const val RETRYING_ALPHA = 0.5f
+private const val STATUS_FADE_MILLIS = 100
 
 // The kit's 4/8 spacing steps; the theme's 5-grid has no 12 or 4.
 private val BUTTON_GAP = 12.dp

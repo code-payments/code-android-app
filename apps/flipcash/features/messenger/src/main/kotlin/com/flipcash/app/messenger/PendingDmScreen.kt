@@ -1,5 +1,9 @@
 package com.flipcash.app.messenger
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,7 +100,12 @@ internal fun PendingDmContent(
         ) {
             // The transcript is empty: nothing exists on the server to read.
             Box(modifier = Modifier.weight(1f).fillMaxWidth())
-            if (state == PendingDmStart.State.Failed) {
+            // The row fades in and out with no movement, so there is nothing to drop for reduced motion.
+            AnimatedVisibility(
+                visible = state == PendingDmStart.State.Failed,
+                enter = fadeIn(tween(NOT_SENT_FADE_MILLIS)),
+                exit = fadeOut(tween(NOT_SENT_FADE_MILLIS)),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -121,6 +130,8 @@ internal fun PendingDmContent(
         }
     }
 }
+
+private const val NOT_SENT_FADE_MILLIS = 100
 
 private val previewDraft = "Hey, can I send you the $10.00 another way?"
 
