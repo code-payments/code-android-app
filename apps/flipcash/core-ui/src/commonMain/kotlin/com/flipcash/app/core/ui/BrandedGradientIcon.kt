@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.onAccent
 
 @Composable
 fun BrandedGradientIcon(
@@ -27,8 +28,8 @@ fun BrandedGradientIcon(
             .background(
                 brush = Brush.linearGradient(
                     colorStops = arrayOf(
-                        0.43f to Color(0xFF0B2D17),
-                        0.67f to Color(0xFF053209),
+                        0.43f to Color(0xFF0B2D17), // colour-literal: brand art, the same in both appearances
+                        0.67f to Color(0xFF053209), // colour-literal: brand art
                     ),
                 ),
                 shape = CircleShape
@@ -38,7 +39,7 @@ fun BrandedGradientIcon(
                     brush = Brush.radialGradient(
                         colors = listOf(
                             Color(42,92,34),
-                            Color(0x00FFFFFF),
+                            Color(0x00FFFFFF), // colour-literal: brand art
                         ),
                         center = Offset(size.width * 0.25f, size.height * 0.25f),
                         radius = size.width * 0.5f,
@@ -49,7 +50,7 @@ fun BrandedGradientIcon(
             .padding(CodeTheme.dimens.grid.x6)
             .then(modifier),
         painter = painter,
-        colorFilter = ColorFilter.tint(Color.White),
+        colorFilter = ColorFilter.tint(CodeTheme.colors.onAccent),
         contentDescription = null,
     )
 }

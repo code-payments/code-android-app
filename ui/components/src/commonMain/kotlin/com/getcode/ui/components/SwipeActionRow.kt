@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.DesignSystem
-import com.getcode.theme.White50
 import com.getcode.util.resources.Res
 import com.getcode.util.resources.ic_delete
 import kotlin.math.abs
@@ -70,6 +69,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.painterResource
+import com.getcode.theme.onAccent
 
 /**
  * Describes a single action revealed behind the row content on swipe.
@@ -125,8 +125,9 @@ fun SwipeActionRow(
     content: @Composable () -> Unit,
 ) {
     val errorColor = CodeTheme.colors.error
+    val glyphColor = CodeTheme.colors.onAccent
     val iconSize = CodeTheme.dimens.staticGrid.x5
-    val actions = remember(onDelete, resetOnDismiss, errorColor, iconSize) {
+    val actions = remember(onDelete, resetOnDismiss, errorColor, glyphColor, iconSize) {
         listOf(
             SwipeAction(
                 background = errorColor,
@@ -136,7 +137,7 @@ fun SwipeActionRow(
                 Icon(
                     painter = painterResource(Res.drawable.ic_delete),
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = glyphColor,
                     modifier = Modifier.requiredSize(iconSize),
                 )
             }
@@ -572,13 +573,13 @@ private fun SwipeActionRowPreview() {
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
         ) {
             val editAction = SwipeAction(
-                background = White50,
+                background = CodeTheme.colors.textSecondary,
                 onTriggered = {},
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Edit,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = CodeTheme.colors.onAccent,
                     modifier = Modifier.requiredSize(CodeTheme.dimens.staticGrid.x5),
                 )
             }
@@ -589,7 +590,7 @@ private fun SwipeActionRowPreview() {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = CodeTheme.colors.onAccent,
                     modifier = Modifier.requiredSize(CodeTheme.dimens.staticGrid.x5),
                 )
             }
@@ -623,7 +624,7 @@ private fun FakeRowContent(title: String, subtitle: String) {
             modifier = Modifier
                 .size(CodeTheme.dimens.staticGrid.x10)
                 .clip(RoundedCornerShape(CodeTheme.dimens.grid.x3))
-                .background(White50),
+                .background(CodeTheme.colors.fillSelected),
         )
         Spacer(Modifier.width(CodeTheme.dimens.grid.x3))
         Column(modifier = Modifier.weight(1f)) {

@@ -14,6 +14,10 @@ import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.ic_arrow_right
 import com.flipcash.core.resources.ic_coin_dollars
 import com.flipcash.core.resources.ic_usdc_on_solana
+import androidx.compose.ui.graphics.ColorFilter
+import com.getcode.theme.CodeTheme
+import com.flipcash.core.resources.ic_coin_dollars_light
+import com.flipcash.core.resources.ic_usdc_on_solana_light
 
 /**
  * A coin face the [ConversionGraphic] can show on either side of the arrow.
@@ -55,6 +59,8 @@ fun ConversionGraphic(
             modifier = Modifier.padding(top = 36.dp).size(28.dp),
             painter = painterResource(Res.drawable.ic_arrow_right),
             contentDescription = null,
+            // The glyph carries its own 33%; the tint keeps it and takes the main text colour.
+            colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
         )
         Coin(to)
     }
@@ -62,16 +68,18 @@ fun ConversionGraphic(
 
 @Composable
 private fun Coin(coin: ConversionCoin) {
+    // The light art's coin rim and badge ring are drawn for a white page (iOS's -light renditions).
+    val dark = CodeTheme.colors.isDark
     when (coin) {
         ConversionCoin.Dollars -> Image(
             modifier = Modifier.size(100.dp),
-            painter = painterResource(Res.drawable.ic_coin_dollars),
+            painter = painterResource(if (dark) Res.drawable.ic_coin_dollars else Res.drawable.ic_coin_dollars_light),
             contentDescription = null,
         )
 
         // Natural size (111x112): the 100 dp coin plus the badge overhanging its corner.
         ConversionCoin.UsdcOnSolana -> Image(
-            painter = painterResource(Res.drawable.ic_usdc_on_solana),
+            painter = painterResource(if (dark) Res.drawable.ic_usdc_on_solana else Res.drawable.ic_usdc_on_solana_light),
             contentDescription = null,
         )
     }

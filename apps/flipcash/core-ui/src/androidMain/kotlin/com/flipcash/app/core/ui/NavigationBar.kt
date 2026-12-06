@@ -414,7 +414,7 @@ private fun NavigationBarAvatarUnselectedPreview() {
     NavigationBar(
         state = rememberNavigationBarState(selectedTab = NavBarButton.Wallet),
         onButtonClick = { },
-        avatar = { modifier -> Box(modifier.background(Color(0xFF8E6E5B))) },
+        avatar = { modifier -> Box(modifier.background(CodeTheme.colors.coverPlaceholder)) },
     )
 }
 
@@ -425,7 +425,7 @@ private fun NavigationBarAvatarSelectedPreview() {
     NavigationBar(
         state = rememberNavigationBarState(selectedTab = NavBarButton.TipCard),
         onButtonClick = { },
-        avatar = { modifier -> Box(modifier.background(Color(0xFF8E6E5B))) },
+        avatar = { modifier -> Box(modifier.background(CodeTheme.colors.coverPlaceholder)) },
     )
 }
 

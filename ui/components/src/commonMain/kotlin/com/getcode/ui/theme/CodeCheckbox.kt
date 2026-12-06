@@ -7,20 +7,24 @@ import androidx.compose.material3.CheckboxColors
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import com.getcode.theme.White
-import com.getcode.theme.White50
+import com.getcode.theme.CodeTheme
 
 object CodeCheckboxDefaults {
 
     val colors: CheckboxColors
-        @Composable get() = CheckboxDefaults.colors(
-            checkedColor = White,
-            uncheckedColor = White50,
-            checkmarkColor = Color.Black,
-            disabledCheckedColor = White.copy(ContentAlpha.disabled),
-            disabledUncheckedColor = White50.copy(ContentAlpha.disabled),
-        )
+        @Composable get() {
+            val colors = CodeTheme.colors
+            // The filled primary's box and ink: white with a black tick in dark, the reverse in light.
+            return CheckboxDefaults.colors(
+                checkedColor = colors.action,
+                uncheckedColor = colors.textMain.copy(alpha = UNCHECKED_ALPHA),
+                checkmarkColor = colors.textAction,
+                disabledCheckedColor = colors.action.copy(alpha = ContentAlpha.disabled),
+                disabledUncheckedColor = colors.textMain.copy(alpha = ContentAlpha.disabled),
+            )
+        }
+
+    private const val UNCHECKED_ALPHA = 0.5f
 }
 
 @Composable

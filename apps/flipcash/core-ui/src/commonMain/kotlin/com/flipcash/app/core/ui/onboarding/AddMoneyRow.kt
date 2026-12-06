@@ -33,7 +33,7 @@ fun AddMoneyRow(
     Row(
         modifier = modifier
             .clip(CodeTheme.shapes.extraSmall)
-            .background(color = Color.White.copy(0.05f))
+            .background(color = CodeTheme.colors.backgroundRow)
             .clickable(onClick = onClick)
             .padding(CodeTheme.dimens.grid.x3),
         horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),

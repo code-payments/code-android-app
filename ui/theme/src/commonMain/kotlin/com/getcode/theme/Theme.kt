@@ -142,7 +142,7 @@ fun DesignSystem(
                 ) {
                     // setup after MDC theme to override defaults in theme
                     CompositionLocalProvider(
-                        LocalTextSelectionColors provides textSelectionColors,
+                        LocalTextSelectionColors provides textSelectionColors(CodeTheme.colors),
                         LocalContentColor provides CodeTheme.colors.textMain,
                         // Full opacity in both appearances, matching iOS; M2 would otherwise pick
                         // 0.87 from the content colour.
@@ -618,9 +618,9 @@ fun ProvideColorScheme(
  * The Material 3 bridge: an M3 [Material3Theme] whose colour scheme comes from [colors], so M3
  * components never fall back to the baseline purple, and whose typography is the M3 type scale in
  * the bundled Roboto, so chrome takes M3 sizes. The content colour of both Material libraries is
- * [ColorScheme.textMain]. The indication, the text selection colours and M3's text style are the
- * ones from outside, which M3's theme would otherwise replace with its ripple, its selection
- * colours and `bodyLarge`; a text style that names no family takes the bundled Roboto.
+ * [ColorScheme.textMain], and the text selection colours are [textSelectionColors] for [colors]. The
+ * indication and M3's text style are the ones from outside, which M3's theme would otherwise replace
+ * with its ripple and `bodyLarge`; a text style that names no family takes the bundled Roboto.
  */
 @Composable
 private fun ProvideMaterial3Colors(
@@ -628,7 +628,6 @@ private fun ProvideMaterial3Colors(
     content: @Composable () -> Unit,
 ) {
     val indication = LocalIndication.current
-    val selectionColors = LocalTextSelectionColors.current
     val textStyle = withRobotoFallback(Material3LocalTextStyle.current)
     // M3's ColorScheme has no equals and LocalColorScheme is static, so a fresh instance on every
     // pass would recompose the whole subtree; rebuild it only when a slot it reads changes.
@@ -636,7 +635,8 @@ private fun ProvideMaterial3Colors(
     Material3Theme(colorScheme = material3Colors, typography = material3Typography) {
         CompositionLocalProvider(
             LocalIndication provides indication,
-            LocalTextSelectionColors provides selectionColors,
+            // From this scheme, so a surface wrapped in the dark scheme gets a handle that shows on it.
+            LocalTextSelectionColors provides textSelectionColors(colors),
             Material3LocalTextStyle provides textStyle,
             Material3LocalContentColor provides colors.textMain,
             LocalContentColor provides colors.textMain,
@@ -647,8 +647,9 @@ private fun ProvideMaterial3Colors(
 
 /**
  * The Material 3 colour scheme for this scheme, as the shared tokens' `m3Roles` map it. The
- * surfaceContainer roles take the opaque surfaceContainer slots. Roles the tokens don't map keep
- * the M3 baseline for the appearance.
+ * surfaceContainer roles take the opaque surfaceContainer slots. secondaryContainer, the selected
+ * segment's, chip's and slider track's fill, takes [ColorScheme.fillSelected] (not yet in the
+ * tokens). Roles nothing maps keep the M3 baseline for the appearance.
  */
 fun ColorScheme.toMaterial3(): Material3ColorScheme {
     val ground = backgroundMain
@@ -663,6 +664,8 @@ fun ColorScheme.toMaterial3(): Material3ColorScheme {
             onSurfaceVariant = textSecondary,
             surfaceTint = Color.Transparent,
             outlineVariant = rowSeparator,
+            secondaryContainer = fillSelected,
+            onSecondaryContainer = textMain,
             scrim = scrim,
             surfaceContainerLow = surfaceContainerLow,
             surfaceContainer = surfaceContainer,
@@ -680,6 +683,8 @@ fun ColorScheme.toMaterial3(): Material3ColorScheme {
             onSurfaceVariant = textSecondary,
             surfaceTint = Color.Transparent,
             outlineVariant = rowSeparator,
+            secondaryContainer = fillSelected,
+            onSecondaryContainer = textMain,
             scrim = scrim,
             surfaceContainerLow = surfaceContainerLow,
             surfaceContainer = surfaceContainer,
@@ -722,15 +727,19 @@ fun debugColors(
     isLight = !darkTheme
 )
 
+/**
+ * A text field's colours from the theme's slots: text and cursor in the main text colour, a
+ * [ColorScheme.backgroundRow] fill and a [ColorScheme.border] outline.
+ */
 @Composable
 fun inputColors(
-    textColor: Color = Color.White,
-    disabledTextColor: Color = Color.White,
+    textColor: Color = CodeTheme.colors.textMain,
+    disabledTextColor: Color = CodeTheme.colors.textMain,
     borderColor: Color = CodeTheme.colors.border,
     unfocusedBorderColor: Color = borderColor,
-    backgroundColor: Color = White05,
+    backgroundColor: Color = CodeTheme.colors.backgroundRow,
     placeholderColor: Color = CodeTheme.colors.textSecondary,
-    cursorColor: Color = Color.White,
+    cursorColor: Color = CodeTheme.colors.textMain,
     errorBorderColor: Color = CodeTheme.colors.error,
 ) = TextFieldDefaults.outlinedTextFieldColors(
     textColor = textColor,

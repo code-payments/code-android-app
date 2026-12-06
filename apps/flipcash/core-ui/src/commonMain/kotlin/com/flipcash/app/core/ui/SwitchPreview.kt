@@ -30,6 +30,10 @@ import com.flipcash.app.theme.FlipcashPreview
 import com.getcode.theme.CodeTheme
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.title_allowNotifications
+import com.getcode.theme.mockBannerFill
+import com.getcode.theme.mockSwitchBorder
+import com.getcode.theme.mockSwitchThumb
+import com.getcode.theme.mockSwitchTrack
 
 @Composable
 fun SwitchPreview(modifier: Modifier = Modifier, checked: Boolean = false) {
@@ -37,7 +41,7 @@ fun SwitchPreview(modifier: Modifier = Modifier, checked: Boolean = false) {
         modifier = modifier
             .height(IntrinsicSize.Min)
             .background(
-                color = Color(0xFF2C2C2C),
+                color = CodeTheme.colors.mockBannerFill,
                 shape = RoundedCornerShape(CodeTheme.dimens.grid.x2),
             )
             .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -69,14 +73,14 @@ fun SwitchPreview(modifier: Modifier = Modifier, checked: Boolean = false) {
                 )
             },
             colors = SwitchDefaults.colors(
-                uncheckedBorderColor = Color(0xFF555555),
-                uncheckedTrackColor = Color(0xFF333333),
-                uncheckedThumbColor = Color(0xFF888888),
-                uncheckedIconColor = Color(0xFF333333),
-                checkedThumbColor = Color(0xFF333333),
-                checkedTrackColor = Color.White,
+                uncheckedBorderColor = CodeTheme.colors.mockSwitchBorder,
+                uncheckedTrackColor = CodeTheme.colors.mockSwitchTrack,
+                uncheckedThumbColor = CodeTheme.colors.mockSwitchThumb,
+                uncheckedIconColor = CodeTheme.colors.mockSwitchTrack,
+                checkedThumbColor = CodeTheme.colors.mockSwitchTrack,
+                checkedTrackColor = CodeTheme.colors.action,
                 checkedBorderColor = Color.Transparent,
-                checkedIconColor = Color.White,
+                checkedIconColor = CodeTheme.colors.action,
             ),
         )
     }

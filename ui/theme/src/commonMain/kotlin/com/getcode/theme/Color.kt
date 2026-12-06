@@ -53,8 +53,12 @@ val TextError = Alert
 val TopNotification = Color(0xFF4f49ce)
 val TopNeutral = Color(0xFF747474)
 
-val textSelectionColors = TextSelectionColors(
-    handleColor = White,
+/**
+ * The text selection colours for [colors]: a handle in the main text colour, white in dark and black
+ * in light, over the same lavender highlight in both, which reads behind either text colour.
+ */
+fun textSelectionColors(colors: ColorScheme): TextSelectionColors = TextSelectionColors(
+    handleColor = colors.textMain,
     backgroundColor = BrandLight.copy(alpha = 0.4f)
 )
 

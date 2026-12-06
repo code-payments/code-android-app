@@ -47,6 +47,8 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform) apply false
     alias(libs.plugins.android.kotlin.multiplatform.library) apply false
     alias(libs.plugins.kmmbridge) apply false
+    // `checkColourLiterals`: warns about colour literals outside ui/theme (light-mode sweep).
+    id("flipcash.colour.literals")
 }
 
 // NOTE: The per-project `allprojects { }` configuration that used to live here
@@ -98,4 +100,6 @@ tasks.register("flipcashTestDebug") {
     dependsOn(":libs:analytics-events:checkAnalyticsEventsPage")
     // The app's merged assets still carry the files it needs to start, such as the curve tables.
     dependsOn(":apps:flipcash:app:checkDebugCurveAssets")
+    // Warns (never fails, unless -Pflipcash.colourLiterals.strict=true) about colour literals outside ui/theme.
+    dependsOn("checkColourLiterals")
 }

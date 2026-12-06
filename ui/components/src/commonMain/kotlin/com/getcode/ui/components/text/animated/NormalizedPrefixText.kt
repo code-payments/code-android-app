@@ -11,6 +11,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.TextUnit
+import com.getcode.theme.CodeTheme
 
 @Composable
 internal fun NormalizedPrefixText(
@@ -18,7 +19,7 @@ internal fun NormalizedPrefixText(
     textStyle: TextStyle,
     textSize: TextUnit,
     modifier: Modifier = Modifier,
-    color: Color = Color.White,
+    color: Color = CodeTheme.colors.textMain,
     content: @Composable () -> Unit
 ) {
     val measurer = rememberTextMeasurer()

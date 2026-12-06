@@ -32,6 +32,7 @@ import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.ic_notification_preview_icon
 import com.flipcash.core.resources.notification_preview_body
 import com.flipcash.core.resources.notification_preview_title
+import com.getcode.theme.mockBannerFill
 
 @Composable
 fun NotificationPreview(
@@ -45,7 +46,7 @@ fun NotificationPreview(
             .height(IntrinsicSize.Min)
             .wrapContentWidth(unbounded = true)
             .background(
-                color = Color(0xFF2C2C2C),
+                color = CodeTheme.colors.mockBannerFill,
                 shape = RoundedCornerShape(CodeTheme.dimens.grid.x2),
             )
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -64,7 +65,7 @@ fun NotificationPreview(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = title,
-                    color = Color.White,
+                    color = CodeTheme.colors.textMain,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Default,
                     fontWeight = FontWeight.SemiBold

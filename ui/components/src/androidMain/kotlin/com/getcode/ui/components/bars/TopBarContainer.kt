@@ -86,6 +86,17 @@ private fun TopBarView(
     onClose: () -> Unit
 ) {
     topBarMessage ?: return
+    // A banner on a saturated colour, so it keeps the dark scheme's white ink in both appearances.
+    ProvideColorScheme(LocalDarkColorScheme.current) {
+        TopBarBanner(topBarMessage, onClose)
+    }
+}
+
+@Composable
+private fun TopBarBanner(
+    topBarMessage: TopBarManager.TopBarMessage,
+    onClose: () -> Unit
+) {
     Column(
         modifier = Modifier
             .background(
@@ -102,7 +113,7 @@ private fun TopBarView(
             .padding(top = CodeTheme.dimens.grid.x2)
             .fillMaxWidth()
     ) {
-        CompositionLocalProvider(LocalContentColor provides White) {
+        CompositionLocalProvider(LocalContentColor provides CodeTheme.colors.textMain) {
             Row(
                 modifier = Modifier
                     .padding(bottom = CodeTheme.dimens.grid.x2)
@@ -152,7 +163,7 @@ private fun TopBarView(
                     .padding(top = CodeTheme.dimens.grid.x3)
                     .fillMaxWidth()
                     .height(CodeTheme.dimens.border)
-                    .background(Black10)
+                    .background(CodeTheme.colors.bannerDivider)
             )
 
             val color = CodeTheme.colors.brandLight

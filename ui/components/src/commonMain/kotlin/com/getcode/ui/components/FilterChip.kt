@@ -15,17 +15,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White
-import com.getcode.theme.White10
+import com.getcode.theme.chipSelectedFill
 
 /**
  * A chip that can be selected, for choosing one filter among a few. [CodeChip] is a label with no
  * click or selected state, so this wraps it rather than changing what every other chip means.
  *
  * Selection is exposed to accessibility (`Role.RadioButton`, selected), because the colour change
- * is the only visual cue. Selected is a white tint at 16% over whatever is behind the chip, with the
- * label in the main text colour; unselected has no fill and uses the secondary text colour. Both
- * carry a 1dp white outline at 10%, as iOS draws them. A
+ * is the only visual cue. Selected is a faint tint over whatever is behind the chip (white 16% in
+ * dark, `#787880` 20% in light), with the label in the main text colour; unselected has no fill and
+ * uses the secondary text colour. Both carry a 1dp `rowSeparator` outline, as iOS draws them. A
  * solid white chip was the brightest thing on a dark screen. A [count] of null or 0 draws nothing:
  * the chips show a number only when there is something in the filter.
  */
@@ -38,7 +37,7 @@ fun FilterChip(
     count: Int? = null,
 ) {
     val backgroundColor by animateColorAsState(
-        targetValue = if (selected) SelectedChipTint else Color.Transparent,
+        targetValue = if (selected) CodeTheme.colors.chipSelectedFill else Color.Transparent,
         label = "filterChipBackground",
     )
     val contentColor by animateColorAsState(
@@ -50,7 +49,7 @@ fun FilterChip(
             .clip(CircleShape)
             // Drawn rather than passed as CodeChip's background so the animated fill only redraws.
             .drawBehind { drawRect(backgroundColor) }
-            .border(1.dp, White10, CircleShape)
+            .border(1.dp, CodeTheme.colors.rowSeparator, CircleShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         backgroundColor = Color.Transparent,
         contentPadding = PaddingValues(
@@ -73,6 +72,3 @@ fun FilterChip(
         }
     }
 }
-
-// No theme token sits at 16%; White10 and White20 bracket it.
-private val SelectedChipTint = White.copy(alpha = 0.16f)

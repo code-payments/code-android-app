@@ -25,7 +25,7 @@ internal fun AnimatedPlaceholderDigit(
     modifier: Modifier = Modifier,
     placeholderEnter: EnterTransition,
     placeholderExit: ExitTransition,
-    placeholderColor: Color = Color.White.copy(alpha = .2f),
+    placeholderColor: Color = CodeTheme.colors.textMain.copy(alpha = .2f),
 ) {
     val targetState = when {
         digitVisible -> PlaceholderState.Digit
@@ -69,7 +69,7 @@ internal fun AnimatedPlaceholderDigit(
                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                     fontSize = fontSize,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    color = CodeTheme.colors.textMain
                 )
             }
             PlaceholderState.Placeholder -> {

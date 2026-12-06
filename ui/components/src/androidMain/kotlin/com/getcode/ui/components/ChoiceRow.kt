@@ -20,7 +20,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 
 private val IconSize = 24.dp
@@ -69,7 +68,7 @@ fun ChoiceRow(
             .alpha(if (enabled) 1f else 0.38f)
             .fillMaxWidth()
             .clip(CodeTheme.shapes.extraSmall)
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(CodeTheme.dimens.grid.x3),
         verticalAlignment = Alignment.CenterVertically,

@@ -31,6 +31,9 @@ import com.getcode.ui.utils.generateEightBitAvatar
 import com.getcode.utils.bytes
 import com.getcode.utils.decodeBase58
 import java.util.UUID
+import com.getcode.theme.AnonymousAvatarDisc
+import com.getcode.theme.onAccent
+import com.getcode.theme.CodeTheme
 
 enum class AnonymousRender {
     EightBit, Gradient
@@ -56,7 +59,7 @@ fun AnonymousAvatar(
 
     Box(
         modifier = modifier
-            .background(Color(0xFFE6F0FA), CircleShape)
+            .background(AnonymousAvatarDisc, CircleShape)
             .aspectRatio(1f)
             .clip(CircleShape)
             .fillMaxSize()
@@ -128,7 +131,7 @@ fun Preview_Avatars() {
                         Image(
                             modifier = Modifier.padding(5.dp),
                             painter = painterResource(R.drawable.ic_chat),
-                            colorFilter = ColorFilter.tint(Color.White),
+                            colorFilter = ColorFilter.tint(CodeTheme.colors.onAccent),
                             contentDescription = null,
                         )
                     }

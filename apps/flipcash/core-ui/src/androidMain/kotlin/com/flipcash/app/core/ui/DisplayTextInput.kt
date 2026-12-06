@@ -16,7 +16,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White10
 import com.getcode.theme.inputColors
 import com.getcode.ui.components.TextInput
 import kotlin.math.min

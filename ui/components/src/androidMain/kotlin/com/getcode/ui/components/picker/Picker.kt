@@ -130,7 +130,7 @@ fun <T> Picker(
                 Text(
                     text = item,
                     maxLines = 1,
-                    style = textStyle.copy(Color.White),
+                    style = textStyle.copy(CodeTheme.colors.textMain),
                     modifier = Modifier
                         .measured { itemHeight = it.height }
                         .then(textModifier)
@@ -146,7 +146,7 @@ fun <T> Picker(
             ) {
                 Text(
                     text = state.prefix,
-                    style = textStyle.copy(Color.White),
+                    style = textStyle.copy(CodeTheme.colors.textMain),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier

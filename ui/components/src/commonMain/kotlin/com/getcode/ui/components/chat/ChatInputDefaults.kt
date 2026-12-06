@@ -13,10 +13,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.remember
+import com.getcode.theme.composerRimBottom
+import com.getcode.theme.composerRimTop
+import com.getcode.theme.composerTint
 
 object ChatInputDefaults {
-    /** The field's own fill: a faint lift over glass. A caller drawing its own glass passes transparent. */
-    val ContainerColor = Color.White.copy(alpha = 0.03f)
+    /**
+     * The field's own fill: a faint lift over glass, white 3% in dark and black 3% in light. A caller
+     * drawing its own glass passes transparent.
+     */
+    val ContainerColor: Color
+        @Composable get() = CodeTheme.colors.composerTint
 
     /**
      * The composer's solid surface, chat v2's replacement for glass: the field, the circle beside it,
@@ -59,10 +67,16 @@ object ChatInputDefaults {
     val HeaderChipCorner: Dp
         @Composable get() = CodeTheme.dimens.staticGrid.x2
 
-    /** The 1dp rim on a glass surface: bright at the top edge, nearly gone at the bottom. */
-    val RimBrush: Brush = Brush.verticalGradient(
-        listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f))
-    )
+    /**
+     * The 1dp rim on a glass surface: strongest at the top edge, nearly gone at the bottom; white in
+     * dark, black in light.
+     */
+    val RimBrush: Brush
+        @Composable get() {
+            val top = CodeTheme.colors.composerRimTop
+            val bottom = CodeTheme.colors.composerRimBottom
+            return remember(top, bottom) { Brush.verticalGradient(listOf(top, bottom)) }
+        }
 
     /**
      * The glass behind the floating surfaces that sit over the transcript. Layer [ContainerColor] and

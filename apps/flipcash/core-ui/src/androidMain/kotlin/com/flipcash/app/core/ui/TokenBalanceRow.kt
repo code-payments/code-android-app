@@ -19,7 +19,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.takeOrElse
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -28,16 +27,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.util.resources.icons.CentralIcon
-import com.flipcash.core.R
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.TokenWithBalance
 import com.getcode.opencode.model.financial.TokenWithLocalizedBalance
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White20
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.text.AnimatedNumberText
 import com.getcode.ui.core.addIf
+import com.getcode.theme.pillOutline
 
 sealed interface TokenBalanceStyle {
     val textStyle: TextStyle
@@ -299,7 +297,7 @@ fun TokenBalanceRow(
                             .padding(start = CodeTheme.dimens.grid.x1)
                             .border(
                                 width = CodeTheme.dimens.border,
-                                color = White20,
+                                color = CodeTheme.colors.pillOutline,
                                 shape = CodeTheme.shapes.extraSmall,
                             )
                             .padding(
@@ -335,15 +333,11 @@ fun TokenBalanceRow(
 
                 TokenSelectionStyle.Checkbox -> {
                     if (isSelected != null) {
-                        Image(
+                        SelectionMark(
+                            selected = isSelected,
                             modifier = Modifier
                                 .wrapContentWidth()
                                 .padding(start = CodeTheme.dimens.grid.x3),
-                            painter = painterResource(
-                                if (isSelected)
-                                    R.drawable.ic_checked else R.drawable.ic_unchecked
-                            ),
-                            contentDescription = null
                         )
                     }
                 }

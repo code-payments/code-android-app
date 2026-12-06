@@ -18,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import org.jetbrains.compose.resources.painterResource
 import com.getcode.theme.CodeTheme
@@ -31,6 +30,7 @@ import kotlin.time.Duration.Companion.seconds
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.ic_circle_check_large
 import com.flipcash.core.resources.ic_circle_exclamation_large
+import androidx.compose.ui.graphics.ColorFilter
 
 @Composable
 fun ProcessingLoadingIndicator(
@@ -100,20 +100,22 @@ fun ProcessingLoadingIndicator(
                 modifier = modifier,
                 painter = painterResource(Res.drawable.ic_circle_exclamation_large),
                 contentDescription = null,
+                colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
             )
             LoadingSuccessState.State.Idle -> Spacer(modifier)
             LoadingSuccessState.State.Loading -> CodeCircularProgressIndicator(
                 modifier = modifier,
                 progress = animatedProgress,
                 strokeWidth = CodeTheme.dimens.grid.x1,
-                color = Color.White,
-                backgroundColor = Color.White.copy(0.30f),
+                color = CodeTheme.colors.textMain,
+                backgroundColor = CodeTheme.colors.textMain.copy(alpha = 0.30f),
                 strokeCap = StrokeCap.Butt,
             )
             LoadingSuccessState.State.Success -> Image(
                 modifier = modifier,
                 painter = painterResource(Res.drawable.ic_circle_check_large),
                 contentDescription = null,
+                colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
             )
         }
     }
