@@ -5,11 +5,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
@@ -67,7 +71,10 @@ class ChatsNoticePlacementTest {
         )
     )(ChatsViewModel.State())
 
+    private var showsNotice by mutableStateOf(false)
+
     private fun setList(showsNotice: Boolean) {
+        this.showsNotice = showsNotice
         composeRule.setContent {
             CompositionLocalProvider(
                 LocalCodeNavigator provides navigator,
@@ -84,7 +91,7 @@ class ChatsNoticePlacementTest {
                         onMute = {},
                         onArchive = {},
                         topBar = { Box(Modifier.testTag("bar")) { ChatsTitleBar() } },
-                        showsNotice = showsNotice,
+                        showsNotice = this.showsNotice,
                         notice = { Box(Modifier.fillMaxWidth().height(80.dp).testTag("notice")) },
                     )
                 }
@@ -129,11 +136,32 @@ class ChatsNoticePlacementTest {
 
     @Test
     fun `with nothing to say the first chat takes the notice's place`() {
-        setList(showsNotice = false)
+        setList(showsNotice = true)
+        val noticeTop = composeRule.onNodeWithTag("notice").getBoundsInRoot().top
+
+        showsNotice = false
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("notice").assertDoesNotExist()
-        val bar = composeRule.onNodeWithTag("bar").getBoundsInRoot()
         val first = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
-        assertTrue(first.top >= bar.bottom, "first chat $first, bar $bar")
+        assertEquals(noticeTop.value, first.top.value, 0.5f, "first chat $first, notice was at $noticeTop")
+        assertChipsParked()
+    }
+
+    @Test
+    fun `the filter chips stay parked under the bar with the notice shown`() {
+        setList(showsNotice = true)
+
+        assertChipsParked()
+    }
+
+    /** The chips rest above the list's first row, hidden behind the title bar, until a pull reveals them. */
+    private fun assertChipsParked() {
+        val bar = composeRule.onNodeWithTag("bar").getBoundsInRoot()
+        val chips = composeRule.onAllNodesWithText("All")
+        repeat(chips.fetchSemanticsNodes().size) { i ->
+            val chip = chips[i].getBoundsInRoot()
+            assertTrue(chip.bottom <= bar.bottom, "chip $chip shows below the bar $bar")
+        }
     }
 }
