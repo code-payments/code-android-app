@@ -21,15 +21,30 @@ class FirstMessagePushAskTest {
     }
 
     @Test
-    fun `B3 - the first accepted message raises the ask and marks it done`() = runTest {
+    fun `B3 - the first accepted message raises the ask without marking it done`() = runTest {
         val store = MemoryPushPromptStore()
         val ask = FirstMessagePushAsk(store, allowsPushAsk = { true })
 
         ask.messageAccepted()
 
-        assertTrue(store.askDone)
+        assertFalse(store.askDone)
         assertTrue(ask.pending.value)
-        assertTrue(ask.consume())
+        assertTrue(ask.begin())
+        assertFalse(ask.pending.value)
+        assertFalse(store.askDone)
+    }
+
+    @Test
+    fun `B3 - the ask is done only once the permission decision returns`() = runTest {
+        val store = MemoryPushPromptStore()
+        val ask = FirstMessagePushAsk(store, allowsPushAsk = { true })
+
+        ask.messageAccepted()
+        ask.begin()
+        ask.decisionReturned()
+
+        assertTrue(store.askDone)
+        ask.messageAccepted()
         assertFalse(ask.pending.value)
     }
 
@@ -41,7 +56,7 @@ class FirstMessagePushAskTest {
         ask.messageAccepted()
 
         assertFalse(ask.pending.value)
-        assertFalse(ask.consume())
+        assertFalse(ask.begin())
     }
 
     @Test
@@ -57,26 +72,45 @@ class FirstMessagePushAskTest {
         // The next accepted send asks once the gate opens.
         gateOpen = true
         ask.messageAccepted()
-        assertTrue(store.askDone)
         assertTrue(ask.pending.value)
     }
 
     @Test
-    fun `B3 - a second message after the ask raises nothing new`() = runTest {
+    fun `B3 - a gate that closes before the OS request drops the ask and leaves it undone`() = runTest {
+        val store = MemoryPushPromptStore()
+        var gateOpen = true
+        val ask = FirstMessagePushAsk(store, allowsPushAsk = { gateOpen })
+
+        ask.messageAccepted()
+        gateOpen = false
+
+        assertFalse(ask.begin())
+        assertFalse(ask.pending.value)
+        assertFalse(store.askDone)
+
+        // Once the gate reopens the next accepted send asks again.
+        gateOpen = true
+        ask.messageAccepted()
+        assertTrue(ask.begin())
+    }
+
+    @Test
+    fun `B3 - a send while a request is out raises no second ask`() = runTest {
         val store = MemoryPushPromptStore()
         val ask = FirstMessagePushAsk(store, allowsPushAsk = { true })
 
         ask.messageAccepted()
-        assertTrue(ask.consume())
+        assertTrue(ask.begin())
         ask.messageAccepted()
 
         assertFalse(ask.pending.value)
+        assertFalse(ask.begin())
     }
 
     @Test
-    fun `B3 - consume with no ask raised returns false`() {
+    fun `B3 - begin with no ask raised returns false`() = runTest {
         val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
-        assertEquals(false, ask.consume())
+        assertEquals(false, ask.begin())
     }
 
     @Test
