@@ -1,30 +1,23 @@
 package com.flipcash.app.messenger.internal.screens
 
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.dp
@@ -32,17 +25,22 @@ import androidx.compose.ui.unit.sp
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.features.messenger.R
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.components.AppBarDefaults
-import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.components.BulletRow
+import com.getcode.theme.bolded
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.ui.components.tray.Tray
+import com.getcode.ui.components.tray.TrayAction
+import com.getcode.ui.components.tray.TrayIcon
+import com.getcode.ui.components.tray.TrayMetrics
+import com.getcode.util.resources.icons.CentralIcon
 
-/** Which chat kind the learn-more sheet explains. */
+/** Which chat kind the learn-more tray explains. */
 internal enum class E2eeSheetKind { Dm, Group, PrivateGroup }
 
 /**
- * What end-to-end encryption does and doesn't cover, opened from the profile footer. One layout
- * for every kind, with the DM's, the public group's and the private group's own words (nodes
- * 10416:1533, 10557:1412, 11210:71).
+ * What end-to-end encryption does and doesn't cover, opened from the profile footer, as a tray:
+ * the lock, the kind's title and summary, its Encrypted and Not Encrypted lists, and Got It. One
+ * layout for every kind, with the DM's, the public group's and the private group's own words
+ * (nodes 10416:1533, 10557:1412, 11210:71).
  */
 @Composable
 internal fun E2eeLearnMoreSheet(
@@ -79,133 +77,108 @@ internal fun E2eeLearnMoreSheet(
             R.string.item_e2eeSheet_payments,
         )
     }
+    // Central's lock for an encrypted chat; Central has no open lock, so a public group takes the
+    // Material one, tinted as the tray's mark (iOS uses SF's for the same gap).
+    val icon = if (isEncrypted) {
+        TrayIcon.Central(CentralIcon.lock)
+    } else {
+        TrayIcon.Image(rememberVectorPainter(Icons.Outlined.LockOpen), tinted = true)
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Tray(
+        title = stringResource(title),
+        message = stringResource(subtitle),
+        icon = icon,
+        onClose = onDismiss,
+        actions = listOf(TrayAction(stringResource(R.string.action_gotIt), testTag = "e2ee_got_it", onClick = onDismiss)),
+        modifier = Modifier.testTag("e2ee_learn_more_${kind.name}"),
     ) {
-        AppBarWithTitle(
-            endContent = { AppBarDefaults.Close(onClick = onDismiss) },
-        )
-
-        Box(
-            modifier = Modifier
-                .padding(top = 10.dp)
-                .size(70.dp)
-                .background(Color.White.copy(alpha = 0.08f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                modifier = Modifier.size(32.dp),
-                imageVector = if (isEncrypted) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.7f),
-            )
-        }
-
-        Text(
-            modifier = Modifier
-                .padding(horizontal = CodeTheme.dimens.inset)
-                .padding(top = 20.dp),
-            text = stringResource(title),
-            style = CodeTheme.typography.textLarge.copy(
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = CodeTheme.colors.textMain,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            modifier = Modifier
-                .padding(horizontal = 24.dp)
-                .padding(top = 16.dp),
-            text = stringResource(subtitle),
-            style = CodeTheme.typography.textSmall.copy(
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = Color.White.copy(alpha = 0.7f),
-            textAlign = TextAlign.Center,
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .padding(top = 40.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(SectionGap)) {
             SheetSection(
                 header = R.string.header_e2eeSheet_encrypted,
                 items = encrypted,
-                icon = R.drawable.ic_e2ee_included,
+                isEncrypted = true,
             )
             SheetSection(
                 header = R.string.header_e2eeSheet_notEncrypted,
                 items = notEncrypted,
-                icon = R.drawable.ic_e2ee_excluded,
+                isEncrypted = false,
             )
         }
     }
 }
 
+/**
+ * One list on the tray: a small caps [header] over [items], each after a Central bullet, a
+ * success check for what [isEncrypted] covers and a quiet minus for what it doesn't (iOS's).
+ */
 @Composable
 private fun SheetSection(
     @StringRes header: Int,
     items: List<Int>,
-    @DrawableRes icon: Int,
+    isEncrypted: Boolean,
 ) {
+    // iOS's 15 pt items one step down the M3 scale, as its 17 pt body is bodyLarge.
+    val itemStyle = MaterialTheme.typography.bodyMedium
+    // Sized in sp so the bullet grows with the text, and centred on the item's first line at any
+    // font scale.
+    val (bulletSize, bulletTop) = with(LocalDensity.current) {
+        val size = BulletSize.toDp()
+        size to ((itemStyle.lineHeight.toDp() - size) / 2).coerceAtLeast(0.dp)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(6.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .background(CodeTheme.colors.backgroundRow, RoundedCornerShape(TrayMetrics.RowRadius))
+            .padding(TrayMetrics.RowInset),
+        verticalArrangement = Arrangement.spacedBy(ItemGap),
     ) {
         Text(
             text = stringResource(header),
-            style = CodeTheme.typography.caption.copy(
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.44.sp,
-            ),
-            color = Color.White.copy(alpha = 0.45f),
+            style = MaterialTheme.typography.labelSmall.bolded(),
+            color = CodeTheme.colors.textSecondary,
         )
         for (item in items) {
-            BulletRow(
-                painter = painterResource(icon),
-                text = stringResource(item),
-                textStyle = CodeTheme.typography.textSmall.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                textColor = Color.White.copy(alpha = 0.9f),
-                // The exported glyphs carry their own colours.
-                iconTint = Color.Unspecified,
-                spacing = 12.dp,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(BulletGap)) {
+                FlipcashIcon(
+                    icon = if (isEncrypted) CentralIcon.circleCheck else CentralIcon.circleMinus,
+                    size = bulletSize,
+                    tint = if (isEncrypted) CodeTheme.colors.success else CodeTheme.colors.textSecondary,
+                    modifier = Modifier.padding(top = bulletTop),
+                )
+                Text(
+                    text = stringResource(item),
+                    style = itemStyle,
+                    color = CodeTheme.colors.textMain.copy(alpha = ItemAlpha),
+                )
+            }
         }
     }
 }
 
-@Preview(heightDp = 817)
+// iOS's section spacing; no shared token covers it.
+private val SectionGap = 12.dp
+private val ItemGap = 12.dp
+private val BulletGap = 10.dp
+private val BulletSize = 18.sp
+// iOS's item strength: a step under the title, brighter than the header.
+private const val ItemAlpha = 0.9f
+
+@Preview
 @PreviewWrapper(FlipcashThemeWrapper::class)
 @Composable
 private fun Preview_E2eeSheet_Dm() {
     E2eeLearnMoreSheet(kind = E2eeSheetKind.Dm, onDismiss = {})
 }
 
-@Preview(heightDp = 817)
+@Preview
 @PreviewWrapper(FlipcashThemeWrapper::class)
 @Composable
 private fun Preview_E2eeSheet_Group() {
     E2eeLearnMoreSheet(kind = E2eeSheetKind.Group, onDismiss = {})
 }
 
-@Preview(heightDp = 817)
+@Preview
 @PreviewWrapper(FlipcashThemeWrapper::class)
 @Composable
 private fun Preview_E2eeSheet_PrivateGroup() {

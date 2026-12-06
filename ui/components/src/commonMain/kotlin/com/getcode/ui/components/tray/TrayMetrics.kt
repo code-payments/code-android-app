@@ -62,6 +62,13 @@ object TrayMetrics {
     val RowInset: Dp = 16.dp
     val RowIconGap: Dp = 12.dp
 
+    /**
+     * Above and below a custom row's body (`TrayOptionRow`'s content overload), for a body taller
+     * than one line such as a title over a subtitle. Android only: iOS's rows are one line. Not in
+     * the shared tokens yet.
+     */
+    val RowContentInset: Dp = 12.dp
+
     // Error fade
 
     /** The red's opacity at the error card's top edge. */
