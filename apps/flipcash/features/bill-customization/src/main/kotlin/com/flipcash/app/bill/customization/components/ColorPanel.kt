@@ -68,7 +68,7 @@ internal fun ColorPanel(
                 .fillMaxHeight()
                 .presenceBorder()
                 .background(
-                    color = Color.White.copy(0.22f),
+                    color = CodeTheme.colors.textMain.copy(0.22f),
                     shape = CodeTheme.shapes.small
                 )
                 .clip(CodeTheme.shapes.small)
@@ -79,7 +79,7 @@ internal fun ColorPanel(
             Icon(
                 painter = painterResource(R.drawable.close_right_arrow),
                 contentDescription = "Color manipulation",
-                tint = Color.White
+                tint = CodeTheme.colors.textMain
             )
         }
     }

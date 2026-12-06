@@ -1,0 +1,198 @@
+package com.flipcash.app.internal.ui
+
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
+import com.flipcash.app.featureflags.model.AppearanceOverride
+import com.flipcash.app.theme.FlipcashTheme
+import com.flipcash.app.theme.internal.FlipcashDarkColors
+import com.flipcash.app.theme.internal.FlipcashLightColors
+import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalSystemBarIcons
+import com.getcode.theme.SystemBarIconsState
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.RobolectricTestRunner
+import org.w3c.dom.Element
+import java.io.File
+import java.time.Duration
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * The app follows the system appearance (redesign PR 16): the launch window and splash take the
+ * system's colours, the Labs override only applies in debug, and a switch of the system's
+ * appearance recomposes MainActivity in place instead of recreating it mid-scan or mid-send, with
+ * the bars and the window background following it.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE)
+class FollowSystemAppearanceTest {
+
+    @Test
+    fun `MainActivity handles a uiMode change itself`() {
+        assertTrue("uiMode" in mainActivityConfigChanges(), "MainActivity would be recreated by an appearance switch")
+    }
+
+    @Test
+    fun `a switch of the system's appearance recomposes the theme without recreating the activity`() {
+        val controller = launchLikeMainActivity()
+        val activity = controller.get()
+        var composition: Any? = null
+        var dark: Boolean? = null
+        activity.setContent {
+            composition = remember { Any() }
+            FlipcashTheme(darkTheme = isSystemInDarkTheme()) { dark = CodeTheme.colors.isDark }
+        }
+        settle()
+        val before = assertNotNull(composition)
+        assertEquals(false, dark, "the light system drew a dark theme")
+
+        controller.switchSystemToDark()
+
+        assertSame(activity, controller.get(), "the activity was recreated")
+        assertSame(before, composition, "the composition was rebuilt rather than recomposed")
+        assertEquals(true, dark, "the theme did not follow the system into dark")
+    }
+
+    @Test
+    @Config(sdk = [34]) // The insets controller's appearance flags, as on the app's API 29+.
+    fun `the app's root theme re-keys the bars and repaints the window when the system switches in place`() {
+        val controller = launchLikeMainActivity()
+        val activity = controller.get()
+        val bars = SystemBarIconsState(appIsDark = true)
+        activity.setContent {
+            CompositionLocalProvider(LocalSystemBarIcons provides bars) {
+                // What App composes in a release build, where there is no Labs override.
+                AppTheme(darkTheme = resolveAppIsDark(null, isSystemInDarkTheme())) {}
+            }
+        }
+        settle()
+        assertFalse(bars.appIsDark, "the state kept the launch default over the light system")
+        assertBarIcons(activity, light = false)
+        assertEquals(FlipcashLightColors.backgroundMain.toArgb(), windowColor(activity))
+
+        controller.switchSystemToDark()
+
+        assertSame(activity, controller.get(), "the activity was recreated")
+        assertTrue(bars.appIsDark, "the state did not follow the system into dark")
+        assertBarIcons(activity, light = true)
+        assertEquals(FlipcashDarkColors.backgroundMain.toArgb(), windowColor(activity), "the window kept the launch appearance")
+    }
+
+    @Test
+    fun `the Labs override follows the system unless it names an appearance`() {
+        for (systemDark in listOf(false, true)) {
+            assertEquals(systemDark, resolveAppIsDark(null, systemDark))
+            assertEquals(systemDark, resolveAppIsDark(AppearanceOverride.System, systemDark))
+            assertFalse(resolveAppIsDark(AppearanceOverride.Light, systemDark))
+            assertTrue(resolveAppIsDark(AppearanceOverride.Dark, systemDark))
+        }
+    }
+
+    @Test
+    fun `the launch window takes backgroundMain and textMain in each appearance`() {
+        assertEquals(FlipcashLightColors.backgroundMain.toArgb(), color("values", "splash_background"))
+        assertEquals(FlipcashLightColors.textMain.toArgb(), color("values", "splash_mark"))
+        assertEquals(FlipcashDarkColors.backgroundMain.toArgb(), color("values-night", "splash_background"))
+        assertEquals(FlipcashDarkColors.textMain.toArgb(), color("values-night", "splash_mark"))
+    }
+
+    @Test
+    fun `the splash draws the mark in the appearance's ink on the appearance's ground`() {
+        val v31 = themeItems("values-v31")
+        assertEquals("@color/splash_background", v31["android:windowSplashScreenBackground"])
+        assertEquals("@color/splash_background", v31["android:windowBackground"])
+        assertEquals("@drawable/ic_splash_mark", v31["android:windowSplashScreenAnimatedIcon"])
+        assertEquals("@drawable/splash", themeItems("values")["android:windowBackground"])
+
+        val splash = File("src/main/res/drawable/splash.xml").readText()
+        assertTrue("@color/splash_background" in splash && "@drawable/ic_splash_mark" in splash)
+        val fills = Regex("""android:fillColor="([^"]+)"""")
+            .findAll(File("src/main/res/drawable/ic_splash_mark.xml").readText()).map { it.groupValues[1] }.toList()
+        assertTrue(fills.isNotEmpty() && fills.all { it == "@color/splash_mark" }, "the mark has a fixed fill: $fills")
+    }
+
+    private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+
+    /** A started activity that handles exactly the configuration changes MainActivity declares. */
+    private fun launchLikeMainActivity(): ActivityController<ComponentActivity> {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.packageManager).addOrUpdateActivity(
+            ActivityInfo().apply {
+                name = ComponentActivity::class.java.name
+                packageName = app.packageName
+                configChanges = mainActivityConfigChanges().sumOf { CONFIG_CHANGES.getValue(it) }
+            },
+        )
+        return Robolectric.buildActivity(ComponentActivity::class.java).setup()
+    }
+
+    private fun ActivityController<ComponentActivity>.switchSystemToDark() {
+        val night = Configuration(get().resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+        }
+        configurationChange(night)
+        settle()
+    }
+
+    private fun assertBarIcons(activity: ComponentActivity, light: Boolean) {
+        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        // `isAppearanceLight*Bars` is set for dark icons, over a light backdrop.
+        assertEquals(!light, bars.isAppearanceLightStatusBars, "status bar icons")
+        assertEquals(!light, bars.isAppearanceLightNavigationBars, "navigation bar icons")
+    }
+
+    private fun windowColor(activity: ComponentActivity): Int =
+        assertIs<ColorDrawable>(activity.window.decorView.background, "the window kept the launch drawable").color
+
+    private fun mainActivityConfigChanges(): List<String> {
+        val activities = parse("src/main/AndroidManifest.xml").getElementsByTagName("activity")
+        val main = (0 until activities.length).map { activities.item(it) as Element }
+            .single { it.getAttribute("android:name") == "com.flipcash.app.MainActivity" }
+        return main.getAttribute("android:configChanges").split('|').filter { it.isNotBlank() }
+    }
+
+    private fun color(folder: String, name: String): Int {
+        val colors = parse("src/main/res/$folder/colors.xml").getElementsByTagName("color")
+        val value = (0 until colors.length).map { colors.item(it) as Element }
+            .single { it.getAttribute("name") == name }.textContent.trim()
+        return java.lang.Long.parseLong(value.removePrefix("#"), 16).toInt()
+    }
+
+    private fun themeItems(folder: String): Map<String, String> {
+        val items = parse("src/main/res/$folder/themes.xml").getElementsByTagName("item")
+        return (0 until items.length).map { items.item(it) as Element }
+            .associate { it.getAttribute("name") to it.textContent.trim() }
+    }
+
+    private fun parse(path: String) = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(path))
+
+    private companion object {
+        val CONFIG_CHANGES = mapOf(
+            "uiMode" to ActivityInfo.CONFIG_UI_MODE,
+            "orientation" to ActivityInfo.CONFIG_ORIENTATION,
+            "screenSize" to ActivityInfo.CONFIG_SCREEN_SIZE,
+            "keyboardHidden" to ActivityInfo.CONFIG_KEYBOARD_HIDDEN,
+            "density" to ActivityInfo.CONFIG_DENSITY,
+        )
+    }
+}

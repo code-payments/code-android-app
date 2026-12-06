@@ -3,7 +3,7 @@
     android:opacity="opaque">
     <item android:drawable="@color/splash_background" />
     <item
-        android:drawable="@drawable/ic_launcher_foreground"
+        android:drawable="@drawable/ic_splash_mark"
         android:gravity="center"
         android:height="250dp"
         android:width="250dp" />

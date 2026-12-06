@@ -216,7 +216,7 @@ private fun GroupLinkCardBody(
     val placeholderTop = CodeTheme.colors.contactAvatar.colors.first()
     val tint = remember(resolved?.picture, placeholderTop) {
         BlurHash.averageColor(resolved?.picture?.blurhash())
-            ?.let { Color(0xFF000000.toInt() or it) }
+            ?.let { Color(0xFF000000.toInt() or it) } // colour-literal: opaque from the photo's own average colour
             ?: placeholderTop
     }
 

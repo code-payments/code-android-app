@@ -31,5 +31,8 @@
     <color name="white">#FFFFFFFF</color>
     <color name="white_30_percent">#05FFFFFF</color>
 
-    <color name="splash_background">#FF121212</color>
+    <!-- The window and splash behind the first frame: backgroundMain and textMain in the light
+         appearance here, the dark ones in values-night, so the launch follows the system. -->
+    <color name="splash_background">#FFFFFFFF</color>
+    <color name="splash_mark">#FF000000</color>
 </resources>

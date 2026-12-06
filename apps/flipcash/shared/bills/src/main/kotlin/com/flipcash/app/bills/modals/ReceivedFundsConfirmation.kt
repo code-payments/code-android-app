@@ -15,16 +15,23 @@ import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.shared.bills.R
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.ProvideColorScheme
+import com.getcode.theme.SystemBarIcons
 import com.getcode.theme.White
 import com.getcode.ui.components.Modal
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.text.AmountArea
 
+/**
+ * The "you received" modal under a bill. It stays dark in either appearance and runs under the
+ * navigation bar, so it asks for light icons there while it is up; the status bar stays with the
+ * screen beneath.
+ */
 @Composable
 internal fun ReceivedFundsConfirmation(
     bill: Scannable.Payable,
     onClaim: () -> Unit,
 ) = ProvideColorScheme(FlipcashDarkColors) {
+    SystemBarIcons(lightStatusBarIcons = null, lightNavigationBarIcons = true)
     Modal {
         Text(
             style = CodeTheme.typography.textLarge,

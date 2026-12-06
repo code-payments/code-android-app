@@ -185,7 +185,7 @@ fun BoxScope.PaidBadge(glyph: Dp, ended: Boolean, paid: Boolean = true) {
         Text(
             text = "✓",
             style = CodeTheme.typography.caption.copy(fontSize = badgeFontSize(badge), lineHeight = badgeFontSize(badge)),
-            color = Color.Black,
+            color = Color.Black, // colour-literal: glyph on a coloured disc
         )
     }
 }

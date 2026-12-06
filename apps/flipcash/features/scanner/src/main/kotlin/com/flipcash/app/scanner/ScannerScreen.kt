@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import com.flipcash.app.scanner.internal.Scanner
 import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.getcode.theme.ProvideColorScheme
+import com.getcode.theme.StayDarkSystemBars
 
 /**
  * The camera scanner, drawn in the dark appearance whatever the app's.
@@ -18,6 +19,7 @@ fun ScannerScreen(onClose: (() -> Unit)? = null) {
     // restored tab. Through the reporter rather than Activity.reportFullyDrawn(), so that arriving
     // on this tab later cannot close a report another destination is still holding open.
     ReportDrawn()
+    StayDarkSystemBars()
     ProvideColorScheme(FlipcashDarkColors) {
         Scanner(onClose = onClose)
     }

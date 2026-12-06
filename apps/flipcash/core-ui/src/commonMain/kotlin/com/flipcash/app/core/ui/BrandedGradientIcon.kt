@@ -38,7 +38,7 @@ fun BrandedGradientIcon(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(42,92,34),
+                            Color(42,92,34), // colour-literal: brand art
                             Color(0x00FFFFFF), // colour-literal: brand art
                         ),
                         center = Offset(size.width * 0.25f, size.height * 0.25f),

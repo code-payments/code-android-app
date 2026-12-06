@@ -32,6 +32,7 @@ import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.ProvideColorScheme
+import com.getcode.theme.StayDarkSystemBars
 
 /**
  * A group's scan card, full screen, behind `AppRoute.Menu.GroupCard`: the group's picture and name
@@ -41,6 +42,7 @@ import com.getcode.theme.ProvideColorScheme
  */
 @Composable
 fun GroupCardScreen(route: AppRoute.Menu.GroupCard) = ProvideColorScheme(FlipcashDarkColors) {
+    StayDarkSystemBars()
     val viewModel = hiltViewModel<GroupCardViewModel, GroupCardViewModel.Factory>(
         creationCallback = { factory -> factory.create(route) },
     )

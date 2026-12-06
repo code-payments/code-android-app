@@ -33,6 +33,7 @@ import com.composeunstyled.SheetDetent
 import com.composeunstyled.UnstyledBottomSheet
 import com.composeunstyled.rememberBottomSheetState
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.SystemBarIcons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -215,6 +216,9 @@ private fun InWindowSheet(
         snapshotFlow { sheet.isIdle && sheet.currentDetent == SheetDetent.Hidden }.first { it }
         if (!state.hidingByCaller) currentOnDismiss()
     }
+
+    // The sheet, or a tray's card, runs under the navigation bar: its icons take the sheet's appearance.
+    SystemBarIcons(lightStatusBarIcons = null, lightNavigationBarIcons = CodeTheme.colors.isDark)
 
     val requestClose: () -> Unit = { state.dismiss() }
     // Always taken, locked or not: back mid-send must not fall through and pop the route.

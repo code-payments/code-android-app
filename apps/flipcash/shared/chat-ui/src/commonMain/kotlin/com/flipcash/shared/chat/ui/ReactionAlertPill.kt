@@ -53,6 +53,7 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 
 private val AvatarPalette = listOf(
+    // colour-literal: the alert avatar's own pastel palette
     Color(0xFFE8996B), Color(0xFF739EF2), Color(0xFF8CD18C), Color(0xFFD68CC8), Color(0xFFF0C864),
 )
 
@@ -266,7 +267,7 @@ private fun AlertAvatar(
             // Black on the fixed pastel palette in both appearances: the fill does not change.
             Text(
                 text = name?.trim()?.firstOrNull()?.uppercase() ?: "?",
-                color = Color.Black,
+                color = Color.Black, // colour-literal: initials on the fixed pastel palette
                 fontSize = textSize.sp,
                 fontWeight = FontWeight.SemiBold,
             )

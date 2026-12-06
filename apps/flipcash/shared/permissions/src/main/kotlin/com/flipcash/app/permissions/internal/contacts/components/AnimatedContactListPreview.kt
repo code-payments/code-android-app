@@ -80,8 +80,8 @@ private fun ContactRowPlaceholder(row: ContactRow) {
 }
 
 private val bottomFadeBrush = Brush.verticalGradient(
-    0f to Color.Black,
-    0.4f to Color.Black,
+    0f to Color.Black, // colour-literal: alpha mask
+    0.4f to Color.Black, // colour-literal: alpha mask
     0.85f to Color.Transparent,
 )
 

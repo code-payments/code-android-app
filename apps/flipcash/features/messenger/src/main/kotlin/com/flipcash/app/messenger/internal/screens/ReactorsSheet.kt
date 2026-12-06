@@ -368,11 +368,11 @@ private fun Modifier.edgeFade(leading: Dp, trailing: Dp): Modifier = this
     }
 
 private val EdgeFadeStops = arrayOf(
-    0f to Color.Black.copy(alpha = 0f),
-    0.25f to Color.Black.copy(alpha = 0.15f),
-    0.5f to Color.Black.copy(alpha = 0.5f),
-    0.75f to Color.Black.copy(alpha = 0.85f),
-    1f to Color.Black,
+    0f to Color.Black.copy(alpha = 0f), // colour-literal: alpha mask
+    0.25f to Color.Black.copy(alpha = 0.15f), // colour-literal: alpha mask
+    0.5f to Color.Black.copy(alpha = 0.5f), // colour-literal: alpha mask
+    0.75f to Color.Black.copy(alpha = 0.85f), // colour-literal: alpha mask
+    1f to Color.Black, // colour-literal: alpha mask
 )
 
 private val RowLeadingInset = 20.dp

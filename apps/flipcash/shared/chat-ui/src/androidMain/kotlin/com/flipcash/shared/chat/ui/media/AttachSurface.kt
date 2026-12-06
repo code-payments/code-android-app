@@ -23,6 +23,7 @@ import android.app.Dialog
 import android.net.Uri
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -48,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
@@ -107,6 +109,7 @@ import com.getcode.ui.components.chat.ChatInputDefaults
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalSystemBarIcons
 
 /** The most photos a message can carry; media rows go away once this many are staged. */
 const val MAX_STAGED_PHOTOS = 10
@@ -414,6 +417,12 @@ fun AttachSurface(
         host.show(parentContext) { session?.invoke() }
         onDispose { host.dismiss() }
     }
+    // The content window spans the screen and stays added between opens, so the system takes the
+    // bars' icons from it rather than from the activity's window beneath: it carries the screen's.
+    val barIcons = LocalSystemBarIcons.current
+    val lightStatusBarIcons = barIcons?.lightStatusBarIcons ?: CodeTheme.colors.isDark
+    val lightNavigationBarIcons = barIcons?.lightNavigationBarIcons ?: CodeTheme.colors.isDark
+    SideEffect { host.setBarIcons(lightStatusBarIcons, lightNavigationBarIcons) }
 
     if (!windowShown) return
     val currentGone by rememberUpdatedState(onGone)
@@ -986,6 +995,18 @@ private class AttachWindow(private val anchor: View) {
         backdrop.window?.decorView?.visibility = View.INVISIBLE
         content.show()
         conceal()
+    }
+
+    /** Draws both windows' system bar icons light (true) or dark (false), as the screen beneath asks. */
+    fun setBarIcons(lightStatus: Boolean, lightNavigation: Boolean) {
+        for (dialog in listOf(content, backdrop)) {
+            val window = dialog.window ?: continue
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                // `isAppearanceLight*Bars` asks for dark icons, for a light backdrop.
+                isAppearanceLightStatusBars = !lightStatus
+                isAppearanceLightNavigationBars = !lightNavigation
+            }
+        }
     }
 
     /** Shows the content window; the backdrop follows on the first [update] that wants it. */

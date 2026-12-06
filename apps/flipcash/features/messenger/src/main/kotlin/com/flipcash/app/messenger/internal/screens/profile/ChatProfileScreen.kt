@@ -64,6 +64,7 @@ import com.getcode.navigation.flow.rememberFlowNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.theme.ProvideColorScheme
+import com.getcode.theme.SystemBarIcons
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.BottomScrollEdge
 import com.getcode.ui.components.CircularIconButton
@@ -286,6 +287,8 @@ internal fun PersonProfileScreen(
             // they read light on dark glass; past it, and in the menu they open, the page's.
             val pageScheme = CodeTheme.colors
             val overCoverPhoto = person?.profile?.coverPicture != null && isCoverUnderBar(scrollState)
+            // The status bar's icons too: light over the photo, the page's own past it.
+            SystemBarIcons(lightStatusBarIcons = overCoverPhoto || pageScheme.isDark, lightNavigationBarIcons = null)
             ProvideColorScheme(if (overCoverPhoto) LocalDarkColorScheme.current else pageScheme) {
                 CompositionLocalProvider(LocalPageColorScheme provides pageScheme) {
                     AppBarWithTitle(

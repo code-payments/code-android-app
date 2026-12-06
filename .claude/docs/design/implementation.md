@@ -64,21 +64,23 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   `ProvideColorScheme(FlipcashDarkColors)`. The composer chip's remove button is not exempt: its
   glyph is `textMain` over a `backgroundMain` dot, so it is a black disc in light, even over a
   photo (iOS `ComposerChipStrip`).
-  These kept literals carry no `// colour-literal:` marker yet, so `checkColourLiterals` still
-  lists them among its warnings.
+  Each kept literal carries `// colour-literal: <reason>` naming which of these it is.
 - Check a diff with:
   ```bash
   git diff origin/code/cash... -U0 -- '*.kt' ':!ui/theme/**' ':!apps/flipcash/shared/theme/**' \
     | grep -nE '^\+.*(Color\.(White|Black)\b|Color\(0x|\b(White|Black)[0-9]{2}\b)'
   ```
-- PR 15 sweeps the existing literals. `./gradlew checkColourLiterals` (in `flipcashTestDebug`)
-  warns about every colour literal in a main source set under `ui` or `apps` outside the exempt
-  roots (`ui/theme/`, `apps/flipcash/shared/theme/`, `ui/resources/`, the scanner, the bills, the
-  chat media viewer), matched from the start of the path, so a `ui/theme` package inside
-  `ui/components` is still checked. A literal that must stay carries
-  `// colour-literal: <reason>` on its line or the line above. It warns rather than fails until
-  the sweep is done; `-Pflipcash.colourLiterals.strict=true` fails instead. In the feature and
-  shared modules (15c) what is left is in a stay-dark surface, an exporter, or an alpha mask.
+- `./gradlew checkColourLiterals` (in `flipcashTestDebug`) fails on any colour literal in a main
+  source set under `ui` or `apps` outside the exempt roots (`ui/theme/`,
+  `apps/flipcash/shared/theme/`, `ui/resources/`, the scanner, the bills, the staff log console
+  `features/device-logs`, `TimeToPaySheet.kt`, the chat media viewer), matched from the start of
+  the path, so a `ui/theme` package inside `ui/components` is still checked. Don't exempt a module
+  whose components are hosted on a page: the bill editor's playground also draws on the currency
+  creator's page, so its chrome takes slots and only its colour art and the scaffold's top bar
+  (on the bill's backdrop) are marked. A literal that must stay carries
+  `// colour-literal: <reason>` on its line or the line above. PR 15 swept the literals and PR 16
+  made the check an error; `-Pflipcash.colourLiterals.strict=false` lists them as warnings
+  instead, for a local sweep.
 - A colour one component draws that no slot carries goes in `ui/theme/.../ComponentColors.kt`,
   keyed by `isDark`, under iOS's name for it; never a literal at the call site.
 - A picture with a light variant ships it as `<name>_light` and is picked by
@@ -86,6 +88,55 @@ From PR 16 the app follows the system appearance, so a colour that does not come
   drawn.
 - Stay dark in light as well: the TopBar's coloured banner (its ink and divider are fixed) and
   `TokenCard`, which is pinned to the dark scheme like the other money cards.
+
+### System bars: the icons follow what is under them
+
+From PR 16 the app follows the system appearance, so the status and navigation bars' icons are
+dark in light and light in dark, applied to the window at the app's root (`SystemBarsAppearance`
+in `App.kt`, from the `SystemBarIconsState` MainActivity provides as `LocalSystemBarIcons`).
+
+- **A full-screen surface that stays dark calls `StayDarkSystemBars()`** (`ui/theme`
+  `SystemBarIcons.kt`) beside its `ProvideColorScheme(FlipcashDarkColors)`: the scanner, the
+  photo viewer (`ChatPhotoOverlay`, until it starts closing), the group card, the staff log
+  console. A wrapper alone keeps the colours dark but leaves dark icons on them in light.
+- **A screen whose backdrop under a bar is not the app's** asks for that bar with
+  `SystemBarIcons(lightStatusBarIcons, lightNavigationBarIcons)`; null leaves the bar to what is
+  composed beneath. The public group profile asks for light status icons over its cover photo
+  and the page colour's own past it and on the navigation bar; the person and private group
+  profiles and the You tab ask the same of the status bar alone (`isCoverUnderBar`). A stay-dark panel that runs under
+  the navigation bar over a page asks for that bar alone: the received-cash modal
+  (`ReceivedFundsConfirmation`) asks for light navigation icons and leaves the status bar.
+- **A bill over a page is presented dark**, as iOS presents it: `BillOverlay` raises the shared
+  scrim with `ScrimController.show(stayDark = true)`, so `ScrimOverlay` draws the dark scheme's
+  60% scrim and asks for light icons on both bars while it is up, in either appearance
+  (`BillScrimTest`). Over the scanner there is no scrim; the scanner's own request stands.
+- **The newest composed request for a bar wins**, and leaving composition withdraws it, so don't
+  save and restore the window's flags by hand. Never write `isAppearanceLightStatusBars` on the
+  activity's window from a screen.
+- **A full-screen window of our own over the activity's takes the bars.** The system reads their
+  icons from the top full-screen window of the visible activity, even one whose content is hidden,
+  so a raw `Dialog` window that spans the screen gives its own window the icons the screen
+  resolved (`LocalSystemBarIcons`), as the attach surface's does (`AttachSurfaceBarIconsTest`).
+  Left alone, its theme's light icons drew white on a light chat.
+- **Sheets:** the sheet scene asks for the sheet's appearance on the navigation bar (and on the
+  status bar for a fullscreen sheet) and leaves the status bar over the scrim to the screen
+  beneath; a tray's card runs under the navigation bar, so it asks for that bar too, and so does
+  the in-window sheet (`InWindowSheet`). An M3 `ModalBottomSheet` draws in its
+  own dialog window, and M3 rewrites that window's flags from `properties` on every recomposition
+  of the sheet (falling back to the sheet's content colour), so never write them from the sheet's
+  content: pass `properties = sheetBarIconProperties()` (messenger), read in the sheet's scheme. It
+  gives the status bar the resolved icons of the screen beneath and keys the navigation bar to the
+  sheet's own scheme, so `TimeToPaySheet`, which stays dark, gets light ones.
+- **The launch window and splash** take `splash_background` and `splash_mark` from
+  `values`/`values-night` (backgroundMain and textMain); the launcher's own mark stays white.
+- **An appearance switch recomposes, it doesn't recreate.** MainActivity declares
+  `configChanges="uiMode"`; state that reads the appearance outside composition (a cached
+  bitmap, a resource read once) must re-read it on a configuration change.
+  `FollowSystemAppearanceTest` holds the in-place switch.
+- The Labs Appearance override (System, Light, Dark) is debug-only and defaults to System; the
+  splash still follows the system under it, as resources can't see it. Once the app draws,
+  `AppTheme` (`SystemBars.kt`) repaints the window in the theme's backgroundMain and keeps it in
+  step through an in-place switch.
 
 ### Type: a role, three weights, the bundled face
 

@@ -51,8 +51,8 @@ internal fun AlphaSlider(
             Box(
                 modifier = Modifier
                     .size(thumbDiameter)
-                    .background(Color.Black.copy(0.25f), CircleShape)
-                    .border(2.dp, Color.White, CircleShape)
+                    .background(Color.Black.copy(0.25f), CircleShape)  // colour-literal: thumb over the opacity track art
+                    .border(2.dp, Color.White, CircleShape)  // colour-literal: thumb over the opacity track art
             )
         },
         onValueChange = {
@@ -71,7 +71,7 @@ private fun DrawScope.drawOpacityTrack(size: androidx.compose.ui.geometry.Size) 
         for (j in 0..(size.height / checkerSize).toInt() + 1) {
             val isWhite = (i + j) % 2 == 0
             drawRect(
-                color = if (isWhite) Color(0xFFFFFFFF) else Color(0xFFE5E5E5),
+                color = if (isWhite) Color(0xFFFFFFFF) else Color(0xFFE5E5E5),  // colour-literal: transparency checkerboard
                 topLeft = Offset(i * checkerSize, j * checkerSize),
                 size = androidx.compose.ui.geometry.Size(checkerSize, checkerSize)
             )
@@ -81,14 +81,14 @@ private fun DrawScope.drawOpacityTrack(size: androidx.compose.ui.geometry.Size) 
     // Gradient: transparent → solid white
     drawRect(
         brush = Brush.horizontalGradient(
-            0f to Color.White.copy(alpha = 0f),
-            1f to Color.White
+            0f to Color.White.copy(alpha = 0f),  // colour-literal: opacity ramp
+            1f to Color.White  // colour-literal: opacity ramp
         )
     )
 
     drawRect(
         brush = Brush.horizontalGradient(
-            0f to Color.Black.copy(alpha = 0.50f),
+            0f to Color.Black.copy(alpha = 0.50f),  // colour-literal: opacity ramp shade
             1f to Color.Transparent
         )
     )

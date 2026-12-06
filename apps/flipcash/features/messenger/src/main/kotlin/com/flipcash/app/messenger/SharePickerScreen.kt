@@ -395,11 +395,11 @@ private fun ThumbnailStack(images: List<String>) {
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.6f))
+                    .background(Color.Black.copy(alpha = 0.6f)) // colour-literal: chrome over a photo
                     .padding(horizontal = 5.dp),
                 text = images.size.toString(),
                 style = CodeTheme.typography.textSmall,
-                color = Color.White,
+                color = Color.White, // colour-literal: chrome over a photo
             )
         }
     }

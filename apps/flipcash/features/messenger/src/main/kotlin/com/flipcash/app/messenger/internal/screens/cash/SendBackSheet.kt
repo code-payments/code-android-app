@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.flipcash.app.core.ui.TokenSelectionPill
 import com.flipcash.app.messenger.internal.sendback.SendBackFlow
+import com.flipcash.app.messenger.internal.screens.profile.sheetBarIconProperties
 import com.flipcash.features.messenger.R
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
@@ -54,6 +55,7 @@ internal fun SendBackSheetHost(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = CodeTheme.colors.backgroundMain,
+        properties = sheetBarIconProperties(),
     ) {
         SendBackSheet(
             amount = current.amount,

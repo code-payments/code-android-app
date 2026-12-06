@@ -25,8 +25,7 @@ Under the hood it talks to **two gRPC backends** — the Flipcash service
 (accounts, profiles, chat, activity) and the Open Code Protocol / OCP service
 (transactions, intents, exchange rates) — and signs operations on **Solana** with
 **Ed25519** keys derived from a BIP39 mnemonic. State is cached locally in **Room**,
-the UI is **Jetpack Compose** (dark-only today; it follows the system appearance from
-`android-handoff/16`), and dependencies are wired with
+the UI is **Jetpack Compose** (light or dark, following the system's appearance), and dependencies are wired with
 **Hilt** + **CompositionLocal**.
 
 ## The layer cake

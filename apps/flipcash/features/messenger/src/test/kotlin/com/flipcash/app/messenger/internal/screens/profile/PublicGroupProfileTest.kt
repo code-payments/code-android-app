@@ -5,6 +5,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,7 +14,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.core.view.WindowCompat
 import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.BlobAccessContext
@@ -26,6 +26,8 @@ import com.flipcash.services.models.chat.MediaItemRendition
 import com.flipcash.services.models.chat.SampledChatter
 import com.getcode.solana.keys.Mint
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalSystemBarIcons
+import com.getcode.theme.SystemBarIconsState
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +52,9 @@ class PublicGroupProfileTest {
 
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    /** The bar icon requests [showPage] provides; the app's root applies them to the window. */
+    private lateinit var barIcons: SystemBarIconsState
 
     private val now = Instant.fromEpochSeconds(1_800_000_000)
     private val jeffy = PublicGroupToken(Mint(ByteArray(32) { 1 }.toList()), "Jeffy", null)
@@ -141,6 +146,18 @@ class PublicGroupProfileTest {
         assertTrue(lightIcons())
     }
 
+    @Test
+    fun `under a cover photo a light page keeps dark navigation icons`() {
+        showPage(darkTheme = false, withCover = true)
+        assertFalse(barIcons.lightNavigationBarIcons, "light navigation icons on a light page")
+    }
+
+    @Test
+    fun `a dark page has light navigation icons`() {
+        showPage(darkTheme = true, withCover = true)
+        assertTrue(barIcons.lightNavigationBarIcons, "dark navigation icons on a dark page")
+    }
+
     /**
      * In light appearance the bar's controls take the dark scheme over the cover photo, but a menu
      * they open keeps the page's light scheme, over the cover and past it.
@@ -169,30 +186,31 @@ class PublicGroupProfileTest {
     }
 
     @Test
-    fun `the status icons go back to the window's own when the page leaves`() {
-        val controller = WindowCompat.getInsetsController(composeRule.activity.window, composeRule.activity.window.decorView)
-        composeRule.runOnUiThread { controller.isAppearanceLightStatusBars = true }
+    fun `the status icons go back to the app's when the page leaves`() {
+        val state = SystemBarIconsState(appIsDark = false)
         var shown by mutableStateOf(true)
         composeRule.setContent {
-            FlipcashTheme(darkTheme = true) {
-                if (shown) {
-                    PublicGroupProfile(
-                        content = content(withCover = true),
-                        now = now,
-                        onBack = {},
-                        onSelectPerson = {},
-                        onSeeChatters = {},
-                        onToken = {},
-                    )
+            CompositionLocalProvider(LocalSystemBarIcons provides state) {
+                FlipcashTheme(darkTheme = false) {
+                    if (shown) {
+                        PublicGroupProfile(
+                            content = content(withCover = true),
+                            now = now,
+                            onBack = {},
+                            onSelectPerson = {},
+                            onSeeChatters = {},
+                            onToken = {},
+                        )
+                    }
                 }
             }
         }
         composeRule.waitForIdle()
-        assertTrue(lightIcons())
+        assertTrue(state.lightStatusBarIcons)
 
         shown = false
         composeRule.waitForIdle()
-        assertTrue(controller.isAppearanceLightStatusBars, "the window's dark icons were not put back")
+        assertFalse(state.lightStatusBarIcons, "the light app's dark icons were not put back")
     }
 
     @Test
@@ -231,20 +249,23 @@ class PublicGroupProfileTest {
         menu: @Composable RowScope.() -> Unit = {},
     ): ScrollState {
         lateinit var scroll: ScrollState
+        barIcons = SystemBarIconsState(appIsDark = darkTheme)
         composeRule.setContent {
-            FlipcashTheme(darkTheme = darkTheme) {
-                scroll = rememberScrollState()
-                PublicGroupProfile(
-                    content = content(withCover),
-                    now = now,
-                    onBack = {},
-                    onSelectPerson = {},
-                    onSeeChatters = {},
-                    onToken = {},
-                    menu = menu,
-                    footer = { PublicGroupClosingButton(text = "Leave Chat", isLoading = false, onClick = {}) },
-                    scrollState = scroll,
-                )
+            CompositionLocalProvider(LocalSystemBarIcons provides barIcons) {
+                FlipcashTheme(darkTheme = darkTheme) {
+                    scroll = rememberScrollState()
+                    PublicGroupProfile(
+                        content = content(withCover),
+                        now = now,
+                        onBack = {},
+                        onSelectPerson = {},
+                        onSeeChatters = {},
+                        onToken = {},
+                        menu = menu,
+                        footer = { PublicGroupClosingButton(text = "Leave Chat", isLoading = false, onClick = {}) },
+                        scrollState = scroll,
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
@@ -257,9 +278,6 @@ class PublicGroupProfileTest {
         assertTrue(scroll.value > 0, "the page did not scroll")
     }
 
-    /** Whether the window draws light status icons, for a dark backdrop. */
-    private fun lightIcons(): Boolean {
-        val window = composeRule.activity.window
-        return !WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars
-    }
+    /** Whether the page asks for light status icons, for a dark backdrop. */
+    private fun lightIcons(): Boolean = barIcons.lightStatusBarIcons
 }
