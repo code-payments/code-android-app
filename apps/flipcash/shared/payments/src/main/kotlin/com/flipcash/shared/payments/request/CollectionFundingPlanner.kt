@@ -206,7 +206,7 @@ class CollectionFundingPlanner @Inject constructor(
     fun topUpUsdCents(plan: CollectionFundingPlan, rate: Rate): Long? {
         if (plan.topUpMicros <= 0L || !rate.pricesMoney()) return null
         val usdMicros = BigDecimal(plan.topUpMicros).divide(BigDecimal.valueOf(rate.fx), 0, RoundingMode.CEILING)
-        return usdMicros.divide(BigDecimal(USD_MICROS_PER_CENT), 0, RoundingMode.CEILING).toLong()
+        return usdMicros.divide(BigDecimal(USD_MICROS_PER_CENT), 0, RoundingMode.CEILING).longOrNull()
     }
 
     internal companion object {
@@ -217,21 +217,32 @@ class CollectionFundingPlanner @Inject constructor(
         /**
          * The $5.00 minimum in [rate]'s currency, rounded up to its minor unit, as the spec has the
          * caller convert it (group-collections spec, "Funding a payment"). Null when [rate] isn't
-         * usable (not finite, or not above zero): there is no minimum to state.
+         * usable, or the minimum is past signed 64 bits: there is no minimum to state, and a wrapped
+         * one would state a wrong figure or a negative that the planner refuses.
          */
         fun minTopUpMicros(rate: Rate, minorDigits: Int): Long? {
             if (!rate.pricesMoney()) return null
             val micros = BigDecimal(MIN_TOP_UP_USD_MICROS).multiply(BigDecimal.valueOf(rate.fx))
             val unit = BigDecimal.TEN.pow(MICRO_DIGITS - minorDigits.coerceIn(0, MICRO_DIGITS))
-            return micros.divide(unit, 0, RoundingMode.CEILING).multiply(unit).toLong()
+            return micros.divide(unit, 0, RoundingMode.CEILING).multiply(unit).longOrNull()
         }
 
         private const val MICRO_DIGITS = 6
 
+        /** [this] as a Long, or null when it is past signed 64 bits: never a wrapped value. */
+        private fun BigDecimal.longOrNull(): Long? =
+            try {
+                longValueExact()
+            } catch (_: ArithmeticException) {
+                null
+            }
+
         /**
-         * A rate can price money only when it is finite and above zero. [Rate.isUsable] only rules out
-         * the ignore sentinel, so NaN, infinity, zero and negatives pass it.
+         * A rate can price money only when it makes the exact fraction every other conversion here
+         * uses ([Rational.fromRate]): finite, above zero, and inside signed 128 bits, as the spec's
+         * "Inputs and range" has it. [Rate.isUsable] only rules out the ignore sentinel, so NaN,
+         * infinity, zero and negatives pass it.
          */
-        private fun Rate.pricesMoney(): Boolean = fx.isFinite() && fx > 0.0
+        private fun Rate.pricesMoney(): Boolean = Rational.fromRate(fx) != null
     }
 }

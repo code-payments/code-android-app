@@ -119,4 +119,53 @@ class CollectionFundingPlannerUnusableRateTest {
             assertNull(planner.topUpUsdCents(topUp(), Rate(fx, CurrencyCode.CAD)), "rate $fx")
         }
     }
+
+    /**
+     * Spec, Inputs and range: every product stays inside signed 128 bits and every result inside signed
+     * 64, else there is no suggestion. An empty wallet has no balance to overflow first, so the minimum
+     * top-up is where a huge rate shows: `(5e6 * fx).toLong()` wrapped negative and tripped the planner's
+     * `require(minTopUpMicros >= 0)`, or wrapped positive and stated a wrong minimum.
+     */
+    @Test
+    fun `a huge finite rate with an empty wallet makes no plan and does not throw`() {
+        usdBalanceMicros = 0L
+        for (fx in listOf(1e19, 1e30, 1e300, Double.MAX_VALUE)) {
+            cadRate = Rate(fx, CurrencyCode.CAD)
+            assertNull(planner.plan(cad(14_000_000L), Mint.usdf), "rate $fx")
+            assertNull(planner.plan(cad(14_000_000L), Mint.usdf, emptyList(), Rate(fx, CurrencyCode.CAD)), "rate $fx, given balances")
+        }
+    }
+
+    @Test
+    fun `a rate that puts the minimum top-up past 64 bits has no minimum`() {
+        for (fx in listOf(1e19, 1e30, 1e300, Double.MAX_VALUE)) {
+            assertNull(CollectionFundingPlanner.minTopUpMicros(Rate(fx, CurrencyCode.CAD), minorDigits = 2), "rate $fx")
+        }
+    }
+
+    @Test
+    fun `a tiny finite rate orders no top-up instead of a wrapped one`() {
+        for (fx in listOf(1e-30, 1e-300, java.lang.Double.MIN_VALUE)) {
+            assertNull(planner.topUpUsdCents(topUp(), Rate(fx, CurrencyCode.CAD)), "rate $fx")
+        }
+    }
+
+    @Test
+    fun `a tiny finite rate with an empty wallet makes no plan or a sound one, and does not throw`() {
+        usdBalanceMicros = 0L
+        for (fx in listOf(1e-30, 1e-300, java.lang.Double.MIN_VALUE)) {
+            cadRate = Rate(fx, CurrencyCode.CAD)
+            val plan = planner.plan(cad(14_000_000L), Mint.usdf)
+            assertEquals(true, plan == null || plan.topUpMicros >= 0, "rate $fx")
+        }
+        // Past the fraction's range (1/10^300) there is nothing to price at.
+        cadRate = Rate(1e-300, CurrencyCode.CAD)
+        assertNull(planner.plan(cad(14_000_000L), Mint.usdf))
+    }
+
+    @Test
+    fun `a rate inside range still orders the top-up and states the minimum`() {
+        assertEquals(500L, planner.topUpUsdCents(topUp(), Rate(1.0, CurrencyCode.USD)))
+        assertEquals(6_860_000L, CollectionFundingPlanner.minTopUpMicros(Rate(1.3712, CurrencyCode.CAD), minorDigits = 2))
+    }
 }
