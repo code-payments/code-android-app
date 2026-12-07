@@ -578,12 +578,22 @@ class CollectionFunder @Inject constructor(
         return plan
     }
 
-    /** The USDC deposit that would let the balances as they stand pay [amount]; see [CollectionFundingPlanner.depositSuggestion]. */
+    /**
+     * The USDC deposit that would let the balances as they stand pay [amount]; see
+     * [CollectionFundingPlanner.depositSuggestion]. Like [plan], it leaves out the sources [fund]
+     * last excluded for the same amount and currency.
+     */
     fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? =
-        planner.depositSuggestion(amount, paying)
+        planner.depositSuggestion(amount, paying) { excludedFor(amount, paying, it) }
 
-    /** What a deposit can do for [amount]: suggested, not needed, or not suggestible; see [CollectionFundingPlanner.depositOffer]. */
-    fun depositOffer(amount: Fiat, paying: Mint): DepositOffer = planner.depositOffer(amount, paying)
+    /**
+     * What a deposit can do for [amount]: suggested, not needed, or not suggestible; see
+     * [CollectionFundingPlanner.depositOffer]. Like [plan], it leaves out the sources [fund] last
+     * excluded for the same amount and currency: once funding found the payment short, the offer
+     * isn't [DepositOffer.Covered] by a source that can't be sold.
+     */
+    fun depositOffer(amount: Fiat, paying: Mint): DepositOffer =
+        planner.depositOffer(amount, paying) { excludedFor(amount, paying, it) }
 
     /** What to order for [plan]'s top-up of [amount], in USD cents; null with no top-up or no rate. */
     fun topUpUsdCents(plan: CollectionFundingPlan, amount: Fiat): Long? {

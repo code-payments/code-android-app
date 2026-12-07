@@ -953,6 +953,22 @@ class CollectionFunderTest {
     }
 
     @Test
+    fun `after funding leaves out a source, the deposit offer asks for what that source was to cover`() = runTest {
+        // Al's balance reads $20, but only 3,000 quarks are on chain, so funding leaves Al out.
+        hold(Token.usdf to "5.00", al to "20.00")
+        quarksHeld[al.address] = 3_000L
+        val amount = Fiat("10.00", CurrencyCode.USD)
+        assertEquals(DepositOffer.Covered, funder.depositOffer(amount, Mint.usdf), "the offer before funding")
+
+        assertIs<CollectionFundingError.Short>(fund(amount, Token.usdf).exceptionOrNull())
+
+        val offer = assertIs<DepositOffer.Suggested>(funder.depositOffer(amount, Mint.usdf), "the offer after funding")
+        assertEquals(500L, offer.purpose.haveMinor, "Al's $20 still counted")
+        assertEquals(500L, offer.purpose.addMinor)
+        assertEquals(offer.purpose, funder.depositSuggestion(amount, Mint.usdf))
+    }
+
+    @Test
     fun `a release build's pay line counts the source funding left out`() = runTest {
         hold(Token.usdf to "19.9902", al to "0.01")
         lossy += al.address
