@@ -15,10 +15,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
- * A holds read that fails is never taken for "no holds" (spec, "Pass-through payments"): the
- * account stays unloaded, so no prompt is evaluated against holds it couldn't see.
+ * The store itself never reads a failed holds read as "no holds": it throws, and a kept top-up it
+ * can't read stays pending. The coordinator retries the read, then treats the holds as none so a
+ * hold store that stays unreadable can't keep an account behind a hold for good (spec, row 3o).
  */
 class AccessKeyHoldReadFailureTest {
 
@@ -63,7 +65,7 @@ class AccessKeyHoldReadFailureTest {
     }
 
     @Test
-    fun `an account whose holds can't be read is not loaded and never prompts`() = runTest {
+    fun `an account whose holds stay unreadable loads with no holds after the retries`() = runTest {
         val coordinator = AccessKeyBackupCoordinator(
             store = RecordStore(AccessKeyBackupRecord.Required),
             scope = backgroundScope,
@@ -71,11 +73,9 @@ class AccessKeyHoldReadFailureTest {
         )
 
         coordinator.open(owner)
-        coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
-        coordinator.balanceDidChange(holdsBalance = true)
 
         val state = coordinator.state.value
-        assertFalse(state.isLoaded, "a failed holds read leaves the account unloaded")
-        assertFalse(state.isPresenting)
+        assertTrue(state.isLoaded, "an unreadable holds store reads as no holds once the retries run out")
+        assertFalse(state.isHeld)
     }
 }
