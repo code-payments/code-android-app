@@ -21,19 +21,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      # Full history: the base ref must be present to compute the merge-base.
+      # Depth 2: on a pull_request checkout HEAD is the merge commit and HEAD^1 is the base tip, so
+      # the base counts need no full history.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Suppression counts
-        env:
-          BASE_REF: ${{ github.base_ref }}
         run: >-
           python3 -I scripts/stakes/suppressions.py
           --baseline scripts/stakes/suppressions-baseline.tsv
           --exclude-from scripts/stakes/suppressions-exclude.txt
-          --base-ref "origin/$BASE_REF"
+          --base-ref HEAD^1
 
   fixtures:
     name: Fixture drift
