@@ -1449,7 +1449,8 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
-    fun `step 3 - a declined charge resolves not charged when the server can't be asked`() = runTest {
+    // Guards the fallback when requestFacts fails; it passed before the paid-first change too, so it is not a regression test for it.
+    fun `step 3 - a declined charge falls back to not charged when the server can't be asked`() = runTest {
         val rig = rig()
         rig.launch()
         val hold = assertNotNull(rig.coordinator.beginHold("r1"))
