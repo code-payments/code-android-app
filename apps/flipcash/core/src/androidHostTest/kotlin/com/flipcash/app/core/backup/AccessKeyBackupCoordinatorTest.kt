@@ -1844,4 +1844,92 @@ class AccessKeyBackupCoordinatorTest {
         assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
         assertTrue(rig.prompts)
     }
+
+    // The end-of-hold check owed past the cap (spec, step 4 and row 3o): no account stays held behind it.
+
+    /** A resolved hold whose check can't run: the feed fetch fails and a balance is already reported. */
+    private suspend fun TestScope.owedCheck(rig: Rig) {
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.source.feed = null
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        rig.coordinator.balanceDidChange(holdsBalance = true) // dropped while held, remembered
+        hold.paid()
+        hold.release()
+        passCheckDelay()
+        assertTrue(rig.held, "the failed fetch leaves the check owed")
+    }
+
+    @Test
+    fun `row 3o - an owed end-of-hold check ends at the cap on the next foreground`() = runTest {
+        val rig = rig()
+        owedCheck(rig)
+
+        pass(AccessKeyBackupCoordinator.HoldCap)
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertFalse(rig.held)
+        assertTrue(rig.holds.of(owner).isEmpty())
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record, "the balance reported while held applies at once")
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3o - an owed end-of-hold check ends at the cap on its own timer`() = runTest {
+        val rig = rig()
+        owedCheck(rig)
+
+        pass(AccessKeyBackupCoordinator.HoldCap)
+
+        assertFalse(rig.held)
+        assertTrue(rig.holds.of(owner).isEmpty())
+    }
+
+    @Test
+    fun `row 3o - an end-of-hold check whose server never answers ends at the cap`() = runTest {
+        val rig = rig()
+        owedCheck(rig)
+        rig.source.hang = true
+
+        pass(AccessKeyBackupCoordinator.HoldCap)
+        rig.coordinator.appDidBecomeActive()
+        pass(AccessKeyBackupCoordinator.FetchTimeout * 2 + 1.seconds)
+
+        assertFalse(rig.held)
+        assertTrue(rig.holds.of(owner).isEmpty())
+    }
+
+    @Test
+    fun `row 3o - an owed end-of-hold check stays owed before the cap`() = runTest {
+        val rig = rig()
+        owedCheck(rig)
+
+        pass(AccessKeyBackupCoordinator.HoldCap - 1.minutes)
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertTrue(rig.held)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+    }
+
+    @Test
+    fun `row 3o - an end-of-hold check whose record write fails ends at the cap`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        rig.store.failWrites = true
+        hold.paid()
+        hold.release()
+        passCheckDelay()
+        assertTrue(rig.held, "the failed write leaves the check owed")
+
+        pass(AccessKeyBackupCoordinator.HoldCap)
+
+        assertFalse(rig.held)
+        assertTrue(rig.holds.of(owner).isEmpty())
+    }
 }

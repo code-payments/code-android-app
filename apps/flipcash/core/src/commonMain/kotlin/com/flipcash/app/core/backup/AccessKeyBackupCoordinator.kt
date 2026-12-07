@@ -660,23 +660,38 @@ class AccessKeyBackupCoordinator(
         // prompt rather than reading as "nothing received".
         val check = if (read == Check.NotEligible && page?.isTruncated == true) Check.Eligible else read
         val checked = state.holds.map(AccessKeyHoldRecord::requestId)
+        // A check that can't finish by the cap gives up, so no hold keeps an account held longer
+        // than that after its last anchor (spec, row 3o).
+        val pastCap = (now() - state.holds.maxOf(AccessKeyHoldRecord::anchorAtMillis)).milliseconds >= HoldCap
+        var gaveUp = false
         // The store calls below run outside the lock, so a stuck store can't hold up a payment.
-        val funded = holdLock.withLock {
+        var funded = holdLock.withLock {
             val latest = _state.value
             if (latest.generation != generation || latest.holdEpoch != epoch) return
             if (check == Check.Owed) {
-                putState(generation) { it.copy(isHoldCheckOwed = true) }
-                return
+                if (!pastCap) {
+                    putState(generation) { it.copy(isHoldCheckOwed = true) }
+                    armDeadline()
+                    return
+                }
+                gaveUp = true
             }
             AccessKeyBackupPolicy.funded(latest.record, true)
                 ?.takeIf { check == Check.Eligible && it != latest.record }
         }
         // The record is stored before the holds go, so a kill between them reruns this check.
         if (funded != null && !write(owner, funded)) {
-            holdLock.withLock {
-                if (_state.value.holdEpoch == epoch) putState(generation) { it.copy(isHoldCheckOwed = true) }
+            if (!pastCap) {
+                holdLock.withLock {
+                    if (_state.value.holdEpoch == epoch) {
+                        putState(generation) { it.copy(isHoldCheckOwed = true) }
+                        armDeadline()
+                    }
+                }
+                return
             }
-            return
+            funded = null
+            gaveUp = true
         }
         var cleared = false
         holdLock.withLock {
@@ -701,6 +716,8 @@ class AccessKeyBackupCoordinator(
         }
         // A hold the store keeps reruns this check at the next launch, which lands the same way.
         if (cleared) checked.forEach { save(owner, generation, it) }
+        // The check never judged the balance, so the latest one reported while held is applied now.
+        if (cleared && gaveUp && latestHoldsBalance) balanceDidChange(holdsBalance = true)
     }
 
     /**
@@ -793,21 +810,26 @@ class AccessKeyBackupCoordinator(
     }
 
     /**
-     * Wakes a resolve attempt at the next open hold's deadline still ahead: [AccessKeyFunding.HoldTimeout]
-     * or [HoldCap] after its anchor. A hold past the first and short of the second is held by a
-     * pending top-up, whose landing moves the anchor. Call under [holdLock].
+     * Wakes a resolve attempt at the next deadline still ahead: [AccessKeyFunding.HoldTimeout] or
+     * [HoldCap] after an open hold's anchor, or [HoldCap] after a resolved hold's while its end-of-hold
+     * check is owed. An open hold past the first and short of the second is held by a pending
+     * top-up, whose landing moves the anchor. Call under [holdLock].
      */
     private fun armDeadline() {
         deadline?.cancel()
         val state = _state.value
         val at = now()
         val due = state.holds
-            .filter(AccessKeyHoldRecord::isOpen)
             .flatMap {
-                listOf(
-                    it.anchorAtMillis + AccessKeyFunding.HoldTimeout.inWholeMilliseconds,
-                    it.anchorAtMillis + HoldCap.inWholeMilliseconds,
-                )
+                when {
+                    it.isOpen -> listOf(
+                        it.anchorAtMillis + AccessKeyFunding.HoldTimeout.inWholeMilliseconds,
+                        it.anchorAtMillis + HoldCap.inWholeMilliseconds,
+                    )
+                    // A resolved hold whose check is owed still ends at the cap.
+                    state.isHoldCheckOwed -> listOf(it.anchorAtMillis + HoldCap.inWholeMilliseconds)
+                    else -> emptyList()
+                }
             }
             .filter { it > at }
             .minOrNull() ?: return
