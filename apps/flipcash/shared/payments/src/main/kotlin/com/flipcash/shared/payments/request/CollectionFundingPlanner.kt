@@ -45,7 +45,7 @@ class CollectionFundingPlanner @Inject constructor(
      */
     fun plan(amount: Fiat, paying: Mint): CollectionFundingPlan? {
         val rate = exchange.rateFor(amount.currencyCode) ?: return null
-        val balances = balancesOrNull(rate) ?: return null
+        val balances = balancesOrNull(rate, paying) ?: return null
         return plan(amount, paying, balances, rate)
     }
 
@@ -158,7 +158,7 @@ class CollectionFundingPlanner @Inject constructor(
         val rate = exchange.rateFor(currency) ?: return null
         val isUsd = currency == CurrencyCode.USD
         val usdRate = (if (isUsd) Rational.parse("1") else Rational.fromRate(rate.fx)) ?: return null
-        val balances = balancesOrNull(rate)
+        val balances = balancesOrNull(rate, paying)
             ?: return RatedQuote(UsdcDepositQuote.Unavailable(UsdcDepositUnavailable.Range), usdRate)
         val quote = suggestUsdcDeposit(
             amountMicros = amount.quarks,
@@ -177,17 +177,18 @@ class CollectionFundingPlanner @Inject constructor(
      * The balances funding can move, valued in [rate]'s currency. Empty when the wallet can't be
      * valued; [balancesOrNull] says which.
      */
-    fun balances(rate: Rate): List<FundingBalance> = balancesOrNull(rate).orEmpty()
+    fun balances(rate: Rate, paying: Mint): List<FundingBalance> = balancesOrNull(rate, paying).orEmpty()
 
     /**
      * [heldBalancesOrNull] less those under the server's minimum transfer in [rate]'s currency, or
      * null when the wallet can't be valued. The planner keeps a balance from half a minor unit, but
      * the server refuses a swap under a whole one, so a plan that sold one passed the sheet's gate
      * and then failed funding with an amount too small to transfer. [plan] and [depositQuote] both
-     * read this set, so the sheet, the deposit suggestion and funding agree.
+     * read this set, so the sheet, the deposit suggestion and funding agree. The [paying] balance
+     * stays whatever it holds: it pays the request as it is and is never sold.
      */
-    internal fun balancesOrNull(rate: Rate): List<FundingBalance>? =
-        heldBalancesOrNull(rate)?.let { transferable(it, minimumTransferMicros(rate.currency)) }
+    internal fun balancesOrNull(rate: Rate, paying: Mint): List<FundingBalance>? =
+        heldBalancesOrNull(rate)?.let { transferable(it, minimumTransferMicros(rate.currency), paying.base58()) }
 
     /**
      * Every held balance, valued in [rate]'s currency, floored to the micro from whole USD micros;
@@ -231,9 +232,12 @@ class CollectionFundingPlanner @Inject constructor(
             return micros
         }
 
-        /** [balances] less those under [minimum], which the server won't move. */
-        fun transferable(balances: List<FundingBalance>, minimum: Long): List<FundingBalance> =
-            balances.filter { it.fiatMicros >= minimum }
+        /**
+         * [balances] less those under [minimum], which the server won't move, except [paying]'s
+         * (by id): paying spends it without a conversion, so it counts at any size.
+         */
+        fun transferable(balances: List<FundingBalance>, minimum: Long, paying: String): List<FundingBalance> =
+            balances.filter { it.id == paying || it.fiatMicros >= minimum }
 
         /** Google Pay's smallest top-up through Coinbase guest checkout: $5.00. */
         const val MIN_TOP_UP_USD_MICROS = 5_000_000L

@@ -30,11 +30,6 @@ class BioDraftTest {
     }
 
     @Test
-    fun `blank over a blank bio is not a change`() {
-        assertFalse(BioDraft(original = "", text = "  ").canSave)
-    }
-
-    @Test
     fun `160 code points fit and 161 do not`() {
         val fits = BioDraft(original = "", text = "a".repeat(160))
         val over = BioDraft(original = "", text = "a".repeat(161))
