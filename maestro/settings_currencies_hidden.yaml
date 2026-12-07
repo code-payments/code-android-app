@@ -1,0 +1,10 @@
+appId: com.flipcash.app.android
+name: "Settings — no Currencies section by default"
+tags:
+  - settings
+---
+# The flag is off on a clean login, so Settings lists neither Currencies row nor their header.
+- runFlow: subflows/login_with_deeplink.yaml
+- runFlow: subflows/navigate_to_settings.yaml
+- assertNotVisible: "Create Your Own Currency"
+- assertNotVisible: "Currency Leaderboard"

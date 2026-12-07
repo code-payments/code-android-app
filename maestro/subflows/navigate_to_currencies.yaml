@@ -1,0 +1,11 @@
+appId: com.flipcash.app.android
+---
+# Money tab -> "N currencies" -> the currencies page. The Create Your Own Currency and Currency
+# Leaderboard tiles sit under the card stack there, and only once the account holds a currency.
+- runFlow: navigate_to_wallet.yaml
+- tapOn:
+    id: money_currencies
+- extendedWaitUntil:
+    visible:
+      id: currencies_token_card_stack
+    timeout: 8000

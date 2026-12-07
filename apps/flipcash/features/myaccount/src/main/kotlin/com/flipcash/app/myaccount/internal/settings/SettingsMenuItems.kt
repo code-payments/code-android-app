@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.CurrencyShortcut
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.menu.FullMenuItem
 import com.flipcash.app.menu.StaffMenuItem
@@ -62,26 +63,31 @@ internal data object TrustedWebsites : FullMenuItem<SettingsViewModel.Event>() {
 }
 
 /**
- * Group Money shell only, with [CurrencyLeaderboard]: the Money tab drops the wallet tiles that
- * opened both, so Currencies in Settings is their entry point there. Same glyph, label and route
- * as the tile.
+ * Create Your Own Currency, behind [FeatureFlag.CurrencySettingsRows], with [CurrencyLeaderboard]:
+ * both open from the tiles on the Currencies screen, and the flag lists them here too. Same glyph,
+ * label and route as the tile ([CurrencyShortcut.CreateCurrency]).
  */
-internal data object CreateCurrency : FullMenuItem<SettingsViewModel.Event>() {
+internal data object CreateCurrency : FullMenuItem<SettingsViewModel.Event>(
+    featureFlag = FeatureFlag.CurrencySettingsRows,
+) {
     override val icon: Painter
         @Composable get() = painterResource(CoreR.drawable.ic_coins_add)
     override val name: String
         @Composable get() = stringResource(CoreR.string.action_createYourOwnCurrency)
     override val action: SettingsViewModel.Event =
-        SettingsViewModel.Event.OpenScreen(AppRoute.Token.CurrencyCreator)
+        SettingsViewModel.Event.OpenScreen(CurrencyShortcut.CreateCurrency.route)
 }
 
-/** Group Money shell only; see [CreateCurrency]. */
-internal data object CurrencyLeaderboard : FullMenuItem<SettingsViewModel.Event>() {
+/** Behind [FeatureFlag.CurrencySettingsRows]; see [CreateCurrency]. */
+internal data object CurrencyLeaderboard : FullMenuItem<SettingsViewModel.Event>(
+    featureFlag = FeatureFlag.CurrencySettingsRows,
+) {
     override val icon: Painter
         @Composable get() = painterResource(CoreR.drawable.ic_globe)
     override val name: String
         @Composable get() = stringResource(CoreR.string.action_currencyLeaderboard)
-    override val action: SettingsViewModel.Event = SettingsViewModel.Event.OpenScreen(AppRoute.Token.Discovery)
+    override val action: SettingsViewModel.Event =
+        SettingsViewModel.Event.OpenScreen(CurrencyShortcut.Leaderboard.route)
 }
 
 internal data object BillCustomizer : FullMenuItem<SettingsViewModel.Event>() {

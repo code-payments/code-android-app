@@ -275,9 +275,9 @@ internal class SettingsViewModel @Inject constructor(
 
         /**
          * Biometrics drops out on hardware that can't offer it; Beta-badged rows need the beta
-         * unlock; flag-gated rows additionally
-         * need their flag switched on server-side. Bill
-         * Customizer stays out, as it did on the Advanced screen.
+         * unlock; flag-gated rows need their flag switched on (the Currencies rows wait on
+         * [com.flipcash.app.featureflags.FeatureFlag.CurrencySettingsRows]). A section left with
+         * no rows drops its header. Bill Customizer stays out, as it did on the Advanced screen.
          */
         internal fun buildSections(
             biometricsSupported: Boolean,

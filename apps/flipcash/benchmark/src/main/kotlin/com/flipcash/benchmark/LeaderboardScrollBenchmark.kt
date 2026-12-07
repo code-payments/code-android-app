@@ -52,13 +52,12 @@ class LeaderboardScrollBenchmark {
                 // that just loaded, not a return to the last iteration's scroll position.
                 killProcess()
                 startActivityAndWait()
-                // Group Money has no leaderboard tile on the wallet: it opens from the Money tab's
-                // profile button, then Settings (device must be signed in).
+                // The leaderboard is a tile on the currencies page: Money tab -> "N currencies"
+                // (device must be signed in and hold a currency).
                 device.wait(Until.findObject(By.res("nav_wallet")), TIMEOUT)?.click()
                 device.wait(Until.hasObject(By.res("wallet_content")), LIST_TIMEOUT)
-                tap(By.res("money_profile"))
-                tap(By.res("you-settings"))
-                tap(By.text(LEADERBOARD))
+                tap(By.res("money_currencies"))
+                tap(By.res(LEADERBOARD_TILE))
                 checkNotNull(device.wait(Until.findObject(By.res("discovery_leaderboard")), LIST_TIMEOUT)) {
                     "Leaderboard not shown"
                 }
@@ -91,6 +90,6 @@ class LeaderboardScrollBenchmark {
         private const val PACKAGE_NAME = "com.flipcash.app.android"
         private const val TIMEOUT = 5_000L
         private const val LIST_TIMEOUT = 15_000L
-        private const val LEADERBOARD = "Currency Leaderboard"
+        private const val LEADERBOARD_TILE = "wallet_tile_discover_currencies"
     }
 }
