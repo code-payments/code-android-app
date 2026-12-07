@@ -2,6 +2,7 @@ package com.flipcash.app.core.backup
 
 import com.flipcash.app.core.backup.AccessKeyFunding.Charge
 import com.flipcash.app.core.backup.AccessKeyFunding.Check
+import com.flipcash.app.core.backup.AccessKeyFunding.IntentStatus
 import com.flipcash.app.core.backup.AccessKeyFunding.Resolution
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -465,9 +466,18 @@ class AccessKeyBackupCoordinator(
 
     private suspend fun resolveHold(owner: String, generation: Int, asked: AccessKeyHoldRecord, until: Long?) {
         var hold = asked
-        val resolution = if (hold.paid || hold.charge != Charge.Authorized) {
-            // What the device saw settles it; the server can only say the same or "paid".
-            if (hold.paid) Resolution.Paid else Resolution.NotCharged
+        val resolution = if (hold.paid) {
+            Resolution.Paid
+        } else if (hold.charge != Charge.Authorized) {
+            // The device saw no charge, but the server's "paid" outranks it: the payment may have
+            // gone through another way. A server that can't be asked leaves what the device saw.
+            val facts = holdSource?.let { source -> fetch(until) { source.requestFacts(owner, hold.requestId) } }
+                ?: RequestFacts.Unknown
+            if (facts.intentStatus == IntentStatus.AlreadyPaid || facts.payerRecordPaid) {
+                Resolution.Paid
+            } else {
+                Resolution.NotCharged
+            }
         } else {
             val facts = holdSource?.let { source -> fetch(until) { source.requestFacts(owner, hold.requestId) } }
                 ?: RequestFacts.Unknown

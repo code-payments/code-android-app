@@ -1397,6 +1397,32 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
+    fun `step 3 - a declined charge on a request the server reports paid resolves paid`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.source.facts["r1"] = RequestFacts(IntentStatus.AlreadyPaid, payerRecordPaid = false, RequestState.Open)
+
+        hold.charged(AccessKeyFunding.Charge.Declined)
+
+        assertEquals(AccessKeyFunding.Resolution.Paid, rig.holds.of(owner).single().resolution)
+    }
+
+    @Test
+    fun `step 3 - a declined charge resolves not charged when the server can't be asked`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.source.factsFail = true
+
+        hold.charged(AccessKeyFunding.Charge.Declined)
+
+        assertEquals(AccessKeyFunding.Resolution.NotCharged, rig.holds.of(owner).single().resolution)
+    }
+
+    @Test
     fun `step 3 - a pending top-up is checked again at each resolve attempt`() = runTest {
         val rig = rig()
         rig.launch()
