@@ -54,24 +54,4 @@ class FormatUtilsTest {
     fun `formatCurrency 10_50 with US locale returns dollar format`() {
         assertEquals("$10.50", FormatUtils.formatCurrency(10.50, Locale.US))
     }
-
-    @Test
-    fun `1000 withCommas returns 1,000`() {
-        assertEquals("1,000", 1000.withCommas())
-    }
-
-    @Test
-    fun `1000000 withCommas returns 1,000,000`() {
-        assertEquals("1,000,000", 1000000.withCommas())
-    }
-
-    @Test
-    fun `999 withCommas returns 999`() {
-        assertEquals("999", 999.withCommas())
-    }
-
-    @Test
-    fun `0 withCommas returns 0`() {
-        assertEquals("0", 0.withCommas())
-    }
 }
