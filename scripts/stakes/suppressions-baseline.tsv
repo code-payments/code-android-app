@@ -1,0 +1,7 @@
+# id	regex	mode	count	files
+not_null_assert	!!	ratchet	131	**/*.kt,**/*.kts,**/*.java
+suppress	@Suppress\(	ratchet	67	**/*.kt,**/*.kts,**/*.java
+suppress_lint	@SuppressLint\b	ratchet	10	**/*.kt,**/*.kts,**/*.java
+lint_baseline	<issue\b	ratchet	39	**/lint-baseline.xml
+opt_in	@OptIn\(	report	161	**/*.kt,**/*.kts,**/*.java
+file_opt_in	@file:OptIn\(	report	10	**/*.kt,**/*.kts,**/*.java

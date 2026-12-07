@@ -1,0 +1,49 @@
+name: Stakes
+
+# Per-PR stakes from docs/gardener/stakes.md. Each job prints a stake block to the log; the script
+# also appends its markdown table to the step summary when GITHUB_STEP_SUMMARY is set.
+#
+# suppressions: fails the PR when a ratchet suppression count rises above the committed baseline.
+# fixtures: reports drift between the test-vectors copies and the orchestrator snapshot. Report
+#   mode until the first sync PR clears today's drift; then switch the flag to `--mode enforce`.
+
+on:
+  pull_request:
+    branches:
+      - code/cash
+
+permissions:
+  contents: read
+
+jobs:
+  stakes:
+    name: Suppression ratchet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      # Full history: the base ref must be present to compute the merge-base.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Suppression counts
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: >-
+          python3 -I scripts/stakes/suppressions.py
+          --baseline scripts/stakes/suppressions-baseline.tsv
+          --exclude-from scripts/stakes/suppressions-exclude.txt
+          --base-ref "origin/$BASE_REF"
+
+  fixtures:
+    name: Fixture drift
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fixture drift
+        run: >-
+          python3 -I scripts/stakes/fixture_manifest.py check
+          --manifest scripts/stakes/test-vectors.manifest
+          --mode report

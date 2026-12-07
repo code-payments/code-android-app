@@ -1,0 +1,5 @@
+# Android excludes from docs/gardener/stakes.md, Pattern sets.
+**/src/test/**
+**/src/*[Tt]est*/**
+**/build/**
+**/generated/**
