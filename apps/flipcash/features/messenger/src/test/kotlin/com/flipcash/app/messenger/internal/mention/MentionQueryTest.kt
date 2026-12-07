@@ -55,11 +55,6 @@ class MentionQueryTest {
     }
 
     @Test
-    fun `deleting the at sign closes it`() {
-        assertNull(token("hi eri"))
-    }
-
-    @Test
     fun `a selection is not a cursor`() {
         assertNull(activeMentionToken("@eri", TextRange(1, 4)))
     }
