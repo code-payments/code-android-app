@@ -170,6 +170,15 @@ class TokenCoordinator @Inject constructor(
         val balances: Map<Mint, Fiat> = holdings.mapValues { (_, holding) -> holding.value }
 
         /**
+         * Whether any holding is above zero raw quarks, whatever it is worth. A value restored from
+         * Room has no quarks, so its USD value stands in for them.
+         */
+        val holdsAnyQuarks: Boolean
+            get() = holdings.values.any { holding ->
+                holding.tokenQuarks?.let { it > 0 } ?: holding.value.isPositive
+            }
+
+        /**
          * Applies fetched accounts, each with the supply its metadata carried.
          *
          * That supply can be older than one the reserve stream already delivered. Neither source
@@ -355,6 +364,14 @@ class TokenCoordinator @Inject constructor(
      */
     val hasAnyBalance: Flow<Boolean> = _state
         .map { state -> state.balances.values.any { it.isPositive } }
+        .distinctUntilChanged()
+
+    /**
+     * Observable "does this account hold any raw quarks?": the Access Key funding latch (spec row
+     * 3h), where a holding worth less than one cent still counts. [hasAnyBalance] tests fiat value.
+     */
+    val holdsAnyQuarks: Flow<Boolean> = _state
+        .map { it.holdsAnyQuarks }
         .distinctUntilChanged()
 
     fun balanceForToken(token: Token): Fiat = _state.value.balances[token.address] ?: Fiat.Zero

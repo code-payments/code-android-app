@@ -51,7 +51,7 @@ class AccessKeyBackupSession @Inject constructor(
                     coordinator.open(owner)
                     if (owner != null) {
                         combine(
-                            tokenCoordinator.hasAnyBalance,
+                            tokenCoordinator.holdsAnyQuarks,
                             flags.observe(FeatureFlag.TreatAccessKeyBackupAsFunded),
                         ) { holdsBalance, treatAsFunded -> holdsBalance || treatAsFunded }
                             .collect { coordinator.balanceDidChange(it) }
