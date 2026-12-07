@@ -8,7 +8,7 @@ class AttachRowsTest {
     @Test
     fun allRowsInOrder() {
         assertEquals(
-            listOf(AttachRow.Cash, AttachRow.Camera, AttachRow.Photos),
+            listOf(AttachRow.Cash, AttachRow.Photos, AttachRow.Camera),
             attachRows(cashOffered = true, acceptsMedia = true, stagedCount = 0),
         )
     }
@@ -24,7 +24,7 @@ class AttachRowsTest {
     @Test
     fun cashRowHiddenWithoutCash() {
         assertEquals(
-            listOf(AttachRow.Camera, AttachRow.Photos),
+            listOf(AttachRow.Photos, AttachRow.Camera),
             attachRows(cashOffered = false, acceptsMedia = true, stagedCount = 3),
         )
     }
