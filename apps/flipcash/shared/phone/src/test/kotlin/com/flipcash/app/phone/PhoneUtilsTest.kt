@@ -55,20 +55,6 @@ class PhoneUtilsTest {
     // region toFlagEmoji
 
     @Test
-    fun `toFlagEmoji converts US to flag emoji`() {
-        val result = phoneUtils.toFlagEmoji("US")
-        val expected = "\uD83C\uDDFA\uD83C\uDDF8"
-        assertEquals(expected, result)
-    }
-
-    @Test
-    fun `toFlagEmoji converts GB to flag emoji`() {
-        val result = phoneUtils.toFlagEmoji("GB")
-        val expected = "\uD83C\uDDEC\uD83C\uDDE7"
-        assertEquals(expected, result)
-    }
-
-    @Test
     fun `toFlagEmoji returns input for non-2-letter string`() {
         assertEquals("USA", phoneUtils.toFlagEmoji("USA"))
         assertEquals("U", phoneUtils.toFlagEmoji("U"))

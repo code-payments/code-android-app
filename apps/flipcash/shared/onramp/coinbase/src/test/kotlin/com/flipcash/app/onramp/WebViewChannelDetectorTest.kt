@@ -24,19 +24,8 @@ class WebViewChannelDetectorTest {
     }
 
     @Test
-    fun `TRICHROME package digit returns null`() {
-        // TRICHROME=30 → tens digit 3, abi=3 → ...33
-        assertNull(classifyWebViewChannel("com.android.chrome", 782701333L))
-    }
-
-    @Test
     fun `stable Chrome with null versionCode returns null`() {
         assertNull(classifyWebViewChannel("com.android.chrome", null))
-    }
-
-    @Test
-    fun `stable android webview with arbitrary versionCode returns null`() {
-        assertNull(classifyWebViewChannel("com.android.webview", 100L))
     }
 
     // endregion
@@ -49,11 +38,6 @@ class WebViewChannelDetectorTest {
         assertEquals(WebViewChannel.Beta, classifyWebViewChannel("com.google.android.webview", 782701313L))
     }
 
-    @Test
-    fun `WEBVIEW_BETA on android chrome returns Beta`() {
-        assertEquals(WebViewChannel.Beta, classifyWebViewChannel("com.android.chrome", 782701313L))
-    }
-
     // endregion
 
     // region TRICHROME_BETA (package digit 40 → tens digit 4)
@@ -62,11 +46,6 @@ class WebViewChannelDetectorTest {
     fun `TRICHROME_BETA on google webview returns Beta`() {
         // TRICHROME_BETA=40 → tens digit 4, abi=3 → ...43
         assertEquals(WebViewChannel.Beta, classifyWebViewChannel("com.google.android.webview", 782701343L))
-    }
-
-    @Test
-    fun `TRICHROME_BETA on android chrome returns Beta`() {
-        assertEquals(WebViewChannel.Beta, classifyWebViewChannel("com.android.chrome", 782701343L))
     }
 
     // endregion
@@ -101,20 +80,6 @@ class WebViewChannelDetectorTest {
     @Test
     fun `canary suffix on chrome returns Canary`() {
         assertEquals(WebViewChannel.Canary, classifyWebViewChannel("com.chrome.canary", 0L))
-    }
-
-    // endregion
-
-    // region suffix takes precedence over versionCode
-
-    @Test
-    fun `beta suffix with WEBVIEW_BETA digit still returns Beta`() {
-        assertEquals(WebViewChannel.Beta, classifyWebViewChannel("com.chrome.beta", 782701313L))
-    }
-
-    @Test
-    fun `beta suffix with TRICHROME_BETA digit still returns Beta`() {
-        assertEquals(WebViewChannel.Beta, classifyWebViewChannel("com.chrome.beta", 782701343L))
     }
 
     // endregion

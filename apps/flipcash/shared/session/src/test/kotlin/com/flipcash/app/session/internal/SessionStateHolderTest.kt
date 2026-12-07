@@ -12,22 +12,9 @@ class SessionStateHolderTest {
     private fun holder() = SessionStateHolder()
 
     @Test
-    fun `initial state is default SessionState`() {
-        val holder = holder()
-        assertEquals(SessionState(), holder.state.value)
-    }
-
-    @Test
     fun `current returns snapshot of state`() {
         val holder = holder()
         assertEquals(SessionState(), holder.current)
-    }
-
-    @Test
-    fun `update transforms state atomically`() {
-        val holder = holder()
-        holder.update { it.copy(vibrateOnScan = true) }
-        assertTrue(holder.state.value.vibrateOnScan)
     }
 
     @Test

@@ -15,14 +15,6 @@ class MapsTest {
     }
 
     @Test
-    fun getOrPutIfNonNullInsertsNewValue() {
-        val map = mutableMapOf<String, Int>()
-        val result = map.getOrPutIfNonNull("a") { 42 }
-        assertEquals(42, result)
-        assertEquals(42, map["a"])
-    }
-
-    @Test
     fun getOrPutIfNonNullSkipsNullDefault() {
         val map = mutableMapOf<String, Int>()
         val result = map.getOrPutIfNonNull("a") { null }

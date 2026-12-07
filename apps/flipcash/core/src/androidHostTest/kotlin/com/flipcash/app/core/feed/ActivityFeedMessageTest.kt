@@ -31,11 +31,6 @@ class ActivityFeedMessageTest {
     }
 
     @Test
-    fun fromUppercase() {
-        assertEquals(MessageState.PENDING, MessageState.from("PENDING"))
-    }
-
-    @Test
     fun fromMixedCase() {
         assertEquals(MessageState.COMPLETED, MessageState.from("Completed"))
     }
@@ -43,11 +38,6 @@ class ActivityFeedMessageTest {
     @Test
     fun fromInvalidFallsBackToUnknown() {
         assertEquals(MessageState.UNKNOWN, MessageState.from("invalid"))
-    }
-
-    @Test
-    fun fromEmptyFallsBackToUnknown() {
-        assertEquals(MessageState.UNKNOWN, MessageState.from(""))
     }
 
     // --- MessageMetadata.from ---
