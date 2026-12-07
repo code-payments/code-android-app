@@ -30,6 +30,11 @@ internal class PlanTrace(
     val minimum: Long,
     /** Every held balance, before those under [minimum] are left out. */
     val held: List<FundingBalance>,
+    /**
+     * Sources the plan leaves out because none of their legs would clear the minimum or the
+     * quarks held: found by funding's checks, and kept for the sheet's plan.
+     */
+    val excluded: List<FundingBalance>,
     val plan: CollectionFundingPlan,
     /** What the paying balance and the legs of at least [minimum] leave of [amount]. */
     val uncoveredMicros: Long,
@@ -39,18 +44,19 @@ internal class PlanTrace(
     /** A currency's symbol by mint, for [detailedLine]; never an address. */
     val symbolOf: (String) -> String,
 ) : FundingTrace {
-    val leftOut: List<FundingBalance> get() = held.filter { it.fiatMicros < minimum }
+    /** Balances under [minimum] the plan leaves out; the paying balance counts at any size. */
+    val leftOut: List<FundingBalance> get() = held.filter { it.id != paying && it.fiatMicros < minimum }
 
     override fun aggregateLine(): String {
         val verdict = if (plan.payableWithoutTopUp) "payable" else "short"
         return "collection plan ($where): sources ${held.size}, left out under the minimum ${leftOut.size}" +
-            ", legs ${plan.legs.size}, skipped ${skipped.size}, raised ${raised.size}" +
+            ", excluded ${excluded.size}, legs ${plan.legs.size}, skipped ${skipped.size}, raised ${raised.size}" +
             ", source holds less ${belowMinimum.size}; $verdict"
     }
 
     /**
-     * Each held balance with its fiatMicros, those left out under the minimum, each leg's
-     * soldMicros, and the legs under the minimum skipped or raised and why.
+     * Each held balance with its fiatMicros, those left out under the minimum or excluded, each
+     * leg's soldMicros, and the legs under the minimum skipped or raised and why.
      */
     override fun detailedLine(): String {
         fun List<Pair<String, Long>>.listed() =
@@ -68,6 +74,7 @@ internal class PlanTrace(
         return "collection plan ($where): ${amount.quarks} ${amount.currencyCode} in ${symbolOf(paying)}," +
             " minimum $minimum; sources ${held.map { it.id to it.fiatMicros }.listed()}" +
             "; left out under the minimum: ${leftOut.map { it.id to it.fiatMicros }.listed()}" +
+            "; excluded: ${excluded.map { it.id to it.fiatMicros }.listed()}" +
             "; legs ${plan.legs.sold()}$small; $verdict"
     }
 }

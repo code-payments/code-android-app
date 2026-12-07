@@ -105,11 +105,18 @@ class CollectionFunder @Inject constructor(
      * Makes [owner]'s [paying] balance cover [amount] (in the request's currency). Fails with
      * [CollectionFundingError.Short] when it would take adding money, and runs no leg then.
      *
-     * Plans once from the balances as fetched and runs that plan's legs, each once. The plan leaves
-     * out any balance under the server's minimum transfer (one unit of [amount]'s currency), as
-     * the sheet's plan does. A leg under that minimum is sent as [legSends] decides: skipped when
-     * the payment doesn't need it, else raised to the minimum. A plan with no conversion returns
-     * at once.
+     * Plans from the balances as fetched and runs one plan's legs, each once. The plan leaves out
+     * any balance under the server's minimum transfer (one unit of [amount]'s currency) except the
+     * paying one, as the sheet's plan does. A leg under that minimum is sent as [legSends] decides:
+     * skipped when the payment doesn't need it, else raised to the minimum. A plan with no
+     * conversion returns at once.
+     *
+     * Before any leg is kept or submitted, [preflight] prices every leg the way the server will
+     * check it. A source none of whose legs can clear is excluded and the plan made again without
+     * it, until every leg clears or the plan is short. So a leg the server would refuse fails
+     * funding with [CollectionFundingError.Short] before any money moves, never after the legs
+     * before it ran. The sources excluded are kept for [plan], so the sheet shows the payment
+     * short too. A pricing failure other than one under the minimum stops funding before any leg.
      *
      * After the legs, [awaitPayable] checks that [amount] prices whole in [paying], as the payment
      * will price it, re-reading the balances until it does. It never plans or starts another leg;
@@ -117,31 +124,183 @@ class CollectionFunder @Inject constructor(
      * [CollectionFundingError.ConversionPending] and the next tap plans afresh.
      */
     suspend fun fund(requestId: ID, amount: Fiat, paying: Token, owner: AccountCluster): Result<Unit> =
-        mutex.withLock {
-            val created = settleStarted(requestId, owner).getOrElse { return@withLock Result.failure(it) }
-            refreshBalances()
-            val rate = exchange.rateFor(amount.currencyCode)
-                ?: return@withLock Result.failure(ComputeVerifiedFiatError.StaleRate())
-            val minimum = minimumTransferMicros(amount.currencyCode)
-            val held = planner.heldBalances(rate)
-            val balances = transferable(held, minimum)
+        mutex.withLock { fundLocked(requestId, amount, paying, owner) }
+
+    private suspend fun fundLocked(requestId: ID, amount: Fiat, paying: Token, owner: AccountCluster): Result<Unit> {
+        val created = settleStarted(requestId, owner).getOrElse { return Result.failure(it) }
+        refreshBalances()
+        val rate = exchange.rateFor(amount.currencyCode)
+            ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
+        val minimum = minimumTransferMicros(amount.currencyCode)
+        val held = planner.heldBalances(rate)
+        val transferable = transferable(held, minimum, paying.address.base58())
+        val excluded = mutableListOf<FundingBalance>()
+        // Each leg is priced once per amount: a plan made again sends the other legs unchanged.
+        val checked = mutableMapOf<Pair<String, Long>, LegSend?>()
+        // Each pass excludes a source or returns, so there are at most as many passes as sources.
+        while (true) {
+            val balances = transferable.filter { balance -> excluded.none { it.id == balance.id } }
             val plan = planner.plan(amount, paying.address, balances, rate)
             val sends = legSends(plan, amount.quarks, balances, minimum)
-            logTrace(planTrace("pay", amount, paying.address.base58(), minimum, held, plan, sends))
+            logTrace(planTrace("pay", amount, paying.address.base58(), minimum, held, excluded.toList(), plan, sends))
             // A short plan's legs describe the payment after a top-up, so none of them runs.
-            if (!plan.payableWithoutTopUp) return@withLock Result.failure(CollectionFundingError.Short(plan))
+            if (!plan.payableWithoutTopUp) {
+                remember(requestId, amount, paying.address, excluded)
+                return Result.failure(CollectionFundingError.Short(plan))
+            }
             // Anything still kept (never seen, or CREATED) is left for paying to clear: a swap
             // whose funding may yet land must not lose its ids to a later retry.
-            if (plan.legs.none { it.conversion }) return@withLock Result.success(Unit)
-            if (sends.belowMinimum.isNotEmpty()) {
-                return@withLock Result.failure(ComputeVerifiedFiatError.AmountBelowMinimum())
+            if (plan.legs.none { it.conversion }) {
+                remember(requestId, amount, paying.address, excluded)
+                return Result.success(Unit)
             }
+            // A needed leg whose source holds under the minimum can't run, so its source goes.
+            sends.belowMinimum.firstOrNull()?.let { leg ->
+                excluded += balances.first { it.id == leg.source }
+                continue
+            }
+            val ready = mutableListOf<LegSend>()
+            var failed: FundingBalance? = null
             for (leg in sends.send) {
-                runLeg(requestId, leg, paying, balances, rate, owner, created)
-                    .onFailure { return@withLock Result.failure(it) }
+                val source = balances.first { it.id == leg.source }
+                val key = leg.source to leg.soldMicros
+                val send = if (key in checked) {
+                    checked[key]
+                } else {
+                    preflight(leg, source, rate, minimum).getOrElse { return Result.failure(it) }
+                        .also { checked[key] = it }
+                }
+                if (send == null) {
+                    failed = source
+                    break
+                }
+                ready += send
             }
-            awaitPayable(amount, paying, minimum)
+            if (failed != null) {
+                excluded += failed
+                continue
+            }
+            remember(requestId, amount, paying.address, excluded)
+            for (send in ready) {
+                runLeg(requestId, send, paying, rate, minimum, owner, created)
+                    .onFailure { return Result.failure(it) }
+            }
+            return awaitPayable(amount, paying, minimum)
         }
+    }
+
+    /** A leg as [preflight] found it clears: [leg] as it is sent, selling every quark held when it [drains]. */
+    private class LegSend(val leg: FundingLeg, val drains: Boolean)
+
+    /**
+     * Prices [leg] as the server will check it: its signed value must reach [minimum] and its
+     * quarks must not exceed those held. Returns how to send it, or null when no form of it
+     * clears, so its [source] is excluded:
+     * - A leg selling all of [source] drains it, selling every quark held.
+     * - A leg priced at more quarks than are held (a balance read ahead of the chain) drains
+     *   instead, when what is held is worth the leg to within half of [minimum].
+     * - A leg whose signed value lands under [minimum] (a curve can sign a micro under what was
+     *   asked) is raised once, by the shortfall's share plus a hundredth of [minimum], its fee
+     *   scaled with it. Dollars legs are raised too: their signed value is checked the same way.
+     *
+     * Only pricing that comes back under the minimum is a null; any other failure is returned.
+     * A drain whose held quarks can't be read fails with [CollectionFundingError.Unsettled].
+     */
+    private suspend fun preflight(leg: FundingLeg, source: FundingBalance, rate: Rate, minimum: Long): Result<LegSend?> {
+        val from = tokenCoordinator.cachedToken(Mint(leg.source))
+            ?: return Result.failure(CollectionFundingError.UnknownCurrency())
+        var candidate = leg
+        repeat(PREFLIGHT_ATTEMPTS) { attempt ->
+            if (candidate.soldMicros >= source.fiatMicros) return drain(candidate, from, rate, minimum, standIn = false)
+            val priced = bounded("pricing a conversion") {
+                verifiedFiatCalculator.compute(
+                    amount = Fiat(candidate.soldMicros, rate.currency),
+                    token = from,
+                    balance = tokenCoordinator.balanceForToken(from),
+                    rate = rate,
+                )
+            }.getOrElse { error ->
+                if (error is ComputeVerifiedFiatError.AmountBelowMinimum) return Result.success(null)
+                return Result.failure(error)
+            }
+            // Unknown while the wallet holds only a value for it (restored, not yet fetched):
+            // the server then checks the quarks alone.
+            val held = heldQuarks(from).getOrElse { return Result.failure(it) }
+            if (held != null && priced.localFiat.underlyingTokenAmount.quarks > held) {
+                return drain(candidate, from, rate, minimum, standIn = true)
+            }
+            val native = priced.localFiat.nativeAmount.quarks
+            if (native >= minimum) return Result.success(LegSend(candidate, drains = false))
+            if (attempt == PREFLIGHT_ATTEMPTS - 1 || native <= 0L) return Result.success(null)
+            val sold = ceilDiv(candidate.soldMicros * minimum, native) + minimum / 100
+            val fee = candidate.feeMicros * sold / candidate.soldMicros
+            candidate = candidate.copy(soldMicros = sold, feeMicros = fee, deliveredMicros = sold - fee)
+        }
+        return Result.success(null)
+    }
+
+    /**
+     * [leg] sold as every quark of [from] held, or null when that signs under [minimum]. A
+     * [standIn] drain replaces a leg priced at more quarks than are held, so it must also be worth
+     * the leg to within half of [minimum], or the plan would count on value that isn't there.
+     */
+    private suspend fun drain(leg: FundingLeg, from: Token, rate: Rate, minimum: Long, standIn: Boolean): Result<LegSend?> {
+        val priced = priceDrain(leg, from, rate).getOrElse { error ->
+            if (error is ComputeVerifiedFiatError.AmountBelowMinimum) return Result.success(null)
+            return Result.failure(error)
+        }
+        val native = priced.localFiat.nativeAmount.quarks
+        val clears = native >= minimum && (!standIn || native >= leg.soldMicros - minimum / 2)
+        return Result.success(if (clears) LegSend(leg, drains = true) else null)
+    }
+
+    /**
+     * Every quark of [from] held, priced as the server signs it. Dollars' quarks are its micros,
+     * so a Dollars [leg] is priced as it is, capped at the balance.
+     */
+    private suspend fun priceDrain(leg: FundingLeg, from: Token, rate: Rate): Result<VerifiedFiat> {
+        if (from.address == Mint.usdf) return price(leg, from, drains = false, rate)
+        val quarks = heldQuarks(from).getOrElse { return Result.failure(it) }
+            ?: return Result.failure(CollectionFundingError.Unsettled())
+        return bounded("pricing a conversion") { verifiedFiatCalculator.computeForQuarks(quarks, from, rate) }
+    }
+
+    /**
+     * The quarks of [from] on chain, or null while the wallet holds only a value for it. Dollars'
+     * quarks are its micros, so its balance is what it holds.
+     */
+    private suspend fun heldQuarks(from: Token): Result<Long?> {
+        if (from.address == Mint.usdf) return Result.success(tokenCoordinator.balanceForToken(from).quarks)
+        return bounded("reading held quarks") { Result.success(tokenCoordinator.heldQuarksForToken(from.address).first()) }
+    }
+
+    /** The sources [fund] last excluded for a request, for [plan] to leave out as well. */
+    private class Excluded(
+        val requestId: ID,
+        val amount: Fiat,
+        val paying: Mint,
+        /** Each excluded source's fiatMicros when it was excluded, by id. */
+        val sources: Map<String, Long>,
+    )
+
+    @Volatile
+    private var excludedSources: Excluded? = null
+
+    /** Keeps [excluded] for [plan], replacing what an earlier attempt kept; none clears it. */
+    private fun remember(requestId: ID, amount: Fiat, paying: Mint, excluded: List<FundingBalance>) {
+        excludedSources = if (excluded.isEmpty()) null else {
+            Excluded(requestId, amount, paying, excluded.associate { it.id to it.fiatMicros })
+        }
+    }
+
+    /**
+     * The sources [plan] leaves out for [amount] in [paying]: those funding excluded for it, while
+     * each holds no more than it did then. A source that has grown is planned again.
+     */
+    private fun excludedFor(amount: Fiat, paying: Mint, balances: List<FundingBalance>): List<FundingBalance> {
+        val kept = excludedSources?.takeIf { it.amount == amount && it.paying == paying } ?: return emptyList()
+        return balances.filter { balance -> kept.sources[balance.id]?.let { balance.fiatMicros <= it } == true }
+    }
 
     /** [plan]'s conversions as [legSends] sends them. */
     private class LegSends(
@@ -209,6 +368,7 @@ class CollectionFunder @Inject constructor(
         paying: String,
         minimum: Long,
         held: List<FundingBalance>,
+        excluded: List<FundingBalance>,
         plan: CollectionFundingPlan,
         sends: LegSends,
     ): PlanTrace {
@@ -223,6 +383,7 @@ class CollectionFunder @Inject constructor(
             paying = paying,
             minimum = minimum,
             held = held,
+            excluded = excluded,
             plan = plan,
             uncoveredMicros = sends.uncoveredMicros,
             skipped = sends.skipped,
@@ -360,12 +521,20 @@ class CollectionFunder @Inject constructor(
 
     /** The collection was paid in [paying]: its kept legs go, and [paying] is the next default. */
     suspend fun paid(requestId: ID, paying: Token) {
+        forgetExcluded(requestId)
         store.clear(requestId)
         store.setLastPaid(paying.address)
     }
 
     /** Nothing is left to pay into [requestId], so nothing kept for it can be needed. */
-    suspend fun forget(requestId: ID) = store.clear(requestId)
+    suspend fun forget(requestId: ID) {
+        forgetExcluded(requestId)
+        store.clear(requestId)
+    }
+
+    private fun forgetExcluded(requestId: ID) {
+        if (excludedSources?.requestId == requestId) excludedSources = null
+    }
 
     /** The last plan line the sheet logged: it plans again on every balance update. */
     @Volatile
@@ -374,14 +543,21 @@ class CollectionFunder @Inject constructor(
     /**
      * How [amount] would be paid in [paying] from the balances as they stand; null with no rate.
      * Each plan that differs from the last one is logged.
+     *
+     * The sheet doesn't price legs, so it leaves out the sources [fund] last excluded for the same
+     * amount and currency, while each holds no more than it did then: after a funding attempt
+     * found the payment short, the sheet shows it short as well.
      */
     fun plan(amount: Fiat, paying: Mint): CollectionFundingPlan? {
         val rate = exchange.rateFor(amount.currencyCode) ?: return null
         val minimum = minimumTransferMicros(amount.currencyCode)
         val held = planner.heldBalances(rate)
-        val balances = transferable(held, minimum)
+        val transferable = transferable(held, minimum, paying.base58())
+        val excluded = excludedFor(amount, paying, transferable)
+        val balances = transferable - excluded.toSet()
         val plan = planner.plan(amount, paying, balances, rate)
-        val trace = planTrace("sheet", amount, paying.base58(), minimum, held, plan, legSends(plan, amount.quarks, balances, minimum))
+        val sends = legSends(plan, amount.quarks, balances, minimum)
+        val trace = planTrace("sheet", amount, paying.base58(), minimum, held, excluded, plan, sends)
         val line = trace.line(detailedTrace)
         if (line != lastSheetLine) {
             lastSheetLine = line
@@ -467,15 +643,22 @@ class CollectionFunder @Inject constructor(
             if (reached && target == SwapState.FINALIZED) SettleOutcome.Landed else SettleOutcome.Ended
         }
 
+    /**
+     * Runs [send]'s leg once. A kept swap still CREATED is funded as the server recorded it.
+     * Otherwise the leg is priced again first, so its verified state is fresh when submitted, and
+     * kept only once that price clears [minimum]: a leg that prices under it fails with
+     * [ComputeVerifiedFiatError.AmountBelowMinimum] and leaves nothing kept.
+     */
     private suspend fun runLeg(
         requestId: ID,
-        leg: FundingLeg,
+        send: LegSend,
         paying: Token,
-        balances: List<FundingBalance>,
         rate: Rate,
+        minimum: Long,
         owner: AccountCluster,
         created: Set<SwapId>,
     ): Result<Unit> {
+        val leg = send.leg
         val from = tokenCoordinator.cachedToken(Mint(leg.source))
             ?: return Result.failure(CollectionFundingError.UnknownCurrency())
         var kept = store.legs(requestId).firstOrNull { it.from == from.address && it.to == paying.address }
@@ -489,6 +672,10 @@ class CollectionFunder @Inject constructor(
                 }
             }
         }
+        val amount = price(leg, from, send.drains, rate).getOrElse { return Result.failure(it) }
+        if (amount.localFiat.nativeAmount.quarks < minimum) {
+            return Result.failure(ComputeVerifiedFiatError.AmountBelowMinimum())
+        }
         val record = kept
             ?: FundingLegRecord(
                 from = from.address,
@@ -496,9 +683,6 @@ class CollectionFunder @Inject constructor(
                 swapId = SwapId.generate(),
                 fundingIntentId = PublicKey.generate().bytes,
             ).also { store.put(requestId, it) }
-        val held = balances.first { it.id == leg.source }
-        val amount = price(leg, from, drains = leg.soldMicros >= held.fiatMicros, rate)
-            .getOrElse { return Result.failure(it) }
         val source = SwapFundingSource.SubmitIntent(record.fundingIntentId)
         val submitted = bounded("submitting a conversion") {
             when {
@@ -588,24 +772,20 @@ class CollectionFunder @Inject constructor(
         get() = this is SwapError.Terminal
 
     /**
-     * The amount [leg] sells, in [from]. A drained leg sells every quark held rather than the
-     * quarks its fiat value prices to, which can land a few quarks short and leave dust.
+     * The amount [leg] sells, in [from]. A leg that [drains] sells every quark held, priced as
+     * those quarks, rather than the quarks its fiat value prices to, which can land a few quarks
+     * short and leave dust.
      */
     private suspend fun price(leg: FundingLeg, from: Token, drains: Boolean, rate: Rate): Result<VerifiedFiat> {
-        val priced = bounded("pricing a conversion") {
+        if (drains) return priceDrain(leg, from, rate)
+        return bounded("pricing a conversion") {
             verifiedFiatCalculator.compute(
                 amount = Fiat(leg.soldMicros, rate.currency),
                 token = from,
                 balance = tokenCoordinator.balanceForToken(from),
                 rate = rate,
             )
-        }.getOrElse { return Result.failure(it) }
-        if (!drains || from.address == Mint.usdf) return Result.success(priced)
-        val quarks = tokenCoordinator.heldQuarksForToken(from.address).first()
-            ?: return Result.failure(CollectionFundingError.Unsettled())
-        return Result.success(
-            priced.copy(localFiat = priced.localFiat.copy(underlyingTokenAmount = Fiat(quarks, CurrencyCode.USD))),
-        )
+        }
     }
 
     /**
@@ -645,6 +825,11 @@ class CollectionFunder @Inject constructor(
 
         /** [TransactionOperations.pollSwapForState]'s default attempts times its interval. */
         val POLL_BUDGET = 90.seconds
+
+        /** How many prices [preflight] tries for a leg: as planned, then raised once. */
+        const val PREFLIGHT_ATTEMPTS = 2
+
+        fun ceilDiv(a: Long, b: Long): Long = -Math.floorDiv(-a, b)
     }
 }
 
