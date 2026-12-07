@@ -628,9 +628,14 @@ class AccessKeyBackupCoordinatorTest {
         /** Every call suspends until cancelled, as a wedged disk would. */
         var hang = false
 
+        /** Holds a read open after it has looked, so the answer it returns is already out of date. */
+        var readGate: CompletableDeferred<Unit>? = null
+
         override suspend fun holds(owner: String): List<AccessKeyHoldRecord> {
             if (hang) awaitCancellation()
-            return stored[owner].orEmpty().values.toList()
+            val snapshot = stored[owner].orEmpty().values.toList()
+            readGate?.await()
+            return snapshot
         }
 
         override suspend fun putHold(owner: String, hold: AccessKeyHoldRecord) {
@@ -1565,6 +1570,80 @@ class AccessKeyBackupCoordinatorTest {
         rig.holds.hang = false
         rig.coordinator.appDidBecomeActive()
         runCurrent()
+        assertTrue(rig.held)
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+    }
+
+    @Test
+    fun `a balance that arrived while the record read failed latches when a foreground read succeeds`() = runTest {
+        val rig = rig()
+        val gate = CompletableDeferred<Unit>().also { rig.store.readGates[owner] = it }
+        val opening = async { rig.launch() }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertTrue(opening.isCompleted)
+        assertFalse(rig.coordinator.state.value.isLoaded)
+        rig.coordinator.balanceDidChange(holdsBalance = true) // dropped: the account is unloaded
+
+        gate.complete(Unit)
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `a hold begun while the holds load is read is not replaced by that read`() = runTest {
+        val rig = rig()
+        val gate = CompletableDeferred<Unit>().also { rig.holds.readGate = it }
+        val opening = async { rig.launch() }
+        runCurrent()
+
+        assertNotNull(rig.coordinator.beginHold("r1")) // the read has already looked, and saw none
+        gate.complete(Unit)
+        opening.await()
+        runCurrent()
+        rig.coordinator.balanceDidChange(holdsBalance = true)
+
+        assertTrue(rig.held)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+    }
+
+    @Test
+    fun `a hold the store missed survives an account switch and is stored at the next foreground`() = runTest {
+        val rig = rig()
+        rig.store.records["other"] = AccessKeyBackupRecord.Required
+        rig.launch()
+        rig.holds.hang = true
+        val begun = async { rig.coordinator.beginHold("r1") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertNotNull(begun.await())
+        assertTrue(rig.holds.of(owner).isEmpty())
+
+        rig.holds.hang = false
+        rig.coordinator.open("other")
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(listOf("r1"), rig.holds.of(owner).map { it.requestId })
+    }
+
+    @Test
+    fun `a hold the store missed is back when its account reopens`() = runTest {
+        val rig = rig()
+        rig.store.records["other"] = AccessKeyBackupRecord.Required
+        rig.launch()
+        rig.holds.hang = true
+        val begun = async { rig.coordinator.beginHold("r1") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertNotNull(begun.await())
+
+        rig.holds.hang = false
+        rig.coordinator.open("other")
+        rig.coordinator.open(owner)
+        runCurrent()
+
         assertTrue(rig.held)
         rig.coordinator.balanceDidChange(holdsBalance = true)
         assertEquals(AccessKeyBackupRecord.Required, rig.record)

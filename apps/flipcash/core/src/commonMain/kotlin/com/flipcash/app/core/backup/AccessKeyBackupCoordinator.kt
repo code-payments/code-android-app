@@ -173,6 +173,17 @@ class AccessKeyBackupCoordinator(
 
     /** Which handle may move each request's hold; an older one is stale. */
     private val handles = mutableMapOf<String, Long>()
+
+    /**
+     * Holds the store hasn't taken, kept per account across a switch: a hold, or null for one whose
+     * removal is owed. They are stored at the next foreground, and come back when their account
+     * reopens. Guarded by [holdLock].
+     */
+    private val parkedHolds = mutableMapOf<String, MutableMap<String, AccessKeyHoldRecord?>>()
+
+    /** The last balance report for the open account; a load that lands after it applies it. */
+    @Volatile
+    private var latestHoldsBalance = false
     private var deadline: Job? = null
     private var tail: Job? = null
 
@@ -193,29 +204,41 @@ class AccessKeyBackupCoordinator(
      * loaded, since the launch's `onStart` can beat the read.
      */
     suspend fun open(owner: String?) {
-        val generation = _state.updateAndGet {
-            it.copy(
-                generation = it.generation + 1,
-                owner = owner,
-                record = null,
-                isLoaded = owner == null,
-                isLoadFailed = false,
-                isPresenting = false,
-                isAwaitingForegroundAfterPrompt = false,
-                isForegroundArmed = it.isForegroundArmed && (it.owner == null || it.owner == owner),
-                holds = emptyList(),
-                holdEpoch = it.holdEpoch + 1,
-                isHoldCheckOwed = false,
-                unsavedHolds = emptySet(),
-            )
-        }.generation
-        holdLock.withLock {
+        // The switch and the handles it ends change together, so a hold begun for the new account
+        // between the two can't have its handle cleared.
+        val generation = holdLock.withLock {
+            val previous = _state.value
+            previous.owner?.let { park(it, previous) }
             handles.clear()
             deadline?.cancel()
             tail?.cancel()
+            latestHoldsBalance = false
+            _state.updateAndGet {
+                it.copy(
+                    generation = it.generation + 1,
+                    owner = owner,
+                    record = null,
+                    isLoaded = owner == null,
+                    isLoadFailed = false,
+                    isPresenting = false,
+                    isAwaitingForegroundAfterPrompt = false,
+                    isForegroundArmed = it.isForegroundArmed && (it.owner == null || it.owner == owner),
+                    holds = emptyList(),
+                    holdEpoch = it.holdEpoch + 1,
+                    isHoldCheckOwed = false,
+                    unsavedHolds = emptySet(),
+                )
+            }.generation
         }
         if (owner == null) return
         load(owner, generation)
+    }
+
+    /** Keeps [state]'s unsaved holds for [owner], to store at the next foreground. Call under [holdLock]. */
+    private fun park(owner: String, state: State) {
+        if (state.unsavedHolds.isEmpty()) return
+        val kept = parkedHolds.getOrPut(owner) { mutableMapOf() }
+        state.unsavedHolds.forEach { id -> kept[id] = state.holds.firstOrNull { it.requestId == id } }
     }
 
     /**
@@ -234,25 +257,47 @@ class AccessKeyBackupCoordinator(
         }
         // A backup this process recorded stands, though its write hasn't landed yet.
         val unsaved = owner in unsavedBackups.value && record.value?.needsBackup == true
+        val parked = holdLock.withLock { parkedHolds[owner].orEmpty().toMap() }
         var opened = false
-        _state.update {
+        val loaded = _state.updateAndGet {
             opened = it.generation == generation
             if (!opened) {
                 it
             } else {
+                // A hold begun while this read was in flight is newer than the read, and one the
+                // store missed before a switch is newer than the store.
+                val merged = mergeHolds(holds, parked, it.holds)
                 evaluate(
                     it.copy(
                         record = if (unsaved) AccessKeyBackupRecord.BackedUp else record.value,
                         isLoaded = true,
                         isLoadFailed = false,
-                        holds = holds,
-                        isHoldCheckOwed = holds.isNotEmpty() && holds.none(AccessKeyHoldRecord::isOpen),
+                        holds = merged,
+                        isHoldCheckOwed = merged.isNotEmpty() && merged.none(AccessKeyHoldRecord::isOpen),
+                        unsavedHolds = it.unsavedHolds + parked.keys,
                     ),
                 )
             }
         }
-        if (opened && unsaved) scope.launch { saveBackup(owner) }
-        if (opened && holds.isNotEmpty()) scope.launch { settleHolds() }
+        if (!opened) return
+        if (parked.isNotEmpty()) holdLock.withLock { parkedHolds.remove(owner) }
+        if (unsaved) scope.launch { saveBackup(owner) }
+        if (loaded.holds.isNotEmpty()) scope.launch { settleHolds() }
+        // A balance reported while the account was unloaded was dropped, and the feed won't repeat it.
+        if (latestHoldsBalance) balanceDidChange(holdsBalance = true)
+    }
+
+    /** [stored] with [parked] and then [inMemory] laid over it by request id; a null parked entry removes. */
+    private fun mergeHolds(
+        stored: List<AccessKeyHoldRecord>,
+        parked: Map<String, AccessKeyHoldRecord?>,
+        inMemory: List<AccessKeyHoldRecord>,
+    ): List<AccessKeyHoldRecord> {
+        val byId = LinkedHashMap<String, AccessKeyHoldRecord>()
+        stored.forEach { byId[it.requestId] = it }
+        parked.forEach { (id, hold) -> if (hold == null) byId.remove(id) else byId[id] = hold }
+        inMemory.forEach { byId[it.requestId] = it }
+        return byId.values.toList()
     }
 
     /** A read's answer, so a null record (backed up) is told apart from a failed read. */
@@ -275,6 +320,7 @@ class AccessKeyBackupCoordinator(
      * leaves the account as it was.
      */
     suspend fun balanceDidChange(holdsBalance: Boolean) {
+        latestHoldsBalance = holdsBalance
         val current = _state.value
         if (current.isHeld || !current.isLoaded) return
         val owner = current.owner ?: return
@@ -311,6 +357,7 @@ class AccessKeyBackupCoordinator(
             scope.launch { load(owner, active.generation) }
             return
         }
+        scope.launch { saveParked() }
         if (active.isHeld || active.unsavedHolds.isNotEmpty()) {
             scope.launch {
                 saveUnsaved()
@@ -644,6 +691,28 @@ class AccessKeyBackupCoordinator(
         val state = _state.value
         val owner = state.owner ?: return
         state.unsavedHolds.forEach { save(owner, state.generation, it) }
+    }
+
+    /** Stores the holds kept from accounts that are no longer open; one that fails stays kept. */
+    private suspend fun saveParked() {
+        val kept = holdLock.withLock { parkedHolds.mapValues { it.value.toMap() } }
+        for ((owner, holds) in kept) {
+            for ((id, hold) in holds) {
+                val stored = fetch {
+                    storeLock.withLock {
+                        if (hold != null) holdStore.putHold(owner, hold) else holdStore.removeHold(owner, id)
+                    }
+                    true
+                } ?: false
+                if (!stored) continue
+                holdLock.withLock {
+                    val entries = parkedHolds[owner] ?: return@withLock
+                    // A newer park for this request has its own write to make.
+                    if (entries.containsKey(id) && entries[id] == hold) entries.remove(id)
+                    if (entries.isEmpty()) parkedHolds.remove(owner)
+                }
+            }
+        }
     }
 
     /** Puts [hold] in place of its request's, if [generation] is still open. Call under [holdLock]. */
