@@ -75,8 +75,12 @@ class CollectionFundingPlannerTest {
         }
         val planner = CollectionFundingPlanner(coordinator, mockk<Exchange>())
 
-        assertEquals(listOf(10_000L, 19_998L, 20_000L), planner.balances(Rate(1.0, CurrencyCode.USD)).map { it.fiatMicros })
+        val usd = Rate(1.0, CurrencyCode.USD)
+        assertEquals(listOf(10_000L, 19_998L, 20_000L), planner.balances(usd, Mint.usdf).map { it.fiatMicros })
         // At half a euro to the dollar, only the two US cents reach a euro cent.
-        assertEquals(listOf(10_000L), planner.balances(Rate(0.5, CurrencyCode.EUR)).map { it.fiatMicros })
+        assertEquals(listOf(10_000L), planner.balances(Rate(0.5, CurrencyCode.EUR), Mint.usdf).map { it.fiatMicros })
+        // The paying balance pays as it is, so it stays at any size.
+        val paying = held.first().first.address
+        assertEquals(listOf(9_999L, 10_000L, 19_998L, 20_000L), planner.balances(usd, paying).map { it.fiatMicros })
     }
 }

@@ -35,7 +35,7 @@ class CollectionFundingPlanner @Inject constructor(
      */
     fun plan(amount: Fiat, paying: Mint): CollectionFundingPlan? {
         val rate = exchange.rateFor(amount.currencyCode) ?: return null
-        return plan(amount, paying, balances(rate), rate)
+        return plan(amount, paying, balances(rate, paying), rate)
     }
 
     fun plan(amount: Fiat, paying: Mint, balances: List<FundingBalance>, rate: Rate): CollectionFundingPlan =
@@ -55,10 +55,11 @@ class CollectionFundingPlanner @Inject constructor(
      * The balances funding can move: [heldBalances] less those under the server's minimum transfer
      * in [rate]'s currency. The planner keeps a balance from half a minor unit, but the server
      * refuses a swap under a whole one, so a plan that sold one passed the sheet's gate and then
-     * failed funding with an amount too small to transfer.
+     * failed funding with an amount too small to transfer. The [paying] balance stays whatever it
+     * holds: it pays the request as it is and is never sold.
      */
-    fun balances(rate: Rate): List<FundingBalance> =
-        transferable(heldBalances(rate), minimumTransferMicros(rate.currency))
+    fun balances(rate: Rate, paying: Mint): List<FundingBalance> =
+        transferable(heldBalances(rate), minimumTransferMicros(rate.currency), paying.base58())
 
     /**
      * Every held balance, valued in [rate]'s currency at full precision. The wallet keeps balances
@@ -96,9 +97,12 @@ class CollectionFundingPlanner @Inject constructor(
             return micros
         }
 
-        /** [balances] less those under [minimum], which the server won't move. */
-        fun transferable(balances: List<FundingBalance>, minimum: Long): List<FundingBalance> =
-            balances.filter { it.fiatMicros >= minimum }
+        /**
+         * [balances] less those under [minimum], which the server won't move, except [paying]'s
+         * (by id): paying spends it without a conversion, so it counts at any size.
+         */
+        fun transferable(balances: List<FundingBalance>, minimum: Long, paying: String): List<FundingBalance> =
+            balances.filter { it.id == paying || it.fiatMicros >= minimum }
 
         /** Google Pay's smallest top-up through Coinbase guest checkout: $5.00. */
         const val MIN_TOP_UP_USD_MICROS = 5_000_000L

@@ -30,8 +30,8 @@ class FundingTraceTest {
         fixture.planPayable()
 
         assertEquals(
-            "collection plan (sheet): sources 5, left out under the minimum 1, legs 4, skipped 0, raised 0," +
-                " source holds less 0; payable",
+            "collection plan (sheet): sources 5, left out under the minimum 1, excluded 0, legs 4, skipped 0," +
+                " raised 0, source holds less 0; payable",
             traces.single().line(detailed = false),
         )
     }
