@@ -9,6 +9,7 @@ import com.flipcash.app.tokens.SweptDeposit
 import com.flipcash.app.tokens.UsdcDepositSweep
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.request.CollectionFunder
 import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -82,6 +83,7 @@ class UsdcDepositViewModelMoneyRateTest {
             wait = wait,
             sweep = sweep,
             payments = payments,
+            funder = mockk<CollectionFunder>(),
             dispatchers = dispatchers,
         )
     }

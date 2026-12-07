@@ -969,6 +969,24 @@ class CollectionFunderTest {
     }
 
     @Test
+    fun `copying the address re-quotes without the source funding left out`() = runTest {
+        hold(Token.usdf to "5.00", al to "20.00")
+        quarksHeld[al.address] = 3_000L
+        val amount = Fiat("10.00", CurrencyCode.USD)
+        assertIs<CollectionFundingError.Short>(fund(amount, Token.usdf).exceptionOrNull())
+        // Al falls under the $5 it was to cover. It holds less than when funding left it out, so it
+        // stays out.
+        hold(al to "3.00")
+
+        val offer = assertIs<DepositOffer.Suggested>(funder.depositOffer(amount, Mint.usdf))
+        assertEquals(500L, offer.purpose.addMinor)
+
+        val copied = funder.refreshed(offer.purpose)
+        assertEquals(500L, copied.addMinor, "Copy counted Al's $3 again")
+        assertEquals(offer.purpose, copied)
+    }
+
+    @Test
     fun `a release build's pay line counts the source funding left out`() = runTest {
         hold(Token.usdf to "19.9902", al to "0.01")
         lossy += al.address

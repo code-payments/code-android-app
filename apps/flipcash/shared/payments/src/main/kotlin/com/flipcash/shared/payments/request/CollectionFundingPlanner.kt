@@ -25,6 +25,12 @@ import java.math.RoundingMode
 import javax.inject.Inject
 
 /**
+ * Picks which of [balances] a deposit quote for [amount] paid in [paying] leaves out.
+ * [CollectionFunder] passes the sources funding excluded for that amount and currency.
+ */
+typealias LeaveOut = (amount: Fiat, paying: Mint, balances: List<FundingBalance>) -> List<FundingBalance>
+
+/**
  * Turns the wallet into the funding planner's input and runs it. The pay sheet's gate, its fee
  * line and [CollectionFunder] all plan through here, so what the sheet promises is what funding
  * converts.
@@ -77,7 +83,7 @@ class CollectionFundingPlanner @Inject constructor(
     fun depositSuggestion(
         amount: Fiat,
         paying: Mint,
-        leaveOut: (List<FundingBalance>) -> List<FundingBalance> = { emptyList() },
+        leaveOut: LeaveOut = { _, _, _ -> emptyList() },
     ): DepositUsdcPurpose.Request? =
         (depositOffer(amount, paying, leaveOut) as? DepositOffer.Suggested)?.purpose
 
@@ -96,7 +102,7 @@ class CollectionFundingPlanner @Inject constructor(
     fun depositOffer(
         amount: Fiat,
         paying: Mint,
-        leaveOut: (List<FundingBalance>) -> List<FundingBalance> = { emptyList() },
+        leaveOut: LeaveOut = { _, _, _ -> emptyList() },
     ): DepositOffer {
         val quote = depositQuote(amount, paying, leaveOut)
             ?: return DepositOffer.Unavailable(unpricedPurpose(currency = null, usdRate = null))
@@ -127,13 +133,18 @@ class CollectionFundingPlanner @Inject constructor(
      * from one snapshot, and the old figures at a new rate are neither. [request] also comes back as
      * it is when it can't be made again (no inputs recorded) or the app holds no usable rate for its
      * currency.
+     *
+     * [leaveOut] is as [depositOffer]'s, so the quote made at Copy leaves out what the offer did.
      */
-    fun refreshed(request: DepositUsdcPurpose.Request): DepositUsdcPurpose.Request {
+    fun refreshed(
+        request: DepositUsdcPurpose.Request,
+        leaveOut: LeaveOut = { _, _, _ -> emptyList() },
+    ): DepositUsdcPurpose.Request {
         val currency = CurrencyCode.tryValueOf(request.currencyCode) ?: return request
         if (request.payingMint.isEmpty()) return request
         val paying = runCatching { Mint(request.payingMint) }.getOrNull() ?: return request
         val amount = Fiat(quarks = request.requestMicros, currencyCode = currency)
-        val quote = depositQuote(amount, paying) ?: return request
+        val quote = depositQuote(amount, paying, leaveOut) ?: return request
         val suggested = quote.quote as? UsdcDepositQuote.Suggested ?: return request
         return suggested.suggestion.toPurpose(
             currency = currency,
@@ -168,7 +179,7 @@ class CollectionFundingPlanner @Inject constructor(
     internal fun depositQuote(
         amount: Fiat,
         paying: Mint,
-        leaveOut: (List<FundingBalance>) -> List<FundingBalance> = { emptyList() },
+        leaveOut: LeaveOut = { _, _, _ -> emptyList() },
     ): RatedQuote? {
         val currency = amount.currencyCode
         val rate = exchange.rateFor(currency) ?: return null
@@ -176,7 +187,7 @@ class CollectionFundingPlanner @Inject constructor(
         val usdRate = (if (isUsd) Rational.parse("1") else Rational.fromRate(rate.fx)) ?: return null
         val transferable = balancesOrNull(rate, paying)
             ?: return RatedQuote(UsdcDepositQuote.Unavailable(UsdcDepositUnavailable.Range), usdRate)
-        val balances = transferable - leaveOut(transferable).toSet()
+        val balances = transferable - leaveOut(amount, paying, transferable).toSet()
         val quote = suggestUsdcDeposit(
             amountMicros = amount.quarks,
             minorDigits = currency.fractionDigits,

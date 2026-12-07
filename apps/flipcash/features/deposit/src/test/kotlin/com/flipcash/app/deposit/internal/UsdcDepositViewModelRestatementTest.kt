@@ -10,6 +10,7 @@ import com.flipcash.app.tokens.UsdcDepositSweep
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.AuthState
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.request.CollectionFunder
 import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -100,8 +101,10 @@ class UsdcDepositViewModelRestatementTest {
             every { Main } returns dispatcher
             every { IO } returns default
         }
-        val payments = mockk<CollectionFundingPlanner> {
+        val funder = mockk<CollectionFunder> {
             every { refreshed(any()) } returns request(overflowing)
+        }
+        val payments = mockk<CollectionFundingPlanner> {
             every { heldRate(CurrencyCode.CAD) } answers { heldReads++; held }
         }
         return UsdcDepositViewModel(
@@ -113,6 +116,7 @@ class UsdcDepositViewModelRestatementTest {
             wait = wait,
             sweep = sweep,
             payments = payments,
+            funder = funder,
             dispatchers = dispatchers,
         )
     }

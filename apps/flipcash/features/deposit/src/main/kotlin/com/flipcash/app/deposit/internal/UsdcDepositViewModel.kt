@@ -18,6 +18,7 @@ import com.flipcash.app.tokens.usdRateOrNull
 import com.flipcash.features.deposit.R
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.payments.request.CollectionFunder
 import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -63,6 +64,7 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
     private val wait: DepositWait,
     private val sweep: UsdcDepositSweep,
     private val payments: CollectionFundingPlanner,
+    private val funder: CollectionFunder,
     private val dispatchers: DispatcherProvider,
 ) : ViewModel() {
 
@@ -223,12 +225,13 @@ internal class UsdcDepositViewModel @AssistedInject constructor(
     /**
      * The rate can move while the screen is open: makes the snapshot again at the app's rate now, so
      * the card and the wait's armed rate agree on it. This re-reads the rate the app holds; it
-     * fetches nothing. Returns the snapshot before and the one it was made again as (null when
-     * there is none or it did not change).
+     * fetches nothing. The funder quotes it, so the sources funding left out stay out, as in the
+     * offer the screen opened with. Returns the snapshot before and the one it was made again as
+     * (null when there is none or it did not change).
      */
     private fun refreshSnapshot(): Pair<DepositUsdcPurpose.Request?, DepositUsdcPurpose.Request?> {
         val request = snapshot as? DepositUsdcPurpose.Request
-        val refreshed = request?.let(payments::refreshed)
+        val refreshed = request?.let(funder::refreshed)
         if (refreshed != null && refreshed != request) {
             snapshot = refreshed
         }

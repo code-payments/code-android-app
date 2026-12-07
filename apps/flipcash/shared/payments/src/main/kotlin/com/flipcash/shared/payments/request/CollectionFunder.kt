@@ -584,7 +584,7 @@ class CollectionFunder @Inject constructor(
      * last excluded for the same amount and currency.
      */
     fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? =
-        planner.depositSuggestion(amount, paying) { excludedFor(amount, paying, it) }
+        planner.depositSuggestion(amount, paying, ::excludedFor)
 
     /**
      * What a deposit can do for [amount]: suggested, not needed, or not suggestible; see
@@ -593,7 +593,16 @@ class CollectionFunder @Inject constructor(
      * isn't [DepositOffer.Covered] by a source that can't be sold.
      */
     fun depositOffer(amount: Fiat, paying: Mint): DepositOffer =
-        planner.depositOffer(amount, paying) { excludedFor(amount, paying, it) }
+        planner.depositOffer(amount, paying, ::excludedFor)
+
+    /**
+     * [request] made again at the app's rate when the deposit address is copied; see
+     * [CollectionFundingPlanner.refreshed]. Like [depositOffer], it leaves out the sources [fund]
+     * last excluded for the request's amount and currency, so Copy doesn't ask for less than the
+     * offer did.
+     */
+    fun refreshed(request: DepositUsdcPurpose.Request): DepositUsdcPurpose.Request =
+        planner.refreshed(request, ::excludedFor)
 
     /** What to order for [plan]'s top-up of [amount], in USD cents; null with no top-up or no rate. */
     fun topUpUsdCents(plan: CollectionFundingPlan, amount: Fiat): Long? {
