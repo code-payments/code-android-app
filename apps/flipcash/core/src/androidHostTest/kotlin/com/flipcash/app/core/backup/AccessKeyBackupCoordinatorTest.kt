@@ -638,8 +638,12 @@ class AccessKeyBackupCoordinatorTest {
             return snapshot
         }
 
+        /** Holds a request's write open, with the store's lock taken, until completed. */
+        val putGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
         override suspend fun putHold(owner: String, hold: AccessKeyHoldRecord) {
             if (hang) awaitCancellation()
+            putGates[hold.requestId]?.await()
             stored.getOrPut(owner) { mutableMapOf() }[hold.requestId] = hold
         }
 
@@ -1667,5 +1671,33 @@ class AccessKeyBackupCoordinatorTest {
         assertEquals("c0", hold.cursor)
         assertEquals(Epoch, hold.startedAtMillis)
         assertEquals(Epoch + 1.seconds.inWholeMilliseconds, hold.anchorAtMillis)
+    }
+
+    @Test
+    fun `a parked hold's write does not replace the hold its reopened account stored since`() = runTest {
+        val rig = rig()
+        rig.store.records["other"] = AccessKeyBackupRecord.Required
+        rig.launch()
+        rig.holds.hang = true
+        val first = async { rig.coordinator.beginHold("r0") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertNotNull(first.await())
+        val second = async { rig.coordinator.beginHold("r1") }
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+        assertNotNull(second.await())
+        rig.holds.hang = false
+        rig.source.facts["r1"] = RequestFacts(IntentStatus.AlreadyPaid, payerRecordPaid = false, RequestState.Open)
+        rig.coordinator.open("other")
+
+        // The foreground's write of r0 is open, with the store's lock taken, and r1's is next.
+        val gate = CompletableDeferred<Unit>().also { rig.holds.putGates["r0"] = it }
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+        rig.coordinator.open(owner)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(AccessKeyFunding.Resolution.Paid, rig.holds.of(owner).single { it.requestId == "r1" }.resolution)
     }
 }

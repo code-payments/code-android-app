@@ -702,27 +702,42 @@ class AccessKeyBackupCoordinator(
         state.unsavedHolds.forEach { save(owner, state.generation, it) }
     }
 
-    /** Stores the holds kept from accounts that are no longer open; one that fails stays kept. */
+    /**
+     * Stores the holds kept from accounts that are no longer open; one that fails stays kept. Each
+     * write reads what is kept when the store frees up, as [save] does: a request whose account
+     * has reopened since is no longer kept, and the reopened account's own write stores it, so a
+     * write made from an earlier look would put an older hold over a newer one.
+     */
     private suspend fun saveParked() {
-        val kept = holdLock.withLock { parkedHolds.mapValues { it.value.toMap() } }
-        for ((owner, holds) in kept) {
-            for ((id, hold) in holds) {
+        val kept = holdLock.withLock { parkedHolds.mapValues { it.value.keys.toList() } }
+        for ((owner, ids) in kept) {
+            for (id in ids) {
+                var written: Written? = null
                 val stored = fetch {
                     storeLock.withLock {
-                        if (hold != null) holdStore.putHold(owner, hold) else holdStore.removeHold(owner, id)
+                        val entries = holdLock.withLock { parkedHolds[owner]?.takeIf { id in it }?.toMap() }
+                        if (entries != null) {
+                            val hold = entries[id]
+                            if (hold != null) holdStore.putHold(owner, hold) else holdStore.removeHold(owner, id)
+                            written = Written(hold)
+                        }
                     }
                     true
                 } ?: false
                 if (!stored) continue
+                val done = written ?: continue
                 holdLock.withLock {
                     val entries = parkedHolds[owner] ?: return@withLock
                     // A newer park for this request has its own write to make.
-                    if (entries.containsKey(id) && entries[id] == hold) entries.remove(id)
+                    if (entries.containsKey(id) && entries[id] == done.hold) entries.remove(id)
                     if (entries.isEmpty()) parkedHolds.remove(owner)
                 }
             }
         }
     }
+
+    /** What [saveParked] wrote for a request; a null hold is a removal. */
+    private class Written(val hold: AccessKeyHoldRecord?)
 
     /** Puts [hold] in place of its request's, if [generation] is still open. Call under [holdLock]. */
     private fun replaceHold(generation: Int, hold: AccessKeyHoldRecord, bumpEpoch: Boolean): Boolean =
