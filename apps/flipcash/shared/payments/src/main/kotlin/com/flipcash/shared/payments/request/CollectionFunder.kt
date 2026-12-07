@@ -1,5 +1,6 @@
 package com.flipcash.shared.payments.request
 
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.FundingBalance
 import com.flipcash.app.tokens.FundingLeg
@@ -132,7 +133,9 @@ class CollectionFunder @Inject constructor(
         val rate = exchange.rateFor(amount.currencyCode)
             ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
         val minimum = minimumTransferMicros(amount.currencyCode)
-        val held = planner.heldBalances(rate)
+        // A rate that can't value the wallet is a stale rate here, not an empty wallet: no plan, no leg.
+        val held = planner.heldBalancesOrNull(rate)
+            ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
         val transferable = transferable(held, minimum, paying.address.base58())
         val excluded = mutableListOf<FundingBalance>()
         // Each leg is priced once per amount: a plan made again sends the other legs unchanged.
@@ -141,6 +144,7 @@ class CollectionFunder @Inject constructor(
         while (true) {
             val balances = transferable.filter { balance -> excluded.none { it.id == balance.id } }
             val plan = planner.plan(amount, paying.address, balances, rate)
+                ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
             val sends = legSends(plan, amount.quarks, balances, minimum)
             logTrace(planTrace("pay", amount, paying.address.base58(), minimum, held, excluded.toList(), plan, sends))
             // A short plan's legs describe the payment after a top-up, so none of them runs.
@@ -548,8 +552,9 @@ class CollectionFunder @Inject constructor(
     private var lastSheetLine: String? = null
 
     /**
-     * How [amount] would be paid in [paying] from the balances as they stand; null with no rate.
-     * Each plan that differs from the last one is logged.
+     * How [amount] would be paid in [paying] from the balances as they stand; null when it can't be
+     * planned (see [CollectionFundingPlanner.plan]). Each plan that differs from the last one is
+     * logged.
      *
      * The sheet doesn't price legs, so it leaves out the sources [fund] last excluded for the same
      * amount and currency, while each holds no more than it did then: after a funding attempt
@@ -558,11 +563,11 @@ class CollectionFunder @Inject constructor(
     fun plan(amount: Fiat, paying: Mint): CollectionFundingPlan? {
         val rate = exchange.rateFor(amount.currencyCode) ?: return null
         val minimum = minimumTransferMicros(amount.currencyCode)
-        val held = planner.heldBalances(rate)
+        val held = planner.heldBalancesOrNull(rate) ?: return null
         val transferable = transferable(held, minimum, paying.base58())
         val excluded = excludedFor(amount, paying, transferable)
         val balances = transferable - excluded.toSet()
-        val plan = planner.plan(amount, paying, balances, rate)
+        val plan = planner.plan(amount, paying, balances, rate) ?: return null
         val sends = legSends(plan, amount.quarks, balances, minimum)
         val trace = planTrace("sheet", amount, paying.base58(), minimum, held, excluded, plan, sends)
         val line = trace.line(detailedTrace)
@@ -572,6 +577,32 @@ class CollectionFunder @Inject constructor(
         }
         return plan
     }
+
+    /**
+     * The USDC deposit that would let the balances as they stand pay [amount]; see
+     * [CollectionFundingPlanner.depositSuggestion]. Like [plan], it leaves out the sources [fund]
+     * last excluded for the same amount and currency.
+     */
+    fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? =
+        planner.depositSuggestion(amount, paying, ::excludedFor)
+
+    /**
+     * What a deposit can do for [amount]: suggested, not needed, or not suggestible; see
+     * [CollectionFundingPlanner.depositOffer]. Like [plan], it leaves out the sources [fund] last
+     * excluded for the same amount and currency: once funding found the payment short, the offer
+     * isn't [DepositOffer.Covered] by a source that can't be sold.
+     */
+    fun depositOffer(amount: Fiat, paying: Mint): DepositOffer =
+        planner.depositOffer(amount, paying, ::excludedFor)
+
+    /**
+     * [request] made again at the app's rate when the deposit address is copied; see
+     * [CollectionFundingPlanner.refreshed]. Like [depositOffer], it leaves out the sources [fund]
+     * last excluded for the request's amount and currency, so Copy doesn't ask for less than the
+     * offer did.
+     */
+    fun refreshed(request: DepositUsdcPurpose.Request): DepositUsdcPurpose.Request =
+        planner.refreshed(request, ::excludedFor)
 
     /** What to order for [plan]'s top-up of [amount], in USD cents; null with no top-up or no rate. */
     fun topUpUsdCents(plan: CollectionFundingPlan, amount: Fiat): Long? {

@@ -7,6 +7,7 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.session.DepositOperations
 import com.flipcash.app.session.internal.SessionStateHolder
+import com.flipcash.app.tokens.DepositWait
 import com.flipcash.app.tokens.UsdcDepositSweep
 import com.flipcash.core.R
 import com.flipcash.libs.coroutines.DispatcherProvider
@@ -34,6 +35,7 @@ class DepositDelegate @Inject constructor(
     private val stateHolder: SessionStateHolder,
     private val purchaseMethodController: PurchaseMethodController,
     private val usdcSweep: UsdcDepositSweep,
+    private val depositWait: DepositWait,
     private val userManager: UserManager,
     private val resources: ResourceHelper,
     private val analytics: FlipcashAnalytics,
@@ -103,7 +105,29 @@ class DepositDelegate @Inject constructor(
         }
     }
 
+    /**
+     * Stops the sweep and the watch for its credit, for good: a logout or an account switch.
+     */
     fun cancelSweep() {
         usdcSweep.cancel()
+    }
+
+    /**
+     * Pauses for the background: stops a sweep that is still looking for USDC, and keeps the watch
+     * for a credit that is owed. The watch asks nothing while the app is hidden and goes on when it
+     * returns, so a deposit swept just before the user left still gets its bill.
+     */
+    fun pauseSweep() {
+        usdcSweep.pause()
+    }
+
+    /**
+     * Ends the signed-in account's deposit for a logout or an account switch: stops the sweep and
+     * drops the armed wait and any bill not yet put in the wallet, which belong to that account
+     * and not to whoever signs in next. A lifecycle pause calls [pauseSweep] alone.
+     */
+    fun endSession() {
+        cancelSweep()
+        depositWait.reset()
     }
 }

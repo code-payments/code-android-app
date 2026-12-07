@@ -51,6 +51,7 @@ import com.flipcash.app.core.ui.TokenSelectionPill
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.ui.inDisplayCurrency
+import com.flipcash.app.tokens.ui.DepositReceiptHost
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
@@ -260,7 +261,13 @@ internal fun RequestDetailsScreen(
         onPickCollectionCurrency = viewModel::pickCollectionCurrency,
         funding = fundingUi,
         onAddAndPay = viewModel.onAddAndPay,
+        onDepositUsdc = viewModel::depositUsdc,
+        onPayAnotherWay = viewModel::payAnotherWay,
+        onCancelPaymentMethod = viewModel::cancelPaymentMethod,
     )
+    // A deposit that lands while the payer is back on the request shows its bill here. Putting it in
+    // the wallet leaves them on the request, where the next Pay plans again against the new balance.
+    DepositReceiptHost()
     when (val sheet = state.sheet) {
         RequestDetailsViewModel.Sheet.None -> Unit
         RequestDetailsViewModel.Sheet.Options -> ActionSheet(
@@ -577,7 +584,7 @@ private fun ActionSheet(
 internal fun memberName(member: ChatMember?): String =
     memberName(member, stringResource(R.string.title_unnamedUser))
 
-private fun memberName(member: ChatMember?, fallback: String): String =
+internal fun memberName(member: ChatMember?, fallback: String): String =
     member?.let { chatterName(it.userProfile.displayName, it.userProfile.username, fallback) } ?: fallback
 
 /** A member's avatar, or an empty circle of the same size while the roster loads. */
@@ -590,7 +597,7 @@ internal fun MemberAvatar(member: ChatMember?, modifier: Modifier) {
     }
 }
 
-private fun firstName(name: String): String = name.trim().substringBefore(' ').ifEmpty { name }
+internal fun firstName(name: String): String = name.trim().substringBefore(' ').ifEmpty { name }
 
 /** A collection's Pay, with the minimum top-up's footnote under it when there is one (frame 2.1). */
 @Composable

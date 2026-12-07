@@ -371,6 +371,63 @@ class CollectionFunderTest {
         assertTrue(submitted.isEmpty())
     }
 
+    /** Funds an EUR request at [rate], as the exchange holds it: no planning pass of the fake's own. */
+    private suspend fun fundAt(rate: Rate?, amount: Fiat = Fiat("10.00", CurrencyCode.EUR), paying: Token = jeffy): Result<Unit> {
+        every { exchange.rateFor(CurrencyCode.EUR) } returns rate
+        return funder.fund(requestId, amount, paying, owner)
+    }
+
+    @Test
+    fun `no rate for the request's currency is a stale rate and runs no leg`() = runTest {
+        hold(Token.usdf to "30.00")
+
+        assertIs<ComputeVerifiedFiatError.StaleRate>(fundAt(rate = null).exceptionOrNull())
+
+        assertTrue(submitted.isEmpty())
+    }
+
+    @Test
+    fun `a rate that can't be a fraction is a stale rate and runs no leg`() = runTest {
+        hold(Token.usdf to "30.00")
+
+        for (fx in listOf(Double.NaN, Double.POSITIVE_INFINITY, 0.0, -0.5)) {
+            assertIs<ComputeVerifiedFiatError.StaleRate>(
+                fundAt(Rate(fx, CurrencyCode.EUR)).exceptionOrNull(),
+                "rate $fx",
+            )
+        }
+        assertTrue(submitted.isEmpty())
+    }
+
+    /** A wallet that can't be valued is not an empty one: that would read "short" and order a top-up. */
+    @Test
+    fun `a balance the rate overflows is a stale rate, not a short plan, and runs no leg`() = runTest {
+        // 9e12 dollars of micros is 9e18; at 0.5 it is fine, at 1.4 it passes signed 64 bits.
+        balances[Token.usdf.address] = 9_000_000_000_000_000_000L
+        balances[al.address] = 20_000_000L
+
+        val error = fundAt(Rate(1.4, CurrencyCode.EUR)).exceptionOrNull()
+
+        assertIs<ComputeVerifiedFiatError.StaleRate>(error)
+        assertTrue(submitted.isEmpty())
+    }
+
+    /**
+     * An empty wallet has no balance to overflow first, so the range fails in the minimum top-up and
+     * the planner makes no plan. A held balance would be caught by the balances check instead.
+     */
+    @Test
+    fun `a rate whose minimum top-up passes 64 bits is a stale rate and runs no leg`() = runTest {
+        for (fx in listOf(1e19, 1e30, 1e300)) {
+            assertIs<ComputeVerifiedFiatError.StaleRate>(
+                fundAt(Rate(fx, CurrencyCode.EUR)).exceptionOrNull(),
+                "rate $fx",
+            )
+        }
+
+        assertTrue(submitted.isEmpty())
+    }
+
     @Test
     fun `a leg is priced in the request's currency at its rate, a buy in Dollars`() = runTest {
         hold(Token.usdf to "30.00")
@@ -896,6 +953,40 @@ class CollectionFunderTest {
     }
 
     @Test
+    fun `after funding leaves out a source, the deposit offer asks for what that source was to cover`() = runTest {
+        // Al's balance reads $20, but only 3,000 quarks are on chain, so funding leaves Al out.
+        hold(Token.usdf to "5.00", al to "20.00")
+        quarksHeld[al.address] = 3_000L
+        val amount = Fiat("10.00", CurrencyCode.USD)
+        assertEquals(DepositOffer.Covered, funder.depositOffer(amount, Mint.usdf), "the offer before funding")
+
+        assertIs<CollectionFundingError.Short>(fund(amount, Token.usdf).exceptionOrNull())
+
+        val offer = assertIs<DepositOffer.Suggested>(funder.depositOffer(amount, Mint.usdf), "the offer after funding")
+        assertEquals(500L, offer.purpose.haveMinor, "Al's $20 still counted")
+        assertEquals(500L, offer.purpose.addMinor)
+        assertEquals(offer.purpose, funder.depositSuggestion(amount, Mint.usdf))
+    }
+
+    @Test
+    fun `copying the address re-quotes without the source funding left out`() = runTest {
+        hold(Token.usdf to "5.00", al to "20.00")
+        quarksHeld[al.address] = 3_000L
+        val amount = Fiat("10.00", CurrencyCode.USD)
+        assertIs<CollectionFundingError.Short>(fund(amount, Token.usdf).exceptionOrNull())
+        // Al falls under the $5 it was to cover. It holds less than when funding left it out, so it
+        // stays out.
+        hold(al to "3.00")
+
+        val offer = assertIs<DepositOffer.Suggested>(funder.depositOffer(amount, Mint.usdf))
+        assertEquals(500L, offer.purpose.addMinor)
+
+        val copied = funder.refreshed(offer.purpose)
+        assertEquals(500L, copied.addMinor, "Copy counted Al's $3 again")
+        assertEquals(offer.purpose, copied)
+    }
+
+    @Test
     fun `a release build's pay line counts the source funding left out`() = runTest {
         hold(Token.usdf to "19.9902", al to "0.01")
         lossy += al.address
@@ -999,7 +1090,7 @@ class CollectionFunderTest {
         val amount = Fiat("25.40", CurrencyCode.USD)
         // Counting its sub-cent balances, the wallet covers the request with about a cent to spare.
         val everyBalance = balances.map { (mint, micros) -> FundingBalance(mint.base58(), micros, sellFeeBps = 100) }
-        assertTrue(planner.plan(amount, Mint.usdf, everyBalance, usd).payableWithoutTopUp)
+        assertEquals(true, planner.plan(amount, Mint.usdf, everyBalance, usd)?.payableWithoutTopUp)
 
         assertEquals(false, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "the sheet offers to pay")
         val result = fund(amount, Token.usdf)

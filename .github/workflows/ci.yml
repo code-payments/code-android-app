@@ -215,10 +215,11 @@ jobs:
       - name: Run lint
         run: ./gradlew generateEmojiList :apps:flipcash:app:lintDebug
 
-  # Queue tier. Three androidTest suites need a device (JNI or Android-framework deps):
+  # Queue tier. Four androidTest suites need a device (JNI or Android-framework deps):
   #   - :libs:encryption:ed25519  (JNI + android.util.Base64)
   #   - :libs:encryption:mnemonic (wordlist in res/raw + JNI ed25519)
   #   - :libs:currency-math       (loads .bin tables from assets)
+  #   - :apps:flipcash:shared:tokens (rate_conversions vectors)
   # The host-JVM vector suites already run in "Unit tests" via flipcashTestDebug.
   vector-instrumented-tests:
     name: Vector instrumented tests
@@ -268,6 +269,7 @@ jobs:
             ./gradlew
             :libs:encryption:mnemonic:connectedAndroidDeviceTest
             :libs:currency-math:connectedAndroidTest
+            :apps:flipcash:shared:tokens:connectedAndroidDeviceTest
             --continue
 
       - name: Upload device test reports
@@ -280,4 +282,6 @@ jobs:
             libs/encryption/mnemonic/build/outputs/androidTest-results
             libs/currency-math/build/reports/androidTests
             libs/currency-math/build/outputs/androidTest-results
+            apps/flipcash/shared/tokens/build/reports/androidTests
+            apps/flipcash/shared/tokens/build/outputs/androidTest-results
           if-no-files-found: ignore

@@ -531,12 +531,17 @@ interface MessagingOperations {
      * [linkPreview] rides on the text when its url stands in [content] as a whole link, and is
      * dropped otherwise. Its image is waited for after the pending row is written, so the text
      * shows as sending at once; an image that fails to upload sends the preview without it.
+     *
+     * A `Denied` answer settles the row as denied, with no retry. [retryableIfDenied] settles it as
+     * failed instead, so the row offers "Not Delivered. Tap to retry" and a retry asks the server
+     * again: the first message of a DM the payer was sent to write, whose permission may be restored.
      */
     suspend fun sendMessage(
         chatId: ChatId,
         content: String,
         replyToMessageId: Long? = null,
         linkPreview: OutgoingLinkPreview? = null,
+        retryableIfDenied: Boolean = false,
     ): Result<ChatMessage>
 
     /**
