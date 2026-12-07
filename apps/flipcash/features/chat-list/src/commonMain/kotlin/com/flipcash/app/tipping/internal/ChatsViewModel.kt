@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.map
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatFeeds
 import com.flipcash.shared.chat.ChatListEntry
-import com.flipcash.shared.chat.ChatListFilter
 import com.flipcash.shared.chat.ChatListProjection
 import com.flipcash.shared.chat.chatListFeeds
 import com.flipcash.shared.chat.hostedPrivateGroups
@@ -67,26 +66,11 @@ open class ChatsViewModel @Inject constructor(
         // The main list (not archived, not hidden), in the projection's order. Loading until the feed
         // emits, so the empty state doesn't flash on top of a list that's about to arrive.
         val chats: Loadable<List<ConversationReference>> = Loadable.Loading(),
-        // The chip selected above the list. Not persisted: a cold start opens on All.
-        val filter: ChatListFilter = ChatListFilter.All,
-        // What each chip and the Archived row show, from the pure projection.
+        // What the Archived row shows, from the pure projection.
         val projection: ChatListProjection = ChatListProjection.Empty,
-        // Whether a pull from the top has brought the chips on. Held here rather than in the
-        // screen so it survives opening a chat and coming back.
-        val chipsRevealed: Boolean = false,
         // Select mode: the chats picked so far, or null outside it. Empty right after Select Chats.
         val selection: Set<ChatId>? = null,
-        // The group-money UI, where the tab is group-focused and the third chip is DMs, not Groups.
-        val groupMoney: Boolean = false,
     ) {
-
-        /** The third chip: Groups, or DMs under the group-money UI. */
-        val kindFilter: ChatListFilter
-            get() = if (groupMoney) ChatListFilter.DMs else ChatListFilter.Groups
-
-        /** The third chip's number: its unread chats. */
-        val kindChipCount: Int
-            get() = if (groupMoney) projection.dmsChipCount else projection.groupsChipCount
 
         val isSelecting: Boolean get() = selection != null
 
@@ -102,25 +86,15 @@ open class ChatsViewModel @Inject constructor(
         /** Read All has something to do: a main-list chat with unread messages, or marked. */
         val canReadAll: Boolean get() = chats.dataOrNull.orEmpty().any { it.isUnread }
 
-        /** The chips stay once revealed, and always show under a filter other than All. */
-        val showsChips: Boolean get() = chipsRevealed || filter != ChatListFilter.All
-
-        /** The Archived row: only under All, and only when something is archived. */
-        val showsArchivedRow: Boolean
-            get() = filter == ChatListFilter.All && projection.archivedRowVisible
+        /** The Archived row: only when something is archived. */
+        val showsArchivedRow: Boolean get() = projection.archivedRowVisible
 
         /** Nothing in the main list and nothing archived: the full-screen prompt. */
         val hasNoChatsAtAll: Boolean
             get() = chats.dataOrNull.orEmpty().isEmpty() && !projection.archivedRowVisible
 
-        /** The main-list rows shown under the selected chip, in order. */
-        val visibleChats: List<ConversationReference>
-            get() {
-                val loaded = chats.dataOrNull.orEmpty()
-                if (filter == ChatListFilter.All) return loaded
-                val wanted = projection.idsFor(filter).toSet()
-                return loaded.filter { it.chatId.toString() in wanted }
-            }
+        /** The main-list rows, in order. */
+        val visibleChats: List<ConversationReference> get() = chats.dataOrNull.orEmpty()
     }
 
     sealed interface Event {
@@ -129,22 +103,12 @@ open class ChatsViewModel @Inject constructor(
             val projection: ChatListProjection,
         ) : Event
 
-        data class FilterSelected(val filter: ChatListFilter) : Event
-
-        data class GroupMoneyChanged(val on: Boolean) : Event
-
-        data object ChipsRevealed : Event
-
         data class SelectionStarted(val chatId: ChatId?) : Event
 
         data class SelectionToggled(val chatId: ChatId) : Event
 
         data object SelectionEnded : Event
     }
-
-    fun selectFilter(filter: ChatListFilter) = dispatchEvent(Event.FilterSelected(filter))
-
-    fun revealChips() = dispatchEvent(Event.ChipsRevealed)
 
     fun archive(chatId: ChatId) {
         viewModelScope.launch { archiveStore.archive(chatId) }
@@ -212,12 +176,10 @@ open class ChatsViewModel @Inject constructor(
 
     // Collections preview by what each member pays under the Group Money flag, which only the
     // screen can read; until it says so they preview as untitled requests, as before the flag.
-    // The same flag swaps the Groups chip for DMs.
     private val collections = MutableStateFlow(false)
 
     fun showCollections(on: Boolean) {
         collections.value = on
-        dispatchEvent(Event.GroupMoneyChanged(on))
     }
 
     init {
@@ -241,7 +203,7 @@ open class ChatsViewModel @Inject constructor(
             val mainRows = mapConversations(feeds.main, tokens, senderProfiles, selfId(), resources, chatCoordinator, exchange, requests, fetchRequest, lobbies, collections)
             val archivedRows = mapConversations(feeds.archived, tokens, senderProfiles, selfId(), resources, chatCoordinator, exchange, requests, fetchRequest, lobbies, collections)
 
-            // The projection sees every chat so the chips, the Archived row and the badge number
+            // The projection sees every chat so the Archived row and the badge number
             // come from the one function the fixture tests. Hidden chats never reach the feeds, so
             // `hidden` is always false here.
             fun entry(row: ConversationReference, isArchived: Boolean) = ChatListEntry(
@@ -252,7 +214,7 @@ open class ChatsViewModel @Inject constructor(
                 muted = row.viewerState.isMutedAt(),
                 hidden = false,
                 // A marked chat with nothing counted is unread by an unknown count, which the
-                // projection already counts as unread: one chat in the badge and the Unread chip.
+                // projection already counts as unread: one chat in the badge.
                 unread = if (row.markedUnread && row.unreadCount == 0) null else row.unreadCount,
                 pendingRequests = row.joinRequests.size,
                 newestRequestMs = row.joinRequests.maxOfOrNull { it.enteredAt.toEpochMilliseconds() } ?: 0L,
@@ -314,17 +276,6 @@ open class ChatsViewModel @Inject constructor(
                 is Event.ChatsUpdated -> { state ->
                     state.copy(chats = event.chats, projection = event.projection)
                 }
-                // A chip can only be tapped once the row is on screen, so choosing one reveals it.
-                is Event.FilterSelected -> { state -> state.copy(filter = event.filter, chipsRevealed = true) }
-                // The chip that leaves the row can't stay selected: fall back to All.
-                is Event.GroupMoneyChanged -> { state ->
-                    val dropped = if (event.on) ChatListFilter.Groups else ChatListFilter.DMs
-                    state.copy(
-                        groupMoney = event.on,
-                        filter = if (state.filter == dropped) ChatListFilter.All else state.filter,
-                    )
-                }
-                Event.ChipsRevealed -> { state -> state.copy(chipsRevealed = true) }
                 is Event.SelectionStarted -> { state -> state.copy(selection = setOfNotNull(event.chatId)) }
                 is Event.SelectionToggled -> { state ->
                     state.copy(selection = state.selection?.toggledSelection(event.chatId))
