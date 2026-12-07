@@ -582,7 +582,7 @@ class AccessKeyBackupCoordinator(
             )
             // The cap ends what pending keeps open, server answers or not (spec, row 3o). The top-up
             // record stays, so reopening the request resumes it and the resume moves the anchor.
-            if (resolved == Resolution.Unknown && sinceAnchor >= HoldCap) Resolution.TimedOut else resolved
+            capped(resolved, sinceAnchor)
         }
         if (resolution == Resolution.Unknown) return
         val resolved = holdLock.withLock {
@@ -877,6 +877,15 @@ class AccessKeyBackupCoordinator(
          * server calls that fail (spec, row 3o). No account stays held longer behind a hold.
          */
         val HoldCap: Duration = 1.hours
+
+        /**
+         * [resolved] as the cap leaves it: an answer still unknown [HoldCap] after the anchor is
+         * timed out, and any other answer stands. It runs on the result of [AccessKeyFunding.resolve],
+         * after the server has been asked, so a late paid or closed answer still wins. The shared
+         * vectors' cap rows run through this and [AccessKeyFunding.resolve] together.
+         */
+        internal fun capped(resolved: Resolution, sinceAnchor: Duration): Resolution =
+            if (resolved == Resolution.Unknown && sinceAnchor >= HoldCap) Resolution.TimedOut else resolved
     }
 
     /**

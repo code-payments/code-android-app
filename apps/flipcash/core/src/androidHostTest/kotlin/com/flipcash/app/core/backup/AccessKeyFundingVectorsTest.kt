@@ -35,6 +35,7 @@ class AccessKeyFundingVectorsTest {
     fun `constants match the fixture`() {
         val constants = fixture.getJSONObject("constants")
         assertEquals(constants.getLong("hold_timeout_s").seconds, AccessKeyFunding.HoldTimeout)
+        assertEquals(constants.getLong("hold_cap_s").seconds, AccessKeyBackupCoordinator.HoldCap)
         assertEquals(constants.getLong("cursor_grace_s").seconds, AccessKeyFunding.CursorGrace)
     }
 
@@ -51,7 +52,9 @@ class AccessKeyFundingVectorsTest {
     @Test
     fun `holds resolve as the fixture says`() {
         val failures = cases("hold_resolution").mapNotNull { case ->
-            val actual = AccessKeyFunding.resolve(
+            // Android applies the cap around resolve, in the coordinator, after the server's answers.
+            val sinceAnchor = case.getLong("since_anchor_s").seconds
+            val resolved = AccessKeyFunding.resolve(
                 intentStatus = when (val status = case.optString("intent_status").takeUnless { case.isNull("intent_status") }) {
                     "OK" -> IntentStatus.Ok
                     "ALREADY_PAID" -> IntentStatus.AlreadyPaid
@@ -76,8 +79,9 @@ class AccessKeyFundingVectorsTest {
                     else -> error("unknown request_state $state")
                 },
                 topUpPending = case.getBoolean("top_up_pending"),
-                sinceAnchor = case.getLong("since_anchor_s").seconds,
+                sinceAnchor = sinceAnchor,
             )
+            val actual = AccessKeyBackupCoordinator.capped(resolved, sinceAnchor)
             val expected = when (val outcome = case.getString("expected")) {
                 "paid" -> Resolution.Paid
                 "not_charged" -> Resolution.NotCharged
