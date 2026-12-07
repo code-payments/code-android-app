@@ -72,10 +72,14 @@ class CollectionFundingPlanner @Inject constructor(
      *
      * Built from the same [balances] as [plan] and with no minimum top-up. The rate is the exact
      * fraction the card, the armed wait and the bill all use: 1/1 for USD, else the request
-     * currency's per US dollar.
+     * currency's per US dollar. [leaveOut] picks balances to leave out of those, as [depositOffer]'s.
      */
-    fun depositSuggestion(amount: Fiat, paying: Mint): DepositUsdcPurpose.Request? =
-        (depositOffer(amount, paying) as? DepositOffer.Suggested)?.purpose
+    fun depositSuggestion(
+        amount: Fiat,
+        paying: Mint,
+        leaveOut: (List<FundingBalance>) -> List<FundingBalance> = { emptyList() },
+    ): DepositUsdcPurpose.Request? =
+        (depositOffer(amount, paying, leaveOut) as? DepositOffer.Suggested)?.purpose
 
     /**
      * What the payment method sheet offers for [amount] paid in [paying]: a [DepositOffer.Suggested]
@@ -84,9 +88,17 @@ class CollectionFundingPlanner @Inject constructor(
      * is not covered: the payer still owes the request. Whatever the reason, the screen opens with no
      * amount card and the arrival bill restates at USD 1:1, as on iOS (`depositOffer(for:)`): a rate
      * that could not price the request is not trusted to restate the deposit either.
+     *
+     * [leaveOut] picks balances to leave out of [balancesOrNull]'s before quoting: [CollectionFunder]
+     * passes the sources funding excluded, so an offer made after funding found the payment short
+     * asks for what they were to cover.
      */
-    fun depositOffer(amount: Fiat, paying: Mint): DepositOffer {
-        val quote = depositQuote(amount, paying)
+    fun depositOffer(
+        amount: Fiat,
+        paying: Mint,
+        leaveOut: (List<FundingBalance>) -> List<FundingBalance> = { emptyList() },
+    ): DepositOffer {
+        val quote = depositQuote(amount, paying, leaveOut)
             ?: return DepositOffer.Unavailable(unpricedPurpose(currency = null, usdRate = null))
         return when (val result = quote.quote) {
             is UsdcDepositQuote.Covered -> DepositOffer.Covered
@@ -151,15 +163,20 @@ class CollectionFundingPlanner @Inject constructor(
      *
      * The rate is the shortest decimal of the wire double, reduced ([Rational.fromBits]): 1/1 for USD.
      * Balances are floored from whole USD micros at that same fraction, so the quote never rests on
-     * more than the wallet holds.
+     * more than the wallet holds. Those [leaveOut] picks are left out.
      */
-    internal fun depositQuote(amount: Fiat, paying: Mint): RatedQuote? {
+    internal fun depositQuote(
+        amount: Fiat,
+        paying: Mint,
+        leaveOut: (List<FundingBalance>) -> List<FundingBalance> = { emptyList() },
+    ): RatedQuote? {
         val currency = amount.currencyCode
         val rate = exchange.rateFor(currency) ?: return null
         val isUsd = currency == CurrencyCode.USD
         val usdRate = (if (isUsd) Rational.parse("1") else Rational.fromRate(rate.fx)) ?: return null
-        val balances = balancesOrNull(rate, paying)
+        val transferable = balancesOrNull(rate, paying)
             ?: return RatedQuote(UsdcDepositQuote.Unavailable(UsdcDepositUnavailable.Range), usdRate)
+        val balances = transferable - leaveOut(transferable).toSet()
         val quote = suggestUsdcDeposit(
             amountMicros = amount.quarks,
             minorDigits = currency.fractionDigits,
