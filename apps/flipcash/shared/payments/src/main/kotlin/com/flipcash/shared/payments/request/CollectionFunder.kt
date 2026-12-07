@@ -416,6 +416,9 @@ class CollectionFunder @Inject constructor(
                     token = paying,
                     balance = tokenCoordinator.balanceForToken(paying),
                     rate = rate,
+                    // The calculator's exchange line carries the balance, and release sends it to
+                    // Bugsnag; the GateTrace below logs what this check read.
+                    trace = false,
                 )
             }
             val error = priced.exceptionOrNull()
@@ -784,6 +787,9 @@ class CollectionFunder @Inject constructor(
                 token = from,
                 balance = tokenCoordinator.balanceForToken(from),
                 rate = rate,
+                // Keeps the calculator's exchange line, which carries this holding's balance, out
+                // of release breadcrumbs.
+                trace = false,
             )
         }
     }
