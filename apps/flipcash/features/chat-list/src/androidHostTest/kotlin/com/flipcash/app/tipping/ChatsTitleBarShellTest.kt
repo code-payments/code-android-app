@@ -162,8 +162,6 @@ class ChatsTitleBarShellTest {
     private fun setList(shell: NavBarShell) = setContent(shell) {
             ChatsScreenContent(
                 state = state,
-                onSelectFilter = {},
-                onRevealChips = {},
                 onOpenArchived = {},
                 onOpenChat = {},
                 onMute = {},
