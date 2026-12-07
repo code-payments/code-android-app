@@ -8,6 +8,7 @@ import com.flipcash.app.core.backup.AccessKeyFunding.RequestState
 import kotlinx.coroutines.cancel
 import kotlin.test.assertNotNull
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -1700,5 +1701,115 @@ class AccessKeyBackupCoordinatorTest {
         runCurrent()
 
         assertEquals(AccessKeyFunding.Resolution.Paid, rig.holds.of(owner).single { it.requestId == "r1" }.resolution)
+    }
+
+    @Test
+    fun `row 3o - a pending top-up's hold ends at the 1 hour cap on its own timer, with the server failing`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
+        rig.source.factsFail = true
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        hold.release()
+
+        // No foreground, no refresh: only the deadline wakes the hold.
+        pass(AccessKeyBackupCoordinator.HoldCap + 1.seconds)
+        passCheckDelay()
+
+        assertFalse(rig.held)
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+        assertEquals(KeptTopUp.Pending, rig.topUps.kept["r1"], "the cap clears the hold, not the pending top-up record")
+    }
+
+    @Test
+    fun `row 3o - a pending top-up's hold stays held until the cap`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
+        rig.source.factsFail = true
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        hold.release()
+
+        pass(AccessKeyBackupCoordinator.HoldCap - 1.seconds)
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertTrue(rig.held)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.prompts)
+    }
+
+    @Test
+    fun `row 3o - the cap counts from the last anchor`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
+        rig.source.factsFail = true
+        hold.release()
+        pass(40.minutes)
+        val resumed = assertNotNull(rig.coordinator.beginHold("r1")) // the top-up resumes: a new anchor
+        resumed.anchor()
+        resumed.release()
+
+        pass(40.minutes) // 80 minutes since the first anchor, 40 since the last
+        rig.coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertTrue(rig.held)
+        assertNull(rig.holds.of(owner).single().resolution)
+    }
+
+    @Test
+    fun `row 3o - reopening the request after the cap resumes the top-up with a new hold and anchor`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val first = assertNotNull(rig.coordinator.beginHold("r1"))
+        first.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
+        rig.source.factsFail = true
+        first.release()
+        pass(AccessKeyBackupCoordinator.HoldCap + 1.seconds)
+        passCheckDelay()
+        assertFalse(rig.held)
+
+        val resumed = assertNotNull(rig.coordinator.beginHold("r1"))
+        resumed.anchor()
+
+        assertTrue(rig.held)
+        val anchor = Epoch + testScheduler.currentTime
+        val hold = rig.holds.of(owner).single()
+        assertEquals(anchor, hold.anchorAtMillis)
+        assertNull(hold.resolution)
+        assertEquals(KeptTopUp.Pending, rig.topUps.kept["r1"])
+    }
+
+    @Test
+    fun `row 3o - a hold restored past the cap with a pending top-up resolves at the first attempt`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val begun = assertNotNull(rig.coordinator.beginHold("r1"))
+        begun.anchor()
+        rig.topUps.kept["r1"] = KeptTopUp.Pending
+        rig.source.factsFail = true
+        rig.source.balances[owner] = listOf(5_000_000uL)
+        begun.release()
+        assertEquals(1, rig.holds.of(owner).size)
+        rig.kill()
+        pass(2.hours)
+
+        rig.launch()
+        runCurrent()
+        passCheckDelay()
+
+        assertFalse(rig.held)
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
     }
 }

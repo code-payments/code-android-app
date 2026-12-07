@@ -24,6 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -540,16 +541,20 @@ class AccessKeyBackupCoordinator(
             // A check that fails or runs out of time can't rule a top-up out, so it reads as pending.
             val kept = fetch(until) { topUps.check(owner, hold.requestId) } ?: KeptTopUp.Pending
             if (kept is KeptTopUp.Landed) hold = landTopUp(owner, generation, hold, kept.observedAtMillis, until) ?: return
-            AccessKeyFunding.resolve(
+            val sinceAnchor = (now() - hold.anchorAtMillis).milliseconds
+            val resolved = AccessKeyFunding.resolve(
                 intentStatus = facts.intentStatus,
                 payerRecordPaid = facts.payerRecordPaid,
                 // A top-up order that failed is a charge that didn't happen (spec, "Not charged").
                 charge = if (kept == KeptTopUp.Failed) Charge.TopUpFailed else hold.charge,
                 requestState = facts.requestState,
-                // Pending keeps the deadline from running for as long as the top-up stays unsettled.
+                // Pending keeps the 10 minute deadline from running while the top-up stays unsettled.
                 topUpPending = kept == KeptTopUp.Pending,
-                sinceAnchor = (now() - hold.anchorAtMillis).milliseconds,
+                sinceAnchor = sinceAnchor,
             )
+            // The cap ends what pending keeps open, server answers or not (spec, row 3o). The top-up
+            // record stays, so reopening the request resumes it and the resume moves the anchor.
+            if (resolved == Resolution.Unknown && sinceAnchor >= HoldCap) Resolution.TimedOut else resolved
         }
         if (resolution == Resolution.Unknown) return
         val resolved = holdLock.withLock {
@@ -760,9 +765,9 @@ class AccessKeyBackupCoordinator(
     }
 
     /**
-     * Wakes a resolve attempt at the next open hold's deadline still ahead. A deadline already past
-     * with the hold still open means a pending top-up holds it, so its landing moves the anchor.
-     * Call under [holdLock].
+     * Wakes a resolve attempt at the next open hold's deadline still ahead: [AccessKeyFunding.HoldTimeout]
+     * or [HoldCap] after its anchor. A hold past the first and short of the second is held by a
+     * pending top-up, whose landing moves the anchor. Call under [holdLock].
      */
     private fun armDeadline() {
         deadline?.cancel()
@@ -770,7 +775,12 @@ class AccessKeyBackupCoordinator(
         val at = now()
         val due = state.holds
             .filter(AccessKeyHoldRecord::isOpen)
-            .map { it.anchorAtMillis + AccessKeyFunding.HoldTimeout.inWholeMilliseconds }
+            .flatMap {
+                listOf(
+                    it.anchorAtMillis + AccessKeyFunding.HoldTimeout.inWholeMilliseconds,
+                    it.anchorAtMillis + HoldCap.inWholeMilliseconds,
+                )
+            }
             .filter { it > at }
             .minOrNull() ?: return
         val generation = state.generation
@@ -811,6 +821,12 @@ class AccessKeyBackupCoordinator(
          * budget each payment step's calls share.
          */
         val FetchTimeout: Duration = 15.seconds
+
+        /**
+         * How long after its anchor a hold resolves as timed out even with a pending top-up or
+         * server calls that fail (spec, row 3o). No account stays held longer behind a hold.
+         */
+        val HoldCap: Duration = 1.hours
     }
 
     /**
