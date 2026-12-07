@@ -43,6 +43,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.verify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -483,5 +484,156 @@ class ChatGroupCashLinkTest {
 
         verify(exactly = 1) { startChattingPayer.presentInsufficientBalance(any()) }
         coVerify(exactly = 0) { groupSendPayments.send(any(), any(), any(), any(), any()) }
+    }
+
+    // The swipe control re-arms about 200 ms after it confirms, so a second confirm can reach the
+    // view model while the first send is still in flight. The handlers have to hold on their own.
+
+    private val contact = DeviceContact(
+        e164 = "+15551234567",
+        androidContactId = 1L,
+        displayName = "Ada Lovelace",
+        photoUri = null,
+        displayNumber = "(555) 123-4567",
+    )
+
+    private fun ChatViewModel.openContactChat() {
+        dispatchEvent(ChatViewModel.Event.ChatFound(chatId))
+        dispatchEvent(ChatViewModel.Event.OnContactFound(contact))
+    }
+
+    private fun holdContactSend(): CompletableDeferred<Result<Unit>> =
+        CompletableDeferred<Result<Unit>>().also { gate ->
+            coEvery {
+                contactPaymentDelegate.send(any(), any(), any(), any(), any())
+            } coAnswers { gate.await() }
+        }
+
+    private fun holdGroupSend(): CompletableDeferred<Result<Unit>> =
+        CompletableDeferred<Result<Unit>>().also { gate ->
+            coEvery {
+                groupSendPayments.send(any(), any(), any(), any(), any())
+            } coAnswers { gate.await() }
+        }
+
+    /** A private group on its confirm sheet with [people] checked, ready for the swipe. */
+    private fun TestScope.confirming(vm: ChatViewModel, people: Int) {
+        selectingPeople(vm, total = 2.0)
+        vm.check(people)
+        vm.dispatchEvent(ChatViewModel.Event.OnGroupSendPeopleConfirmed)
+    }
+
+    @Test
+    fun `a second contact send while the first is in flight does not pay twice`() = runTest(mainCoroutineRule.dispatcher) {
+        val gate = holdContactSend()
+        val vm = createViewModel()
+        vm.openContactChat()
+
+        vm.dispatchEvent(ChatViewModel.Event.OnSendRequested(amount, token))
+        vm.dispatchEvent(ChatViewModel.Event.OnSendRequested(amount, token))
+        advanceUntilIdle()
+        gate.complete(Result.success(Unit))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { contactPaymentDelegate.send(any(), any(), any(), any(), any()) }
+        assertEquals(1, analytics.events.count { it.name == "Sent Cash" })
+    }
+
+    @Test
+    fun `a contact send after the first one failed goes through`() = runTest(mainCoroutineRule.dispatcher) {
+        val gate = holdContactSend()
+        val vm = createViewModel()
+        vm.openContactChat()
+
+        vm.dispatchEvent(ChatViewModel.Event.OnSendRequested(amount, token))
+        vm.dispatchEvent(ChatViewModel.Event.OnSendRequested(amount, token))
+        gate.complete(Result.failure(RuntimeException("offline")))
+        advanceUntilIdle()
+        assertTrue(vm.stateFlow.value.sendProgress.isIdle)
+
+        coEvery {
+            contactPaymentDelegate.send(any(), any(), any(), any(), any())
+        } returns Result.success(Unit)
+        vm.dispatchEvent(ChatViewModel.Event.OnSendRequested(amount, token))
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { contactPaymentDelegate.send(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a contact send after the first one completed goes through`() = runTest(mainCoroutineRule.dispatcher) {
+        val vm = createViewModel()
+        val events = recordEvents(vm)
+        vm.openContactChat()
+
+        vm.dispatchEvent(ChatViewModel.Event.OnSendRequested(amount, token))
+        advanceUntilIdle()
+        assertTrue(events.any { it is ChatViewModel.Event.SendComplete })
+
+        // The next "$" opens amount entry, which is what starts a fresh send.
+        vm.dispatchEvent(ChatViewModel.Event.OnSendCash)
+        advanceUntilIdle()
+        vm.dispatchEvent(ChatViewModel.Event.OnSendRequested(amount, token))
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { contactPaymentDelegate.send(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a second group swipe while the first is in flight does not pay twice`() = runTest(mainCoroutineRule.dispatcher) {
+        val gate = holdGroupSend()
+        val vm = createViewModel()
+        confirming(vm, people = 2)
+
+        vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+        vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+        advanceUntilIdle()
+        gate.complete(Result.success(Unit))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { groupSendPayments.send(any(), any(), any(), any(), any()) }
+        assertEquals(1, analytics.events.count { it.name == "Sent Cash" })
+    }
+
+    @Test
+    fun `a group swipe after the first one failed goes through`() = runTest(mainCoroutineRule.dispatcher) {
+        val gate = holdGroupSend()
+        val vm = createViewModel()
+        confirming(vm, people = 2)
+
+        vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+        vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+        gate.complete(Result.failure(RuntimeException("offline")))
+        advanceUntilIdle()
+        assertTrue(vm.stateFlow.value.sendProgress.isIdle)
+        BottomBarManager.clear()
+
+        coEvery {
+            groupSendPayments.send(any(), any(), any(), any(), any())
+        } returns Result.success(Unit)
+        vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { groupSendPayments.send(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a group swipe after the first one completed goes through`() = runTest(mainCoroutineRule.dispatcher) {
+        val vm = createViewModel()
+        confirming(vm, people = 2)
+        vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+        advanceUntilIdle()
+        assertTrue(vm.stateFlow.value.sendProgress.success)
+
+        // The next "$" starts a fresh group send: amount, people, confirm, swipe.
+        enterAmount(vm, 2.0)
+        vm.dispatchEvent(ChatViewModel.Event.OnConfirmRequested)
+        advanceUntilIdle()
+        vm.check(2)
+        vm.dispatchEvent(ChatViewModel.Event.OnGroupSendPeopleConfirmed)
+        vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { groupSendPayments.send(any(), any(), any(), any(), any()) }
     }
 }
