@@ -119,15 +119,15 @@ const val MAX_STAGED_PHOTOS = 10
 enum class AttachRow { Cash, Camera, Photos }
 
 /**
- * The rows the attach menu lists, in order: Cash when the chat offers it, then Camera and Photos.
- * Camera and Photos need a chat that [acceptsMedia] and room for more than [stagedCount] photos.
+ * The rows the attach menu lists, in order: Cash when the chat offers it, then Photos and Camera.
+ * Photos and Camera need a chat that [acceptsMedia] and room for more than [stagedCount] photos.
  */
 fun attachRows(cashOffered: Boolean, acceptsMedia: Boolean, stagedCount: Int): List<AttachRow> =
     buildList {
         if (cashOffered) add(AttachRow.Cash)
         if (acceptsMedia && stagedCount < MAX_STAGED_PHOTOS) {
-            add(AttachRow.Camera)
             add(AttachRow.Photos)
+            add(AttachRow.Camera)
         }
     }
 
