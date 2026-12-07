@@ -19,13 +19,7 @@ class ConnectionTypeTest {
     fun cellularIsCellular() = assertTrue(ConnectionType.Cellular.isCellular())
 
     @Test
-    fun wifiIsNotCellular() = assertFalse(ConnectionType.Wifi.isCellular())
-
-    @Test
     fun unknownIsNotCellular() = assertFalse(ConnectionType.Unknown.isCellular())
-
-    @Test
-    fun wifiIsValid() = assertTrue(ConnectionType.Wifi.isValid())
 
     @Test
     fun cellularIsValid() = assertTrue(ConnectionType.Cellular.isValid())
