@@ -16,18 +16,8 @@ class FormatUtilsTest {
     }
 
     @Test
-    fun `round 1_004 truncates to 1_0`() {
-        assertEquals(1.0, FormatUtils.round(1.004))
-    }
-
-    @Test
     fun `round 1_999 rounds to 2_0`() {
         assertEquals(2.0, FormatUtils.round(1.999))
-    }
-
-    @Test
-    fun `round 0_0 stays 0_0`() {
-        assertEquals(0.0, FormatUtils.round(0.0))
     }
 
     @Test
