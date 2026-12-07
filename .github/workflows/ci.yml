@@ -282,8 +282,9 @@ jobs:
             libs/currency-math/build/outputs/androidTest-results
           if-no-files-found: ignore
 
-  # Report-only stake (docs/gardener/stakes.md, Phase times). Last in the workflow, after the test
-  # jobs even when they fail. Reads the test job's own timings and Gradle task spans.
+  # Report-only stake: phase times for the Unit tests job, from its step timings and Gradle task
+  # spans. Runs after the test jobs even when they fail. Its rows never gate a merge; only an
+  # API or script error fails this job.
   phase-times:
     name: Phase times
     needs: [unit-tests]
