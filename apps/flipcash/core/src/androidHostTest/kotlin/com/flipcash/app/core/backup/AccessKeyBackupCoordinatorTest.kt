@@ -3,8 +3,11 @@ package com.flipcash.app.core.backup
 import com.flipcash.app.core.backup.AccessKeyFunding.FeedItem
 import com.flipcash.app.core.backup.AccessKeyFunding.FeedKind
 import com.flipcash.app.core.backup.AccessKeyFunding.FeedState
+import com.flipcash.app.core.backup.AccessKeyFunding.Holding
 import com.flipcash.app.core.backup.AccessKeyFunding.IntentStatus
 import com.flipcash.app.core.backup.AccessKeyFunding.RequestState
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
 import kotlinx.coroutines.cancel
 import kotlin.test.assertNotNull
 import kotlin.time.Duration
@@ -67,6 +70,7 @@ class AccessKeyBackupCoordinatorTest {
         }
     }
 
+    private val otherMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
     private val owner = "owner"
 
     private fun TestScope.coordinator(
@@ -695,6 +699,9 @@ class AccessKeyBackupCoordinatorTest {
         var feedTruncated = false
         val balances = mutableMapOf<String, List<ULong>?>()
 
+        /** Holdings with their mints, for a test that needs a token other than Dollars; wins over [balances]. */
+        val holdings = mutableMapOf<String, List<Holding>?>()
+
         /** Holds the balance fetch open, to check what happens while a check loads. */
         var balanceGate: CompletableDeferred<Unit>? = null
 
@@ -717,10 +724,12 @@ class AccessKeyBackupCoordinatorTest {
             return feed?.let { FeedPage(cursorKnown = cursor != null, items = it, isTruncated = feedTruncated) }
         }
 
-        override suspend fun balances(owner: String): List<ULong>? {
+        override suspend fun balances(owner: String): List<Holding>? {
             if (hang) awaitCancellation()
             balanceGate?.await()
-            return if (owner in balances) balances[owner] else listOf(0uL)
+            if (owner in holdings) return holdings[owner]
+            val dollars = Mint.usdf.base58()
+            return (if (owner in balances) balances[owner] else listOf(0uL))?.map { Holding(dollars, it) }
         }
     }
 
@@ -1110,17 +1119,91 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
-    fun `row 3h - a holding worth less than a cent funds the account when the hold ends`() = runTest {
+    fun `row 3h - a holding in another token worth less than a cent funds the account when the hold ends`() = runTest {
         val rig = rig()
         rig.launch()
         val hold = assertNotNull(rig.coordinator.beginHold("r1"))
-        rig.source.balances[owner] = listOf(0uL, 1uL)
+        rig.source.holdings[owner] = listOf(Holding(Mint.usdf.base58(), 0uL), Holding(otherMint, 1uL))
         hold.paid()
         hold.release()
         passCheckDelay()
 
         assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
         assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3p - Dollars below one cent left after a paid hold do not prompt`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        rig.source.balances[owner] = listOf(9_999uL)
+        hold.paid()
+        hold.release()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertFalse(rig.prompts)
+        assertTrue(rig.holds.of(owner).isEmpty())
+    }
+
+    @Test
+    fun `row 3p - exactly one cent of Dollars left after a paid hold prompts`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        rig.source.balances[owner] = listOf(10_000uL)
+        hold.paid()
+        hold.release()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3p - the same dust after a hold that timed out prompts`() = runTest {
+        val rig = rig()
+        rig.launch()
+        assertNotNull(rig.coordinator.beginHold("r1")).release()
+        rig.source.balances[owner] = listOf(9_999uL)
+
+        pass(AccessKeyFunding.HoldTimeout + 1.seconds)
+        assertEquals(AccessKeyFunding.Resolution.TimedOut, rig.holds.of(owner).single().resolution)
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3p - dust in a different token after a paid hold prompts`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        rig.source.holdings[owner] = listOf(Holding(Mint.usdf.base58(), 0uL), Holding(otherMint, 9_999uL))
+        hold.paid()
+        hold.release()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `row 3p - one hold that did not pay lets the dust count`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val paid = assertNotNull(rig.coordinator.beginHold("r1"))
+        val declined = assertNotNull(rig.coordinator.beginHold("r2"))
+        rig.source.balances[owner] = listOf(9_999uL)
+        paid.paid()
+        declined.charged(AccessKeyFunding.Charge.Declined)
+        paid.release()
+        declined.release()
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
     }
 
     @Test

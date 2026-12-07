@@ -36,6 +36,7 @@ class AccessKeyFundingVectorsTest {
         val constants = fixture.getJSONObject("constants")
         assertEquals(constants.getLong("hold_timeout_s").seconds, AccessKeyFunding.HoldTimeout)
         assertEquals(constants.getLong("hold_cap_s").seconds, AccessKeyBackupCoordinator.HoldCap)
+        assertEquals(constants.getString("top_up_dust_floor_quarks").toULong(), AccessKeyFunding.TopUpDustFloorQuarks)
         assertEquals(constants.getLong("cursor_grace_s").seconds, AccessKeyFunding.CursorGrace)
     }
 
@@ -121,8 +122,11 @@ class AccessKeyFundingVectorsTest {
                 holdStartSeconds = case.getLong("hold_start_ts"),
                 cursorKnown = case.getBoolean("cursor_known"),
                 feed = feed.takeIf { case.getBoolean("feed_fetch_ok") },
-                balances = quarks(case.getJSONArray("balances"))
+                balances = holdings(case.getJSONArray("balances"))
                     .takeIf { case.getBoolean("balance_fetch_ok") },
+                paid = case.getString("hold_outcome") == "paid",
+                topUpMint = case.getString("top_up_mint"),
+                dustFloorQuarks = case.getString("dust_floor_quarks").toULong(),
             )
             val expected = when (val outcome = case.getString("expected")) {
                 "eligible" -> Check.Eligible
@@ -139,6 +143,11 @@ class AccessKeyFundingVectorsTest {
         fixture.getJSONArray(section).let { array -> (0 until array.length()).map { array.getJSONObject(it) } }
 
     /** Raw quarks are decimal strings so a u64 survives JSON. */
-    private fun quarks(holdings: JSONArray): List<ULong> =
-        (0 until holdings.length()).map { holdings.getJSONObject(it).getString("quarks").toULong() }
+    private fun quarks(holdings: JSONArray): List<ULong> = holdings(holdings).map { it.quarks }
+
+    private fun holdings(holdings: JSONArray): List<AccessKeyFunding.Holding> =
+        (0 until holdings.length()).map {
+            val holding = holdings.getJSONObject(it)
+            AccessKeyFunding.Holding(holding.getString("mint"), holding.getString("quarks").toULong())
+        }
 }

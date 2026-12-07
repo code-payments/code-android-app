@@ -2,6 +2,7 @@ package com.flipcash.app.core.backup
 
 import com.flipcash.app.core.backup.AccessKeyFunding.Charge
 import com.flipcash.app.core.backup.AccessKeyFunding.FeedItem
+import com.flipcash.app.core.backup.AccessKeyFunding.Holding
 import com.flipcash.app.core.backup.AccessKeyFunding.IntentStatus
 import com.flipcash.app.core.backup.AccessKeyFunding.RequestState
 import com.flipcash.app.core.backup.AccessKeyFunding.Resolution
@@ -87,8 +88,8 @@ interface AccessKeyHoldSource {
      */
     suspend fun feedSince(owner: String, cursor: String?): FeedPage?
 
-    /** The raw quarks of every holding, fetched from the server; null when the fetch failed. */
-    suspend fun balances(owner: String): List<ULong>?
+    /** Every holding's mint and raw quarks, fetched from the server; null when the fetch failed. */
+    suspend fun balances(owner: String): List<Holding>?
 }
 
 data class RequestFacts(

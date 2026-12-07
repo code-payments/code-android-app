@@ -18,6 +18,15 @@ object AccessKeyFunding {
     /** Whether any holding is above zero raw quarks; one quark counts, whatever it is worth. */
     fun isFunded(quarks: Iterable<ULong>): Boolean = quarks.any { it > 0u }
 
+    /** One token the account holds: its mint (base58) and raw quarks. */
+    data class Holding(val mint: String, val quarks: ULong)
+
+    /**
+     * One cent of the top-up's token, in its quarks: Dollars (USDF) is dollar-pegged with 6
+     * decimals, so a cent is 10^4 quarks. Never derived from a fiat estimate (spec, step 4.2).
+     */
+    val TopUpDustFloorQuarks: ULong = 10_000uL
+
     /** What `GetPaymentIntentId` answered; null when it was not asked or failed otherwise. */
     enum class IntentStatus { Ok, AlreadyPaid }
 
@@ -76,12 +85,19 @@ object AccessKeyFunding {
      * account eligible, or with the cursor lost one at or after [CursorGrace] before the hold
      * began; deposits and purchases never count. Otherwise the server balances decide. A null
      * [feed] or [balances] is a fetch that failed, and leaves the check owed.
+     *
+     * After a [paid] outcome, a balance in [topUpMint] below [dustFloorQuarks] is the top-up's
+     * rounding and does not count (ak-hold-03). After any other outcome, and in any other token,
+     * any amount above zero counts.
      */
     fun endOfHold(
         holdStartSeconds: Long,
         cursorKnown: Boolean,
         feed: List<FeedItem>?,
-        balances: List<ULong>?,
+        balances: List<Holding>?,
+        paid: Boolean,
+        topUpMint: String,
+        dustFloorQuarks: ULong,
     ): Check {
         if (feed == null || balances == null) return Check.Owed
         val earliest = holdStartSeconds - CursorGrace.inWholeSeconds
@@ -90,6 +106,10 @@ object AccessKeyFunding {
                 item.state == FeedState.Completed &&
                 if (cursorKnown) item.afterCursor else item.timestampSeconds >= earliest
         }
-        return if (received || isFunded(balances)) Check.Eligible else Check.NotEligible
+        return if (received || isFunded(balances.counted(paid, topUpMint, dustFloorQuarks))) Check.Eligible else Check.NotEligible
     }
+
+    /** The quarks of [this] that count toward eligibility once the dust floor is applied. */
+    private fun List<Holding>.counted(paid: Boolean, topUpMint: String, dustFloorQuarks: ULong): List<ULong> =
+        filterNot { paid && it.mint == topUpMint && it.quarks < dustFloorQuarks }.map { it.quarks }
 }

@@ -3,6 +3,7 @@ package com.flipcash.app.auth
 import com.flipcash.app.core.backup.AccessKeyFunding.FeedItem
 import com.flipcash.app.core.backup.AccessKeyFunding.FeedKind
 import com.flipcash.app.core.backup.AccessKeyFunding.FeedState
+import com.flipcash.app.core.backup.AccessKeyFunding.Holding
 import com.flipcash.app.core.backup.AccessKeyFunding.IntentStatus
 import com.flipcash.app.core.backup.AccessKeyFunding.RequestState
 import com.flipcash.app.core.backup.AccessKeyHoldSource
@@ -24,6 +25,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.user.UserManager
 import com.getcode.opencode.controllers.TokenController
 import com.getcode.opencode.model.core.ID
+import com.getcode.solana.keys.base58
 import com.getcode.utils.base58
 import com.getcode.utils.decodeBase58
 import javax.inject.Inject
@@ -44,7 +46,7 @@ class ServerAccessKeyHoldSource internal constructor(
     private val queryFeed: suspend (QueryOptions) -> Result<List<ActivityFeedNotification>>,
     private val intentStatus: suspend (ID) -> Result<*>,
     private val requestStatus: suspend (ID) -> Result<RequestRecord>,
-    private val primaryQuarks: suspend () -> Result<List<Long>>,
+    private val primaryHoldings: suspend () -> Result<List<Pair<String, Long>>>,
     private val treatAsFunded: () -> Boolean,
 ) : AccessKeyHoldSource {
 
@@ -67,10 +69,10 @@ class ServerAccessKeyHoldSource internal constructor(
                 )
             }
         },
-        primaryQuarks = {
+        primaryHoldings = {
             val cluster = userManager.accountCluster
             if (cluster == null) Result.failure(IllegalStateException("No account cluster"))
-            else tokens.fetchPrimaryAccounts(cluster).map { accounts -> accounts.map { it.balance } }
+            else tokens.fetchPrimaryAccounts(cluster).map { accounts -> accounts.map { it.mint.base58() to it.balance } }
         },
         treatAsFunded = { flags.observe(FeatureFlag.TreatAccessKeyBackupAsFunded).value },
     )
@@ -112,12 +114,13 @@ class ServerAccessKeyHoldSource internal constructor(
         return page?.takeIf { signedIn(owner) }
     }
 
-    override suspend fun balances(owner: String): List<ULong>? {
+    override suspend fun balances(owner: String): List<Holding>? {
         if (!signedIn(owner)) return null
-        val quarks = primaryQuarks().getOrNull() ?: return null
+        val held = primaryHoldings().getOrNull() ?: return null
         if (!signedIn(owner)) return null
+        val holdings = held.map { (mint, balance) -> Holding(mint, rawQuarks(balance)) }
         // The debug flag stands in for one quark; the fetch still has to succeed.
-        return if (treatAsFunded()) quarks.map(::rawQuarks) + 1uL else quarks.map(::rawQuarks)
+        return if (treatAsFunded()) holdings + Holding(DEBUG_MINT, 1uL) else holdings
     }
 
     private sealed interface FeedRead {
@@ -159,6 +162,9 @@ class ServerAccessKeyHoldSource internal constructor(
 
     internal companion object {
         const val PAGE_SIZE = 100
+
+        /** The mint the debug funded flag's one quark is held under; no real token has it. */
+        const val DEBUG_MINT = "debug-treat-as-funded"
         const val MAX_PAGES = 10
 
         fun rawQuarks(balance: Long): ULong = balance.coerceAtLeast(0).toULong()

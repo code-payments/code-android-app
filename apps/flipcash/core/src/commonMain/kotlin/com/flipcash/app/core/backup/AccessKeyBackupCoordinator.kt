@@ -4,6 +4,8 @@ import com.flipcash.app.core.backup.AccessKeyFunding.Charge
 import com.flipcash.app.core.backup.AccessKeyFunding.Check
 import com.flipcash.app.core.backup.AccessKeyFunding.IntentStatus
 import com.flipcash.app.core.backup.AccessKeyFunding.Resolution
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -655,6 +657,9 @@ class AccessKeyBackupCoordinator(
             cursorKnown = page?.cursorKnown ?: false,
             feed = page?.items,
             balances = balances,
+            paid = state.holds.all { it.resolution == Resolution.Paid },
+            topUpMint = Mint.usdf.base58(),
+            dustFloorQuarks = AccessKeyFunding.TopUpDustFloorQuarks,
         )
         // A feed read cut off at its page cap may have missed a transfer, so it fails toward the
         // prompt rather than reading as "nothing received".

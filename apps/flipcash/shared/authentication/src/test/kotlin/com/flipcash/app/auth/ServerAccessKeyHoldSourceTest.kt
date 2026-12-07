@@ -48,7 +48,7 @@ class ServerAccessKeyHoldSourceTest {
         queryFeed = { options -> feedCalls += options; feed(options) },
         intentStatus = { intent },
         requestStatus = { requestCalls++; request },
-        primaryQuarks = { quarks },
+        primaryHoldings = { quarks.map { list -> list.map { "mint" to it } } },
         treatAsFunded = { treatAsFunded },
     )
 
@@ -74,14 +74,14 @@ class ServerAccessKeyHoldSourceTest {
     fun `item 4 - one raw quark counts as funded`() = runTest {
         quarks = Result.success(listOf(0L, 1L))
         val balances = source().balances(owner)
-        assertEquals(listOf(0uL, 1uL), balances)
-        assertTrue(AccessKeyFunding.isFunded(balances!!))
+        assertEquals(listOf(0uL, 1uL), balances!!.map { it.quarks })
+        assertTrue(AccessKeyFunding.isFunded(balances.map { it.quarks }))
     }
 
     @Test
     fun `item 4 - empty accounts are not funded`() = runTest {
         quarks = Result.success(listOf(0L, 0L))
-        assertFalse(AccessKeyFunding.isFunded(source().balances(owner)!!))
+        assertFalse(AccessKeyFunding.isFunded(source().balances(owner)!!.map { it.quarks }))
     }
 
     @Test
@@ -94,7 +94,7 @@ class ServerAccessKeyHoldSourceTest {
     fun `the funded flag adds one quark only when the fetch succeeds`() = runTest {
         treatAsFunded = true
         quarks = Result.success(listOf(0L))
-        assertTrue(AccessKeyFunding.isFunded(source().balances(owner)!!))
+        assertTrue(AccessKeyFunding.isFunded(source().balances(owner)!!.map { it.quarks }))
 
         quarks = Result.failure(IllegalStateException("offline"))
         assertNull(source().balances(owner))
@@ -122,7 +122,7 @@ class ServerAccessKeyHoldSourceTest {
             queryFeed = { Result.success(emptyList()) },
             intentStatus = { intent },
             requestStatus = { request },
-            primaryQuarks = { signedIn = "other"; quarks },
+            primaryHoldings = { signedIn = "other"; quarks.map { list -> list.map { "mint" to it } } },
             treatAsFunded = { false },
         )
         assertNull(source.balances(owner))
@@ -343,7 +343,7 @@ class ServerAccessKeyHoldSourceTest {
                 queryFeed = read,
                 intentStatus = { intent },
                 requestStatus = { request },
-                primaryQuarks = { quarks },
+                primaryHoldings = { quarks.map { list -> list.map { "mint" to it } } },
                 treatAsFunded = { false },
             )
             assertNull(withTimeoutOrNull(15.seconds) { source.feedSince(owner, cursor.base58) }, "$name answered")
