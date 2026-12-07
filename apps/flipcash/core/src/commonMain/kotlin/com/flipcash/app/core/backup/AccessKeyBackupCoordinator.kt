@@ -67,7 +67,18 @@ class AccessKeyBackupCoordinator(
     private val holdStore: AccessKeyHoldStore = MemoryHoldStore(),
     private val topUps: AccessKeyTopUpCheck = AccessKeyTopUpCheck { _, _ -> KeptTopUp.None },
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val holdRead: HoldReadPolicy = HoldReadPolicy(),
 ) {
+
+    /**
+     * How [load] reads the holds: up to [attempts] reads, [retryDelay] apart, all within [window].
+     * A read that still fails is taken for no holds (ak-hold-04).
+     */
+    data class HoldReadPolicy(
+        val attempts: Int = 3,
+        val retryDelay: Duration = 2.seconds,
+        val window: Duration = 10.seconds,
+    )
 
     data class State(
         /** The signed-in account the record belongs to. */
@@ -243,15 +254,16 @@ class AccessKeyBackupCoordinator(
     }
 
     /**
-     * Reads [owner]'s record and holds. A read that fails or doesn't answer in [FetchTimeout] leaves
-     * the account unloaded, so nothing is evaluated for it and push asks keep waiting, until a read
-     * at a later foreground succeeds; a failed holds read is never taken for no holds.
+     * Reads [owner]'s record and holds. A record read that fails or doesn't answer in [FetchTimeout]
+     * leaves the account unloaded, so nothing is evaluated for it and push asks keep waiting, until
+     * a read at a later foreground succeeds. The holds are read with [readHolds], which gives up
+     * after a short window and reads them as none.
      */
     private suspend fun load(owner: String, generation: Int) {
         val record = fetch { Loaded(store.read(owner)) }
         // Holds load with the record, so one a kill left behind is in place before the first
         // balance update is evaluated.
-        val holds = record?.let { fetch { holdStore.holds(owner) } }
+        val holds = record?.let { readHolds(owner) }
         if (record == null || holds == null) {
             putState(generation) { it.copy(isLoadFailed = true) }
             return
@@ -286,6 +298,22 @@ class AccessKeyBackupCoordinator(
         if (loaded.holds.isNotEmpty()) scope.launch { settleHolds() }
         // A balance reported while the account was unloaded was dropped, and the feed won't repeat it.
         if (latestHoldsBalance) balanceDidChange(holdsBalance = true)
+    }
+
+    /**
+     * [owner]'s stored holds: a few reads inside [HoldReadPolicy.window], and none when they all
+     * fail or run out of time (ak-hold-04), so a store that can't be read doesn't keep the account
+     * unloaded past the window.
+     */
+    private suspend fun readHolds(owner: String): List<AccessKeyHoldRecord> {
+        val until = now() + holdRead.window.inWholeMilliseconds
+        repeat(holdRead.attempts) { attempt ->
+            fetch(until) { holdStore.holds(owner) }?.let { return it }
+            val next = now() + holdRead.retryDelay.inWholeMilliseconds
+            if (attempt == holdRead.attempts - 1 || next >= until) return emptyList()
+            delay(holdRead.retryDelay)
+        }
+        return emptyList()
     }
 
     /**

@@ -629,11 +629,20 @@ class AccessKeyBackupCoordinatorTest {
         /** Every call suspends until cancelled, as a wedged disk would. */
         var hang = false
 
+        /** How many reads still fail, as a DataStore that can't be read does. */
+        var failReads = 0
+        var reads = 0
+
         /** Holds a read open after it has looked, so the answer it returns is already out of date. */
         var readGate: CompletableDeferred<Unit>? = null
 
         override suspend fun holds(owner: String): List<AccessKeyHoldRecord> {
+            reads++
             if (hang) awaitCancellation()
+            if (failReads > 0) {
+                failReads--
+                throw IllegalStateException("unreadable")
+            }
             val snapshot = stored[owner].orEmpty().values.toList()
             readGate?.await()
             return snapshot
@@ -1559,26 +1568,49 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
-    fun `a hold read that never answers is not read as no holds`() = runTest {
-        val rig = rig()
+    fun `ak-hold-04 - a hold read that never answers is read as no holds once the window ends`() = runTest {
+        val rig = rig(AccessKeyBackupRecord.RequiredFunded)
         rig.holds.stored[owner] = mutableMapOf("r1" to AccessKeyHoldRecord("r1", Epoch, Epoch, cursor = "cursor"))
         rig.holds.hang = true
 
         val opening = async { rig.launch() }
-        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
-        assertTrue(opening.isCompleted, "open waited on a hold read that never answers")
-        assertFalse(rig.coordinator.state.value.isLoaded)
-        // Money the hold passes through can't latch funding while its hold is unread.
-        rig.coordinator.balanceDidChange(holdsBalance = true)
-        assertEquals(null, rig.record)
-        assertEquals(AccessKeyBackupRecord.Required, rig.store.records[owner])
+        pass(AccessKeyBackupCoordinator.HoldReadPolicy().window + 1.seconds)
 
-        rig.holds.hang = false
-        rig.coordinator.appDidBecomeActive()
-        runCurrent()
+        assertTrue(opening.isCompleted, "open waited on a hold read that never answers")
+        assertTrue(rig.coordinator.state.value.isLoaded)
+        assertFalse(rig.held)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `ak-hold-04 - a hold read that keeps failing is read as no holds, so a funded account prompts`() = runTest {
+        val rig = rig(AccessKeyBackupRecord.RequiredFunded)
+        rig.holds.failReads = Int.MAX_VALUE
+
+        val opening = async { rig.launch() }
+        pass(AccessKeyBackupCoordinator.HoldReadPolicy().window + 1.seconds)
+
+        assertTrue(opening.isCompleted)
+        assertTrue(rig.coordinator.state.value.isLoaded)
+        assertEquals(AccessKeyBackupCoordinator.HoldReadPolicy().attempts, rig.holds.reads)
+        assertTrue(rig.prompts)
+    }
+
+    @Test
+    fun `ak-hold-04 - a hold read that fails and then answers keeps the stored hold`() = runTest {
+        val rig = rig()
+        rig.holds.stored[owner] = mutableMapOf("r1" to AccessKeyHoldRecord("r1", Epoch, Epoch, cursor = "cursor"))
+        rig.holds.failReads = 2
+
+        val opening = async { rig.launch() }
+        pass(AccessKeyBackupCoordinator.HoldReadPolicy().window + 1.seconds)
+
+        assertTrue(opening.isCompleted)
+        assertTrue(rig.coordinator.state.value.isLoaded)
+        assertEquals(3, rig.holds.reads)
         assertTrue(rig.held)
         rig.coordinator.balanceDidChange(holdsBalance = true)
-        assertEquals(AccessKeyBackupRecord.Required, rig.record)
+        assertEquals(AccessKeyBackupRecord.Required, rig.record, "the stored hold still guards the balance")
     }
 
     @Test
