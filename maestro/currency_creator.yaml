@@ -8,8 +8,13 @@ tags:
 - runFlow: subflows/login_with_deeplink.yaml
 
 # Currency creation is a tile on the currencies page (Money -> "N currencies"). The test account
-# holds a currency, so the tiles are there.
+# holds a currency, so the tiles are there. They sit below the card stack, so scroll to the tile
+# first: a tap on an off-screen node fails.
 - runFlow: subflows/navigate_to_currencies.yaml
+- scrollUntilVisible:
+    element:
+      id: wallet_tile_create_currency
+    direction: DOWN
 - tapOn:
     id: wallet_tile_create_currency
 - extendedWaitUntil: { visible: { id: currency_creator_screen }, timeout: 8000 }

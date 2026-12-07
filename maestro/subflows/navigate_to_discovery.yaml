@@ -2,6 +2,11 @@ appId: com.flipcash.app.android
 ---
 # There is no Discover tab: the leaderboard is a tile under the card stack on the currencies page.
 - runFlow: navigate_to_currencies.yaml
+# The tile sits below the card stack: scroll to it before the tap.
+- scrollUntilVisible:
+    element:
+      id: wallet_tile_discover_currencies
+    direction: DOWN
 - tapOn:
     id: wallet_tile_discover_currencies
 - extendedWaitUntil:

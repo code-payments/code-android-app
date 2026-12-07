@@ -14,7 +14,7 @@ tags:
 - runFlow: subflows/navigate_to_settings.yaml
 - scrollUntilVisible:
     element: "Create Your Own Currency"
-- assertVisible: "Currencies"
+- assertVisible: "CURRENCIES"
 - assertVisible: "Currency Leaderboard"
 
 # The row opens the same screen as the tile on the currencies page.

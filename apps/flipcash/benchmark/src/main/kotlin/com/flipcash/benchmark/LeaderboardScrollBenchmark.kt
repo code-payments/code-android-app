@@ -57,6 +57,9 @@ class LeaderboardScrollBenchmark {
                 device.wait(Until.findObject(By.res("nav_wallet")), TIMEOUT)?.click()
                 device.wait(Until.hasObject(By.res("wallet_content")), LIST_TIMEOUT)
                 tap(By.res("money_currencies"))
+                device.wait(Until.hasObject(By.res("currencies_token_card_stack")), LIST_TIMEOUT)
+                // The tile sits below the card stack, so bring it on screen before the tap.
+                scrollUntilVisible("currencies_token_card_stack", By.res(LEADERBOARD_TILE), Direction.DOWN)
                 tap(By.res(LEADERBOARD_TILE))
                 checkNotNull(device.wait(Until.findObject(By.res("discovery_leaderboard")), LIST_TIMEOUT)) {
                     "Leaderboard not shown"
@@ -73,6 +76,26 @@ class LeaderboardScrollBenchmark {
 
     private fun MacrobenchmarkScope.tap(selector: BySelector) {
         checkNotNull(device.wait(Until.findObject(selector), TIMEOUT)) { "$selector not shown" }.click()
+    }
+
+    /** Fling [scrollableResId] in [direction] (re-finding each time) until [target] appears. */
+    private fun MacrobenchmarkScope.scrollUntilVisible(
+        scrollableResId: String,
+        target: BySelector,
+        direction: Direction,
+        maxFlings: Int = 6,
+    ) {
+        repeat(maxFlings) {
+            if (device.hasObject(target)) return
+            val scrollable = device.findObject(By.res(scrollableResId)) ?: return
+            try {
+                scrollable.setGestureMargin(device.displayWidth / 5)
+                scrollable.fling(direction)
+            } catch (_: StaleObjectException) {
+                // recomposed mid-fling; next call re-finds
+            }
+            device.waitForIdle()
+        }
     }
 
     private fun MacrobenchmarkScope.flingLeaderboard(direction: Direction) {
