@@ -115,13 +115,20 @@ class CollectionFunderTest {
     ).also {
         it.settleInterval = Duration.ZERO
         it.log = { message, _ -> logged += message }
+        it.traced = { trace -> traces += trace }
     }
 
-    /** Every line the funder logged, in order. */
+    /** Every line the funder logged, in order. Which values a line carries depends on the build type. */
     private val logged = mutableListOf<String>()
+
+    /** What each logged line was made from, in order. */
+    private val traces = mutableListOf<FundingTrace>()
 
     /** The payability checks the funder logged, each ending in its verdict. */
     private val gateChecks get() = logged.filter { it.startsWith("collection gate") }
+
+    /** The values each payability check read. */
+    private val gates get() = traces.filterIsInstance<GateTrace>()
 
     /** Every leg submitted, in order: from, to, swap id, funding intent id, priced amount. */
     private val submitted = mutableListOf<Submitted>()
@@ -804,14 +811,21 @@ class CollectionFunderTest {
 
         val sheet = logged.filter { it.startsWith("collection plan (sheet)") }
         assertEquals(1, sheet.size, "the sheet logs each distinct plan once")
-        val pay = logged.single { it.startsWith("collection plan (pay)") }
-        assertTrue(
-            "sources USDF=10870000 C1=5000 C2=6000 C3=7500 C4=9000 C5=20000 " in pay,
-            pay,
+        logged.single { it.startsWith("collection plan (pay)") }
+        val pay = traces.filterIsInstance<PlanTrace>().single { it.where == "pay" }
+        assertEquals(
+            listOf("USDF" to 10_870_000L, "C1" to 5_000L, "C2" to 6_000L, "C3" to 7_500L, "C4" to 9_000L, "C5" to 20_000L),
+            pay.held.take(6).map { pay.symbolOf(it.id) to it.fiatMicros },
         )
-        assertTrue("left out under the minimum: C1=5000 C2=6000 C3=7500 C4=9000;" in pay, pay)
-        assertTrue("legs USDF=10870000 C5=20000 C6=30000 " in pay, pay)
-        assertTrue(pay.endsWith("; payable"), pay)
+        assertEquals(
+            listOf("C1" to 5_000L, "C2" to 6_000L, "C3" to 7_500L, "C4" to 9_000L),
+            pay.leftOut.map { pay.symbolOf(it.id) to it.fiatMicros },
+        )
+        assertEquals(
+            listOf("USDF" to 10_870_000L, "C5" to 20_000L, "C6" to 30_000L),
+            pay.plan.legs.take(3).map { pay.symbolOf(it.source) to it.soldMicros },
+        )
+        assertTrue(pay.plan.payableWithoutTopUp)
         val addresses = tokens.keys.map { it.base58() }
         logged.forEach { line -> addresses.forEach { assertTrue(it !in line, "logged an address: $line") } }
     }
@@ -1077,7 +1091,7 @@ class CollectionFunderTest {
         assertTrue(result.isSuccess, "funding failed: ${result.exceptionOrNull()}")
         // Still at the pre-buy supply, $10 prices 397 micros short: within half a cent, so it pays.
         assertEquals(listOf("pay"), gateChecks.map { it.substringAfterLast("-> ") })
-        assertTrue(gateChecks.single().contains("priced=1055025844925 quarks / 9999603"), gateChecks.single())
+        assertEquals(1_055_025_844_925L to 9_999_603L, gates.single().let { it.pricedQuarks to it.pricedNative })
     }
 
     @Test
@@ -1098,8 +1112,8 @@ class CollectionFunderTest {
         assertTrue(priced <= HELD_AFTER_BUY)
         assertEquals(9_999_999L, Fiat.tokenBalance(priced, moony, FRESH_SUPPLY).quarks)
         assertEquals(listOf("pay"), gateChecks.map { it.substringAfterLast("-> ") })
-        assertTrue(gateChecks.single().contains("held=$HELD_AFTER_BUY quarks"), gateChecks.single())
-        assertTrue(gateChecks.single().contains("signed supply=$FRESH_SUPPLY"), gateChecks.single())
+        assertEquals(HELD_AFTER_BUY, gates.single().heldQuarks)
+        assertEquals(FRESH_SUPPLY, gates.single().signedSupply)
     }
 
     @Test

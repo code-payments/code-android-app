@@ -79,10 +79,27 @@ class CollectionFunder @Inject constructor(
     @androidx.annotation.VisibleForTesting
     internal var settleInterval: Duration = 1.seconds
 
-    /** Where each plan and payability check is logged; tests swap it to read the lines. */
+    /** Where each plan and payability check is logged. Tests swap it to read the lines. */
     @androidx.annotation.VisibleForTesting
     internal var log: (message: String, type: TraceType) -> Unit = { message, type ->
         trace(tag = "PaymentRequest", message = message, type = type)
+    }
+
+    /**
+     * Whether [log] gets every balance and amount, or counts and verdicts only. A release build's
+     * trace reaches crash reports, so only a debug build logs the detail. Tests set it to check
+     * each build type's lines.
+     */
+    @androidx.annotation.VisibleForTesting
+    internal var detailedTrace: Boolean = DETAILED_FUNDING_TRACE
+
+    /** Sees each trace [log] is given a line for; tests read its values whatever the build type. */
+    @androidx.annotation.VisibleForTesting
+    internal var traced: (FundingTrace) -> Unit = {}
+
+    private fun logTrace(trace: FundingTrace, line: String = trace.line(detailedTrace)) {
+        traced(trace)
+        log(line, TraceType.Log)
     }
 
     /**
@@ -114,7 +131,7 @@ class CollectionFunder @Inject constructor(
             val plan = planner.plan(amount, paying.address, balances, rate)
                 ?: return@withLock Result.failure(ComputeVerifiedFiatError.StaleRate())
             val sends = legSends(plan, amount.quarks, balances, minimum)
-            log(planLine("pay", amount, paying.address.base58(), minimum, held, plan, sends), TraceType.Log)
+            logTrace(planTrace("pay", amount, paying.address.base58(), minimum, held, plan, sends))
             // A short plan's legs describe the payment after a top-up, so none of them runs.
             if (!plan.payableWithoutTopUp) return@withLock Result.failure(CollectionFundingError.Short(plan))
             // Anything still kept (never seen, or CREATED) is left for paying to clear: a swap
@@ -187,12 +204,10 @@ class CollectionFunder @Inject constructor(
     }
 
     /**
-     * One line describing a plan, for the `PaymentRequest` trace: each held balance with its
-     * fiatMicros, those left out under [minimum], each leg's soldMicros, and the legs under
-     * [minimum] skipped or raised and why. Balances are named by their currency's symbol, never
-     * by address.
+     * A plan for the `PaymentRequest` trace. Its currencies are named by symbol, looked up only
+     * when a debug build formats the line.
      */
-    private fun planLine(
+    private fun planTrace(
         where: String,
         amount: Fiat,
         paying: String,
@@ -200,28 +215,25 @@ class CollectionFunder @Inject constructor(
         held: List<FundingBalance>,
         plan: CollectionFundingPlan,
         sends: LegSends,
-    ): String {
-        val symbols = tokenCoordinator.cachedTokens().associate { token ->
-            token.address.base58() to token.symbol.ifBlank { token.name }.ifBlank { "?" }
+    ): PlanTrace {
+        val symbols by lazy {
+            tokenCoordinator.cachedTokens().associate { token ->
+                token.address.base58() to token.symbol.ifBlank { token.name }.ifBlank { "?" }
+            }
         }
-        fun name(id: String) = symbols[id] ?: "?"
-        fun List<Pair<String, Long>>.listed() =
-            if (isEmpty()) "none" else joinToString(" ") { (id, micros) -> "${name(id)}=$micros" }
-        fun List<FundingLeg>.sold() = map { it.source to it.soldMicros }.listed()
-
-        val leftOut = held.filter { it.fiatMicros < minimum }.map { it.id to it.fiatMicros }
-        val small = if (!plan.payableWithoutTopUp) "" else {
-            val need = if (2 * sends.uncoveredMicros >= minimum) "needed" else "not needed"
-            "; under the minimum, $need (uncovered ${sends.uncoveredMicros}):" +
-                " skipped ${sends.skipped.sold()}, raised ${sends.raised.sold()}," +
-                " source holds less ${sends.belowMinimum.sold()}"
-        }
-        val verdict = if (plan.payableWithoutTopUp) "payable" else
-            "short ${plan.shortfallMicros}, top-up ${plan.topUpMicros}"
-        return "collection plan ($where): ${amount.quarks} ${amount.currencyCode} in ${name(paying)}," +
-            " minimum $minimum; sources ${held.map { it.id to it.fiatMicros }.listed()}" +
-            "; left out under the minimum: ${leftOut.listed()}" +
-            "; legs ${plan.legs.sold()}$small; $verdict"
+        return PlanTrace(
+            where = where,
+            amount = amount,
+            paying = paying,
+            minimum = minimum,
+            held = held,
+            plan = plan,
+            uncoveredMicros = sends.uncoveredMicros,
+            skipped = sends.skipped,
+            raised = sends.raised,
+            belowMinimum = sends.belowMinimum,
+            symbolOf = { id -> symbols[id] ?: "?" },
+        )
     }
 
     /**
@@ -265,14 +277,20 @@ class CollectionFunder @Inject constructor(
             val state = priced.getOrNull()?.verifiedState
             // [paying] is the token as the sheet read it; the refresh updates the cached one.
             val getMints = (tokenCoordinator.cachedToken(paying.address) ?: paying).launchpadMetadata
-            log(
-                "collection gate ${check + 1}/$GATE_CHECKS: held=$held quarks, " +
-                    "getMints supply=${getMints?.currentCirculatingSupplyQuarks}, " +
-                    "signed supply=${state?.reserveSupplyFromBonding} at ${state?.reserveSignedAt}, " +
-                    "priced=$quarks quarks / $native of ${amount.quarks} ${amount.currencyCode}" +
-                    (error?.let { ", pricing failed: ${it::class.simpleName}" } ?: "") +
-                    if (payable) " -> pay" else " -> wait",
-                TraceType.Log,
+            logTrace(
+                GateTrace(
+                    check = check + 1,
+                    checks = GATE_CHECKS,
+                    amount = amount,
+                    heldQuarks = held,
+                    getMintsSupply = getMints?.currentCirculatingSupplyQuarks,
+                    signedSupply = state?.reserveSupplyFromBonding,
+                    signedAt = state?.reserveSignedAt,
+                    pricedQuarks = quarks,
+                    pricedNative = native,
+                    failure = error?.let { it::class.simpleName },
+                    payable = payable,
+                )
             )
             if (payable) return Result.success(Unit)
             if (!refreshed) return Result.failure(CollectionFundingError.ConversionPending())
@@ -368,10 +386,11 @@ class CollectionFunder @Inject constructor(
         val held = planner.heldBalancesOrNull(rate) ?: return null
         val balances = transferable(held, minimum)
         val plan = planner.plan(amount, paying, balances, rate) ?: return null
-        val line = planLine("sheet", amount, paying.base58(), minimum, held, plan, legSends(plan, amount.quarks, balances, minimum))
+        val trace = planTrace("sheet", amount, paying.base58(), minimum, held, plan, legSends(plan, amount.quarks, balances, minimum))
+        val line = trace.line(detailedTrace)
         if (line != lastSheetLine) {
             lastSheetLine = line
-            log(line, TraceType.Log)
+            logTrace(trace, line)
         }
         return plan
     }
