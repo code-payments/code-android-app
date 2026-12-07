@@ -174,16 +174,27 @@ class CollectionFundingPlanner @Inject constructor(
     }
 
     /**
-     * Every held balance, valued in [rate]'s currency, floored to the micro from whole USD micros.
-     * Empty when the rate can't be a fraction or a balance overflows; [balancesOrNull] says which.
+     * The balances funding can move, valued in [rate]'s currency. Empty when the wallet can't be
+     * valued; [balancesOrNull] says which.
      */
     fun balances(rate: Rate): List<FundingBalance> = balancesOrNull(rate).orEmpty()
 
     /**
-     * [balances], or null when [rate] isn't a positive finite rate or any balance's value is past
-     * signed 64 bits: a wallet that can't be valued exactly is not valued at all.
+     * [heldBalancesOrNull] less those under the server's minimum transfer in [rate]'s currency, or
+     * null when the wallet can't be valued. The planner keeps a balance from half a minor unit, but
+     * the server refuses a swap under a whole one, so a plan that sold one passed the sheet's gate
+     * and then failed funding with an amount too small to transfer. [plan] and [depositQuote] both
+     * read this set, so the sheet, the deposit suggestion and funding agree.
      */
-    internal fun balancesOrNull(rate: Rate): List<FundingBalance>? {
+    internal fun balancesOrNull(rate: Rate): List<FundingBalance>? =
+        heldBalancesOrNull(rate)?.let { transferable(it, minimumTransferMicros(rate.currency)) }
+
+    /**
+     * Every held balance, valued in [rate]'s currency, floored to the micro from whole USD micros;
+     * or null when [rate] isn't a positive finite rate or any balance's value is past signed 64
+     * bits: a wallet that can't be valued exactly is not valued at all.
+     */
+    internal fun heldBalancesOrNull(rate: Rate): List<FundingBalance>? {
         val usdRate = Rational.fromRate(rate.fx) ?: return null
         val balances = ArrayList<FundingBalance>()
         for (token in tokenCoordinator.cachedTokens()) {
@@ -210,6 +221,20 @@ class CollectionFundingPlanner @Inject constructor(
     }
 
     internal companion object {
+        /**
+         * The server's minimum transfer in [currency], in micros: one unit of its smallest
+         * denomination, a cent in USD (flipcash2 proto comments). Outside USD it is unverified.
+         */
+        fun minimumTransferMicros(currency: CurrencyCode): Long {
+            var micros = 1L
+            repeat(MICRO_DIGITS - currency.fractionDigits.coerceIn(0, MICRO_DIGITS)) { micros *= 10 }
+            return micros
+        }
+
+        /** [balances] less those under [minimum], which the server won't move. */
+        fun transferable(balances: List<FundingBalance>, minimum: Long): List<FundingBalance> =
+            balances.filter { it.fiatMicros >= minimum }
+
         /** Google Pay's smallest top-up through Coinbase guest checkout: $5.00. */
         const val MIN_TOP_UP_USD_MICROS = 5_000_000L
         private const val USD_MICROS_PER_CENT = 10_000L
