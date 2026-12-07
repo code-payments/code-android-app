@@ -2,7 +2,6 @@ package com.getcode.opencode.model.core.errors
 
 import kotlin.test.Test
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 class SodiumErrorTest {
