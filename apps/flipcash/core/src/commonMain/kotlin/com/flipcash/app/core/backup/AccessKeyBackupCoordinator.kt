@@ -561,12 +561,15 @@ class AccessKeyBackupCoordinator(
         val source = holdSource
         val page = source?.let { fetch { it.feedSince(owner, first.cursor) } }
         val balances = source?.let { fetch { it.balances(owner) } }
-        val check = AccessKeyFunding.endOfHold(
+        val read = AccessKeyFunding.endOfHold(
             holdStartSeconds = first.startedAtMillis / 1000,
             cursorKnown = page?.cursorKnown ?: false,
             feed = page?.items,
             balances = balances,
         )
+        // A feed read cut off at its page cap may have missed a transfer, so it fails toward the
+        // prompt rather than reading as "nothing received".
+        val check = if (read == Check.NotEligible && page?.isTruncated == true) Check.Eligible else read
         val checked = state.holds.map(AccessKeyHoldRecord::requestId)
         // The store calls below run outside the lock, so a stuck store can't hold up a payment.
         val funded = holdLock.withLock {

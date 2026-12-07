@@ -102,7 +102,11 @@ data class RequestFacts(
     }
 }
 
-data class FeedPage(val cursorKnown: Boolean, val items: List<FeedItem>)
+/**
+ * One read of the feed. [isTruncated] means the read stopped at its page cap with more still to
+ * read, so [items] are not the whole feed since the cursor.
+ */
+data class FeedPage(val cursorKnown: Boolean, val items: List<FeedItem>, val isTruncated: Boolean = false)
 
 /**
  * One payment flow's handle on its hold. A handle from an earlier flow on the same request, or

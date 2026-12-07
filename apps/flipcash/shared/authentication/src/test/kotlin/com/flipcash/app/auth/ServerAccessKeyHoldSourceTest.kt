@@ -207,6 +207,31 @@ class ServerAccessKeyHoldSourceTest {
         assertTrue(feedCalls.none { it.descending })
     }
 
+    @Test
+    fun `a feed read that stops at the page cap is truncated`() = runTest {
+        val cursor = id(0)
+        var next = 1
+        feed = {
+            Result.success(List(ServerAccessKeyHoldSource.PAGE_SIZE) { notification(id(next / 256, next++ % 256)) })
+        }
+
+        val page = source().feedSince(owner, cursor.base58)!!
+
+        assertEquals(ServerAccessKeyHoldSource.MAX_PAGES, feedCalls.size)
+        assertTrue(page.isTruncated)
+    }
+
+    @Test
+    fun `a feed read that reaches a short page is not truncated`() = runTest {
+        val cursor = id(1)
+        val firstPage = listOf(notification(cursor)) + (2..ServerAccessKeyHoldSource.PAGE_SIZE).map { notification(id(it)) }
+        feed = { options -> Result.success(if (options.token == cursor) firstPage else emptyList()) }
+
+        val page = source().feedSince(owner, cursor.base58)!!
+
+        assertFalse(page.isTruncated)
+    }
+
     /** The feed's answer for a status the server sent, as the paged feed service wraps it. */
     private fun answered(code: Status.Code) = GetActivityFeedMessagesError.Other(cause = StatusException(code.toStatus()))
 

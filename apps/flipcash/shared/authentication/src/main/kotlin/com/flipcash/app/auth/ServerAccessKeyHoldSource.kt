@@ -104,7 +104,7 @@ class ServerAccessKeyHoldSource internal constructor(
             latestPage()
         } else {
             when (val after = itemsAfter(cursorId)) {
-                is FeedRead.Items -> FeedPage(cursorKnown = true, items = after.items)
+                is FeedRead.Items -> FeedPage(cursorKnown = true, items = after.items, isTruncated = after.isTruncated)
                 FeedRead.CursorUnknown -> latestPage()
                 FeedRead.Failed -> null
             }
@@ -121,12 +121,16 @@ class ServerAccessKeyHoldSource internal constructor(
     }
 
     private sealed interface FeedRead {
-        data class Items(val items: List<FeedItem>) : FeedRead
+        data class Items(val items: List<FeedItem>, val isTruncated: Boolean = false) : FeedRead
         data object CursorUnknown : FeedRead
         data object Failed : FeedRead
     }
 
-    /** Pages forward from [cursorId] until a short page, so nothing after it is missed. */
+    /**
+     * Pages forward from [cursorId] until a short page, so nothing after it is missed. The feed
+     * answers no has-more flag or next cursor (`GetPagedNotificationsResponse` carries only the
+     * notifications), so a page shorter than [PAGE_SIZE] is the only sign of the end.
+     */
     private suspend fun itemsAfter(cursorId: ID): FeedRead {
         val items = mutableListOf<FeedItem>()
         var token = cursorId
@@ -145,8 +149,8 @@ class ServerAccessKeyHoldSource internal constructor(
             if (page.size < PAGE_SIZE) return FeedRead.Items(items)
             token = page.last().id
         }
-        // More than MAX_PAGES pages since the cursor: the check reads what it has.
-        return FeedRead.Items(items)
+        // Still full after MAX_PAGES pages: the feed goes on, and the check has to say so.
+        return FeedRead.Items(items, isTruncated = true)
     }
 
     private suspend fun latestPage(): FeedPage? =

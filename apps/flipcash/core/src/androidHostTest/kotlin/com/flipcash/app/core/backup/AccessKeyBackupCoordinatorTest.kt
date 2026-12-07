@@ -671,6 +671,9 @@ class AccessKeyBackupCoordinatorTest {
         val facts = mutableMapOf<String, RequestFacts>()
         var factsFail = false
         var feed: List<FeedItem>? = emptyList()
+
+        /** The feed read stopped at its page cap, so [feed] is not all of it. */
+        var feedTruncated = false
         val balances = mutableMapOf<String, List<ULong>?>()
 
         /** Holds the balance fetch open, to check what happens while a check loads. */
@@ -692,7 +695,7 @@ class AccessKeyBackupCoordinatorTest {
 
         override suspend fun feedSince(owner: String, cursor: String?): FeedPage? {
             if (hang) awaitCancellation()
-            return feed?.let { FeedPage(cursorKnown = cursor != null, items = it) }
+            return feed?.let { FeedPage(cursorKnown = cursor != null, items = it, isTruncated = feedTruncated) }
         }
 
         override suspend fun balances(owner: String): List<ULong>? {
@@ -787,6 +790,33 @@ class AccessKeyBackupCoordinatorTest {
 
         assertEquals(AccessKeyBackupRecord.Required, rig.record)
         assertFalse(rig.prompts)
+    }
+
+    @Test
+    fun `step 4 - a feed read cut off at its page cap makes the account eligible`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.paid()
+        hold.release()
+        rig.source.feedTruncated = true // nothing received in the pages read, and no balance
+
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.RequiredFunded, rig.record)
+    }
+
+    @Test
+    fun `step 4 - a complete feed read with nothing received stays not eligible`() = runTest {
+        val rig = rig()
+        rig.launch()
+        val hold = assertNotNull(rig.coordinator.beginHold("r1"))
+        hold.paid()
+        hold.release()
+
+        passCheckDelay()
+
+        assertEquals(AccessKeyBackupRecord.Required, rig.record)
     }
 
     @Test
