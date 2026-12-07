@@ -1648,4 +1648,24 @@ class AccessKeyBackupCoordinatorTest {
         rig.coordinator.balanceDidChange(holdsBalance = true)
         assertEquals(AccessKeyBackupRecord.Required, rig.record)
     }
+
+    @Test
+    fun `a hold begun while the load reads keeps the stored hold's start and cursor`() = runTest {
+        val rig = rig()
+        rig.holds.stored[owner] = mutableMapOf("r1" to AccessKeyHoldRecord("r1", Epoch, Epoch, cursor = "c0"))
+        val gate = CompletableDeferred<Unit>().also { rig.holds.readGate = it }
+        val opening = async { rig.launch() }
+        runCurrent()
+        pass(1.seconds)
+
+        assertNotNull(rig.coordinator.beginHold("r1")) // the read has already looked, so it saw the stored hold
+        gate.complete(Unit)
+        opening.await()
+        runCurrent()
+
+        val hold = rig.coordinator.state.value.holds.single()
+        assertEquals("c0", hold.cursor)
+        assertEquals(Epoch, hold.startedAtMillis)
+        assertEquals(Epoch + 1.seconds.inWholeMilliseconds, hold.anchorAtMillis)
+    }
 }

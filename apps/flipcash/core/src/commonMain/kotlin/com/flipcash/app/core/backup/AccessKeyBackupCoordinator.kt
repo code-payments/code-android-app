@@ -287,7 +287,10 @@ class AccessKeyBackupCoordinator(
         if (latestHoldsBalance) balanceDidChange(holdsBalance = true)
     }
 
-    /** [stored] with [parked] and then [inMemory] laid over it by request id; a null parked entry removes. */
+    /**
+     * [stored] with [parked] and then [inMemory] laid over it by request id; a null parked entry
+     * removes. An in-memory hold on a request the others hold keeps their start and cursor.
+     */
     private fun mergeHolds(
         stored: List<AccessKeyHoldRecord>,
         parked: Map<String, AccessKeyHoldRecord?>,
@@ -296,7 +299,13 @@ class AccessKeyBackupCoordinator(
         val byId = LinkedHashMap<String, AccessKeyHoldRecord>()
         stored.forEach { byId[it.requestId] = it }
         parked.forEach { (id, hold) -> if (hold == null) byId.remove(id) else byId[id] = hold }
-        inMemory.forEach { byId[it.requestId] = it }
+        // A request already held keeps its original start and cursor, as a second payment on it does
+        // (spec, "Pass-through payments" step 1): a hold begun before the read answered started fresh.
+        inMemory.forEach { hold ->
+            val earlier = byId[hold.requestId]
+            byId[hold.requestId] =
+                if (earlier == null) hold else hold.copy(startedAtMillis = earlier.startedAtMillis, cursor = earlier.cursor)
+        }
         return byId.values.toList()
     }
 
