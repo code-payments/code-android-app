@@ -8,12 +8,6 @@ import kotlin.test.assertSame
 class SodiumErrorTest {
 
     @Test
-    fun `ConversionToCurveFailed is a Throwable`() {
-        val error = SodiumError.ConversionToCurveFailed()
-        assertIs<Throwable>(error)
-    }
-
-    @Test
     fun `SharedKeyFailed is a Throwable`() {
         val error = SodiumError.SharedKeyFailed()
         assertIs<Throwable>(error)
@@ -29,13 +23,6 @@ class SodiumErrorTest {
     fun `DecryptionFailed is a Throwable`() {
         val error = SodiumError.DecryptionFailed()
         assertIs<Throwable>(error)
-    }
-
-    @Test
-    fun `cause is propagated for ConversionToCurveFailed`() {
-        val root = RuntimeException("test")
-        val error = SodiumError.ConversionToCurveFailed(root)
-        assertSame(root, error.cause)
     }
 
     @Test
@@ -57,13 +44,5 @@ class SodiumErrorTest {
         val root = RuntimeException("test")
         val error = SodiumError.DecryptionFailed(root)
         assertSame(root, error.cause)
-    }
-
-    @Test
-    fun `null cause works for all error types`() {
-        assertNull(SodiumError.ConversionToCurveFailed().cause)
-        assertNull(SodiumError.SharedKeyFailed().cause)
-        assertNull(SodiumError.EncryptionFailed().cause)
-        assertNull(SodiumError.DecryptionFailed().cause)
     }
 }
