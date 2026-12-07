@@ -132,7 +132,7 @@ maestro/run.sh maestro/tipping_setup.yaml
 - `login_logout.yaml` — real seed-login UI + logout (Log Out lives on Settings)
 - `account_navigation.yaml` — You tab → Settings (the gear)
 - `wallet_token_info.yaml` — wallet → token info + market-cap chart
-- `discovery_leaderboard.yaml` — wallet → Currency Leaderboard → leaderboard → token info
+- `discovery_leaderboard.yaml` — Money → "N currencies" → Currency Leaderboard tile → leaderboard → token info
 - `withdraw.yaml` — wallet → Withdraw Dollars → USDC → amount entry (fund-safe)
 - `deposit.yaml` — wallet → Add Dollars → Other Wallet → USDC deposit (fund-safe)
 - `tipping_setup.yaml` — create account → set up tip card → tip card renders
@@ -159,15 +159,16 @@ maestro/run.sh maestro/tipping_setup.yaml
   so it is excluded from the default CI tag set)
 - `buy.yaml` — Discover → an unheld currency → Get → amount → receipt (fund-safe)
 - `sell.yaml` — wallet → Float → Convert → amount entry (fund-safe)
-- `currency_creator.yaml` — wallet → Create Your Own Currency → intro + $20 balance gate
+- `currency_creator.yaml` — Money → "N currencies" → Create Your Own Currency tile → intro + $20 balance gate
+- `settings_currencies.yaml` — Settings → Currencies rows, switched on with `betaFlags: currency_settings_rows_enabled` (needs `SEED_PHRASE`); `settings_currencies_hidden.yaml` — the same Settings screen has no Currencies section with the flag off
 - `coinbase_onramp.yaml` — Add Dollars → Coinbase/Google Pay method → onramp (phone verify);
   `coinbase_onramp_sandbox_enabled` set so a follow-up can drive a sandbox purchase
 - Give/bill round-trip, token-info deeplink, screenshot suite (existing)
 
 **Scaffolded — pending account provisioning** (flow authored + wired; drop in the account/contact
 and it runs):
-- `usdf_only_gate.yaml` — reserves-only account: the wallet deck holds nothing giveable and the
-  "Currency Leaderboard" tile is the way out. Mirrors iOS `GiveDiscoverGateRegressionTests`. Needs
+- `usdf_only_gate.yaml` — reserves-only account: the deck on the currencies page holds nothing
+  giveable and its "Currency Leaderboard" tile is the way out. Mirrors iOS `GiveDiscoverGateRegressionTests`. Needs
   `USDF_ONLY_DEEPLINK` (a dedicated USDF-only account, like iOS's
   `FLIPCASH_UI_TEST_USDF_ONLY_ACCESS_KEY`).
 

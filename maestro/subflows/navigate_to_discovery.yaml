@@ -1,13 +1,14 @@
 appId: com.flipcash.app.android
 ---
-# There is no Discover tab: currency discovery is one of the wallet's action tiles.
-- runFlow: navigate_to_wallet.yaml
-# The tiles sit below the card deck and recent activity.
-- runFlow:
-    file: ../helpers/scroll_wallet_to_tile.yaml
-    env:
-      TILE: "Currency Leaderboard"
-- tapOn: "Currency Leaderboard"
+# There is no Discover tab: the leaderboard is a tile under the card stack on the currencies page.
+- runFlow: navigate_to_currencies.yaml
+# The tile sits below the card stack: scroll to it before the tap.
+- scrollUntilVisible:
+    element:
+      id: wallet_tile_discover_currencies
+    direction: DOWN
+- tapOn:
+    id: wallet_tile_discover_currencies
 - extendedWaitUntil:
     visible:
       id: discovery_screen

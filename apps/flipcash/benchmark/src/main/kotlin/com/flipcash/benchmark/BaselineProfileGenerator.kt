@@ -183,11 +183,14 @@ class BaselineProfileGenerator {
     }
 
     private fun MacrobenchmarkScope.discoveryJourney() {
-        // Discovery is a wallet action tile now, not a tab of its own.
+        // Discovery is a tile under the card stack on the currencies page (Money -> "N currencies"),
+        // not a tab of its own.
         openTab("nav_wallet", "wallet_screen")
-        // The tile sits under the balance list, below the fold on a short screen or a long list.
-        scrollUntilVisible("wallet_content", By.text("Currency Leaderboard"), Direction.DOWN)
-        device.wait(Until.findObject(By.text("Currency Leaderboard")), TIMEOUT)?.click()
+        device.wait(Until.findObject(By.res("money_currencies")), TIMEOUT)?.click()
+        device.wait(Until.hasObject(By.res("currencies_token_card_stack")), TIMEOUT)
+        // Below the fold on a short screen.
+        scrollUntilVisible("currencies_token_card_stack", By.res("wallet_tile_discover_currencies"), Direction.DOWN)
+        device.wait(Until.findObject(By.res("wallet_tile_discover_currencies")), TIMEOUT)?.click()
 
         // Without the leaderboard the Back presses below would leave the app.
         if (device.wait(Until.findObject(By.res("discovery_leaderboard")), LOGIN_TIMEOUT) == null) {

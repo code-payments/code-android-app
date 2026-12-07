@@ -7,17 +7,21 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.cardexpand.LocalCardExpansion
+import com.flipcash.app.core.CurrencyShortcut
 import com.flipcash.app.core.tokens.TokenPurpose
+import com.flipcash.app.core.ui.CurrencyShortcutTiles
 import com.flipcash.app.core.ui.TokenCardExpansion
 import com.flipcash.app.core.ui.TokenCardStack
 import com.flipcash.features.tokens.R
@@ -73,6 +77,27 @@ internal fun rememberCurrenciesCardExpansion(): CardExpansionController {
 }
 
 /**
+ * What the currencies screen draws under its bar: the [CurrenciesDeck] and the shortcut tiles below
+ * it, and nothing while [tokens] is null (still loading) or empty, so an account holding no currency
+ * gets no tiles.
+ */
+@Composable
+internal fun CurrenciesContent(
+    tokens: List<TokenWithLocalizedBalance>?,
+    controller: CardExpansionController,
+    onShortcut: (CurrencyShortcut) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (tokens.isNullOrEmpty()) return
+    CurrenciesDeck(
+        tokens = tokens,
+        controller = controller,
+        onShortcut = onShortcut,
+        modifier = modifier,
+    )
+}
+
+/**
  * The user's currencies as the wallet's [TokenCardStack], wired to [controller] the way the wallet
  * wires it: a tapped card flies to the expanded currency-info that a
  * [com.flipcash.app.tokens.CurrencyCardExpandHost] around this deck draws, and the rest of the deck
@@ -82,6 +107,7 @@ internal fun rememberCurrenciesCardExpansion(): CardExpansionController {
 internal fun CurrenciesDeck(
     tokens: List<TokenWithLocalizedBalance>,
     controller: CardExpansionController,
+    onShortcut: (CurrencyShortcut) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -130,7 +156,19 @@ internal fun CurrenciesDeck(
                 },
             )
         }
+        item(key = TilesKey) {
+            CurrencyShortcutTiles(
+                onClick = onShortcut,
+                modifier = Modifier
+                    .padding(top = grid.x6)
+                    .graphicsLayer {
+                        // Fades with the deck as a card opens, read in the draw phase.
+                        alpha = 1f - CardExpansionController.heroProgress(controller.progress.value)
+                    },
+            )
+        }
     }
 }
 
 private const val DeckKey = "currencies_deck"
+private const val TilesKey = "currencies_tiles"

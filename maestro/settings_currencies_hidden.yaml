@@ -1,0 +1,15 @@
+appId: com.flipcash.app.android
+name: "Settings — no Currencies section by default"
+tags:
+  - settings
+---
+# The flag is off on a clean login, so Settings lists neither Currencies row nor their header.
+- runFlow: subflows/login_with_deeplink.yaml
+- runFlow: subflows/navigate_to_settings.yaml
+# Wait for a row below where the section would sit (Advanced > Notifications) before asserting
+# absence, so the assertions cannot pass against a screen that has not rendered yet. The section
+# header is upper-cased on screen.
+- extendedWaitUntil: { visible: "Notifications", timeout: 8000 }
+- assertNotVisible: "CURRENCIES"
+- assertNotVisible: "Create Your Own Currency"
+- assertNotVisible: "Currency Leaderboard"

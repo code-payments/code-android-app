@@ -128,6 +128,19 @@ sealed interface FeatureFlag<T: Any> {
         override val staffVisible: Boolean = true
     }
 
+    /**
+     * Settings > Currencies: Create Your Own Currency and Currency Leaderboard as rows. Both
+     * otherwise open only from the tiles on the Currencies screen.
+     */
+    @FeatureFlagMarker
+    data object CurrencySettingsRows: FeatureFlag<Boolean> {
+        override val key: String = "currency_settings_rows_enabled"
+        override val default: Boolean = false
+        override val launched: Boolean = false
+        override val visible: Boolean = true
+        override val persistLogOut: Boolean = false
+    }
+
     companion object {
         val entries: List<FeatureFlag<*>>
             get() = FeatureFlagEntries.entries
@@ -150,6 +163,7 @@ val FeatureFlag<*>.title: String
         FeatureFlag.LinkDesktop -> "Link a Desktop"
         FeatureFlag.ChatCashBill -> "Chat Cash Bill"
         FeatureFlag.LeftAlignedTabBar -> "Left-Aligned Tab Bar"
+        FeatureFlag.CurrencySettingsRows -> "Currencies in Settings"
         // Flags that exist in only one build variant (the debug source set's).
         else -> variantFlagTitle(this)
     }
@@ -165,6 +179,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.LinkDesktop -> "When enabled, Settings shows Link a Desktop, which sends this account to the Flipcash desktop app over your local network"
         FeatureFlag.ChatCashBill -> "Show the bill when someone sends you cash in the chat you have open."
         FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre."
+        FeatureFlag.CurrencySettingsRows -> "When enabled, Settings lists Create Your Own Currency and Currency Leaderboard, which otherwise open only from the Currencies screen."
         else -> variantFlagMessage(this)
     }
 
