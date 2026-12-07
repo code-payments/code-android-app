@@ -4,7 +4,6 @@ import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.libs.currency.math.Curves
 import com.flipcash.libs.currency.math.Estimator
 import com.flipcash.app.tokens.FundingBalance
-import com.flipcash.app.tokens.FundingLeg
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.exchange.VerifiedFiat
@@ -23,6 +22,7 @@ import com.getcode.opencode.model.financial.LaunchpadMetadata
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.model.financial.sellFeeBpsOrHouseRate
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.model.transactions.Swap
 import com.getcode.opencode.model.transactions.SwapFundingSource
@@ -40,6 +40,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.registerInstanceFactory
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -95,6 +96,15 @@ class CollectionFunderTest {
     private val balances = mutableMapOf<Mint, Long>()
     private val pending = mutableMapOf<Mint, Long>()
 
+    /** Quarks held on chain where they differ from [balances]; the rest hold a quark per micro. */
+    private val quarksHeld = mutableMapOf<Mint, Long>()
+
+    /** Currencies whose signed value prices a micro under what was asked, as a curve's rounding can. */
+    private val lossy = mutableSetOf<Mint>()
+
+    /** Legs the fake server refused: under the minimum transfer, or more quarks than held. */
+    private val refused = mutableListOf<Submitted>()
+
     /** What a finalised leg delivers, as a share of what the plan said it would. */
     private var delivery: (from: Mint, round: Int) -> Double = { _, _ -> 1.0 }
     private var round = 0
@@ -136,9 +146,6 @@ class CollectionFunderTest {
 
     private data class Submitted(val from: Mint, val to: Mint, val swapId: SwapId, val fundingId: List<Byte>, val amount: VerifiedFiat)
 
-    /** The leg each source is running under the plan of its round, for the fake's delivery. */
-    private val legs = mutableMapOf<Mint, FundingLeg>()
-
     private val usd = Rate(1.0, CurrencyCode.USD)
     private val eur = Rate(0.5, CurrencyCode.EUR)
 
@@ -153,7 +160,7 @@ class CollectionFunderTest {
         every { tokenCoordinator.cachedToken(any()) } answers { tokens[firstArg()] }
         every { tokenCoordinator.currentBalance(any()) } answers { valued(firstArg()) }
         every { tokenCoordinator.balanceForToken(any<Token>()) } answers { valued(firstArg<Token>().address) }
-        every { tokenCoordinator.heldQuarksForToken(any()) } answers { flowOf(balances[firstArg()]) }
+        every { tokenCoordinator.heldQuarksForToken(any()) } answers { flowOf(quarksHeld[firstArg()] ?: balances[firstArg()]) }
         coEvery { tokenCoordinator.update() } answers {
             refreshes++
             onRefresh()
@@ -176,9 +183,21 @@ class CollectionFunderTest {
                 val quarks = Estimator.valueExchangeAsQuarks(capped, signedSupply, 6).getOrThrow().quarks.toLong()
                 LocalFiat(Fiat(quarks, CurrencyCode.USD), Fiat.tokenBalance(quarks, moony, signedSupply).convertingTo(rate), rate, token.address)
             } else {
-                LocalFiat(Fiat(capped, CurrencyCode.USD), Fiat((capped * rate.fx).roundToLong(), amount.currencyCode), rate, token.address)
+                LocalFiat(Fiat(capped, CurrencyCode.USD), Fiat(signed(capped, token.address, rate), amount.currencyCode), rate, token.address)
             }
             Result.success(VerifiedFiat(local, state))
+        }
+        // Exactly these quarks, valued as the server would sign them.
+        coEvery { calculator.computeForQuarks(any(), any(), any()) } answers {
+            val quarks = firstArg<Long>()
+            val token = secondArg<Token>()
+            val rate = thirdArg<Rate>()
+            val native = if (token == moony) {
+                Fiat.tokenBalance(quarks, moony, signedSupply).convertingTo(rate)
+            } else {
+                Fiat(signed(quarks, token.address, rate), rate.currency)
+            }
+            Result.success(VerifiedFiat(LocalFiat(Fiat(quarks, CurrencyCode.USD), native, rate, token.address), state))
         }
         coEvery { transactions.sell(owner, any(), any(), any(), any()) } answers {
             submit(arg<Token>(2).address, Mint.usdf, arg(3), arg(4), arg(1))
@@ -204,9 +223,20 @@ class CollectionFunderTest {
     private fun submit(from: Mint, to: Mint, swapId: Any?, source: SwapFundingSource?, amount: VerifiedFiat): Result<SwapId> {
         val id = requireNotNull(swapIdOf(swapId)) { "funding must pass the swap id it kept" }
         val funding = assertIs<SwapFundingSource.SubmitIntent>(source).id
-        submitted += Submitted(from, to, id, funding, amount)
+        val leg = Submitted(from, to, id, funding, amount)
+        submitted += leg
+        // As the server does: it moves no less than its minimum, and no more quarks than are held.
+        val quarks = amount.localFiat.underlyingTokenAmount.quarks
+        if (amount.localFiat.nativeAmount.quarks < MINIMUM_TRANSFER || quarks > (quarksHeld[from] ?: balances[from] ?: 0L)) {
+            refused += leg
+            return Result.failure(IllegalStateException("refused: ${amount.localFiat.nativeAmount.quarks} signed, $quarks quarks"))
+        }
         return Result.success(id)
     }
+
+    /** [quarks] of [mint] in [rate]'s currency, as the signed value: a micro under for a [lossy] one. */
+    private fun signed(quarks: Long, mint: Mint, rate: Rate): Long =
+        (quarks * rate.fx).roundToLong() - if (mint in lossy) 1 else 0
 
     /** mockk passes a value-class argument unboxed, as its byte list. */
     @Suppress("UNCHECKED_CAST")
@@ -216,14 +246,22 @@ class CollectionFunderTest {
         else -> SwapId(raw as List<Byte>)
     }
 
-    /** Settles [leg]: its source pays what it sold now, its delivery reaches the next fetch. */
+    /**
+     * Settles [leg] from what was submitted: its source pays the quarks it moved now, and the signed
+     * value less the source's sell fee reaches the next fetch.
+     */
     private fun land(leg: Submitted) {
-        val planned = requireNotNull(legs[leg.from]) { "no planned leg from ${leg.from}" }
-        balances[leg.from] = (balances[leg.from] ?: 0L) - (planned.soldMicros / fx).roundToLong()
+        val quarks = leg.amount.localFiat.underlyingTokenAmount.quarks
+        balances[leg.from] = ((balances[leg.from] ?: 0L) - quarks).coerceAtLeast(0L)
+        quarksHeld.remove(leg.from)
         val delivered = if (leg.to == moony.address) {
             moonyBuys.removeFirstOrNull() ?: 0L
         } else {
-            (planned.deliveredMicros * delivery(leg.from, round) / fx).roundToLong()
+            val native = leg.amount.localFiat.nativeAmount.quarks
+            // Dollars convert with no fee; every other source pays its pool's sell fee, else the house's.
+            val bps = if (leg.from == Mint.usdf) 0 else tokens[leg.from]?.launchpadMetadata.sellFeeBpsOrHouseRate
+            val fee = (native * bps + 5_000) / 10_000
+            ((native - fee) * delivery(leg.from, round) / fx).roundToLong()
         }
         pending[leg.to] = (pending[leg.to] ?: 0L) + delivered
     }
@@ -238,20 +276,20 @@ class CollectionFunderTest {
         held.forEach { (token, amount) -> balances[token.address] = Fiat(amount, CurrencyCode.USD).quarks }
     }
 
-    /** Runs funding, recording each round's planned legs so the fake can deliver them. */
+    /** Runs funding, counting each planning pass as a round at the request's rate. */
     private suspend fun fund(amount: Fiat, paying: Token): Result<Unit> {
         every { exchange.rateFor(amount.currencyCode) } answers {
-            // Each planning pass reads the rate first: note this round's legs from the same balances.
             val rate = if (amount.currencyCode == CurrencyCode.EUR) eur else usd
             round++
             fx = rate.fx
-            planner.plan(amount, paying.address, planner.balances(rate), rate)!!.legs
-                .filter { it.conversion }
-                .forEach { legs[Mint(it.source)] = it }
             rate
         }
         return funder.fund(requestId, amount, paying, owner)
     }
+
+    /** The leg the sheet's plan sells from [source], before anything runs. */
+    private fun sheetLeg(amount: Fiat, paying: Mint, source: Token) =
+        requireNotNull(funder.plan(amount, paying)).legs.single { it.source == source.address.base58() }
 
     @Test
     fun `legs run in the plan's order, each waited on, before funding returns`() = runTest {
@@ -367,7 +405,7 @@ class CollectionFunderTest {
         assertEquals(Token.usdf, token)
         assertEquals(eur, rate)
         // Then the payment itself is priced, in the paying currency, as paying will price it.
-        assertEquals(Triple(Fiat("10.00", CurrencyCode.EUR), jeffy, eur), computed[1])
+        assertEquals(Triple(Fiat("10.00", CurrencyCode.EUR), jeffy, eur), computed.last())
     }
 
     @Test
@@ -711,10 +749,12 @@ class CollectionFunderTest {
     @Test
     fun `a leg under the minimum transfer is raised to it when its source holds that much`() = runTest {
         hold(Token.usdf to "9.995", al to "20.00")
+        val amount = Fiat("10.00", CurrencyCode.USD)
+        val planned = sheetLeg(amount, Mint.usdf, al)
 
-        assertTrue(fund(Fiat("10.00", CurrencyCode.USD), Token.usdf).isSuccess)
+        assertTrue(fund(amount, Token.usdf).isSuccess)
 
-        assertTrue(legs.getValue(al.address).soldMicros < MINIMUM_TRANSFER, "planned under a cent")
+        assertTrue(planned.soldMicros < MINIMUM_TRANSFER, "planned under a cent")
         val leg = submitted.single()
         assertEquals(al.address, leg.from)
         assertEquals(MINIMUM_TRANSFER, leg.amount.localFiat.nativeAmount.quarks)
@@ -725,12 +765,13 @@ class CollectionFunderTest {
     fun `a leg raised to the minimum drains a source holding exactly that much`() = runTest {
         hold(Token.usdf to "9.995", al to "0.01")
         // A few more quarks than the cent they're valued at, so a drain is told apart.
-        val mint = al.address
-        every { tokenCoordinator.heldQuarksForToken(mint) } returns flowOf(10_007L)
+        quarksHeld[al.address] = 10_007L
+        val amount = Fiat("10.00", CurrencyCode.USD)
+        val planned = sheetLeg(amount, Mint.usdf, al)
 
-        assertTrue(fund(Fiat("10.00", CurrencyCode.USD), Token.usdf).isSuccess)
+        assertTrue(fund(amount, Token.usdf).isSuccess)
 
-        assertTrue(legs.getValue(al.address).soldMicros < MINIMUM_TRANSFER, "planned under a cent, short of a drain")
+        assertTrue(planned.soldMicros < MINIMUM_TRANSFER, "planned under a cent, short of a drain")
         assertEquals(10_007L, submitted.single().amount.localFiat.underlyingTokenAmount.quarks)
     }
 
@@ -738,10 +779,11 @@ class CollectionFunderTest {
     fun `a source holding under the minimum is left out and a larger one covers the payment`() = runTest {
         // Al's 0.8 cents isn't dust to the planner, but the server won't move less than a cent.
         hold(Token.usdf to "9.00", bob to "2.00", al to "0.008")
+        val amount = Fiat("10.00", CurrencyCode.USD)
 
-        assertTrue(fund(Fiat("10.00", CurrencyCode.USD), Token.usdf).isSuccess)
+        assertTrue(requireNotNull(funder.plan(amount, Mint.usdf)).legs.none { it.source == al.address.base58() }, "the plan sells Al")
+        assertTrue(fund(amount, Token.usdf).isSuccess)
 
-        assertTrue(al.address !in legs, "the plan sells Al")
         assertEquals(bob.address, submitted.single().from)
     }
 
@@ -749,11 +791,165 @@ class CollectionFunderTest {
     fun `a leg under the minimum the payment doesn't need is skipped`() = runTest {
         // Dollars leave the payment 0.4 cents short, under the half cent it tolerates.
         hold(Token.usdf to "9.996", al to "20.00")
+        val amount = Fiat("10.00", CurrencyCode.USD)
+        val planned = sheetLeg(amount, Mint.usdf, al)
 
-        assertTrue(fund(Fiat("10.00", CurrencyCode.USD), Token.usdf).isSuccess)
+        assertTrue(fund(amount, Token.usdf).isSuccess)
 
-        assertTrue(legs.getValue(al.address).soldMicros < MINIMUM_TRANSFER, "planned under a cent")
+        assertTrue(planned.soldMicros < MINIMUM_TRANSFER, "planned under a cent")
         assertTrue(submitted.isEmpty(), "Al's leg is sent")
+    }
+
+    @Test
+    fun `a needed leg whose signed value prices under the minimum is raised until it clears`() = runTest {
+        // Bob drains, then Al's leg is raised to a cent, which Al's curve signs as 9,999 micros.
+        hold(Token.usdf to "19.499", bob to "0.50", al to "1.00")
+        lossy += al.address
+
+        val result = fund(Fiat("20.00", CurrencyCode.USD), Token.usdf)
+
+        assertTrue(result.isSuccess, "funding failed: ${result.exceptionOrNull()}")
+        assertTrue(refused.isEmpty(), "the server refused ${refused.map { it.from }}")
+        assertEquals(listOf(bob.address, al.address), submitted.map { it.from })
+        assertTrue(submitted.all { it.amount.localFiat.nativeAmount.quarks >= MINIMUM_TRANSFER })
+    }
+
+    @Test
+    fun `a needed leg no raise can clear makes funding short before any leg runs`() = runTest {
+        // Dollars would convert first; then Al's cent, all it holds, signs as 9,999 micros.
+        hold(jeffy to "19.0002", Token.usdf to "0.99", al to "0.01")
+        lossy += al.address
+
+        val error = assertIs<CollectionFundingError.Short>(fund(Fiat("20.00", CurrencyCode.USD), jeffy).exceptionOrNull())
+
+        assertTrue(error.plan.shortfallMicros > 0)
+        assertTrue(error.plan.legs.none { it.source == al.address.base58() }, "the short plan still sells Al")
+        assertTrue(submitted.isEmpty(), "funding ran ${submitted.map { it.from }}")
+        assertTrue(store.legs(requestId).isEmpty())
+    }
+
+    @Test
+    fun `a leg that can't be priced stops funding before any leg runs or is kept`() = runTest {
+        hold(Token.usdf to "19.499", bob to "0.50", al to "1.00")
+        coEvery { calculator.compute(any(), al, any(), any(), any()) } returns
+            Result.failure(ComputeVerifiedFiatError.StaleRate())
+
+        assertIs<ComputeVerifiedFiatError.StaleRate>(fund(Fiat("20.00", CurrencyCode.USD), Token.usdf).exceptionOrNull())
+
+        assertTrue(submitted.isEmpty(), "funding ran ${submitted.map { it.from }}")
+        assertTrue(store.legs(requestId).isEmpty())
+    }
+
+    @Test
+    fun `a leg priced at more quarks than are held, with no drain that clears, is short before any leg runs`() = runTest {
+        // Al's balance reads $20, but only 3,000 quarks are on chain: worth under a cent.
+        hold(Token.usdf to "9.995", al to "20.00")
+        quarksHeld[al.address] = 3_000L
+
+        assertIs<CollectionFundingError.Short>(fund(Fiat("10.00", CurrencyCode.USD), Token.usdf).exceptionOrNull())
+
+        assertTrue(submitted.isEmpty(), "funding ran ${submitted.map { it.from }}")
+    }
+
+    @Test
+    fun `a paying balance under the minimum still counts toward the payment`() = runTest {
+        // 0.8 cents of Dollars and 1.3 cents of Jeffy at a 1% fee cover 2 cents; only Jeffy converts.
+        hold(Token.usdf to "0.008", jeffy to "0.013")
+        val amount = Fiat("0.02", CurrencyCode.USD)
+
+        assertEquals(true, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "the sheet doesn't offer to pay")
+        val result = fund(amount, Token.usdf)
+
+        assertTrue(result.isSuccess, "funding failed: ${result.exceptionOrNull()}")
+        val leg = submitted.single()
+        assertEquals(jeffy.address, leg.from)
+        assertEquals(12_121L, leg.amount.localFiat.nativeAmount.quarks)
+    }
+
+    @Test
+    fun `after funding leaves out a source it can't sell, the sheet is short until that source grows`() = runTest {
+        // Al holds a cent, which its curve signs as 9,999 micros, and the payment needs it.
+        hold(Token.usdf to "19.9902", al to "0.01")
+        lossy += al.address
+        val amount = Fiat("20.00", CurrencyCode.USD)
+        assertEquals(true, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "the sheet before funding")
+
+        assertTrue(fund(amount, Token.usdf).isFailure)
+
+        assertEquals(false, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "the sheet still offers to pay")
+        hold(al to "0.02")
+        assertEquals(true, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "a larger Al is still left out")
+        hold(al to "0.01")
+        assertEquals(false, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "Al is back to what failed")
+        funder.forget(requestId)
+        assertEquals(true, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "forgetting the request keeps Al out")
+    }
+
+    @Test
+    fun `a release build's pay line counts the source funding left out`() = runTest {
+        hold(Token.usdf to "19.9902", al to "0.01")
+        lossy += al.address
+        funder.detailedTrace = false
+
+        assertTrue(fund(Fiat("20.00", CurrencyCode.USD), Token.usdf).isFailure)
+
+        assertEquals(
+            "collection plan (pay): sources 2, left out under the minimum 0, excluded 1, legs 1, skipped 0," +
+                " raised 0, source holds less 0; short",
+            logged.last { it.startsWith("collection plan (pay)") },
+        )
+    }
+
+    @Test
+    fun `a leg priced at more quarks than are held isn't drained for less than it was worth`() = runTest {
+        // Al's balance reads $20, but the half a dollar on chain is worth half the dollar the leg sells.
+        hold(Token.usdf to "9.00", al to "20.00")
+        quarksHeld[al.address] = 500_000L
+
+        assertIs<CollectionFundingError.Short>(fund(Fiat("10.00", CurrencyCode.USD), Token.usdf).exceptionOrNull())
+
+        assertTrue(submitted.isEmpty(), "funding ran ${submitted.map { it.from }}")
+        assertTrue(store.legs(requestId).isEmpty())
+    }
+
+    @Test
+    fun `a held-quarks read with no answer on the last leg fails at the deadline before any leg runs`() = runTest {
+        // Bob drains first; Al's leg is checked against Al's quarks on chain, which never answer.
+        hold(Token.usdf to "2.00", bob to "4.00", al to "20.00")
+        // Read outside the stub: Al is a mock too, and a call on it inside `every` is recorded instead.
+        val alMint = al.address
+        every { tokenCoordinator.heldQuarksForToken(alMint) } returns flow { awaitCancellation() }
+
+        val result = async { fund(Fiat("10.00", CurrencyCode.USD), Token.usdf) }
+        advanceTimeBy(59_999)
+        assertTrue(result.isActive)
+        advanceTimeBy(1)
+        runCurrent()
+
+        assertTrue(result.await().exceptionOrNull() is TimeoutException)
+        assertTrue(submitted.isEmpty(), "funding ran ${submitted.map { it.from }}")
+        assertTrue(store.legs(requestId).isEmpty())
+    }
+
+    @Test
+    fun `a drain's held-quarks read with no answer at submit fails at the deadline and keeps nothing`() = runTest {
+        hold(Token.usdf to "2.00", bob to "4.00", al to "20.00")
+        // Bob's quarks answer once, for the check before any leg runs, and never again.
+        var reads = 0
+        val bobMint = bob.address
+        every { tokenCoordinator.heldQuarksForToken(bobMint) } answers {
+            if (reads++ == 0) flowOf(balances[bobMint]) else flow { awaitCancellation() }
+        }
+
+        val result = async { fund(Fiat("10.00", CurrencyCode.USD), Token.usdf) }
+        advanceTimeBy(59_999)
+        assertTrue(result.isActive)
+        advanceTimeBy(1)
+        runCurrent()
+
+        assertTrue(result.await().exceptionOrNull() is TimeoutException)
+        assertTrue(submitted.isEmpty(), "funding ran ${submitted.map { it.from }}")
+        assertTrue(store.legs(requestId).isEmpty())
     }
 
     /**
@@ -776,11 +972,13 @@ class CollectionFunderTest {
         val subCent = holdMix().take(4).map { it.address }
         val amount = Fiat("20.00", CurrencyCode.USD)
 
-        assertEquals(true, funder.plan(amount, Mint.usdf)?.payableWithoutTopUp, "the sheet offers to pay")
+        val sheet = requireNotNull(funder.plan(amount, Mint.usdf))
+        assertTrue(sheet.payableWithoutTopUp, "the sheet doesn't offer to pay")
         val result = fund(amount, Token.usdf)
 
         assertTrue(result.isSuccess, "funding failed: ${result.exceptionOrNull()}")
-        assertTrue(subCent.none { it in legs }, "the plan sells a sub-cent balance")
+        assertTrue(sheet.legs.none { leg -> subCent.any { it.base58() == leg.source } }, "the plan sells a sub-cent balance")
+        assertTrue(submitted.none { it.from in subCent }, "funding sold a sub-cent balance")
         assertEquals(10, submitted.size)
         assertTrue(submitted.all { it.amount.localFiat.nativeAmount.quarks >= MINIMUM_TRANSFER })
     }
