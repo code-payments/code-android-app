@@ -3,6 +3,7 @@ package com.flipcash.app.messenger.internal.payment
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.funding.PurchaseMethodController
+import com.flipcash.app.funding.PurchaseMethodState
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.TipAction
@@ -23,12 +24,14 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -57,13 +60,15 @@ class DefaultStartChattingPayerTest {
         every { getString(any<Int>()) } answers { "res:${firstArg<Int>()}" }
     }
 
-    private fun payer() = DefaultStartChattingPayer(
+    private fun payer(
+        purchaseMethodController: PurchaseMethodController = mockk<PurchaseMethodController>(relaxed = true),
+    ) = DefaultStartChattingPayer(
         tokenCoordinator = tokenCoordinator,
         exchange = exchange,
         userManager = userManager,
         verifiedFiatCalculator = calculator,
         tipPaymentDelegate = tips,
-        purchaseMethodController = mockk<PurchaseMethodController>(relaxed = true),
+        purchaseMethodController = purchaseMethodController,
         analytics = analytics,
         resources = resources,
     )
@@ -100,6 +105,27 @@ class DefaultStartChattingPayerTest {
         val result = payer().pay(listOf(1), fee, ProfileOrigin.UsernameLookup, onAddMoney = {})
 
         assertBlockedWith(result, R.string.error_title_sendLimitReached)
+    }
+
+    private fun controller(state: PurchaseMethodState) = mockk<PurchaseMethodController>(relaxed = true) {
+        every { this@mockk.state } returns MutableStateFlow(state)
+    }
+
+    /** The flags never load: the wait gives up after its bound and says so, rather than answering "on". */
+    @Test
+    fun `an onramp that never settles reports it did not settle`() = runTest {
+        val payer = payer(controller(PurchaseMethodState(coinbaseOnRampSettled = false)))
+
+        assertFalse(payer.awaitOnRampSettled())
+        assertFalse(payer.onRampIsOff())
+    }
+
+    @Test
+    fun `an onramp that has settled reports it settled`() = runTest {
+        val payer = payer(controller(PurchaseMethodState(coinbaseOnRampSettled = true, coinbaseOnRampOff = true)))
+
+        assertTrue(payer.awaitOnRampSettled())
+        assertTrue(payer.onRampIsOff())
     }
 
     @Test

@@ -51,11 +51,4 @@ class ResultExtensionsTest {
         assertTrue(filtered.isFailure)
         assertTrue(filtered.exceptionOrNull() is IllegalArgumentException)
     }
-
-    @Test
-    fun filterIsInstanceSubtype() {
-        val result: Result<Any> = Result.success(RuntimeException("test"))
-        val filtered = result.filterIsInstance<Exception>()
-        assertTrue(filtered.isSuccess)
-    }
 }

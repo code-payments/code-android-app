@@ -36,13 +36,7 @@ class FiatTest {
 
     @Test
     fun constructFromStringInvalid() {
-        // parseStringToDouble uses NumberFormat.parse which may throw various exceptions
-        try {
-            Fiat("not_a_number")
-            // If it doesn't throw, it parsed something — that's also a valid behavior
-        } catch (_: Exception) {
-            // Expected
-        }
+        assertFailsWith<Exception> { Fiat("not_a_number") }
     }
 
     @Test

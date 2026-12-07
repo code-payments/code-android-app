@@ -1,5 +1,7 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.shared.chat.ChatCoordinator
+import com.flipcash.shared.chat.ChatDraftStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.core.AppRoute
@@ -7,6 +9,7 @@ import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.user.UserManager
@@ -50,6 +53,8 @@ internal class RequestPayViewModel @Inject constructor(
     resources: ResourceHelper,
     analytics: FlipcashAnalytics,
     accessKeyBackup: AccessKeyBackupCoordinator,
+    chatCoordinator: ChatCoordinator,
+    chatDrafts: ChatDraftStore,
 ) : ViewModel() {
 
     private val effects = Channel<AppRoute>(Channel.BUFFERED)
@@ -76,6 +81,8 @@ internal class RequestPayViewModel @Inject constructor(
         accessKeyBackup = accessKeyBackup,
         openScreen = { route -> effects.trySend(route) },
         verify = { route -> verifyEffects.trySend(route) },
+        payAnotherWayRoute = payAnotherWayRoute(chatCoordinator, chatDrafts),
+        requesterName = { id -> memberName(members.value[id], resources.getString(R.string.title_unnamedUser)) },
     )
 
     private val chatId = MutableStateFlow<ChatId?>(null)
@@ -92,6 +99,12 @@ internal class RequestPayViewModel @Inject constructor(
     val onAddAndPay: () -> Unit get() = flow.onAddAndPay
 
     fun onVerified(verified: Boolean) = flow.onVerified(verified)
+
+    fun depositUsdc() = flow.depositUsdc()
+
+    fun payAnotherWay(recipientName: String) = flow.payAnotherWay(recipientName)
+
+    fun cancelPaymentMethod() = flow.cancelPaymentMethod()
 
     /** The chat's members by id, for the creator's name and avatar on the sheet. */
     val members: StateFlow<Map<ID, ChatMember>> = combine(chatId, rosters.state) { id, all ->

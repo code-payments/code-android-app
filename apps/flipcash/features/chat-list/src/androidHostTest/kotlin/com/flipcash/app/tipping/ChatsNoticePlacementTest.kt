@@ -13,7 +13,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
@@ -84,8 +83,6 @@ class ChatsNoticePlacementTest {
                 FlipcashPreview {
                     ChatsScreenContent(
                         state = state,
-                        onSelectFilter = {},
-                        onRevealChips = {},
                         onOpenArchived = {},
                         onOpenChat = {},
                         onMute = {},
@@ -145,23 +142,5 @@ class ChatsNoticePlacementTest {
         composeRule.onNodeWithTag("notice").assertDoesNotExist()
         val first = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
         assertEquals(noticeTop.value, first.top.value, 0.5f, "first chat $first, notice was at $noticeTop")
-        assertChipsParked()
-    }
-
-    @Test
-    fun `the filter chips stay parked under the bar with the notice shown`() {
-        setList(showsNotice = true)
-
-        assertChipsParked()
-    }
-
-    /** The chips rest above the list's first row, hidden behind the title bar, until a pull reveals them. */
-    private fun assertChipsParked() {
-        val bar = composeRule.onNodeWithTag("bar").getBoundsInRoot()
-        val chips = composeRule.onAllNodesWithText("All")
-        repeat(chips.fetchSemanticsNodes().size) { i ->
-            val chip = chips[i].getBoundsInRoot()
-            assertTrue(chip.bottom <= bar.bottom, "chip $chip shows below the bar $bar")
-        }
     }
 }

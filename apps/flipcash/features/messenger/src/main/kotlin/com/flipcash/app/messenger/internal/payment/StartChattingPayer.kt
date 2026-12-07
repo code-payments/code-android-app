@@ -28,12 +28,20 @@ import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
 import com.getcode.util.resources.ResourceHelper
+import com.getcode.utils.TraceType
+import com.getcode.utils.trace
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.seconds
+
+/** How long a payer's method choice waits for the server flags on a cold start. */
+private val ONRAMP_SETTLE_TIMEOUT = 5.seconds
 
 /**
  * The money side of paying a recipient's fee to start a chat: the gate before anything is offered,
@@ -68,6 +76,26 @@ internal interface StartChattingPayer {
 
     /** The deposit screen to open for an "Add Money" action, or null when there is none to open. */
     suspend fun depositRoute(): AppRoute?
+
+    /**
+     * True only when the Coinbase onramp is known to be off for this account. False while the
+     * server flags are still loading, so an account that does get the onramp never sees the
+     * deposit-USDC path in that window.
+     */
+    fun onRampIsOff(): Boolean
+
+    /**
+     * Waits (a few seconds at most) until [onRampIsOff] is an answer, which it is not on a cold
+     * start while the server flags load. A caller that routes a short payer by it awaits this
+     * first, so an account whose onramp is off is not sent to Google Pay because it asked early.
+     * Returns whether it settled. On timeout it returns false and [onRampIsOff] keeps its "not off"
+     * default, which is not an answer: the caller routes such a payer as off, so it is not sent to
+     * a top-up the flags never confirmed it may use.
+     */
+    suspend fun awaitOnRampSettled(): Boolean
+
+    /** [onRampIsOff] as it changes, starting with its current value. */
+    fun onRampIsOffChanges(): Flow<Boolean>
 
     /**
      * Pays [fee] to [recipient] from the selected token, the payment that opens the DM with them.
@@ -135,6 +163,25 @@ internal class DefaultStartChattingPayer @Inject constructor(
             showCancel = true,
         )
     }
+
+    override fun onRampIsOff(): Boolean = purchaseMethodController.state.value.coinbaseOnRampOff
+
+    override suspend fun awaitOnRampSettled(): Boolean {
+        val settled = withTimeoutOrNull(ONRAMP_SETTLE_TIMEOUT) {
+            purchaseMethodController.state.first { it.coinbaseOnRampSettled }
+        } != null
+        if (!settled) {
+            trace(
+                tag = "OnRamp",
+                message = "Onramp eligibility did not settle within $ONRAMP_SETTLE_TIMEOUT; routing as off",
+                type = TraceType.Error,
+            )
+        }
+        return settled
+    }
+
+    override fun onRampIsOffChanges(): Flow<Boolean> =
+        purchaseMethodController.state.map { it.coinbaseOnRampOff }.distinctUntilChanged()
 
     override suspend fun depositRoute(): AppRoute? {
         analytics.track(AddMoneyEvents.opened(AddMoneySource.CHAT))

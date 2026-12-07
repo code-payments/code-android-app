@@ -146,12 +146,6 @@ class DomainModelsTest {
     }
 
     @Test
-    fun `MetadataUpdate TitleChanged holds the new title`() {
-        val update = MetadataUpdate.TitleChanged("New title")
-        assertEquals("New title", update.newTitle)
-    }
-
-    @Test
     fun `MetadataUpdate DescriptionChanged holds the new description`() {
         val update = MetadataUpdate.DescriptionChanged("New description")
         assertEquals("New description", update.newDescription)

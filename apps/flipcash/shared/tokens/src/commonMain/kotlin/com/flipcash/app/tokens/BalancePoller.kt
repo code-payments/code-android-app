@@ -36,6 +36,21 @@ class BalancePoller @Inject constructor(
         pollUntil(mint, start, predicate, maxAttempts, interval, attempt = 0)
     }
 
+    /**
+     * The wallet balance for [mint] after one refresh from the network, or zero when the server says
+     * the account has none. A caller that waits for a deposit reads this before the deposit moves so
+     * it can wait for a rise past it instead of for any balance at all.
+     *
+     * Throws when no fetch for this call succeeded (offline, a failed fetch, nobody signed in): a
+     * cached balance or an empty cache would pass for the server's, and a caller that took it as the
+     * baseline would count money already there as the deposit. A fetch already in flight is waited
+     * for and its own outcome is used.
+     */
+    suspend fun refreshedBalance(mint: Mint): Fiat {
+        tokenCoordinator.refreshTokenAccountOrThrow(mint)
+        return tokenCoordinator.balanceForToken(mint).firstOrNull() ?: Fiat.Zero
+    }
+
     private tailrec suspend fun pollUntil(
         mint: Mint,
         baseline: Fiat,

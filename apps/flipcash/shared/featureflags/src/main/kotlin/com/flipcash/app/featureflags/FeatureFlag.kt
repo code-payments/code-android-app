@@ -205,6 +205,8 @@ val FeatureFlag<*>.title: String
         FeatureFlag.NotificationsCardTestCadence -> "Notifications Card Test Cadence"
         FeatureFlag.ForceAccessKeySaveFailure -> "Force Access Key Save Failure"
         FeatureFlag.TreatAccessKeyBackupAsFunded -> "Treat Access Key Backup as Funded"
+        // Flags that exist in only one build variant (the debug source set's).
+        else -> variantFlagTitle(this)
     }
 
 val FeatureFlag<*>.message: String
@@ -221,6 +223,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.NotificationsCardTestCadence -> "When enabled, the Notifications are off card waits 3 minutes after notifications are first seen off and 7 minutes after each dismissal, instead of 3 days and 7 days."
         FeatureFlag.ForceAccessKeySaveFailure -> "When enabled, saving the Access Key to Photos from the backup prompt fails, so the save error can be checked."
         FeatureFlag.TreatAccessKeyBackupAsFunded -> "When enabled, the Access Key backup prompt counts this account as funded, so it can be checked without a balance."
+        else -> variantFlagMessage(this)
     }
 
 /** Whether this flag exists in a build: [FeatureFlag.debugOnly] flags exist only in debug builds. */

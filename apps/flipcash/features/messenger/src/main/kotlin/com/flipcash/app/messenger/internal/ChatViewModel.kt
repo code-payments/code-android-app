@@ -4112,6 +4112,10 @@ internal class ChatViewModel @AssistedInject constructor(
         eventFlow.filterIsInstance<Event.OnSendRequested>()
             .onEach { (amount, token) ->
                 viewModelScope.launch {
+                    // The swipe control re-arms on its own clock, so a second confirm can land
+                    // while the first send is in flight. Nothing suspends between this check and
+                    // the loading state below, so the second one sees it.
+                    if (!stateFlow.value.sendProgress.isIdle) return@launch
                     val owner = userManager.accountCluster ?: return@launch
                     val rate = exchange.preferredRate
 
@@ -4402,6 +4406,8 @@ internal class ChatViewModel @AssistedInject constructor(
     )
 
     private fun sendToMembers() = viewModelScope.launch {
+        // Same hold as the DM send: the swipe can confirm twice before loading reaches it.
+        if (!stateFlow.value.sendProgress.isIdle) return@launch
         val groupSend = stateFlow.value.groupSend ?: return@launch
         val amount = groupSend.amount ?: return@launch
         val total = groupSend.total ?: return@launch

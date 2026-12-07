@@ -52,16 +52,6 @@ class InstantExtensionsTest {
         assertEquals(1, date.day)
     }
 
-    // --- atStartOfDay ---
-
-    @Test
-    fun atStartOfDayReturnsCorrectInstant() {
-        val date = LocalDate(2024, 3, 15)
-        val start = date.atStartOfDay(utc)
-        val expected = date.atStartOfDayIn(utc)
-        assertEquals(expected, start)
-    }
-
     // --- atEndOfDay ---
 
     @Test

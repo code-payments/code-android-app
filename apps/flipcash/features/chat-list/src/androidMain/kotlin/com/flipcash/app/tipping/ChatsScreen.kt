@@ -83,8 +83,6 @@ fun ChatsScreen() {
 
     ChatsScreenContent(
         state = state,
-        onSelectFilter = viewModel::selectFilter,
-        onRevealChips = viewModel::revealChips,
         onOpenArchived = { navigator.push(AppRoute.Messaging.ArchivedChats) },
         onOpenChat = { chat ->
             navigator.push(AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(chat.chatId)))

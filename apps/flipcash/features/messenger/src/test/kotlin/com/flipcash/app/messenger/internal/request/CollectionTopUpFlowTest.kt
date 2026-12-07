@@ -46,9 +46,11 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -401,6 +403,23 @@ class CollectionTopUpFlowTest {
     }
 
     /** Recovery 3: the Dollars stay when the payment fails, and the retry charges nothing. */
+    /** The swipe that retries a payment from the Dollars a top-up left is a payment in flight too. */
+    @Test
+    fun `the retry swipe after a failed payment flags a second payment in flight and ends it`() {
+        useCase("s7-short-under-min")
+        payFailures = FAILS_EVERY_ATTEMPT
+        val f = openSheet()
+        f.onAddAndPay()
+        verify(exactly = 1) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 1) { accessKeyBackup.paymentDidEnd() }
+
+        f.confirm()
+
+        assertEquals(1, paid)
+        verify(exactly = 2) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 2) { accessKeyBackup.paymentDidEnd() }
+    }
+
     @Test
     fun `a payment failing after the top-up keeps the Dollars and the retry charges nothing`() {
         useCase("s7-short-under-min")
@@ -720,6 +739,32 @@ class CollectionTopUpFlowTest {
         assertTrue(store.topUps.isEmpty())
     }
 
+    /**
+     * The limit is known only after the order went out, or tightens while it lands: the funded pay
+     * checks it again, so a payment the server would refuse is never sent, and the payer is told once.
+     */
+    @Test
+    fun `a send limit that appears while the top-up lands pays nothing and alerts once`() {
+        useCase("s4-add-then-pay")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        rail.delivery = CompletableDeferred()
+        val f = openSheet()
+        f.onAddAndPay()
+        assertEquals(1, rail.orders.size)
+        val limit = mockk<SendLimit>(relaxed = true) { every { nextTransaction } returns 1.0 }
+        every { transactionController.limits } returns MutableStateFlow<Limits?>(
+            mockk<Limits>(relaxed = true) { every { sendLimitFor(any()) } returns limit },
+        )
+
+        rail.delivery!!.complete(Unit)
+
+        assertEquals(0, paid)
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any()) }
+        assertEquals(1, BottomBarManager.messages.value.size, "one Transaction Limit Reached alert")
+        assertTrue(f.state.value.progress.isIdle)
+        assertEquals(false, f.state.value.finishing)
+    }
+
     @Test
     fun `a Google Pay gate keeps nothing and orders nothing`() {
         useCase("s4-add-then-pay")
@@ -1005,6 +1050,41 @@ class CollectionTopUpFlowTest {
         useCase("s2-min-top-up")
         val two = directPayNow(flow())
         assertTrue(two?.button != null && two.footnote != null, "section 2 adds the minimum: $two")
+    }
+
+    /**
+     * With the onramp off the tap opens Select Payment Method, so the button reads "Pay" and the
+     * Google Pay minimum footnote is not drawn: neither describes a top-up the payer can't make.
+     */
+    @Test
+    fun `with the onramp off the Request screen's label is Pay with no top-up footnote`() {
+        for (name in listOf("s1-no-balance", "s2-min-top-up")) {
+            setUp()
+            useCase(name)
+            every { payer.onRampIsOff() } returns true
+
+            assertEquals(null, directPayNow(flow()), "$name: no Add and Pay label or footnote")
+        }
+    }
+
+    /** A cold start draws the Google Pay label before the flags load; it must follow them to "Pay". */
+    @Test
+    fun `the Request screen's label follows the onramp flags when they resolve`() {
+        useCase("s1-no-balance")
+        every { payer.onRampIsOff() } returns false
+        val changes = MutableSharedFlow<Boolean>()
+        every { payer.onRampIsOffChanges() } returns changes
+        val f = flow()
+        val seen = mutableListOf<CollectionDirectPayUi?>()
+
+        runBlocking {
+            val job = launch(Dispatchers.Unconfined) { f.directPay(flowOf(request.amount)).toList(seen) }
+            every { payer.onRampIsOff() } returns true
+            changes.emit(true)
+            job.cancel()
+        }
+
+        assertEquals(listOf(CollectionDirectPayUi(), null), seen)
     }
 
     @Test

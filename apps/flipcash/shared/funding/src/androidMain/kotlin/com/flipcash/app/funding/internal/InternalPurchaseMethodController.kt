@@ -7,6 +7,8 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.tokens.FundingSource
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.core.ui.forViewer
+import com.flipcash.app.featureflags.FeatureFlagController
+import com.flipcash.app.featureflags.observeForceOnrampOff
 import com.flipcash.app.funding.PaymentAction
 import com.flipcash.app.funding.PurchaseMethod
 import com.flipcash.app.funding.PurchaseMethodController
@@ -14,6 +16,9 @@ import com.flipcash.app.funding.PurchaseMethodMetadata
 import com.flipcash.app.funding.PurchaseMethodSelection
 import com.flipcash.app.funding.PurchaseMethodState
 import com.flipcash.app.funding.PurchasePurpose
+import com.flipcash.app.funding.coinbaseOnRampAvailable
+import com.flipcash.app.funding.coinbaseOnRampOff
+import com.flipcash.app.funding.coinbaseOnRampSettled
 import com.flipcash.app.tokens.core.ReservesBalanceProvider
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.internal.model.thirdparty.OnRampProvider
@@ -36,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -51,6 +57,7 @@ import kotlin.time.Duration.Companion.milliseconds
 @Singleton
 class InternalPurchaseMethodController @Inject constructor(
     private val userFlags: UserFlagsCoordinator,
+    featureFlags: FeatureFlagController,
     reservesBalanceProvider: ReservesBalanceProvider,
     exchange: Exchange,
     private val resources: ResourceHelper,
@@ -69,11 +76,26 @@ class InternalPurchaseMethodController @Inject constructor(
     private val _dismissals = MutableSharedFlow<Unit>()
 
     init {
-        userFlags.resolvedFlags
-            .map { it.supportedOnRampProviders.effectiveValue }
-            .map { it.contains(OnRampProvider.Coinbase(OnRampType.Virtual)) }
-            .onEach { coinbaseAvailable ->
-            _state.update { it.copy(coinbaseOnRampAvailable = coinbaseAvailable) }
+        combine(
+            userFlags.resolvedFlags
+                .map { it.supportedOnRampProviders.effectiveValue }
+                .map { it.contains(OnRampProvider.Coinbase(OnRampType.Virtual)) },
+            featureFlags.observeForceOnrampOff(),
+            userManager.state.map { it.flags != null }.distinctUntilChanged(),
+        ) { serverOffers, forceOff, flagsResolved ->
+            Triple(
+                coinbaseOnRampAvailable(serverOffers, forceOff),
+                coinbaseOnRampOff(flagsResolved, serverOffers, forceOff),
+                coinbaseOnRampSettled(flagsResolved, forceOff),
+            )
+        }.onEach { (coinbaseAvailable, coinbaseOff, settled) ->
+            _state.update {
+                it.copy(
+                    coinbaseOnRampAvailable = coinbaseAvailable,
+                    coinbaseOnRampOff = coinbaseOff,
+                    coinbaseOnRampSettled = settled,
+                )
+            }
         }.launchIn(scope)
 
         combine(

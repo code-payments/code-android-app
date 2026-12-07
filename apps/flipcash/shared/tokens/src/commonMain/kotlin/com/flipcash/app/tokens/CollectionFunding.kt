@@ -142,6 +142,13 @@ private class FundingOrder(val paying: String, val dollars: String) {
     }
 
     fun fund(amountMicros: Long, balances: List<FundingBalance>): List<FundingLeg> {
+        val (legs, remaining) = legsAndRemaining(amountMicros, balances)
+        check(remaining <= 0) { "the plan is still short by $remaining after any top-up" }
+        return legs
+    }
+
+    /** The legs in funding order, and what the balances leave uncovered. */
+    fun legsAndRemaining(amountMicros: Long, balances: List<FundingBalance>): Pair<List<FundingLeg>, Long> {
         val order = buildList {
             balances.firstOrNull { it.id == paying }?.let(::add)
             if (paying != dollars) balances.firstOrNull { it.id == dollars }?.let(::add)
@@ -183,10 +190,21 @@ private class FundingOrder(val paying: String, val dollars: String) {
             legs += FundingLeg(balance.id, conversion = true, sold, fee, sold - fee)
             remaining -= sold - fee
         }
-        check(remaining <= 0) { "the plan is still short by $remaining after any top-up" }
-        return legs
+        return legs to remaining
     }
 }
+
+/**
+ * The legs that cover [amountMicros] from [balances], in funding order, without Dollars splits and
+ * without a top-up: when the balances fall short the legs drain what they hold. The deposit
+ * suggestion reads the community currencies' sale off this, before the deposit lands.
+ */
+internal fun fundingLegs(
+    amountMicros: Long,
+    balances: List<FundingBalance>,
+    paying: String,
+    dollarsId: String,
+): List<FundingLeg> = FundingOrder(paying, dollarsId).legsAndRemaining(amountMicros, balances).first
 
 private const val MICRO_DIGITS = 6
 private const val BPS_DENOMINATOR = 10_000L

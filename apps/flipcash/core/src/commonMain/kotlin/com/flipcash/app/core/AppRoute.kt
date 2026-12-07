@@ -12,6 +12,7 @@ import com.flipcash.app.core.chat.NewGroupStep
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.app.core.deposit.DepositResult
+import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.core.deposit.DepositStep
 import com.flipcash.app.core.onboarding.OnboardingStep
 import com.flipcash.app.core.tokens.CurrencyCreatorResult
@@ -324,6 +325,13 @@ sealed interface AppRoute : NavKey, Parcelable {
         }
 
         /**
+         * Deposit USDC on the Group Money redesign: the owner's USDC deposit address with the card
+         * [purpose] draws, and the wait for the deposit once the address is copied.
+         */
+        @Serializable
+        data class DepositUsdc(val purpose: DepositUsdcPurpose) : Transfers
+
+        /**
          * The withdraw flow.
          *
          * [preselectedMint] picks the entry step: `null` opens the currency picker (the
@@ -440,6 +448,23 @@ sealed interface AppRoute : NavKey, Parcelable {
                     else -> listOf(ChatStep.Conversation)
                 }
         }
+
+        /**
+         * A DM with a requester that exists only on this device until the first message is sent.
+         *
+         * "Pay Another Way" on a payment request opens it: the payer has no DM with the requester, so
+         * nothing is created on the server until they send. The first send starts the DM through
+         * `StartChat` ([rosterProof] is the request's chat, the private group both belong to, which
+         * keeps the start free of the tip fee) and then sends [draft]'s text.
+         */
+        @Serializable
+        @Parcelize
+        data class PendingDm(
+            val recipient: ID,
+            val recipientName: String,
+            val rosterProof: ChatId,
+            val draft: String,
+        ) : Messaging
 
         /**
          * A group invite link opened by the joiner (nodes 12846:59 to 12846:259). [secret] is the

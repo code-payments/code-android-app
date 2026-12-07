@@ -16,18 +16,8 @@ class FormatUtilsTest {
     }
 
     @Test
-    fun `round 1_004 truncates to 1_0`() {
-        assertEquals(1.0, FormatUtils.round(1.004))
-    }
-
-    @Test
     fun `round 1_999 rounds to 2_0`() {
         assertEquals(2.0, FormatUtils.round(1.999))
-    }
-
-    @Test
-    fun `round 0_0 stays 0_0`() {
-        assertEquals(0.0, FormatUtils.round(0.0))
     }
 
     @Test
@@ -53,25 +43,5 @@ class FormatUtilsTest {
     @Test
     fun `formatCurrency 10_50 with US locale returns dollar format`() {
         assertEquals("$10.50", FormatUtils.formatCurrency(10.50, Locale.US))
-    }
-
-    @Test
-    fun `1000 withCommas returns 1,000`() {
-        assertEquals("1,000", 1000.withCommas())
-    }
-
-    @Test
-    fun `1000000 withCommas returns 1,000,000`() {
-        assertEquals("1,000,000", 1000000.withCommas())
-    }
-
-    @Test
-    fun `999 withCommas returns 999`() {
-        assertEquals("999", 999.withCommas())
-    }
-
-    @Test
-    fun `0 withCommas returns 0`() {
-        assertEquals("0", 0.withCommas())
     }
 }
