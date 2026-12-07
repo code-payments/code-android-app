@@ -51,6 +51,7 @@ import kotlinx.coroutines.async
 import kotlin.math.roundToLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -134,6 +135,9 @@ class CollectionFunderTest {
     private val submitted = mutableListOf<Submitted>()
     private val computed = mutableListOf<Triple<Fiat, Token, Rate>>()
 
+    /** One entry per compute call: whether it turned the calculator's exchange trace off. */
+    private val untraced = mutableListOf<Boolean>()
+
     private data class Submitted(val from: Mint, val to: Mint, val swapId: SwapId, val fundingId: List<Byte>, val amount: VerifiedFiat)
 
     /** The leg each source is running under the plan of its round, for the fake's delivery. */
@@ -165,6 +169,11 @@ class CollectionFunderTest {
             val amount = firstArg<Fiat>()
             val token = secondArg<Token>()
             val rate = arg<Rate>(3)
+            // The real calculator's exchange line carries the balance it is given, and release
+            // builds send that line to Bugsnag as a breadcrumb.
+            val traced = arg<Boolean>(4)
+            untraced += !traced
+            assertFalse(traced, "collection funding priced ${token.symbol} with the calculator's exchange trace on")
             computed += Triple(amount, token, rate)
             // As the real calculator does: the amount in USD, capped at the balance it's given.
             val usd = (amount.quarks / rate.fx).roundToLong()
@@ -267,6 +276,17 @@ class CollectionFunderTest {
         coVerify(exactly = 2) { transactions.swap(owner, any(), null, any(), jeffy, any(), any(), any()) }
         assertTrue((balances[jeffy.address] ?: 0L) >= Fiat("10.00", CurrencyCode.USD).quarks)
         assertTrue(store.legs(requestId).isEmpty())
+    }
+
+    @Test
+    fun `funding prices its legs and the payment with the calculator's exchange trace off`() = runTest {
+        hold(Token.usdf to "3.00", bob to "4.00", al to "20.00")
+
+        assertTrue(fund(Fiat("10.00", CurrencyCode.USD), jeffy).isSuccess)
+
+        // Three legs, then the payment gate: each one priced, none traced.
+        assertTrue(untraced.size >= 4)
+        assertTrue(untraced.all { it })
     }
 
     @Test
