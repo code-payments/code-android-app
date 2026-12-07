@@ -1,11 +1,14 @@
 package com.flipcash.app.auth
 
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
+import com.flipcash.app.core.backup.AccessKeyFunding
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
 import com.getcode.utils.base58
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -29,7 +32,6 @@ class AccessKeyBackupSession @Inject constructor(
     private val coordinator: AccessKeyBackupCoordinator,
     private val analytics: AccessKeyBackupAnalytics,
     private val flags: FeatureFlagController,
-    private val holdSource: ServerAccessKeyHoldSource,
     dispatchers: DispatcherProvider,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.Default)
@@ -39,9 +41,11 @@ class AccessKeyBackupSession @Inject constructor(
     fun start() {
         if (started) return
         started = true
-        // A direct payment's hold ends on fetched server state, never the cached balance, which can
-        // still be the top-up seen before the spend.
-        coordinator.setHoldSource(holdSource)
+        // A request payment's refresh reads the server, never the cached balance, which can still
+        // be the top-up seen before the spend.
+        coordinator.setBalanceRefresher {
+            if (tokenCoordinator.refresh()) withDebugFunding(tokenCoordinator.currentFundingHoldings()) else null
+        }
         scope.launch { analytics.run() }
         scope.launch {
             userManager.state
@@ -51,12 +55,24 @@ class AccessKeyBackupSession @Inject constructor(
                     coordinator.open(owner)
                     if (owner != null) {
                         combine(
-                            tokenCoordinator.holdsAnyQuarks,
+                            tokenCoordinator.fundingHoldings,
+                            tokenCoordinator.serverLoads,
                             flags.observe(FeatureFlag.TreatAccessKeyBackupAsFunded),
-                        ) { holdsBalance, treatAsFunded -> holdsBalance || treatAsFunded }
-                            .collect { coordinator.balanceDidChange(it) }
+                        ) { holdings, serverLoads, treatAsFunded ->
+                            // The debug flag stands in for a funded, loaded account.
+                            val loaded = serverLoads > 0 || treatAsFunded
+                            (if (treatAsFunded) holdings + DebugFundedHolding else holdings) to loaded
+                        }.collect { (holdings, loaded) -> coordinator.balanceDidChange(holdings, loaded) }
                     }
                 }
         }
+    }
+
+    private suspend fun withDebugFunding(holdings: List<AccessKeyFunding.Holding>) =
+        if (flags.get(FeatureFlag.TreatAccessKeyBackupAsFunded)) holdings + DebugFundedHolding else holdings
+
+    private companion object {
+        /** What the debug flag adds: exactly the Dollars minimum, so it is funded at the threshold. */
+        val DebugFundedHolding = AccessKeyFunding.Holding(Mint.usdf.base58(), AccessKeyFunding.UsdfMinQuarks)
     }
 }

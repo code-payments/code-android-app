@@ -7,10 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import com.flipcash.app.core.backup.AccessKeyFunding.Charge
-import com.flipcash.app.core.backup.AccessKeyFunding.Resolution
-import com.flipcash.app.core.backup.AccessKeyHoldRecord
-import com.flipcash.app.core.backup.AccessKeyHoldStore
+import com.flipcash.app.core.backup.AccessKeyPendingTopUps
 import com.flipcash.app.core.storage.PreferencesFiles
 import com.flipcash.services.user.UserManager
 import com.getcode.opencode.internal.solana.model.SwapId
@@ -74,10 +71,10 @@ interface CollectionFundingStore {
     suspend fun pendingTopUp(requestId: ID): PendingTopUpRecord?
 
     /**
-     * As [pendingTopUp], but a store that can't be read throws instead of answering null, so an
-     * Access Key hold never takes an unread record for "no top-up".
+     * Whether any top-up record is waiting for the signed-in account, whatever its request. It
+     * reads past the store's catch, so a store that can't be read throws instead of answering no.
      */
-    suspend fun readPendingTopUp(requestId: ID): PendingTopUpRecord?
+    suspend fun hasAnyPendingTopUp(): Boolean
 
     suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord)
     suspend fun clearPendingTopUp(requestId: ID)
@@ -89,8 +86,7 @@ interface CollectionFundingStore {
 
 /**
  * [CollectionFundingStore] in a preferences file, per account, as the chat's stores are. It also
- * keeps the Access Key prompt's holds, beside the pending top-ups they wait on, under the owner the
- * coordinator opened (the account id in base58).
+ * answers the Access Key prompt whether the signed-in account has a top-up record pending.
  */
 @OptIn(ExperimentalStdlibApi::class)
 @Singleton
@@ -98,7 +94,7 @@ internal class DataStoreCollectionFundingStore(
     private val dataStore: DataStore<Preferences>,
     private val owners: Flow<String?>,
     private val currentOwner: () -> String?,
-) : CollectionFundingStore, AccessKeyHoldStore {
+) : CollectionFundingStore, AccessKeyPendingTopUps {
 
     @Inject
     constructor(preferencesFiles: PreferencesFiles, userManager: UserManager) : this(
@@ -144,10 +140,16 @@ internal class DataStoreCollectionFundingStore(
         return data.first()[topUpKey(owner, requestId)]?.let(::decodeTopUp)
     }
 
-    override suspend fun readPendingTopUp(requestId: ID): PendingTopUpRecord? {
-        val owner = currentOwner() ?: return null
-        return dataStore.data.first()[topUpKey(owner, requestId)]?.let(::decodeTopUp)
+    override suspend fun hasAnyPendingTopUp(): Boolean {
+        val owner = currentOwner() ?: return false
+        val prefix = topUpKeyPrefix(owner)
+        return dataStore.data.first().asMap().any { (key, value) ->
+            key.name.startsWith(prefix) && (value as? String)?.let(::decodeTopUp) != null
+        }
     }
+
+    /** The coordinator asks for the account it opened; the store reads the signed-in account's records. */
+    override suspend fun hasPending(owner: String): Boolean = hasAnyPendingTopUp()
 
     override suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord) {
         val owner = currentOwner() ?: return
@@ -169,60 +171,15 @@ internal class DataStoreCollectionFundingStore(
         dataStore.edit { it[lastPaidKey(owner)] = mint.base58() }
     }
 
-    /**
-     * Reads past [data]'s catch: a read that fails must not be taken for "no holds", so the error
-     * reaches the coordinator, which leaves the account unloaded. A hold that won't decode is dropped.
-     */
-    override suspend fun holds(owner: String): List<AccessKeyHoldRecord> {
-        val prefix = holdKeyPrefix(owner)
-        return dataStore.data.first().asMap().mapNotNull { (key, value) ->
-            if (key.name.startsWith(prefix)) (value as? String)?.let(::decodeHold) else null
-        }
-    }
-
-    override suspend fun putHold(owner: String, hold: AccessKeyHoldRecord) {
-        dataStore.edit { it[holdKey(owner, hold.requestId)] = encodeHold(hold) }
-    }
-
-    override suspend fun removeHold(owner: String, requestId: String) {
-        dataStore.edit { it.remove(holdKey(owner, requestId)) }
-    }
-
-    private fun holdKeyPrefix(owner: String) = "access-key-hold-$owner-"
-
-    private fun holdKey(owner: String, requestId: String) = stringPreferencesKey(holdKeyPrefix(owner) + requestId)
-
-    /** The cursor goes last and may hold the separator; an empty one is a cursor that was lost. */
-    private fun encodeHold(hold: AccessKeyHoldRecord): String = listOf(
-        hold.requestId,
-        hold.startedAtMillis,
-        hold.anchorAtMillis,
-        hold.charge.name,
-        hold.paid,
-        hold.resolution?.name.orEmpty(),
-        hold.cursor.orEmpty(),
-    ).joinToString(SEPARATOR)
-
-    private fun decodeHold(value: String): AccessKeyHoldRecord? = runCatching {
-        val fields = value.split(SEPARATOR, limit = 7)
-        AccessKeyHoldRecord(
-            requestId = fields[0],
-            startedAtMillis = fields[1].toLong(),
-            anchorAtMillis = fields[2].toLong(),
-            charge = Charge.valueOf(fields[3]),
-            paid = fields[4].toBooleanStrict(),
-            resolution = fields[5].takeIf { it.isNotEmpty() }?.let(Resolution::valueOf),
-            cursor = fields[6].takeIf { it.isNotEmpty() },
-        )
-    }.getOrNull()
-
     private fun legsKey(owner: String, requestId: ID) =
         stringSetPreferencesKey("legs-$owner-${requestId.hexEncodedString()}")
 
     private fun lastPaidKey(owner: String) = stringPreferencesKey("last-paid-$owner")
 
+    private fun topUpKeyPrefix(owner: String) = "top-up-$owner-"
+
     private fun topUpKey(owner: String, requestId: ID) =
-        stringPreferencesKey("top-up-$owner-${requestId.hexEncodedString()}")
+        stringPreferencesKey(topUpKeyPrefix(owner) + requestId.hexEncodedString())
 
     /** The paying currency is a fourth field, after the three an older build writes. */
     private fun encodeTopUp(record: PendingTopUpRecord): String = listOfNotNull(

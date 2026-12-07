@@ -1,115 +1,60 @@
 package com.flipcash.app.core.backup
 
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
-
 /**
- * The funding and pass-through rules for the Access Key prompt (spec, "Funded" and "Pass-through
- * payments"), with no platform types so `test-vectors/access_key_funding.json` runs them as is.
+ * When the Access Key prompt may present (spec A2), with no platform types so
+ * `test-vectors/access_key_funding.json` runs it as is. Nothing here is stored or latched: every
+ * answer is read from the inputs of the moment.
  */
 object AccessKeyFunding {
 
-    /** How long after its anchor an unsettled hold times out (ak-hold-01). */
-    val HoldTimeout: Duration = 600.seconds
-
-    /** With the feed cursor lost, a received transfer counts from this long before the hold began. */
-    val CursorGrace: Duration = 60.seconds
-
-    /** Whether any holding is above zero raw quarks; one quark counts, whatever it is worth. */
-    fun isFunded(quarks: Iterable<ULong>): Boolean = quarks.any { it > 0u }
+    /** One cent of Dollars (USDF, 6 decimals) in quarks: the least that counts as funded (ak-hold-05). */
+    val UsdfMinQuarks: ULong = 10_000uL
 
     /** One token the account holds: its mint (base58) and raw quarks. */
     data class Holding(val mint: String, val quarks: ULong)
 
     /**
-     * One cent of the top-up's token, in its quarks: Dollars (USDF) is dollar-pegged with 6
-     * decimals, so a cent is 10^4 quarks. Never derived from a fiat estimate (spec, step 4.2).
+     * Whether [holdings] fund the account: Dollars from [UsdfMinQuarks], any other token above zero.
+     * Raw quarks are compared, never a fiat estimate. [usdfMint] is the Dollars mint, base58.
      */
-    val TopUpDustFloorQuarks: ULong = 10_000uL
-
-    /** What `GetPaymentIntentId` answered; null when it was not asked or failed otherwise. */
-    enum class IntentStatus { Ok, AlreadyPaid }
-
-    /** What the device knows of the hold's Google Pay charge. */
-    enum class Charge { Authorized, Declined, Cancelled, TopUpFailed }
-
-    /** The request as the server last reported it; [Unknown] is a fetch that failed. */
-    enum class RequestState { Open, Closed, Expired, Completed, Missing, Unknown }
-
-    enum class Resolution { Paid, NotCharged, NotPaid, TimedOut, Unknown }
-
-    /**
-     * How a hold resolves, the first rule that matches winning: paid, not charged, not paid (the
-     * request closed, expired, completed or missing), timed out ([HoldTimeout] since the anchor
-     * with no pending top-up), else unknown, which keeps holding.
-     */
-    fun resolve(
-        intentStatus: IntentStatus?,
-        payerRecordPaid: Boolean,
-        charge: Charge,
-        requestState: RequestState,
-        topUpPending: Boolean,
-        sinceAnchor: Duration,
-    ): Resolution = when {
-        intentStatus == IntentStatus.AlreadyPaid || payerRecordPaid -> Resolution.Paid
-        charge != Charge.Authorized -> Resolution.NotCharged
-        requestState in Ended -> Resolution.NotPaid
-        !topUpPending && sinceAnchor >= HoldTimeout -> Resolution.TimedOut
-        else -> Resolution.Unknown
+    fun isFunded(holdings: Iterable<Holding>, usdfMint: String): Boolean = holdings.any {
+        if (it.mint == usdfMint) it.quarks >= UsdfMinQuarks else it.quarks > 0u
     }
 
-    private val Ended = setOf(
-        RequestState.Closed,
-        RequestState.Expired,
-        RequestState.Completed,
-        RequestState.Missing,
-    )
-
-    enum class FeedKind { ReceivedCrypto, DepositedCrypto, BoughtCrypto, Other }
-
-    enum class FeedState { Unknown, Pending, Completed }
-
-    /** One activity feed notification, as the end-of-hold check reads it. */
-    data class FeedItem(
-        val kind: FeedKind,
-        val state: FeedState,
-        val timestampSeconds: Long,
-        /** Whether it came after the cursor the hold stored. */
-        val afterCursor: Boolean,
-    )
-
-    enum class Check { Eligible, NotEligible, Owed }
-
-    /**
-     * The end-of-hold check (step 4). A completed received transfer after the cursor makes the
-     * account eligible, or with the cursor lost one at or after [CursorGrace] before the hold
-     * began; deposits and purchases never count. Otherwise the server balances decide. A null
-     * [feed] or [balances] is a fetch that failed, and leaves the check owed.
-     *
-     * After a [paid] outcome, a balance in [topUpMint] below [dustFloorQuarks] is the top-up's
-     * rounding and does not count (ak-hold-03). After any other outcome, and in any other token,
-     * any amount above zero counts.
-     */
-    fun endOfHold(
-        holdStartSeconds: Long,
-        cursorKnown: Boolean,
-        feed: List<FeedItem>?,
-        balances: List<Holding>?,
-        paid: Boolean,
-        topUpMint: String,
-        dustFloorQuarks: ULong,
-    ): Check {
-        if (feed == null || balances == null) return Check.Owed
-        val earliest = holdStartSeconds - CursorGrace.inWholeSeconds
-        val received = feed.any { item ->
-            item.kind == FeedKind.ReceivedCrypto &&
-                item.state == FeedState.Completed &&
-                if (cursorKnown) item.afterCursor else item.timestampSeconds >= earliest
-        }
-        return if (received || isFunded(balances.counted(paid, topUpMint, dustFloorQuarks))) Check.Eligible else Check.NotEligible
+    /** Everything the prompt's decision reads, taken at one moment. */
+    data class Presentation(
+        /** The account's backup record says it is backed up (a missing record reads as backed up). */
+        val backedUp: Boolean,
+        /** This session has loaded balances from the server; a cached balance is not used. */
+        val firstLoadDone: Boolean,
+        /** The Groups root is idle, or the app just foregrounded and nothing blocks it. */
+        val atPresentationPoint: Boolean,
+        /** A request payment's wallet sheet is open or its result is being applied. */
+        val paymentInFlight: Boolean,
+        /** A pending top-up record exists, so a payment was cut short by a kill. */
+        val pendingTopUpRecord: Boolean,
+        /** A payment just ended and the balance refresh that follows its result hasn't arrived. */
+        val balanceRefreshOwed: Boolean,
+        val holdings: List<Holding>,
+    ) {
+        /** Whether an input that could still change the answer is outstanding. */
+        val isUndetermined: Boolean
+            get() = !backedUp && (!firstLoadDone || paymentInFlight || pendingTopUpRecord || balanceRefreshOwed)
     }
 
-    /** The quarks of [this] that count toward eligibility once the dust floor is applied. */
-    private fun List<Holding>.counted(paid: Boolean, topUpMint: String, dustFloorQuarks: ULong): List<ULong> =
-        filterNot { paid && it.mint == topUpMint && it.quarks < dustFloorQuarks }.map { it.quarks }
+    /**
+     * Whether the account is owed the prompt wherever the user is: not backed up, the first server
+     * balance loaded, no payment settling its balance, and funded now.
+     */
+    fun isEligible(input: Presentation, usdfMint: String): Boolean =
+        !input.backedUp &&
+            input.firstLoadDone &&
+            !input.paymentInFlight &&
+            !input.pendingTopUpRecord &&
+            !input.balanceRefreshOwed &&
+            isFunded(input.holdings, usdfMint)
+
+    /** Whether the prompt presents now: eligible, at a presentation point. */
+    fun shouldPresent(input: Presentation, usdfMint: String): Boolean =
+        input.atPresentationPoint && isEligible(input, usdfMint)
 }

@@ -7,6 +7,9 @@ import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.backup.AccessKeyBackupMethod
 import com.flipcash.app.core.backup.AccessKeyBackupRecord
 import com.flipcash.app.core.backup.AccessKeyBackupStore
+import com.flipcash.app.core.backup.AccessKeyFunding.Holding
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -30,15 +33,20 @@ class AccessKeyBackupAnalyticsTest {
         scope = TestScope(UnconfinedTestDispatcher(testScheduler)),
     )
 
+    private val oneCent = listOf(Holding(Mint.usdf.base58(), 10_000uL))
+
     @Test
     fun `prompt shown is sent once when the prompt comes up`() = runTest(UnconfinedTestDispatcher()) {
-        val coordinator = coordinator(AccessKeyBackupRecord.RequiredFunded)
+        val coordinator = coordinator(AccessKeyBackupRecord.Required)
         val analytics = RecordingAnalytics()
         val job = launch { AccessKeyBackupAnalytics(coordinator, analytics).run() }
         coordinator.open("owner")
         assertTrue(analytics.events.isEmpty())
 
         coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
+        assertTrue(analytics.events.isEmpty())
+
+        coordinator.balanceDidChange(oneCent, isServerLoaded = true)
         assertEquals(listOf(AccessKeyEvents.promptShown()), analytics.events)
 
         // Another evaluation while it is still up does not repeat it.
@@ -49,7 +57,7 @@ class AccessKeyBackupAnalyticsTest {
 
     @Test
     fun `backed up carries the method the coordinator reports`() = runTest(UnconfinedTestDispatcher()) {
-        val coordinator = coordinator(AccessKeyBackupRecord.RequiredFunded)
+        val coordinator = coordinator(AccessKeyBackupRecord.Required)
         val analytics = RecordingAnalytics()
         val job = launch { AccessKeyBackupAnalytics(coordinator, analytics).run() }
         coordinator.open("owner")
@@ -70,7 +78,7 @@ class AccessKeyBackupAnalyticsTest {
         val job = launch { AccessKeyBackupAnalytics(coordinator, analytics).run() }
         coordinator.open("owner")
 
-        coordinator.balanceDidChange(true)
+        coordinator.balanceDidChange(oneCent, isServerLoaded = true)
         coordinator.updateSurface(isGroupsRootIdle = true, hasOpenPresentation = false)
         coordinator.recordBackup(AccessKeyBackupMethod.Settings)
 

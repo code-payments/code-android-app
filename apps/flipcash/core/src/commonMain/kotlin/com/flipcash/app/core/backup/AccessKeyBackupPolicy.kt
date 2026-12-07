@@ -12,22 +12,6 @@ object AccessKeyBackupPolicy {
         return AccessKeyBackupRecord.Required
     }
 
-    /**
-     * The record after a balance update: a positive settled balance latches funding. Funding stays
-     * latched when the balance returns to zero.
-     */
-    fun funded(record: AccessKeyBackupRecord?, holdsBalance: Boolean): AccessKeyBackupRecord? {
-        if (record != AccessKeyBackupRecord.Required || !holdsBalance) return record
-        return AccessKeyBackupRecord.RequiredFunded
-    }
-
-    /**
-     * Whether the account is owed the prompt: not backed up, and funded once. Only account creation
-     * and the A1 migration store a record that owes a backup.
-     */
-    fun isEligible(record: AccessKeyBackupRecord?): Boolean =
-        record == AccessKeyBackupRecord.RequiredFunded
-
     /** What is on screen when the prompt asks whether it may present. */
     data class Surface(
         /** The Groups tab root with nothing pushed or presented over it. */
@@ -44,11 +28,12 @@ object AccessKeyBackupPolicy {
     }
 
     /**
-     * Whether an eligible prompt presents now: at the Groups root while in use, or over whatever
-     * screen the app restored to when a foreground armed it, never over a settling payment.
+     * Whether the screen is a presentation point (spec A2): the Groups root with nothing presented
+     * over it while in use, or whatever screen the app restored to when a foreground armed the
+     * check. Never a settling payment or an open sheet.
      */
-    fun shouldPresent(isEligible: Boolean, isForegroundArmed: Boolean, surface: Surface): Boolean {
-        if (!isEligible || surface.isSettling || surface.hasOpenPresentation) return false
+    fun atPresentationPoint(isForegroundArmed: Boolean, surface: Surface): Boolean {
+        if (surface.isSettling || surface.hasOpenPresentation) return false
         return isForegroundArmed || surface.isGroupsRootIdle
     }
 }

@@ -6,7 +6,10 @@ import androidx.datastore.preferences.core.Preferences
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.backup.AccessKeyBackupRecord
 import com.flipcash.app.core.backup.AccessKeyBackupStore
+import com.flipcash.app.core.backup.AccessKeyFunding.Holding
 import com.flipcash.app.core.backup.PushAskOrigin
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +68,8 @@ class TransactionNotificationPromptTest {
         assertEquals(PushAskOrigin.Transaction, prompt.consume())
     }
 
+    private val oneCent = listOf(Holding(Mint.usdf.base58(), 10_000uL))
+
     private class MemoryBackupStore(private val record: AccessKeyBackupRecord) : AccessKeyBackupStore {
         override suspend fun read(owner: String) = record
         override suspend fun write(owner: String, record: AccessKeyBackupRecord) = Unit
@@ -90,7 +95,9 @@ class TransactionNotificationPromptTest {
 
     @Test
     fun `B5 row 28 - every ask is held while the Access Key prompt is owed`() = runTest {
-        val prompt = TransactionNotificationPrompt(store(), openedCoordinator(AccessKeyBackupRecord.RequiredFunded))
+        val coordinator = openedCoordinator(AccessKeyBackupRecord.Required)
+        coordinator.balanceDidChange(oneCent, isServerLoaded = true)
+        val prompt = TransactionNotificationPrompt(store(), coordinator)
         assertFalse(prompt.allowsAsk(PushAskOrigin.Transaction))
         assertFalse(prompt.allowsAsk(PushAskOrigin.AddMoney))
     }
@@ -118,7 +125,7 @@ class TransactionNotificationPromptTest {
         val claim = async { prompt.claim(permissionNotRequested = { true }) }
         testScheduler.runCurrent()
         // Money lands while the shown flag loads: the Access Key prompt is now due.
-        coordinator.balanceDidChange(holdsBalance = true)
+        coordinator.balanceDidChange(oneCent, isServerLoaded = true)
         assertFalse(prompt.allowsAsk(PushAskOrigin.Transaction))
         store.gate.complete(Unit)
 

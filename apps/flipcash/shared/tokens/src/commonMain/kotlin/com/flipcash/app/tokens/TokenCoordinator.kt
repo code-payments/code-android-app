@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.flipcash.app.core.backup.AccessKeyFunding
 import com.flipcash.app.core.lifecycle.AppProcessLifecycle
 import com.flipcash.app.core.storage.PreferencesFiles
 import com.flipcash.app.persistence.sources.TokenDataSource
@@ -170,12 +171,15 @@ class TokenCoordinator @Inject constructor(
         val balances: Map<Mint, Fiat> = holdings.mapValues { (_, holding) -> holding.value }
 
         /**
-         * Whether any holding is above zero raw quarks, whatever it is worth. A value restored from
-         * Room has no quarks, so its USD value stands in for them.
+         * What the account holds in raw quarks per mint, for the Access Key funding check (spec A2),
+         * which compares quarks and never a fiat estimate. A mint with no known quarks (a value
+         * restored from Room, or moved by a speculative [add] or [subtract]) counts as holding
+         * nothing, except USDF, whose USD value is its quarks.
          */
-        val holdsAnyQuarks: Boolean
-            get() = holdings.values.any { holding ->
-                holding.tokenQuarks?.let { it > 0 } ?: holding.value.isPositive
+        val fundingHoldings: List<AccessKeyFunding.Holding>
+            get() = holdings.map { (mint, holding) ->
+                val quarks = holding.tokenQuarks ?: if (mint == Mint.usdf) holding.value.quarks else 0L
+                AccessKeyFunding.Holding(mint.base58(), quarks.coerceAtLeast(0L).toULong())
             }
 
         /**
@@ -366,13 +370,21 @@ class TokenCoordinator @Inject constructor(
         .map { state -> state.balances.values.any { it.isPositive } }
         .distinctUntilChanged()
 
-    /**
-     * Observable "does this account hold any raw quarks?": the Access Key funding latch (spec row
-     * 3h), where a holding worth less than one cent still counts. [hasAnyBalance] tests fiat value.
-     */
-    val holdsAnyQuarks: Flow<Boolean> = _state
-        .map { it.holdsAnyQuarks }
+    /** What the account holds now in raw quarks per mint, for the Access Key funding check. */
+    val fundingHoldings: Flow<List<AccessKeyFunding.Holding>> = _state
+        .map { it.fundingHoldings }
         .distinctUntilChanged()
+
+    /** The current [fundingHoldings], for a read that must not wait for the flow. */
+    fun currentFundingHoldings(): List<AccessKeyFunding.Holding> = _state.value.fundingHoldings
+
+    private val _serverLoads = MutableStateFlow(0)
+
+    /**
+     * How many times this session has applied balances fetched from the server. Zero means every
+     * balance seen so far is cached, which the Access Key launch check never reads (spec A2).
+     */
+    val serverLoads: StateFlow<Int> = _serverLoads.asStateFlow()
 
     fun balanceForToken(token: Token): Fiat = _state.value.balances[token.address] ?: Fiat.Zero
 
@@ -568,6 +580,7 @@ class TokenCoordinator @Inject constructor(
         _state.value = TokenState()
         _hydrated.value = false
         _syncState.value = TokenSyncState.Unknown
+        _serverLoads.value = 0
         cluster.value = null
         selectedToken.edit { it.clear() }
         dataSource.clear()
@@ -630,6 +643,7 @@ class TokenCoordinator @Inject constructor(
             .onSuccess { updates ->
                 trace(tag = TAG, message = "Successfully built ${updates.size} token balances", type = TraceType.Process)
                 applyTokenUpdates(updates)
+                _serverLoads.update { it + 1 }
                 persistTokenState(updates)
                 ensureValidTokenSelection()
                 _syncState.value = TokenSyncState.Synced

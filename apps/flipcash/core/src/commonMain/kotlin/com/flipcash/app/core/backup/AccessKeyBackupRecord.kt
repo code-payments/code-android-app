@@ -5,22 +5,26 @@ package com.flipcash.app.core.backup
  * up, so an account made before Group Money is never asked.
  */
 enum class AccessKeyBackupRecord(val storedValue: String) {
-    /** Not backed up, and the settled balance has not been above zero since creation or migration. */
+    /**
+     * Not backed up: the prompt is owed once the account holds the minimum funded amount. Funding
+     * is read from the current balance, never stored.
+     */
     Required("required"),
 
-    /** Not backed up, and the settled balance has been above zero at least once: the prompt is owed. */
-    RequiredFunded("required_funded"),
-
-    /** Backed up. Never goes back to either other case. */
+    /** Backed up. Never goes back to [Required]. */
     BackedUp("backed_up");
 
-    /** Whether the account still owes a backup, funded or not. */
+    /** Whether the account still owes a backup. */
     val needsBackup: Boolean
         get() = this != BackedUp
 
     companion object {
+        /**
+         * The record stored as [value]. The `required_funded` an earlier build wrote reads as
+         * [Required], since funding is no longer stored.
+         */
         fun fromStored(value: String?): AccessKeyBackupRecord? =
-            entries.firstOrNull { it.storedValue == value }
+            if (value == "required_funded") Required else entries.firstOrNull { it.storedValue == value }
     }
 }
 

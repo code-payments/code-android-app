@@ -79,7 +79,7 @@ class PassphraseCredentialManagerAccessKeyBackupTest {
         manager.createAccount(groupMoney = true)
 
         manager.writeAccessKeyBackup(owner, AccessKeyBackupRecord.BackedUp)
-        manager.writeAccessKeyBackup(owner, AccessKeyBackupRecord.RequiredFunded)
+        manager.writeAccessKeyBackup(owner, AccessKeyBackupRecord.Required)
 
         assertEquals(AccessKeyBackupRecord.BackedUp, manager.readAccessKeyBackup(owner))
     }
@@ -91,8 +91,8 @@ class PassphraseCredentialManagerAccessKeyBackupTest {
         manager.createAccount(groupMoney = true)
         manager.writeAccessKeyBackup(owner, AccessKeyBackupRecord.BackedUp)
 
-        manager.writeAccessKeyBackup(owner, AccessKeyBackupRecord.RequiredFunded, force = true)
+        manager.writeAccessKeyBackup(owner, AccessKeyBackupRecord.Required, force = true)
 
-        assertEquals(AccessKeyBackupRecord.RequiredFunded, manager.readAccessKeyBackup(owner))
+        assertEquals(AccessKeyBackupRecord.Required, manager.readAccessKeyBackup(owner))
     }
 }
