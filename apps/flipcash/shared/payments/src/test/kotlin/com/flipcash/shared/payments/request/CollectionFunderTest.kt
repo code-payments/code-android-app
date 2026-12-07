@@ -103,6 +103,15 @@ class CollectionFunderTest {
     /** Currencies whose signed value prices a micro under what was asked, as a curve's rounding can. */
     private val lossy = mutableSetOf<Mint>()
 
+    /**
+     * Currencies whose signed value falls a micro after their first pricing, as when the curve moves
+     * between the check before any leg runs and a leg's own pricing.
+     */
+    private val drifting = mutableSetOf<Mint>()
+
+    /** How many times each currency's signed value was read, for [drifting]. */
+    private val pricings = mutableMapOf<Mint, Int>()
+
     /** Legs the fake server refused: under the minimum transfer, or more quarks than held. */
     private val refused = mutableListOf<Submitted>()
 
@@ -243,9 +252,15 @@ class CollectionFunderTest {
         return Result.success(id)
     }
 
-    /** [quarks] of [mint] in [rate]'s currency, as the signed value: a micro under for a [lossy] one. */
-    private fun signed(quarks: Long, mint: Mint, rate: Rate): Long =
-        (quarks * rate.fx).roundToLong() - if (mint in lossy) 1 else 0
+    /**
+     * [quarks] of [mint] in [rate]'s currency, as the signed value: a micro under for a [lossy] one,
+     * and a micro under from the second pricing on for a [drifting] one.
+     */
+    private fun signed(quarks: Long, mint: Mint, rate: Rate): Long {
+        val pricing = pricings.merge(mint, 1, Int::plus) ?: 1
+        val drift = if (mint in drifting && pricing > 1) 1 else 0
+        return (quarks * rate.fx).roundToLong() - (if (mint in lossy) 1 else 0) - drift
+    }
 
     /** mockk passes a value-class argument unboxed, as its byte list. */
     @Suppress("UNCHECKED_CAST")
@@ -767,7 +782,7 @@ class CollectionFunderTest {
     }
 
     @Test
-    fun `a leg under the minimum transfer is raised to it when its source holds that much`() = runTest {
+    fun `a leg under the minimum transfer is raised past it when its source holds that much`() = runTest {
         hold(Token.usdf to "9.995", al to "20.00")
         val amount = Fiat("10.00", CurrencyCode.USD)
         val planned = sheetLeg(amount, Mint.usdf, al)
@@ -777,22 +792,25 @@ class CollectionFunderTest {
         assertTrue(planned.soldMicros < MINIMUM_TRANSFER, "planned under a cent")
         val leg = submitted.single()
         assertEquals(al.address, leg.from)
-        assertEquals(MINIMUM_TRANSFER, leg.amount.localFiat.nativeAmount.quarks)
+        // Raised to the cent, which signs at exactly the cent, so raised again past the
+        // hundredth preflight keeps spare: 10,000 * 10,100 / 10,000 + 100.
         assertEquals(Fiat(MINIMUM_TRANSFER, CurrencyCode.USD), computed.first().first)
+        assertEquals(MINIMUM_TRANSFER + 2 * MINIMUM_TRANSFER / 100, leg.amount.localFiat.nativeAmount.quarks)
     }
 
     @Test
     fun `a leg raised to the minimum drains a source holding exactly that much`() = runTest {
         hold(Token.usdf to "9.995", al to "0.01")
-        // A few more quarks than the cent they're valued at, so a drain is told apart.
-        quarksHeld[al.address] = 10_007L
+        // More quarks than the cent they're valued at, so a drain is told apart, and enough to
+        // clear the cent plus the hundredth preflight keeps spare.
+        quarksHeld[al.address] = 10_107L
         val amount = Fiat("10.00", CurrencyCode.USD)
         val planned = sheetLeg(amount, Mint.usdf, al)
 
         assertTrue(fund(amount, Token.usdf).isSuccess)
 
         assertTrue(planned.soldMicros < MINIMUM_TRANSFER, "planned under a cent, short of a drain")
-        assertEquals(10_007L, submitted.single().amount.localFiat.underlyingTokenAmount.quarks)
+        assertEquals(10_107L, submitted.single().amount.localFiat.underlyingTokenAmount.quarks)
     }
 
     @Test
@@ -832,6 +850,35 @@ class CollectionFunderTest {
         assertTrue(refused.isEmpty(), "the server refused ${refused.map { it.from }}")
         assertEquals(listOf(bob.address, al.address), submitted.map { it.from })
         assertTrue(submitted.all { it.amount.localFiat.nativeAmount.quarks >= MINIMUM_TRANSFER })
+    }
+
+    @Test
+    fun `a leg that prices a micro lower when it runs still clears the minimum after earlier legs ran`() = runTest {
+        // Bob drains, then Al's leg is raised to a cent, which signs as exactly a cent when checked
+        // and a micro under from Al's next pricing on.
+        hold(Token.usdf to "19.499", bob to "0.50", al to "1.00")
+        drifting += al.address
+
+        val result = fund(Fiat("20.00", CurrencyCode.USD), Token.usdf)
+
+        assertTrue(result.isSuccess, "funding failed after ${submitted.map { it.from }} ran: ${result.exceptionOrNull()}")
+        assertTrue(refused.isEmpty(), "the server refused ${refused.map { it.from }}")
+        assertEquals(listOf(bob.address, al.address), submitted.map { it.from })
+        assertTrue(submitted.all { it.amount.localFiat.nativeAmount.quarks >= MINIMUM_TRANSFER })
+    }
+
+    @Test
+    fun `a drain worth only the minimum is left out before any leg runs, as its price can fall a micro by then`() = runTest {
+        // Dollars would convert first; then Al's cent drains at exactly a cent when checked, and a
+        // micro under when it runs.
+        hold(jeffy to "19.0002", Token.usdf to "0.99", al to "0.01")
+        drifting += al.address
+
+        val error = assertIs<CollectionFundingError.Short>(fund(Fiat("20.00", CurrencyCode.USD), jeffy).exceptionOrNull())
+
+        assertTrue(error.plan.legs.none { it.source == al.address.base58() }, "the short plan still sells Al")
+        assertTrue(submitted.isEmpty(), "funding ran ${submitted.map { it.from }}")
+        assertTrue(store.legs(requestId).isEmpty())
     }
 
     @Test

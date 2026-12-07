@@ -197,13 +197,13 @@ class CollectionFunder @Inject constructor(
     private class LegSend(val leg: FundingLeg, val drains: Boolean)
 
     /**
-     * Prices [leg] as the server will check it: its signed value must reach [minimum] and its
-     * quarks must not exceed those held. Returns how to send it, or null when no form of it
-     * clears, so its [source] is excluded:
+     * Prices [leg] as the server will check it: its signed value must reach [minimum] with a
+     * hundredth of it to spare ([preflightFloor]), and its quarks must not exceed those held.
+     * Returns how to send it, or null when no form of it clears, so its [source] is excluded:
      * - A leg selling all of [source] drains it, selling every quark held.
      * - A leg priced at more quarks than are held (a balance read ahead of the chain) drains
      *   instead, when what is held is worth the leg to within half of [minimum].
-     * - A leg whose signed value lands under [minimum] (a curve can sign a micro under what was
+     * - A leg whose signed value lands under the floor (a curve can sign a micro under what was
      *   asked) is raised once, by the shortfall's share plus a hundredth of [minimum], its fee
      *   scaled with it. Dollars legs are raised too: their signed value is checked the same way.
      *
@@ -213,6 +213,7 @@ class CollectionFunder @Inject constructor(
     private suspend fun preflight(leg: FundingLeg, source: FundingBalance, rate: Rate, minimum: Long): Result<LegSend?> {
         val from = tokenCoordinator.cachedToken(Mint(leg.source))
             ?: return Result.failure(CollectionFundingError.UnknownCurrency())
+        val floor = preflightFloor(minimum)
         var candidate = leg
         repeat(PREFLIGHT_ATTEMPTS) { attempt ->
             if (candidate.soldMicros >= source.fiatMicros) return drain(candidate, from, rate, minimum, standIn = false)
@@ -222,6 +223,9 @@ class CollectionFunder @Inject constructor(
                     token = from,
                     balance = tokenCoordinator.balanceForToken(from),
                     rate = rate,
+                    // Keeps the calculator's exchange line, which carries this holding's balance, out
+                    // of release breadcrumbs.
+                    trace = false,
                 )
             }.getOrElse { error ->
                 if (error is ComputeVerifiedFiatError.AmountBelowMinimum) return Result.success(null)
@@ -234,9 +238,9 @@ class CollectionFunder @Inject constructor(
                 return drain(candidate, from, rate, minimum, standIn = true)
             }
             val native = priced.localFiat.nativeAmount.quarks
-            if (native >= minimum) return Result.success(LegSend(candidate, drains = false))
+            if (native >= floor) return Result.success(LegSend(candidate, drains = false))
             if (attempt == PREFLIGHT_ATTEMPTS - 1 || native <= 0L) return Result.success(null)
-            val sold = ceilDiv(candidate.soldMicros * minimum, native) + minimum / 100
+            val sold = ceilDiv(candidate.soldMicros * floor, native) + minimum / 100
             val fee = candidate.feeMicros * sold / candidate.soldMicros
             candidate = candidate.copy(soldMicros = sold, feeMicros = fee, deliveredMicros = sold - fee)
         }
@@ -244,7 +248,7 @@ class CollectionFunder @Inject constructor(
     }
 
     /**
-     * [leg] sold as every quark of [from] held, or null when that signs under [minimum]. A
+     * [leg] sold as every quark of [from] held, or null when that signs under [preflightFloor]. A
      * [standIn] drain replaces a leg priced at more quarks than are held, so it must also be worth
      * the leg to within half of [minimum], or the plan would count on value that isn't there.
      */
@@ -254,7 +258,7 @@ class CollectionFunder @Inject constructor(
             return Result.failure(error)
         }
         val native = priced.localFiat.nativeAmount.quarks
-        val clears = native >= minimum && (!standIn || native >= leg.soldMicros - minimum / 2)
+        val clears = native >= preflightFloor(minimum) && (!standIn || native >= leg.soldMicros - minimum / 2)
         return Result.success(if (clears) LegSend(leg, drains = true) else null)
     }
 
@@ -848,6 +852,14 @@ class CollectionFunder @Inject constructor(
         const val PREFLIGHT_ATTEMPTS = 2
 
         fun ceilDiv(a: Long, b: Long): Long = -Math.floorDiv(-a, b)
+
+        /**
+         * What [preflight] needs a leg to sign for: [minimum] plus a hundredth of it. [runLeg] prices
+         * the leg again and refuses it under [minimum], by when earlier legs may have run; the
+         * hundredth lets that second price fall by a curve's rounding or a small supply move and
+         * still clear.
+         */
+        fun preflightFloor(minimum: Long): Long = minimum + minimum / 100
     }
 }
 
