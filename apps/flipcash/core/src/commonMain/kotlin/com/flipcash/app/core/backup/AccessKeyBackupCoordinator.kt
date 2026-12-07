@@ -44,9 +44,23 @@ interface AccessKeyBackupStore {
 }
 
 /** Whether [owner] has a top-up record that hasn't resolved: a request payment a kill cut short. */
-fun interface AccessKeyPendingTopUps {
-    /** True when a pending top-up record exists. */
+interface AccessKeyPendingTopUps {
+    /** True when a pending top-up record exists, whatever its request has become. */
     suspend fun hasPending(owner: String): Boolean
+
+    /**
+     * [hasPending] for the read at launch: a record counts only while the payment request it was
+     * ordered for is still open. A record whose request has ended is ignored, since nothing is left
+     * to pay.
+     */
+    suspend fun hasPendingForOpenRequest(owner: String): Boolean = hasPending(owner)
+
+    companion object {
+        /** No record, for a build that keeps none. */
+        val None: AccessKeyPendingTopUps = object : AccessKeyPendingTopUps {
+            override suspend fun hasPending(owner: String): Boolean = false
+        }
+    }
 }
 
 /** Fetches the account's balances from the server, for the refresh that follows a payment. */
@@ -68,7 +82,7 @@ fun interface AccessKeyBalanceRefresher {
 class AccessKeyBackupCoordinator(
     private val store: AccessKeyBackupStore,
     private val scope: CoroutineScope,
-    private val pendingTopUps: AccessKeyPendingTopUps = AccessKeyPendingTopUps { false },
+    private val pendingTopUps: AccessKeyPendingTopUps = AccessKeyPendingTopUps.None,
 ) {
 
     data class State(
@@ -218,7 +232,7 @@ class AccessKeyBackupCoordinator(
             putState(generation) { it.copy(isLoadFailed = true) }
             return
         }
-        val pending = fetch { pendingTopUps.hasPending(owner) } ?: false
+        val pending = fetch { pendingTopUps.hasPendingForOpenRequest(owner) } ?: false
         // A backup this process recorded stands, though its write hasn't landed yet.
         val unsaved = owner in unsavedBackups.value && record.value?.needsBackup == true
         val opened = putState(generation) {

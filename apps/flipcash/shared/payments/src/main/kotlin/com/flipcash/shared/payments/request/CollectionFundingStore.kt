@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import com.flipcash.app.core.backup.AccessKeyPendingTopUps
 import com.flipcash.app.core.storage.PreferencesFiles
 import com.flipcash.services.user.UserManager
 import com.getcode.opencode.internal.solana.model.SwapId
@@ -76,6 +75,12 @@ interface CollectionFundingStore {
      */
     suspend fun hasAnyPendingTopUp(): Boolean
 
+    /**
+     * The payment request of each top-up record waiting for the signed-in account. Like
+     * [hasAnyPendingTopUp], a store that can't be read throws.
+     */
+    suspend fun pendingTopUpRequestIds(): List<ID>
+
     suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord)
     suspend fun clearPendingTopUp(requestId: ID)
 
@@ -85,8 +90,7 @@ interface CollectionFundingStore {
 }
 
 /**
- * [CollectionFundingStore] in a preferences file, per account, as the chat's stores are. It also
- * answers the Access Key prompt whether the signed-in account has a top-up record pending.
+ * [CollectionFundingStore] in a preferences file, per account, as the chat's stores are.
  */
 @OptIn(ExperimentalStdlibApi::class)
 @Singleton
@@ -94,7 +98,7 @@ internal class DataStoreCollectionFundingStore(
     private val dataStore: DataStore<Preferences>,
     private val owners: Flow<String?>,
     private val currentOwner: () -> String?,
-) : CollectionFundingStore, AccessKeyPendingTopUps {
+) : CollectionFundingStore {
 
     @Inject
     constructor(preferencesFiles: PreferencesFiles, userManager: UserManager) : this(
@@ -148,8 +152,19 @@ internal class DataStoreCollectionFundingStore(
         }
     }
 
-    /** The coordinator asks for the account it opened; the store reads the signed-in account's records. */
-    override suspend fun hasPending(owner: String): Boolean = hasAnyPendingTopUp()
+    override suspend fun pendingTopUpRequestIds(): List<ID> {
+        val owner = currentOwner() ?: return emptyList()
+        val prefix = topUpKeyPrefix(owner)
+        return dataStore.data.first().asMap().mapNotNull { (key, value) ->
+            if (!key.name.startsWith(prefix) || (value as? String)?.let(::decodeTopUp) == null) return@mapNotNull null
+            hexToId(key.name.removePrefix(prefix))
+        }
+    }
+
+    // A key whose suffix isn't the hex of an id is skipped: nothing could be asked about its request.
+    private fun hexToId(hex: String): ID? =
+        if (hex.length % 2 != 0) null
+        else runCatching { List(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() } }.getOrNull()
 
     override suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord) {
         val owner = currentOwner() ?: return

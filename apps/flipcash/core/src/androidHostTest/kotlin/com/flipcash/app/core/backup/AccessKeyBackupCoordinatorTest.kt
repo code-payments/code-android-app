@@ -68,6 +68,9 @@ class AccessKeyBackupCoordinatorTest {
     /** The pending top-up record, as the payments module's store reports it. */
     private class FakePendingTopUps : AccessKeyPendingTopUps {
         var pending = false
+
+        /** What the launch read answers when its request has ended; null reads as [pending]. */
+        var pendingForOpenRequest: Boolean? = null
         var fails = false
         var gate: CompletableDeferred<Unit>? = null
         var reads = 0
@@ -78,6 +81,9 @@ class AccessKeyBackupCoordinatorTest {
             if (fails) throw IllegalStateException("unreadable")
             return pending
         }
+
+        override suspend fun hasPendingForOpenRequest(owner: String): Boolean =
+            pendingForOpenRequest?.also { hasPending(owner) } ?: hasPending(owner)
     }
 
     /** The server balance fetch that follows a payment's result. */
@@ -504,6 +510,53 @@ class AccessKeyBackupCoordinatorTest {
         assertTrue(coordinator.state.value.hasPendingTopUp)
         assertFalse(coordinator.isPresenting, "prompted with a pending top-up record")
         coordinator.appDidBecomeActive()
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `row 3f - at launch a record whose request has ended does not block the prompt`() = runTest {
+        pending.pending = true
+        pending.pendingForOpenRequest = false
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.atGroupsRoot()
+        coordinator.appDidBecomeActive()
+
+        coordinator.serverBalance(oneCent)
+
+        assertFalse(coordinator.state.value.hasPendingTopUp)
+        assertTrue(coordinator.isPresenting, "a record with no open request held the prompt")
+    }
+
+    @Test
+    fun `row 3f - at launch a record whose request is still open blocks the prompt`() = runTest {
+        pending.pending = true
+        pending.pendingForOpenRequest = true
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.atGroupsRoot()
+        coordinator.appDidBecomeActive()
+
+        coordinator.serverBalance(oneCent)
+
+        assertTrue(coordinator.state.value.hasPendingTopUp)
+        assertFalse(coordinator.isPresenting, "prompted with a record whose request is open")
+    }
+
+    @Test
+    fun `row 3f - after a payment the record is read raw, so a live record for an ended request still blocks`() = runTest {
+        pending.pending = false
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.atGroupsRoot()
+        coordinator.paymentDidBegin()
+        pending.pending = true // the payment left a record behind
+        pending.pendingForOpenRequest = false // its request has ended meanwhile
+        refresher.result = oneCent
+        coordinator.paymentDidEnd()
+        runCurrent()
+
+        assertTrue(coordinator.state.value.hasPendingTopUp)
         assertFalse(coordinator.isPresenting)
     }
 

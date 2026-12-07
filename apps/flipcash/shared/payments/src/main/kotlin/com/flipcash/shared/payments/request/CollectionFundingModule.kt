@@ -3,6 +3,7 @@ package com.flipcash.shared.payments.request
 import com.flipcash.app.core.backup.AccessKeyPendingTopUps
 import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
@@ -15,8 +16,13 @@ internal abstract class CollectionFundingModule {
     @Singleton
     abstract fun bindCollectionFundingStore(impl: DataStoreCollectionFundingStore): CollectionFundingStore
 
-    /** The Access Key prompt waits on a pending top-up record, which this store keeps. */
-    @Binds
-    @Singleton
-    abstract fun bindAccessKeyPendingTopUps(impl: DataStoreCollectionFundingStore): AccessKeyPendingTopUps
+    companion object {
+        /** The Access Key prompt waits on a pending top-up record whose request is still open. */
+        @Provides
+        @Singleton
+        fun provideAccessKeyPendingTopUps(
+            store: CollectionFundingStore,
+            standing: PaymentRequestStanding,
+        ): AccessKeyPendingTopUps = OpenRequestPendingTopUps(store, standing = standing::of)
+    }
 }

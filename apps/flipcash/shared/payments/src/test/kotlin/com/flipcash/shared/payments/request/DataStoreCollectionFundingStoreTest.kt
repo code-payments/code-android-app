@@ -136,7 +136,6 @@ class DataStoreCollectionFundingStoreTest {
 
         store.putPendingTopUp(requestId, PendingTopUpRecord("order", usdCents = 500, baselineDollarsMicros = 0, payingCurrency = null))
         assertTrue(store.hasAnyPendingTopUp())
-        assertTrue(store.hasPending("aa01"))
 
         owner.value = "bb02"
         assertFalse(store.hasAnyPendingTopUp())
@@ -151,5 +150,23 @@ class DataStoreCollectionFundingStoreTest {
         store.put(requestId, first)
 
         assertFalse(store.hasAnyPendingTopUp())
+    }
+
+    @Test
+    fun `the requests with a pending top-up are listed for the account that owns them`() = runTest {
+        val record = PendingTopUpRecord("order", usdCents = 500, baselineDollarsMicros = 0, payingCurrency = null)
+        assertTrue(store.pendingTopUpRequestIds().isEmpty())
+
+        store.putPendingTopUp(requestId, record)
+        store.putPendingTopUp(other, record)
+        store.put(List(32) { 9 }, first)
+        assertEquals(setOf(requestId, other), store.pendingTopUpRequestIds().toSet())
+
+        owner.value = "bb02"
+        assertTrue(store.pendingTopUpRequestIds().isEmpty())
+
+        owner.value = "aa01"
+        store.clearPendingTopUp(other)
+        assertEquals(listOf(requestId), store.pendingTopUpRequestIds())
     }
 }

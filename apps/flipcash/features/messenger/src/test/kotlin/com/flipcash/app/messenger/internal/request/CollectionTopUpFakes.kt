@@ -33,6 +33,7 @@ internal class InMemoryCollectionFundingStore : CollectionFundingStore {
     }
     override suspend fun pendingTopUp(requestId: ID): PendingTopUpRecord? = topUps[requestId]
     override suspend fun hasAnyPendingTopUp(): Boolean = topUps.isNotEmpty()
+    override suspend fun pendingTopUpRequestIds(): List<ID> = topUps.keys.toList()
     override suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord) {
         topUps[requestId] = record
     }
