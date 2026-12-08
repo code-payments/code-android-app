@@ -281,7 +281,8 @@ class EventStreamDelegate @Inject constructor(
     internal fun initialize(scope: CoroutineScope) {
         this.scope = scope
         typingTracker.initialize(scope)
-        // The first ping of a watch anchors it. The controller calls this under its lock, so the
+        // Every ping feeds the gate's server-time estimate, and the first ping of a watch that
+        // started before any ping anchors it. The controller calls this under its lock, so the
         // gate only records a number.
         eventStreamingController.pingListener = { serverTimeMs -> stateHolder.billGate.onPing(serverTimeMs) }
     }

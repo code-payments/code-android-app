@@ -17,9 +17,17 @@ internal class BillCandidate(
  * sheet or dialog does not end it. Coming back starts a new watch, never a continuation, so a
  * chat that goes null and back to itself is a new watch.
  *
- * The **anchor** is the server time of the first ping heard in the watch, unset until then. It is
- * compared with message timestamps, never with this device's clock. A message sent before the
- * watch's first ping is something the viewer was not there for, and is not billed.
+ * The **anchor** is the server time when the watch started, as this device estimates it, and is
+ * compared with message timestamps. The estimate is `elapsedRealtimeMs() + offsetMs`, where the
+ * offset is the largest `ping time - clock reading` over every ping heard in this process, in a
+ * watch or not: a ping can only be read at or after the moment the server stamped it, so the
+ * largest sample is the one with the least delay, and a ping read late is ignored. Until the
+ * process has heard a ping there is no offset, the watch starts with no anchor, and the first ping
+ * heard in it sets the anchor. A set anchor never moves. The offset is never persisted. A message
+ * sent before the anchor is something the viewer was not there for, and is not billed.
+ *
+ * [elapsedRealtimeMs] must keep counting while the device sleeps; a clock that stops in sleep
+ * makes a payment sent while the app was away look newer than the anchor.
  *
  * **Seen** holds (chat, message id) for the life of the process, so each message is decided at
  * most once and a stream replay after a catch-up cannot bill it again.
@@ -28,7 +36,9 @@ internal class BillCandidate(
  * top, a bill already up) is the screen's call, made after the gate has recorded the message, so a
  * payment dropped there is never queued.
  */
-internal class ReceiveBillGate {
+internal class ReceiveBillGate(
+    private val elapsedRealtimeMs: () -> Long = ::deviceElapsedRealtimeMs,
+) {
     private val lock = Any()
     private val seen = HashSet<Pair<ChatId, Long>>()
 
@@ -39,6 +49,9 @@ internal class ReceiveBillGate {
 
     private var watchChat: ChatId? = null
     private var anchorMs: Long? = null
+
+    /** The largest `ping time - clock reading` heard in this process; null before the first ping. */
+    private var offsetMs: Long? = null
 
     /** The chat being watched now, if any. */
     val watching: ChatId? get() = synchronized(lock) { watchChat }
@@ -68,8 +81,14 @@ internal class ReceiveBillGate {
         refreshWatch()
     }
 
-    /** A ping from the stream; [serverTimeMs] is its server timestamp. Only the first of a watch counts. */
+    /**
+     * A ping from the stream; [serverTimeMs] is its server timestamp. Every ping feeds the offset. A
+     * running watch with no anchor (the process had heard no ping when it started) takes this one.
+     */
     fun onPing(serverTimeMs: Long) = synchronized(lock) {
+        val sample = serverTimeMs - elapsedRealtimeMs()
+        val best = offsetMs
+        if (best == null || sample > best) offsetMs = sample
         if (watchChat != null && anchorMs == null) {
             anchorMs = serverTimeMs
         }
@@ -121,6 +140,6 @@ internal class ReceiveBillGate {
         val visible = if (foreground && !covered && activeChat !in coveredChats) activeChat else null
         if (visible == watchChat) return
         watchChat = visible
-        anchorMs = null
+        anchorMs = if (visible == null) null else offsetMs?.let { elapsedRealtimeMs() + it }
     }
 }
