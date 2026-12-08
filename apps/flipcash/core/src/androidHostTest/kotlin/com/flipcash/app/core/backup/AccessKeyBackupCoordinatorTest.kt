@@ -498,7 +498,7 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
-    fun `row 3f - a pending top-up record counts as in flight after a relaunch`() = runTest {
+    fun `row 3f - at launch a record whose request is not known to have ended blocks the prompt`() = runTest {
         pending.pending = true
         val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
         coordinator.openOwner()

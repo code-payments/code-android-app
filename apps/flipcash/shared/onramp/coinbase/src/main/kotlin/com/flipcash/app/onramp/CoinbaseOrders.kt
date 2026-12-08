@@ -60,9 +60,13 @@ class CoinbaseOrders @Inject constructor(
         )
     }
 
-    /** Whether Coinbase reports [orderId] failed, cancelled, expired or declined; null when the lookup failed. */
+    /**
+     * Whether Coinbase reports [orderId] failed, cancelled, expired or declined without ever
+     * delivering (a `txHash` means it delivered, as [CoinbaseOnRampController.awaitOrderDelivered]
+     * reads it); null when the lookup failed.
+     */
     suspend fun hasFailed(orderId: String): Boolean? =
-        lookupOrder(orderId).getOrNull()?.status?.isTerminalFailureStatus()
+        lookupOrder(orderId).getOrNull()?.endedWithoutDelivery()
 
     /** Runs [call] with a JWT signed for the endpoint, mapping the verification errors the JWT call returns. */
     internal suspend fun <T> execute(
@@ -109,6 +113,10 @@ class CoinbaseOrders @Inject constructor(
         )
     }
 }
+
+/** Whether this order ended in a terminal failure with no `txHash`: nothing was delivered, so nothing is left to sweep. */
+internal fun OnRampPurchaseResponse.Order.endedWithoutDelivery(): Boolean =
+    txHash == null && status.isTerminalFailureStatus()
 
 /** An order status Coinbase won't move on from: failed, cancelled, expired or declined. */
 internal fun String.isTerminalFailureStatus(): Boolean {

@@ -1,6 +1,7 @@
 package com.flipcash.shared.payments.request
 
 import com.flipcash.app.core.backup.AccessKeyPendingTopUps
+import com.flipcash.app.onramp.CoinbaseOrders
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -23,6 +24,8 @@ internal abstract class CollectionFundingModule {
         fun provideAccessKeyPendingTopUps(
             store: CollectionFundingStore,
             standing: PaymentRequestStanding,
-        ): AccessKeyPendingTopUps = OpenRequestPendingTopUps(store, standing = standing::of)
+            orders: CoinbaseOrders,
+        ): AccessKeyPendingTopUps =
+            OpenRequestPendingTopUps(store, standing = standing::of, orderFailed = orders::hasFailed)
     }
 }

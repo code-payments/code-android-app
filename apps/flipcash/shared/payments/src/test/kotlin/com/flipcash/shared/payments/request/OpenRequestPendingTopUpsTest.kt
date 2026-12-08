@@ -16,11 +16,22 @@ class OpenRequestPendingTopUpsTest {
     private val standings = mutableMapOf<ID, RequestStanding>()
     private val asked = mutableListOf<ID>()
     private var hang = false
-    private val gate = OpenRequestPendingTopUps(store) { id ->
-        asked += id
-        if (hang) awaitCancellation()
-        standings.getValue(id)
-    }
+    private val orders = mutableMapOf<String, Boolean?>()
+    private val orderLookups = mutableListOf<String>()
+    private var orderHang = false
+    private val gate = OpenRequestPendingTopUps(
+        store,
+        standing = { id ->
+            asked += id
+            if (hang) awaitCancellation()
+            standings.getValue(id)
+        },
+        orderFailed = { orderId ->
+            orderLookups += orderId
+            if (orderHang) awaitCancellation()
+            orders[orderId]
+        },
+    )
 
     private val ended: ID = List(32) { 1 }
     private val open: ID = List(32) { 2 }
@@ -86,5 +97,67 @@ class OpenRequestPendingTopUpsTest {
         assertTrue(gate.hasPending("owner"))
         assertNotNull(store.pendingTopUp(ended))
         assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `an unknown request whose order failed is ignored and kept`() = runTest {
+        store.putPendingTopUp(open, record)
+        standings[open] = RequestStanding.Unknown
+        orders["order"] = true
+
+        assertFalse(gate.hasPendingForOpenRequest("owner"))
+        assertEquals(listOf("order"), orderLookups)
+        assertNotNull(store.pendingTopUp(open), "the settle path still needs the record")
+    }
+
+    @Test
+    fun `an unknown request whose order did not fail still counts`() = runTest {
+        // A delivered order lands here too: its Dollars still need the settle path's sweep.
+        store.putPendingTopUp(open, record)
+        standings[open] = RequestStanding.Unknown
+        orders["order"] = false
+
+        assertTrue(gate.hasPendingForOpenRequest("owner"))
+    }
+
+    @Test
+    fun `an unknown request whose order can't be read still counts`() = runTest {
+        store.putPendingTopUp(open, record)
+        standings[open] = RequestStanding.Unknown
+        orders["order"] = null
+
+        assertTrue(gate.hasPendingForOpenRequest("owner"))
+    }
+
+    @Test
+    fun `an unknown request whose record has no order id still counts without a lookup`() = runTest {
+        store.putPendingTopUp(open, record.copy(orderId = ""))
+        standings[open] = RequestStanding.Unknown
+
+        assertTrue(gate.hasPendingForOpenRequest("owner"))
+        assertEquals(emptyList(), orderLookups)
+    }
+
+    @Test
+    fun `an unknown request whose order lookup never answers still counts within the read budget`() = runTest {
+        store.putPendingTopUp(open, record)
+        standings[open] = RequestStanding.Unknown
+        orderHang = true
+
+        assertTrue(gate.hasPendingForOpenRequest("owner"))
+        assertTrue(testScheduler.currentTime <= OpenRequestPendingTopUps.ReadBudget.inWholeMilliseconds)
+    }
+
+    @Test
+    fun `a request known to be open or ended never looks up its order`() = runTest {
+        store.putPendingTopUp(open, record)
+        store.putPendingTopUp(ended, record.copy(orderId = "other"))
+        standings[open] = RequestStanding.Open
+        standings[ended] = RequestStanding.Ended
+        orders["order"] = true
+        orders["other"] = false
+
+        assertTrue(gate.hasPendingForOpenRequest("owner"), "an open request still blocks, whatever its order says")
+        assertEquals(emptyList(), orderLookups)
     }
 }

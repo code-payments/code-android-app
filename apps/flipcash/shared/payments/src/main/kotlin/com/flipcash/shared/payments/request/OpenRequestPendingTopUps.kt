@@ -35,14 +35,17 @@ internal enum class RequestStanding {
  * At launch a record counts only while its request is open: a top-up a kill cut short for a
  * request that has since ended has nothing left to pay, so it no longer holds the prompt. The
  * record itself is left alone, because the settle path that reads it is also what sweeps a
- * delivered order's Dollars into the wallet. A request whose standing can't be told, or whose
- * standings aren't all in within [budget], counts as open, so a payment that may still be settling
- * never reads as finished. The plain read counts every record.
+ * delivered order's Dollars into the wallet. A request whose standing can't be told gets one look
+ * at its Coinbase order and is ignored only if that order failed, was cancelled, expired or was
+ * declined and never delivered. Otherwise, or if the standings and lookups aren't all in within
+ * [budget], it counts as open, so a payment that may still be settling never reads as finished.
+ * The plain read counts every record.
  */
 internal class OpenRequestPendingTopUps(
     private val store: CollectionFundingStore,
     private val budget: Duration = ReadBudget,
     private val standing: suspend (ID) -> RequestStanding,
+    private val orderFailed: suspend (orderId: String) -> Boolean?,
 ) : AccessKeyPendingTopUps {
 
     override suspend fun hasPending(owner: String): Boolean = store.hasAnyPendingTopUp()
@@ -51,14 +54,30 @@ internal class OpenRequestPendingTopUps(
         val requestIds = store.pendingTopUpRequestIds()
         if (requestIds.isEmpty()) return false
         val standings = withTimeoutOrNull(budget) {
-            coroutineScope { requestIds.map { async { standing(it) } }.awaitAll() }
+            coroutineScope { requestIds.map { async { standingWithOrder(it) } }.awaitAll() }
         }
         return standings == null || standings.any { it != RequestStanding.Ended }
+    }
+
+    /**
+     * A request nobody could tell the standing of gets one look at its order: only an order that
+     * failed, was cancelled, expired or was declined (and never delivered) ends it. The order never
+     * adds a block. It only confirms there is nothing left to settle.
+     */
+    private suspend fun standingWithOrder(requestId: ID): RequestStanding {
+        val known = standing(requestId)
+        if (known != RequestStanding.Unknown) return known
+        val orderId = store.pendingTopUp(requestId)?.orderId?.takeIf { it.isNotBlank() } ?: return known
+        val failed = withTimeoutOrNull(OrderWait) { orderFailed(orderId) }
+        return if (failed == true) RequestStanding.Ended else known
     }
 
     companion object {
         /** Under the coordinator's own 15-second bound on this read, so the answer is ours, not its fallback. */
         val ReadBudget = 10.seconds
+
+        /** One order lookup, after the request's own 5-second server wait, so the two can use the whole budget. */
+        private val OrderWait = 5.seconds
     }
 }
 
