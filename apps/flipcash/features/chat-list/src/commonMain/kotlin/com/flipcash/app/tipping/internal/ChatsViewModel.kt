@@ -4,6 +4,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import com.getcode.opencode.exchange.Exchange
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.core.data.Loadable
+import com.flipcash.app.tipping.internal.search.GroupListSearchModel
+import com.flipcash.core.resources.Res
+import com.flipcash.core.resources.label_inviteLinkPreview
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.services.models.UserProfile
@@ -57,6 +60,8 @@ open class ChatsViewModel @Inject constructor(
     private val hostLobbies: HostLobbies,
     private val paymentRequests: PaymentRequests,
     private val rowActions: ChatRowActions,
+    /** The inline search over the list. Ends with select mode, and when the list empties. */
+    val search: GroupListSearchModel,
 ) : BaseViewModel<ChatsViewModel.State, ChatsViewModel.Event>(
     initialState = State(),
     updateStateForEvent = updateStateForEvent,
@@ -124,7 +129,25 @@ open class ChatsViewModel @Inject constructor(
     }
 
     /** A long press (with that chat) or Select Chats (with none). */
-    fun startSelection(chatId: ChatId? = null) = dispatchEvent(Event.SelectionStarted(chatId))
+    fun startSelection(chatId: ChatId? = null) {
+        search.end()
+        dispatchEvent(Event.SelectionStarted(chatId))
+    }
+
+    /** Opens the search field. */
+    fun startSearch() {
+        if (!stateFlow.value.isSelecting) search.start()
+    }
+
+    /** The search field took focus: reads the messages of the main-list chats. */
+    fun searchFocused() {
+        search.focused(
+            listed = stateFlow.value.visibleChats.map { it.chatId },
+            inviteLinkLabel = resources.getString(Res.string.label_inviteLinkPreview),
+        )
+    }
+
+    fun endSearch() = search.end()
 
     fun toggleSelection(chatId: ChatId) = dispatchEvent(Event.SelectionToggled(chatId))
 
@@ -183,6 +206,8 @@ open class ChatsViewModel @Inject constructor(
     }
 
     init {
+        search.bind(viewModelScope, dispatchers.Default)
+
         // No push says a join request was answered; an admitted group only shows up once the feed
         // is synced, which refresh() does when GetChat says a request has left its lobby.
         viewModelScope.launch { lobbyRequests.refresh() }
@@ -257,7 +282,11 @@ open class ChatsViewModel @Inject constructor(
             // Off the main thread: on a cold launch the first mapping lands while the main thread
             // is drawing the app's first screens, and waiting for it holds the Chats tab blank.
             .flowOn(dispatchers.Default)
-            .onEach { dispatchEvent(it) }
+            .onEach {
+                dispatchEvent(it)
+                // The list emptied under the search (everything archived, say): nothing is left to search.
+                if (it.chats.dataOrNull.orEmpty().isEmpty()) search.end()
+            }
             .launchIn(viewModelScope)
 
         // The viewer's hosted private groups, archived ones included; each one's lobby is fetched

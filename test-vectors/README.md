@@ -42,7 +42,7 @@ impl must reproduce the fixtures before the native duplicates are deleted.
 | `reaction-boost-split.json` | `:apps:flipcash:shared:payments` → `testDebugUnitTest` (host JVM). Read in place, no per-module copy. Canonical in the orchestrator (`docs/reaction-boost-split`), not regenerated here | iOS copy of the orchestrator fixture |
 | `unread_count.json` | `:apps:flipcash:shared:chat` → `testAndroidHostTest` (host JVM, `UnreadCountVectorsTest`). Read in place, no per-module copy. Canonical in the orchestrator (#143), not regenerated here | iOS copy of the orchestrator fixture |
 | `chat_open_sync.json` | `:apps:flipcash:shared:chat` → `testAndroidHostTest` (host JVM, `ChatOpenSyncVectorsTest`). Read in place, no per-module copy. Canonical in the orchestrator (#147), not regenerated here | iOS copy of the orchestrator fixture |
-| `group_list_search.json` | `:apps:flipcash:features:chat-list` → `jvmTest` (`GroupListSearchVectorsTest`, JVM; the matching has no Android types). Copy of the orchestrator fixture (spec PR #190), not regenerated here | iOS copy of the orchestrator fixture (code-ios-app#1393) |
+| `group_list_search.json` | `:apps:flipcash:features:chat-list` → `jvmTest` (`GroupListSearchVectorsJvmTest`, plain JVM) and `testAndroidHostTest` (`GroupListSearchVectorsHostTest`, Robolectric). Copy of the orchestrator fixture (spec PR #190), not regenerated here | iOS copy of the orchestrator fixture (code-ios-app#1393) |
 
 Why the iOS split: **ed25519** lives in the standalone `CodeCurves` C package → host `swift test`.
 Everything else (**base58**, and later derivation/bonding curve) lives in **FlipcashCore**, whose

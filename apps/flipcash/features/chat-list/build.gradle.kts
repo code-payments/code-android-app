@@ -17,6 +17,8 @@ kotlin {
             implementation(project(":apps:flipcash:shared:chat"))
             implementation(project(":apps:flipcash:shared:chat-ui"))
             implementation(project(":apps:flipcash:shared:common-ui"))
+            implementation(project(":apps:flipcash:shared:persistence:db"))
+            implementation(project(":apps:flipcash:shared:persistence:sources"))
             implementation(project(":apps:flipcash:shared:theme"))
             implementation(project(":apps:flipcash:shared:tokens"))
             implementation(project(":services:flipcash"))

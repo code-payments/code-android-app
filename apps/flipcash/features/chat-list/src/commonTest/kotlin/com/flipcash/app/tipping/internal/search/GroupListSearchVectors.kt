@@ -21,10 +21,10 @@ import kotlin.test.assertEquals
 import kotlin.time.Instant
 
 /** Runs `test-vectors/group_list_search.json`, the cases iOS and Android both pass. */
-class GroupListSearchVectorsTest {
+abstract class GroupListSearchVectors {
 
     private val vectors: JsonObject = Json.parseToJsonElement(
-        GroupListSearchVectorsTest::class.java.classLoader!!
+        GroupListSearchVectors::class.java.classLoader!!
             .getResourceAsStream("group_list_search.json")!!
             .bufferedReader().use { it.readText() },
     ).obj

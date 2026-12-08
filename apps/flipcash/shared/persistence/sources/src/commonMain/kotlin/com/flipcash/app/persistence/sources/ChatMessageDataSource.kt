@@ -141,6 +141,17 @@ class ChatMessageDataSource @Inject constructor(
             ?.map { it.chatIdHex to toChatMessage(it) }
             .orEmpty()
 
+    /**
+     * [getSearchable] over [chatIds] only, the cap applied after the other chats are left out.
+     * Throws when the database isn't open, so a caller can't mistake that for "no messages".
+     */
+    suspend fun getSearchableIn(chatIds: List<ChatId>, limit: Int): List<Pair<String, ChatMessage>> {
+        val dao = checkNotNull(db) { "database is not open" }.chatMessageDao()
+        if (chatIds.isEmpty()) return emptyList()
+        return dao.getSearchableIn(chatIds.map { it.bytes.toList().hexEncodedString() }, limit)
+            .map { it.chatIdHex to toChatMessage(it) }
+    }
+
     /** The newest message that isn't a tombstone — what the conversation list previews. */
     suspend fun getLatestVisible(chatIdHex: String): ChatMessage? =
         db?.chatMessageDao()?.getLatestVisible(chatIdHex)?.let { toChatMessage(it) }

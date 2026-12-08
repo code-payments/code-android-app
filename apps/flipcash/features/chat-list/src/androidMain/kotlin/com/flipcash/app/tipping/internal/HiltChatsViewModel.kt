@@ -1,5 +1,6 @@
 package com.flipcash.app.tipping.internal
 
+import com.flipcash.app.tipping.internal.search.GroupListSearchModel
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_markAsRead
 import com.flipcash.core.resources.prompt_description_readAllChats
@@ -33,6 +34,7 @@ internal class HiltChatsViewModel @Inject constructor(
     lobbyRequests: LobbyRequests,
     hostLobbies: HostLobbies,
     paymentRequests: PaymentRequests,
+    search: GroupListSearchModel,
 ) : ChatsViewModel(
     exchange = exchange,
     chatCoordinator = chatCoordinator,
@@ -45,6 +47,7 @@ internal class HiltChatsViewModel @Inject constructor(
     lobbyRequests = lobbyRequests,
     hostLobbies = hostLobbies,
     paymentRequests = paymentRequests,
+    search = search,
 ) {
 
     /**

@@ -1,0 +1,145 @@
+package com.flipcash.app.tipping.internal.search
+
+import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.chat.ChatMember
+import com.getcode.opencode.model.core.ID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+
+/** What one read of the stored messages and members brings back. */
+internal class GroupSearchData(
+    val messages: List<StoredMessage>,
+    val members: Map<ChatId, List<ChatMember>>,
+    /** A name known for [ID] from outside the chat's roster (a sender's profile), or null. */
+    val knownName: (ID) -> String?,
+)
+
+/** Where the search reads from. Throws when it can't: a failed read must never look like an empty one. */
+internal fun interface GroupSearchSource {
+    suspend fun read(listed: List<ChatId>): GroupSearchData
+}
+
+/**
+ * The state of one Groups-list search, as iOS's `GroupListSearchModel` holds it: the query, the
+ * stored messages read when the field takes focus, and the hits for a query once its debounce has
+ * run. [end] puts it all away; nothing else ends a search.
+ */
+class GroupListSearchModel internal constructor(
+    private val source: GroupSearchSource,
+) {
+
+    @Inject
+    internal constructor(source: PersistedGroupSearchSource) : this(source as GroupSearchSource)
+
+    internal data class State(
+        val isSearching: Boolean = false,
+        val query: String = "",
+        val data: GroupSearchData? = null,
+        val hasLoaded: Boolean = false,
+        val hits: List<MessageHit> = emptyList(),
+        /** The normalised query [hits] were computed for, or null before any were. */
+        val hitsQuery: String? = null,
+    ) {
+        val normalizedQuery: String? get() = GroupListSearch.normalize(query)
+
+        /** Messages are loaded and the hits are for exactly the query on screen. */
+        val isSettled: Boolean get() = hasLoaded && normalizedQuery != null && hitsQuery == normalizedQuery
+
+        /**
+         * The hits to draw: the current query's once they exist, otherwise the earlier ones that
+         * still match, so a pending scan doesn't blank the list.
+         */
+        val visibleHits: List<MessageHit>
+            get() {
+                val query = normalizedQuery ?: return emptyList()
+                return if (hitsQuery == query) hits else hits.filter { GroupListSearch.matches(it.text, query) }
+            }
+    }
+
+    private val _state = MutableStateFlow(State())
+    internal val state: StateFlow<State> = _state.asStateFlow()
+
+    private var scope: CoroutineScope? = null
+    private var worker: CoroutineDispatcher? = null
+    private var loading: Job? = null
+    private var scanning: Job? = null
+    private var inviteLinkLabel: String = ""
+
+    /** Ties the model's work to [scope], with the scans run on [dispatcher]. */
+    fun bind(scope: CoroutineScope, dispatcher: CoroutineDispatcher) {
+        this.scope = scope
+        this.worker = dispatcher
+    }
+
+    /** The field is up. Everything else waits for [focused] or [updateQuery]. */
+    fun start() = _state.update { it.copy(isSearching = true) }
+
+    /** Search is over: cancels what is running and forgets the query, messages and hits. */
+    fun end() {
+        loading?.cancel()
+        scanning?.cancel()
+        loading = null
+        scanning = null
+        _state.value = State()
+    }
+
+    /**
+     * The field took focus: reads the stored messages for [listed] chats, every time, unless a
+     * read is already running. A failure leaves the model as it was, so a first failed read stays
+     * unsettled and a later one keeps the messages already held.
+     */
+    fun focused(listed: List<ChatId>, inviteLinkLabel: String) {
+        val scope = scope ?: return
+        if (!_state.value.isSearching || loading?.isActive == true) return
+        this.inviteLinkLabel = inviteLinkLabel
+        loading = scope.launch {
+            val data = try {
+                source.read(listed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch
+            }
+            _state.update { if (it.isSearching) it.copy(data = data, hasLoaded = true) else it }
+            scan(delayMs = 0)
+        }
+    }
+
+    fun updateQuery(query: String) {
+        _state.update { it.copy(query = query) }
+        scan(delayMs = QUERY_DEBOUNCE_MS)
+    }
+
+    private fun scan(delayMs: Long) {
+        val scope = scope ?: return
+        scanning?.cancel()
+        val query = _state.value.normalizedQuery
+        if (query == null) {
+            _state.update { it.copy(hits = emptyList(), hitsQuery = null) }
+            return
+        }
+        scanning = scope.launch {
+            delay(delayMs)
+            val data = _state.value.data ?: return@launch
+            val hits = withContext(worker ?: Dispatchers.Default) {
+                GroupListSearch.hits(data.messages, query, inviteLinkLabel)
+            }
+            _state.update { if (it.normalizedQuery == query) it.copy(hits = hits, hitsQuery = query) else it }
+        }
+    }
+
+    companion object {
+        const val QUERY_DEBOUNCE_MS = 150L
+    }
+}

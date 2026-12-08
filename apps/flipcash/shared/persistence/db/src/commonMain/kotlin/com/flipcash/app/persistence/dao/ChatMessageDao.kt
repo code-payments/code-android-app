@@ -95,6 +95,18 @@ interface ChatMessageDao {
     )
     suspend fun getSearchable(limit: Int): List<ChatMessageEntity>
 
+    /**
+     * [getSearchable] restricted to [chatIdHexes], so the [limit] counts only the chats being
+     * searched: an archived chat's messages can't push a listed chat's out of the cap.
+     */
+    @Query(
+        "SELECT * FROM chat_messages WHERE chat_id_hex IN (:chatIdHexes) AND is_deleted = 0 " +
+            "AND content_json IS NOT NULL AND content_json != '[]' " +
+            "AND (encryption_state IS NULL OR encryption_state = 'DECRYPTED') " +
+            "ORDER BY timestamp_epoch_ms DESC, message_id DESC LIMIT :limit"
+    )
+    suspend fun getSearchableIn(chatIdHexes: List<String>, limit: Int): List<ChatMessageEntity>
+
     @Query("SELECT * FROM chat_messages WHERE chat_id_hex = :chatIdHex ORDER BY timestamp_epoch_ms DESC LIMIT 1")
     suspend fun getLatest(chatIdHex: String): ChatMessageEntity?
 
