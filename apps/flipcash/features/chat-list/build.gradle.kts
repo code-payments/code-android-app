@@ -48,10 +48,15 @@ kotlin {
             implementation(project.dependencies.platform(libs.compose.bom))
             implementation(libs.bundles.compose)
         }
+        // Shared with iOS: the vectors both apps' search tests run.
+        commonTest {
+            resources.srcDir(rootProject.file("test-vectors"))
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.mockk)
+            implementation(libs.bundles.kotlinx.serialization)
             implementation(project(":apps:flipcash:shared:analytics:test-fixtures"))
         }
         getByName("androidHostTest").dependencies {
