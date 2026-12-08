@@ -27,6 +27,7 @@ import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.tipping.internal.ChatsViewModel
+import com.flipcash.app.tipping.internal.search.SEARCH_FIELD_TAG
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.ChatListProjection
 import com.flipcash.shared.chat.ui.ConversationReference
@@ -43,7 +44,8 @@ import kotlin.test.assertTrue
 
 /**
  * A notice such as "Notifications are off" is the chat list's first row: it rests under the title
- * bar above the first chat and scrolls away with the chats, rather than staying pinned over them.
+ * bar above the search field and scrolls away with the chats, after which the field pins under the
+ * bar; it does not stay pinned over them.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h800dp-xhdpi")
@@ -98,14 +100,38 @@ class ChatsNoticePlacementTest {
     }
 
     @Test
-    fun `at rest the notice sits under the title bar, directly above the first chat`() {
+    fun `at rest the notice sits under the title bar, above the search field and the first chat`() {
         setList(showsNotice = true)
 
         val bar = composeRule.onNodeWithTag("bar").getBoundsInRoot()
         val notice = composeRule.onNodeWithTag("notice").getBoundsInRoot()
+        val field = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot()
         val first = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
         assertTrue(notice.top >= bar.bottom, "notice $notice, bar $bar")
-        assertTrue(notice.bottom <= first.top, "notice $notice, first chat $first")
+        assertTrue(notice.bottom <= field.top, "notice $notice, field $field")
+        assertTrue(field.bottom <= first.top, "field $field, first chat $first")
+    }
+
+    @Test
+    fun `the field rests on the notice, then pins under the bar once the notice has scrolled away`() {
+        setList(showsNotice = true)
+        val restTop = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
+        // The text field sits a little inside the field's block, so "pinned" is the same gap under the bar.
+        val gap = restTop - composeRule.onNodeWithTag("notice").getBoundsInRoot().bottom
+        val barBottom = composeRule.onNodeWithTag("bar").getBoundsInRoot().bottom
+
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -40f))
+            moveBy(Offset(0f, -60f))
+            moveBy(Offset(0f, -200f))
+        }
+        composeRule.waitForIdle()
+        val pinnedTop = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
+        composeRule.onNodeWithTag("chat_list").performTouchInput { up() }
+
+        assertTrue(pinnedTop < restTop, "the field rose with the list: $restTop to $pinnedTop")
+        assertEquals((barBottom + gap).value, pinnedTop.value, 0.5f, "pinned at $pinnedTop, bar bottom $barBottom, gap $gap")
     }
 
     @Test
@@ -132,15 +158,17 @@ class ChatsNoticePlacementTest {
     }
 
     @Test
-    fun `with nothing to say the first chat takes the notice's place`() {
+    fun `with nothing to say the field takes the notice's place`() {
         setList(showsNotice = true)
-        val noticeTop = composeRule.onNodeWithTag("notice").getBoundsInRoot().top
+        val notice = composeRule.onNodeWithTag("notice").getBoundsInRoot()
+        val fieldBefore = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot()
 
         showsNotice = false
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("notice").assertDoesNotExist()
-        val first = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
-        assertEquals(noticeTop.value, first.top.value, 0.5f, "first chat $first, notice was at $noticeTop")
+        val field = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot()
+        val moved = (fieldBefore.top - field.top).value
+        assertEquals((notice.bottom - notice.top).value, moved, 0.5f, "field $field was $fieldBefore, notice $notice")
     }
 }

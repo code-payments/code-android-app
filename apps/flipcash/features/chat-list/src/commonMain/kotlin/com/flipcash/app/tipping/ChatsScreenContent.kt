@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -150,7 +151,8 @@ fun ChatsScreenContent(
     // Select mode: a long press (with that chat) or Select Chats (with none) starts it.
     onStartSelection: (ChatId?) -> Unit = {},
     onToggleSelection: (ChatId) -> Unit = {},
-    // A notice such as "Notifications are off": the list's first row, so it scrolls with the chats.
+    // A notice such as "Notifications are off": the list's first row, above the search field, so it
+    // scrolls away with the chats and the field then pins under the bar. A search closes it.
     // It is composed only while on screen, so whatever decides [showsNotice] has to be observed by
     // the caller, outside the list.
     showsNotice: Boolean = false,
@@ -259,9 +261,9 @@ fun ChatsScreenContent(
                         state = mainListState,
                         contentPadding = PaddingValues(
                             // The bar's height as content padding rather than as a layout inset: the viewport
-                            // runs the full height and rows scroll under the bar, but at rest the first row
-                            // still sits clear of it.
-                            top = barPadding.calculateTopPadding() + fieldBlock,
+                            // runs the full height and rows scroll under the bar, but at rest the first item
+                            // still sits clear of it. The field's own room is the `field_slot` item below.
+                            top = barPadding.calculateTopPadding(),
                             // Clears the hoisted tab bar (zero in select mode, which hides it): keeps the
                             // last row reachable. Both paddings are measured out of `fillParentMaxSize`, so
                             // the empty states stay centered in the space the two bars leave visible.
@@ -277,9 +279,34 @@ fun ChatsScreenContent(
                                     enter = fadeIn() + expandVertically(),
                                     exit = fadeOut() + shrinkVertically(),
                                 ) {
-                                    notice()
+                                    // Closes while searching so the field docks into the space it takes. It
+                                    // follows the field's rise, so the two move on one spring, and Reduce
+                                    // Motion eases both instead of cutting the notice.
+                                    Box(
+                                        Modifier
+                                            .clipToBounds()
+                                            .layout { measurable, constraints ->
+                                                val placeable = measurable.measure(
+                                                    constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
+                                                )
+                                                val open = (1f - motion.rise.value).coerceIn(0f, 1f)
+                                                layout(placeable.width, (placeable.height * open).roundToInt()) {
+                                                    placeable.place(0, 0)
+                                                }
+                                            }
+                                            .graphicsLayer { alpha = (1f - motion.rise.value).coerceIn(0f, 1f) }
+                                            .then(if (searching) Modifier.clearAndSetSemantics { } else Modifier),
+                                    ) {
+                                        notice()
+                                    }
                                 }
                             }
+                        }
+
+                        // The room the pinned field takes below the notice: it scrolls with the list, and
+                        // the field rests on it until it reaches the bar, where it stays.
+                        item(key = "field_slot", contentType = "field_slot") {
+                            Spacer(Modifier.height(fieldBlock))
                         }
 
                         // Always emitted too, empty when there is no row. Its key never leaves the list, so animateItem
@@ -389,11 +416,22 @@ fun ChatsScreenContent(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset {
-                        // Pinned just under the title bar, and docked up under the status bar once a
-                        // search is open: it never scrolls with the list.
+                        // Rests under the notice (when there is one) and pins just under the title bar once
+                        // the notice has scrolled away; a search docks it up under the status bar. The
+                        // search lifts the list by the field's travel, so the slot is read in those terms.
                         val rest = barTop.roundToPx()
                         val docked = statusInsets.getTop(this)
-                        IntOffset(0, (rest + (docked - rest) * motion.rise.value).roundToInt())
+                        val rise = motion.rise.value
+                        val pinned = rest + (docked - rest) * rise
+                        val noticeBottom = if (mainListState.firstVisibleItemIndex == 0) {
+                            val noticePx = mainListState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == "notice" }?.size ?: 0
+                            (noticePx - mainListState.firstVisibleItemScrollOffset).coerceAtLeast(0)
+                        } else {
+                            0
+                        }
+                        val lift = ((rest - docked) * rise).coerceAtLeast(0f)
+                        IntOffset(0, maxOf(pinned, rest + noticeBottom - lift).roundToInt())
                     },
             )
         }
