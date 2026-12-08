@@ -2359,7 +2359,7 @@
     <string name="title_accessKeyBackupPrompt">Save Your Access Key</string>
     <string name="description_accessKeyBackupPrompt">Your Access Key is the only way to recover your account and money. Please keep it private and safe.</string>
     <string name="action_saveAccessKeyToPhotos">Save Access Key to Photos</string>
-    <string name="hint_accessKeyBackupScreenshot">Or take a screenshot</string>
+    <string name="footnote_accessKeyBackupScreenshot">You can also take a screenshot of this screen to continue.</string>
     <string name="action_accessKeyBackupTookScreenshot">Took a Screenshot Instead?</string>
     <string name="title_accessKeyBackupConfirmScreenshot">Did You Save Your Access Key?</string>
     <string name="description_accessKeyBackupConfirmScreenshot">Make sure your screenshot shows all 12 words. It\'s the only way to recover your account.</string>
