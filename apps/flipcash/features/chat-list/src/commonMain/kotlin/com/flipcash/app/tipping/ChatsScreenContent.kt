@@ -21,6 +21,36 @@ import com.flipcash.core.resources.title_archived
 import com.flipcash.core.resources.title_noChatsYet
 import com.flipcash.core.resources.title_tabChat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.flipcash.app.tipping.internal.ChatSearch
+import com.flipcash.app.tipping.internal.search.GroupSearchField
+import com.flipcash.app.tipping.internal.search.SearchFieldBlockHeight
+import com.flipcash.app.tipping.internal.search.rememberGroupSearchMotion
+import com.flipcash.app.tipping.internal.search.searchResultItems
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlin.math.roundToInt
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,6 +83,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -124,11 +155,25 @@ fun ChatsScreenContent(
     // the caller, outside the list.
     showsNotice: Boolean = false,
     notice: @Composable () -> Unit = {},
-    // Select mode's actions, over the foot of the list where the tab bar was.
-    bottomBar: @Composable () -> Unit = {},
+    // The inline search: its state, and the field's callbacks. [onOpenChat] also opens a chat
+    // result; a message result opens its chat at that message.
+    search: ChatSearch = ChatSearch.Off,
+    onSearchFocused: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onCancelSearch: () -> Unit = {},
+    onOpenMessage: (ConversationReference, Long) -> Unit = { _, _ -> },
 ) {
     val chats = state.chats
-    val listState = rememberLazyListState()
+    val mainListState = rememberLazyListState()
+    val resultsListState = rememberLazyListState()
+    val results = search.results
+    // The list the user is looking at: results replace it while a query is typed, over the top of
+    // it, so nothing in it animates out as the results come and go.
+    val listState = if (results != null) resultsListState else mainListState
+    val searching = search.isSearching
+    // Nothing to search until chats are there to find; the list emptying ends the search.
+    val showsField = chats.isLoaded() && state.visibleChats.isNotEmpty()
+    val focusManager = LocalFocusManager.current
     // One row open at a time: swiping another row closes the one left revealed.
     val revealGroup = rememberSwipeRevealGroup()
     val haptics = LocalHapticFeedback.current
@@ -137,127 +182,235 @@ fun ChatsScreenContent(
 
     val hazeState = rememberHazeState()
 
-    // The large title collapses as the list scrolls into its rows and comes back at the list's top.
-    // iOS collapses its Chat title the same way, from where the list rests.
-    val currentState by rememberUpdatedState(state)
-    val titleScroll = rememberLargeTitleScrollBehavior(
-        isAtRest = { !listState.canScrollBackward },
-        // Select mode swaps the title for the selection bar; the list then takes every scroll.
-        canScroll = { !currentState.isSelecting },
-    )
+    // The field rising to the top rides one 0..1 value, read only in layout and draw so a frame of
+    // it recomposes nothing; the title bar's fade and Cancel follow it.
+    val motion = rememberGroupSearchMotion(searching)
+    // A new search starts its results from the top.
+    LaunchedEffect(searching) { if (searching) resultsListState.scrollToItem(0) }
+    // Dragging either list puts the keyboard down and keeps the search open.
+    LaunchedEffect(searching) {
+        if (!searching) return@LaunchedEffect
+        kotlinx.coroutines.flow.merge(
+            mainListState.interactionSource.interactions,
+            resultsListState.interactionSource.interactions,
+        ).filterIsInstance<DragInteraction.Start>().collect { focusManager.clearFocus() }
+    }
 
-    CodeScaffold(
-        // The title bar takes a scroll into the list first; the list sees what the title leaves.
-        modifier = Modifier.nestedScroll(titleScroll.nestedScrollConnection),
-        // The list runs the full height and passes under the title bar, where it blurs into the bar
-        // (TopScrollEdge) as iOS's soft scroll edge does, rather than being cut off at the bar.
-        barPlacement = ScaffoldBarPlacement.Overlay,
-        topBar = { topBar(titleScroll) },
-        bottomBar = bottomBar,
-    ) { barPadding ->
-        val circles = rememberSelectCircles(state.selection)
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .hazeSource(hazeState)
-                    // Scroll anchor for UI tests: `send_contact_row` addresses a single row, this
-                    // addresses the scrollable list itself.
-                    .testTag("chat_list")
-                    // End edge only — the start edge is the TopScrollEdge blur under the bar.
-                    .verticalScrollStateGradient(scrollState = listState, showAtStart = false),
-                state = listState,
-                contentPadding = PaddingValues(
-                    // The bar's height as content padding rather than as a layout inset: the viewport
-                    // runs the full height and rows scroll under the bar, but at rest the first row
-                    // still sits clear of it.
-                    top = barPadding.calculateTopPadding(),
-                    // Clears the hoisted tab bar, or in select mode (which hides it) the actions
-                    // bar in its place: keeps the last row reachable. Both paddings are measured
-                    // out of `fillParentMaxSize`, so the empty states stay centered in the space
-                    // the bars leave visible.
-                    bottom = tabBarPadding + barPadding.calculateBottomPadding(),
-                ),
-            ) {
-                // Always emitted, so the first item exists from the first composition (including while
-                // loading); empty when there is no notice.
-                item(key = "notice", contentType = "notice") {
-                    Column(Modifier.animateItem()) {
-                        AnimatedVisibility(
-                            visible = showsNotice,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically(),
-                        ) {
-                            notice()
+    // The field's block (the pill and the rows around it) is measured, so a larger font that grows
+    // the pill pushes the lists down by the same amount.
+    var fieldBlockPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val fieldBlock = when {
+        !showsField -> 0.dp
+        fieldBlockPx == 0 -> SearchFieldBlockHeight
+        else -> with(density) { fieldBlockPx.toDp() }
+    }
+    val statusInsets = WindowInsets.statusBars
+    var barTop by remember { mutableStateOf(0.dp) }
+
+    Box(Modifier.fillMaxSize()) {
+        CodeScaffold(
+            // The list runs the full height and passes under the title bar, where it blurs into the bar
+            // (TopScrollEdge) as iOS's soft scroll edge does, rather than being cut off at the bar.
+            barPlacement = ScaffoldBarPlacement.Overlay,
+            // The bar stays composed while searching, faded out and inert, so the padding the list is
+            // laid out against does not collapse under it.
+            topBar = {
+                Box(
+                    Modifier
+                        .graphicsLayer { alpha = motion.barAlpha.value }
+                        .then(if (searching) Modifier.inert() else Modifier)
+                ) { topBar() }
+            },
+        ) { barPadding ->
+            // The field is drawn above the scaffold (see below), so it needs the bar's height from in here.
+            SideEffect { barTop = barPadding.calculateTopPadding() }
+            val circles = rememberSelectCircles(state.selection)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Both lists sit in one box that the search lifts by the distance the field travels
+                // (and grows by the same, so the bottom edge stays put).
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding()
+                        .layout { measurable, constraints ->
+                            val lift = (
+                                (barPadding.calculateTopPadding().roundToPx() - statusInsets.getTop(this)) *
+                                    motion.rise.value
+                                ).roundToInt().coerceAtLeast(0)
+                            val height = constraints.maxHeight + lift
+                            val placeable = measurable.measure(
+                                Constraints(constraints.maxWidth, constraints.maxWidth, height, height),
+                            )
+                            layout(placeable.width, constraints.maxHeight) { placeable.place(0, -lift) }
                         }
-                    }
-                }
+                        .hazeSource(hazeState),
+                ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            // Scroll anchor for UI tests: `send_contact_row` addresses a single row, this
+                            // addresses the scrollable list itself.
+                            .testTag("chat_list")
+                            // End edge only — the start edge is the TopScrollEdge blur under the bar.
+                            .verticalScrollStateGradient(scrollState = mainListState, showAtStart = false)
+                            // Under the results it is not part of the screen.
+                            .then(if (results != null) Modifier.clearAndSetSemantics { } else Modifier),
+                        state = mainListState,
+                        contentPadding = PaddingValues(
+                            // The bar's height as content padding rather than as a layout inset: the viewport
+                            // runs the full height and rows scroll under the bar, but at rest the first row
+                            // still sits clear of it.
+                            top = barPadding.calculateTopPadding() + fieldBlock,
+                            // Clears the hoisted tab bar (zero in select mode, which hides it): keeps the
+                            // last row reachable. Both paddings are measured out of `fillParentMaxSize`, so
+                            // the empty states stay centered in the space the two bars leave visible.
+                            bottom = tabBarPadding,
+                        ),
+                    ) {
+                        // Always emitted, so the first item exists from the first composition (including while
+                        // loading); empty when there is no notice.
+                        item(key = "notice", contentType = "notice") {
+                            Column(Modifier.animateItem()) {
+                                AnimatedVisibility(
+                                    visible = showsNotice,
+                                    enter = fadeIn() + expandVertically(),
+                                    exit = fadeOut() + shrinkVertically(),
+                                ) {
+                                    notice()
+                                }
+                            }
+                        }
 
-                // Always emitted too, empty when there is no row. Its key never leaves the list, so animateItem
-                // only moves it; the row itself fades in and out inside the slot, while the rows below
-                // slide to make room or close the gap.
-                item(key = "archived", contentType = "archived") {
-                    Box(Modifier.animateItem()) {
-                        AnimatedVisibility(
-                            visible = state.showsArchivedRow,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                        // Always emitted too, empty when there is no row. Its key never leaves the list, so animateItem
+                        // only moves it; the row itself fades in and out inside the slot, while the rows below
+                        // slide to make room or close the gap.
+                        item(key = "archived", contentType = "archived") {
+                            Box(Modifier.animateItem()) {
+                                AnimatedVisibility(
+                                    visible = state.showsArchivedRow,
+                                    enter = fadeIn(),
+                                    exit = fadeOut(),
+                                ) {
+                                    ArchivedRow(
+                                        count = state.projection.archivedRowCount,
+                                        onClick = onOpenArchived,
+                                    )
+                                }
+                            }
+                        }
+
+                        when {
+                            // A full-height spacer: with only an empty Archived slot the content is shorter
+                            // than the viewport.
+                            !chats.isLoaded() -> item(key = "loading") {
+                                Spacer(Modifier.fillParentMaxSize())
+                            }
+                            // The empty states fade like the rows do, so an archive that empties the
+                            // list doesn't drop the message on top of rows still fading out.
+                            state.hasNoChatsAtAll -> item(key = "empty") {
+                                NoChatsYet(
+                                    Modifier.animateItem().fillParentMaxSize()
+                                )
+                            }
+                            state.visibleChats.isEmpty() -> item(key = "empty_archived") {
+                                AllChatsArchived(Modifier.animateItem().fillParentMaxSize())
+                            }
+                            else -> tipChatItems(
+                                chats = state.visibleChats,
+                                selection = state.selection,
+                                onClick = { chat ->
+                                    if (state.isSelecting) onToggleSelection(chat.chatId) else onOpenChat(chat)
+                                },
+                                onLongClick = { chat ->
+                                    if (!state.isSelecting) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onStartSelection(chat.chatId)
+                                    }
+                                },
+                                onToggleRead = onToggleRead,
+                                // The same sheet the chat and group profiles open, so the list offers exactly
+                                // the durations they do, and unmuting is its "Never" row rather than a toggle.
+                                onMute = onMute,
+                                onArchive = onArchive,
+                                revealGroup = revealGroup,
+                                circles = circles,
+                            )
+                        }
+
+                    }
+                    if (results != null) {
+                        // Over the main list, opaque, so the list below is not seen through it.
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(CodeTheme.colors.background)
+                                .testTag("chat_search_results"),
+                            state = resultsListState,
+                            contentPadding = PaddingValues(
+                                top = barPadding.calculateTopPadding() + fieldBlock,
+                                bottom = tabBarPadding,
+                            ),
                         ) {
-                            ArchivedRow(
-                                count = state.projection.archivedRowCount,
-                                onClick = onOpenArchived,
+                            searchResultItems(
+                                results = results,
+                                onOpenChat = onOpenChat,
+                                onOpenMessage = onOpenMessage,
                             )
                         }
                     }
                 }
-
-                when {
-                    // A full-height spacer: with only an empty Archived slot the content is shorter
-                    // than the viewport.
-                    !chats.isLoaded() -> item(key = "loading") {
-                        Spacer(Modifier.fillParentMaxSize())
-                    }
-                    // The empty states fade like the rows do, so an archive that empties the
-                    // list doesn't drop the message on top of rows still fading out.
-                    state.hasNoChatsAtAll -> item(key = "empty") {
-                        NoChatsYet(
-                            Modifier.animateItem().fillParentMaxSize()
-                        )
-                    }
-                    state.visibleChats.isEmpty() -> item(key = "empty_archived") {
-                        AllChatsArchived(Modifier.animateItem().fillParentMaxSize())
-                    }
-                    else -> tipChatItems(
-                        chats = state.visibleChats,
-                        selection = state.selection,
-                        onClick = { chat ->
-                            if (state.isSelecting) onToggleSelection(chat.chatId) else onOpenChat(chat)
-                        },
-                        onLongClick = { chat ->
-                            if (!state.isSelecting) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onStartSelection(chat.chatId)
-                            }
-                        },
-                        onToggleRead = onToggleRead,
-                        // The same sheet the chat and group profiles open, so the list offers exactly
-                        // the durations they do, and unmuting is its "Never" row rather than a toggle.
-                        onMute = onMute,
-                        onArchive = onArchive,
-                        revealGroup = revealGroup,
-                        circles = circles,
-                    )
-                }
-
+                TopScrollEdge(
+                    hazeState = hazeState,
+                    listState = listState,
+                    height = barPadding.calculateTopPadding(),
+                )
             }
-            TopScrollEdge(
-                hazeState = hazeState,
-                listState = listState,
-                height = barPadding.calculateTopPadding(),
+        }
+        if (showsField) {
+            // The docked field leaves the status bar strip above it uncovered, and the results scroll
+            // up through it behind the clock. The strip fills in as the field docks.
+            Spacer(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(statusInsets)
+                    .graphicsLayer { alpha = motion.rise.value }
+                    .background(CodeTheme.colors.background)
+            )
+            GroupSearchField(
+                isSearching = searching,
+                onFocused = onSearchFocused,
+                onQueryChange = onSearchQueryChange,
+                onCancel = onCancelSearch,
+                enabled = !state.isSelecting,
+                progress = { motion.rise.value },
+                onHeightChanged = { fieldBlockPx = it },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        // Pinned just under the title bar, and docked up under the status bar once a
+                        // search is open: it never scrolls with the list.
+                        val rest = barTop.roundToPx()
+                        val docked = statusInsets.getTop(this)
+                        IntOffset(0, (rest + (docked - rest) * motion.rise.value).roundToInt())
+                    },
             )
         }
     }
 }
+
+/** Swallows touches and hides the content from accessibility: a bar that is faded out. */
+private fun Modifier.inert(): Modifier = this
+    .pointerInput(Unit) {
+        awaitEachGesture {
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+        }
+    }
+    .clearAndSetSemantics { }
 
 /**
  * The "Chats" tab empty state (node 9340:2746) — bubble mark, title and prompt, centered in the

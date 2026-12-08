@@ -5,6 +5,10 @@ import com.getcode.opencode.exchange.Exchange
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.core.data.Loadable
 import com.flipcash.app.tipping.internal.search.GroupListSearchModel
+import com.flipcash.app.tipping.internal.search.searchResults
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.label_inviteLinkPreview
 import com.flipcash.libs.coroutines.DispatcherProvider
@@ -102,6 +106,20 @@ open class ChatsViewModel @Inject constructor(
         val visibleChats: List<ConversationReference> get() = chats.dataOrNull.orEmpty()
     }
 
+    /**
+     * The inline search as the screen draws it: whether it is open and, once something is typed,
+     * what it found. Recomputed off the main thread as the query, the stored messages or the list
+     * change.
+     */
+    val searchUi: StateFlow<ChatSearch> = combine(stateFlow, search.state) { chats, found ->
+        ChatSearch(
+            isSearching = found.isSearching,
+            results = searchResults(found, chats.visibleChats, userManager.accountId),
+        )
+    }
+        .flowOn(dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ChatSearch.Off)
+
     sealed interface Event {
         data class ChatsUpdated(
             val chats: Loadable<List<ConversationReference>>,
@@ -145,6 +163,11 @@ open class ChatsViewModel @Inject constructor(
             listed = stateFlow.value.visibleChats.map { it.chatId },
             inviteLinkLabel = resources.getString(Res.string.label_inviteLinkPreview),
         )
+    }
+
+    /** The field's text. Ignored once the search is over, so text typed as Cancel closes is dropped. */
+    fun updateSearchQuery(query: String) {
+        if (search.state.value.isSearching) search.updateQuery(query)
     }
 
     fun endSearch() = search.end()

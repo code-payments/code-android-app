@@ -1,0 +1,321 @@
+package com.flipcash.app.tipping
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.requestFocus
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
+import com.flipcash.app.analytics.LocalAnalytics
+import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.data.Loadable
+import com.flipcash.app.core.navigation.LocalNavBarShell
+import com.flipcash.app.core.navigation.NavBarShell
+import com.flipcash.app.theme.FlipcashPreview
+import com.flipcash.app.tipping.internal.ChatSearch
+import com.flipcash.app.tipping.internal.ChatsViewModel
+import com.flipcash.app.tipping.internal.search.GroupListSearch
+import com.flipcash.app.tipping.internal.search.GroupListSearchModel
+import com.flipcash.app.tipping.internal.search.GroupSearchData
+import com.flipcash.app.tipping.internal.search.MessageHit
+import com.flipcash.app.tipping.internal.search.SearchResults
+import com.flipcash.app.tipping.internal.search.SEARCH_CANCEL_TAG
+import com.flipcash.app.tipping.internal.search.SEARCH_CHAT_RESULT_TAG
+import com.flipcash.app.tipping.internal.search.SEARCH_CLEAR_TAG
+import com.flipcash.app.tipping.internal.search.SEARCH_FIELD_TAG
+import com.flipcash.app.tipping.internal.search.SEARCH_MESSAGE_RESULT_TAG
+import com.flipcash.app.tipping.internal.search.SEARCH_NO_RESULTS_TAG
+import com.flipcash.app.tipping.internal.search.searchResults
+import com.flipcash.services.models.chat.ChatId
+import com.flipcash.shared.chat.ChatListProjection
+import com.flipcash.shared.chat.ui.ConversationReference
+import com.getcode.navigation.core.CodeNavigator
+import com.getcode.navigation.core.EmptyCodeNavigator
+import com.getcode.navigation.core.LocalCodeNavigator
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+
+/**
+ * The Groups list's inline search as the user meets it: the field's focus, clear and Cancel, what
+ * a scroll does to the keyboard, and what a tap on a result hands on.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w400dp-h800dp-xhdpi")
+class ChatsSearchUiTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val navigator = CodeNavigator(
+        backStack = NavBackStack<NavKey>(AppRoute.Tabs.Chats),
+        resultStore = EmptyCodeNavigator.resultStore,
+        onRootReached = {},
+    )
+
+    private fun id(n: Int) = ChatId(ByteArray(16) { n.toByte() }.toList())
+
+    // Enough rows to scroll well past the viewport.
+    private val chats = (1..30).map { ConversationReference(chatId = id(it), title = "Group $it", isGroup = true) }
+
+    private val state = ChatsViewModel.updateStateForEvent(
+        ChatsViewModel.Event.ChatsUpdated(
+            Loadable.Loaded(chats),
+            ChatListProjection.Empty.copy(main = chats.map { it.chatId.toString() }),
+        )
+    )(ChatsViewModel.State())
+
+    private var isSearching by mutableStateOf(false)
+    private var results by mutableStateOf<SearchResults?>(null)
+
+    private var focused = 0
+    private val queries = mutableListOf<String>()
+    private var cancelled = 0
+    private val openedChats = mutableListOf<ConversationReference>()
+    private val openedMessages = mutableListOf<Pair<ConversationReference, Long>>()
+
+    // Records the calls that drop the keyboard: Robolectric's view focus hands focus straight back
+    // to the field's window, so the call is what is checked, with the real manager still behind it.
+    private class RecordingFocusManager(private val real: FocusManager) : FocusManager by real {
+        var cleared = 0
+        override fun clearFocus(force: Boolean) {
+            cleared++
+            real.clearFocus(force)
+        }
+    }
+
+    private lateinit var focusManager: RecordingFocusManager
+
+    private fun setList(content: ChatsViewModel.State = state) {
+        composeRule.setContent {
+            val real = LocalFocusManager.current
+            focusManager = remember(real) { RecordingFocusManager(real) }
+            CompositionLocalProvider(
+                LocalFocusManager provides focusManager,
+                LocalCodeNavigator provides navigator,
+                LocalNavBarShell provides NavBarShell.GroupMoney,
+                LocalAnalytics provides RecordingAnalytics(),
+            ) {
+                FlipcashPreview {
+                    ChatsScreenContent(
+                        state = content,
+                        onOpenArchived = {},
+                        onOpenChat = { openedChats += it },
+                        onMute = {},
+                        onArchive = {},
+                        topBar = { Box(Modifier.testTag("bar")) { ChatsTitleBar() } },
+                        search = ChatSearch(isSearching = isSearching, results = results),
+                        // The view model's start-then-read, in one callback.
+                        onSearchFocused = { focused++; isSearching = true },
+                        onSearchQueryChange = { queries += it },
+                        onCancelSearch = { cancelled++; isSearching = false; results = null },
+                        onOpenMessage = { chat, id -> openedMessages += chat to id },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun resultsFor(query: String, hits: List<MessageHit> = emptyList(), settled: Boolean = true) =
+        searchResults(
+            state = GroupListSearchModel.State(
+                isSearching = true,
+                query = query,
+                data = GroupSearchData(emptyList(), emptyMap()) { null },
+                hasLoaded = true,
+                hits = hits,
+                hitsQuery = if (settled) GroupListSearch.normalize(query) else null,
+            ),
+            listed = chats,
+            viewerId = null,
+        )
+
+    @Test
+    fun `focusing the field opens the search and Cancel appears with it`() {
+        setList()
+        composeRule.onNodeWithTag(SEARCH_CANCEL_TAG).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        composeRule.waitForIdle()
+
+        assertEquals(1, focused)
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsFocused()
+        composeRule.onNodeWithTag(SEARCH_CANCEL_TAG).assertExists()
+    }
+
+    @Test
+    fun `each time the field takes focus the messages are read again`() {
+        setList()
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { focusManager.clearFocus(force = true) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        composeRule.waitForIdle()
+
+        assertTrue(focused >= 2, "a second focus is a second read, got $focused")
+    }
+
+    @Test
+    fun `typing reports the text, and clear empties it but leaves the search open`() {
+        setList()
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        composeRule.onNode(hasSetTextAction()).performTextInput("ball")
+        composeRule.waitForIdle()
+        assertEquals("ball", queries.last())
+
+        composeRule.onNodeWithTag(SEARCH_CLEAR_TAG).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("", queries.last())
+        assertEquals(0, cancelled)
+        assertTrue(isSearching)
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsFocused()
+    }
+
+    @Test
+    fun `Cancel ends the search and empties the field`() {
+        setList()
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        composeRule.onNode(hasSetTextAction()).performTextInput("ball")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SEARCH_CANCEL_TAG).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, cancelled)
+        assertEquals("", queries.last())
+        assertTrue(focusManager.cleared >= 1, "Cancel puts the keyboard down")
+    }
+
+    @Test
+    fun `scrolling the list drops the keyboard and keeps the search open`() {
+        setList()
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsFocused()
+
+        // A finger drags the list up, as on the device.
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -40f))
+            moveBy(Offset(0f, -60f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_list").performTouchInput { up() }
+        composeRule.waitForIdle()
+
+        assertTrue(focusManager.cleared >= 1, "the drag puts the keyboard down")
+        assertTrue(isSearching, "the scroll must not end the search")
+        assertEquals(0, cancelled)
+        composeRule.onNodeWithTag(SEARCH_CANCEL_TAG).assertExists()
+    }
+
+    @Test
+    fun `a chat result opens its chat`() {
+        isSearching = true
+        results = resultsFor("group 7")
+        setList()
+
+        composeRule.onNodeWithTag(SEARCH_CHAT_RESULT_TAG).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(chats[6]), openedChats)
+    }
+
+    @Test
+    fun `a message result opens its chat at that message`() {
+        isSearching = true
+        val hit = MessageHit(
+            chatId = chats[1].chatId,
+            messageId = 42,
+            senderId = listOf<Byte>(5),
+            isFromSelf = true,
+            text = "lunch at noon",
+            sentAt = Instant.fromEpochSeconds(100),
+        )
+        results = resultsFor("lunch", hits = listOf(hit))
+        setList()
+
+        composeRule.onNodeWithTag(SEARCH_MESSAGE_RESULT_TAG).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(chats[1] to 42L), openedMessages)
+        assertTrue(openedChats.isEmpty())
+    }
+
+    @Test
+    fun `a settled search with no matches says No results`() {
+        isSearching = true
+        results = resultsFor("zzz")
+        setList()
+        composeRule.onNodeWithTag(SEARCH_NO_RESULTS_TAG).assertExists()
+    }
+
+    @Test
+    fun `an unsettled search with no matches yet says nothing`() {
+        isSearching = true
+        results = resultsFor("zzz", settled = false)
+        setList()
+        composeRule.onNodeWithTag(SEARCH_NO_RESULTS_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `select mode turns the field off`() {
+        setList(state.copy(selection = setOf(chats[0].chatId)))
+
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsNotEnabled()
+        // A disabled field offers no way in: no focus action, no text action.
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.RequestFocus))
+        composeRule.waitForIdle()
+
+        assertEquals(0, focused, "a disabled field takes no focus, so nothing reads messages")
+    }
+
+    @Test
+    fun `the field stays where it is while the list scrolls`() {
+        setList()
+        val before = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
+
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -200f))
+            moveBy(Offset(0f, -300f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertTopPositionInRootIsEqualTo(before)
+    }
+}
