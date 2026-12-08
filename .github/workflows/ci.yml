@@ -6,8 +6,11 @@ name: CI
 # checks proposed as required. Their names must stay identical on every event: a required check
 # that does not report on `merge_group` stalls the queue.
 #
-# Queue tier (merge_group, workflow_dispatch): "Vector instrumented tests", which needs an
-# emulator and so is too slow for every PR push.
+# Emulator tier: "Vector instrumented tests" needs an emulator and is too slow for every PR push.
+# It runs on every merge_group and workflow_dispatch, and on a pull_request only when the diff
+# touches a path its suites read (see the "Vector inputs changed" job). A job skipped by its `if:`
+# counts as passing, so its name can still be a required check; keep the name identical on every
+# event.
 #
 # The push trigger exists to warm the Gradle build cache. Only runs on code/cash write the cache;
 # A manual workflow_dispatch also writes, to warm a branch. PR and merge-queue runs read it, so a PR re-executes only the tasks its diff invalidates.
@@ -215,7 +218,44 @@ jobs:
       - name: Run lint
         run: ./gradlew generateEmojiList :apps:flipcash:app:lintDebug
 
-  # Queue tier. Four androidTest suites need a device (JNI or Android-framework deps):
+  # Whether "Vector instrumented tests" has anything new to test on a pull request: the modules
+  # whose androidDeviceTest suites it runs (their vector fixtures sit under each module's
+  # src/androidDeviceTest/assets, so the module paths cover them), or this file. Other events do
+  # not use it.
+  vector-inputs-changed:
+    name: Vector inputs changed
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      vectors: ${{ steps.diff.outputs.vectors }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Diff against the base
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PATHS: '^(libs/encryption|libs/currency-math|libs/parcelable|apps/flipcash/shared/tokens|services/opencode|gradle|build-logic)/|^(settings\.gradle\.kts|build\.gradle\.kts|gradle\.properties)$|^\.github/workflows/ci\.yml$'
+        run: |
+          set -euo pipefail
+          # A base that is not reachable can't be diffed: run.
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "vectors=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Capture first: `grep -q` exits at the first match, and with `pipefail` a git that dies of
+          # SIGPIPE on a large diff would read as "no match". A failing diff fails the step instead.
+          changed=$(git diff --name-only "$BASE" HEAD)
+          if grep -qE "$PATHS" <<<"$changed"; then
+            echo "vectors=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "vectors=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Four androidTest suites need a device (JNI or Android-framework deps):
   #   - :libs:encryption:ed25519  (JNI + android.util.Base64)
   #   - :libs:encryption:mnemonic (wordlist in res/raw + JNI ed25519)
   #   - :libs:currency-math       (loads .bin tables from assets)
@@ -223,7 +263,17 @@ jobs:
   # The host-JVM vector suites already run in "Unit tests" via flipcashTestDebug.
   vector-instrumented-tests:
     name: Vector instrumented tests
-    if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
+    needs: vector-inputs-changed
+    # `!cancelled()` stops a skipped or failed "Vector inputs changed" (it only runs on pull_request)
+    # from skipping the run on merge_group and workflow_dispatch, where the job always runs. On a
+    # pull_request, a "Vector inputs changed" that did not succeed runs the tests rather than
+    # skipping them, so a broken filter cannot pass the check unseen.
+    if: >-
+      ${{ !cancelled() && (
+      github.event_name == 'merge_group'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request'
+      && (needs.vector-inputs-changed.result != 'success' || needs.vector-inputs-changed.outputs.vectors == 'true'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

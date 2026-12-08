@@ -281,7 +281,8 @@ class EventStreamDelegate @Inject constructor(
     internal fun initialize(scope: CoroutineScope) {
         this.scope = scope
         typingTracker.initialize(scope)
-        // The first ping of a watch anchors it. The controller calls this under its lock, so the
+        // Every ping feeds the gate's server-time estimate, and the first ping of a watch that
+        // started before any ping anchors it. The controller calls this under its lock, so the
         // gate only records a number.
         eventStreamingController.pingListener = { serverTimeMs -> stateHolder.billGate.onPing(serverTimeMs) }
     }
@@ -872,9 +873,10 @@ class EventStreamDelegate @Inject constructor(
         var highestCounted = countedThrough
 
         for (msg in resolvedMessages) {
-            // Decided for every message of the watched chat, including the viewer's own, so each is
-            // decided once. This is not the analytics watermark below: that guards people.increment
-            // and is neither read nor moved by the bill.
+            // Decided for every live message of every chat, including the viewer's own, so each is
+            // decided once (the gate bills only the watched chat but marks every chat's as seen).
+            // This is not the analytics watermark below: that guards people.increment and is
+            // neither read nor moved by the bill.
             var bills = stateHolder.billGate.live(
                 chatId = chatId,
                 message = BillCandidate(
