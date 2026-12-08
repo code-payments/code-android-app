@@ -169,4 +169,21 @@ class DataStoreCollectionFundingStoreTest {
         store.clearPendingTopUp(other)
         assertEquals(listOf(requestId), store.pendingTopUpRequestIds())
     }
+
+    @Test
+    fun `a top-up record is live for the process that wrote it until it is cleared, and a relaunch finds it left over`() = runTest {
+        val record = PendingTopUpRecord("order", usdCents = 500, baselineDollarsMicros = 0, payingCurrency = null)
+        assertFalse(store.wasPutThisSession(requestId))
+
+        store.putPendingTopUp(requestId, record)
+        assertTrue(store.wasPutThisSession(requestId))
+        assertFalse(store.wasPutThisSession(other))
+
+        val relaunched = DataStoreCollectionFundingStore(dataStore = dataStore, owners = owner, currentOwner = { owner.value })
+        assertEquals(listOf(requestId), relaunched.pendingTopUpRequestIds())
+        assertFalse(relaunched.wasPutThisSession(requestId))
+
+        store.clearPendingTopUp(requestId)
+        assertFalse(store.wasPutThisSession(requestId))
+    }
 }

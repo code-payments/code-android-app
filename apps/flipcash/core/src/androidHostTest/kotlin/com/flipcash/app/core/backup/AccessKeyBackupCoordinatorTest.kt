@@ -544,20 +544,110 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
-    fun `row 3f - after a payment the record is read raw, so a live record for an ended request still blocks`() = runTest {
+    fun `row 3f - after a payment a record whose request has ended does not block the prompt`() = runTest {
         pending.pending = false
         val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
         coordinator.openOwner()
-        coordinator.atGroupsRoot()
+        coordinator.serverBalance(emptyList())
+        coordinator.inChat()
         coordinator.paymentDidBegin()
-        pending.pending = true // the payment left a record behind
-        pending.pendingForOpenRequest = false // its request has ended meanwhile
+        coordinator.serverBalance(oneCent)
+        pending.pending = true // a leftover record is there
+        pending.pendingForOpenRequest = false // its request has ended
+        refresher.result = oneCent
+        coordinator.paymentDidEnd()
+        runCurrent()
+
+        assertFalse(coordinator.state.value.hasPendingTopUp, "a record with no open request counted after a payment")
+        coordinator.appDidBecomeActive() // the prompt presents at the next foreground (row 3a)
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `row 3f - after a payment a record whose request is open still blocks the prompt`() = runTest {
+        pending.pending = false
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.serverBalance(emptyList())
+        coordinator.inChat()
+        coordinator.paymentDidBegin()
+        coordinator.serverBalance(oneCent)
+        pending.pending = true
+        pending.pendingForOpenRequest = true
         refresher.result = oneCent
         coordinator.paymentDidEnd()
         runCurrent()
 
         assertTrue(coordinator.state.value.hasPendingTopUp)
+        coordinator.appDidBecomeActive()
+        runCurrent()
+        assertTrue(coordinator.state.value.hasPendingTopUp)
         assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `row 3f - a foreground re-reads the record, so one whose request has since ended stops blocking`() = runTest {
+        pending.pending = true
+        pending.pendingForOpenRequest = true
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.atGroupsRoot()
+        coordinator.appDidBecomeActive()
+        coordinator.serverBalance(oneCent)
+        assertFalse(coordinator.isPresenting)
+
+        coordinator.appDidBecomeActive()
+        assertFalse(coordinator.isPresenting, "a record whose request is still open stopped blocking")
+
+        pending.pendingForOpenRequest = false // connectivity is back, or the request ended
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertFalse(coordinator.state.value.hasPendingTopUp)
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `row 3f - a foreground re-read that fails leaves the record counting`() = runTest {
+        pending.pending = true
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.atGroupsRoot()
+        coordinator.serverBalance(oneCent)
+
+        pending.fails = true
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertTrue(coordinator.state.value.hasPendingTopUp)
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `row 3f - a foreground does not re-read when there is no record`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.appDidBecomeActive()
+        val afterOpen = pending.reads
+
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(afterOpen, pending.reads)
+    }
+
+    @Test
+    fun `row 3f - a foreground during a payment leaves the record read to the payment's result`() = runTest {
+        pending.pending = true
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.paymentDidBegin()
+        val afterOpen = pending.reads
+
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertEquals(afterOpen, pending.reads)
     }
 
     @Test

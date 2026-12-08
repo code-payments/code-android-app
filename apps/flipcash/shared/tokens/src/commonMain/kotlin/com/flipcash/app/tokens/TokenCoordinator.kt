@@ -178,6 +178,10 @@ class TokenCoordinator @Inject constructor(
          * which compares quarks and never a fiat estimate. A mint with no known quarks (a value
          * restored from Room, or moved by a speculative [add] or [subtract]) counts as holding
          * nothing, except USDF, whose USD value is its quarks.
+         *
+         * Quarks are a [Long] from the server through persistence to here, so a balance never
+         * exceeds [Long.MAX_VALUE] and the conversion to [ULong] doesn't wrap. A negative quark count
+         * (a Dollars value a speculative [subtract] took below zero) counts as nothing.
          */
         val fundingHoldings: List<AccessKeyFunding.Holding>
             get() = holdings.map { (mint, holding) ->

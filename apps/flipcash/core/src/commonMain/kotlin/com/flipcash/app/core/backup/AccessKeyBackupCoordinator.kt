@@ -49,9 +49,9 @@ interface AccessKeyPendingTopUps {
     suspend fun hasPending(owner: String): Boolean
 
     /**
-     * [hasPending] for the read at launch: a record counts only while the payment request it was
-     * ordered for is still open. A record whose request has ended is ignored, since nothing is left
-     * to pay.
+     * [hasPending] for the reads at launch, after a payment and on foreground: a record counts only
+     * while the payment request it was ordered for is still open, or when this session's own payment
+     * left it. A record whose request has ended is ignored, since nothing is left to pay.
      */
     suspend fun hasPendingForOpenRequest(owner: String): Boolean = hasPending(owner)
 
@@ -332,7 +332,7 @@ class AccessKeyBackupCoordinator(
      */
     private suspend fun refreshAfterPayment(generation: Int, epoch: Int) {
         val owner = _state.value.owner ?: return
-        val pending = fetch { pendingTopUps.hasPending(owner) }
+        val pending = fetch { pendingTopUps.hasPendingForOpenRequest(owner) }
         val fresh = fetch { refresher?.refresh() }
         _state.update {
             if (it.generation != generation || it.paymentEpoch != epoch) {
@@ -352,15 +352,18 @@ class AccessKeyBackupCoordinator(
     /**
      * The app came to the foreground: the prompt may present over the restored screen, push asks
      * held after a completed prompt are released, a backup the store missed is stored again, and a
-     * refresh a failed fetch left owed is tried again.
+     * refresh a failed fetch left owed is tried again. A record still counting is read again, so
+     * one that an offline launch couldn't judge stops blocking once its request is found ended.
      */
     fun appDidBecomeActive() {
         unsavedBackups.value.forEach { scope.launch { saveBackup(it) } }
         var reload = false
         var refresh = false
+        var recheck = false
         val active = _state.updateAndGet {
             reload = it.isLoadFailed && it.owner != null
             refresh = it.isBalanceRefreshOwed && it.paymentsInFlight == 0
+            recheck = it.hasPendingTopUp && it.paymentsInFlight == 0 && it.owner != null
             evaluate(it.copy(isAwaitingForegroundAfterPrompt = false, isForegroundArmed = true, isLoadFailed = false))
         }
         val owner = active.owner
@@ -368,7 +371,23 @@ class AccessKeyBackupCoordinator(
             scope.launch { load(owner, active.generation) }
             return
         }
-        if (refresh) scope.launch { refreshAfterPayment(active.generation, active.paymentEpoch) }
+        if (refresh) {
+            scope.launch { refreshAfterPayment(active.generation, active.paymentEpoch) }
+        } else if (recheck && owner != null) {
+            scope.launch { recheckPending(owner, active.generation, active.paymentEpoch) }
+        }
+    }
+
+    /**
+     * Reads the pending top-up record again. The answer applies only under the account and epoch it
+     * started with, and a read that fails leaves the record counting.
+     */
+    private suspend fun recheckPending(owner: String, generation: Int, epoch: Int) {
+        val pending = fetch { pendingTopUps.hasPendingForOpenRequest(owner) } ?: return
+        _state.update {
+            if (it.generation != generation || it.paymentEpoch != epoch) it
+            else evaluate(it.copy(hasPendingTopUp = pending))
+        }
     }
 
     /** A processing screen or a settling payment is showing; the prompt waits until it ends. */

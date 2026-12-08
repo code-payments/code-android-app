@@ -70,4 +70,25 @@ class TokenStateFundingHoldingsTest {
 
         assertEquals(listOf(AccessKeyFunding.Holding(Mint.usdf.base58(), 10_000uL)), state.fundingHoldings)
     }
+
+    @Test
+    fun `the largest quarks a holding can carry stay funded, and a negative one reads as nothing`() {
+        // Quarks are a Long from the server to here, so Long.MAX_VALUE is the top of the range and
+        // converts without wrapping. A negative reads as nothing rather than wrapping to a huge ULong.
+        val other = Mint(List(32) { 2.toByte() })
+        val state = TokenCoordinator.TokenState(
+            holdings = mapOf(
+                mint to TokenCoordinator.Holding(value = Fiat.Zero, tokenQuarks = Long.MAX_VALUE),
+                other to TokenCoordinator.Holding(value = Fiat.Zero, tokenQuarks = -1L),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                AccessKeyFunding.Holding(mint.base58(), Long.MAX_VALUE.toULong()),
+                AccessKeyFunding.Holding(other.base58(), 0uL),
+            ),
+            state.fundingHoldings,
+        )
+    }
 }

@@ -19,8 +19,13 @@ class OpenRequestPendingTopUpsTest {
     private val orders = mutableMapOf<String, Boolean?>()
     private val orderLookups = mutableListOf<String>()
     private var orderHang = false
+    /** Requests whose record this "session" wrote; every other record is a previous launch's leftover. */
+    private val live = mutableSetOf<ID>()
+    private val sessionStore = object : CollectionFundingStore by store {
+        override fun wasPutThisSession(requestId: ID): Boolean = requestId in live
+    }
     private val gate = OpenRequestPendingTopUps(
-        store,
+        sessionStore,
         standing = { id ->
             asked += id
             if (hang) awaitCancellation()
@@ -159,5 +164,27 @@ class OpenRequestPendingTopUpsTest {
 
         assertTrue(gate.hasPendingForOpenRequest("owner"), "an open request still blocks, whatever its order says")
         assertEquals(emptyList(), orderLookups)
+    }
+
+    @Test
+    fun `a record this session wrote counts without asking about its request, even once the request ended`() = runTest {
+        store.putPendingTopUp(ended, record)
+        live += ended
+        standings[ended] = RequestStanding.Ended
+
+        assertTrue(gate.hasPendingForOpenRequest("owner"))
+        assertEquals(emptyList(), asked)
+        assertNotNull(store.pendingTopUp(ended))
+    }
+
+    @Test
+    fun `a leftover record is still judged by its request beside a live one for an open request`() = runTest {
+        store.putPendingTopUp(ended, record)
+        store.putPendingTopUp(open, record.copy(orderId = "other"))
+        live += open
+        standings[ended] = RequestStanding.Ended
+
+        assertTrue(gate.hasPendingForOpenRequest("owner"))
+        assertEquals(emptyList(), asked, "a live record settles the answer without asking")
     }
 }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -83,6 +84,12 @@ interface CollectionFundingStore {
 
     suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord)
     suspend fun clearPendingTopUp(requestId: ID)
+
+    /**
+     * Whether this process wrote [requestId]'s top-up record and hasn't cleared it: a payment of
+     * this session left it, as against one a previous launch did.
+     */
+    fun wasPutThisSession(requestId: ID): Boolean = false
 
     /** The currency of the last successful collection payment, or null before the first. */
     fun lastPaid(): Flow<Mint?>
@@ -169,12 +176,22 @@ internal class DataStoreCollectionFundingStore(
     override suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord) {
         val owner = currentOwner() ?: return
         dataStore.edit { it[topUpKey(owner, requestId)] = encodeTopUp(record) }
+        putThisSession += topUpKey(owner, requestId).name
     }
 
     override suspend fun clearPendingTopUp(requestId: ID) {
         val owner = currentOwner() ?: return
         dataStore.edit { it.remove(topUpKey(owner, requestId)) }
+        putThisSession -= topUpKey(owner, requestId).name
     }
+
+    override fun wasPutThisSession(requestId: ID): Boolean {
+        val owner = currentOwner() ?: return false
+        return topUpKey(owner, requestId).name in putThisSession
+    }
+
+    // Held in memory, so a relaunch starts empty and finds every record on disk left over.
+    private val putThisSession: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     override fun lastPaid(): Flow<Mint?> =
         combine(owners.distinctUntilChanged(), data) { owner, prefs ->

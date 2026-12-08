@@ -39,7 +39,9 @@ internal enum class RequestStanding {
  * at its Coinbase order and is ignored only if that order failed, was cancelled, expired or was
  * declined and never delivered. Otherwise, or if the standings and lookups aren't all in within
  * [budget], it counts as open, so a payment that may still be settling never reads as finished.
- * The plain read counts every record.
+ * A record this process wrote and hasn't cleared ([CollectionFundingStore.wasPutThisSession]) is a
+ * payment of this session that didn't resolve, so it counts whatever its request has become and
+ * no lookup is made for it. The plain read counts every record.
  */
 internal class OpenRequestPendingTopUps(
     private val store: CollectionFundingStore,
@@ -53,6 +55,7 @@ internal class OpenRequestPendingTopUps(
     override suspend fun hasPendingForOpenRequest(owner: String): Boolean {
         val requestIds = store.pendingTopUpRequestIds()
         if (requestIds.isEmpty()) return false
+        if (requestIds.any(store::wasPutThisSession)) return true
         val standings = withTimeoutOrNull(budget) {
             coroutineScope { requestIds.map { async { standingWithOrder(it) } }.awaitAll() }
         }
