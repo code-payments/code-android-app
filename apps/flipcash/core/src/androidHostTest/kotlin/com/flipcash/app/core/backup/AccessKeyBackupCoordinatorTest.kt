@@ -706,7 +706,7 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
-    fun `row 3f - a pending record read that fails reads as no record`() = runTest {
+    fun `row 3f - a launch read of the pending record that fails leaves it counting, and the prompt waits`() = runTest {
         pending.fails = true
         val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
         coordinator.openOwner()
@@ -715,11 +715,45 @@ class AccessKeyBackupCoordinatorTest {
         coordinator.serverBalance(oneCent)
 
         assertTrue(coordinator.state.value.isLoaded)
+        assertTrue(coordinator.state.value.hasPendingTopUp)
+        assertFalse(coordinator.isPresenting, "prompted on a record the launch read could not rule out")
+    }
+
+    @Test
+    fun `row 3f - a launch read that failed is retried at the next foreground, and no record then lets the prompt through`() = runTest {
+        pending.fails = true
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.atGroupsRoot()
+        coordinator.serverBalance(oneCent)
+        assertFalse(coordinator.isPresenting)
+
+        pending.fails = false
+        pending.pending = false // the retry finds no record
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertFalse(coordinator.state.value.hasPendingTopUp)
         assertTrue(coordinator.isPresenting)
     }
 
     @Test
-    fun `row 3f - a pending record read that never answers reads as no record within one timeout`() = runTest {
+    fun `row 3f - a launch read that failed and fails again at the foreground keeps counting`() = runTest {
+        pending.fails = true
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.atGroupsRoot()
+        coordinator.serverBalance(oneCent)
+
+        coordinator.appDidBecomeActive()
+        runCurrent()
+
+        assertTrue(coordinator.state.value.hasPendingTopUp)
+        assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `row 3f - a launch read of the pending record that never answers leaves it counting within one timeout`() = runTest {
         val gate = CompletableDeferred<Unit>().also { pending.gate = it }
         val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
 
@@ -728,7 +762,7 @@ class AccessKeyBackupCoordinatorTest {
 
         assertTrue(opening.isCompleted, "open waited on a pending record read that never answers")
         assertTrue(coordinator.state.value.isLoaded)
-        assertFalse(coordinator.state.value.hasPendingTopUp)
+        assertTrue(coordinator.state.value.hasPendingTopUp)
         gate.complete(Unit)
     }
 
@@ -748,6 +782,49 @@ class AccessKeyBackupCoordinatorTest {
         coordinator.paymentDidEnd()
         runCurrent()
         assertFalse(coordinator.isPresenting)
+    }
+
+    @Test
+    fun `row 3g then 3a - a foreground in flight keeps its arm, so a failed payment presents at the next presentation point`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.serverBalance(emptyList())
+        coordinator.atGroupsRoot()
+
+        coordinator.paymentDidBegin() // Pay tapped
+        coordinator.serverBalance(oneCent) // the top-up lands
+        coordinator.inChat() // the user is in the request's chat
+        coordinator.appDidBecomeActive() // backgrounded and reopened mid-payment
+        assertFalse(coordinator.isPresenting, "prompted at a foreground with a payment in flight")
+
+        refresher.result = oneCent // the payment failed; the top-up stays in the wallet
+        coordinator.paymentDidEnd()
+        runCurrent()
+
+        assertTrue(coordinator.isPresenting, "the foreground's arm was spent while the payment was in flight")
+    }
+
+    @Test
+    fun `row 3g then 3 - a foreground in flight whose payment completes spends its arm, so later money waits for the Groups root`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.serverBalance(emptyList())
+        coordinator.atGroupsRoot()
+
+        coordinator.paymentDidBegin()
+        coordinator.serverBalance(oneCent)
+        coordinator.inChat()
+        coordinator.appDidBecomeActive()
+
+        refresher.result = emptyList() // the payment completed and spent the top-up
+        coordinator.paymentDidEnd()
+        runCurrent()
+        assertFalse(coordinator.isPresenting)
+
+        coordinator.serverBalance(oneCent) // money arrives later, in the chat
+        assertFalse(coordinator.isPresenting, "a spent foreground arm presented over the chat")
+        coordinator.atGroupsRoot()
+        assertTrue(coordinator.isPresenting)
     }
 
     @Test
@@ -1105,6 +1182,58 @@ class AccessKeyBackupCoordinatorTest {
         coordinator.promptDidFinish()
         assertFalse(coordinator.allowsPushAsk)
         assertTrue(coordinator.state.value.allowsNotificationsCard)
+    }
+
+    @Test
+    fun `B5 - a payment in flight does not release the push ask or the card for a funded account that owes a backup`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.serverBalance(oneCent)
+        assertFalse(coordinator.allowsPushAsk)
+
+        coordinator.paymentDidBegin()
+
+        assertFalse(coordinator.allowsPushAsk, "a payment in flight released the push ask")
+        assertFalse(coordinator.state.value.allowsNotificationsCard, "a payment in flight released the card")
+        assertFalse(coordinator.state.value.allowsPushAsk(PushAskOrigin.AddMoney))
+    }
+
+    @Test
+    fun `B5 - a counting top-up record does not release the push ask or the card for a funded account that owes a backup`() = runTest {
+        pending.pending = true
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.serverBalance(oneCent)
+
+        assertTrue(coordinator.state.value.hasPendingTopUp)
+        assertFalse(coordinator.allowsPushAsk, "a counting record released the push ask")
+        assertFalse(coordinator.state.value.allowsNotificationsCard, "a counting record released the card")
+    }
+
+    @Test
+    fun `B5 - a refresh still owed after a payment does not release the push ask`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.serverBalance(oneCent)
+        coordinator.paymentDidBegin()
+        refresher.gate = CompletableDeferred()
+        coordinator.paymentDidEnd()
+
+        assertTrue(coordinator.state.value.isBalanceRefreshOwed)
+        assertFalse(coordinator.allowsPushAsk)
+    }
+
+    @Test
+    fun `B5 - the push ask is released once the payment spends the top-up`() = runTest {
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.serverBalance(oneCent)
+        coordinator.paymentDidBegin()
+        refresher.result = emptyList()
+        coordinator.paymentDidEnd()
+        runCurrent()
+
+        assertTrue(coordinator.allowsPushAsk)
     }
 
     @Test

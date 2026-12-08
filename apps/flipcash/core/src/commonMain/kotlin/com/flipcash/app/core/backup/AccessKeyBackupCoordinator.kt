@@ -133,9 +133,14 @@ class AccessKeyBackupCoordinator(
             holdings = holdings,
         )
 
-        /** Whether the account is owed the prompt now, wherever the user is (A2). */
+        /**
+         * Whether the account is eligible (A2): not backed up and funded now, by balances read from
+         * the server. Nothing else enters: a payment in flight, a counting top-up record or a
+         * refresh still owed only hold the prompt's presentation, not the account's eligibility, so
+         * push asks and the arm of a foreground read this and not [presentation].
+         */
         val isEligible: Boolean
-            get() = isLoaded && AccessKeyFunding.isEligible(presentation(atPresentationPoint = true), UsdfMint)
+            get() = isLoaded && owesBackup && isBalanceLoaded && AccessKeyFunding.isFunded(holdings, UsdfMint)
 
         /** Whether the prompt is owed, showing, or can't be ruled out yet (B5). */
         private val isBackupPromptPending: Boolean
@@ -223,8 +228,8 @@ class AccessKeyBackupCoordinator(
     /**
      * Reads [owner]'s record and pending top-up record. A record read that fails or doesn't answer
      * in [FetchTimeout] leaves the account unloaded, so nothing is evaluated for it and push asks
-     * keep waiting, until a read at a later foreground succeeds. A top-up read that fails reads as
-     * no record.
+     * keep waiting, until a read at a later foreground succeeds. A top-up read that fails leaves
+     * the record counting, and the foreground reads it again.
      */
     private suspend fun load(owner: String, generation: Int) {
         val record = fetch { Loaded(store.read(owner)) }
@@ -232,7 +237,9 @@ class AccessKeyBackupCoordinator(
             putState(generation) { it.copy(isLoadFailed = true) }
             return
         }
-        val pending = fetch { pendingTopUps.hasPendingForOpenRequest(owner) } ?: false
+        // A read that fails or doesn't answer can't rule a record out, so it counts until a read
+        // at a later foreground finds none (spec A2, "Direct request payments").
+        val pending = fetch { pendingTopUps.hasPendingForOpenRequest(owner) } ?: true
         // A backup this process recorded stands, though its write hasn't landed yet.
         val unsaved = owner in unsavedBackups.value && record.value?.needsBackup == true
         val opened = putState(generation) {
@@ -505,8 +512,8 @@ class AccessKeyBackupCoordinator(
      * Presents the prompt when the inputs allow it. A foreground arms the check over whatever
      * screen the app restored to, and the arm survives only while the answer can still turn out
      * yes: the record or first balance load is pending, a processing screen is settling, or the
-     * account is eligible behind an open sheet. Anything else, a payment in flight included,
-     * spends it, so money that arrives later waits for the Groups root.
+     * account is eligible (funded and not backed up) behind an open sheet or a payment in flight.
+     * Anything else spends it, so money that arrives later waits for the Groups root.
      */
     private fun evaluate(state: State): State {
         if (state.isPresenting) return state
