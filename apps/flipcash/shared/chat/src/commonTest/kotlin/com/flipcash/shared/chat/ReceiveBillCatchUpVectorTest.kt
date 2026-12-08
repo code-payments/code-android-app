@@ -31,7 +31,9 @@ class ReceiveBillCatchUpVectorTest {
     }
 
     private class Run(initial: JSONObject?) {
-        val gate = ReceiveBillGate()
+        /** The injected monotonic clock, in milliseconds; an `elapse` step advances it. */
+        var clockMs = 0L
+        val gate = ReceiveBillGate(elapsedRealtimeMs = { clockMs })
         val store = HashMap<ChatId, LinkedHashMap<Long, Msg>>()
         val bills = ArrayList<Long>()
         var flagOn = true
@@ -67,6 +69,7 @@ class ReceiveBillCatchUpVectorTest {
                 "background" -> gate.setForeground(false)
                 "foreground" -> gate.setForeground(true)
                 "ping" -> gate.onPing(step.getLong(key) * 1_000)
+                "elapse" -> clockMs += step.getLong(key) * 1_000
                 "drop" -> Unit
                 "sheet" -> sheet = step.getBoolean(key)
                 "billDismissed" -> billUp = false
