@@ -150,7 +150,7 @@ class CollectionTopUp @Inject constructor(
         checkGates: Boolean = true,
         onCharged: () -> Unit = {},
     ): TopUpResult {
-        store.pendingTopUp(requestId)?.let { return settle(requestId, it, owner) }
+        kept(requestId)?.let { return settle(requestId, takeOver(requestId, it), owner) }
         val baseline = dollarsMicros()
         // Nothing is charged until Google Pay, so an order with no answer in time is just not made.
         val order = bounded("ordering a top-up") { rail.order(usdCents, checkGates) }.getOrElse { cause ->
@@ -170,9 +170,18 @@ class CollectionTopUp @Inject constructor(
         }
     }
 
+    /**
+     * Writes a kept record again, so it counts as this session's ([CollectionFundingStore.wasPutThisSession])
+     * now that this process is the one waiting on it.
+     */
+    private suspend fun takeOver(requestId: ID, record: PendingTopUpRecord): PendingTopUpRecord {
+        store.putPendingTopUp(requestId, record)
+        return record
+    }
+
     /** Waits on the top-up kept for [requestId], or returns null when none is kept. */
     suspend fun resume(requestId: ID, owner: AccountCluster): TopUpResult? =
-        store.pendingTopUp(requestId)?.let { settle(requestId, it, owner) }
+        kept(requestId)?.let { settle(requestId, takeOver(requestId, it), owner) }
 
     /**
      * The Dollars are seen when the balance reaches the baseline plus 98% of the order (as iOS

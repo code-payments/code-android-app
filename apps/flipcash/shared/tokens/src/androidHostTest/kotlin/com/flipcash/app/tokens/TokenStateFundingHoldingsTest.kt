@@ -72,23 +72,22 @@ class TokenStateFundingHoldingsTest {
     }
 
     @Test
-    fun `the largest quarks a holding can carry stay funded, and a negative one reads as nothing`() {
-        // Quarks are a Long from the server to here, so Long.MAX_VALUE is the top of the range and
-        // converts without wrapping. A negative reads as nothing rather than wrapping to a huge ULong.
-        val other = Mint(List(32) { 2.toByte() })
+    fun `a balance above Long MAX_VALUE arrives negative and stays funded`() {
+        // The server's balance is unsigned and carried in a Long, so past Long.MAX_VALUE it is negative.
+        val big = (Long.MAX_VALUE.toULong() + 5uL)
         val state = TokenCoordinator.TokenState(
-            holdings = mapOf(
-                mint to TokenCoordinator.Holding(value = Fiat.Zero, tokenQuarks = Long.MAX_VALUE),
-                other to TokenCoordinator.Holding(value = Fiat.Zero, tokenQuarks = -1L),
-            ),
+            holdings = mapOf(mint to TokenCoordinator.Holding(value = Fiat.Zero, tokenQuarks = big.toLong())),
         )
 
-        assertEquals(
-            listOf(
-                AccessKeyFunding.Holding(mint.base58(), Long.MAX_VALUE.toULong()),
-                AccessKeyFunding.Holding(other.base58(), 0uL),
-            ),
-            state.fundingHoldings,
+        assertEquals(listOf(AccessKeyFunding.Holding(mint.base58(), big)), state.fundingHoldings)
+    }
+
+    @Test
+    fun `a Dollars value taken below zero by a speculative subtract reads as nothing`() {
+        val state = TokenCoordinator.TokenState(
+            holdings = mapOf(Mint.usdf to TokenCoordinator.Holding(value = Fiat(quarks = -10_000))),
         )
+
+        assertEquals(listOf(AccessKeyFunding.Holding(Mint.usdf.base58(), 0uL)), state.fundingHoldings)
     }
 }

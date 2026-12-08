@@ -624,6 +624,29 @@ class AccessKeyBackupCoordinatorTest {
     }
 
     @Test
+    fun `row 3f - a foreground re-read that never answers ends at the fetch bound and leaves the record counting`() = runTest {
+        pending.pending = true
+        val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
+        coordinator.openOwner()
+        coordinator.atGroupsRoot()
+        coordinator.serverBalance(oneCent)
+        pending.pendingForOpenRequest = false
+
+        pending.gate = CompletableDeferred() // the read never answers
+        coordinator.appDidBecomeActive()
+        pass(AccessKeyBackupCoordinator.FetchTimeout + 1.seconds)
+
+        assertTrue(coordinator.state.value.hasPendingTopUp)
+        assertFalse(coordinator.isPresenting)
+
+        pending.gate = null // the next foreground reads it
+        coordinator.appDidBecomeActive()
+        runCurrent()
+        assertFalse(coordinator.state.value.hasPendingTopUp)
+        assertTrue(coordinator.isPresenting)
+    }
+
+    @Test
     fun `row 3f - a foreground does not re-read when there is no record`() = runTest {
         val (coordinator, _) = coordinator(stored = AccessKeyBackupRecord.Required)
         coordinator.openOwner()

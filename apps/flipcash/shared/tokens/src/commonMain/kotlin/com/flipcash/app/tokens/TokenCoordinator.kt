@@ -179,14 +179,16 @@ class TokenCoordinator @Inject constructor(
          * restored from Room, or moved by a speculative [add] or [subtract]) counts as holding
          * nothing, except USDF, whose USD value is its quarks.
          *
-         * Quarks are a [Long] from the server through persistence to here, so a balance never
-         * exceeds [Long.MAX_VALUE] and the conversion to [ULong] doesn't wrap. A negative quark count
-         * (a Dollars value a speculative [subtract] took below zero) counts as nothing.
+         * [Holding.tokenQuarks] is the server's unsigned balance in a [Long], so its bits are read
+         * back as unsigned: a balance above [Long.MAX_VALUE] arrives negative and stays funded.
+         * Only the Dollars fallback, a fiat value a speculative [subtract] can take below zero, is
+         * floored at zero.
          */
         val fundingHoldings: List<AccessKeyFunding.Holding>
             get() = holdings.map { (mint, holding) ->
-                val quarks = holding.tokenQuarks ?: if (mint == Mint.usdf) holding.value.quarks else 0L
-                AccessKeyFunding.Holding(mint.base58(), quarks.coerceAtLeast(0L).toULong())
+                val quarks = holding.tokenQuarks?.toULong()
+                    ?: if (mint == Mint.usdf) holding.value.quarks.coerceAtLeast(0L).toULong() else 0uL
+                AccessKeyFunding.Holding(mint.base58(), quarks)
             }
 
         /**
