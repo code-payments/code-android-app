@@ -2,6 +2,7 @@ package com.flipcash.app.balance.internal
 
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.painterResource
+import com.flipcash.app.core.ui.CurrencyShortcutTiles
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_addDollars
 import com.flipcash.core.resources.action_addMoney
@@ -12,11 +13,7 @@ import com.flipcash.core.resources.label_currencyCount
 import com.getcode.util.resources.ic_chevron_right
 import com.getcode.util.resources.Res as UiRes
 import org.jetbrains.compose.resources.pluralStringResource
-import com.flipcash.core.resources.action_createYourOwnCurrency
-import com.flipcash.core.resources.action_currencyLeaderboard
 import com.flipcash.core.resources.action_withdrawDollars
-import com.flipcash.core.resources.ic_coins_add
-import com.flipcash.core.resources.ic_globe
 import com.flipcash.core.resources.ic_menu_deposit
 import com.flipcash.core.resources.ic_menu_withdraw
 import androidx.compose.foundation.clickable
@@ -458,33 +455,10 @@ private fun WalletBody(
                     modifier = Modifier.testTag("wallet_tiles"),
                     verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
-                    ) {
-                        // Currency creation now lives here rather than as a Discover promo.
-                        TileButton(
-                            modifier = Modifier
-                                .weight(1f)
-                                .aspectRatio(1.45f),
-                            style = TileButtonStyle.Spread,
-                            text = stringResource(Res.string.action_createYourOwnCurrency),
-                            icon = painterResource(Res.drawable.ic_coins_add),
-                        ) {
-                            dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Token.CurrencyCreator))
-                        }
-
-                        TileButton(
-                            modifier = Modifier
-                                .weight(1f)
-                                .aspectRatio(1.45f),
-                            style = TileButtonStyle.Spread,
-                            text = stringResource(Res.string.action_currencyLeaderboard),
-                            icon = painterResource(Res.drawable.ic_globe),
-                        ) {
-                            dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Token.Discovery))
-                        }
-                    }
+                    // Currency creation lives here rather than as a Discover promo.
+                    CurrencyShortcutTiles(
+                        onClick = { dispatchEvent(WalletViewModel.Event.OpenScreen(it.route)) },
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -563,6 +537,7 @@ private fun MoneyHeader(
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(
                 modifier = Modifier
+                    .testTag("money_currencies")
                     .clickable {
                         dispatchEvent(
                             WalletViewModel.Event.OpenScreen(AppRoute.Sheets.TokenSelection(TokenPurpose.Balance))

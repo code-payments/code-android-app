@@ -5,8 +5,8 @@ tags:
 ---
 # Deterministic gate coverage on a reserves-only account (holds USDF, no community
 # currency). Mirrors iOS GiveDiscoverGateRegressionTests: with a balance but nothing
-# giveable, the account has no currency card to give from and the wallet's own
-# "Currency Leaderboard" tile is the way out.
+# giveable, the account has no currency card to give from and the "Currency Leaderboard" tile
+# on the currencies page ("N currencies" on the Money tab) is the way out.
 #
 # Giving is per-currency now (Wallet -> currency -> Give), so there is no give tab left to
 # tap and no "No Community Currencies Yet" interstitial in front of it — the gate is that
@@ -18,12 +18,8 @@ tags:
 
 - runFlow: subflows/navigate_to_wallet.yaml
 - assertNotVisible: "Float"
-# The action tiles sit below the (empty) deck and recent activity.
-- runFlow:
-    file: helpers/scroll_wallet_to_tile.yaml
-    env:
-      TILE: "Currency Leaderboard"
 
+# A USDF-only account still holds a currency (USDF), so the currencies page draws its tiles.
 - runFlow: subflows/navigate_to_discovery.yaml
 - assertVisible:
     id: discovery_leaderboard

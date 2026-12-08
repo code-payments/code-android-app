@@ -19,7 +19,7 @@ import com.flipcash.app.core.AppRoute.Transfers.Deposit
 import com.flipcash.app.core.AppRoute.Transfers.Withdrawal
 import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.core.tokens.TokenPurpose
-import com.flipcash.app.tokens.internal.CurrenciesDeck
+import com.flipcash.app.tokens.internal.CurrenciesContent
 import com.flipcash.app.tokens.internal.SelectTokenScreen
 import com.flipcash.app.tokens.internal.rememberCurrenciesCardExpansion
 import com.flipcash.app.tokens.internal.showsCurrencyDeck
@@ -73,15 +73,14 @@ fun TokenSelectScreen(
                         }
                     )
                 }
-                state.tokens?.takeIf { it.isNotEmpty() }?.let { tokens ->
-                    CurrenciesDeck(
-                        tokens = tokens,
-                        controller = expansion,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("currencies_token_card_stack"),
-                    )
-                }
+                CurrenciesContent(
+                    tokens = state.tokens,
+                    controller = expansion,
+                    onShortcut = { navigator.push(it.route) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("currencies_token_card_stack"),
+                )
             }
         }
     } else {

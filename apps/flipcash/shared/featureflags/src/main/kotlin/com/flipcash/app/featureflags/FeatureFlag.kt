@@ -180,6 +180,19 @@ sealed interface FeatureFlag<T: Any> {
         override val minTrack: FeatureTrack = FeatureTrack.Beta
     }
 
+    /**
+     * Settings > Currencies: Create Your Own Currency and Currency Leaderboard as rows. Both
+     * otherwise open only from the tiles on the Currencies screen.
+     */
+    @FeatureFlagMarker
+    data object CurrencySettingsRows: FeatureFlag<Boolean> {
+        override val key: String = "currency_settings_rows_enabled"
+        override val default: Boolean = false
+        override val launched: Boolean = false
+        override val visible: Boolean = true
+        override val persistLogOut: Boolean = false
+    }
+
     companion object {
         val entries: List<FeatureFlag<*>>
             get() = FeatureFlagEntries.entries
@@ -205,6 +218,7 @@ val FeatureFlag<*>.title: String
         FeatureFlag.NotificationsCardTestCadence -> "Notifications Card Test Cadence"
         FeatureFlag.ForceAccessKeySaveFailure -> "Force Access Key Save Failure"
         FeatureFlag.TreatAccessKeyBackupAsFunded -> "Treat Access Key Backup as Funded"
+        FeatureFlag.CurrencySettingsRows -> "Currencies in Settings"
         // Flags that exist in only one build variant (the debug source set's).
         else -> variantFlagTitle(this)
     }
@@ -223,6 +237,7 @@ val FeatureFlag<*>.message: String
         FeatureFlag.NotificationsCardTestCadence -> "When enabled, the Notifications are off card waits 3 minutes after notifications are first seen off and 7 minutes after each dismissal, instead of 3 days and 7 days."
         FeatureFlag.ForceAccessKeySaveFailure -> "When enabled, saving the Access Key to Photos from the backup prompt fails, so the save error can be checked."
         FeatureFlag.TreatAccessKeyBackupAsFunded -> "When enabled, the Access Key backup prompt counts this account as funded, so it can be checked without a balance."
+        FeatureFlag.CurrencySettingsRows -> "When enabled, Settings lists Create Your Own Currency and Currency Leaderboard, which otherwise open only from the Currencies screen."
         else -> variantFlagMessage(this)
     }
 

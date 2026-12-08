@@ -3,14 +3,22 @@ package com.flipcash.app.tokens.internal
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import com.flipcash.app.cardexpand.CardExpansionController
+import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.CurrencyShortcut
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.tokens.CardExpandHostLayout
@@ -34,7 +42,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The Group Money shell's currencies screen ("N currencies >" on the Money tab, node 13729:744)
+ * The currencies screen ("N currencies >" on the Money tab, node 13729:744)
  * draws the wallet's card deck, and a tapped card opens its currency over the deck through the
  * same card-expand host the wallet uses. The overlay is swapped for a tagged box: the real one
  * needs Hilt, and what is under test is that the host draws something for the tapped mint.
@@ -74,8 +82,84 @@ class CurrenciesDeckTest {
         setDeck(CardExpansionController())
 
         composeRule.onNodeWithTag(StackTag).assertExists()
-        assertEquals(tokens.size, composeRule.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+        assertEquals(tokens.size, composeRule.onAllNodes(isCard).fetchSemanticsNodes().size)
     }
+
+    // region shortcut tiles
+
+    @Test
+    fun `no currencies draws no tiles`() {
+        setContent(tokens = emptyList())
+
+        composeRule.onNodeWithTag(StackTag).assertDoesNotExist()
+        assertNoTiles()
+    }
+
+    @Test
+    fun `currencies still loading draw no tiles`() {
+        setContent(tokens = null)
+
+        assertNoTiles()
+    }
+
+    @Test
+    fun `a single currency draws both tiles below its card`() {
+        setContent(tokens = tokens.take(1))
+
+        CurrencyShortcut.entries.forEach { composeRule.onNodeWithTag(it.tileTag).assertIsDisplayed() }
+        val card = composeRule.onAllNodes(isCard)[0].getUnclippedBoundsInRoot()
+        val tile = composeRule.onNodeWithTag(CurrencyShortcut.CreateCurrency.tileTag).getUnclippedBoundsInRoot()
+        assertTrue(tile.top >= card.bottom, "tiles sit below the card")
+    }
+
+    @Test
+    fun `tiles read create first, then the leaderboard`() {
+        setContent(tokens = tokens.take(1))
+
+        val create = composeRule.onNodeWithTag(CurrencyShortcut.CreateCurrency.tileTag).getUnclippedBoundsInRoot()
+        val leaderboard = composeRule.onNodeWithTag(CurrencyShortcut.Leaderboard.tileTag).getUnclippedBoundsInRoot()
+        assertTrue(create.left < leaderboard.left)
+        assertEquals(listOf(CurrencyShortcut.CreateCurrency, CurrencyShortcut.Leaderboard), CurrencyShortcut.entries)
+    }
+
+    @Test
+    fun `many currencies keep the tiles below the whole stack`() {
+        setContent(tokens = manyTokens)
+        composeRule.onNodeWithTag(StackTag)
+            .performScrollToNode(hasTestTag(CurrencyShortcut.Leaderboard.tileTag))
+        pump()
+
+        CurrencyShortcut.entries.forEach { composeRule.onNodeWithTag(it.tileTag).assertIsDisplayed() }
+        val tileTop = composeRule.onNodeWithTag(CurrencyShortcut.Leaderboard.tileTag).getUnclippedBoundsInRoot().top
+        val lowestCard = composeRule.onAllNodes(isCard).fetchSemanticsNodes().size
+        assertEquals(manyTokens.size, lowestCard)
+        composeRule.onAllNodes(isCard).fetchSemanticsNodes().indices.forEach { i ->
+            assertTrue(composeRule.onAllNodes(isCard)[i].getUnclippedBoundsInRoot().bottom <= tileTop)
+        }
+    }
+
+    @Test
+    fun `the tiles open the create and leaderboard routes`() {
+        val opened = mutableListOf<AppRoute>()
+        setContent(tokens = manyTokens, onShortcut = { opened += it.route })
+        composeRule.onNodeWithTag(StackTag)
+            .performScrollToNode(hasTestTag(CurrencyShortcut.Leaderboard.tileTag))
+
+        composeRule.onNodeWithTag(CurrencyShortcut.CreateCurrency.tileTag).performClick()
+        composeRule.onNodeWithTag(CurrencyShortcut.Leaderboard.tileTag).performClick()
+
+        assertEquals(listOf(AppRoute.Token.CurrencyCreator, AppRoute.Token.Discovery), opened)
+    }
+
+    @Test
+    fun `tile tags are the snake_case ids the Maestro flows use`() {
+        assertEquals(
+            listOf("wallet_tile_create_currency", "wallet_tile_discover_currencies"),
+            CurrencyShortcut.entries.map { it.tileTag },
+        )
+    }
+
+    // endregion
 
     @Test
     fun `tapping a card opens that currency over the deck`() {
@@ -104,6 +188,36 @@ class CurrenciesDeckTest {
         assertEquals(0f, controller.progress.value)
     }
 
+    private val manyTokens = (0 until 8).map { index ->
+        tokens[0].copy(displayName = "Token $index")
+    }
+
+    private val isCard = hasClickAction() and
+        !hasTestTag(CurrencyShortcut.CreateCurrency.tileTag) and
+        !hasTestTag(CurrencyShortcut.Leaderboard.tileTag)
+
+    private fun assertNoTiles() = CurrencyShortcut.entries.forEach {
+        composeRule.onNodeWithTag(it.tileTag).assertDoesNotExist()
+    }
+
+    private fun setContent(
+        tokens: List<TokenWithLocalizedBalance>?,
+        onShortcut: (CurrencyShortcut) -> Unit = {},
+    ) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            FlipcashPreview {
+                CurrenciesContent(
+                    tokens = tokens,
+                    controller = remember { CardExpansionController() },
+                    onShortcut = onShortcut,
+                    modifier = Modifier.testTag(StackTag),
+                )
+            }
+        }
+        pump()
+    }
+
     private fun setDeck(controller: CardExpansionController) {
         // The card's async icon keeps scheduling work, so drive frames rather than waiting for idle.
         composeRule.mainClock.autoAdvance = false
@@ -118,6 +232,7 @@ class CurrenciesDeckTest {
                     CurrenciesDeck(
                         tokens = tokens,
                         controller = controller,
+                        onShortcut = {},
                         modifier = Modifier.testTag(StackTag),
                     )
                 }
@@ -127,7 +242,7 @@ class CurrenciesDeckTest {
     }
 
     private fun openCard(index: Int) {
-        composeRule.onAllNodes(hasClickAction())[index].performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onAllNodes(isCard)[index].performSemanticsAction(SemanticsActions.OnClick)
         pump()
     }
 

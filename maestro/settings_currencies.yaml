@@ -1,0 +1,22 @@
+appId: com.flipcash.app.android
+name: "Settings — Currencies rows behind the developer flag"
+tags:
+  - settings
+  - currency-creator
+---
+# Fund-safe. The Currencies section is hidden until "Currencies in Settings"
+# (key currency_settings_rows_enabled) is on; the flag is switched on here through the betaFlags
+# launch argument, which login_with_flags.yaml sets. Requires env: SEED_PHRASE.
+- runFlow:
+    file: subflows/login_with_flags.yaml
+    env:
+      BETA_FLAGS: "currency_settings_rows_enabled"
+- runFlow: subflows/navigate_to_settings.yaml
+- scrollUntilVisible:
+    element: "Create Your Own Currency"
+- assertVisible: "CURRENCIES"
+- assertVisible: "Currency Leaderboard"
+
+# The row opens the same screen as the tile on the currencies page.
+- tapOn: "Create Your Own Currency"
+- extendedWaitUntil: { visible: { id: currency_creator_screen }, timeout: 8000 }
