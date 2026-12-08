@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Gate behaviour the shared vector does not cover. The vector's model adds every live message to
@@ -46,5 +47,20 @@ class ReceiveBillGateTest {
 
         val later = BillCandidate(messageId = 42, timestampMs = 130_000, billable = true)
         assertEquals(42L, gate.recover(chat, listOf(payment, later)))
+    }
+
+    @Test
+    fun `a later ping with a smaller delay raises the offset, so the anchor is the freshest estimate`() {
+        clockMs = 8_000
+        gate.onPing(100_000) // offset 92_000
+        clockMs = 10_000
+        gate.onPing(110_000) // offset 100_000: the first sample was read 2 s late
+        clockMs = 20_000
+        gate.setActiveChat(chat) // anchor 120_000; the first sample alone would give 112_000
+
+        val early = BillCandidate(messageId = 50, timestampMs = 115_000, billable = true)
+        val atAnchor = BillCandidate(messageId = 51, timestampMs = 120_000, billable = true)
+        assertFalse(gate.live(chat, early, storedBefore = true), "115_000 is before the anchor")
+        assertTrue(gate.live(chat, atAnchor, storedBefore = true), "120_000 is at the anchor")
     }
 }
