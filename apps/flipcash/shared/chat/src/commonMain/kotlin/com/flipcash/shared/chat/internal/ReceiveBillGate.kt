@@ -95,16 +95,17 @@ internal class ReceiveBillGate(
     }
 
     /**
-     * A message delivered live. Returns true if it earns a bill. It joins seen when it is in the
-     * watched chat, whether or not it bills.
+     * A message delivered live. Returns true if it earns a bill. It joins seen whatever chat it
+     * is in and whether or not it bills, so a payment that arrives live just before its chat is
+     * opened cannot bill later from the recovery read.
      *
      * @param storedBefore whether a row for it was stored before this write.
      */
     fun live(chatId: ChatId, message: BillCandidate, storedBefore: Boolean): Boolean =
         synchronized(lock) {
             when {
-                chatId != watchChat -> false
                 !seen.add(chatId to message.messageId) -> false
+                chatId != watchChat -> false
                 !message.billable -> false
                 !storedBefore -> true
                 anchorMs == null -> false
