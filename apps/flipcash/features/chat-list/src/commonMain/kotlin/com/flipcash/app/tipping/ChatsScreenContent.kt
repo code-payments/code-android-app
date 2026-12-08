@@ -21,6 +21,10 @@ import com.flipcash.core.resources.title_archived
 import com.flipcash.core.resources.title_noChatsYet
 import com.flipcash.core.resources.title_tabChat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.WindowInsets
@@ -187,6 +191,13 @@ fun ChatsScreenContent(
     // The field rising to the top rides one 0..1 value, read only in layout and draw so a frame of
     // it recomposes nothing; the title bar's fade and Cancel follow it.
     val motion = rememberGroupSearchMotion(searching)
+    // The notice closing and opening resizes the first rows every frame. Letting each row's placement
+    // spring chase that trails the rows behind the field (the first row slid under it on Cancel), so
+    // placement animation is off while the search moves and the rows track it exactly.
+    val settlePlacement = remember {
+        spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold)
+    }
+    val placement: FiniteAnimationSpec<IntOffset>? = if (motion.rise.isRunning) null else settlePlacement
     // A new search starts its results from the top.
     LaunchedEffect(searching) { if (searching) resultsListState.scrollToItem(0) }
     // Dragging either list puts the keyboard down and keeps the search open.
@@ -273,7 +284,7 @@ fun ChatsScreenContent(
                         // Always emitted, so the first item exists from the first composition (including while
                         // loading); empty when there is no notice.
                         item(key = "notice", contentType = "notice") {
-                            Column(Modifier.animateItem()) {
+                            Column(Modifier.animateItem(placementSpec = placement)) {
                                 AnimatedVisibility(
                                     visible = showsNotice,
                                     enter = fadeIn() + expandVertically(),
@@ -313,7 +324,7 @@ fun ChatsScreenContent(
                         // only moves it; the row itself fades in and out inside the slot, while the rows below
                         // slide to make room or close the gap.
                         item(key = "archived", contentType = "archived") {
-                            Box(Modifier.animateItem()) {
+                            Box(Modifier.animateItem(placementSpec = placement)) {
                                 AnimatedVisibility(
                                     visible = state.showsArchivedRow,
                                     enter = fadeIn(),
@@ -362,6 +373,7 @@ fun ChatsScreenContent(
                                 onArchive = onArchive,
                                 revealGroup = revealGroup,
                                 circles = circles,
+                                placement = placement,
                             )
                         }
 
@@ -502,13 +514,14 @@ private fun LazyListScope.tipChatItems(
     onArchive: (ConversationReference) -> Unit,
     revealGroup: SwipeRevealGroup,
     circles: SelectCircles,
+    placement: FiniteAnimationSpec<IntOffset>?,
 ) {
     // Keyed by chat so a row's swipe state stays with its chat when new activity reorders the list.
     // animateItem fades a row out where it stands when it is archived (or filtered away), even
     // swiped open, slides its neighbours into the gap, and fades it back in on Undo.
     itemsIndexed(chats, key = { _, chat -> chat.chatId }) { index, chat ->
         ChatSwipeRow(
-            modifier = Modifier.animateItem(),
+            modifier = Modifier.animateItem(placementSpec = placement),
             isMuted = rememberIsMuted(chat.viewerState),
             isUnread = chat.isUnread,
             // Swipes are off while selecting.
