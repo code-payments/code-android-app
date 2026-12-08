@@ -238,7 +238,7 @@ jobs:
         id: diff
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          PATHS: '^(libs/encryption|libs/currency-math|apps/flipcash/shared/tokens)/|^\.github/workflows/ci\.yml$'
+          PATHS: '^(libs/encryption|libs/currency-math|libs/parcelable|apps/flipcash/shared/tokens|services/opencode|gradle|build-logic)/|^(settings\.gradle\.kts|build\.gradle\.kts|gradle\.properties)$|^\.github/workflows/ci\.yml$'
         run: |
           set -euo pipefail
           # A base that is not reachable can't be diffed: run.
@@ -246,7 +246,10 @@ jobs:
             echo "vectors=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "$BASE" HEAD | grep -qE "$PATHS"; then
+          # Capture first: `grep -q` exits at the first match, and with `pipefail` a git that dies of
+          # SIGPIPE on a large diff would read as "no match". A failing diff fails the step instead.
+          changed=$(git diff --name-only "$BASE" HEAD)
+          if grep -qE "$PATHS" <<<"$changed"; then
             echo "vectors=true" >> "$GITHUB_OUTPUT"
           else
             echo "vectors=false" >> "$GITHUB_OUTPUT"
