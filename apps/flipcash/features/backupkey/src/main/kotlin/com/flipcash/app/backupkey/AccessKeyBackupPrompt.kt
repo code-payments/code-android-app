@@ -10,6 +10,8 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -150,11 +152,13 @@ fun AccessKeyBackupPrompt(
         )
     }
 
-    // API 34+ detects the screenshot itself, so a footnote stands until a failed save makes the
-    // link necessary. Older versions can't detect one and offer the link from the start (spec A5).
+    // API 34+ detects the screenshot itself, so its footnote always stands and the link joins it only
+    // after a failed save. Older versions can't detect one: they offer the link from the start and
+    // have no footnote, since a screenshot alone wouldn't continue (spec A5).
     val supportsDetection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     val affordance = screenshotAffordance(supportsDetection, state.showsScreenshotLink)
-    val showsLink = affordance == ScreenshotAffordance.Link
+    val showsFootnote = affordance.footnote
+    val showsLink = affordance.link
 
     Box(
         modifier = modifier
@@ -194,21 +198,18 @@ fun AccessKeyBackupPrompt(
             )
 
             // Helper copy, not an action: it sits with the description, away from the buttons, in a
-            // smaller secondary style. It is always laid out and only drawn on API 34+ while the link
-            // isn't showing, so the buttons below never move when the link replaces it.
-            Text(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = CodeTheme.dimens.grid.x2, bottom = CodeTheme.dimens.grid.x4)
-                    .alpha(if (affordance == ScreenshotAffordance.Footnote) 1f else 0f)
-                    .then(
-                        if (affordance == ScreenshotAffordance.Footnote) Modifier
-                        else Modifier.clearAndSetSemantics { }
-                    ),
-                text = stringResource(R.string.footnote_accessKeyBackupScreenshot),
-                style = CodeTheme.typography.textSmall.copy(textAlign = TextAlign.Center),
-                color = CodeTheme.colors.textSecondary,
-            )
+            // smaller secondary style, and stays when the link appears.
+            if (showsFootnote) {
+                Text(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = CodeTheme.dimens.grid.x2),
+                    text = stringResource(R.string.footnote_accessKeyBackupScreenshot),
+                    style = CodeTheme.typography.textSmall.copy(textAlign = TextAlign.Center),
+                    color = CodeTheme.colors.textSecondary,
+                )
+            }
+            Spacer(Modifier.height(CodeTheme.dimens.grid.x4))
 
             CodeButton(
                 modifier = Modifier.fillMaxWidth(),
@@ -237,24 +238,25 @@ fun AccessKeyBackupPrompt(
 }
 
 /** What the prompt offers beside "Save Access Key to Photos" for a backup made with a screenshot. */
-internal enum class ScreenshotAffordance {
+internal data class ScreenshotAffordance(
     /** Non-interactive helper copy: the system reports the capture, so nothing needs tapping. */
-    Footnote,
-
+    val footnote: Boolean,
     /** The tappable "Took a Screenshot Instead?" button, for what the system can't report. */
-    Link,
-}
+    val link: Boolean,
+)
 
 /**
- * API 34+ detects a screenshot itself and shows the footnote until a failed save makes the link
- * necessary. Older versions can't detect one and show the link from the start (spec A5). Never both.
+ * API 34+ detects a screenshot itself, so it always shows the footnote and adds the link after a
+ * failed save. Older versions can't detect one: they show the link from the start and no footnote,
+ * which would promise that a screenshot alone continues.
  */
 internal fun screenshotAffordance(
     supportsDetection: Boolean,
     showsScreenshotLink: Boolean,
-): ScreenshotAffordance =
-    if (!supportsDetection || showsScreenshotLink) ScreenshotAffordance.Link
-    else ScreenshotAffordance.Footnote
+): ScreenshotAffordance = ScreenshotAffordance(
+    footnote = supportsDetection,
+    link = !supportsDetection || showsScreenshotLink,
+)
 
 /**
  * Reports system screenshots while the prompt is started (spec A5, API 34+). The app's manifest
