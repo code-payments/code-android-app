@@ -97,7 +97,7 @@ class ReceiveBillCatchUpVectorTest {
     @Test
     fun `receive bill decisions match the cross-platform vectors`() {
         val cases = JSONObject(readFixture("receive_bill_catch_up.json")).getJSONArray("cases")
-        assertEquals(35, cases.length(), "vector count")
+        assertEquals(41, cases.length(), "vector count")
         val failures = ArrayList<String>()
         for (i in 0 until cases.length()) {
             val case = cases.getJSONObject(i)
