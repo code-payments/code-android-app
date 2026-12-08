@@ -123,16 +123,43 @@ class GroupMoneyShellSpecTest {
     }
 
     @Test
-    fun `money says 1 currency for a single currency`() {
+    fun `money hides the currency count for a single currency`() {
         setWallet(money = true, tokenCount = 1)
-        composeRule.onNodeWithText("1 currency", substring = true).assertExists()
-        composeRule.onNodeWithText("1 currencies", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("1 currency", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("money_currencies").assertDoesNotExist()
+        // The rest of the header is still there.
+        composeRule.onNodeWithTag("money_balance").assertExists()
+        composeRule.onNodeWithText("Add Money").assertExists()
+    }
+
+    @Test
+    fun `money hides the currency count when no currency is held`() {
+        setWallet(money = true, tokenCount = 0)
+        composeRule.onNodeWithText("0 currencies", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("money_currencies").assertDoesNotExist()
+    }
+
+    @Test
+    fun `money shows the currency count from two currencies`() {
+        setWallet(money = true, tokenCount = 2)
+        composeRule.onNodeWithTag("money_currencies").assertExists()
+        composeRule.onNodeWithText("2 currencies", substring = true).assertExists()
     }
 
     @Test
     fun `the currency count opens the token list`() {
-        setWallet(money = true)
+        setWallet(money = true, tokenCount = 3)
         composeRule.onNodeWithText("3 currencies", substring = true).performClick()
+        assertEquals(
+            WalletViewModel.Event.OpenScreen(AppRoute.Sheets.TokenSelection(TokenPurpose.Balance)),
+            events.last(),
+        )
+    }
+
+    @Test
+    fun `the currency count opens the token list at two currencies`() {
+        setWallet(money = true, tokenCount = 2)
+        composeRule.onNodeWithText("2 currencies", substring = true).performClick()
         assertEquals(
             WalletViewModel.Event.OpenScreen(AppRoute.Sheets.TokenSelection(TokenPurpose.Balance)),
             events.last(),

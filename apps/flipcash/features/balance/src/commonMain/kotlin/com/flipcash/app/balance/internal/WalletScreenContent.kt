@@ -502,9 +502,10 @@ private fun WalletBody(
 
 /**
  * The top of the Money tab under its title bar (node 13729:744): the balance, the number of
- * currencies held directly under it, which opens their list, and Add Money beside Withdraw. Both
- * buttons start today's flows, the same ones the wallet's tiles start. The wallet's appreciation
- * pill is the classic layout's alone, so Money neither draws it nor reserves room for it.
+ * currencies held directly under it, which opens their list (drawn only from two currencies up),
+ * and Add Money beside Withdraw. Both buttons start today's flows, the same ones the wallet's
+ * tiles start. The wallet's appreciation pill is the classic layout's alone, so Money neither draws
+ * it nor reserves room for it.
  *
  * @param balanceAlpha The balance's opacity, read in the draw phase so a currency opening over the
  *   tab fades it the way it fades the wallet's.
@@ -518,6 +519,8 @@ private fun MoneyHeader(
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The count is only worth a row once there is more than one currency to open.
+    val showCurrencyCount = currencyCount > 1
     Column(modifier = modifier.fillMaxWidth()) {
         BalanceHeader(
             modifier = Modifier
@@ -527,37 +530,40 @@ private fun MoneyHeader(
             balance = balance,
             appreciation = null,
             // The count's own x1 padding is part of the gap under the balance, so the balance adds
-            // only the rest of BalanceToCountGap.
-            bottomPadding = BalanceToCountGap - CodeTheme.dimens.grid.x1,
+            // only the rest of BalanceToCountGap. Without the count, the buttons' own top padding
+            // is the whole gap.
+            bottomPadding = if (showCurrencyCount) BalanceToCountGap - CodeTheme.dimens.grid.x1 else 0.dp,
             showCurrency = false,
         ) {
             dispatchEvent(WalletViewModel.Event.OpenCurrencySelection)
         }
 
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Row(
-                modifier = Modifier
-                    .testTag("money_currencies")
-                    .clickable {
-                        dispatchEvent(
-                            WalletViewModel.Event.OpenScreen(AppRoute.Sheets.TokenSelection(TokenPurpose.Balance))
-                        )
-                    }
-                    .padding(vertical = CodeTheme.dimens.grid.x1),
-                horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = pluralStringResource(Res.plurals.label_currencyCount, currencyCount, currencyCount),
-                    style = CodeTheme.typography.textSmall,
-                    color = CodeTheme.colors.textSecondary,
-                )
-                Icon(
-                    modifier = Modifier.size(CodeTheme.dimens.staticGrid.x3),
-                    painter = painterResource(UiRes.drawable.ic_chevron_right),
-                    contentDescription = null,
-                    tint = CodeTheme.colors.textSecondary,
-                )
+        if (showCurrencyCount) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier
+                        .testTag("money_currencies")
+                        .clickable {
+                            dispatchEvent(
+                                WalletViewModel.Event.OpenScreen(AppRoute.Sheets.TokenSelection(TokenPurpose.Balance))
+                            )
+                        }
+                        .padding(vertical = CodeTheme.dimens.grid.x1),
+                    horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = pluralStringResource(Res.plurals.label_currencyCount, currencyCount, currencyCount),
+                        style = CodeTheme.typography.textSmall,
+                        color = CodeTheme.colors.textSecondary,
+                    )
+                    Icon(
+                        modifier = Modifier.size(CodeTheme.dimens.staticGrid.x3),
+                        painter = painterResource(UiRes.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = CodeTheme.colors.textSecondary,
+                    )
+                }
             }
         }
 
