@@ -44,6 +44,7 @@ kotlin {
             // What flipcash.android.feature supplied before the move to KMP.
             implementation(libs.bundles.hilt)
             implementation(project(":libs:messaging"))
+            implementation(project(":apps:flipcash:shared:featureflags"))
             implementation(project.dependencies.platform(libs.compose.bom))
             implementation(libs.bundles.compose)
         }

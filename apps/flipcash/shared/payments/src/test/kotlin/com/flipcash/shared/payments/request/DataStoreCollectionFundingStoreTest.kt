@@ -14,6 +14,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -125,5 +126,64 @@ class DataStoreCollectionFundingStoreTest {
         owner.value = "bb02"
         assertNull(store.lastPaid().first())
         assertTrue(store.legs(requestId).isEmpty())
+    }
+
+    // The Access Key prompt waits on any pending top-up record (spec, "Direct request payments").
+
+    @Test
+    fun `any pending top-up is found for the account that owns it`() = runTest {
+        assertFalse(store.hasAnyPendingTopUp())
+
+        store.putPendingTopUp(requestId, PendingTopUpRecord("order", usdCents = 500, baselineDollarsMicros = 0, payingCurrency = null))
+        assertTrue(store.hasAnyPendingTopUp())
+
+        owner.value = "bb02"
+        assertFalse(store.hasAnyPendingTopUp())
+
+        owner.value = "aa01"
+        store.clearPendingTopUp(requestId)
+        assertFalse(store.hasAnyPendingTopUp())
+    }
+
+    @Test
+    fun `a legs record is not a pending top-up`() = runTest {
+        store.put(requestId, first)
+
+        assertFalse(store.hasAnyPendingTopUp())
+    }
+
+    @Test
+    fun `the requests with a pending top-up are listed for the account that owns them`() = runTest {
+        val record = PendingTopUpRecord("order", usdCents = 500, baselineDollarsMicros = 0, payingCurrency = null)
+        assertTrue(store.pendingTopUpRequestIds().isEmpty())
+
+        store.putPendingTopUp(requestId, record)
+        store.putPendingTopUp(other, record)
+        store.put(List(32) { 9 }, first)
+        assertEquals(setOf(requestId, other), store.pendingTopUpRequestIds().toSet())
+
+        owner.value = "bb02"
+        assertTrue(store.pendingTopUpRequestIds().isEmpty())
+
+        owner.value = "aa01"
+        store.clearPendingTopUp(other)
+        assertEquals(listOf(requestId), store.pendingTopUpRequestIds())
+    }
+
+    @Test
+    fun `a top-up record is live for the process that wrote it until it is cleared, and a relaunch finds it left over`() = runTest {
+        val record = PendingTopUpRecord("order", usdCents = 500, baselineDollarsMicros = 0, payingCurrency = null)
+        assertFalse(store.wasPutThisSession(requestId))
+
+        store.putPendingTopUp(requestId, record)
+        assertTrue(store.wasPutThisSession(requestId))
+        assertFalse(store.wasPutThisSession(other))
+
+        val relaunched = DataStoreCollectionFundingStore(dataStore = dataStore, owners = owner, currentOwner = { owner.value })
+        assertEquals(listOf(requestId), relaunched.pendingTopUpRequestIds())
+        assertFalse(relaunched.wasPutThisSession(requestId))
+
+        store.clearPendingTopUp(requestId)
+        assertFalse(store.wasPutThisSession(requestId))
     }
 }

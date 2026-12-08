@@ -1,0 +1,146 @@
+package com.flipcash.app.tipping
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
+import com.flipcash.app.analytics.LocalAnalytics
+import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.data.Loadable
+import com.flipcash.app.core.navigation.LocalNavBarShell
+import com.flipcash.app.core.navigation.NavBarShell
+import com.flipcash.app.theme.FlipcashPreview
+import com.flipcash.app.tipping.internal.ChatsViewModel
+import com.flipcash.services.models.chat.ChatId
+import com.flipcash.shared.chat.ChatListProjection
+import com.flipcash.shared.chat.ui.ConversationReference
+import com.getcode.navigation.core.CodeNavigator
+import com.getcode.navigation.core.EmptyCodeNavigator
+import com.getcode.navigation.core.LocalCodeNavigator
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * A notice such as "Notifications are off" is the chat list's first row: it rests under the title
+ * bar above the first chat and scrolls away with the chats, rather than staying pinned over them.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w400dp-h800dp-xhdpi")
+class ChatsNoticePlacementTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val navigator = CodeNavigator(
+        backStack = NavBackStack<NavKey>(AppRoute.Tabs.Chats),
+        resultStore = EmptyCodeNavigator.resultStore,
+        onRootReached = {},
+    )
+
+    private fun id(n: Int) = ChatId(ByteArray(16) { n.toByte() }.toList())
+
+    // Enough rows to scroll well past the viewport.
+    private val chats = (1..30).map { ConversationReference(chatId = id(it), title = "Group $it", isGroup = true) }
+
+    private val state = ChatsViewModel.updateStateForEvent(
+        ChatsViewModel.Event.ChatsUpdated(
+            Loadable.Loaded(chats),
+            ChatListProjection.Empty.copy(main = chats.map { it.chatId.toString() }),
+        )
+    )(ChatsViewModel.State())
+
+    private var showsNotice by mutableStateOf(false)
+
+    private fun setList(showsNotice: Boolean) {
+        this.showsNotice = showsNotice
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalCodeNavigator provides navigator,
+                LocalNavBarShell provides NavBarShell.GroupMoney,
+                LocalAnalytics provides RecordingAnalytics(),
+            ) {
+                FlipcashPreview {
+                    ChatsScreenContent(
+                        state = state,
+                        onOpenArchived = {},
+                        onOpenChat = {},
+                        onMute = {},
+                        onArchive = {},
+                        topBar = { Box(Modifier.testTag("bar")) { ChatsTitleBar() } },
+                        showsNotice = this.showsNotice,
+                        notice = { Box(Modifier.fillMaxWidth().height(80.dp).testTag("notice")) },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `at rest the notice sits under the title bar, directly above the first chat`() {
+        setList(showsNotice = true)
+
+        val bar = composeRule.onNodeWithTag("bar").getBoundsInRoot()
+        val notice = composeRule.onNodeWithTag("notice").getBoundsInRoot()
+        val first = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
+        assertTrue(notice.top >= bar.bottom, "notice $notice, bar $bar")
+        assertTrue(notice.bottom <= first.top, "notice $notice, first chat $first")
+    }
+
+    @Test
+    fun `the notice scrolls by as much as the chats do`() {
+        setList(showsNotice = true)
+        val noticeBefore = composeRule.onNodeWithTag("notice").getBoundsInRoot()
+        val firstBefore = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
+
+        // A finger drags the list up and is still down when the rows are read, so no fling follows.
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -40f))
+            moveBy(Offset(0f, -60f))
+        }
+        composeRule.waitForIdle()
+        val noticeAfter = composeRule.onNodeWithTag("notice").getBoundsInRoot()
+        val firstAfter = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
+        composeRule.onNodeWithTag("chat_list").performTouchInput { up() }
+
+        val firstMoved = (firstBefore.top - firstAfter.top).value
+        val noticeMoved = (noticeBefore.top - noticeAfter.top).value
+        assertTrue(firstMoved > 10f, "the drag scrolled the list: first chat moved $firstMoved dp")
+        assertEquals(firstMoved, noticeMoved, 0.5f, "notice moved $noticeMoved dp, first chat $firstMoved dp")
+    }
+
+    @Test
+    fun `with nothing to say the first chat takes the notice's place`() {
+        setList(showsNotice = true)
+        val noticeTop = composeRule.onNodeWithTag("notice").getBoundsInRoot().top
+
+        showsNotice = false
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("notice").assertDoesNotExist()
+        val first = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
+        assertEquals(noticeTop.value, first.top.value, 0.5f, "first chat $first, notice was at $noticeTop")
+    }
+}

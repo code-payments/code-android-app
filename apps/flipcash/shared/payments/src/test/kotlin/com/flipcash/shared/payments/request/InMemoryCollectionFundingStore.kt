@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 internal class InMemoryCollectionFundingStore : CollectionFundingStore {
     val kept = mutableMapOf<ID, List<FundingLegRecord>>()
     val topUps = mutableMapOf<ID, PendingTopUpRecord>()
+    private val live = mutableSetOf<ID>()
     private val lastPaid = MutableStateFlow<Mint?>(null)
 
     override suspend fun legs(requestId: ID): List<FundingLegRecord> = kept[requestId].orEmpty()
@@ -27,14 +28,20 @@ internal class InMemoryCollectionFundingStore : CollectionFundingStore {
     }
 
     override suspend fun pendingTopUp(requestId: ID): PendingTopUpRecord? = topUps[requestId]
+    override suspend fun hasAnyPendingTopUp(): Boolean = topUps.isNotEmpty()
+    override suspend fun pendingTopUpRequestIds(): List<ID> = topUps.keys.toList()
 
     override suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord) {
         topUps[requestId] = record
+        live += requestId
     }
 
     override suspend fun clearPendingTopUp(requestId: ID) {
         topUps.remove(requestId)
+        live -= requestId
     }
+
+    override fun wasPutThisSession(requestId: ID): Boolean = requestId in live
 
     override fun lastPaid(): Flow<Mint?> = lastPaid
 

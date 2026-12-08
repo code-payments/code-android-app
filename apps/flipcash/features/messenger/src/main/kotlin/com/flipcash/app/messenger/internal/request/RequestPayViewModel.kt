@@ -5,6 +5,7 @@ import com.flipcash.shared.chat.ChatDraftStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.flipcash.app.tokens.TokenCoordinator
@@ -51,6 +52,7 @@ internal class RequestPayViewModel @Inject constructor(
     userManager: UserManager,
     resources: ResourceHelper,
     analytics: FlipcashAnalytics,
+    accessKeyBackup: AccessKeyBackupCoordinator,
     chatCoordinator: ChatCoordinator,
     chatDrafts: ChatDraftStore,
 ) : ViewModel() {
@@ -76,6 +78,7 @@ internal class RequestPayViewModel @Inject constructor(
         userManager = userManager,
         resources = resources,
         analytics = analytics,
+        accessKeyBackup = accessKeyBackup,
         openScreen = { route -> effects.trySend(route) },
         verify = { route -> verifyEffects.trySend(route) },
         payAnotherWayRoute = payAnotherWayRoute(chatCoordinator, chatDrafts),

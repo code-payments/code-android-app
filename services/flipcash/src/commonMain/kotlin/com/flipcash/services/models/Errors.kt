@@ -82,6 +82,31 @@ private fun Throwable.isTransportCause(codes: Set<Status.Code>): Boolean = when 
 
 private val transportCodes = setOf(Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED)
 
+private fun Throwable?.hasStatusCode(codes: Set<Status.Code>): Boolean =
+    generateSequence(this) { it.cause }.take(8).any {
+        when (it) {
+            is StatusException -> it.status.code in codes
+            is StatusRuntimeException -> it.status.code in codes
+            else -> false
+        }
+    }
+
+// The codes the client treats as a refusal of a cursor the server no longer has, plus INTERNAL: the
+// server fails a paging token that names a notification it dropped with INTERNAL rather than ignoring
+// it. Other server faults (UNKNOWN, DATA_LOSS), contention (ABORTED) and rate limits
+// (RESOURCE_EXHAUSTED) say nothing about the token.
+private val pagingTokenRejectionCodes = setOf(
+    Status.Code.INVALID_ARGUMENT,
+    Status.Code.NOT_FOUND,
+    Status.Code.ALREADY_EXISTS,
+    Status.Code.PERMISSION_DENIED,
+    Status.Code.FAILED_PRECONDITION,
+    Status.Code.OUT_OF_RANGE,
+    Status.Code.UNIMPLEMENTED,
+    Status.Code.UNAUTHENTICATED,
+    Status.Code.INTERNAL,
+)
+
 // A test push the call dropped never reached anyone, so it reads as unreachable. Registration
 // keeps CANCELLED out of transport. Coroutine cancellation never gets here: foldWithSuppression
 // rethrows it before the error is built.
@@ -115,6 +140,17 @@ sealed class GetActivityFeedMessagesError(
     class Unrecognized : GetActivityFeedMessagesError("Unrecognized"), NotifiableError
     class NotFound: GetActivityFeedMessagesError("Not found")
     data class Other(override val cause: Throwable? = null) : GetActivityFeedMessagesError(message = cause?.message, cause = cause), NotifiableError
+
+    /**
+     * The server answered and could not page from the token it was given, as it answers a token
+     * naming a notification it dropped. A timeout, a dropped channel or a cancelled call is not.
+     */
+    val rejectsPagingToken: Boolean
+        get() = when (this) {
+            is NotFound -> true
+            is Other -> cause.hasStatusCode(pagingTokenRejectionCodes)
+            is Denied, is Unrecognized -> false
+        }
 }
 
 sealed class CreatePoolError(

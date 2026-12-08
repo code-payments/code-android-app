@@ -17,6 +17,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.backup.PushAskOrigin
 import com.flipcash.app.core.toast.LocalToastController
 import com.flipcash.app.core.tokens.FundingSource
 import com.flipcash.app.core.tokens.SwapPurpose
@@ -49,6 +50,17 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
+/**
+ * Add Money is a buy funded from outside the wallet (the "Adding Money" processing title); every
+ * other swap is a plain transaction. Add Money holds its push ask while a backup is owed (spec B2).
+ */
+internal fun SwapPurpose?.pushAskOrigin(): PushAskOrigin =
+    if (this is SwapPurpose.Buy && fundingSource != FundingSource.Flexible) {
+        PushAskOrigin.AddMoney
+    } else {
+        PushAskOrigin.Transaction
+    }
+
 @Composable
 fun SwapFlowScreen(
     route: AppRoute.Token.Swap,
@@ -74,7 +86,7 @@ fun SwapFlowScreen(
             )
             when (result) {
                 is SwapResult.Success -> {
-                    if (result.completedInPlace) notificationPrompt.request()
+                    if (result.completedInPlace) notificationPrompt.request(route.purpose.pushAskOrigin())
                     if (route.shortfall != null || route.popToRoot) {
                         if (result.amount > Fiat.Zero) {
                             toastController.showToast(result.amount, isDeposit = true)

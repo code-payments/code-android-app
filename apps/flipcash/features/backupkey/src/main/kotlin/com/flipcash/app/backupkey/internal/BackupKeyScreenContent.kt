@@ -1,17 +1,10 @@
 package com.flipcash.app.backupkey.internal
 
+import com.flipcash.app.accesskey.AccessKeyImage
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,19 +12,17 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.Text
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -62,7 +53,6 @@ internal fun BackupKeyScreenContent(viewModel: BackupKeyScreenViewModel) {
 
     var isExportSeedRequested by rememberSaveable { mutableStateOf(false) }
     var isStoragePermissionGranted by rememberSaveable { mutableStateOf(false) }
-    val isAccessKeyVisible = remember { MutableTransitionState(false) }
 
     val onPermissionResult = { result: PermissionResult ->
         isStoragePermissionGranted = result == PermissionResult.Granted
@@ -115,6 +105,7 @@ internal fun BackupKeyScreenContent(viewModel: BackupKeyScreenViewModel) {
     val selectionState = rememberSelectionState(
         content = dataState.words.joinToString(" ")
     )
+    val keyScale by selectionState.scale
 
     SelectionContainer(
         modifier = Modifier
@@ -170,38 +161,13 @@ internal fun BackupKeyScreenContent(viewModel: BackupKeyScreenViewModel) {
                 .addIf(buttonHeight.isSpecified) { Modifier.padding(bottom = buttonHeight) },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
-                modifier = Modifier
-                    // highly specific aspect ratio from iOS :)
-                    .aspectRatio(0.607f, matchHeightConstraintsFirst = true)
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                AnimatedVisibility(
-                    visibleState = isAccessKeyVisible,
-                    enter = fadeIn(animationSpec = tween(300, 0)),
-                    exit = fadeOut(animationSpec = tween(300, 0))
-                ) {
-                    dataState.accessKeyCroppedBitmap?.let { bitmap ->
-                        Image(
-                            modifier = Modifier
-                                .scale(selectionState.scale.value)
-                                .fillMaxWidth()
-                                .weight(1f),
-                            bitmap = bitmap.asImageBitmap(),
-                            contentScale = ContentScale.Crop,
-                            contentDescription = dataState.wordsFormatted,
-                        )
-                    }
-                }
-            }
+            AccessKeyImage(
+                modifier = Modifier.weight(1f),
+                bitmap = dataState.accessKeyCroppedBitmap,
+                contentDescription = dataState.wordsFormatted,
+                scale = { keyScale },
+            )
         }
 
-
-        LaunchedEffect(dataState.accessKeyCroppedBitmap) {
-            isAccessKeyVisible.targetState = dataState.accessKeyCroppedBitmap != null
-        }
     }
 }

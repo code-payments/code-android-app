@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import com.flipcash.app.core.backup.HoldsAccessKeyBackupPrompt
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.view.LoadingSuccessState
@@ -38,6 +39,8 @@ fun FlowProcessingScreen(
     topBar: @Composable () -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
 ) {
+    // A payment is settling here: the Access Key prompt waits until this screen leaves.
+    HoldsAccessKeyBackupPrompt()
     CodeScaffold(
         topBar = topBar,
         bottomBar = bottomBar,

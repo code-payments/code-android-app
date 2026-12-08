@@ -26,6 +26,12 @@ sealed interface FeatureFlag<T: Any> {
      * below [FeatureTrack.Production]. For staff-only UI that staff turn on for themselves.
      */
     val staffVisible: Boolean get() = false
+    /**
+     * A check-on-a-device switch that must not exist in a release build: the beta override is
+     * reachable there, and these flags change what the account sees or stores. A release build lists
+     * none of them and always reads [default].
+     */
+    val debugOnly: Boolean get() = false
     val options: List<FlagOption> get() = emptyList()
     val defaultOption: String
         get() = if (default is Enum<*>) (default as Enum<*>).name else ""
@@ -129,6 +135,52 @@ sealed interface FeatureFlag<T: Any> {
     }
 
     /**
+     * Runs the "Notifications are off" card on 3 minute and 7 minute waits instead of 3 and 7 days,
+     * so it can be checked on a device in one sitting.
+     */
+    @FeatureFlagMarker
+    data object NotificationsCardTestCadence: FeatureFlag<Boolean> {
+        override val key: String = "notifications_card_test_cadence"
+        override val default: Boolean = false
+        override val launched: Boolean = false
+        override val visible: Boolean = true
+        override val persistLogOut: Boolean = false
+        override val minTrack: FeatureTrack = FeatureTrack.Beta
+        override val debugOnly: Boolean = true
+    }
+
+    /**
+     * Makes the Access Key prompt's save to Photos fail, so the save-error path can be checked on a
+     * device without breaking MediaStore.
+     */
+    @FeatureFlagMarker
+    data object ForceAccessKeySaveFailure: FeatureFlag<Boolean> {
+        override val key: String = "force_access_key_save_failure"
+        override val default: Boolean = false
+        override val launched: Boolean = false
+        override val visible: Boolean = true
+        override val persistLogOut: Boolean = false
+        override val debugOnly: Boolean = true
+        override val minTrack: FeatureTrack = FeatureTrack.Beta
+    }
+
+    /**
+     * Counts the account as funded for the Access Key backup prompt. A fresh test account can't be
+     * funded on an emulator, so this lets the prompt's screens be checked there; the backed-up
+     * record still decides whether the prompt shows.
+     */
+    @FeatureFlagMarker
+    data object TreatAccessKeyBackupAsFunded: FeatureFlag<Boolean> {
+        override val key: String = "treat_access_key_backup_as_funded"
+        override val default: Boolean = false
+        override val launched: Boolean = false
+        override val visible: Boolean = true
+        override val persistLogOut: Boolean = false
+        override val debugOnly: Boolean = true
+        override val minTrack: FeatureTrack = FeatureTrack.Beta
+    }
+
+    /**
      * Settings > Currencies: Create Your Own Currency and Currency Leaderboard as rows. Both
      * otherwise open only from the tiles on the Currencies screen.
      */
@@ -163,6 +215,9 @@ val FeatureFlag<*>.title: String
         FeatureFlag.LinkDesktop -> "Link a Desktop"
         FeatureFlag.ChatCashBill -> "Chat Cash Bill"
         FeatureFlag.LeftAlignedTabBar -> "Left-Aligned Tab Bar"
+        FeatureFlag.NotificationsCardTestCadence -> "Notifications Card Test Cadence"
+        FeatureFlag.ForceAccessKeySaveFailure -> "Force Access Key Save Failure"
+        FeatureFlag.TreatAccessKeyBackupAsFunded -> "Treat Access Key Backup as Funded"
         FeatureFlag.CurrencySettingsRows -> "Currencies in Settings"
         // Flags that exist in only one build variant (the debug source set's).
         else -> variantFlagTitle(this)
@@ -179,9 +234,15 @@ val FeatureFlag<*>.message: String
         FeatureFlag.LinkDesktop -> "When enabled, Settings shows Link a Desktop, which sends this account to the Flipcash desktop app over your local network"
         FeatureFlag.ChatCashBill -> "Show the bill when someone sends you cash in the chat you have open."
         FeatureFlag.LeftAlignedTabBar -> "When enabled, puts the Groups and Money tab bar at the left edge instead of the centre."
+        FeatureFlag.NotificationsCardTestCadence -> "When enabled, the Notifications are off card waits 3 minutes after notifications are first seen off and 7 minutes after each dismissal, instead of 3 days and 7 days."
+        FeatureFlag.ForceAccessKeySaveFailure -> "When enabled, saving the Access Key to Photos from the backup prompt fails, so the save error can be checked."
+        FeatureFlag.TreatAccessKeyBackupAsFunded -> "When enabled, the Access Key backup prompt counts this account as funded, so it can be checked without a balance."
         FeatureFlag.CurrencySettingsRows -> "When enabled, Settings lists Create Your Own Currency and Currency Leaderboard, which otherwise open only from the Currencies screen."
         else -> variantFlagMessage(this)
     }
+
+/** Whether this flag exists in a build: [FeatureFlag.debugOnly] flags exist only in debug builds. */
+fun FeatureFlag<*>.isOffered(isDebugBuild: Boolean): Boolean = !debugOnly || isDebugBuild
 
 /**
  * Whether Labs lists this flag. [showAllFlags] is the beta override (Labs keeps it on until the

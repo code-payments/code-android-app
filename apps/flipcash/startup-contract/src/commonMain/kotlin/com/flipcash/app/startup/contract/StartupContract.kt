@@ -84,6 +84,10 @@ object StartupContract {
             Desktop.NotOnDesktop("tracks the foreground Activity"),
         "com.flipcash.app.bills.share.TipCodePreviewCache" to
             Desktop.NotOnDesktop("tip-code share previews are not on desktop"),
+        "com.flipcash.app.auth.AccessKeyBackupSession" to
+            Desktop.NotOnDesktop("the Access Key backup prompt is Android-only for now; desktop has no Photos or screenshot path"),
+        "com.flipcash.app.core.backup.AccessKeyBackupForeground" to
+            Desktop.NotOnDesktop("follows the Android process lifecycle"),
 
         // FlipcashApp implements this to build Coil's singleton loader
         "coil3.SingletonImageLoader\$Factory" to

@@ -2,6 +2,7 @@ package com.flipcash.app.messenger.internal.request
 
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.tokens.FundingBalance
@@ -38,6 +39,7 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
@@ -97,6 +99,7 @@ class CollectionTopUpFlowTest {
     private val transactionController = mockk<TransactionController>(relaxed = true)
     private val resources = mockk<ResourceHelper>(relaxed = true)
     private val owner = mockk<AccountCluster>(relaxed = true)
+    private val accessKeyBackup = mockk<AccessKeyBackupCoordinator>(relaxed = true)
     private val scopes = mutableListOf<CoroutineScope>()
 
     /** The device's store and Coinbase: both outlive a flow and a process. */
@@ -208,6 +211,7 @@ class CollectionTopUpFlowTest {
             onNothingToPay = { nothingToPay++ },
             onPaid = { paid++ },
             payRetryInterval = Duration.ZERO,
+            accessKeyBackup = accessKeyBackup,
         ).also { f -> scope.launch { f.token.collect {} } }
     }
 
@@ -259,6 +263,101 @@ class CollectionTopUpFlowTest {
         assertEquals(listOf(1204L), rail.orders)
     }
 
+    /**
+     * Access Key spec, "Direct request payments": the payment is flagged in flight before Google Pay
+     * opens, and the flag ends once the payment's coroutine does.
+     */
+    @Test
+    fun `Add and Pay flags the payment in flight from before Google Pay until it ends`() {
+        useCase("s8-short-over-min")
+        rail.googlePay = CompletableDeferred()
+        val f = openSheet()
+
+        f.onAddAndPay()
+        // Google Pay is open: the flag is already set, and nothing has ended it.
+        verify(exactly = 1) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 0) { accessKeyBackup.paymentDidEnd() }
+
+        rail.googlePay!!.complete(Unit)
+        assertEquals(1, paid)
+        coVerifyOrder {
+            accessKeyBackup.paymentDidBegin()
+            payments.pay(any(), any(), any(), any())
+            accessKeyBackup.paymentDidEnd()
+        }
+        verify(exactly = 1) { accessKeyBackup.paymentDidEnd() }
+    }
+
+    @Test
+    fun `Add and Pay ends the flag when Google Pay charges nothing`() {
+        useCase("s8-short-over-min")
+        rail.payment = TopUpPayment.NotCharged
+        val f = openSheet()
+
+        f.onAddAndPay()
+
+        assertEquals(0, paid)
+        verify(exactly = 1) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 1) { accessKeyBackup.paymentDidEnd() }
+    }
+
+    @Test
+    fun `a top-up order that fails ends the flag`() {
+        useCase("s8-short-over-min")
+        rail.orderFailure = IllegalStateException("no order")
+        val f = openSheet()
+
+        f.onAddAndPay()
+
+        verify(exactly = 1) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 1) { accessKeyBackup.paymentDidEnd() }
+    }
+
+    @Test
+    fun `a top-up that never lands ends the flag`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openSheet()
+
+        f.onAddAndPay()
+
+        assertEquals(0, paid)
+        verify(exactly = 1) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 1) { accessKeyBackup.paymentDidEnd() }
+    }
+
+    @Test
+    fun `a relaunch that finishes a kept top-up flags it again, and a kill ends the dead flow's flag`() {
+        useCase("s7-short-under-min")
+        rail.googlePay = CompletableDeferred()
+        flow().let(::openSheet).onAddAndPay()
+        verify(exactly = 1) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 0) { accessKeyBackup.paymentDidEnd() }
+
+        // The process dies with Google Pay open: the flow's flag ends with its coroutine.
+        scopes.forEach { it.cancel() }
+        verify(exactly = 1) { accessKeyBackup.paymentDidEnd() }
+
+        openSheet()
+
+        assertEquals(1, paid)
+        verify(exactly = 2) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 2) { accessKeyBackup.paymentDidEnd() }
+    }
+
+    @Test
+    fun `a payment the balance covers flags nothing`() {
+        useCase("s8-short-over-min")
+        val f = openSheet()
+        // Dollars arrive while the short state shows: the replan pays without a top-up.
+        dollarsMicros += input.getLong("amount_micros")
+
+        f.onAddAndPay()
+
+        assertEquals(1, paid)
+        verify(exactly = 0) { accessKeyBackup.paymentDidBegin() }
+    }
+
     /** Recovery 1: killed with Google Pay open, the relaunch waits on the kept top-up and pays once. */
     @Test
     fun `process death between Google Pay and pay - the relaunch waits on the top-up, pays once and orders nothing`() {
@@ -304,6 +403,23 @@ class CollectionTopUpFlowTest {
     }
 
     /** Recovery 3: the Dollars stay when the payment fails, and the retry charges nothing. */
+    /** The swipe that retries a payment from the Dollars a top-up left is a payment in flight too. */
+    @Test
+    fun `the retry swipe after a failed payment flags a second payment in flight and ends it`() {
+        useCase("s7-short-under-min")
+        payFailures = FAILS_EVERY_ATTEMPT
+        val f = openSheet()
+        f.onAddAndPay()
+        verify(exactly = 1) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 1) { accessKeyBackup.paymentDidEnd() }
+
+        f.confirm()
+
+        assertEquals(1, paid)
+        verify(exactly = 2) { accessKeyBackup.paymentDidBegin() }
+        verify(exactly = 2) { accessKeyBackup.paymentDidEnd() }
+    }
+
     @Test
     fun `a payment failing after the top-up keeps the Dollars and the retry charges nothing`() {
         useCase("s7-short-under-min")
@@ -1502,6 +1618,7 @@ class CollectionTopUpFlowTest {
         const val FIXTURE = "../../shared/tokens/src/androidHostTest/resources/collection_funding.json"
         const val DOLLARS = "dollars"
         val REQUEST_ID = listOf<Byte>(2)
+        const val REQUEST_HEX = "02"
         val OTHER_REQUEST_ID = listOf<Byte>(3)
         const val MICROS_PER_CENT = 10_000L
         const val MOONY_ID = "moony"

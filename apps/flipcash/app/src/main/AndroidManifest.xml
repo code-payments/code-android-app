@@ -17,6 +17,9 @@
 
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Lets the Access Key backup prompt notice a screenshot of the key on API 34+ (no UI, no prompt). -->
+    <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />

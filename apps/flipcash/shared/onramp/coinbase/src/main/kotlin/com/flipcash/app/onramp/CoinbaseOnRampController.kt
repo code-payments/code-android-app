@@ -8,12 +8,8 @@ import com.coinbase.onramp.data.OnRampPurchaseRequest
 import com.coinbase.onramp.data.OnRampPurchaseResponse
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
-import com.flipcash.services.models.GetJwtError
 import com.flipcash.services.user.UserManager
-import com.flipcash.shared.onramp.coinbase.BuildConfig
-import com.getcode.network.jwt.ApiProvider
 import com.getcode.network.jwt.Jwt
-import com.getcode.network.jwt.JwtSecuredEndpoint
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.exchange.VerifiedFiat
@@ -85,6 +81,8 @@ class CoinbaseOnRampController @Inject constructor(
     private val userFlags: UserFlagsCoordinator,
 ) {
 
+    private val orders = CoinbaseOrders(jwtProvider, onRampApiEndpoint, api)
+
     private val _state = MutableStateFlow<CoinbaseOnRampState>(CoinbaseOnRampState.Idle)
     val state: StateFlow<CoinbaseOnRampState> = _state.asStateFlow()
 
@@ -152,14 +150,6 @@ class CoinbaseOnRampController @Inject constructor(
             delay(DELIVERY_POLL_INTERVAL)
         }
         return OrderDeliveryResult.TimedOut
-    }
-
-    private fun String.isTerminalFailureStatus(): Boolean {
-        val status = uppercase()
-        return status.contains("FAILED") ||
-            status.contains("CANCEL") ||
-            status.contains("EXPIRE") ||
-            status.contains("DECLINE")
     }
 
     fun onPaymentFailure(error: CoinbaseOnRampWebError) {
@@ -361,41 +351,7 @@ class CoinbaseOnRampController @Inject constructor(
             .map { (orderId, paymentLink) -> OnrampOrder(orderId, paymentLink.url) }
     }
 
-    suspend fun lookupOrder(orderId: String): Result<OnRampPurchaseResponse.Order> {
-        val path = "${onRampApiEndpoint.path}/$orderId"
-        return requestJwtAndExecute(
-            scheme = onRampApiEndpoint.scheme,
-            host = onRampApiEndpoint.host,
-            path = path,
-            method = "GET",
-            call = { jwt ->
-                runCatching {
-                    api.getOrderById(
-                        url = "${onRampApiEndpoint.baseUrl}$path",
-                        jwt = "Bearer $jwt",
-                    )
-                }.onFailure { error ->
-                    if (error is HttpException) {
-                        val errorBody = error.response()?.errorBody()?.string()
-                        val coinbaseError = errorBody?.let { CoinbaseOnRampApiError.parse(it) }
-                        trace(
-                            message = "Coinbase order lookup HTTP ${error.code()}",
-                            tag = "OnRamp",
-                            metadata = {
-                                "orderId" to orderId
-                                "httpCode" to error.code().toString()
-                                "errorType" to (coinbaseError?.let { it::class.simpleName } ?: "unknown")
-                                "correlationId" to coinbaseError?.correlationId.orEmpty()
-                                "responseBody" to errorBody.orEmpty()
-                                "errorLink" to coinbaseError?.errorLink.orEmpty()
-                            },
-                            error = error,
-                        )
-                    }
-                }.map { it.order }
-            }
-        )
-    }
+    suspend fun lookupOrder(orderId: String): Result<OnRampPurchaseResponse.Order> = orders.lookupOrder(orderId)
 
     private fun resolveEmail(): String? {
         val profile = userManager.profile
@@ -424,43 +380,7 @@ class CoinbaseOnRampController @Inject constructor(
         path: String,
         method: String,
         call: suspend (Jwt) -> Result<T>
-    ): Result<T> {
-        val apiKey = BuildConfig.COINBASE_ONRAMP_API_KEY
-        return jwtProvider.provideJwtForEndpoint(
-            apiKey = apiKey,
-            endpoint = JwtSecuredEndpoint(
-                provider = ApiProvider.Coinbase,
-                scheme = scheme,
-                host = host,
-                path = path,
-                method = method,
-            ),
-        ).fold(
-            onSuccess = { call(it) },
-            onFailure = { error ->
-                trace(
-                    message = "JWT request failed",
-                    tag = "OnRamp",
-                    metadata = {
-                        "endpoint" to "$method $host$path"
-                        "errorType" to error::class.simpleName.orEmpty()
-                    },
-                    error = error,
-                )
-                when (error) {
-                    is GetJwtError.EmailVerificationRequired -> Result.failure(
-                        OnRampAuthError.VerificationRequired(email = true)
-                    )
-
-                    is GetJwtError.PhoneVerificationRequired -> Result.failure(
-                        OnRampAuthError.VerificationRequired(phone = true)
-                    )
-
-                    else -> Result.failure(error)
-                }
-            }
-        )
-    }
+    ): Result<T> = orders.execute(scheme, host, path, method, call)
 
     private suspend fun requestJwtAndPlaceOrder(
         order: OnRampPurchaseRequest,

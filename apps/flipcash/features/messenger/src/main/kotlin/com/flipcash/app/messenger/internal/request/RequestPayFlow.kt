@@ -6,6 +6,7 @@ import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.core.tokens.FundingSource
 import com.flipcash.app.core.tokens.SwapPurpose
@@ -113,6 +114,11 @@ internal class RequestPayFlow(
     private val onPaid: () -> Unit = {},
     /** The wait before a payment that failed after a top-up is tried again. */
     private val payRetryInterval: Duration = 2.seconds,
+    /**
+     * Told when a payment starts and ends, so the Access Key prompt waits for it and reads the
+     * balance afterwards.
+     */
+    private val accessKeyBackup: AccessKeyBackupCoordinator? = null,
     /** Where Pay Another Way goes: the pending DM, or the requester's existing one with the draft in it. */
     private val payAnotherWayRoute: suspend (AppRoute.Messaging.PendingDm) -> AppRoute = { it },
     /** The requester's display name, for the DM the send-limit alert's Pay Another Way opens. */
@@ -294,6 +300,13 @@ internal class RequestPayFlow(
      */
     private var retryAsksFirst = false
 
+    /**
+     * Whether this flow has told the Access Key prompt a request payment is in flight (spec,
+     * "Direct request payments"). Set where a wallet sheet can open, cleared when the payment's
+     * coroutine ends, so every begin has one end.
+     */
+    private var paymentInFlight = false
+
     private val viewerId: ID? get() = userManager.accountId
 
     /** Everything the sheet asks of this flow, in one place. */
@@ -450,7 +463,9 @@ internal class RequestPayFlow(
         }
 
         _state.update { it.copy(progress = LoadingSuccessState(loading = true)) }
-        scope.launch {
+        launchDirectPayment {
+            // A retry pays from the Dollars an earlier top-up left, so it is a payment in flight.
+            if (retryAsksFirst) beginPayment()
             val swipe: suspend () -> Unit = {
                 val payable = if (retryAsksFirst) refetch(pending) else pending
                 if (payable != null) pay(payable, token, owner)
@@ -562,9 +577,11 @@ internal class RequestPayFlow(
             return
         }
         _state.update { it.copy(progress = LoadingSuccessState(loading = true)) }
-        scope.launch {
+        launchDirectPayment {
             val token = token ?: this@RequestPayFlow.token.filterNotNull().first()
             topUp.exclusive(pending.request.id) {
+                // Resuming a kept top-up is a payment in flight, as starting one is.
+                if (topUp.kept(pending.request.id) != null) beginPayment()
                 val kept = topUp.resume(pending.request.id, owner)
                 if (kept != null) {
                     afterTopUp(pending, token, owner, kept)
@@ -597,17 +614,49 @@ internal class RequestPayFlow(
                     return@exclusive
                 }
                 val cents = settledTopUpCents(found, token, owner, seen) ?: return@exclusive
+                // In flight before Google Pay opens, so the Dollars it adds never prompt on their own.
+                beginPayment()
                 val result = topUp.topUp(
                     requestId = found.request.id,
                     usdCents = cents,
                     payingCurrency = token.address,
                     owner = owner,
                     checkGates = checkGates,
-                    onCharged = { _state.update { it.copy(finishing = true, open = true) } },
+                    onCharged = {
+                        _state.update { it.copy(finishing = true, open = true) }
+                    },
                 )
                 afterTopUp(found, token, owner, result)
             }
         }
+    }
+
+    /**
+     * Launches [block] as a payment that may tell the Access Key prompt it is in flight (spec,
+     * "Direct request payments"). Whatever [beginPayment] took is ended when [block] ends, on
+     * success, failure and cancellation alike, so a sheet the user cancels before a charge ends it
+     * too.
+     */
+    private fun launchDirectPayment(block: suspend CoroutineScope.() -> Unit) = scope.launch {
+        try {
+            block()
+        } finally {
+            endPayment()
+        }
+    }
+
+    /** Tells the Access Key prompt a request payment is in flight, once per payment. */
+    private fun beginPayment() {
+        val backup = accessKeyBackup ?: return
+        if (paymentInFlight) return
+        paymentInFlight = true
+        backup.paymentDidBegin()
+    }
+
+    private fun endPayment() {
+        if (!paymentInFlight) return
+        paymentInFlight = false
+        accessKeyBackup?.paymentDidEnd()
     }
 
     /**
@@ -656,10 +705,12 @@ internal class RequestPayFlow(
     private fun resumeTopUp(pending: ShareToPay.Ready, default: Token) {
         val owner = userManager.accountCluster ?: return
         _state.update { it.copy(progress = LoadingSuccessState(loading = true), finishing = true, open = true) }
-        scope.launch {
+        launchDirectPayment {
             topUp.exclusive(pending.request.id) {
                 // Read before the wait, which drops the record once the Dollars land.
-                val payingCurrency = topUp.kept(pending.request.id)?.payingCurrency
+                val record = topUp.kept(pending.request.id)
+                val payingCurrency = record?.payingCurrency
+                if (record != null) beginPayment()
                 val kept = topUp.resume(pending.request.id, owner)
                 if (kept != null) {
                     // Looked up after the wait, which loads the balances: early in a relaunch the
@@ -705,7 +756,9 @@ internal class RequestPayFlow(
                     showShortState()
                 }
             }
-            TopUpResult.NotCharged -> stopTopUp()
+            TopUpResult.NotCharged -> {
+                stopTopUp()
+            }
             TopUpResult.Failed -> {
                 stopTopUp()
                 presentTopUpFailed()
@@ -718,6 +771,7 @@ internal class RequestPayFlow(
                 )
             }
             is TopUpResult.Blocked -> {
+                // The order failed before Google Pay opened, so nothing was charged.
                 stopTopUp()
                 present(result.block)
             }

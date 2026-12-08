@@ -35,9 +35,16 @@ class InternalFeatureFlagControllerTest {
     private val dispatcher = UnconfinedTestDispatcher()
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    private fun controller() = InternalFeatureFlagController(
+    private fun controller(isDebugBuild: Boolean = true) = InternalFeatureFlagController(
         context = context,
         dispatchers = TestDispatcherProvider(dispatcher),
+        isDebugBuild = isDebugBuild,
+    )
+
+    private val debugOnlyFlags = listOf(
+        FeatureFlag.ForceAccessKeySaveFailure,
+        FeatureFlag.TreatAccessKeyBackupAsFunded,
+        FeatureFlag.NotificationsCardTestCadence,
     )
 
     // A flag that is meant to be cleared on logout.
@@ -108,5 +115,67 @@ class InternalFeatureFlagControllerTest {
             it.isShownInLabs(showAllFlags = true, isStaff = true, onboarding = true)
         }
         assertTrue(listed.none { it.key == "group_money_ui_enabled" })
+    }
+
+    @Test
+    fun `the device test flags are marked debug only`() {
+        assertTrue(debugOnlyFlags.all { it.debugOnly })
+        assertTrue(FeatureFlag.entries.filter { it.debugOnly }.toSet() == debugOnlyFlags.toSet())
+    }
+
+    @Test
+    fun `a release build lists no debug only flag in Labs`() = runTest(dispatcher) {
+        val controller = controller(isDebugBuild = false)
+        controller.enableBetaFeatures()
+        testScheduler.advanceUntilIdle()
+
+        val listed = controller.observe().value.map { it.flag }
+        assertTrue(listed.none { it.debugOnly })
+    }
+
+    @Test
+    fun `a debug build lists the debug only flags in Labs`() = runTest(dispatcher) {
+        val controller = controller(isDebugBuild = true)
+        testScheduler.advanceUntilIdle()
+
+        val listed = controller.observe().value.map { it.flag }
+        assertTrue(listed.containsAll(debugOnlyFlags))
+    }
+
+    @Test
+    fun `a release build reads a debug only flag as off even when one is stored on`() = runTest(dispatcher) {
+        // Stored by a debug build, or by the beta override toggled before this gate existed.
+        val seedScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val seed = PreferenceDataStoreFactory.create(
+            scope = seedScope,
+            produceFile = { context.preferencesDataStoreFile("beta-flags") },
+        )
+        seed.updateData { prefs ->
+            prefs.toMutablePreferences().apply {
+                debugOnlyFlags.forEach { this[booleanPreferencesKey(it.key)] = true }
+            }
+        }
+        seedScope.cancel()
+        // The marker keeps the controller from clearing the file as a restored backup.
+        File(context.noBackupFilesDir, "beta-flags-initialized").createNewFile()
+
+        val release = controller(isDebugBuild = false)
+        testScheduler.advanceUntilIdle()
+        debugOnlyFlags.forEach { flag ->
+            assertFalse(release.get(flag), "${flag.key} get")
+            assertFalse(release.observe(flag).value, "${flag.key} observe")
+        }
+    }
+
+    @Test
+    fun `a debug build reads a debug only flag as stored`() = runTest(dispatcher) {
+        val controller = controller(isDebugBuild = true)
+        debugOnlyFlags.forEach { controller.set(it, true) }
+        testScheduler.advanceUntilIdle()
+
+        debugOnlyFlags.forEach { flag ->
+            assertTrue(controller.get(flag), "${flag.key} get")
+            assertTrue(controller.observe(flag).value, "${flag.key} observe")
+        }
     }
 }

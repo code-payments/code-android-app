@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.flipcash.app.auth.internal.accounts.AccountStore
 import com.flipcash.app.auth.internal.accounts.AccountStoreMigration
+import com.flipcash.app.core.backup.AccessKeyBackupPolicy
+import com.flipcash.app.core.backup.AccessKeyBackupRecord
 import com.flipcash.services.controllers.AccountController
 import com.flipcash.services.user.AuthState
 import com.flipcash.services.user.UserManager
@@ -51,6 +53,10 @@ class PassphraseCredentialManager @Inject constructor(
             booleanPreferencesKey("${accountId}_completedOnboarding")
         private fun groupMoneyOnboardingKey(accountId: String) =
             booleanPreferencesKey("${accountId}_groupMoneyOnboarding")
+
+        /** The account's [AccessKeyBackupRecord]. Not `seenAccessKey`, which only resumes onboarding. */
+        private fun accessKeyBackupKey(accountId: String) =
+            stringPreferencesKey("${accountId}_accessKeyBackup")
     }
 
     private val dataScope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatchers.IO)
@@ -96,6 +102,11 @@ class PassphraseCredentialManager @Inject constructor(
             preferences[temporaryUserIdKey] = userId.base58
             preferences[completedOnboardingKey(userId.base58)] = false
             preferences[groupMoneyOnboardingKey(userId.base58)] = groupMoney
+            // A Group Money account has no Access Key step in onboarding, so it owes a backup from
+            // the start. Other accounts store nothing, which reads as backed up.
+            if (groupMoney) {
+                preferences[accessKeyBackupKey(userId.base58)] = AccessKeyBackupRecord.Required.storedValue
+            }
         }
 
         updateUserManager(userId, AuthState.Onboarding(AuthState.ResumePoint.AccessKey))
@@ -150,6 +161,36 @@ class PassphraseCredentialManager @Inject constructor(
             ?: storage.data.map { it[temporaryUserIdKey] }.firstOrNull()
             ?: return false
         return storage.data.map { it[groupMoneyOnboardingKey(accountId)] }.firstOrNull() ?: false
+    }
+
+    /**
+     * [accountId]'s Access Key backup record, after the one-time upgrade migration: an account that
+     * started in Group Money and has nothing stored owes a backup. Null reads as backed up.
+     *
+     * The Group Money marker outlives onboarding here, so this also catches an upgraded account
+     * that already finished onboarding.
+     */
+    suspend fun readAccessKeyBackup(accountId: String): AccessKeyBackupRecord? {
+        var result: AccessKeyBackupRecord? = null
+        storage.edit { preferences ->
+            val stored = AccessKeyBackupRecord.fromStored(preferences[accessKeyBackupKey(accountId)])
+            val startedInGroupMoney = preferences[groupMoneyOnboardingKey(accountId)] ?: false
+            val migrated = AccessKeyBackupPolicy.migrated(stored, startedInGroupMoney)
+            if (migrated != null && migrated != stored) {
+                preferences[accessKeyBackupKey(accountId)] = migrated.storedValue
+            }
+            result = migrated
+        }
+        return result
+    }
+
+    /** Stores [record] for [accountId]. A backed-up account never goes back, unless [force]. */
+    suspend fun writeAccessKeyBackup(accountId: String, record: AccessKeyBackupRecord, force: Boolean = false) {
+        storage.edit { preferences ->
+            val current = AccessKeyBackupRecord.fromStored(preferences[accessKeyBackupKey(accountId)])
+            if (!force && current == AccessKeyBackupRecord.BackedUp) return@edit
+            preferences[accessKeyBackupKey(accountId)] = record.storedValue
+        }
     }
 
     suspend fun presentSaveOption(): Result<AccountMetadata> {

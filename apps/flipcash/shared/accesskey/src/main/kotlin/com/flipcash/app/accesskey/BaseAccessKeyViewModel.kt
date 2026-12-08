@@ -18,7 +18,7 @@ import com.flipcash.app.theme.internal.Flipcash2ColorSpec
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.accesskey.R
 import com.getcode.libs.qr.QRCodeGenerator
-import com.getcode.manager.TopBarManager
+import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.managers.MnemonicManager
 import com.getcode.theme.Alert
 import com.getcode.theme.GradientSpec
@@ -148,21 +148,37 @@ abstract class BaseAccessKeyViewModel(
         const val HELPER_TEXT_TOP_OFFSET = 2000
     }
 
+    /**
+     * Writes the Access Key image to Photos. A MediaStore insert that returns false is a failure
+     * like one that throws: the failure copy shows and the export state resets.
+     */
     protected suspend fun saveBitmapToFile(): Result<Boolean> {
         uiFlow.update { it.copy(exportState = LoadingSuccessState(loading = true)) }
         val bitmap = uiFlow.value.accessKeyBitmap
-            ?: return Result.failure(IllegalStateException("No access key?"))
+            ?: return Result.failure<Boolean>(IllegalStateException("No access key?")).also { showSaveError() }
 
         return withContext(dispatchers.IO) {
             runCatching {
                 val date: DateFormat = SimpleDateFormat("yyy-MM-dd-h-mm", Locale.CANADA)
                 val filename = "Flipcash-Recovery-${date.format(Date())}.png"
-                mediaSaver.saveBitmap(bitmap, filename)
+                check(mediaSaver.saveBitmap(bitmap, filename)) { "Access Key image was not written" }
+                true
             }
         }.onFailure {
-            getAccessKeySaveError()
-            uiFlow.update { it.copy(exportState = LoadingSuccessState()) }
+            showSaveError()
         }
+    }
+
+    /** The overlay that hosts this screen's bars, or null when the ordinary hosts do. */
+    protected open val barOwner: String? = null
+
+    protected fun showSaveError() {
+        uiFlow.update { it.copy(exportState = LoadingSuccessState()) }
+        BottomBarManager.showError(
+            title = resources.getString(R.string.error_title_failedToSave),
+            message = resources.getString(R.string.error_description_failedToSave),
+            owner = barOwner,
+        )
     }
 
     private fun renderLogo(resId: Int): Bitmap? =
@@ -366,9 +382,4 @@ abstract class BaseAccessKeyViewModel(
         val xV: Int = x ?: ((TARGET_WIDTH - bounds1.width()) / 2)
         canvas.drawText(text, xV.toFloat(), y.toFloat(), textPaint)
     }
-
-    private fun getAccessKeySaveError() = TopBarManager.TopBarMessage(
-        resources.getString(R.string.error_title_failedToSave),
-        resources.getString(R.string.error_description_failedToSave),
-    )
 }

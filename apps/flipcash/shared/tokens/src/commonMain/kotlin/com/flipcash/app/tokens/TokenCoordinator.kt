@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.flipcash.app.core.backup.AccessKeyFunding
 import com.flipcash.app.core.lifecycle.AppProcessLifecycle
 import com.flipcash.app.core.storage.PreferencesFiles
 import com.flipcash.app.persistence.sources.TokenDataSource
@@ -171,6 +172,24 @@ class TokenCoordinator @Inject constructor(
     ) {
         /** Each holding's USD value. */
         val balances: Map<Mint, Fiat> = holdings.mapValues { (_, holding) -> holding.value }
+
+        /**
+         * What the account holds in raw quarks per mint, for the Access Key funding check (spec A2),
+         * which compares quarks and never a fiat estimate. A mint with no known quarks (a value
+         * restored from Room, or moved by a speculative [add] or [subtract]) counts as holding
+         * nothing, except USDF, whose USD value is its quarks.
+         *
+         * [Holding.tokenQuarks] is the server's unsigned balance in a [Long], so its bits are read
+         * back as unsigned: a balance above [Long.MAX_VALUE] arrives negative and stays funded.
+         * Only the Dollars fallback, a fiat value a speculative [subtract] can take below zero, is
+         * floored at zero.
+         */
+        val fundingHoldings: List<AccessKeyFunding.Holding>
+            get() = holdings.map { (mint, holding) ->
+                val quarks = holding.tokenQuarks?.toULong()
+                    ?: if (mint == Mint.usdf) holding.value.quarks.coerceAtLeast(0L).toULong() else 0uL
+                AccessKeyFunding.Holding(mint.base58(), quarks)
+            }
 
         /**
          * Applies fetched accounts, each with the supply its metadata carried.
@@ -360,6 +379,22 @@ class TokenCoordinator @Inject constructor(
         .map { state -> state.balances.values.any { it.isPositive } }
         .distinctUntilChanged()
 
+    /** What the account holds now in raw quarks per mint, for the Access Key funding check. */
+    val fundingHoldings: Flow<List<AccessKeyFunding.Holding>> = _state
+        .map { it.fundingHoldings }
+        .distinctUntilChanged()
+
+    /** The current [fundingHoldings], for a read that must not wait for the flow. */
+    fun currentFundingHoldings(): List<AccessKeyFunding.Holding> = _state.value.fundingHoldings
+
+    private val _serverLoads = MutableStateFlow(0)
+
+    /**
+     * How many times this session has applied balances fetched from the server. Zero means every
+     * balance seen so far is cached, which the Access Key launch check never reads (spec A2).
+     */
+    val serverLoads: StateFlow<Int> = _serverLoads.asStateFlow()
+
     fun balanceForToken(token: Token): Fiat = _state.value.balances[token.address] ?: Fiat.Zero
 
     fun balanceForToken(tokenAddress: Mint): Flow<Fiat> =
@@ -521,7 +556,12 @@ class TokenCoordinator @Inject constructor(
         prefs[mintPreferenceKey]?.let { Mint(it) }
     }
 
-    suspend fun update() = updateTokens()
+    suspend fun update() {
+        updateTokens()
+    }
+
+    /** Fetches every token account and applies the balances; false when the fetch failed, so [currentBalance] is as last read. */
+    suspend fun refresh(): Boolean = updateTokens()
 
     suspend fun updateTokenAccount(token: Token) = updateTokenAccount(token.address)
 
@@ -549,6 +589,7 @@ class TokenCoordinator @Inject constructor(
         _state.value = TokenState()
         _hydrated.value = false
         _syncState.value = TokenSyncState.Unknown
+        _serverLoads.value = 0
         cluster.value = null
         selectedToken.edit { it.clear() }
         dataSource.clear()
@@ -588,10 +629,11 @@ class TokenCoordinator @Inject constructor(
 
     // region Internal — Network updates
 
-    private suspend fun updateTokens() {
+    /** Fetches every token account and applies the balances; false when the fetch failed. */
+    private suspend fun updateTokens(): Boolean {
         val owner = cluster.value ?: awaitCluster() ?: run {
             trace(tag = TAG, message = "Cannot update tokens: no authenticated user", type = TraceType.Error)
-            return
+            return false
         }
 
         trace(tag = TAG, message = "Fetching all token accounts", type = TraceType.Process)
@@ -599,7 +641,7 @@ class TokenCoordinator @Inject constructor(
         // Batch-refresh metadata for all known mints in a single RPC call, hydrating memory and
         // Room so the build below hits warm caches. It needs nothing from the accounts fetch, so
         // the two round trips overlap; the build waits for both.
-        coroutineScope {
+        return coroutineScope {
             val metadataRefresh = launch { refreshAllMetadata() }
             tokenController.fetchPrimaryAccounts(owner).map { accounts ->
                 metadataRefresh.join()
@@ -610,6 +652,7 @@ class TokenCoordinator @Inject constructor(
             .onSuccess { updates ->
                 trace(tag = TAG, message = "Successfully built ${updates.size} token balances", type = TraceType.Process)
                 applyTokenUpdates(updates)
+                _serverLoads.update { it + 1 }
                 persistTokenState(updates)
                 ensureValidTokenSelection()
                 _syncState.value = TokenSyncState.Synced
@@ -623,6 +666,7 @@ class TokenCoordinator @Inject constructor(
                     if (current == TokenSyncState.Unknown) TokenSyncState.Unavailable else current
                 }
             }
+            .isSuccess
     }
 
     /**

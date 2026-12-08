@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.awaitCancellation
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -125,6 +126,27 @@ class CollectionTopUpTest {
         assertEquals(TopUpResult.Landed, result)
         assertEquals(emptyList(), rail.ordered)
         assertNull(store.pendingTopUp(requestId))
+    }
+
+    @Test
+    fun `a top-up left by a previous launch is this session's once it is resumed or retried`() = runTest {
+        val kept = PendingTopUpRecord("order-9", 637, 2_010_000, payingCurrency = moony)
+        val other = List(32) { 9.toByte() }
+        store.topUps[requestId] = kept // written by the previous process, which the store never saw put
+        store.topUps[other] = kept
+        rail.deliveryHangs = true
+        assertFalse(store.wasPutThisSession(requestId))
+
+        val resumed = async { topUp().resume(requestId, owner) }
+        runCurrent()
+        assertTrue(store.wasPutThisSession(requestId))
+        assertFalse(store.wasPutThisSession(other))
+
+        val retried = async { topUp().topUp(other, usdCents = 637, payingCurrency = moony, owner = owner) }
+        runCurrent()
+        assertTrue(store.wasPutThisSession(other))
+        resumed.cancel()
+        retried.cancel()
     }
 
     @Test

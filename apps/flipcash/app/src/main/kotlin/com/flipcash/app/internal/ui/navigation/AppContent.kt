@@ -8,9 +8,13 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import com.flipcash.app.core.backup.AccessKeyBackupBarOwner
+import com.flipcash.app.core.extensions.returnToGroupsRoot
 import com.flipcash.app.internal.ui.AppNavigationBarVisibility
+import com.flipcash.app.internal.ui.accessKeyBackupSurface
 import com.flipcash.app.internal.ui.rememberAppNavigationBarVisibility
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.toast.FloatingToastHost
@@ -45,7 +49,10 @@ import androidx.navigation3.scene.Scene
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import com.flipcash.app.cardexpand.CardExpansionController
 import com.flipcash.app.cardexpand.LocalCardExpansion
+import com.flipcash.app.backupkey.AccessKeyBackupPrompt
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
+import com.flipcash.app.core.backup.LocalAccessKeyBackup
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.shared.chat.alerts.LocalReactionAlerts
 import com.flipcash.shared.chat.alerts.ReactionAlertAction
@@ -76,6 +83,7 @@ import com.getcode.navigation.results.NavResultStateRegistry
 import com.getcode.navigation.scenes.FullscreenOverlaySceneStrategy
 import com.getcode.navigation.scenes.ModalBottomSheetSceneStrategy
 import com.getcode.ui.components.bars.BarManager
+import com.getcode.ui.components.bars.BottomBarContainer
 import com.getcode.ui.core.measured
 import dev.theolm.rinku.DeepLink
 
@@ -120,10 +128,14 @@ internal fun AppContent(
     barManager: BarManager,
     cardExpansion: CardExpansionController,
     reactionAlerts: ReactionAlertController,
+    accessKeyBackup: AccessKeyBackupCoordinator,
     deepLink: () -> DeepLink?,
     onPendingAction: (DeeplinkAction) -> Unit = {},
     canSwitchAccounts: Boolean = false,
 ) {
+    val backupState by accessKeyBackup.state.collectAsStateWithLifecycle()
+    val isBackupPresenting = backupState.isPresenting
+
     // The nav bar is a single persistent overlay at the app root (below), so tab switches stay
     // seamless — one instance, sliding selection pill, one haze source. It's a bottom OVERLAY over the
     // full-height nav content, so hiding it for a modal/bill never resizes the content. Space for it is
@@ -138,6 +150,20 @@ internal fun AppContent(
     val tabBarVisibility = remember { TabBarVisibilityController() }
     val barVisibility = rememberAppNavigationBarVisibility(codeNavigator, tabBarVisibility, cardExpansion)
     val searchMorph = remember(codeNavigator) { SearchMorph(codeNavigator) }
+
+    // The backup prompt reads the route and the modal state separately (spec A2, A3): in use it
+    // waits for the Groups tab root with nothing drawn over it, while a foreground presents over any
+    // restored route and waits only for a modal to close. The bill and bars are not routes, so the
+    // visibility model, which already watches both, supplies them.
+    LaunchedEffect(accessKeyBackup, codeNavigator.backStack, barVisibility) {
+        snapshotFlow { accessKeyBackupSurface(codeNavigator.backStack, barVisibility.isOverlayUp) }
+            .collect { surface ->
+                accessKeyBackup.updateSurface(
+                    isGroupsRootIdle = surface.isGroupsRootIdle,
+                    hasOpenPresentation = surface.hasOpenPresentation,
+                )
+            }
+    }
     // Where Scanner and You close back to under the Group Money shell, which has no tab for either.
     val offBarTabs = rememberOffBarTabs(codeNavigator)
     // Read through a State by the Money entry, which takes the You tab's long press under the
@@ -206,6 +232,7 @@ internal fun AppContent(
         LocalTabBarVisibility provides tabBarVisibility,
         LocalFloatingToastHost provides toasts,
         LocalReactionAlerts provides reactionAlerts,
+        LocalAccessKeyBackup provides accessKeyBackup,
     ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Mark the nav content as the haze source so the frosted bar blurs whatever scrolls beneath it.
@@ -219,10 +246,7 @@ internal fun AppContent(
                     // that has to be answered, so it sits above everything the entry draws — the
                     // bill overlay and its scrim included (the tip card's own modal would otherwise
                     // cover the insufficient-balance prompt raised from it).
-                    rememberNavMessagingEntryDecorator(
-                        codeNavigator.backStack,
-                        barManager
-                    ),
+                    rememberNavMessagingEntryDecorator(codeNavigator.backStack, barManager),
                     // The bill draws above screen content but is skipped for sheet entries, so
                     // NavDisplay paints the sheet scene above the bill-bearing base entry — sheets
                     // open OVER the bill. See NavBillOverlayEntryDecorator.
@@ -353,6 +377,23 @@ internal fun AppContent(
 
         // Top of the app, over the status bar and the camera cutout, so it shows on any screen.
         ReactionAlertHost(controller = reactionAlerts, hazeState = hazeState)
+
+        // The blocking Access Key backup prompt, over everything: it has no route, so nothing can
+        // navigate past it, and it leaves only when the backup is recorded (spec A3). It hosts its
+        // own bars (the save error, the screenshot confirmation) above itself. While it is up the
+        // ordinary hosts, on every entry and nested sheet, show nothing: other bars wait in the
+        // queue and show once it leaves.
+        val showsBackupPrompt = isBackupPresenting && !isBiometricsLocked()
+        DisposableEffect(showsBackupPrompt, barManager) {
+            barManager.hold(if (showsBackupPrompt) AccessKeyBackupBarOwner else null)
+            onDispose { barManager.hold(null) }
+        }
+        if (showsBackupPrompt) {
+            // Completion lands on the Groups root before the overlay lifts, so the screen it
+            // reveals is the root and not the chat it covered (spec A6).
+            AccessKeyBackupPrompt(onCompleted = { codeNavigator.returnToGroupsRoot() })
+            BottomBarContainer(remember(barManager) { barManager.scoped(AccessKeyBackupBarOwner) }) { }
+        }
 
         // The expanded currency-info overlay is hosted INSIDE the wallet nav entry (see CardExpandHost),
         // not here — so a pushed Give/Convert/Withdraw naturally covers it (correct z-order) and the deck

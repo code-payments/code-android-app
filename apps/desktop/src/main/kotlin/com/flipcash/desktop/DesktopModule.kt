@@ -11,6 +11,7 @@ import com.flipcash.shared.chat.AppForeground
 import com.flipcash.shared.chat.ChatNotifications
 import com.flipcash.shared.chat.HostInvites
 import com.flipcash.shared.chat.PaymentRequests
+import com.flipcash.app.core.backup.MessageSendObserver
 import com.flipcash.app.persistence.sources.IncomingMessageOpener
 import com.flipcash.services.chat.GroupKeyEnvelopeStore
 import com.flipcash.services.chat.ChatKeySource
@@ -183,6 +184,10 @@ object DesktopModule {
 
     @Provides
     fun optionalIncomingOpener(value: IncomingMessageOpener): IncomingMessageOpener? = value
+
+    // The first-message push ask is Android's; MessagingDelegate takes the observer with a default Metro does not fill.
+    @Provides
+    fun messageSendObserver(): MessageSendObserver = MessageSendObserver.None
 
     @Provides
     fun optionalGroupKeyEnvelopes(value: GroupKeyEnvelopeStore): GroupKeyEnvelopeStore? = value

@@ -21,8 +21,10 @@ import com.flipcash.core.resources.title_archived
 import com.flipcash.core.resources.title_noChatsYet
 import com.flipcash.core.resources.title_tabChat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -106,6 +108,11 @@ fun ChatsScreenContent(
     // Select mode: a long press (with that chat) or Select Chats (with none) starts it.
     onStartSelection: (ChatId?) -> Unit = {},
     onToggleSelection: (ChatId) -> Unit = {},
+    // A notice such as "Notifications are off": the list's first row, so it scrolls with the chats.
+    // It is composed only while on screen, so whatever decides [showsNotice] has to be observed by
+    // the caller, outside the list.
+    showsNotice: Boolean = false,
+    notice: @Composable () -> Unit = {},
 ) {
     val chats = state.chats
     val listState = rememberLazyListState()
@@ -147,7 +154,20 @@ fun ChatsScreenContent(
                 ),
             ) {
                 // Always emitted, so the first item exists from the first composition (including while
-                // loading); empty when there is no row. Its key never leaves the list, so animateItem
+                // loading); empty when there is no notice.
+                item(key = "notice", contentType = "notice") {
+                    Column(Modifier.animateItem()) {
+                        AnimatedVisibility(
+                            visible = showsNotice,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically(),
+                        ) {
+                            notice()
+                        }
+                    }
+                }
+
+                // Always emitted too, empty when there is no row. Its key never leaves the list, so animateItem
                 // only moves it; the row itself fades in and out inside the slot, while the rows below
                 // slide to make room or close the gap.
                 item(key = "archived", contentType = "archived") {

@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatDraftStore
 import com.flipcash.analytics.State as AnalyticsState
@@ -69,6 +70,7 @@ class RequestDetailsAnalyticsTest {
         userManager = userManager,
         resources = mockk<ResourceHelper>(relaxed = true),
         analytics = analytics,
+        accessKeyBackup = mockk<AccessKeyBackupCoordinator>(relaxed = true),
         chatCoordinator = mockk<ChatCoordinator>(relaxed = true),
         chatDrafts = mockk<ChatDraftStore>(relaxed = true),
     ).also { it.open(ChatId(ByteArray(1)), "2") }

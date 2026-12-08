@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -68,15 +69,36 @@ interface CollectionFundingStore {
 
     /** The top-up ordered for [requestId] whose outcome isn't known yet, or null. [clear] keeps it. */
     suspend fun pendingTopUp(requestId: ID): PendingTopUpRecord?
+
+    /**
+     * Whether any top-up record is waiting for the signed-in account, whatever its request. It
+     * reads past the store's catch, so a store that can't be read throws instead of answering no.
+     */
+    suspend fun hasAnyPendingTopUp(): Boolean
+
+    /**
+     * The payment request of each top-up record waiting for the signed-in account. Like
+     * [hasAnyPendingTopUp], a store that can't be read throws.
+     */
+    suspend fun pendingTopUpRequestIds(): List<ID>
+
     suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord)
     suspend fun clearPendingTopUp(requestId: ID)
+
+    /**
+     * Whether this process wrote [requestId]'s top-up record and hasn't cleared it: a payment of
+     * this session left it, as against one a previous launch did.
+     */
+    fun wasPutThisSession(requestId: ID): Boolean = false
 
     /** The currency of the last successful collection payment, or null before the first. */
     fun lastPaid(): Flow<Mint?>
     suspend fun setLastPaid(mint: Mint)
 }
 
-/** [CollectionFundingStore] in a preferences file, per account, as the chat's stores are. */
+/**
+ * [CollectionFundingStore] in a preferences file, per account, as the chat's stores are.
+ */
 @OptIn(ExperimentalStdlibApi::class)
 @Singleton
 internal class DataStoreCollectionFundingStore(
@@ -129,15 +151,47 @@ internal class DataStoreCollectionFundingStore(
         return data.first()[topUpKey(owner, requestId)]?.let(::decodeTopUp)
     }
 
+    override suspend fun hasAnyPendingTopUp(): Boolean {
+        val owner = currentOwner() ?: return false
+        val prefix = topUpKeyPrefix(owner)
+        return dataStore.data.first().asMap().any { (key, value) ->
+            key.name.startsWith(prefix) && (value as? String)?.let(::decodeTopUp) != null
+        }
+    }
+
+    override suspend fun pendingTopUpRequestIds(): List<ID> {
+        val owner = currentOwner() ?: return emptyList()
+        val prefix = topUpKeyPrefix(owner)
+        return dataStore.data.first().asMap().mapNotNull { (key, value) ->
+            if (!key.name.startsWith(prefix) || (value as? String)?.let(::decodeTopUp) == null) return@mapNotNull null
+            hexToId(key.name.removePrefix(prefix))
+        }
+    }
+
+    // A key whose suffix isn't the hex of an id is skipped: nothing could be asked about its request.
+    private fun hexToId(hex: String): ID? =
+        if (hex.length % 2 != 0) null
+        else runCatching { List(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() } }.getOrNull()
+
     override suspend fun putPendingTopUp(requestId: ID, record: PendingTopUpRecord) {
         val owner = currentOwner() ?: return
         dataStore.edit { it[topUpKey(owner, requestId)] = encodeTopUp(record) }
+        putThisSession += topUpKey(owner, requestId).name
     }
 
     override suspend fun clearPendingTopUp(requestId: ID) {
         val owner = currentOwner() ?: return
         dataStore.edit { it.remove(topUpKey(owner, requestId)) }
+        putThisSession -= topUpKey(owner, requestId).name
     }
+
+    override fun wasPutThisSession(requestId: ID): Boolean {
+        val owner = currentOwner() ?: return false
+        return topUpKey(owner, requestId).name in putThisSession
+    }
+
+    // Held in memory, so a relaunch starts empty and finds every record on disk left over.
+    private val putThisSession: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     override fun lastPaid(): Flow<Mint?> =
         combine(owners.distinctUntilChanged(), data) { owner, prefs ->
@@ -154,8 +208,10 @@ internal class DataStoreCollectionFundingStore(
 
     private fun lastPaidKey(owner: String) = stringPreferencesKey("last-paid-$owner")
 
+    private fun topUpKeyPrefix(owner: String) = "top-up-$owner-"
+
     private fun topUpKey(owner: String, requestId: ID) =
-        stringPreferencesKey("top-up-$owner-${requestId.hexEncodedString()}")
+        stringPreferencesKey(topUpKeyPrefix(owner) + requestId.hexEncodedString())
 
     /** The paying currency is a fourth field, after the three an older build writes. */
     private fun encodeTopUp(record: PendingTopUpRecord): String = listOfNotNull(
