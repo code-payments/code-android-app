@@ -342,7 +342,9 @@ val kmpLayoutModules = mutableSetOf<String>()
 // Modules with none of the unit-test source sets their plugin compiles. The `flipcash.android.library`
 // and `flipcash.kmp.app.library` conventions turn the unit-test variant off for these, so they have
 // no `testDebugUnitTest` / `testAndroidHostTest` for `flipcashTestDebug` to depend on. The directory
-// lists match `HostTestSources.kt` in build-logic; change them together.
+// lists match `HostTestSources.kt` in build-logic; change them together. A name missing here leaves
+// that module's tests out of `flipcashTestDebug` (silently skipped); a name only here fails it with
+// "task not found". build-logic's HostTestSourcesDriftTest fails when the lists differ.
 val androidUnitTestSourceDirs = listOf("test", "testDebug", "testRelease")
 val kmpHostTestSourceDirs = listOf("androidHostTest", "androidUnitTest", "commonTest")
 val noAndroidUnitTestSources = mutableSetOf<String>()

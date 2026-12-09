@@ -27,6 +27,13 @@ dependencies {
     testImplementation(kotlin("test-junit"))
 }
 
+// HostTestSourcesDriftTest reads the root settings script; declare it so an edit there reruns the test.
+tasks.test {
+    inputs.file(rootDir.resolve("../settings.gradle.kts"))
+        .withPathSensitivity(PathSensitivity.NONE)
+        .withPropertyName("rootSettingsScript")
+}
+
 gradlePlugin {
     plugins {
         register("androidLibrary") {

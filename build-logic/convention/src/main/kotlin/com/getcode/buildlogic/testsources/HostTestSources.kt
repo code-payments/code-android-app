@@ -10,8 +10,9 @@ import org.gradle.api.Project
 // cache records the existence checks, so adding a test directory brings the test task back.
 //
 // settings.gradle.kts repeats both lists to leave these modules out of `flipcashTestDebug`. Change
-// them together: a module whose test task is gone here but still listed there fails the aggregate
-// task with "task not found".
+// them together. A name only in settings fails the aggregate task with "task not found"; a name
+// only here keeps the module's test task but drops it from `flipcashTestDebug`, so its tests are
+// silently skipped on a green build. HostTestSourcesDriftTest fails when the lists differ.
 
 /** Source sets that feed an Android library's `testDebugUnitTest`. */
 internal val ANDROID_UNIT_TEST_SOURCE_DIRS = listOf("test", "testDebug", "testRelease")
