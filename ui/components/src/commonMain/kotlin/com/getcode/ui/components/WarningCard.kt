@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.White05
 import com.getcode.theme.extraSmall
 
 /** The X's tap target, kept at the minimum touch size whatever the grid preset scales to. */
@@ -63,7 +62,7 @@ fun WarningCard(
             .fillMaxWidth()
             .clip(CodeTheme.shapes.extraSmall)
             // The neutral row fill (iOS backgroundRow); the glyph carries the warning.
-            .background(White05)
+            .background(CodeTheme.colors.backgroundRow)
             .clickable(role = Role.Button, onClick = onClick),
     ) {
         Row(
