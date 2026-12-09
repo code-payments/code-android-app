@@ -18,7 +18,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -303,11 +303,7 @@ class ChatsSearchUiTest {
         assertEquals(0, focused, "a disabled field takes no focus, so nothing reads messages")
     }
 
-    @Test
-    fun `the field stays where it is while the list scrolls`() {
-        setList()
-        val before = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
-
+    private fun dragListUp() {
         composeRule.onNodeWithTag("chat_list").performTouchInput {
             down(center)
             moveBy(Offset(0f, -200f))
@@ -315,7 +311,43 @@ class ChatsSearchUiTest {
             up()
         }
         composeRule.waitForIdle()
+    }
 
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertTopPositionInRootIsEqualTo(before)
+    @Test
+    fun `the field scrolls with the list, as the Archived row does, rather than staying put`() {
+        setList()
+        val field = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
+        val row = composeRule.onNodeWithText("Group 1").getBoundsInRoot().top
+
+        // A finger drags the list up and is still down when the rows are read, so no fling follows.
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -40f))
+            moveBy(Offset(0f, -100f))
+        }
+        composeRule.waitForIdle()
+        val rowMoved = (row - composeRule.onNodeWithText("Group 1").getBoundsInRoot().top).value
+        val fieldMoved = (field - composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top).value
+        composeRule.onNodeWithTag("chat_list").performTouchInput { up() }
+        assertTrue(rowMoved > 40f, "the list scrolled: $rowMoved dp")
+        assertEquals(rowMoved, fieldMoved, 0.5f, "field moved $fieldMoved dp, rows $rowMoved dp")
+    }
+
+    @Test
+    fun `a search opened from a scrolled list docks the field at the top, and Cancel puts it back in the list`() {
+        setList()
+        val rest = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
+        dragListUp()
+        val scrolled = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
+
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performClick()
+        composeRule.waitForIdle()
+        val docked = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
+        assertTrue(docked > scrolled, "it came down from above the bar to the dock: $scrolled to $docked")
+        assertTrue(docked < rest, "the dock is above where it rests: $docked, rests at $rest")
+
+        composeRule.onNodeWithTag(SEARCH_CANCEL_TAG).performClick()
+        composeRule.waitForIdle()
+        assertEquals(scrolled.value, composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top.value, 0.5f)
     }
 }

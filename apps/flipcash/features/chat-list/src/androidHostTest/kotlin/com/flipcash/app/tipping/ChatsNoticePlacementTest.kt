@@ -44,8 +44,8 @@ import kotlin.test.assertTrue
 
 /**
  * A notice such as "Notifications are off" is the chat list's first row: it rests under the title
- * bar above the search field and scrolls away with the chats, after which the field pins under the
- * bar; it does not stay pinned over them.
+ * bar above the search field. The field is the next row, like Archived: the list scrolls both away
+ * with the chats, and nothing stays pinned under the bar while browsing.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h800dp-xhdpi")
@@ -113,13 +113,13 @@ class ChatsNoticePlacementTest {
     }
 
     @Test
-    fun `the field rests on the notice, then pins under the bar once the notice has scrolled away`() {
+    fun `the field scrolls away with the chats rather than pinning under the bar`() {
         setList(showsNotice = true)
         val restTop = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
-        // The text field sits a little inside the field's block, so "pinned" is the same gap under the bar.
-        val gap = restTop - composeRule.onNodeWithTag("notice").getBoundsInRoot().bottom
+        val firstBefore = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
         val barBottom = composeRule.onNodeWithTag("bar").getBoundsInRoot().bottom
 
+        // A finger drags the list up and is still down when the rows are read, so no fling follows.
         composeRule.onNodeWithTag("chat_list").performTouchInput {
             down(center)
             moveBy(Offset(0f, -40f))
@@ -127,11 +127,14 @@ class ChatsNoticePlacementTest {
             moveBy(Offset(0f, -200f))
         }
         composeRule.waitForIdle()
-        val pinnedTop = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
+        val firstMoved = (firstBefore.top - composeRule.onNodeWithText("Group 1").getBoundsInRoot().top).value
+        val fieldTop = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
         composeRule.onNodeWithTag("chat_list").performTouchInput { up() }
 
-        assertTrue(pinnedTop < restTop, "the field rose with the list: $restTop to $pinnedTop")
-        assertEquals((barBottom + gap).value, pinnedTop.value, 0.5f, "pinned at $pinnedTop, bar bottom $barBottom, gap $gap")
+        assertTrue(firstMoved > 100f, "the drag scrolled the list: first chat moved $firstMoved dp")
+        // The field went the same way as the rows, past the bar, not stopping under it.
+        assertEquals((restTop.value - firstMoved), fieldTop.value, 0.5f, "field was $restTop, now $fieldTop, rows moved $firstMoved")
+        assertTrue(fieldTop < barBottom, "the field is above the bar's bottom edge: $fieldTop, bar $barBottom")
     }
 
     @Test

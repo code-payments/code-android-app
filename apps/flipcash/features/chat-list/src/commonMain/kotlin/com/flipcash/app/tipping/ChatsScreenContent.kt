@@ -40,7 +40,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -51,6 +56,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.tipping.internal.ChatSearch
 import com.flipcash.app.tipping.internal.search.GroupSearchField
+import com.flipcash.app.tipping.internal.search.GroupSearchFieldPlacement
+import com.flipcash.app.tipping.internal.search.GroupSearchMotionState
+import com.flipcash.app.tipping.internal.search.groupSearchFieldPlacement
 import com.flipcash.app.tipping.internal.search.SearchFieldBlockHeight
 import com.flipcash.app.tipping.internal.search.rememberGroupSearchMotion
 import com.flipcash.app.tipping.internal.search.searchResultItems
@@ -156,7 +164,7 @@ fun ChatsScreenContent(
     onStartSelection: (ChatId?) -> Unit = {},
     onToggleSelection: (ChatId) -> Unit = {},
     // A notice such as "Notifications are off": the list's first row, above the search field, so it
-    // scrolls away with the chats and the field then pins under the bar. A search closes it.
+    // scrolls away with the chats, and the field below it scrolls with them too. A search closes it.
     // It is composed only while on screen, so whatever decides [showsNotice] has to be observed by
     // the caller, outside the list.
     showsNotice: Boolean = false,
@@ -314,9 +322,9 @@ fun ChatsScreenContent(
                             }
                         }
 
-                        // The room the pinned field takes below the notice: it scrolls with the list, and
-                        // the field rests on it until it reaches the bar, where it stays.
-                        item(key = "field_slot", contentType = "field_slot") {
+                        // The room the field takes below the notice. The field is drawn over it, outside the
+                        // list, and follows it as it scrolls, like the Archived row below.
+                        item(key = FIELD_SLOT_KEY, contentType = "field_slot") {
                             Spacer(Modifier.height(fieldBlock))
                         }
 
@@ -427,28 +435,47 @@ fun ChatsScreenContent(
                 onHeightChanged = { fieldBlockPx = it },
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset {
-                        // Rests under the notice (when there is one) and pins just under the title bar once
-                        // the notice has scrolled away; a search docks it up under the status bar. The
-                        // search lifts the list by the field's travel, so the slot is read in those terms.
-                        val rest = barTop.roundToPx()
-                        val docked = statusInsets.getTop(this)
-                        val rise = motion.rise.value
-                        val pinned = rest + (docked - rest) * rise
-                        val noticeBottom = if (mainListState.firstVisibleItemIndex == 0) {
-                            val noticePx = mainListState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.key == "notice" }?.size ?: 0
-                            (noticePx - mainListState.firstVisibleItemScrollOffset).coerceAtLeast(0)
-                        } else {
-                            0
+                    .offset { IntOffset(0, fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx).top.roundToInt()) }
+                    // The list carries the field under the title bar as it scrolls: faded and cut off
+                    // at the bar, where the rows blur into it instead.
+                    .graphicsLayer {
+                        alpha = fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx).alpha
+                    }
+                    .drawWithContent {
+                        val placed = fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx)
+                        clipRect(top = (placed.clipTop - placed.top).coerceAtLeast(0f)) {
+                            this@drawWithContent.drawContent()
                         }
-                        val lift = ((rest - docked) * rise).coerceAtLeast(0f)
-                        IntOffset(0, maxOf(pinned, rest + noticeBottom - lift).roundToInt())
                     },
             )
         }
     }
 }
+
+/**
+ * The field's place now, read in layout and draw: its slot in the list and the search's rise (see
+ * [groupSearchFieldPlacement]).
+ */
+private fun Density.fieldPlacement(
+    listState: LazyListState,
+    barTop: Dp,
+    statusInsets: WindowInsets,
+    motion: GroupSearchMotionState,
+    fieldBlockPx: Int,
+): GroupSearchFieldPlacement {
+    val slot = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == FIELD_SLOT_KEY }
+    // Out of sight: past the slot (index 1) it is just above the list; the notice before it is not.
+    val slotOffset = slot?.offset ?: if (listState.firstVisibleItemIndex > 1) -fieldBlockPx else 0
+    return groupSearchFieldPlacement(
+        rest = barTop.roundToPx().toFloat(),
+        docked = statusInsets.getTop(this).toFloat(),
+        rise = motion.rise.value,
+        slotOffset = slotOffset.toFloat(),
+        fieldHeight = fieldBlockPx.toFloat(),
+    )
+}
+
+private const val FIELD_SLOT_KEY = "field_slot"
 
 /** Swallows touches and hides the content from accessibility: a bar that is faded out. */
 private fun Modifier.inert(): Modifier = this
