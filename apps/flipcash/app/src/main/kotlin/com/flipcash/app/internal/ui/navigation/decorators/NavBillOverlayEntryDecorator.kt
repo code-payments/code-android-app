@@ -32,9 +32,7 @@ import com.getcode.navigation.scrim.ScrimOverlay
 fun NavBillOverlayEntryDecorator(): NavEntryDecorator<NavKey> {
     return NavEntryDecorator { entry ->
         val isSheet = entry.metadata[NavMetadataKeys.IsSheet.key] == true
-        // A wrap-content sheet is sized by what it measures, so filling here would stretch it to
-        // the full expanded height.
-        val wrapsContent = entry.metadata[NavMetadataKeys.IsWrapContentSheet.key] == true
+        val wrapsContent = entry.wrapsContent()
         Box(modifier = if (wrapsContent) Modifier else Modifier.fillMaxSize()) {
             entry.Content()
 
@@ -47,6 +45,18 @@ fun NavBillOverlayEntryDecorator(): NavEntryDecorator<NavKey> {
         }
     }
 }
+
+/**
+ * Whether the entry is sized by what it measures. Filling would stretch it to the sheet's full
+ * expanded height, and a tray's card, which sits at the top of whatever it is given, would hang
+ * from the sheet's top edge with the dimmed screen showing between it and the nav bar. A tray
+ * wraps its content as a [com.getcode.navigation.WrapContentSheet] does.
+ */
+internal fun wrapsContent(metadata: Map<String, Any>): Boolean =
+    metadata[NavMetadataKeys.IsWrapContentSheet.key] == true ||
+        metadata[NavMetadataKeys.IsTraySheet.key] == true
+
+private fun androidx.navigation3.runtime.NavEntry<NavKey>.wrapsContent(): Boolean = wrapsContent(metadata)
 
 @Composable
 fun rememberNavBillOverlayEntryDecorator() = remember { NavBillOverlayEntryDecorator() }
