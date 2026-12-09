@@ -39,7 +39,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -278,7 +277,7 @@ private fun SearchFieldRow(
                 .heightIn(min = SearchFieldHeight)
                 .clip(CircleShape)
                 // Opaque, so results blurring past a docked field do not show through the pill.
-                .background(CodeTheme.colors.surfaceVariant.compositeOver(CodeTheme.colors.background))
+                .background(CodeTheme.colors.surfaceContainerHigh)
                 // The whole pill takes the tap, not only the text's own width.
                 .clickable(
                     interactionSource = noIndication,

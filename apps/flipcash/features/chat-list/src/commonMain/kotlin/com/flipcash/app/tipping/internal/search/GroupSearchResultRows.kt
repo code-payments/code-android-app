@@ -31,6 +31,7 @@ import com.flipcash.core.resources.label_searchMessages
 import com.flipcash.core.resources.subtitle_noSearchResults
 import com.flipcash.core.resources.title_noSearchResults
 import com.flipcash.shared.chat.ui.ChatListRow
+import com.flipcash.shared.chat.ui.ChatListRowMetrics
 import com.flipcash.shared.chat.ui.ChatRowTrailing
 import com.flipcash.shared.chat.ui.ConversationReference
 import com.flipcash.shared.common.ui.ContactAvatar
@@ -138,7 +139,7 @@ private fun MessageResultRow(result: MessageResult, showDivider: Boolean, onClic
         modifier = Modifier.testTag(SEARCH_MESSAGE_RESULT_TAG),
         avatar = {
             ContactAvatar(
-                modifier = Modifier.requiredSize(CodeTheme.dimens.staticGrid.x9).clip(CircleShape),
+                modifier = Modifier.requiredSize(ChatListRowMetrics.avatarSize).clip(CircleShape),
                 image = chat.image,
                 displayName = chat.name.orEmpty(),
                 access = chat.avatarAccess,
@@ -153,7 +154,7 @@ private fun MessageResultRow(result: MessageResult, showDivider: Boolean, onClic
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            ChatRowTrailing(lastActivity = result.hit.sentAt, unreadCount = 0, canOpen = false)
+            ChatRowTrailing(lastActivity = result.hit.sentAt, unreadCount = 0)
         },
         subtitle = {
             Text(

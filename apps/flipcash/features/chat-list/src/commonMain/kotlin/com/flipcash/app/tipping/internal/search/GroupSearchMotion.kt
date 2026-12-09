@@ -1,7 +1,6 @@
 package com.flipcash.app.tipping.internal.search
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -23,9 +22,6 @@ internal object GroupSearchMotion {
     const val CANCEL_MS = 220
     const val BAR_FADE_MS = 150
 
-    /** The move under Reduce Motion: a 0.2 s smooth ease both ways, in place of the springs. */
-    const val REDUCED_MS = 200
-
     private fun stiffnessFor(seconds: Float): Float {
         val w = (2 * kotlin.math.PI / seconds).toFloat()
         return w * w
@@ -45,12 +41,12 @@ internal class GroupSearchMotionState(
  * Runs the field's rise and the title bar's fade for [searching], both read only where they are
  * drawn or laid out.
  *
- * Animations turned off in the system (animator scale 0) is Reduce Motion here. The scale is the
- * user's: nothing overrides it, so Compose ends every animation on its first frame, the 0.2 s ease
- * the rise is given here included, and the move is a cut. The title comes back at once rather than
- * fading in. Whether Reduce Motion should instead play a stand-in under a scale of 1 is a design
- * call (see the 2026-11-29 row in flipcash-design's design-decisions.md); this follows the parity
- * review's instruction not to force the scale.
+ * Animations turned off in the system (animator scale 0) is Reduce Motion here. Its path keeps the
+ * title's fade and drops the field's movement, the house rule in `.claude/docs/design/implementation.md`
+ * (as ChatSelectionBar does). The scale is the user's and nothing overrides it, so Compose also ends
+ * the fade on its first frame: the field and the title both cut. Whether Reduce Motion should instead
+ * play a stand-in under a scale of 1 is a design call (see the 2026-11-29 row in flipcash-design's
+ * design-decisions.md); this follows the parity review's instruction not to force the scale.
  */
 @Composable
 internal fun rememberGroupSearchMotion(searching: Boolean): GroupSearchMotionState {
@@ -63,16 +59,12 @@ internal fun rememberGroupSearchMotion(searching: Boolean): GroupSearchMotionSta
     }
     LaunchedEffect(searching, reduced) {
         val target = if (searching) 1f else 0f
-        launch {
-            if (reduced) state.barAlpha.snapTo(1f - target)
-            else state.barAlpha.animateTo(1f - target, tween(GroupSearchMotion.BAR_FADE_MS))
+        launch { state.barAlpha.animateTo(1f - target, tween(GroupSearchMotion.BAR_FADE_MS)) }
+        when {
+            reduced -> state.rise.snapTo(target)
+            searching -> state.rise.animateTo(target, GroupSearchMotion.OpenSpring)
+            else -> state.rise.animateTo(target, GroupSearchMotion.CloseSpring)
         }
-        val spec = when {
-            reduced -> tween(GroupSearchMotion.REDUCED_MS, easing = FastOutSlowInEasing)
-            searching -> GroupSearchMotion.OpenSpring
-            else -> GroupSearchMotion.CloseSpring
-        }
-        state.rise.animateTo(target, spec)
     }
     return state
 }

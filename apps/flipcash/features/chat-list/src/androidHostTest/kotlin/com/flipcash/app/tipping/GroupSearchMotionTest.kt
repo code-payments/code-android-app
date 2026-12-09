@@ -82,7 +82,7 @@ class GroupSearchMotionTest {
     }
 
     private companion object {
-        // Four 16 ms frames: far short of the 150 ms fade and the 200 ms ease, long enough for the
+        // Four 16 ms frames: far short of the 150 ms fade, long enough for the
         // recomposition and the effect to run.
         const val FRAMES = 4
     }

@@ -114,7 +114,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
@@ -179,6 +178,8 @@ fun ChatsScreenContent(
     onSearchQueryChange: (String) -> Unit = {},
     onCancelSearch: () -> Unit = {},
     onOpenMessage: (ConversationReference, Long) -> Unit = { _, _ -> },
+    // Select mode's actions, over the foot of the list where the tab bar was.
+    bottomBar: @Composable () -> Unit = {},
 ) {
     val chats = state.chats
     val mainListState = rememberLazyListState()
@@ -241,8 +242,20 @@ fun ChatsScreenContent(
     val searchingNow by rememberUpdatedState(searching)
     val fieldOverlaid by remember { derivedStateOf { engaged || searchingNow || motion.rise.value > 0f } }
 
+    // The large title collapses as the list scrolls into its rows and comes back at the list's top.
+    // iOS collapses its Chat title the same way, from where the list rests.
+    val currentState by rememberUpdatedState(state)
+    val titleScroll = rememberLargeTitleScrollBehavior(
+        isAtRest = { !mainListState.canScrollBackward },
+        // Select mode swaps the title for the selection bar, and the search fades it out; the list
+        // then takes every scroll, so the bar comes back on Cancel as it was left.
+        canScroll = { !currentState.isSelecting && !searchingNow },
+    )
+
     Box(Modifier.fillMaxSize()) {
         CodeScaffold(
+            // The title bar takes a scroll into the list first; the list sees what the title leaves.
+            modifier = Modifier.nestedScroll(titleScroll.nestedScrollConnection),
             // The list runs the full height and passes under the title bar, where it blurs into the bar
             // (TopScrollEdge) as iOS's soft scroll edge does, rather than being cut off at the bar.
             barPlacement = ScaffoldBarPlacement.Overlay,
@@ -253,8 +266,9 @@ fun ChatsScreenContent(
                     Modifier
                         .graphicsLayer { alpha = motion.barAlpha.value }
                         .then(if (searching) Modifier.inert() else Modifier)
-                ) { topBar() }
+                ) { topBar(titleScroll) }
             },
+            bottomBar = bottomBar,
         ) { barPadding ->
             // The field is drawn above the scaffold (see below), so it needs the bar's height from in here.
             SideEffect { barTop = barPadding.calculateTopPadding() }
@@ -295,10 +309,11 @@ fun ChatsScreenContent(
                             // runs the full height and rows scroll under the bar, but at rest the first item
                             // still sits clear of it. The field's own room is the `field_slot` item below.
                             top = barPadding.calculateTopPadding(),
-                            // Clears the hoisted tab bar (zero in select mode, which hides it): keeps the
-                            // last row reachable. Both paddings are measured out of `fillParentMaxSize`, so
-                            // the empty states stay centered in the space the two bars leave visible.
-                            bottom = tabBarPadding,
+                            // Clears the hoisted tab bar, or in select mode (which hides it) the actions
+                            // bar in its place: keeps the last row reachable. Both paddings are measured
+                            // out of `fillParentMaxSize`, so the empty states stay centered in the space
+                            // the bars leave visible.
+                            bottom = tabBarPadding + barPadding.calculateBottomPadding(),
                         ),
                     ) {
                         // The field, the list's first row: above the notice and the Archived row. Browsing it
@@ -413,12 +428,12 @@ fun ChatsScreenContent(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(CodeTheme.colors.background)
+                                .background(CodeTheme.colors.backgroundMain)
                                 .testTag("chat_search_results"),
                             state = resultsListState,
                             contentPadding = PaddingValues(
                                 top = barPadding.calculateTopPadding() + fieldBlock,
-                                bottom = tabBarPadding,
+                                bottom = tabBarPadding + barPadding.calculateBottomPadding(),
                             ),
                         ) {
                             searchResultItems(
