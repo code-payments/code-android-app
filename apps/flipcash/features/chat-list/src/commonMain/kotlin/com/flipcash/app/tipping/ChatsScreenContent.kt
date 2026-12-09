@@ -429,8 +429,10 @@ fun ChatsScreenContent(
                         }
                     }
                 }
-                // Under the title bar, and under the docked field once the search is open: it reaches down
-                // to the results' first row, so they blur into the field as the rows blur into the bar.
+                // Under the title bar, and under the docked field once the search is open. Docked, it runs a
+                // step past the field, so results blur out before the field's lower edge rather than
+                // being cut flat at it (iOS fades its backdrop 32 pt past the field for the same reason).
+                val dockedFade = CodeTheme.dimens.grid.x6
                 TopScrollEdge(
                     hazeState = hazeState,
                     listState = listState,
@@ -438,7 +440,7 @@ fun ChatsScreenContent(
                     modifier = Modifier.testTag(TOP_EDGE_TAG),
                     heightPx = {
                         val bar = barPadding.calculateTopPadding().roundToPx()
-                        val docked = statusInsets.getTop(this) + fieldBlockPx
+                        val docked = statusInsets.getTop(this) + fieldBlockPx + dockedFade.roundToPx()
                         (bar + (docked - bar) * motion.rise.value).roundToInt()
                     },
                 )
