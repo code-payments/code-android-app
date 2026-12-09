@@ -10,6 +10,8 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -150,10 +152,13 @@ fun AccessKeyBackupPrompt(
         )
     }
 
-    // API 34+ detects the screenshot itself, so the static hint stands until a failed save makes the
-    // link necessary. Older versions can't detect one and offer the link from the start (spec A5).
+    // API 34+ detects the screenshot itself, so its description always ends with the sentence saying
+    // so, and the link joins it only after a failed save. Older versions can't detect one: they offer
+    // the link from the start and keep the plain description, since a screenshot alone wouldn't
+    // continue (spec A5).
     val supportsDetection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-    val showsLink = !supportsDetection || state.showsScreenshotLink
+    val affordance = screenshotAffordance(supportsDetection, state.showsScreenshotLink)
+    val showsLink = affordance.link
 
     Box(
         modifier = modifier
@@ -186,13 +191,19 @@ fun AccessKeyBackupPrompt(
             )
 
             Text(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = CodeTheme.dimens.grid.x4),
-                text = stringResource(R.string.description_accessKeyBackupPrompt),
+                modifier = Modifier.fillMaxWidth(),
+                text = stringResource(
+                    if (affordance.descriptionMentionsScreenshot) {
+                        R.string.description_accessKeyBackupPromptScreenshot
+                    } else {
+                        R.string.description_accessKeyBackupPrompt
+                    },
+                ),
                 style = CodeTheme.typography.textMedium.copy(textAlign = TextAlign.Center),
                 color = CodeTheme.colors.textMain,
             )
+
+            Spacer(Modifier.height(CodeTheme.dimens.grid.x4))
 
             CodeButton(
                 modifier = Modifier.fillMaxWidth(),
@@ -204,34 +215,43 @@ fun AccessKeyBackupPrompt(
                 enabled = state.buttonState == ButtonState.Normal,
             )
 
-            // The hint and the link share one box, so the primary button never moves between them.
-            // The link is always laid out and only drawn once it applies, which sizes the box to the
-            // link at any font scale; the hint grows it if the hint is taller.
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                CodeButton(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(if (showsLink) 1f else 0f)
-                        .then(if (showsLink) Modifier else Modifier.clearAndSetSemantics { }),
-                    onClick = { model.screenshotLinkTapped() },
-                    text = stringResource(R.string.action_accessKeyBackupTookScreenshot),
-                    buttonState = CodeButtonState.Subtle,
-                    enabled = showsLink && state.buttonState == ButtonState.Normal,
-                )
-                if (!showsLink) {
-                    Text(
-                        text = stringResource(R.string.hint_accessKeyBackupScreenshot),
-                        style = CodeTheme.typography.textMedium.copy(textAlign = TextAlign.Center),
-                        color = CodeTheme.colors.textSecondary,
-                    )
-                }
-            }
+            // Always laid out and only drawn once it applies, so the primary button never moves
+            // when the link appears, at any font scale.
+            CodeButton(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (showsLink) 1f else 0f)
+                    .then(if (showsLink) Modifier else Modifier.clearAndSetSemantics { }),
+                onClick = { model.screenshotLinkTapped() },
+                text = stringResource(R.string.action_accessKeyBackupTookScreenshot),
+                buttonState = CodeButtonState.Subtle,
+                enabled = showsLink && state.buttonState == ButtonState.Normal,
+            )
         }
     }
 }
+
+/** What the prompt offers beside "Save Access Key to Photos" for a backup made with a screenshot. */
+internal data class ScreenshotAffordance(
+    /** The description's last sentence: the system reports the capture, so nothing needs tapping. */
+    val descriptionMentionsScreenshot: Boolean,
+    /** The tappable "Took a Screenshot Instead?" button, for what the system can't report. */
+    val link: Boolean,
+)
+
+/**
+ * API 34+ detects a screenshot itself, so its description always ends with the screenshot sentence and
+ * the link is added after a failed save. Older versions can't detect one: they show the link from the
+ * start with the plain description, since the sentence would promise that a screenshot alone
+ * continues.
+ */
+internal fun screenshotAffordance(
+    supportsDetection: Boolean,
+    showsScreenshotLink: Boolean,
+): ScreenshotAffordance = ScreenshotAffordance(
+    descriptionMentionsScreenshot = supportsDetection,
+    link = !supportsDetection || showsScreenshotLink,
+)
 
 /**
  * Reports system screenshots while the prompt is started (spec A5, API 34+). The app's manifest
