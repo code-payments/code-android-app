@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
@@ -173,6 +174,16 @@ class ChatsSearchUiTest {
         assertEquals(1, focused)
         composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsFocused()
         composeRule.onNodeWithTag(SEARCH_CANCEL_TAG).assertExists()
+    }
+
+    @Test
+    fun `a search already open when the screen is recreated does not take focus or reopen the keyboard`() {
+        isSearching = true
+        setList()
+
+        composeRule.onNodeWithTag(SEARCH_CANCEL_TAG).assertExists()
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsNotFocused()
+        assertEquals(0, focused, "no focus was taken, so the search was not started again")
     }
 
     @Test

@@ -451,7 +451,9 @@ fun ChatsScreenContent(
                 enabled = !state.isSelecting,
                 progress = { motion.rise.value },
                 onHeightChanged = { fieldBlockPx = it },
-                focusOnEntry = true,
+                // Only a tap on the pill asks for focus. A search that is already open when the field
+                // composes (a recreated screen) must not pull the keyboard back up.
+                focusOnEntry = engaged,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset { IntOffset(0, fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx).top.roundToInt()) }
