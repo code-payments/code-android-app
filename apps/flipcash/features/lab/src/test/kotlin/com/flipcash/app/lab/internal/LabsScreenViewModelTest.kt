@@ -5,6 +5,7 @@ import com.flipcash.app.core.backup.AccessKeyBackupRecord
 import com.flipcash.app.core.backup.AccessKeyBackupStore
 import com.flipcash.app.core.toast.SystemToastController
 import com.flipcash.app.featureflags.FeatureFlagController
+import com.flipcash.app.userflags.Field
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import io.mockk.mockk
 import io.mockk.verify
@@ -67,5 +68,34 @@ class LabsScreenViewModelTest {
         assertTrue(coordinator.state.value.owesBackup)
         assertEquals(AccessKeyBackupRecord.Required, store.stored)
         verify { toasts.showToast(any<Int>()) }
+    }
+
+    private fun viewModel(userFlags: UserFlagsCoordinator) = LabsScreenViewModel(
+        userFlags = userFlags,
+        featureFlagController = mockk<FeatureFlagController>(relaxed = true),
+        toastController = mockk<SystemToastController>(relaxed = true),
+        notificationsCard = mockk(relaxed = true),
+        accessKeyBackup = mockk(relaxed = true),
+    )
+
+    @Test
+    fun `flipping Enable Coinbase off or on writes an explicit override`() {
+        val userFlags = mockk<UserFlagsCoordinator>(relaxed = true)
+        val viewModel = viewModel(userFlags)
+
+        viewModel.setCoinbaseEnabled(false)
+        viewModel.setCoinbaseEnabled(true)
+
+        verify(exactly = 1) { userFlags.set(Field.CoinbaseOnRamp, false) }
+        verify(exactly = 1) { userFlags.set(Field.CoinbaseOnRamp, true) }
+    }
+
+    @Test
+    fun `turning the beta override off clears the Coinbase override`() {
+        val userFlags = mockk<UserFlagsCoordinator>(relaxed = true)
+
+        viewModel(userFlags).disableBetaFeatures()
+
+        verify(exactly = 1) { userFlags.clear(Field.CoinbaseOnRamp) }
     }
 }

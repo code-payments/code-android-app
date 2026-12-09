@@ -219,8 +219,6 @@ val FeatureFlag<*>.title: String
         FeatureFlag.ForceAccessKeySaveFailure -> "Force Access Key Save Failure"
         FeatureFlag.TreatAccessKeyBackupAsFunded -> "Treat Access Key Backup as Funded"
         FeatureFlag.CurrencySettingsRows -> "Currencies in Settings"
-        // Flags that exist in only one build variant (the debug source set's).
-        else -> variantFlagTitle(this)
     }
 
 val FeatureFlag<*>.message: String
@@ -238,7 +236,6 @@ val FeatureFlag<*>.message: String
         FeatureFlag.ForceAccessKeySaveFailure -> "When enabled, saving the Access Key to Photos from the backup prompt fails, so the save error can be checked."
         FeatureFlag.TreatAccessKeyBackupAsFunded -> "When enabled, the Access Key backup prompt counts this account as funded, so it can be checked without a balance."
         FeatureFlag.CurrencySettingsRows -> "When enabled, Settings lists Create Your Own Currency and Currency Leaderboard, which otherwise open only from the Currencies screen."
-        else -> variantFlagMessage(this)
     }
 
 /** Whether this flag exists in a build: [FeatureFlag.debugOnly] flags exist only in debug builds. */

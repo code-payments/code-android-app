@@ -34,6 +34,7 @@ class ResolvedUserFlagsTest {
         assertEquals(true, resolved.enablePhoneNumberSend.effectiveValue)
         assertEquals(Fiat(quarks = 4_000_000L), resolved.minimumHolderAmountForLeaderboard.effectiveValue)
         assertEquals(true, resolved.requireCoinbaseEmailVerification.effectiveValue)
+        assertEquals(false, resolved.coinbaseOnRamp.effectiveValue)
         assertEquals(ServerFlags.tipPresets, resolved.tipPresets.effectiveValue)
         assertEquals(Fiat(quarks = 5_000_000L), resolved.usernameMinBalance.effectiveValue)
         assertEquals(15.seconds, resolved.messageEditWindow.effectiveValue)
@@ -63,11 +64,13 @@ class ResolvedUserFlagsTest {
                     other.isOverridden(resolved),
                     "overriding ${case.name} also overrode ${other.name}",
                 )
-                other.assertMatchesBaseline(
-                    resolved = resolved,
-                    baseline = baseline,
-                    message = "overriding ${case.name} changed the value of ${other.name}",
-                )
+                if (other.name !in case.derivedFlags) {
+                    other.assertMatchesBaseline(
+                        resolved = resolved,
+                        baseline = baseline,
+                        message = "overriding ${case.name} changed the value of ${other.name}",
+                    )
+                }
             }
         }
     }
@@ -81,6 +84,70 @@ class ResolvedUserFlagsTest {
             assertTrue(case.isOverridden(resolved), "${case.name} override was dropped")
             case.assertOverrideApplied(resolved)
         }
+    }
+
+    // "Enable Coinbase": unset follows the server's providers, set wins over them.
+
+    @Test
+    fun `coinbase unset follows a server that offers it`() {
+        val resolved = serverOffering(coinbase = true).resolve(Overrides.None)
+
+        assertEquals(true, resolved.coinbaseOnRamp.effectiveValue)
+        assertEquals(true, resolved.coinbaseOnRamp.serverValue)
+        assertFalse(resolved.coinbaseOnRamp.isOverridden)
+        assertEquals(null, resolved.coinbaseOnRamp.overrideOrNull)
+    }
+
+    @Test
+    fun `coinbase unset follows a server that does not offer it`() {
+        val resolved = serverOffering(coinbase = false).resolve(Overrides.None)
+
+        assertEquals(false, resolved.coinbaseOnRamp.effectiveValue)
+        assertEquals(null, resolved.coinbaseOnRamp.overrideOrNull)
+    }
+
+    @Test
+    fun `coinbase toggled off wins over a server that offers it`() {
+        val resolved = serverOffering(coinbase = true)
+            .resolve(Overrides.None.copy(coinbaseOnRamp = FieldOverride.Value(false)))
+
+        assertEquals(false, resolved.coinbaseOnRamp.effectiveValue)
+        assertEquals(true, resolved.coinbaseOnRamp.serverValue)
+        assertEquals(false, resolved.coinbaseOnRamp.overrideOrNull)
+    }
+
+    @Test
+    fun `coinbase toggled on wins over a server that does not offer it`() {
+        val resolved = serverOffering(coinbase = false)
+            .resolve(Overrides.None.copy(coinbaseOnRamp = FieldOverride.Value(true)))
+
+        assertEquals(true, resolved.coinbaseOnRamp.effectiveValue)
+        assertEquals(false, resolved.coinbaseOnRamp.serverValue)
+        assertEquals(true, resolved.coinbaseOnRamp.overrideOrNull)
+    }
+
+    @Test
+    fun `clearing the coinbase override returns to the server value`() {
+        val server = serverOffering(coinbase = true)
+        val toggled = Overrides.None.copy(coinbaseOnRamp = FieldOverride.Value(false))
+        assertEquals(false, server.resolve(toggled).coinbaseOnRamp.effectiveValue)
+
+        val cleared = toggled.copy(coinbaseOnRamp = FieldOverride.None)
+        assertEquals(true, server.resolve(cleared).coinbaseOnRamp.effectiveValue)
+    }
+
+    @Test
+    fun `the staff providers override sets the coinbase baseline`() {
+        val resolved = serverOffering(coinbase = false).resolve(
+            Overrides.None.copy(
+                supportedOnRampProviders = FieldOverride.Value(
+                    listOf<OnRampProvider.Defined>(OnRampProvider.Coinbase(OnRampType.Virtual)),
+                ),
+            ),
+        )
+
+        assertEquals(true, resolved.coinbaseOnRamp.effectiveValue)
+        assertFalse(resolved.coinbaseOnRamp.isOverridden)
     }
 
     /**
@@ -107,6 +174,8 @@ private class OverrideCase<T>(
     private val overrideValue: T,
     private val set: Overrides.(FieldOverride<T>) -> Overrides,
     private val select: (ResolvedUserFlags) -> ResolvedFlag<T>,
+    /** Other flags whose server value is computed from this one, so they move with it. */
+    val derivedFlags: Set<String> = emptySet(),
 ) {
     fun applyTo(overrides: Overrides): Overrides = overrides.set(FieldOverride.Value(overrideValue))
 
@@ -164,6 +233,13 @@ private val OverrideCases: List<OverrideCase<*>> = listOf(
         overrideValue = listOf<OnRampProvider.Defined>(OnRampProvider.Coinbase(OnRampType.Virtual)),
         set = { copy(supportedOnRampProviders = it) },
         select = { it.supportedOnRampProviders },
+        derivedFlags = setOf("coinbaseOnRamp"),
+    ),
+    OverrideCase(
+        name = "coinbaseOnRamp",
+        overrideValue = true,
+        set = { copy(coinbaseOnRamp = it) },
+        select = { it.coinbaseOnRamp },
     ),
     OverrideCase<Int?>(
         name = "minimumVersion",
@@ -225,4 +301,12 @@ private val OverrideCases: List<OverrideCase<*>> = listOf(
         set = { copy(messageDeleteWindow = it) },
         select = { it.messageDeleteWindow },
     ),
+)
+
+private fun serverOffering(coinbase: Boolean): UserFlags = ServerFlags.copy(
+    supportedOnRampProviders = if (coinbase) {
+        listOf(OnRampProvider.ManualDeposit, OnRampProvider.Coinbase(OnRampType.Virtual))
+    } else {
+        listOf(OnRampProvider.ManualDeposit)
+    },
 )

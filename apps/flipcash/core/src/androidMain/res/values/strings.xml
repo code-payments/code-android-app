@@ -152,6 +152,8 @@
 
     <string name="title_betaOverride">Beta Overrides</string>
     <string name="subtitle_betaOverride">All flags are visible. Toggle off to reset flags to defaults.</string>
+    <string name="title_enableCoinbase">Enable Coinbase</string>
+    <string name="subtitle_enableCoinbase">Starts on what the server offers. Turn off to hide Coinbase, or on to show it where the server does not. Resets with Beta Overrides.</string>
     <string name="toast_betaOverrideDisabled">Flags reset to defaults. Changes take effect on next visit.</string>
     <string name="toast_betaOverrideEnabled">You are now a developer!</string>
     <string name="toast_betaOverrideAlready">No need, you are already a developer</string>

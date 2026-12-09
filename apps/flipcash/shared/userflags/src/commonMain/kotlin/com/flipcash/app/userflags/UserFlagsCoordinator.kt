@@ -42,6 +42,7 @@ class UserFlagsCoordinator @Inject constructor(
     data class Overrides(
         val preferredOnRampProvider: FieldOverride<OnRampProvider.Defined?>,
         val supportedOnRampProviders: FieldOverride<List<OnRampProvider.Defined>>,
+        val coinbaseOnRamp: FieldOverride<Boolean>,
         val minimumVersion: FieldOverride<Int?>,
         val billExchangeDataTimeout: FieldOverride<Duration?>,
         val newCurrencyPurchaseAmount: FieldOverride<Fiat>,
@@ -57,6 +58,7 @@ class UserFlagsCoordinator @Inject constructor(
             val None = Overrides(
                 preferredOnRampProvider = FieldOverride.None,
                 supportedOnRampProviders = FieldOverride.None,
+                coinbaseOnRamp = FieldOverride.None,
                 minimumVersion = FieldOverride.None,
                 billExchangeDataTimeout = FieldOverride.None,
                 newCurrencyPurchaseAmount = FieldOverride.None,
@@ -103,6 +105,7 @@ class UserFlagsCoordinator @Inject constructor(
         Overrides(
             preferredOnRampProvider = prefs.readOverride(Field.PreferredProvider),
             supportedOnRampProviders = prefs.readOverride(Field.SupportedProviders),
+            coinbaseOnRamp = prefs.readOverride(Field.CoinbaseOnRamp),
             minimumVersion = prefs.readOverride(Field.MinimumVersion),
             billExchangeDataTimeout = prefs.readOverride(Field.BillExchangeDataTimeout),
             newCurrencyPurchaseAmount = prefs.readOverride(Field.NewCurrencyPurchaseAmount),
