@@ -116,17 +116,16 @@ jobs:
         with:
           java-version: '21'
           distribution: 'corretto'
-          cache: 'gradle'
 
-      - name: Gradle build cache
-        uses: actions/cache@v4
+      # Restores the ci.yml unit-tests Gradle home (dependencies, transforms, wrapper)
+      # read-only. Setup-gradle keys its home cache by job, so the job id is overridden
+      # to match ci.yml's. Release runs save nothing.
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: unit-tests
         with:
-          path: |
-            ~/.gradle/caches/build-cache-1
-            .gradle/configuration-cache
-          key: gradle-build-cache-${{ hashFiles('**/*.gradle.kts', 'gradle.properties') }}
-          restore-keys: |
-            gradle-build-cache-
+          cache-read-only: true
 
       - name: Setup Ruby env
         uses: ruby/setup-ruby@v1
