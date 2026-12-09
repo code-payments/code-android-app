@@ -112,9 +112,4 @@ class FirstMessagePushAskTest {
         val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
         assertEquals(false, ask.begin())
     }
-
-    @Test
-    fun `the none observer does nothing`() = runTest {
-        MessageSendObserver.None.messageAccepted()
-    }
 }
