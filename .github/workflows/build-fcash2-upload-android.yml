@@ -11,6 +11,11 @@ on:
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
     inputs:
+      deploy:
+        description: 'Upload to Play and update the release manifest. Set false to build and test only.'
+        type: boolean
+        default: true
+
       track:
         description: 'Define PlayStore track name'
         required: true
@@ -182,6 +187,7 @@ jobs:
 
   deploy:
     needs: [test, build-release]
+    if: ${{ inputs.deploy }}
     runs-on: ubuntu-24.04 # ruby/setup-ruby has no Ruby 2.7 build for ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
