@@ -80,7 +80,9 @@ fun SubmenuDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-        containerColor = CodeTheme.colors.brandLight,
+        // brandLight is #303031 in both appearances, so a menu drawn in the light scheme put dark
+        // text on it; this role follows the appearance.
+        containerColor = CodeTheme.colors.surfaceContainerHigh,
         shape = CodeTheme.shapes.extraLarge,
         offset = offset,
         // The popup reads dismissOnBackPress only when it opens, so it never sees the submenu open.
