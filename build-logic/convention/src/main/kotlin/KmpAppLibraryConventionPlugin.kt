@@ -1,5 +1,7 @@
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import com.getcode.buildlogic.robolectric.useGradleResolvedRobolectricSdks
+import com.getcode.buildlogic.testsources.KMP_HOST_TEST_SOURCE_DIRS
+import com.getcode.buildlogic.testsources.hasTestSources
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalogsExtension
@@ -30,7 +32,8 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
  *
  * and declares:
  *   - `android` -- compileSdk and minSdk from the version catalog, host tests enabled with the same
- *     options `flipcash.android.library` sets on unit tests
+ *     options `flipcash.android.library` sets on unit tests (only when the module has
+ *     `androidHostTest`, `androidUnitTest` or `commonTest` sources)
  *   - `jvm` -- the desktop client
  *
  * The AGP KMP library target is single-variant: it has no `buildTypes` and no `BuildConfig`, so a
@@ -64,6 +67,9 @@ class KmpAppLibraryConventionPlugin : Plugin<Project> {
             val compileSdkMinorVersion = libs.findVersion("android-compileSdkMinor").get().requiredVersion.toInt()
             val minSdkVersion = libs.findVersion("android-minSdk").get().requiredVersion.toInt()
             val javaVersion = libs.findVersion("android-java").get().requiredVersion
+            // A module without host-test sources gets no host test, so `flipcashTestDebug` skips the
+            // empty testAndroidHostTest pipeline. settings.gradle.kts leaves it out of that task.
+            val hasHostTests = hasTestSources(KMP_HOST_TEST_SOURCE_DIRS)
 
             extensions.configure<KotlinMultiplatformExtension> {
                 jvmToolchain {
@@ -89,9 +95,11 @@ class KmpAppLibraryConventionPlugin : Plugin<Project> {
                     // Hilt's KSP processors emit Java (factories, hilt_aggregated_deps), which the
                     // KMP Android target only compiles when Java compilation is enabled.
                     withJava()
-                    withHostTestBuilder {}.configure {
-                        isReturnDefaultValues = true
-                        isIncludeAndroidResources = true
+                    if (hasHostTests) {
+                        withHostTestBuilder {}.configure {
+                            isReturnDefaultValues = true
+                            isIncludeAndroidResources = true
+                        }
                     }
                     compilerOptions {
                         jvmTarget.set(JvmTarget.fromTarget(javaVersion))
@@ -136,11 +144,13 @@ class KmpAppLibraryConventionPlugin : Plugin<Project> {
                         implementation(libs.findLibrary("timber").get())
                     }
                 }
-                sourceSets.named("androidHostTest") {
-                    dependencies {
-                        implementation(libs.findLibrary("kotlin-test-junit").get())
-                        // Provides robolectric.properties, which pins the Robolectric SDK level.
-                        implementation(project(":libs:test-utils"))
+                if (hasHostTests) {
+                    sourceSets.named("androidHostTest") {
+                        dependencies {
+                            implementation(libs.findLibrary("kotlin-test-junit").get())
+                            // Provides robolectric.properties, which pins the Robolectric SDK level.
+                            implementation(project(":libs:test-utils"))
+                        }
                     }
                 }
                 sourceSets.named("jvmTest") {

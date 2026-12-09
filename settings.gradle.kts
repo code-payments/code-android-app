@@ -339,6 +339,14 @@ include(
 // `testAndroidHostTest`, not `testDebugUnitTest`, so a module converted in the desktop stack lands
 // here by its layout instead of by an entry in kmpUnitTestModules.
 val kmpLayoutModules = mutableSetOf<String>()
+// Modules with none of the unit-test source sets their plugin compiles. The `flipcash.android.library`
+// and `flipcash.kmp.app.library` conventions turn the unit-test variant off for these, so they have
+// no `testDebugUnitTest` / `testAndroidHostTest` for `flipcashTestDebug` to depend on. The directory
+// lists match `HostTestSources.kt` in build-logic; change them together.
+val androidUnitTestSourceDirs = listOf("test", "testDebug", "testRelease")
+val kmpHostTestSourceDirs = listOf("androidHostTest", "androidUnitTest", "commonTest")
+val noAndroidUnitTestSources = mutableSetOf<String>()
+val noKmpHostTestSources = mutableSetOf<String>()
 val includedProjectPaths = buildList {
     fun collect(descriptor: ProjectDescriptor) {
         val hasBuildScript = descriptor.projectDir.resolve("build.gradle.kts").exists() ||
@@ -350,6 +358,9 @@ val includedProjectPaths = buildList {
             ) {
                 kmpLayoutModules.add(descriptor.path)
             }
+            fun hasAny(dirs: List<String>) = dirs.any { descriptor.projectDir.resolve("src/$it").exists() }
+            if (!hasAny(androidUnitTestSourceDirs)) noAndroidUnitTestSources.add(descriptor.path)
+            if (!hasAny(kmpHostTestSourceDirs)) noKmpHostTestSources.add(descriptor.path)
         }
         descriptor.children.forEach(::collect)
     }
@@ -407,11 +418,12 @@ val noUnitTestModules = setOf(
 val unitTestCandidates = includedProjectPaths.filter { path ->
     unitTestPaths.any { path == it || path.startsWith("$it:") } && path !in noUnitTestModules
 }
-val kmpHostTestModules = unitTestCandidates.filter {
+val kmpModules = unitTestCandidates.filter {
     it in kmpUnitTestModules || (it in kmpLayoutModules && it !in jvmUnitTestModules)
 }
+val kmpHostTestModules = kmpModules.filter { it !in noKmpHostTestSources }
 val androidUnitTestModules = unitTestCandidates.filter {
-    it !in jvmUnitTestModules && it !in kmpHostTestModules
+    it !in jvmUnitTestModules && it !in kmpModules && it !in noAndroidUnitTestSources
 }
 
 // Forced dependency versions for the per-project configuration below. The

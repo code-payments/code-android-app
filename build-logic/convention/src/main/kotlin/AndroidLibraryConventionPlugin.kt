@@ -1,5 +1,6 @@
 import com.android.build.api.dsl.LibraryExtension
 import com.getcode.buildlogic.robolectric.useGradleResolvedRobolectricSdks
+import com.getcode.buildlogic.testsources.disableUnitTestsWithoutSources
 import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
 import org.gradle.api.tasks.testing.Test
@@ -73,6 +74,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
                 maxHeapSize = "2g"
             }
             useGradleResolvedRobolectricSdks()
+            disableUnitTestsWithoutSources()
 
             dependencies {
                 "implementation"(libs.findLibrary("timber").get())
