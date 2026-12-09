@@ -46,7 +46,7 @@ internal fun searchResults(
     val query = state.normalizedQuery ?: return null
     if (!state.isSearching) return null
     val data = state.data
-    val senders = data?.let { GroupListSearch.senders(it.messages) }.orEmpty()
+    val senders = data?.messages?.let { GroupListSearch.senders(it) }.orEmpty()
 
     val chats = GroupListSearch.chats(
         listed = listed,
@@ -64,7 +64,8 @@ internal fun searchResults(
     ).map { ChatResult(it.chat, it.person, GroupListSearch.match(it.person, query)) }
 
     val byId = listed.associateBy { it.chatId }
-    val messages = if (data == null) emptyList() else {
+    // No messages read (not yet, or the read failed): nothing to list, and nothing settles.
+    val messages = if (data == null || data.messages == null) emptyList() else {
         GroupListSearch.listedHits(state.visibleHits, byId.keys).mapNotNull { hit ->
             val chat = byId[hit.chatId] ?: return@mapNotNull null
             val members = data.members[hit.chatId].orEmpty()

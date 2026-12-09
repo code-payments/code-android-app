@@ -142,13 +142,13 @@ class ChatMessageDataSource @Inject constructor(
             .orEmpty()
 
     /**
-     * [getSearchable] over [chatIds] only, the cap applied after the other chats are left out.
+     * [getSearchable] over [chatIds] only, with no cap: every message Search can read in them.
      * Throws when the database isn't open, so a caller can't mistake that for "no messages".
      */
-    suspend fun getSearchableIn(chatIds: List<ChatId>, limit: Int): List<Pair<String, ChatMessage>> {
+    suspend fun getSearchableIn(chatIds: List<ChatId>): List<Pair<String, ChatMessage>> {
         val dao = checkNotNull(db) { "database is not open" }.chatMessageDao()
         if (chatIds.isEmpty()) return emptyList()
-        return dao.getSearchableIn(chatIds.map { it.bytes.toList().hexEncodedString() }, limit)
+        return dao.getSearchableIn(chatIds.map { it.bytes.toList().hexEncodedString() })
             .map { it.chatIdHex to toChatMessage(it) }
     }
 

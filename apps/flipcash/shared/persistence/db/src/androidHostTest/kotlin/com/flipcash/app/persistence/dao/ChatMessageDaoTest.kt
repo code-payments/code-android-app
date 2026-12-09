@@ -1448,4 +1448,18 @@ class ChatMessageDaoTest {
             dao.getUncountedShareIds(CHAT_HEX, SELF_RECEIVER, afterId = 1, throughId = 5).map { it.messageId }.sorted(),
         )
     }
+
+    @Test
+    fun `the Groups search reads every stored message of the chats it asks for, past 5000`() = runTest {
+        val total = 5_100
+        dao.insert((1L..total).map { text(it, "message $it") })
+        dao.insert(text(1, "other chat").copy(chatIdHex = OTHER_HEX))
+
+        val found = dao.getSearchableIn(listOf(CHAT_HEX))
+
+        assertEquals(total, found.size)
+        // Newest first, so the oldest message is last and is still returned.
+        assertEquals(total.toLong(), found.first().messageId)
+        assertEquals(1L, found.last().messageId)
+    }
 }

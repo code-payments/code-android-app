@@ -51,11 +51,12 @@ class GroupListSearchResultsTest {
         data: GroupSearchData? = this.data,
         hits: List<MessageHit> = emptyList(),
         settled: Boolean = true,
+        loaded: Boolean = data?.messages != null,
     ) = GroupListSearchModel.State(
         isSearching = isSearching,
         query = query,
         data = data,
-        hasLoaded = data != null,
+        hasLoaded = loaded,
         hits = hits,
         hitsQuery = if (settled) GroupListSearch.normalize(query) else null,
     )
@@ -127,6 +128,21 @@ class GroupListSearchResultsTest {
 
         val settled = searchResults(state("zzz"), listed, viewer)!!
         assertTrue(settled.showsNoResults)
+    }
+
+    @Test
+    fun `members still match when the messages could not be read, and the search never settles`() {
+        val rosterOnly = GroupSearchData(messages = null, members = data.members, knownName = { null })
+
+        val person = searchResults(state("grace", data = rosterOnly, settled = false), listed, viewer)!!
+        assertEquals(trip, person.chats.single().chat)
+        assertEquals("Grace Hopper", person.chats.single().person)
+        assertTrue(person.messages.isEmpty())
+        assertFalse(person.isSettled)
+
+        val nothing = searchResults(state("zzz", data = rosterOnly, settled = false), listed, viewer)!!
+        assertTrue(nothing.isEmpty)
+        assertFalse(nothing.showsNoResults)
     }
 
     @Test

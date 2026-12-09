@@ -24,6 +24,7 @@ kotlin {
             implementation(project(":services:flipcash"))
             implementation(project(":services:opencode"))
             implementation(project(":libs:coroutines"))
+            implementation(project(":libs:logging"))
             implementation(project(":ui:components"))
             implementation(project(":ui:core"))
             implementation(project(":ui:navigation"))

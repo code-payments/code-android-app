@@ -3,6 +3,7 @@ package com.flipcash.app.tipping.internal.search
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
 import com.getcode.opencode.model.core.ID
+import com.getcode.utils.trace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -19,13 +20,18 @@ import javax.inject.Inject
 
 /** What one read of the stored messages and members brings back. */
 internal class GroupSearchData(
-    val messages: List<StoredMessage>,
+    /** Null when the messages could not be read: the members still match, but nothing settles. */
+    val messages: List<StoredMessage>?,
     val members: Map<ChatId, List<ChatMember>>,
     /** A name known for [ID] from outside the chat's roster (a sender's profile), or null. */
     val knownName: (ID) -> String?,
 )
 
-/** Where the search reads from. Throws when it can't: a failed read must never look like an empty one. */
+/**
+ * Where the search reads from. A read that can't get the members throws, and one that gets them but
+ * not the messages says so with null [GroupSearchData.messages]: a failed read must never look like
+ * an empty one.
+ */
 internal fun interface GroupSearchSource {
     suspend fun read(listed: List<ChatId>): GroupSearchData
 }
@@ -95,9 +101,10 @@ class GroupListSearchModel internal constructor(
     }
 
     /**
-     * The field took focus: reads the stored messages for [listed] chats, every time, unless a
-     * read is already running. A failure leaves the model as it was, so a first failed read stays
-     * unsettled and a later one keeps the messages already held.
+     * The field took focus: reads the stored messages and members for [listed] chats, every time,
+     * unless a read is already running. A first read that fails to get the messages keeps the members
+     * it got, so people still match, and stays unsettled; a later one keeps the messages already held.
+     * Either failure is logged and reported.
      */
     fun focused(listed: List<ChatId>, inviteLinkLabel: String) {
         val scope = scope ?: return
@@ -109,9 +116,19 @@ class GroupListSearchModel internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                reportSearchReadFailure(e)
                 return@launch
             }
-            _state.update { if (it.isSearching) it.copy(data = data, hasLoaded = true) else it }
+            _state.update { state ->
+                val held = state.data?.takeIf { state.hasLoaded }
+                when {
+                    !state.isSearching -> state
+                    data.messages != null -> state.copy(data = data, hasLoaded = true)
+                    // The messages failed: keep the ones held, with the roster just read.
+                    held != null -> state.copy(data = GroupSearchData(held.messages, data.members, data.knownName))
+                    else -> state.copy(data = data)
+                }
+            }
             scan(delayMs = 0)
         }
     }
@@ -131,9 +148,9 @@ class GroupListSearchModel internal constructor(
         }
         scanning = scope.launch {
             delay(delayMs)
-            val data = _state.value.data ?: return@launch
+            val messages = _state.value.data?.messages ?: return@launch
             val hits = withContext(worker ?: Dispatchers.Default) {
-                GroupListSearch.hits(data.messages, query, inviteLinkLabel)
+                GroupListSearch.hits(messages, query, inviteLinkLabel)
             }
             _state.update { if (it.normalizedQuery == query) it.copy(hits = hits, hitsQuery = query) else it }
         }
@@ -143,3 +160,7 @@ class GroupListSearchModel internal constructor(
         const val QUERY_DEBOUNCE_MS = 150L
     }
 }
+
+/** Logs and reports a read that failed. Nothing tells the user: the search just stays unsettled. */
+internal fun reportSearchReadFailure(error: Throwable) =
+    trace("Failed to load messages for group list search", tag = "GroupListSearch", error = error)

@@ -1,6 +1,7 @@
 package com.flipcash.app.tipping.internal.search
 
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.MessageContent
 import kotlinx.coroutines.CompletableDeferred
@@ -14,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -81,6 +83,41 @@ class GroupListSearchModelTest {
         advanceUntilIdle()
         assertFalse(model.state.value.hasLoaded)
         assertFalse(model.state.value.isSettled)
+    }
+
+    @Test
+    fun `a first read that gets the members but not the messages keeps them and stays unsettled`() = runTest {
+        val roster = mapOf(chat to emptyList<ChatMember>())
+        val model = model { GroupSearchData(messages = null, members = roster, knownName = { null }) }
+        model.focused(listOf(chat), "Invite link")
+        model.updateQuery("trail")
+        advanceUntilIdle()
+
+        val state = model.state.value
+        assertEquals(roster, state.data?.members)
+        assertNull(state.data?.messages)
+        assertFalse(state.hasLoaded)
+        assertFalse(state.isSettled)
+        assertTrue(state.visibleHits.isEmpty())
+    }
+
+    @Test
+    fun `a later read that fails to get the messages keeps the ones held and takes the new members`() = runTest {
+        var calls = 0
+        val roster = mapOf(chat to emptyList<ChatMember>())
+        val model = model {
+            if (calls++ == 0) data("trailhead")
+            else GroupSearchData(messages = null, members = roster, knownName = { null })
+        }
+        model.focused(listOf(chat), "Invite link")
+        model.updateQuery("trail")
+        advanceUntilIdle()
+
+        model.focused(listOf(chat), "Invite link")
+        advanceUntilIdle()
+        assertTrue(model.state.value.isSettled)
+        assertEquals(1, model.state.value.visibleHits.size)
+        assertEquals(roster, model.state.value.data?.members)
     }
 
     @Test
