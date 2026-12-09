@@ -150,6 +150,7 @@ import com.flipcash.shared.chat.models.paysRequestShare
 import com.flipcash.shared.chat.PaymentRequests
 import com.getcode.utils.base58
 import com.flipcash.app.messenger.internal.request.RequestEvent
+import com.flipcash.app.messenger.internal.request.counterpartFirstName
 import com.flipcash.app.messenger.internal.request.eventsBetween
 import com.flipcash.app.messenger.internal.request.requestEvents
 import com.flipcash.app.messenger.internal.request.toNotices
@@ -710,6 +711,15 @@ internal class ChatViewModel @AssistedInject constructor(
         val sendsToMembers: Boolean
             get() = chatType == ChatType.GROUP && (subject as? ChatSubject.Group)?.isPrivate == true
 
+        /**
+         * "$" offers Request and Send in this chat: a tip DM (type `DM`) that exists and encrypts.
+         * Its Send row keeps the tip flow. A contact DM is end of life and keeps going straight to
+         * send, as does anything that can't carry the encrypted request widget. Sibling of
+         * [sendsToMembers], which is group-only.
+         */
+        val offersDmRequest: Boolean
+            get() = chatType == ChatType.TIP_DM && chatId != null && isEncrypted
+
         /** Who Select People lists: the roster, or what this device knows of it, less the viewer. */
         val groupSendCandidates: List<ChatMember>
             get() = groupSend?.candidates(members.ifEmpty { knownMembers }).orEmpty()
@@ -1147,6 +1157,9 @@ internal class ChatViewModel @AssistedInject constructor(
         data class NavigateToAmountEntry(val toMembers: Boolean) : Event
         /** Request Money history, for a private group. */
         data object NavigateToRequestMoney : Event
+
+        /** Pay Another Way on a DM request: the draft goes in this chat's composer if it is empty. */
+        data class PrefillComposer(val text: String) : Event
 
         data object PresentDepositOptions : Event
         data class OpenScreen(val route: AppRoute, val asSheet: Boolean = false): Event
@@ -3361,6 +3374,15 @@ internal class ChatViewModel @AssistedInject constructor(
             .flowOn(Dispatchers.Main.immediate)
             .launchIn(viewModelScope)
 
+        eventFlow.filterIsInstance<Event.PrefillComposer>()
+            .onEach { event ->
+                // A draft the viewer already typed here wins, as it does for a Pay Another Way DM.
+                val input = stateFlow.value.chatInputState
+                if (input.text.isBlank()) input.setTextAndPlaceCursorAtEnd(event.text)
+            }
+            .flowOn(Dispatchers.Main.immediate)
+            .launchIn(viewModelScope)
+
         eventFlow.filterIsInstance<Event.SubmitEdit>()
             .onEach {
                 val editing = stateFlow.value.editing ?: return@onEach
@@ -4101,7 +4123,12 @@ internal class ChatViewModel @AssistedInject constructor(
             .onEach {
                 // A private group can also ask its members for money, so the button offers both.
                 // Only sending spends anything, so only sending runs the balance gate.
-                if (stateFlow.value.sendsToMembers) presentMoneyActions() else startSend()
+                val state = stateFlow.value
+                when {
+                    state.sendsToMembers -> presentMoneyActions()
+                    state.offersDmRequest -> presentDmMoneyActions(dmCounterpartFirstName())
+                    else -> startSend()
+                }
             }.launchIn(viewModelScope)
 
         observeGroupSend()
@@ -4342,6 +4369,38 @@ internal class ChatViewModel @AssistedInject constructor(
                 bottomBarCardAction(
                     title = resources.getString(R.string.action_sendMoney),
                     subtitle = resources.getString(R.string.subtitle_sendMoney_group),
+                    iconRes = R.drawable.ic_menu_withdraw,
+                    testTag = "money_action_send",
+                    onClick = { viewModelScope.launch { startSend() } },
+                ),
+            ),
+        )
+    }
+
+    /** The counterpart's first name for the DM sheet's and the request flow's copy. */
+    fun dmCounterpartFirstName(): String = counterpartFirstName(
+        name = stateFlow.value.participant?.name,
+        fallbackName = resources.getString(R.string.title_unnamedUser),
+    )
+
+    /**
+     * Request Money, then Send Money, for a tip DM (DM requests spec, Q1-A): the same two cards
+     * as the group sheet, with the counterpart's first name in each subtitle.
+     */
+    private fun presentDmMoneyActions(firstName: String) {
+        BottomBarManager.showMessage(
+            title = "",
+            actions = listOf(
+                bottomBarCardAction(
+                    title = resources.getString(R.string.action_requestMoney),
+                    subtitle = resources.getString(R.string.subtitle_requestMoney_dm, firstName),
+                    iconRes = R.drawable.ic_menu_deposit,
+                    testTag = "money_action_request",
+                    onClick = { dispatchEvent(Event.NavigateToRequestMoney) },
+                ),
+                bottomBarCardAction(
+                    title = resources.getString(R.string.action_sendMoney),
+                    subtitle = resources.getString(R.string.subtitle_sendMoney_dm, firstName),
                     iconRes = R.drawable.ic_menu_withdraw,
                     testTag = "money_action_send",
                     onClick = { viewModelScope.launch { startSend() } },
@@ -4945,6 +5004,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 is Event.RetryMessage,
                 is Event.NavigateToAmountEntry,
                 Event.NavigateToRequestMoney,
+                is Event.PrefillComposer,
                 is Event.PresentDepositOptions,
                 is Event.OpenScreen,
                 is Event.MentionTapped,

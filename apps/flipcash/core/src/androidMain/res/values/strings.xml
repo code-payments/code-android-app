@@ -61,6 +61,8 @@
     <string name="error_title_sendLimitReached">Transaction Limit Reached</string>
     <string name="error_description_sendLimitReached">Flipcash is designed for small, every day transactions. Send limits reset daily</string>
 
+    <string name="error_title_generic">Something Went Wrong</string>
+    <string name="error_description_generic">Please try again later</string>
     <string name="error_title_failedToCreateGiftCard">Something Went Wrong</string>
     <string name="error_description_failedToCreateGiftCard">Please try again later</string>
 
@@ -1157,6 +1159,14 @@
     <string name="label_requestEachAmount">%1$s each</string>
     <string name="label_collectionPaid">%1$s paid</string>
     <string name="label_collectionHeader">%1$s paid · %2$s each</string>
+    <!-- A request in a 1:1 DM has one payer (DM requests spec, Q1-A, Q2-A, Q3-A). -->
+    <string name="label_dmRequest_notPaid">Not paid yet</string>
+    <string name="label_dmRequest_paid">Paid</string>
+    <string name="subtitle_requestMoney_dm">Ask %1$s to pay you</string>
+    <string name="subtitle_sendMoney_dm">Send money to %1$s</string>
+    <string name="title_requestAmount">Request Amount</string>
+    <string name="title_requestConfirm_dm">Request %1$s from %2$s?</string>
+    <string name="error_description_requestDenied_dm">You can\'t request money in this chat.</string>
     <string name="label_requestNoPayments">No payments yet</string>
     <string name="label_requestCompleted">✓ %1$s paid</string>
     <string name="title_amountPerPerson">Amount Per Person</string>

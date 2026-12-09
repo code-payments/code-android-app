@@ -8,7 +8,10 @@ import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.IdempotencyKey
+import com.flipcash.features.messenger.R
+import com.flipcash.services.models.CreatePaymentRequestError
 import com.flipcash.services.models.paymentrequest.NewCollectionRequest
+import com.flipcash.services.models.paymentrequest.NewDmCollectionRequest
 import com.flipcash.services.models.paymentrequest.NewPaymentRequest
 import com.flipcash.services.models.paymentrequest.NewSplitRequest
 import com.flipcash.services.user.UserManager
@@ -187,5 +190,132 @@ class RequestMoneyCollectionTest {
 
         coVerify(exactly = 1) { requests.create(any(), any()) }
         coVerify(exactly = 2) { chatCoordinator.sendPaymentRequest(chatId, any()) }
+    }
+
+    // T1 to T6, T14, T15, T17 and T18: a DM's request is a one-payer collection whatever the
+    // Group Money flag says, straight to amount entry, with payer count 1.
+
+    @Test
+    fun `a DM opens straight to amount entry without reading history or the roster`() {
+        val vm = viewModel()
+
+        vm.open(chatId, collections = false, counterpartName = "Sam")
+
+        assertEquals(RequestMoneyViewModel.Stage.Amount, vm.state.value.stage)
+        assertEquals("Sam", vm.state.value.counterpartName)
+        coVerify(exactly = 0) { requests.resolvedPage(any(), any()) }
+        coVerify(exactly = 0) { rosters.load(any()) }
+    }
+
+    @Test
+    fun `Next in a DM opens the confirm sheet for the amount entered`() {
+        val vm = viewModel()
+        vm.open(chatId, counterpartName = "Sam")
+
+        vm.enter(10)
+
+        assertEquals(RequestMoneyViewModel.Sheet.Confirm, vm.state.value.sheet)
+        assertEquals(ten, vm.state.value.collection?.amount)
+    }
+
+    @Test
+    fun `Send Request in a DM creates the dm arm with the amount, and counts one payer`() {
+        val vm = viewModel()
+        vm.open(chatId, counterpartName = "Sam")
+        vm.enter(10)
+
+        vm.send()
+
+        assertEquals(listOf<NewPaymentRequest>(NewDmCollectionRequest(chatId, ten)), sent)
+        coVerify(exactly = 0) { crypto.sealPaymentRequestText(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { chatCoordinator.sendPaymentRequest(chatId, any()) }
+        assertEquals(
+            listOf(PaymentRequestEvents.created(1, AnalyticsState.SUCCESS, null, null)),
+            analytics.events,
+        )
+    }
+
+    @Test
+    fun `a DM retry after a failed create reuses the key, and one after a failed message does not create again`() {
+        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.failure(IllegalStateException("offline"))
+        val vm = viewModel()
+        vm.open(chatId, counterpartName = "Sam")
+        vm.enter(10)
+
+        vm.send()
+        vm.enter(10)
+        vm.send()
+
+        assertContentEquals(keys[0].bytes, keys[1].bytes)
+
+        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.success(mockk(relaxed = true))
+        vm.send()
+        vm.send()
+
+        coVerify(exactly = 3) { requests.create(any(), any()) }
+        coVerify(exactly = 2) { chatCoordinator.sendPaymentRequest(chatId, any()) }
+    }
+
+    @Test
+    fun `DENIED in a DM says so in the DM wording and tracks a failure with payer count 1`() {
+        coEvery { requests.create(any(), any()) } returns Result.failure(CreatePaymentRequestError.Denied())
+        val vm = viewModel()
+        vm.open(chatId, counterpartName = "Sam")
+        vm.enter(10)
+
+        vm.send()
+
+        io.mockk.verify { resources.getString(R.string.error_description_requestDenied_dm) }
+        coVerify(exactly = 0) { chatCoordinator.sendPaymentRequest(any(), any()) }
+        assertEquals(1, analytics.events.size)
+    }
+
+    private fun dmCreateFails(error: Throwable) {
+        coEvery { requests.create(any(), any()) } returns Result.failure(error)
+        val vm = viewModel()
+        vm.open(chatId, counterpartName = "Sam")
+        vm.enter(10)
+        vm.send()
+    }
+
+    @Test
+    fun `results a DM request cannot produce show the generic error, not the network alert or group copy`() {
+        listOf(
+            CreatePaymentRequestError.InvalidAmount(),
+            CreatePaymentRequestError.ChatNotSupported(),
+            CreatePaymentRequestError.EncryptionNotAllowed(),
+            CreatePaymentRequestError.EncryptionRequired(),
+            CreatePaymentRequestError.InvalidEndsAt(),
+            CreatePaymentRequestError.InvalidShares(),
+            CreatePaymentRequestError.Unrecognized(),
+        ).forEach { error ->
+            io.mockk.clearMocks(resources, answers = false)
+            dmCreateFails(error)
+
+            io.mockk.verify { resources.getString(com.flipcash.core.R.string.error_title_generic) }
+            io.mockk.verify { resources.getString(com.flipcash.core.R.string.error_description_generic) }
+            io.mockk.verify(exactly = 0) { resources.getString(com.flipcash.core.R.string.error_description_noInternet) }
+            io.mockk.verify(exactly = 0) { resources.getString(R.string.error_description_requestEndsAt) }
+            io.mockk.verify(exactly = 0) { resources.getString(R.string.error_description_requestShares) }
+        }
+    }
+
+    @Test
+    fun `a network failure in a DM request still shows the network alert`() {
+        dmCreateFails(IllegalStateException("offline"))
+
+        io.mockk.verify { resources.getString(com.flipcash.core.R.string.error_description_noInternet) }
+        io.mockk.verify(exactly = 0) { resources.getString(com.flipcash.core.R.string.error_description_generic) }
+    }
+
+    @Test
+    fun `a group still shows its deadline and roster copy`() {
+        coEvery { requests.create(any(), any()) } returns Result.failure(CreatePaymentRequestError.InvalidEndsAt())
+        val vm = viewModel()
+        vm.open(chatId, collections = true)
+        vm.enter(10)
+        vm.send()
+
+        io.mockk.verify { resources.getString(R.string.error_description_requestEndsAt) }
     }
 }

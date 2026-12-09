@@ -96,13 +96,15 @@ internal fun RequestMoneyScreen(
     resultStateRegistry: NavResultStateRegistry,
     onClose: () -> Unit,
     onOpenScreen: (AppRoute) -> Unit,
+    // The counterpart's first name when this is a tip DM; the flow is then a one-payer request.
+    counterpartName: String? = null,
 ) {
     // Read here, not inside an entry: an entry's hiltViewModel would be scoped to that step.
     val viewModel = hiltViewModel<RequestMoneyViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
     // Group Money's flag: Request Money creates a collection, starting at Amount Per Person.
     val collections = LocalNavBarShell.current == NavBarShell.GroupMoney
-    LaunchedEffect(chatId) { viewModel.open(chatId, collections) }
+    LaunchedEffect(chatId) { viewModel.open(chatId, collections, counterpartName) }
     LaunchedEffect(viewModel) {
         viewModel.effectFlow.collect { effect ->
             when (effect) {
@@ -148,7 +150,10 @@ internal fun RequestMoneyScreen(
                     largeHeader = true,
                     appBar = {
                         AppBarWithTitle(
-                            title = stringResource(R.string.title_amountPerPerson),
+                            title = stringResource(
+                                if (state.counterpartName != null) R.string.title_requestAmount
+                                else R.string.title_amountPerPerson,
+                            ),
                             titleAlignment = Alignment.CenterHorizontally,
                             onBackIconClicked = back,
                         )
@@ -249,8 +254,15 @@ private fun RequestSheets(state: RequestMoneyViewModel.State, viewModel: Request
             )
         }
         RequestMoneyViewModel.Sheet.Confirm -> ConfirmSendSheet(
-            title = state.collection?.let { stringResource(R.string.title_requestEachConfirm, it.amount.text()) }
-                ?: stringResource(R.string.title_sendRequestConfirm),
+            title = state.collection?.let {
+                if (state.counterpartName != null) {
+                    stringResource(R.string.title_requestConfirm_dm, it.amount.text(), state.counterpartName)
+                } else {
+                    stringResource(R.string.title_requestEachConfirm, it.amount.text())
+                }
+            } ?: stringResource(R.string.title_sendRequestConfirm),
+            // The group copy tells the sender nobody is asked in advance; a DM asks one person.
+            showDescription = state.counterpartName == null,
             sending = state.sendProgress.loading,
             onSend = viewModel::send,
             onDismiss = viewModel::dismissSheet,
@@ -548,7 +560,13 @@ private fun RequestNameContent(initial: String, placeholder: String, onBack: () 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConfirmSendSheet(title: String, sending: Boolean, onSend: () -> Unit, onDismiss: () -> Unit) {
+private fun ConfirmSendSheet(
+    title: String,
+    showDescription: Boolean,
+    sending: Boolean,
+    onSend: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { !sending },
@@ -571,11 +589,13 @@ private fun ConfirmSendSheet(title: String, sending: Boolean, onSend: () -> Unit
                 style = CodeTheme.typography.screenTitle,
                 color = CodeTheme.colors.textMain,
             )
-            Text(
-                text = stringResource(R.string.description_sendRequestConfirm),
-                style = CodeTheme.typography.textMedium,
-                color = CodeTheme.colors.textSecondary,
-            )
+            if (showDescription) {
+                Text(
+                    text = stringResource(R.string.description_sendRequestConfirm),
+                    style = CodeTheme.typography.textMedium,
+                    color = CodeTheme.colors.textSecondary,
+                )
+            }
             FlipcashButton(
                 modifier = Modifier.fillMaxWidth().testTag("request_confirm_send"),
                 text = stringResource(R.string.action_sendRequest),

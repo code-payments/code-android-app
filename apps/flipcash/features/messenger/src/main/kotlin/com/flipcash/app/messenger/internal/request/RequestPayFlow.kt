@@ -26,6 +26,7 @@ import com.flipcash.app.core.tokens.brandedName
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.amountEach
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingError
 import com.flipcash.shared.payments.request.CollectionTopUp
@@ -123,6 +124,11 @@ internal class RequestPayFlow(
     private val payAnotherWayRoute: suspend (AppRoute.Messaging.PendingDm) -> AppRoute = { it },
     /** The requester's display name, for the DM the send-limit alert's Pay Another Way opens. */
     private val requesterName: (ID) -> String = { "" },
+    /**
+     * Pay Another Way on a DM request: the draft goes in that chat's composer. No chat is opened or
+     * created, since the request already lives in the DM with the requester.
+     */
+    private val composeDraft: (String) -> Unit = {},
 ) {
     data class State(
         val requestId: ID? = null,
@@ -966,7 +972,12 @@ internal class RequestPayFlow(
     private fun openPayAnotherWay(request: PaymentRequest?, recipientName: String) {
         // Read before dismiss() drops the request.
         val dm = request?.let { PayAnotherWay.dm(it, recipientName) }
+        val draft = request?.takeIf { it.isDm }?.collection?.amountEach?.let(PayAnotherWay::draft)
         dismiss()
+        if (draft != null) {
+            composeDraft(draft)
+            return
+        }
         if (dm == null) return
         scope.launch { openScreen(payAnotherWayRoute(dm)) }
     }

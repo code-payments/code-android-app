@@ -16,6 +16,7 @@ import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.IdempotencyKey
 import com.flipcash.services.models.paymentrequest.NewCollectionRequest
+import com.flipcash.services.models.paymentrequest.NewDmCollectionRequest
 import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.amountentry.AmountEntryDelegate
@@ -88,6 +89,11 @@ internal class RequestMoneyViewModel @Inject constructor(
          * and Send Request creates a collection. There is no History, Summary, People or Name.
          */
         val collections: Boolean = false,
+        /**
+         * The counterpart's first name when the chat is a tip DM. The flow is then a collection
+         * for one payer whatever Group Money says: straight to amount entry, a DM request, the DM copy.
+         */
+        val counterpartName: String? = null,
         val collection: CollectionDraft? = null,
         val sendProgress: LoadingSuccessState = LoadingSuccessState(),
         val previousToken: PagingToken? = null,
@@ -150,8 +156,16 @@ internal class RequestMoneyViewModel @Inject constructor(
      * [collections] is Group Money's flag: the flow starts at Amount Per Person and creates a
      * collection, with no request list to load.
      */
-    fun open(chatId: ChatId, collections: Boolean = false) {
+    fun open(chatId: ChatId, collections: Boolean = false, counterpartName: String? = null) {
         if (_state.value.chatId == chatId) return
+        if (counterpartName != null) {
+            // A tip DM: one payer, so no history, people or deadline; it never reads the flag.
+            amountDelegate.reset()
+            _state.update {
+                it.copy(chatId = chatId, collections = true, counterpartName = counterpartName, stage = Stage.Amount)
+            }
+            return
+        }
         if (collections) {
             amountDelegate.reset()
             _state.update { it.copy(chatId = chatId, collections = true, stage = Stage.Amount) }
@@ -322,10 +336,15 @@ internal class RequestMoneyViewModel @Inject constructor(
         _state.update { it.copy(sendProgress = LoadingSuccessState(loading = true)) }
         viewModelScope.launch {
             val requestId = collection.createdRequestId ?: run {
-                val created = requests.create(NewCollectionRequest(chatId, collection.amount), collection.idempotencyKey)
-                    .getOrElse { return@launch failed(it, chatId, COLLECTION_PAYER_COUNT, null) }
-                // Nobody is asked in advance and there is no total, so the event carries neither.
-                analytics.track(PaymentRequestEvents.created(COLLECTION_PAYER_COUNT, AnalyticsState.SUCCESS, null, null))
+                // A DM request asks the one person on the other end; a group's asks nobody in advance.
+                val dm = s.counterpartName != null
+                val payerCount = if (dm) DM_PAYER_COUNT else COLLECTION_PAYER_COUNT
+                val request = if (dm) NewDmCollectionRequest(chatId, collection.amount)
+                else NewCollectionRequest(chatId, collection.amount)
+                val created = requests.create(request, collection.idempotencyKey)
+                    .getOrElse { return@launch failed(it, chatId, payerCount, null) }
+                // There is no total, so the event carries none.
+                analytics.track(PaymentRequestEvents.created(payerCount, AnalyticsState.SUCCESS, null, null))
                 created.id
             }
             _state.update { it.copy(collection = it.collection?.copy(createdRequestId = requestId)) }
@@ -363,10 +382,18 @@ internal class RequestMoneyViewModel @Inject constructor(
     private suspend fun failed(error: Throwable, chatId: ChatId, payerCount: Int, total: Fiat?) {
         analytics.track(PaymentRequestEvents.created(payerCount, AnalyticsState.FAILURE, total?.analytics, error.analytics))
         _state.update { it.copy(sheet = Sheet.None, sendProgress = LoadingSuccessState()) }
-        val message = when (error) {
-            is CreatePaymentRequestError.Denied -> R.string.error_description_requestDenied
-            is CreatePaymentRequestError.InvalidEndsAt -> R.string.error_description_requestEndsAt
-            is CreatePaymentRequestError.InvalidShares -> {
+        val dm = _state.value.counterpartName != null
+        val message = when {
+            error is CreatePaymentRequestError.Denied ->
+                if (dm) R.string.error_description_requestDenied_dm
+                else R.string.error_description_requestDenied
+            error is CreatePaymentRequestError.InvalidCurrency -> R.string.error_description_requestCurrency
+            // A DM request is a collection with no deadline, shares or text, and the keypad holds its
+            // amount to the currency's decimals: these results are unreachable there, so they are the
+            // generic error, as on iOS, rather than the group copy for a deadline or a roster.
+            dm && error.isUnreachableForDm() -> return showGenericError(error, chatId)
+            error is CreatePaymentRequestError.InvalidEndsAt -> R.string.error_description_requestEndsAt
+            error is CreatePaymentRequestError.InvalidShares -> {
                 // Select People lists only the reloaded roster, so a member who left can't be
                 // unchecked there; drop them from the draft or every retry names them again.
                 rosters.load(chatId).onSuccess { roster ->
@@ -374,10 +401,9 @@ internal class RequestMoneyViewModel @Inject constructor(
                 }
                 R.string.error_description_requestShares
             }
-            is CreatePaymentRequestError.InvalidCurrency -> R.string.error_description_requestCurrency
+            // Unreachable results from a private group, and network failures: the app's
+            // generic error.
             else -> {
-                // Unreachable results from a private group, and network failures: the app's
-                // generic error.
                 trace(tag = "RequestMoney", message = "create failed: ${error::class.simpleName}", error = error)
                 return ErrorUtils.showNetworkError(resources)
             }
@@ -385,6 +411,24 @@ internal class RequestMoneyViewModel @Inject constructor(
         BottomBarManager.showError(
             title = resources.getString(R.string.error_title_cantSendRequest),
             message = resources.getString(message),
+        )
+    }
+
+    /** Results a DM request can't produce, or that name a feature it doesn't have. */
+    private fun Throwable.isUnreachableForDm() = this is CreatePaymentRequestError.InvalidAmount ||
+        this is CreatePaymentRequestError.ChatNotSupported ||
+        this is CreatePaymentRequestError.EncryptionNotAllowed ||
+        this is CreatePaymentRequestError.EncryptionRequired ||
+        this is CreatePaymentRequestError.TextModerated ||
+        this is CreatePaymentRequestError.InvalidEndsAt ||
+        this is CreatePaymentRequestError.InvalidShares ||
+        this is CreatePaymentRequestError.Unrecognized
+
+    private fun showGenericError(error: Throwable, chatId: ChatId) {
+        trace(tag = "RequestMoney", message = "DM create refused: ${error::class.simpleName} in $chatId", error = error)
+        BottomBarManager.showError(
+            title = resources.getString(R.string.error_title_generic),
+            message = resources.getString(R.string.error_description_generic),
         )
     }
 
@@ -398,5 +442,8 @@ internal class RequestMoneyViewModel @Inject constructor(
 
         // A collection asks nobody in advance, so its created event counts no payers.
         private const val COLLECTION_PAYER_COUNT = 0
+
+        // A DM request asks exactly one person.
+        private const val DM_PAYER_COUNT = 1
     }
 }

@@ -313,9 +313,12 @@ fun MessageContent.previewText(
         // Who sent it and its title; a title that can't be opened drops the "for" part. A
         // collection has no title, so what each member pays stands in for it.
         is WidgetContent.PaymentRequest -> paymentRequests[widget.id]?.let { request ->
-            val each = request.collection?.amountEach?.takeIf { collections }?.let { amount ->
+            // A DM request has one payer, so it reads "$10", with no "each", and previews whatever
+            // the Group Money flag says.
+            val each = request.collection?.amountEach?.takeIf { collections || request.isDm }?.let { amount ->
                 val shown = (exchange?.let { amount.forViewer(it.preferredRate, it.rates()) } ?: amount)
-                resources.getString(Res.string.label_requestEachAmount, shown.formatted(Fiat.FormattingRule.Truncated))
+                val text = shown.formatted(Fiat.FormattingRule.Truncated)
+                if (request.isDm) text else resources.getString(Res.string.label_requestEachAmount, text)
             }
             val title = each ?: (request.split?.text as? PaymentRequestText.Plain)?.title?.takeIf { it.isNotBlank() }
             when {

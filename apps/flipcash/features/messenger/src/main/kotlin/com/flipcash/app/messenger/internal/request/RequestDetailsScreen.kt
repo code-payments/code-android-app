@@ -98,6 +98,8 @@ internal fun RequestDetailsScreen(
     onBack: () -> Unit,
     onOpenScreen: (AppRoute) -> Unit,
     pushed: Boolean = false,
+    // Pay Another Way on a DM request: close this screen and put the text in the DM's composer.
+    onComposeDraft: (String) -> Unit = {},
 ) {
     val viewModel = hiltViewModel<RequestDetailsViewModel>()
     val navigator = LocalCodeNavigator.current
@@ -115,6 +117,7 @@ internal fun RequestDetailsScreen(
         viewModel.effectFlow.collect { effect ->
             when (effect) {
                 is RequestDetailsViewModel.Effect.OpenScreen -> onOpenScreen(effect.route)
+                is RequestDetailsViewModel.Effect.ComposeDraft -> onComposeDraft(effect.text)
                 is RequestDetailsViewModel.Effect.Verify -> navigator.navigateForResult<VerificationResult>(effect.route) { result ->
                     viewModel.onVerified(
                         result is NavResultOrCanceled.ReturnValue && result.value is VerificationResult.Success
@@ -409,7 +412,8 @@ private fun CollectionDetailsContent(
 ) {
     val collection = request.collection ?: return
     val each = collection.amountEach ?: return
-    val total = request.collectionPaid ?: return
+    // A DM request has one payer and never completes, so its header is the amount alone.
+    val total = if (request.isDm) null else request.collectionPaid ?: return
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -424,11 +428,15 @@ private fun CollectionDetailsContent(
         ) {
             RequestedBy(request, members[request.creator], viewerId)
             Text(
-                text = stringResource(
-                    R.string.label_collectionHeader,
-                    total.inDisplayCurrency().collectionText(),
-                    each.inDisplayCurrency().collectionText(),
-                ),
+                text = if (total == null) {
+                    each.inDisplayCurrency().collectionText()
+                } else {
+                    stringResource(
+                        R.string.label_collectionHeader,
+                        total.inDisplayCurrency().collectionText(),
+                        each.inDisplayCurrency().collectionText(),
+                    )
+                },
                 style = CodeTheme.typography.displaySmall,
                 color = CodeTheme.colors.textMain,
                 modifier = Modifier.testTag("request_details_header"),

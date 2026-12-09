@@ -2,6 +2,8 @@ package com.flipcash.shared.chat.ui.request
 
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.label_collectionPaid
+import com.flipcash.core.resources.label_dmRequest_notPaid
+import com.flipcash.core.resources.label_dmRequest_paid
 import com.flipcash.core.resources.label_paymentRequest_card
 import com.flipcash.core.resources.label_requestClosed
 import com.flipcash.core.resources.label_requestDaysLeft
@@ -50,6 +52,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.services.models.paymentrequest.StatusLine
 import com.flipcash.services.models.paymentrequest.amountEach
 import com.flipcash.services.models.paymentrequest.collectionPaid
+import com.flipcash.services.models.paymentrequest.dmPaid
 import com.flipcash.services.models.paymentrequest.ViewerStanding
 import com.flipcash.services.models.paymentrequest.statusLine
 import com.getcode.opencode.model.financial.Fiat
@@ -92,6 +95,10 @@ fun StatusLine.text(): String = when (this) {
 /** "$20 paid, $520 requested" for a split; "$20 paid" for a collection, which asks no total. */
 @Composable
 fun PaymentRequest.progressText(): String {
+    // A DM request has one payer: "Paid" or "Not paid yet", never a running total.
+    if (isDm) {
+        return stringResource(if (dmPaid) Res.string.label_dmRequest_paid else Res.string.label_dmRequest_notPaid)
+    }
     collectionPaid?.let { return stringResource(Res.string.label_collectionPaid, it.requestText()) }
     val split = split ?: return ""
     return stringResource(Res.string.label_requestProgress, split.paid.requestText(), split.requested.requestText())
@@ -101,6 +108,8 @@ fun PaymentRequest.progressText(): String {
 @Composable
 fun PaymentRequest.collectionTitle(): String? {
     val each = collection?.amountEach ?: return null
+    // One payer: "$10", with no "each".
+    if (isDm) return each.requestText()
     return stringResource(Res.string.label_requestEachAmount, each.requestText())
 }
 

@@ -8,7 +8,7 @@ import kotlin.time.Instant
 
 /**
  * A payment request: `paymentrequest.v1.PaymentRequestMetadata`, of the kinds the app knows: a
- * split or a collection in a group chat, or a one-payer collection in a contact DM.
+ * split or a collection in a group chat, or a one-payer collection in a DM.
  *
  * [status] is as the server last sent it. Read [resolvedStatus] and [resolvedClosedAt] instead: an
  * OPEN request past its [endsAt] has expired by the clock, which the server never announces.
@@ -292,7 +292,7 @@ fun newerOf(held: PaymentRequest?, incoming: PaymentRequest): PaymentRequest = w
     else -> incoming
 }
 
-/** What a creator sends to open a request in a private group or a contact DM. */
+/** What a creator sends to open a request in a private group or a DM. */
 sealed interface NewPaymentRequest {
     val chatId: ChatId
 }
@@ -321,7 +321,7 @@ data class NewCollectionRequest(
 ) : NewPaymentRequest
 
 /**
- * What a creator sends to open a one-payer collection in a contact DM (`DmPaymentRequest`): the
+ * What a creator sends to open a one-payer collection in a DM (`DmPaymentRequest`): the
  * other member pays [amount] once. It carries no text and no deadline, like [NewCollectionRequest].
  * [amount] is a whole number, at least one, of the currency's smallest unit.
  */

@@ -126,6 +126,9 @@ internal class RequestDetailsViewModel @Inject constructor(
 
         /** The check Coinbase asks for before a top-up: open it for a result and answer [onVerified]. */
         data class Verify(val route: AppRoute.Verification) : Effect
+
+        /** Pay Another Way on a DM request: close details and put [text] in that chat's composer. */
+        data class ComposeDraft(val text: String) : Effect
     }
 
     private val _state = MutableStateFlow(State())
@@ -206,7 +209,9 @@ internal class RequestDetailsViewModel @Inject constructor(
                         )
                     }
                     // A collection's details list its paid payers beside the request.
-                    if (_state.value.collections && details.paymentRequest.collection != null) requests.loadPayers(id)
+                    if ((_state.value.collections || details.paymentRequest.isDm) && details.paymentRequest.collection != null) {
+                        requests.loadPayers(id)
+                    }
                 }
             _now.value = Clock.System.now()
             delay(ChatRequestsViewModel.POLL_INTERVAL)
@@ -227,6 +232,7 @@ internal class RequestDetailsViewModel @Inject constructor(
         analytics = analytics,
         accessKeyBackup = accessKeyBackup,
         openScreen = { route -> effects.trySend(Effect.OpenScreen(route)) },
+        composeDraft = { text -> effects.trySend(Effect.ComposeDraft(text)) },
         verify = { route -> effects.trySend(Effect.Verify(route)) },
         onNothingToPay = {
             _state.update { it.copy(hasPaymentIntent = false, nothingToPay = true) }
@@ -243,7 +249,7 @@ internal class RequestDetailsViewModel @Inject constructor(
     private fun reloadCollectionPayers() {
         val s = _state.value
         val id = s.requestId ?: return
-        if (!s.collections || request.value?.collection == null) return
+        if (!(s.collections || request.value?.isDm == true) || request.value?.collection == null) return
         viewModelScope.launch { requests.loadPayers(id) }
     }
 
@@ -272,7 +278,8 @@ internal class RequestDetailsViewModel @Inject constructor(
 
     /** "Send <share>", or a collection's Pay, which tops up without the sheet when nothing funds it. */
     fun payTapped() {
-        val collections = _state.value.collections
+        // A DM request is always a collection, whatever the Group Money flag says.
+        val collections = _state.value.collections || request.value?.isDm == true
         _state.value.requestId?.let { payFlow.start(it, fund = collections, direct = collections) }
     }
 
@@ -364,11 +371,12 @@ internal fun unpaidShareOf(request: PaymentRequest, viewerId: ID?, now: Instant)
     request.unpaidShareOf(viewerId, now)
 
 /**
- * [request] when Request details shows it by the collection rules: a collection with Group Money on.
- * A split, or anything with the flag off, keeps the shipped screen.
+ * [request] when Request details shows it by the collection rules: a group collection with Group
+ * Money on, or a DM request, which never reads the flag. A split, or anything else with the flag
+ * off, keeps the shipped screen.
  */
 internal fun collectionDetailsOf(request: PaymentRequest, collections: Boolean): PaymentRequest? =
-    request.takeIf { collections && it.collection != null }
+    request.takeIf { (collections || it.isDm) && it.collection != null }
 
 /**
  * What "Pay <amount>" pays on a collection, or null to hide it: the collection is OPEN, the viewer

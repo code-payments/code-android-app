@@ -294,6 +294,7 @@ internal fun chatEntryProvider(
         val dismissSheet = LocalBottomSheetDismissDispatcher.current
         RequestMoneyScreen(
             chatId = step.chatId,
+            counterpartName = step.counterpartName,
             resultStateRegistry = resultStateRegistry,
             onClose = { dismissSheet() },
             onOpenScreen = { route -> navigator.navigate(route) },
@@ -316,6 +317,7 @@ internal fun chatEntryProvider(
         // the sheet is fully up, snap the deck minimized where nobody sees it, so coming back shows
         // the chat with the deck in the app bar and no collapse playing as the sheet leaves.
         val requests = flowSharedViewModel<ChatRequestsViewModel>()
+        val chatViewModel = flowSharedViewModel<ChatViewModel>()
         val overhang = LocalSheetOverhang.current
         LaunchedEffect(requests) {
             snapshotFlow { overhang() }.first { it > 1f }
@@ -327,6 +329,11 @@ internal fun chatEntryProvider(
             requestId = step.requestId,
             onBack = { dismissSheet() },
             onOpenScreen = { route -> navigator.navigate(route) },
+            // Pay Another Way on a DM request: this chat is the DM, so the draft goes in its composer.
+            onComposeDraft = { text ->
+                dismissSheet()
+                chatViewModel.dispatchEvent(ChatViewModel.Event.PrefillComposer(text))
+            },
         )
     }
 
@@ -412,7 +419,10 @@ private fun FlowConversationScreen(
             .filterIsInstance<ChatViewModel.Event.NavigateToRequestMoney>()
             .collect {
                 val chatId = viewModel.stateFlow.value.chatId ?: return@collect
-                keyboard.hideIfVisible { navigator.push(ChatStep.RequestMoney(chatId)) }
+                // A tip DM carries its counterpart's name into the flow; a group has none.
+                val counterpart = viewModel.dmCounterpartFirstName()
+                    .takeIf { viewModel.stateFlow.value.offersDmRequest }
+                keyboard.hideIfVisible { navigator.push(ChatStep.RequestMoney(chatId, counterpart)) }
             }
     }
 

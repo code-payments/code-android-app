@@ -310,6 +310,7 @@ class PaymentMethodGateTest {
                 every { id } returns REQUEST_ID
                 every { collection } returns mockk(relaxed = true)
                 every { groupChatId } returns null
+                every { requestChatId } returns null
             },
         )
         every { payer.onRampIsOff() } returns true
@@ -330,6 +331,7 @@ class PaymentMethodGateTest {
                 every { id } returns REQUEST_ID
                 every { collection } returns mockk(relaxed = true)
                 every { groupChatId } returns null
+                every { requestChatId } returns null
             },
         )
         every { payer.onRampIsOff() } returns true
@@ -364,6 +366,7 @@ class PaymentMethodGateTest {
             every { id } returns REQUEST_ID
             every { collection } returns mockk(relaxed = true)
             every { groupChatId } returns null
+            every { requestChatId } returns null
         },
     )
 
@@ -506,6 +509,7 @@ class PaymentMethodGateTest {
                 every { id } returns REQUEST_ID
                 every { collection } returns mockk(relaxed = true)
                 every { groupChatId } returns null
+                every { requestChatId } returns null
             },
         )
         every { payer.onRampIsOff() } returns true
