@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -194,27 +193,33 @@ class GroupReadyGroupMoneyInviteSpec {
     }
 
     @Test
-    fun `group money $ button takes the wallpaper accent`() {
+    fun `group money $ button wears the Groups +'s accent`() {
         showComposer(NavBarShell.GroupMoney)
 
-        val fill = sendCashFill()
-        val accent = dynamicDarkColorScheme(composeRule.activity).primary
-        assertTrue(close(accent, fill), "\$ fill ${hex(fill)}, wanted ${hex(accent.toArgb())}")
-    }
+        // The Groups tab's + (ChatsAddAction) fills with rememberDynamicAccent: the wallpaper
+        // scheme's primary, with onPrimary on top. The $ must resolve to the same pair.
+        val scheme = dynamicDarkColorScheme(composeRule.activity)
+        val accent = scheme.primary.toArgb()
+        val onAccent = scheme.onPrimary.toArgb()
 
-    /** The $ button's fill, read just inside its leading edge, clear of the glyph and the rim. */
-    private fun sendCashFill(): Int {
-        val bounds = composeRule.onNodeWithTag(SEND_CASH_TAG).fetchSemanticsNode().boundsInRoot
         val root: View = composeRule.activity.findViewById(android.R.id.content)
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
-        return bitmap.getPixel((bounds.left + 8f).roundToInt(), bounds.center.y.roundToInt())
+        val bounds = composeRule.onNodeWithTag(SEND_CASH_TAG).fetchSemanticsNode().boundsInRoot
+
+        // Fill, read just inside the circle's leading edge, clear of the glyph.
+        val fill = bitmap.getPixel((bounds.left + 8f).roundToInt(), bounds.center.y.roundToInt())
+        assertTrue(close(accent, fill), "\$ fill ${hex(fill)}, wanted ${hex(accent)}")
+
+        // Glyph: some pixel inside the circle is drawn in onPrimary.
+        val glyph = (bounds.left.roundToInt() until bounds.right.roundToInt()).any { x ->
+            (bounds.top.roundToInt() until bounds.bottom.roundToInt()).any { y -> close(onAccent, bitmap.getPixel(x, y)) }
+        }
+        assertTrue(glyph, "no \$ glyph pixel near ${hex(onAccent)}")
     }
 
-    private fun close(expected: Color, actual: Int): Boolean {
-        val e = expected.toArgb()
-        return listOf(16, 8, 0).all { shift -> abs((e shr shift and 0xFF) - (actual shr shift and 0xFF)) <= 8 }
-    }
+    private fun close(expected: Int, actual: Int): Boolean =
+        listOf(16, 8, 0).all { shift -> abs((expected shr shift and 0xFF) - (actual shr shift and 0xFF)) <= 8 }
 
     private fun hex(argb: Int) = "#%08X".format(argb)
 

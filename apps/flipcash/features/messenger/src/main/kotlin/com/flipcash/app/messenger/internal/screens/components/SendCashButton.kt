@@ -42,8 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import com.flipcash.app.core.navigation.LocalNavBarShell
-import com.flipcash.app.core.navigation.NavBarShell
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -80,13 +78,13 @@ internal fun RowScope.SendCashButton(
     // A group is condensed too: the group is not one counterparty to "Send $" to.
     val isGroupChat = state.chatType == ChatType.GROUP
     val isTyping = canType || isGroupChat
-    // Group Money's group composer (frames 1-06, 1-08, node 13729:670) fills the condensed "$" with
-    // the device's wallpaper accent (the theme's blue below API 31) and drops the rim: it is the group's one money action.
+    // Beside a composer the "$" is filled exactly as the Groups tab's "+" (ChatsAddAction) is: the
+    // device's wallpaper accent, the theme's blue below API 31. Same call, same fallbacks, so the
+    // two always resolve to the same colours.
     val (accent, onAccent) = rememberDynamicAccent(
         fallbackAccent = CodeTheme.colors.badgeFocus,
         fallbackOnAccent = CodeTheme.colors.onAction,
     )
-    val blue = isTyping && isGroupChat && LocalNavBarShell.current == NavBarShell.GroupMoney
 
     // Colors ease slowly and independently of the width/label so the fill change reads as one calm
     // transition instead of snapping with the resize — but NOT on the first settle. A tip chat opens
@@ -100,8 +98,7 @@ internal fun RowScope.SendCashButton(
         if (hasSettled) tween(durationMillis = 350) else snap()
     val backgroundColor by animateColorAsState(
         targetValue = when {
-            blue -> accent
-            isTyping -> ChatInputDefaults.TonalContainer
+            isTyping -> accent
             else -> CodeTheme.colors.action
         },
         animationSpec = colorSpec,
@@ -109,8 +106,7 @@ internal fun RowScope.SendCashButton(
     )
     val contentColor by animateColorAsState(
         targetValue = when {
-            blue -> onAccent
-            isTyping -> CodeTheme.colors.textMain
+            isTyping -> onAccent
             else -> CodeTheme.colors.textAction
         },
         animationSpec = colorSpec,
