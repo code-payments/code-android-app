@@ -10,6 +10,7 @@ import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.core.dispatchers.TestDispatchers
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.flipcash.app.funding.PurchaseMethodController
+import com.flipcash.app.funding.PurchaseMethodState
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.toMoneyPurpose
 import com.flipcash.app.tokens.WalletRevealCoordinator
@@ -22,12 +23,15 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
@@ -37,8 +41,9 @@ import kotlin.test.assertEquals
 /**
  * Regression coverage for the AddMoneyUX flag removal. That flag was `launched = true`
  * (always on), so the "deposit-first" add-money path is now unconditional: tapping
- * "Add Money" must always route through [PurchaseMethodController.presentDepositOptions]
- * and never fall back to the old currency-discovery route.
+ * "Add Money" routes through [PurchaseMethodController.presentDepositOptions] and never falls
+ * back to the old currency-discovery route. The one exception is the Money tab with the Coinbase
+ * onramp unavailable, which opens Deposit USDC directly.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class BalanceViewModelTest {
@@ -93,10 +98,187 @@ class BalanceViewModelTest {
             assertEquals(listOf(AddMoneyEvents.opened(AddMoneySource.BALANCE)), analytics.events)
         }
 
+    /** The onramp state once the user flags have loaded: available, or known to be off. */
+    private fun settledOnRamp(available: Boolean) = PurchaseMethodState(
+        coinbaseOnRampAvailable = available,
+        coinbaseOnRampOff = !available,
+        coinbaseOnRampSettled = true,
+    )
+
+    private fun setCoinbaseOnRampAvailable(available: Boolean) {
+        every { purchaseMethodController.state } returns MutableStateFlow(settledOnRamp(available))
+    }
+
+    /** Add Money tapped before the flags load: the onramp state starts unsettled, and is returned to settle later. */
+    private fun setUnsettledOnRamp(): MutableStateFlow<PurchaseMethodState> =
+        MutableStateFlow(PurchaseMethodState()).also {
+            every { purchaseMethodController.state } returns it
+        }
+
+    private val rate = Rate(fx = 1.3712, currency = CurrencyCode.CAD)
+
+    @Test
+    fun `PresentMoneyDeposit waits for the onramp to settle and keeps the deposit options when it settles on`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            dispatchers = TestDispatchers(testScheduler)
+            val state = setUnsettledOnRamp()
+            val optionsRoute = mockk<AppRoute>(relaxed = true)
+            coEvery { purchaseMethodController.presentDepositOptions(popToRoot = true) } returns optionsRoute
+            val vm = createViewModel()
+            val routes = mutableListOf<AppRoute>()
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.eventFlow.filterIsInstance<WalletViewModel.Event.OpenScreen>().collect { routes += it.screen }
+            }
+
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(rate))
+            advanceTimeBy(1_000)
+            assertEquals(emptyList(), routes) // still waiting on the flags
+
+            state.value = settledOnRamp(available = true)
+            advanceUntilIdle()
+            job.cancel()
+
+            assertEquals(listOf(optionsRoute), routes)
+            coVerify(exactly = 1) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
+        }
+
+    @Test
+    fun `PresentMoneyDeposit opens Deposit USDC when the onramp settles off after the tap`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            dispatchers = TestDispatchers(testScheduler)
+            val state = setUnsettledOnRamp()
+            val vm = createViewModel()
+            val routes = mutableListOf<AppRoute>()
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.eventFlow.filterIsInstance<WalletViewModel.Event.OpenScreen>().collect { routes += it.screen }
+            }
+
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(rate))
+            advanceTimeBy(1_000)
+            assertEquals(emptyList(), routes)
+
+            state.value = settledOnRamp(available = false)
+            advanceUntilIdle()
+            job.cancel()
+
+            assertEquals(rate.toMoneyPurpose(), (routes.single() as AppRoute.Transfers.DepositUsdc).purpose)
+            coVerify(exactly = 0) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
+        }
+
+    @Test
+    fun `PresentMoneyDeposit opens Deposit USDC when the onramp never settles within the timeout`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            dispatchers = TestDispatchers(testScheduler)
+            setUnsettledOnRamp()
+            val vm = createViewModel()
+            val routes = mutableListOf<AppRoute>()
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.eventFlow.filterIsInstance<WalletViewModel.Event.OpenScreen>().collect { routes += it.screen }
+            }
+
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(rate))
+            advanceTimeBy(4_900)
+            assertEquals(emptyList(), routes) // inside the 5 second bound
+
+            advanceUntilIdle()
+            job.cancel()
+
+            assertEquals(rate.toMoneyPurpose(), (routes.single() as AppRoute.Transfers.DepositUsdc).purpose)
+            coVerify(exactly = 0) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
+        }
+
+    @Test
+    fun `PresentMoneyDeposit tapped again while the picker is suspended leaves the first invocation running`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            dispatchers = TestDispatchers(testScheduler)
+            setCoinbaseOnRampAvailable(true)
+            val selection = CompletableDeferred<AppRoute?>()
+            val optionsRoute = mockk<AppRoute>(relaxed = true)
+            var invocations = 0
+            var cancelled = false
+            coEvery { purchaseMethodController.presentDepositOptions(popToRoot = true) } coAnswers {
+                invocations++
+                try {
+                    selection.await()
+                } catch (e: CancellationException) {
+                    cancelled = true
+                    throw e
+                }
+            }
+            val vm = createViewModel()
+            val routes = mutableListOf<AppRoute>()
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.eventFlow.filterIsInstance<WalletViewModel.Event.OpenScreen>().collect { routes += it.screen }
+            }
+
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(rate))
+            advanceTimeBy(500)
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(rate)) // picker is still open
+            advanceTimeBy(500)
+
+            assertEquals(false, cancelled, "the second tap must not cancel the open picker")
+            assertEquals(1, invocations)
+            assertEquals(listOf(AddMoneyEvents.opened(AddMoneySource.BALANCE)), analytics.events)
+
+            selection.complete(optionsRoute) // the user picks
+            advanceUntilIdle()
+            job.cancel()
+
+            assertEquals(optionsRoute, routes.first(), "the first invocation still receives its selection")
+        }
+
+    @Test
+    fun `PresentMoneyDeposit tapped twice while the onramp settles opens one route`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            dispatchers = TestDispatchers(testScheduler)
+            val state = setUnsettledOnRamp()
+            val optionsRoute = mockk<AppRoute>(relaxed = true)
+            coEvery { purchaseMethodController.presentDepositOptions(popToRoot = true) } returns optionsRoute
+            val vm = createViewModel()
+            val routes = mutableListOf<AppRoute>()
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.eventFlow.filterIsInstance<WalletViewModel.Event.OpenScreen>().collect { routes += it.screen }
+            }
+
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(rate))
+            advanceTimeBy(500)
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(rate))
+            advanceTimeBy(500)
+            state.value = settledOnRamp(available = true)
+            advanceUntilIdle()
+            job.cancel()
+
+            assertEquals(listOf(optionsRoute), routes)
+            assertEquals(listOf(AddMoneyEvents.opened(AddMoneySource.BALANCE)), analytics.events)
+        }
+
+    @Test
+    fun `PresentMoneyDeposit keeps the add-money deposit options when the Coinbase onramp is available`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            dispatchers = TestDispatchers(testScheduler)
+            setCoinbaseOnRampAvailable(true)
+            val optionsRoute = mockk<AppRoute>(relaxed = true)
+            coEvery { purchaseMethodController.presentDepositOptions(popToRoot = true) } returns optionsRoute
+            val vm = createViewModel()
+            val routes = mutableListOf<AppRoute>()
+            val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.eventFlow.filterIsInstance<WalletViewModel.Event.OpenScreen>().collect { routes += it.screen }
+            }
+
+            vm.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(Rate(fx = 1.3712, currency = CurrencyCode.CAD)))
+            advanceUntilIdle()
+            job.cancel()
+
+            assertEquals(listOf(optionsRoute), routes)
+            coVerify(exactly = 1) { purchaseMethodController.presentDepositOptions(popToRoot = true) }
+            assertEquals(listOf(AddMoneyEvents.opened(AddMoneySource.BALANCE)), analytics.events)
+        }
+
     @Test
     fun `PresentMoneyDeposit opens Deposit USDC directly, with no picker`() =
         runTest(mainCoroutineRule.dispatcher) {
             dispatchers = TestDispatchers(testScheduler)
+            setCoinbaseOnRampAvailable(false)
             val vm = createViewModel()
             val routes = mutableListOf<AppRoute>()
             val job = launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -118,6 +300,7 @@ class BalanceViewModelTest {
     fun `PresentMoneyDeposit keeps the wallet currency at a 1 to 1 placeholder when the rate has no fraction`() =
         runTest(mainCoroutineRule.dispatcher) {
             dispatchers = TestDispatchers(testScheduler)
+            setCoinbaseOnRampAvailable(false)
             val vm = createViewModel()
             val routes = mutableListOf<AppRoute>()
             val job = launch(UnconfinedTestDispatcher(testScheduler)) {
