@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,7 +83,7 @@ class GroupListSearchModel internal constructor(
     private var scanning: Job? = null
     private var inviteLinkLabel: String = ""
 
-    /** Ties the model's work to [scope], with the scans run on [dispatcher]. */
+    /** Ties the model's work to [scope], with the reads and scans run on [dispatcher]. */
     fun bind(scope: CoroutineScope, dispatcher: CoroutineDispatcher) {
         this.scope = scope
         this.worker = dispatcher
@@ -112,7 +113,7 @@ class GroupListSearchModel internal constructor(
         this.inviteLinkLabel = inviteLinkLabel
         loading = scope.launch {
             val data = try {
-                source.read(listed)
+                withContext(worker ?: Dispatchers.Default) { source.read(listed) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -150,7 +151,7 @@ class GroupListSearchModel internal constructor(
             delay(delayMs)
             val messages = _state.value.data?.messages ?: return@launch
             val hits = withContext(worker ?: Dispatchers.Default) {
-                GroupListSearch.hits(messages, query, inviteLinkLabel)
+                GroupListSearch.hits(messages, query, inviteLinkLabel, checkpoint = { ensureActive() })
             }
             _state.update { if (it.normalizedQuery == query) it.copy(hits = hits, hitsQuery = query) else it }
         }

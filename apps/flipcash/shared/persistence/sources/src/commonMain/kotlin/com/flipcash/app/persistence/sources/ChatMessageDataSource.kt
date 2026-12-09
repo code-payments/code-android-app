@@ -22,7 +22,9 @@ import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.core.RandomId
 import com.getcode.utils.base58
 import com.getcode.utils.hexEncodedString
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -144,12 +147,21 @@ class ChatMessageDataSource @Inject constructor(
     /**
      * [getSearchable] over [chatIds] only, with no cap: every message Search can read in them.
      * Throws when the database isn't open, so a caller can't mistake that for "no messages".
+     *
+     * The rows are decoded on [Dispatchers.Default], whatever thread calls this: with no cap, a long
+     * history's decode would otherwise hold a caller on the main thread. Each row checks for
+     * cancellation first, so a search that ends stops decoding.
      */
     suspend fun getSearchableIn(chatIds: List<ChatId>): List<Pair<String, ChatMessage>> {
         val dao = checkNotNull(db) { "database is not open" }.chatMessageDao()
         if (chatIds.isEmpty()) return emptyList()
-        return dao.getSearchableIn(chatIds.map { it.bytes.toList().hexEncodedString() })
-            .map { it.chatIdHex to toChatMessage(it) }
+        val rows = dao.getSearchableIn(chatIds.map { it.bytes.toList().hexEncodedString() })
+        return withContext(Dispatchers.Default) {
+            rows.map {
+                ensureActive()
+                it.chatIdHex to toChatMessage(it)
+            }
+        }
     }
 
     /** The newest message that isn't a tombstone — what the conversation list previews. */

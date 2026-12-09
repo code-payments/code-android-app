@@ -4,6 +4,7 @@ import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.MessageContent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -12,6 +13,10 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -176,6 +181,30 @@ class GroupListSearchModelTest {
         assertEquals("", state.query)
         assertFalse(state.hasLoaded)
         assertTrue(state.visibleHits.isEmpty())
+    }
+
+    @Test
+    fun `the read runs on the bound worker, not the caller's dispatcher`() = runTest {
+        val worker = StandardTestDispatcher(testScheduler)
+        var ranOn: ContinuationInterceptor? = null
+        val model = GroupListSearchModel { ranOn = currentCoroutineContext()[ContinuationInterceptor]; data("trailhead") }
+        model.bind(this, worker)
+        model.start()
+        model.focused(listOf(chat), "Invite link")
+        advanceUntilIdle()
+        assertSame(worker, ranOn)
+    }
+
+    @Test
+    fun `a scan stops at the checkpoint that throws`() {
+        val messages = (1L..5L).map { message(it, "trailhead $it") }
+        var visited = 0
+        assertFailsWith<CancellationException> {
+            GroupListSearch.hits(messages, "trail", "Invite link") {
+                if (++visited == 2) throw CancellationException("search ended")
+            }
+        }
+        assertEquals(2, visited)
     }
 
     @Test

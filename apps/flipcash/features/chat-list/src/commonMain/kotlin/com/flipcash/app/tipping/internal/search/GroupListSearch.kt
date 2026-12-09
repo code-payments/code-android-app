@@ -184,11 +184,18 @@ internal object GroupListSearch {
     /**
      * Every message of [messages] containing [query], newest first. An invite link reads as
      * [inviteLinkLabel], for matching and in the hit's text: its fragment is the group's key.
+     * [checkpoint] runs before each message, so a caller can stop the scan by throwing from it.
      */
-    fun hits(messages: List<StoredMessage>, query: String, inviteLinkLabel: String): List<MessageHit> {
+    fun hits(
+        messages: List<StoredMessage>,
+        query: String,
+        inviteLinkLabel: String,
+        checkpoint: () -> Unit = {},
+    ): List<MessageHit> {
         val needle = fold(query, mapped = false).text
         if (needle.isEmpty()) return emptyList()
         return messages.mapNotNull { (chatId, message) ->
+            checkpoint()
             val text = searchableText(message.content)
                 ?.let { labelInviteLinks(it, inviteLinkLabel) }
                 ?: return@mapNotNull null
