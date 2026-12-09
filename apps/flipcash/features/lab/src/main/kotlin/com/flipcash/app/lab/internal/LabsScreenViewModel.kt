@@ -6,6 +6,7 @@ import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.backup.NotificationsCardModel
 import com.flipcash.app.core.toast.SystemToastController
 import com.flipcash.app.featureflags.FeatureFlagController
+import com.flipcash.app.userflags.Field
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.core.R
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -17,7 +18,7 @@ import javax.inject.Inject
 
 @HiltViewModel
 class LabsScreenViewModel @Inject constructor(
-    userFlags: UserFlagsCoordinator,
+    private val userFlags: UserFlagsCoordinator,
     private val featureFlagController: FeatureFlagController,
     private val toastController: SystemToastController,
     private val notificationsCard: NotificationsCardModel,
@@ -29,8 +30,31 @@ class LabsScreenViewModel @Inject constructor(
 
     val betaOverride = featureFlagController.observeOverride()
 
+    /**
+     * "Enable Coinbase": what the account gets now. Follows the server's supported providers until
+     * the toggle is flipped, so the switch opens on the real state rather than a default.
+     */
+    val coinbaseEnabled = userFlags.resolvedFlags.map { it.coinbaseOnRamp.effectiveValue }
+        .stateIn(
+            viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = userFlags.resolvedFlags.value.coinbaseOnRamp.effectiveValue,
+        )
+
+    /**
+     * Writes an explicit override either way: `true` offers Coinbase, `false` hides it. Ignored once
+     * Beta Overrides is off: the screen keeps its rows until you leave, and a write then would stay
+     * in force with nothing in the UI to clear it.
+     */
+    fun setCoinbaseEnabled(enabled: Boolean) {
+        if (!betaOverride.value) return
+        userFlags.set(Field.CoinbaseOnRamp, enabled)
+    }
+
     fun disableBetaFeatures() {
         featureFlagController.disableBetaFeatures()
+        // Back to following the server, as with the other beta flags.
+        userFlags.clear(Field.CoinbaseOnRamp)
         toastController.showToast(R.string.toast_betaOverrideDisabled)
     }
 

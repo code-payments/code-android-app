@@ -7,8 +7,6 @@ import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.tokens.FundingSource
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.core.ui.forViewer
-import com.flipcash.app.featureflags.FeatureFlagController
-import com.flipcash.app.featureflags.observeForceOnrampOff
 import com.flipcash.app.funding.PaymentAction
 import com.flipcash.app.funding.PurchaseMethod
 import com.flipcash.app.funding.PurchaseMethodController
@@ -21,8 +19,7 @@ import com.flipcash.app.funding.coinbaseOnRampOff
 import com.flipcash.app.funding.coinbaseOnRampSettled
 import com.flipcash.app.tokens.core.ReservesBalanceProvider
 import com.flipcash.app.userflags.UserFlagsCoordinator
-import com.flipcash.services.internal.model.thirdparty.OnRampProvider
-import com.flipcash.services.internal.model.thirdparty.OnRampType
+import com.flipcash.app.userflags.overrideOrNull
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.funding.R
 import com.getcode.manager.BottomBarManager
@@ -57,7 +54,6 @@ import kotlin.time.Duration.Companion.milliseconds
 @Singleton
 class InternalPurchaseMethodController @Inject constructor(
     private val userFlags: UserFlagsCoordinator,
-    featureFlags: FeatureFlagController,
     reservesBalanceProvider: ReservesBalanceProvider,
     exchange: Exchange,
     private val resources: ResourceHelper,
@@ -77,16 +73,15 @@ class InternalPurchaseMethodController @Inject constructor(
 
     init {
         combine(
-            userFlags.resolvedFlags
-                .map { it.supportedOnRampProviders.effectiveValue }
-                .map { it.contains(OnRampProvider.Coinbase(OnRampType.Virtual)) },
-            featureFlags.observeForceOnrampOff(),
+            userFlags.resolvedFlags.map { it.coinbaseOnRamp },
             userManager.state.map { it.flags != null }.distinctUntilChanged(),
-        ) { serverOffers, forceOff, flagsResolved ->
+        ) { coinbase, flagsResolved ->
+            val serverOffers = coinbase.serverValue
+            val override = coinbase.overrideOrNull
             Triple(
-                coinbaseOnRampAvailable(serverOffers, forceOff),
-                coinbaseOnRampOff(flagsResolved, serverOffers, forceOff),
-                coinbaseOnRampSettled(flagsResolved, forceOff),
+                coinbaseOnRampAvailable(serverOffers, override),
+                coinbaseOnRampOff(flagsResolved, serverOffers, override),
+                coinbaseOnRampSettled(flagsResolved, override),
             )
         }.onEach { (coinbaseAvailable, coinbaseOff, settled) ->
             _state.update {

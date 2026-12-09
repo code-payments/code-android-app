@@ -56,6 +56,7 @@ internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boole
     val betaOverride by viewModel.betaOverride.collectAsStateWithLifecycle()
     val navigator = LocalCodeNavigator.current
     val isStaff by viewModel.isStaff.collectAsStateWithLifecycle()
+    val coinbaseEnabled by viewModel.coinbaseEnabled.collectAsStateWithLifecycle()
 
     // Keep showing all flags even after toggling off override, until leaving the screen
     var showAllFlags by remember { mutableStateOf(betaOverride) }
@@ -105,6 +106,26 @@ internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boole
                     modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
                     title = stringResource(R.string.title_settingsSectionFeatures)
                 )
+            }
+        }
+        if (showAllFlags) {
+            item(key = "enable_coinbase", contentType = "feature_flag") {
+                Column(modifier = Modifier.animateItem()) {
+                    SettingsSwitchRow(
+                        modifier = Modifier.testTag("enable_coinbase"),
+                        enabled = betaOverride,
+                        title = stringResource(R.string.title_enableCoinbase),
+                        subtitle = stringResource(R.string.subtitle_enableCoinbase),
+                        checked = coinbaseEnabled,
+                    ) {
+                        viewModel.setCoinbaseEnabled(!coinbaseEnabled)
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
+                        color = CodeTheme.colors.divider,
+                        thickness = 0.5.dp
+                    )
+                }
             }
         }
         items(betaFlags, key = { it.flag.key }, contentType = { "feature_flag" }) { feature ->

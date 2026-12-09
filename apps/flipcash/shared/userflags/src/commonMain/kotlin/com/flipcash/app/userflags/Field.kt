@@ -11,6 +11,7 @@ import com.flipcash.app.userflags.generated.resources.hint_flag_newCurrencyFeeAm
 import com.flipcash.app.userflags.generated.resources.hint_flag_newCurrencyPurchaseAmount
 import com.flipcash.app.userflags.generated.resources.hint_flag_withdrawalFeeAmount
 import com.flipcash.app.userflags.generated.resources.label_flag_billExchangeDataTimeout
+import com.flipcash.app.userflags.generated.resources.label_flag_enableCoinbase
 import com.flipcash.app.userflags.generated.resources.label_flag_messageDeleteWindow
 import com.flipcash.app.userflags.generated.resources.label_flag_messageEditWindow
 import com.flipcash.app.userflags.generated.resources.label_flag_minHolderAmount
@@ -85,6 +86,23 @@ sealed class Field<Stored, Domain>(
                 "Coinbase" to OnRampProvider.Coinbase(OnRampType.Virtual),
             )
         )
+    )
+
+    /**
+     * Whether Coinbase is offered as an on-ramp, whatever the server's supported providers say: the
+     * Labs "Enable Coinbase" toggle writes it. Unset follows the providers; set, it wins (`false` hides
+     * Coinbase from a US account, `true` offers it outside the US). It is not listed on the User Flags
+     * screen, so Labs holds the one toggle.
+     */
+    data object CoinbaseOnRamp : Field<Boolean, Boolean>(
+        booleanPreferencesKey("override_coinbase_on_ramp"),
+        encode = { it },
+        decode = { it },
+        label = Res.string.label_flag_enableCoinbase,
+        format = { if (it) "Yes" else "No" },
+        editor = FieldEditor.SingleSelect(
+            options = listOf("Yes" to true, "No" to false)
+        ),
     )
 
     data object MinimumVersion : Field<Int, Int?>(

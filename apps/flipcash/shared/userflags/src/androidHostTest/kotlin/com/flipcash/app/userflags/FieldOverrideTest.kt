@@ -52,4 +52,9 @@ class FieldOverrideTest {
         val copy = original.copy(value = 200)
         assertEquals(200, copy.value)
     }
+
+    @Test
+    fun `Enable Coinbase is stored under override_coinbase_on_ramp`() {
+        assertEquals("override_coinbase_on_ramp", Field.CoinbaseOnRamp.preferenceKey.name)
+    }
 }

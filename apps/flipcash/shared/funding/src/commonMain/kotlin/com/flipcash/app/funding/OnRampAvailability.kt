@@ -3,28 +3,29 @@ package com.flipcash.app.funding
 /**
  * Whether the Coinbase (Google Pay) onramp is offered.
  *
- * [serverOffers] is what the server's supported providers say. [forceOff] is the debug-only
- * "Force Onramp Off" flag, which lets a debug build reach the USDC deposit paths the onramp
- * otherwise sits in front of. A release build has no such flag (its observer is a stub that is
- * always off), so it reads the server value only.
+ * [serverOffers] is whether the supported providers include Coinbase. [override] is the Labs
+ * "Enable Coinbase" toggle: null while it is unset, and the account follows [serverOffers]; `false`
+ * hides the onramp the server offers (so a US account can reach the non-US USDC deposit paths), and
+ * `true` offers it where the server does not. Any build with the beta override unlocked can set it.
  */
-fun coinbaseOnRampAvailable(serverOffers: Boolean, forceOff: Boolean): Boolean =
-    if (forceOff) false else serverOffers
+fun coinbaseOnRampAvailable(serverOffers: Boolean, override: Boolean?): Boolean =
+    override ?: serverOffers
 
 /**
  * Whether the onramp is known to be off, which is what asks a payer who is short for a USDC deposit
  * in place of a Google Pay top-up. Not the same as `!coinbaseOnRampAvailable`: that is also true
  * before the server's flags have loaded, and a payer whose onramp is on must not be sent to a
  * deposit by that default. [flagsResolved] is whether the server's flags (or their cached copy) have
- * been read; a debug build's [forceOff] counts without them.
+ * been read; an explicit [override] counts without them.
  */
-fun coinbaseOnRampOff(flagsResolved: Boolean, serverOffers: Boolean, forceOff: Boolean): Boolean =
-    if (forceOff) true else flagsResolved && !serverOffers
+fun coinbaseOnRampOff(flagsResolved: Boolean, serverOffers: Boolean, override: Boolean?): Boolean =
+    if (override != null) !override else flagsResolved && !serverOffers
 
 /**
  * Whether [coinbaseOnRampOff] is an answer yet: "not off" before the flags load means "not known",
  * and the same value after they say the onramp is on. A caller that must tell the two apart (the
- * payment method sheet, which routes a short payer by it) waits for this first. A debug build's
- * [forceOff] settles it at once.
+ * payment method sheet, which routes a short payer by it) waits for this first. An explicit
+ * [override] settles it at once.
  */
-fun coinbaseOnRampSettled(flagsResolved: Boolean, forceOff: Boolean): Boolean = forceOff || flagsResolved
+fun coinbaseOnRampSettled(flagsResolved: Boolean, override: Boolean?): Boolean =
+    override != null || flagsResolved
