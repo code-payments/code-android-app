@@ -327,8 +327,8 @@ fun ChatsScreenContent(
                                     exit = fadeOut() + shrinkVertically(),
                                 ) {
                                     // Closes while searching so the field docks into the space it takes. It
-                                    // follows the field's rise, so the two move on one spring, and Reduce
-                                    // Motion eases both instead of cutting the notice.
+                                    // follows the field's rise, so the two move together. Under animator
+                                    // scale 0 the rise is cut by Compose, and the notice goes with it.
                                     Box(
                                         Modifier
                                             .clipToBounds()
