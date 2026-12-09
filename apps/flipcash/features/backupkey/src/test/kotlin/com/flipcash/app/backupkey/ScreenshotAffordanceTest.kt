@@ -6,29 +6,29 @@ import kotlin.test.assertEquals
 class ScreenshotAffordanceTest {
 
     @Test
-    fun `detecting versions show only the footnote until a save fails`() {
+    fun `detecting versions show the screenshot sentence until a save fails`() {
         assertEquals(
-            ScreenshotAffordance(footnote = true, link = false),
+            ScreenshotAffordance(descriptionMentionsScreenshot = true, link = false),
             screenshotAffordance(supportsDetection = true, showsScreenshotLink = false),
         )
     }
 
     @Test
-    fun `detecting versions keep the footnote and add the link after a save fails`() {
+    fun `detecting versions keep the sentence and add the link after a save fails`() {
         assertEquals(
-            ScreenshotAffordance(footnote = true, link = true),
+            ScreenshotAffordance(descriptionMentionsScreenshot = true, link = true),
             screenshotAffordance(supportsDetection = true, showsScreenshotLink = true),
         )
     }
 
     @Test
-    fun `versions that cannot detect a screenshot show the link from the start and no footnote`() {
+    fun `versions that cannot detect a screenshot show the link from the start and the plain description`() {
         assertEquals(
-            ScreenshotAffordance(footnote = false, link = true),
+            ScreenshotAffordance(descriptionMentionsScreenshot = false, link = true),
             screenshotAffordance(supportsDetection = false, showsScreenshotLink = false),
         )
         assertEquals(
-            ScreenshotAffordance(footnote = false, link = true),
+            ScreenshotAffordance(descriptionMentionsScreenshot = false, link = true),
             screenshotAffordance(supportsDetection = false, showsScreenshotLink = true),
         )
     }

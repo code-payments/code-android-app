@@ -152,12 +152,12 @@ fun AccessKeyBackupPrompt(
         )
     }
 
-    // API 34+ detects the screenshot itself, so its footnote always stands and the link joins it only
-    // after a failed save. Older versions can't detect one: they offer the link from the start and
-    // have no footnote, since a screenshot alone wouldn't continue (spec A5).
+    // API 34+ detects the screenshot itself, so its description always ends with the sentence saying
+    // so, and the link joins it only after a failed save. Older versions can't detect one: they offer
+    // the link from the start and keep the plain description, since a screenshot alone wouldn't
+    // continue (spec A5).
     val supportsDetection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     val affordance = screenshotAffordance(supportsDetection, state.showsScreenshotLink)
-    val showsFootnote = affordance.footnote
     val showsLink = affordance.link
 
     Box(
@@ -192,23 +192,17 @@ fun AccessKeyBackupPrompt(
 
             Text(
                 modifier = Modifier.fillMaxWidth(),
-                text = stringResource(R.string.description_accessKeyBackupPrompt),
+                text = stringResource(
+                    if (affordance.descriptionMentionsScreenshot) {
+                        R.string.description_accessKeyBackupPromptScreenshot
+                    } else {
+                        R.string.description_accessKeyBackupPrompt
+                    },
+                ),
                 style = CodeTheme.typography.textMedium.copy(textAlign = TextAlign.Center),
                 color = CodeTheme.colors.textMain,
             )
 
-            // Helper copy, not an action: it sits with the description, away from the buttons, in a
-            // smaller secondary style, and stays when the link appears.
-            if (showsFootnote) {
-                Text(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = CodeTheme.dimens.grid.x2),
-                    text = stringResource(R.string.footnote_accessKeyBackupScreenshot),
-                    style = CodeTheme.typography.textSmall.copy(textAlign = TextAlign.Center),
-                    color = CodeTheme.colors.textSecondary,
-                )
-            }
             Spacer(Modifier.height(CodeTheme.dimens.grid.x4))
 
             CodeButton(
@@ -239,22 +233,23 @@ fun AccessKeyBackupPrompt(
 
 /** What the prompt offers beside "Save Access Key to Photos" for a backup made with a screenshot. */
 internal data class ScreenshotAffordance(
-    /** Non-interactive helper copy: the system reports the capture, so nothing needs tapping. */
-    val footnote: Boolean,
+    /** The description's last sentence: the system reports the capture, so nothing needs tapping. */
+    val descriptionMentionsScreenshot: Boolean,
     /** The tappable "Took a Screenshot Instead?" button, for what the system can't report. */
     val link: Boolean,
 )
 
 /**
- * API 34+ detects a screenshot itself, so it always shows the footnote and adds the link after a
- * failed save. Older versions can't detect one: they show the link from the start and no footnote,
- * which would promise that a screenshot alone continues.
+ * API 34+ detects a screenshot itself, so its description always ends with the screenshot sentence and
+ * the link is added after a failed save. Older versions can't detect one: they show the link from the
+ * start with the plain description, since the sentence would promise that a screenshot alone
+ * continues.
  */
 internal fun screenshotAffordance(
     supportsDetection: Boolean,
     showsScreenshotLink: Boolean,
 ): ScreenshotAffordance = ScreenshotAffordance(
-    footnote = supportsDetection,
+    descriptionMentionsScreenshot = supportsDetection,
     link = !supportsDetection || showsScreenshotLink,
 )
 
