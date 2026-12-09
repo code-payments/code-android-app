@@ -192,6 +192,26 @@ class PaymentRequests @Inject constructor(
     }
 
     /**
+     * Refetches the open DM requests held for [chatId]. A DM request has no `ends_at`, so it is
+     * never in the OPEN listing [loadChat] reads and nothing else brings in a payment made on
+     * another device or after the card was drawn. A failed refetch leaves the held copy as it was.
+     */
+    suspend fun refreshDmRequests(chatId: ChatId) {
+        val held = requests.value.values.filter {
+            it.isDm && it.requestChatId == chatId && it.status == PaymentRequestStatus.Open
+        }
+        for (request in held) {
+            try {
+                refetch(request.id, chatId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Left as held; the next pass tries again.
+            }
+        }
+    }
+
+    /**
      * One page of [chatId]'s ended requests, most recently ended first, for Request Money history.
      * [token] is the previous page's; null starts over.
      */
@@ -376,11 +396,11 @@ class PaymentRequests @Inject constructor(
      */
     fun forget(chatId: ChatId) {
         chatEpochs.update { it + (chatId to (it[chatId] ?: 0L) + 1) }
-        val gone = requests.value.filterValues { it.groupChatId == chatId }.keys +
+        val gone = requests.value.filterValues { it.requestChatId == chatId }.keys +
             missingIn.value.filterValues { it == chatId }.keys
         // Filtered inside the update, so a merge that lands between the read above and this write
         // goes too; any merge after it sees the bumped epoch.
-        requests.update { held -> held.filterValues { it.groupChatId != chatId } }
+        requests.update { held -> held.filterValues { it.requestChatId != chatId } }
         _missing.update { it - gone }
         missingIn.update { it - gone }
         _payers.update { it - gone }
@@ -445,7 +465,7 @@ class PaymentRequests @Inject constructor(
         val session = sessionEpoch.value
         val chats = chatEpochs.value
         val stored = storeCatching { store.find(id) } ?: return
-        val chatId = stored.groupChatId
+        val chatId = stored.requestChatId
         val epoch = Epoch(session, chatId?.let { chats[it] } ?: 0L)
         mergeUnder(epoch, chatId, listOf(open(stored, localOnly = true)))
     }

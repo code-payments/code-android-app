@@ -204,6 +204,14 @@ val PaymentRequest.collectionPaid: Fiat?
     }
 
 /**
+ * Whether a DM request has been paid: its one payer has paid at least once. A DM collection never
+ * completes (it stays open after payment), so this is read from [PayerSummary.paidCount], never from
+ * the status. False for any other kind.
+ */
+val PaymentRequest.dmPaid: Boolean
+    get() = isDm && (payerSummary?.paidCount ?: 0) >= 1
+
+/**
  * One user's part in a request, as `GetPayers` lists it: a split has one per share, the creator's
  * own included; a collection one per member who has contributed, each paid with nothing due.
  *
