@@ -230,6 +230,12 @@ open class ChatsViewModel @Inject constructor(
 
     init {
         search.bind(viewModelScope, dispatchers.Default)
+        // A chat that joins the list while the search is open has no messages read yet.
+        stateFlow
+            .map { state -> state.visibleChats.map { it.chatId } }
+            .distinctUntilChanged()
+            .onEach(search::listedChanged)
+            .launchIn(viewModelScope)
 
         // No push says a join request was answered; an admitted group only shows up once the feed
         // is synced, which refresh() does when GetChat says a request has left its lobby.

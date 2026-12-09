@@ -28,8 +28,9 @@ import kotlin.time.Instant
 class GroupListSearchModelTest {
 
     private val chat = ChatId(byteArrayOf(1))
+    private val newcomer = ChatId(byteArrayOf(9))
 
-    private fun message(id: Long, text: String) = StoredMessage(
+    private fun message(id: Long, text: String, chat: ChatId = this.chat) = StoredMessage(
         chat,
         ChatMessage(
             messageId = id,
@@ -193,6 +194,61 @@ class GroupListSearchModelTest {
         model.focused(listOf(chat), "Invite link")
         advanceUntilIdle()
         assertSame(worker, ranOn)
+    }
+
+    @Test
+    fun `a chat that joins the list while searching is read, and its messages hit`() = runTest {
+        val asked = mutableListOf<Set<ChatId>>()
+        val model = model { listed ->
+            asked += listed.toSet()
+            val messages = listOf(message(1, "trailhead")) +
+                if (newcomer in listed) listOf(message(2, "trail mix", newcomer)) else emptyList()
+            GroupSearchData(messages, emptyMap()) { null }
+        }
+        model.focused(listOf(chat), "Invite link")
+        model.updateQuery("trail")
+        advanceUntilIdle()
+        assertEquals(listOf(1L), model.state.value.visibleHits.map { it.messageId })
+
+        model.listedChanged(listOf(chat, newcomer))
+        advanceUntilIdle()
+        assertEquals(listOf(setOf(chat), setOf(chat, newcomer)), asked)
+        assertEquals(listOf(2L, 1L), model.state.value.visibleHits.map { it.messageId })
+    }
+
+    @Test
+    fun `a read replaced by a newer one never lands`() = runTest {
+        val first = CompletableDeferred<GroupSearchData>()
+        val model = model { listed -> if (newcomer in listed) data("trail mix") else first.await() }
+        model.focused(listOf(chat), "Invite link")
+        model.updateQuery("trail")
+        runCurrent()
+        model.listedChanged(listOf(chat, newcomer))
+        advanceUntilIdle()
+        first.complete(data("trailhead", "trailer"))
+        advanceUntilIdle()
+        assertEquals(listOf("trail mix"), model.state.value.visibleHits.map { it.text })
+    }
+
+    @Test
+    fun `the list changing reads nothing before focus, after the end, or with no new chat`() = runTest {
+        var reads = 0
+        val model = model { reads++; data("trailhead") }
+        model.listedChanged(listOf(chat))
+        advanceUntilIdle()
+        assertEquals(0, reads)
+
+        model.focused(listOf(chat, newcomer), "Invite link")
+        advanceUntilIdle()
+        model.listedChanged(listOf(newcomer))
+        advanceUntilIdle()
+        assertEquals(1, reads)
+
+        model.end()
+        model.start()
+        model.listedChanged(listOf(chat, ChatId(byteArrayOf(7))))
+        advanceUntilIdle()
+        assertEquals(1, reads)
     }
 
     @Test

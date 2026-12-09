@@ -64,6 +64,9 @@ class ChatsViewModelSearchTest {
     private val ballers = summary("Ballers", 3)
     private val brothers = summary("Brothers", 4)
 
+    /** The chats each search read asked for, in order. */
+    private val reads = mutableListOf<List<ChatId>>()
+
     private val feeds = MutableStateFlow(ChatFeeds(main = listOf(ballers, brothers), archived = emptyList()))
 
     private fun TestScope.viewModel(): ChatsViewModel {
@@ -91,7 +94,10 @@ class ChatsViewModelSearchTest {
             hostLobbies = mockk(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) },
             paymentRequests = mockk(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) },
             rowActions = mockk(relaxed = true),
-            search = GroupListSearchModel { GroupSearchData(emptyList(), emptyMap()) { null } },
+            search = GroupListSearchModel { listed ->
+                reads += listed
+                GroupSearchData(emptyList(), emptyMap()) { null }
+            },
         )
     }
 
@@ -166,6 +172,18 @@ class ChatsViewModelSearchTest {
         feeds.value = ChatFeeds(main = emptyList(), archived = listOf(ballers, brothers))
         advanceUntilIdle()
         assertFalse(vm.searchUi.value.isSearching)
+    }
+
+    @Test
+    fun `a chat that joins the list while searching is read`() = runTest(mainDispatcher) {
+        val vm = opened()
+        vm.searchFocused()
+        advanceUntilIdle()
+        val newcomer = summary("Newcomers", 5)
+        feeds.value = ChatFeeds(main = listOf(ballers, brothers, newcomer), archived = emptyList())
+        advanceUntilIdle()
+        assertEquals(2, reads.size)
+        assertTrue(newcomer.metadata.chatId in reads.last())
     }
 
     @Test

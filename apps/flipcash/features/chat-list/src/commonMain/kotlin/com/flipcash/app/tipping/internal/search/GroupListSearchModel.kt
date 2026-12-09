@@ -83,6 +83,12 @@ class GroupListSearchModel internal constructor(
     private var scanning: Job? = null
     private var inviteLinkLabel: String = ""
 
+    /** The chats the held or running read covers, or null before the field first takes focus. */
+    private var requested: Set<ChatId>? = null
+
+    /** Counts reads, so one that finishes after a newer read started is dropped. */
+    private var reads = 0
+
     /** Ties the model's work to [scope], with the reads and scans run on [dispatcher]. */
     fun bind(scope: CoroutineScope, dispatcher: CoroutineDispatcher) {
         this.scope = scope
@@ -98,6 +104,8 @@ class GroupListSearchModel internal constructor(
         scanning?.cancel()
         loading = null
         scanning = null
+        requested = null
+        reads++
         _state.value = State()
     }
 
@@ -108,9 +116,29 @@ class GroupListSearchModel internal constructor(
      * Either failure is logged and reported.
      */
     fun focused(listed: List<ChatId>, inviteLinkLabel: String) {
-        val scope = scope ?: return
-        if (!_state.value.isSearching || loading?.isActive == true) return
+        if (scope == null || !_state.value.isSearching || loading?.isActive == true) return
         this.inviteLinkLabel = inviteLinkLabel
+        requested = listed.toSet()
+        read(listed)
+    }
+
+    /**
+     * The main list now shows [listed]. A chat that joined it since the last read has no messages
+     * held, so the read runs again for every chat asked for so far, replacing any read still running.
+     * Chats that left need nothing: hits are matched to the listed chats when drawn.
+     */
+    fun listedChanged(listed: List<ChatId>) {
+        val held = requested ?: return
+        if (!_state.value.isSearching || held.containsAll(listed)) return
+        val all = held + listed
+        requested = all
+        read(all.toList())
+    }
+
+    private fun read(listed: List<ChatId>) {
+        val scope = scope ?: return
+        loading?.cancel()
+        val read = ++reads
         loading = scope.launch {
             val data = try {
                 withContext(worker ?: Dispatchers.Default) { source.read(listed) }
@@ -120,6 +148,8 @@ class GroupListSearchModel internal constructor(
                 reportSearchReadFailure(e)
                 return@launch
             }
+            // A newer read or the end of the search replaced this one while it ran.
+            if (read != reads) return@launch
             _state.update { state ->
                 val held = state.data?.takeIf { state.hasLoaded }
                 when {
