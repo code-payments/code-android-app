@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonShapes
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ProvideTextStyle
@@ -43,6 +43,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.getcode.theme.ButtonMetrics
@@ -330,7 +331,7 @@ internal fun FlipcashButtonCore(
             onClick = gatedOnClick,
             modifier = modifier.height(size.height),
             enabled = acceptsClicks,
-            shape = CircleShape,
+            shapes = pressShapes(size.height),
             colors = colors,
             elevation = null,
             contentPadding = capsulePadding,
@@ -341,7 +342,7 @@ internal fun FlipcashButtonCore(
             onClick = gatedOnClick,
             modifier = modifier.height(size.height),
             enabled = acceptsClicks,
-            shape = CircleShape,
+            shapes = pressShapes(size.height),
             colors = colors,
             elevation = null,
             contentPadding = capsulePadding,
@@ -352,7 +353,8 @@ internal fun FlipcashButtonCore(
             onClick = gatedOnClick,
             modifier = modifier,
             enabled = acceptsClicks,
-            shape = CircleShape,
+            // Sized by its content: M3's default button height picks the pressed shape.
+            shapes = pressShapes(ButtonDefaults.MinHeight),
             colors = colors,
             elevation = null,
             contentPadding = IconPadding,
@@ -364,7 +366,7 @@ internal fun FlipcashButtonCore(
             // A minimum, as iOS's outline pill: it grows with a large font scale's label.
             modifier = modifier.heightIn(min = size.height),
             enabled = acceptsClicks,
-            shape = CircleShape,
+            shapes = pressShapes(size.height),
             colors = colors,
             border = BorderStroke(
                 width = OutlineWidth,
@@ -378,7 +380,7 @@ internal fun FlipcashButtonCore(
             onClick = gatedOnClick,
             modifier = modifier.height(ButtonMetrics.TextLinkHeight),
             enabled = acceptsClicks,
-            shape = CircleShape,
+            shapes = pressShapes(ButtonMetrics.TextLinkHeight),
             colors = colors,
             contentPadding = CapsulePadding,
             content = body,
@@ -470,6 +472,13 @@ private fun labelAutoSize(style: TextStyle): TextAutoSize = TextAutoSize.StepBas
     maxFontSize = style.fontSize,
     stepSize = 0.5.sp,
 )
+
+/**
+ * M3 Expressive's press morph: a capsule at rest that squares toward the pressed corner M3 sets for
+ * a button of [height], on the motion scheme's fast spatial spring, and springs back on release.
+ */
+@Composable
+private fun pressShapes(height: Dp): ButtonShapes = ButtonDefaults.shapesFor(height)
 
 private val FlipcashButtonSize.height
     get() = when (this) {
