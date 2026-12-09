@@ -223,7 +223,7 @@ fun AccessKeyBackupPrompt(
                     .then(if (showsLink) Modifier else Modifier.clearAndSetSemantics { }),
                 onClick = { model.screenshotLinkTapped() },
                 text = stringResource(R.string.action_accessKeyBackupTookScreenshot),
-                style = FlipcashButtonStyle.Subtle,
+                style = FlipcashButtonStyle.TextLink,
                 enabled = showsLink && state.buttonState == ButtonState.Normal,
             )
         }
