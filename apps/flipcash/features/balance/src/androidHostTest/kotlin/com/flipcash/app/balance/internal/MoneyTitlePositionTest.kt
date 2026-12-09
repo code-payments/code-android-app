@@ -120,7 +120,7 @@ class MoneyTitlePositionTest {
                             tokenState = tokenState,
                             dispatchEvent = {},
                             money = true,
-                            topBar = { MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}) },
+                            topBar = { scroll -> MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}, scrollBehavior = scroll) },
                         )
                     }
                 }

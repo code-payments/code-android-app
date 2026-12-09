@@ -77,9 +77,9 @@ import com.flipcash.shared.transactionhistory.recentActivitySection
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.LargeTitleTopAppBar
+import com.getcode.ui.components.rememberLargeTitleScrollBehavior
 import com.getcode.ui.components.TopScrollEdge
 import com.getcode.ui.core.drawnMarker
-import com.getcode.ui.components.rememberLargeTitleScrollBehavior
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.getcode.ui.theme.CodeCircularProgressIndicator

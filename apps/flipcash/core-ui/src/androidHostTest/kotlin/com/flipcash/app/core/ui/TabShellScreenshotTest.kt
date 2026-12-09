@@ -160,7 +160,7 @@ class TabShellScreenshotTest {
                         AppBarDefaults.Overflow {}
                     },
                 )
-                // The same title collapsed into the bar's row.
+                // The same title collapsed, centred in the bar's row.
                 val state = rememberTopAppBarState()
                 collapsedState = state
                 LargeTitleTopAppBar(

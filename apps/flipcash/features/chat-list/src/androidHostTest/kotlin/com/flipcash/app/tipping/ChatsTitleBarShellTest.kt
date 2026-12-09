@@ -169,7 +169,7 @@ class ChatsTitleBarShellTest {
                 onArchive = {},
                 onStartSelection = { state = reduce(state, ChatsViewModel.Event.SelectionStarted(it)) },
                 onToggleSelection = { state = reduce(state, ChatsViewModel.Event.SelectionToggled(it)) },
-                topBar = { ChatsTitleBar() },
+                topBar = { scroll -> ChatsTitleBar(scrollBehavior = scroll) },
             )
     }
 

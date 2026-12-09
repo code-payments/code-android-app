@@ -80,7 +80,7 @@ class MoneyAppreciationTest {
                     tokenState = tokenState,
                     dispatchEvent = {},
                     money = this.money,
-                    topBar = { MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}) },
+                    topBar = { scroll -> MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}, scrollBehavior = scroll) },
                 )
             }
         }

@@ -242,11 +242,10 @@ fun ChatsScreenContent(
     val searchingNow by rememberUpdatedState(searching)
     val fieldOverlaid by remember { derivedStateOf { engaged || searchingNow || motion.rise.value > 0f } }
 
-    // The large title collapses as the list scrolls into its rows and comes back at the list's top.
-    // iOS collapses its Chat title the same way, from where the list rests.
+    // The large title collapses as the list scrolls into its rows, following the scroll position,
+    // and opens again at the list's top: M3's exit-until-collapsed, as iOS collapses its Chat title.
     val currentState by rememberUpdatedState(state)
     val titleScroll = rememberLargeTitleScrollBehavior(
-        isAtRest = { !mainListState.canScrollBackward },
         // Select mode swaps the title for the selection bar, and the search fades it out; the list
         // then takes every scroll, so the bar comes back on Cancel as it was left.
         canScroll = { !currentState.isSelecting && !searchingNow },

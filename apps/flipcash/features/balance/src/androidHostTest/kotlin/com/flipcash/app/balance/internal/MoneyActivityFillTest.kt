@@ -101,7 +101,7 @@ class MoneyActivityFillTest {
                     tokenState = tokenState,
                     dispatchEvent = { events += it },
                     money = money,
-                    topBar = { MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}) },
+                    topBar = { scroll -> MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}, scrollBehavior = scroll) },
                 )
             }
         }
