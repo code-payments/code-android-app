@@ -13,8 +13,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -286,6 +288,34 @@ class ChatsSearchUiTest {
 
         assertEquals(listOf(chats[1] to 42L), openedMessages)
         assertTrue(openedChats.isEmpty())
+    }
+
+    @Test
+    fun `the resting pill exposes editable-text semantics`() {
+        setList()
+
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG)
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+    }
+
+    @Test
+    fun `the Chats and Messages section headers are headings`() {
+        isSearching = true
+        val hit = MessageHit(
+            chatId = chats[1].chatId,
+            messageId = 42,
+            senderId = listOf<Byte>(5),
+            isFromSelf = true,
+            text = "group chat at noon",
+            sentAt = Instant.fromEpochSeconds(100),
+        )
+        results = resultsFor("group 7", hits = listOf(hit))
+        setList()
+
+        // One heading each for the Chats and the Messages section, and no other node claims it.
+        composeRule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            .assertCountEquals(2)
     }
 
     @Test

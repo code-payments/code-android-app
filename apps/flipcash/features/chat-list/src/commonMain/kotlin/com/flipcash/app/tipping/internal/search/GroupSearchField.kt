@@ -49,6 +49,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -226,7 +229,12 @@ internal fun GroupSearchPill(
 ) {
     SearchFieldRow(
         modifier = modifier,
-        pillModifier = Modifier.testTag(SEARCH_FIELD_TAG),
+        // Exposed as the search field it stands for: an empty editable text node with the hint as
+        // its text, so accessibility services see an edit field and not a plain button. Loupe reports
+        // its role as Input; TalkBack's spoken output has not been checked.
+        pillModifier = Modifier
+            .testTag(SEARCH_FIELD_TAG)
+            .semantics { editableText = AnnotatedString("") },
         enabled = enabled,
         onPillClick = onClick,
         onHeightChanged = onHeightChanged,
