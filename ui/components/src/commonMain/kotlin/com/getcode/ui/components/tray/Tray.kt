@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -659,11 +660,40 @@ private class TrayCardMeasurePolicy(
         return layout(width, height) {
             val surfaceTop = height - resize.surfaceHeight().roundToInt()
             val headerY = surfaceTop + padding
+            val pageY = headerY + headerHeight + iconToTitle
+            // A step to a taller page measures it at its new height while the surface is still
+            // growing toward it, so the page reaches past its band. Clip it at the band's foot so
+            // it never draws over the actions or into the bottom padding.
+            val band = TrayPageBand(
+                left = -padding.toFloat(),
+                top = -pageY.toFloat(),
+                right = (width - padding).toFloat(),
+                bottom = (height - bottom - actionsHeight - actionsGap - pageY).toFloat(),
+            )
             header.forEach { it.placeRelative(padding, headerY) }
-            page.forEach { it.placeRelative(padding, headerY + headerHeight + iconToTitle) }
+            page.forEach {
+                it.placeRelativeWithLayer(padding, pageY) {
+                    shape = band
+                    clip = true
+                }
+            }
             actions.forEach { it.placeRelative(padding, height - bottom - actionsHeight) }
         }
     }
+}
+
+/**
+ * The part of the card a step's page may draw in, relative to the page's origin: the card's width
+ * and everything above the actions' gap. Its size ignores the page's own, which can run past it.
+ */
+private class TrayPageBand(
+    private val left: Float,
+    private val top: Float,
+    private val right: Float,
+    private val bottom: Float,
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rectangle(Rect(left, top, right, maxOf(top, bottom)))
 }
 
 private fun Constraints.constrainHeight(height: Int): Int =
