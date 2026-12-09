@@ -4,8 +4,6 @@ package com.flipcash.app.tipping.internal.search
 internal data class GroupSearchFieldPlacement(
     /** The field's top edge. */
     val top: Float,
-    /** 0..1. The field fades as the list carries it under the title bar. */
-    val alpha: Float,
     /** Nothing of the field is drawn above this line: the bar's bottom, rising to the screen's top as the search opens. */
     val clipTop: Float,
     /** Fully scrolled out of sight, so it is also put out of reach of touches. */
@@ -42,7 +40,6 @@ internal fun groupSearchFieldPlacement(
     val hidden = t == 0f && shown == 0f
     return GroupSearchFieldPlacement(
         top = if (hidden) -2f * fieldHeight else maxOf(follows, blends),
-        alpha = shown + (1f - shown) * t,
         clipTop = rest * (1f - t),
         hidden = hidden,
     )

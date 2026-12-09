@@ -17,7 +17,6 @@ class GroupSearchFieldPlacementTest {
     fun `at rest the field sits on its slot`() {
         val p = place(rise = 0f, slotOffset = 50f)
         assertEquals(250f, p.top)
-        assertEquals(1f, p.alpha)
         assertFalse(p.hidden)
     }
 
@@ -25,12 +24,10 @@ class GroupSearchFieldPlacementTest {
     fun `scrolling carries the field past the bar instead of pinning it`() {
         val partly = place(rise = 0f, slotOffset = -60f)
         assertEquals(140f, partly.top)
-        assertEquals(0.5f, partly.alpha)
         assertEquals(rest, partly.clipTop)
 
         val gone = place(rise = 0f, slotOffset = -height)
         assertTrue(gone.hidden)
-        assertEquals(0f, gone.alpha)
         assertTrue(gone.top + height < 0f, "out of the screen, so out of reach of touches")
     }
 
@@ -38,7 +35,6 @@ class GroupSearchFieldPlacementTest {
     fun `the search docks the field whether the slot is on screen or scrolled away`() {
         assertEquals(docked, place(rise = 1f, slotOffset = 0f).top)
         assertEquals(docked, place(rise = 1f, slotOffset = 30f - 400f).top)
-        assertEquals(1f, place(rise = 1f, slotOffset = -400f).alpha)
         assertEquals(0f, place(rise = 1f, slotOffset = -400f).clipTop)
     }
 

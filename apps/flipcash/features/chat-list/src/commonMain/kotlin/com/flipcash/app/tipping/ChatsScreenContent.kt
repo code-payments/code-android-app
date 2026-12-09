@@ -235,7 +235,9 @@ fun ChatsScreenContent(
     // the others do. A tap composes the real field over it, which takes the cursor and the keyboard
     // and docks; the pill stays in the list, unseen, to keep its room until the field is back at rest.
     var engaged by remember { mutableStateOf(false) }
-    LaunchedEffect(searching) { if (searching) engaged = false }
+    // Reset on both edges: a tap that never started a search (the pill is out of reach once the field
+    // is over it, but a slow focus is not) must not leave the overlay up after Cancel.
+    LaunchedEffect(searching) { engaged = false }
     val searchingNow by rememberUpdatedState(searching)
     val fieldOverlaid by remember { derivedStateOf { engaged || searchingNow || motion.rise.value > 0f } }
 
@@ -339,7 +341,7 @@ fun ChatsScreenContent(
                             if (showsField) {
                                 GroupSearchPill(
                                     onClick = { engaged = true },
-                                    enabled = !state.isSelecting,
+                                    enabled = !state.isSelecting && !fieldOverlaid,
                                     onHeightChanged = { fieldBlockPx = it },
                                     modifier = Modifier
                                         .graphicsLayer { alpha = if (fieldOverlaid) 0f else 1f }
@@ -461,7 +463,6 @@ fun ChatsScreenContent(
                     // drawn, or takes a touch, above the bar until the bar has faded out.
                     .graphicsLayer {
                         val placed = fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx)
-                        alpha = placed.alpha
                         clip = true
                         shape = BelowTopEdge((placed.clipTop - placed.top).coerceAtLeast(0f))
                     },
