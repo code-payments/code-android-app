@@ -44,8 +44,8 @@ import com.flipcash.core.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.theme.ButtonState as CodeButtonState
-import com.getcode.ui.theme.CodeButton
+import com.getcode.ui.components.button.FlipcashButton
+import com.getcode.ui.components.button.FlipcashButtonStyle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -205,11 +205,10 @@ fun AccessKeyBackupPrompt(
 
             Spacer(Modifier.height(CodeTheme.dimens.grid.x4))
 
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { scope.launch { model.saveTapped() } },
                 text = stringResource(R.string.action_saveAccessKeyToPhotos),
-                buttonState = CodeButtonState.Filled,
                 isLoading = state.buttonState == ButtonState.Loading,
                 isSuccess = state.buttonState == ButtonState.Success,
                 enabled = state.buttonState == ButtonState.Normal,
@@ -217,14 +216,14 @@ fun AccessKeyBackupPrompt(
 
             // Always laid out and only drawn once it applies, so the primary button never moves
             // when the link appears, at any font scale.
-            CodeButton(
+            FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(if (showsLink) 1f else 0f)
                     .then(if (showsLink) Modifier else Modifier.clearAndSetSemantics { }),
                 onClick = { model.screenshotLinkTapped() },
                 text = stringResource(R.string.action_accessKeyBackupTookScreenshot),
-                buttonState = CodeButtonState.Subtle,
+                style = FlipcashButtonStyle.Subtle,
                 enabled = showsLink && state.buttonState == ButtonState.Normal,
             )
         }
