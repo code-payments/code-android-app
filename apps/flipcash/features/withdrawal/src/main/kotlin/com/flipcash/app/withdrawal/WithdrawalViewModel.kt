@@ -276,8 +276,10 @@ internal class WithdrawalViewModel @Inject constructor(
         eventFlow
             .filterIsInstance<Event.OnAmountConfirmed>()
             .map { amountDelegate.state.value.amountAnimatedModel }
-            .filterNot { checkBalanceLimit() }
+            // Minimum first, as on iOS: an amount under the minimum is "too small" even when the
+            // balance is smaller still.
             .filterNot { checkMinimumExceeded() }
+            .filterNot { checkBalanceLimit() }
             .onEach { data ->
                 dispatchEvent(Event.UpdateConfirmingAmountState(loading = true))
                 val rate = exchange.preferredRate
