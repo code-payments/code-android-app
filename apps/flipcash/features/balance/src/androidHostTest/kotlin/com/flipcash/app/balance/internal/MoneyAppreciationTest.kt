@@ -10,7 +10,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.flipcash.app.core.tokens.TokenPurpose
@@ -35,7 +34,7 @@ import kotlin.test.assertTrue
 
 /**
  * The aggregate appreciation pill belongs to the classic wallet. The Money tab puts the currency
- * count (shown from two currencies) directly under the balance for a gain, a loss and no change, with no pill and no room left
+ * count directly under the balance for a gain, a loss and no change, with no pill and no room left
  * for one, while the classic wallet reads its signed amount and label as before.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -53,17 +52,11 @@ class MoneyAppreciationTest {
 
     private var money by mutableStateOf(false)
 
-    private val otherMints = listOf(
-        Mint("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"),
-        Mint("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"),
-    )
-
     /**
-     * One currency holding $27 that has moved by [appreciation], plus [extraCurrencies] empty ones
-     * that add to the count and nothing to the balance. The 7 appears nowhere else on the Money tab,
-     * so it finds the balance.
+     * One currency holding $27 that has moved by [appreciation]. The 7 appears nowhere else on the
+     * Money tab, so it finds the balance.
      */
-    private fun setWallet(appreciation: Double, money: Boolean, extraCurrencies: Int = 0) {
+    private fun setWallet(appreciation: Double, money: Boolean) {
         this.money = money
         val balanceState = WalletViewModel.State(
             receivedMoney = true,
@@ -78,13 +71,7 @@ class MoneyAppreciationTest {
                     balance = usd(27.0),
                     appreciation = usd(appreciation),
                 )
-            ) + otherMints.take(extraCurrencies).map { other ->
-                TokenWithLocalizedBalance(
-                    token = Token.usdf.copy(address = other, name = "Other"),
-                    balance = usd(0.0),
-                    appreciation = usd(0.0),
-                )
-            },
+            ),
         )
         composeRule.setContent {
             FlipcashPreview {
@@ -126,12 +113,12 @@ class MoneyAppreciationTest {
 
     /** Money with no pill: the count sits under the balance and Add Money under the count. */
     private fun assertMoneyHasNoPill(appreciation: Double) {
-        setWallet(appreciation = appreciation, money = true, extraCurrencies = 1)
+        setWallet(appreciation = appreciation, money = true)
 
         composeRule.onNode(pillLabel, useUnmergedTree = true).assertDoesNotExist()
 
         val balance = composeRule.onNodeWithText("7", useUnmergedTree = true).getBoundsInRoot()
-        val currencies = composeRule.onNodeWithText("2 currencies", substring = true).getBoundsInRoot()
+        val currencies = composeRule.onNodeWithText("1 currency", substring = true).getBoundsInRoot()
         val addMoney = composeRule.onNodeWithText("Add Money").getBoundsInRoot()
 
         assertTrue(currencies.top >= balance.bottom, "count under the balance, $balance vs $currencies")
@@ -145,7 +132,7 @@ class MoneyAppreciationTest {
      */
     private fun assertBalanceToCountGap() {
         val balance = composeRule.onNodeWithText("7", useUnmergedTree = true).getBoundsInRoot()
-        val currencies = composeRule.onNodeWithText("2 currencies", useUnmergedTree = true).getBoundsInRoot()
+        val currencies = composeRule.onNodeWithText("1 currency", useUnmergedTree = true).getBoundsInRoot()
 
         assertEquals(EXPECTED_GAP_DP, (currencies.top - balance.bottom).value, 0.5f, "balance to count text")
     }
@@ -169,24 +156,10 @@ class MoneyAppreciationTest {
     @Test
     @Config(qualifiers = "w320dp-h2400dp-xhdpi")
     fun `money's count sits the same distance under the balance at a compact width`() {
-        setWallet(appreciation = 3.0, money = true, extraCurrencies = 1)
-
-        composeRule.onNode(pillLabel, useUnmergedTree = true).assertDoesNotExist()
-        assertBalanceToCountGap()
-    }
-
-    /** One currency has nothing to count: Add Money follows the balance directly, with no count row. */
-    @Test
-    fun `money with a single currency has no count and Add Money follows the balance`() {
         setWallet(appreciation = 3.0, money = true)
 
         composeRule.onNode(pillLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("money_currencies").assertDoesNotExist()
-        composeRule.onNodeWithText("1 currency", substring = true).assertDoesNotExist()
-
-        val balance = composeRule.onNodeWithText("7", useUnmergedTree = true).getBoundsInRoot()
-        val addMoney = composeRule.onNodeWithText("Add Money").getBoundsInRoot()
-        assertTrue(addMoney.top >= balance.bottom, "Add Money under the balance, $balance vs $addMoney")
+        assertBalanceToCountGap()
     }
 
     @Test

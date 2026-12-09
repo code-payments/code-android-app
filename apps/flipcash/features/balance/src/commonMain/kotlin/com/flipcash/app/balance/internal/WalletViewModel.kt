@@ -20,17 +20,23 @@ import com.flipcash.services.user.AuthState
 import com.flipcash.services.user.UserManager
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.getcode.opencode.model.financial.Rate
+import com.getcode.utils.TraceType
+import com.getcode.utils.trace
 import com.getcode.view.BaseViewModel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Shared wallet-tab view model. Android injects it through [HiltWalletViewModel]; desktop builds it
@@ -135,8 +141,10 @@ open class WalletViewModel @Inject constructor(
         data object PresentDepositOptions: Event
 
         /**
-         * Add Money on the Money tab: opens Deposit USDC directly, in the wallet's currency at
-         * [rate]. Every other Add Money entry keeps [PresentDepositOptions].
+         * Add Money on the Money tab. With the Coinbase onramp unavailable it opens Deposit USDC
+         * directly, in the wallet's currency at [rate]; with it available it opens the deposit
+         * options, as [PresentDepositOptions] does. Every other Add Money entry uses
+         * [PresentDepositOptions].
          */
         data class PresentMoneyDeposit(val rate: Rate) : Event
     }
@@ -192,11 +200,20 @@ open class WalletViewModel @Inject constructor(
 
         eventFlow
             .filterIsInstance<Event.PresentMoneyDeposit>()
-            .mapNotNull { event ->
+            // Only the wait on the flags is replaceable: a second tap while it runs takes over, so
+            // one route opens. Everything after it runs to completion, so a tap while the deposit
+            // options are open doesn't cancel them.
+            .mapLatest { event -> event.rate to purchaseMethodController.awaitCoinbaseOnRampOn() }
+            .mapNotNull { (rate, onRampOn) ->
                 analytics.track(AddMoneyEvents.opened(AddMoneySource.BALANCE))
-                // Always Deposit USDC. A rate that can't be written as a fraction opens it in USD at
-                // 1:1 rather than the picker.
-                AppRoute.Transfers.DepositUsdc(event.rate.toMoneyPurpose())
+                if (onRampOn) {
+                    // Where the Coinbase onramp is offered, Add Money keeps the deposit options.
+                    purchaseMethodController.presentDepositOptions(popToRoot = true)
+                } else {
+                    // No onramp: Deposit USDC directly. A rate that can't be written as a fraction
+                    // opens it in USD at 1:1 rather than the picker.
+                    AppRoute.Transfers.DepositUsdc(rate.toMoneyPurpose())
+                }
             }
             .onEach { route -> dispatchEvent(Event.OpenScreen(route)) }
             .launchIn(viewModelScope)
@@ -267,4 +284,30 @@ open class WalletViewModel @Inject constructor(
             }
         }
     }
+}
+
+/**
+ * How long Add Money waits for the onramp eligibility to settle before routing as if it were off.
+ * Same bound as the messenger's `StartChattingPayer`, which sits in a module this one can't depend on.
+ */
+private val ONRAMP_SETTLE_TIMEOUT = 5.seconds
+
+/**
+ * Whether the Coinbase onramp is on, once the user flags have loaded. [PurchaseMethodState.coinbaseOnRampAvailable]
+ * is false until then, so reading it straight away would send a user whose onramp is on to Deposit USDC.
+ * An answer that never arrives routes as off, and is traced.
+ */
+private suspend fun PurchaseMethodController.awaitCoinbaseOnRampOn(): Boolean {
+    val settled = withTimeoutOrNull(ONRAMP_SETTLE_TIMEOUT) {
+        state.first { it.coinbaseOnRampSettled }
+    }
+    if (settled == null) {
+        trace(
+            tag = "OnRamp",
+            message = "Onramp eligibility did not settle within $ONRAMP_SETTLE_TIMEOUT; routing as off",
+            type = TraceType.Error,
+        )
+        return false
+    }
+    return !settled.coinbaseOnRampOff && settled.coinbaseOnRampAvailable
 }
