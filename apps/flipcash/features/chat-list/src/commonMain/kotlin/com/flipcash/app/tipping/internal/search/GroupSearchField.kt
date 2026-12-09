@@ -17,12 +17,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -54,18 +49,31 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_clearEmojiSearch
 import com.flipcash.core.resources.hint_search
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.util.resources.icons.CentralIcon
 import com.getcode.util.resources.Res as UiRes
 import com.getcode.util.resources.action_cancel
 import org.jetbrains.compose.resources.stringResource
 
-/** The field's own height, and the rows above and below it, so the list can leave room for it. */
-internal val SearchFieldHeight @Composable get() = CodeTheme.dimens.grid.x10
+/**
+ * The pill's height: the thin control height, 44 on every screen width as on iOS
+ * (`Metrics.buttonHeightThin`). Clear and Cancel fit inside it; Compose still takes their taps out
+ * to 48 dp, so neither grows the row when it appears.
+ */
+internal val SearchFieldHeight = 44.dp
+/** The padding above and below the pill. */
+private val SearchFieldVerticalPadding = 8.dp
+/** The space between the pill and Cancel, as on iOS. */
+private val CancelGap = 12.dp
 /** The block's height before it is measured: the pill and the padding above and below it. */
-internal val SearchFieldBlockHeight @Composable get() = SearchFieldHeight + CodeTheme.dimens.grid.x4
+internal val SearchFieldBlockHeight = SearchFieldHeight + SearchFieldVerticalPadding * 2
+/** The magnifier and clear glyphs. */
+private val SearchGlyphSize = 20.dp
 
 internal const val SEARCH_FIELD_TAG = "group_search_field"
 internal const val SEARCH_CLEAR_TAG = "group_search_clear"
@@ -169,7 +177,7 @@ internal fun GroupSearchField(
                 Box(
                     modifier = Modifier
                         .testTag(SEARCH_CLEAR_TAG)
-                        .minimumInteractiveComponentSize()
+                        .size(SearchFieldHeight)
                         .clip(CircleShape)
                         .clickable(role = Role.Button) {
                             text.clearText()
@@ -177,11 +185,11 @@ internal fun GroupSearchField(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
+                    FlipcashIcon(
+                        icon = CentralIcon.circleXFilled,
                         contentDescription = stringResource(Res.string.action_clearEmojiSearch),
+                        size = SearchGlyphSize,
                         tint = CodeTheme.colors.textSecondary,
-                        modifier = Modifier.size(CodeTheme.dimens.staticGrid.x5),
                     )
                 }
             }
@@ -205,9 +213,8 @@ internal fun GroupSearchField(
                             layout(width, placeable.height) { placeable.place(0, 0) }
                         }
                         .graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
-                        .clickable(enabled = isSearching, role = Role.Button, onClick = onCancel)
-                        .minimumInteractiveComponentSize()
-                        .padding(start = CodeTheme.dimens.grid.x1),
+                        .padding(start = CancelGap)
+                        .clickable(enabled = isSearching, role = Role.Button, onClick = onCancel),
                 )
             }
         },
@@ -268,7 +275,7 @@ private fun SearchFieldRow(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { onHeightChanged(it.height) }
-            .padding(horizontal = CodeTheme.dimens.inset, vertical = CodeTheme.dimens.grid.x2),
+            .padding(horizontal = CodeTheme.dimens.inset, vertical = SearchFieldVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -288,11 +295,10 @@ private fun SearchFieldRow(
                 .padding(horizontal = CodeTheme.dimens.grid.x3),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
+            FlipcashIcon(
+                icon = CentralIcon.magnifyingGlass,
+                size = SearchGlyphSize,
                 tint = CodeTheme.colors.textSecondary,
-                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x5),
             )
             pill()
         }

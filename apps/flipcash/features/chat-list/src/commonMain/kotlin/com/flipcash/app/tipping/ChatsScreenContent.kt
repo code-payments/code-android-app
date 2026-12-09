@@ -78,7 +78,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.unit.dp
 import com.flipcash.shared.chat.ui.ChatListRowMetrics
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.ui.components.ListRowDefaults
@@ -446,8 +445,8 @@ fun ChatsScreenContent(
                 }
                 // Under the title bar, and under the docked field once the search is open. Docked, it runs a
                 // step past the field, so results blur out before the field's lower edge rather than
-                // being cut flat at it (iOS fades its backdrop 32 pt past the field for the same reason).
-                val dockedFade = CodeTheme.dimens.grid.x6
+                // being cut flat at it (32 dp, as iOS fades its backdrop 32 pt past the field for the same reason).
+                val dockedFade = 32.dp
                 TopScrollEdge(
                     hazeState = hazeState,
                     listState = listState,

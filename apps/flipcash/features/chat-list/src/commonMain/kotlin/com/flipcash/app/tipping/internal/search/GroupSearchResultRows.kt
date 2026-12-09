@@ -32,6 +32,7 @@ import com.flipcash.core.resources.subtitle_noSearchResults
 import com.flipcash.core.resources.title_noSearchResults
 import com.flipcash.shared.chat.ui.ChatListRow
 import com.flipcash.shared.chat.ui.ChatListRowMetrics
+import com.flipcash.shared.chat.ui.ChatRowTextStyles
 import com.flipcash.shared.chat.ui.ChatRowTrailing
 import com.flipcash.shared.chat.ui.ConversationReference
 import com.flipcash.shared.common.ui.ContactAvatar
@@ -124,7 +125,7 @@ private fun ChatResultRow(result: ChatResult, showDivider: Boolean, onClick: () 
 private fun PersonSubtitle(person: String, match: Span?) {
     Text(
         text = highlighted(person, match),
-        style = CodeTheme.typography.textSmall,
+        style = ChatRowTextStyles.secondary,
         color = CodeTheme.colors.textSecondary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -159,7 +160,7 @@ private fun MessageResultRow(result: MessageResult, showDivider: Boolean, onClic
         subtitle = {
             Text(
                 text = messageLine(result.snippet),
-                style = CodeTheme.typography.textSmall,
+                style = ChatRowTextStyles.secondary,
                 color = CodeTheme.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -202,7 +203,10 @@ private fun messageLine(snippet: Snippet): AnnotatedString {
     }
 }
 
-/** One emphasis for every match and author, in the house Semibold, with no colour change. */
+/**
+ * One emphasis for every match and author: Semibold against the regular secondary line, as on iOS,
+ * with no colour change.
+ */
 private val MatchEmphasis = SpanStyle(fontWeight = FontWeight.SemiBold)
 
 private fun highlighted(
