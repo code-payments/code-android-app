@@ -2,7 +2,6 @@
 package com.flipcash.app.tipping.internal.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
@@ -144,7 +143,7 @@ internal fun ChatSelectionBottomBar(
     var shown by remember { mutableStateOf(selectionActions) }
     if (selectionActions != null) shown = selectionActions
     val reducedMotion = rememberReducedMotion()
-    val slide = FloatingChrome.slideSpring(IntOffset.VisibilityThreshold)
+    val slide = FloatingChrome.slideSpec<IntOffset>()
     AnimatedVisibility(
         modifier = modifier,
         visible = selectionActions != null,

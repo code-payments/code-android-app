@@ -60,6 +60,7 @@ import com.flipcash.app.core.ui.NavigationBar
 import com.flipcash.app.core.ui.NavBarGlyph
 import com.flipcash.app.core.ui.label
 import com.getcode.ui.components.CircularIconButton
+import com.getcode.ui.components.glass.FloatingChrome
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.flipcash.app.core.ui.navigationBarRowPadding
@@ -234,8 +235,8 @@ internal fun AppNavigationBar(
     ) {
         AnimatedVisibility(
             visible = visibility.shown,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = slideInVertically(FloatingChrome.slideSpec()) { it } + fadeIn(FloatingChrome.fadeSpec()),
+            exit = slideOutVertically(FloatingChrome.slideSpec()) { it } + fadeOut(FloatingChrome.fadeSpec()),
         ) {
             // Inside the AnimatedVisibility, not part of its `visible`: the bar is already at alpha 0
             // by the time this drops it, so it must not also play the slide-out — and on the way back
@@ -346,8 +347,8 @@ internal fun AppBottomScrollEdge(
     AnimatedVisibility(
         visible = visibility.showsBottomEdge,
         modifier = modifier.graphicsLayer { alpha = 1f - visibility.fadeProgress },
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(FloatingChrome.fadeSpec()),
+        exit = fadeOut(FloatingChrome.fadeSpec()),
     ) {
         Box(
             modifier = Modifier

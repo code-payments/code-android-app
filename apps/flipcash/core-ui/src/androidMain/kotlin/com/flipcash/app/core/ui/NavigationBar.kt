@@ -172,7 +172,7 @@ fun NavigationBar(
             // does. That leaves the end pills the same gap to the bar's edge as above and below.
             val indicatorOffset by animateDpAsState(
                 targetValue = itemWidth * selectedIndex - indicatorOverhang,
-                animationSpec = FloatingChrome.slideSpring(),
+                animationSpec = FloatingChrome.slideSpec(),
                 label = "navBarIndicatorOffset",
             )
             Box(

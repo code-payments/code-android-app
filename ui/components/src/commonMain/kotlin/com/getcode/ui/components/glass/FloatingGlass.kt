@@ -1,11 +1,10 @@
 package com.getcode.ui.components.glass
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.SpringSpec
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -37,15 +36,18 @@ object FloatingChrome {
         @Composable get() = CodeTheme.dimens.staticGrid.x5
 
     /**
-     * The spring the floating chrome moves on: the tab bar's selected pill, and the selection bar
-     * rising as the tab bar sinks. In iOS's terms a 0.31 s settle with no bounce; it is Compose's
-     * `StiffnessMediumLow`, so the selection bar keeps pace with the list inset under the tab bar.
+     * The spec the floating chrome moves on: the tab bar sinking and rising, and the selection bar
+     * rising as the tab bar sinks, with the chat list's inset under the tab bar. It is the theme's
+     * M3 Expressive default spatial spring, so every piece that moves together reads it here and
+     * keeps pace with the others. It settles with a slight overshoot, so a value it drives must
+     * tolerate passing its target by a few percent.
      */
-    fun <T> slideSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
-        visibilityThreshold = visibilityThreshold,
-    )
+    @Composable
+    fun <T> slideSpec(): FiniteAnimationSpec<T> = MaterialTheme.motionScheme.defaultSpatialSpec()
+
+    /** The spec the floating chrome fades on: the theme's M3 Expressive default effects spring. */
+    @Composable
+    fun <T> fadeSpec(): FiniteAnimationSpec<T> = MaterialTheme.motionScheme.defaultEffectsSpec()
 }
 
 /**
