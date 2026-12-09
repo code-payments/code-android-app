@@ -60,6 +60,7 @@ class PhoneEntryBottomEdgeScreenshotTest {
         Keyboard(navigationDp = 24, tappableDp = 0, imeDp = 320),
     }
 
+    @Suppress("UnusedContentLambdaTargetStateParameter")
     private fun render(case: Case) {
         var view: View? = null
         composeRule.mainClock.autoAdvance = false
@@ -67,7 +68,7 @@ class PhoneEntryBottomEdgeScreenshotTest {
             view = LocalView.current
             FlipcashTheme {
                 // The screen's focus request reads the navigation transition, as it does in NavDisplay.
-                AnimatedContent(Unit) { _ ->
+                AnimatedContent(Unit) {
                 CompositionLocalProvider(
                     LocalPhoneUtils provides PhoneUtils(composeRule.activity, mockk(relaxed = true)),
                     LocalNavAnimatedContentScope provides this,
