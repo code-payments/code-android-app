@@ -35,10 +35,19 @@ class LabsScreenViewModel @Inject constructor(
      * the toggle is flipped, so the switch opens on the real state rather than a default.
      */
     val coinbaseEnabled = userFlags.resolvedFlags.map { it.coinbaseOnRamp.effectiveValue }
-        .stateIn(viewModelScope, started = SharingStarted.WhileSubscribed(5_000), initialValue = false)
+        .stateIn(
+            viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = userFlags.resolvedFlags.value.coinbaseOnRamp.effectiveValue,
+        )
 
-    /** Writes an explicit override either way: `true` offers Coinbase, `false` hides it. */
+    /**
+     * Writes an explicit override either way: `true` offers Coinbase, `false` hides it. Ignored once
+     * Beta Overrides is off: the screen keeps its rows until you leave, and a write then would stay
+     * in force with nothing in the UI to clear it.
+     */
     fun setCoinbaseEnabled(enabled: Boolean) {
+        if (!betaOverride.value) return
         userFlags.set(Field.CoinbaseOnRamp, enabled)
     }
 

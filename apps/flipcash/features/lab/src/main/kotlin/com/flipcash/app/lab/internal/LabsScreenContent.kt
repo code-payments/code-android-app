@@ -113,6 +113,7 @@ internal fun LabsScreenContent(viewModel: LabsScreenViewModel, onboarding: Boole
                 Column(modifier = Modifier.animateItem()) {
                     SettingsSwitchRow(
                         modifier = Modifier.testTag("enable_coinbase"),
+                        enabled = betaOverride,
                         title = stringResource(R.string.title_enableCoinbase),
                         subtitle = stringResource(R.string.subtitle_enableCoinbase),
                         checked = coinbaseEnabled,

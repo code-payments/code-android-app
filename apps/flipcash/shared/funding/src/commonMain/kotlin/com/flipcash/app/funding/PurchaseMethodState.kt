@@ -7,7 +7,7 @@ data class PurchaseMethodState(
     val coinbaseOnRampAvailable: Boolean = false,
     /** The onramp is known to be off: false until the flags resolve (see [coinbaseOnRampOff]). */
     val coinbaseOnRampOff: Boolean = false,
-    /** [coinbaseOnRampOff] is an answer: the flags have loaded, or a debug build forces it (see [coinbaseOnRampSettled]). */
+    /** [coinbaseOnRampOff] is an answer: the flags have loaded, or the Enable Coinbase override is set (see [coinbaseOnRampSettled]). */
     val coinbaseOnRampSettled: Boolean = false,
     val reservesBalance: LocalFiat = LocalFiat.Zero,
     val preferredProvider: OnRampProvider.Defined? = null,
