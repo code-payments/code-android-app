@@ -114,22 +114,17 @@ internal fun LabsScreenContent(
         }
         if (showAllFlags) {
             item(key = "enable_coinbase", contentType = "feature_flag") {
-                Column(modifier = Modifier.animateItem()) {
-                    SettingsSwitchRow(
-                        modifier = Modifier.testTag("enable_coinbase"),
-                        enabled = betaOverride,
-                        title = stringResource(R.string.title_enableCoinbase),
-                        subtitle = stringResource(R.string.subtitle_enableCoinbase),
-                        checked = coinbaseEnabled,
-                    ) {
-                        viewModel.setCoinbaseEnabled(!coinbaseEnabled)
-                    }
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
-                        color = CodeTheme.colors.divider,
-                        thickness = 0.5.dp
-                    )
-                }
+                ListRow(
+                    modifier = Modifier
+                        .animateItem()
+                        .testTag("enable_coinbase"),
+                    title = stringResource(R.string.title_enableCoinbase),
+                    subtitle = stringResource(R.string.subtitle_enableCoinbase),
+                    subtitleMaxLines = Int.MAX_VALUE,
+                    enabled = betaOverride,
+                    toggled = coinbaseEnabled,
+                    onClick = { viewModel.setCoinbaseEnabled(!coinbaseEnabled) },
+                ) { ListRowDefaults.Toggle(checked = coinbaseEnabled) }
             }
         }
         items(betaFlags, key = { it.flag.key }, contentType = { "feature_flag" }) { feature ->
@@ -200,19 +195,16 @@ internal fun LabsScreenContent(
         // Debug builds only, as on iOS: the prompt can't be owed again from a release build.
         if (BuildConfig.DEBUG && showAllFlags) {
             item(contentType = "section_header") {
-                SectionHeader(
-                    modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset),
-                    title = stringResource(R.string.title_settingsSectionPrompts)
-                )
+                ListSectionTitle(stringResource(R.string.title_settingsSectionPrompts))
             }
             item(contentType = "list_item") {
-                ListItem(
+                ListRow(
                     modifier = Modifier.testTag("reset_access_key_backup"),
-                    headline = stringResource(R.string.action_resetAccessKeyBackup),
-                    icon = rememberVectorPainter(Icons.Default.Key),
-                ) {
-                    viewModel.resetAccessKeyBackup()
-                }
+                    title = stringResource(R.string.action_resetAccessKeyBackup),
+                    showDivider = false,
+                    onClick = { viewModel.resetAccessKeyBackup() },
+                    leading = { ListRowIcon(rememberVectorPainter(Icons.Default.Key)) },
+                )
             }
         }
 
@@ -229,12 +221,12 @@ internal fun LabsScreenContent(
                 ) { ListRowDefaults.Chevron() }
             }
             item(contentType = "list_item") {
-                ListItem(
-                    headline = stringResource(R.string.action_resetPushPrompts),
-                    icon = rememberVectorPainter(Icons.Default.NotificationsOff),
-                ) {
-                    viewModel.resetPushPrompts()
-                }
+                ListRow(
+                    title = stringResource(R.string.action_resetPushPrompts),
+                    showDivider = false,
+                    onClick = { viewModel.resetPushPrompts() },
+                    leading = { ListRowIcon(rememberVectorPainter(Icons.Default.NotificationsOff)) },
+                )
             }
 
             item(contentType = "section_header") {

@@ -163,7 +163,7 @@ fun AccessKeyBackupPrompt(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(CodeTheme.colors.background)
+            .background(CodeTheme.colors.backgroundMain)
             // The prompt covers the Groups list, which stays composed beneath it: take the touches
             // so a drag or tap doesn't reach the hidden rows.
             .pointerInput(Unit) {}
