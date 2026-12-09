@@ -42,7 +42,8 @@ object TrayMotion {
      * A change of step, M3's shared-axis X: going forward the new page slides in from the end while
      * the old one leaves toward the start, and going back ([isBack]) the other way; both fade as they
      * go. With [reducedMotion] only the fade is left. The region takes the new page's height at once:
-     * the card's own resize animates the change, and the old page stops taking room.
+     * the card's own resize animates the change, and the old page stops taking room. While
+     * [scrubbing], the height is seeked with the rest, so it moves with the finger.
      */
     fun <S> pageTransition(
         motion: MotionScheme,
@@ -67,7 +68,9 @@ object TrayMotion {
             val exit = slideOutOfContainer(towards, slideSpec) { full -> distance * full.sign }
             (fadeIn + enter) togetherWith (fadeOut + exit)
         }
-        transform using SizeTransform(clip = false) { _, _ -> snap() }
+        // A scrub seeks the height too, so the card follows the finger rather than taking the
+        // previous page's height as soon as the gesture starts.
+        transform using SizeTransform(clip = false) { _, _ -> if (scrub) scrubSpec() else snap() }
     }
 
     /** How long a scrubbed page transition lasts, so the rest of a committed gesture plays out over it. */

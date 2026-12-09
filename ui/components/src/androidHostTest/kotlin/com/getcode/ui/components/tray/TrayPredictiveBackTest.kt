@@ -29,7 +29,7 @@ class TrayPredictiveBackTest {
 
     private lateinit var flow: TrayFlow<Step>
 
-    private fun show() {
+    private fun show(message: (Step) -> String = { "Message for ${it.name}" }) {
         composeRule.setContent {
             DesignSystem {
                 flow = rememberTrayFlow(Step.Education)
@@ -45,7 +45,7 @@ class TrayPredictiveBackTest {
                     },
                     icon = { TrayIcon.Central(com.getcode.util.resources.icons.CentralIcon.lock) },
                 ) { step ->
-                    TrayPage(title = step.name, message = "Message for ${step.name}")
+                    TrayPage(title = step.name, message = message(step))
                 }
             }
         }
@@ -56,6 +56,9 @@ class TrayPredictiveBackTest {
     // a page sliding past its edge.
     private fun left(text: String): Float =
         composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+
+    private fun top(text: String): Float =
+        composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
 
     private fun exists(text: String): Boolean =
         composeRule.onAllNodesWithTextCount(text) > 0
@@ -202,5 +205,28 @@ class TrayPredictiveBackTest {
         assertEquals(settled, left("Education"))
         composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
+    }
+    @Test
+    fun `a scrub between pages of different heights moves the card's height with the finger`() {
+        show { if (it == Step.Address) List(6) { "A taller page." }.joinToString("\n") else "Short." }
+        // The actions sit under the page, so their top tracks the page region's height.
+        val short = top("Next")
+        composeRule.onNodeWithText("Next").performClick()
+        composeRule.waitForIdle()
+        val tall = top("Confirm")
+        assertTrue(tall > short, "the taller page pushes the actions down: $short then $tall")
+        composeRule.mainClock.autoAdvance = false
+
+        back { dispatchOnBackStarted(event(0f)) }
+        back { dispatchOnBackProgressed(event(0.4f)) }
+        settle()
+        // A size that snapped would take the short page's height as soon as the gesture started.
+        val scrubbed = top("Confirm")
+        assertTrue(scrubbed < tall && scrubbed > short, "actions at $scrubbed mid-scrub, between $tall and $short")
+
+        back { dispatchOnBackCancelled() }
+        settle()
+        assertEquals(tall, top("Confirm"))
+        composeRule.mainClock.autoAdvance = true
     }
 }
