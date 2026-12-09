@@ -57,11 +57,14 @@ class GroupListSearchModel internal constructor(
         val hits: List<MessageHit> = emptyList(),
         /** The normalised query [hits] were computed for, or null before any were. */
         val hitsQuery: String? = null,
+        /** False while a listed chat's messages are not held: one joined and its read is pending or failed. */
+        val coversListed: Boolean = true,
     ) {
         val normalizedQuery: String? get() = GroupListSearch.normalize(query)
 
-        /** Messages are loaded and the hits are for exactly the query on screen. */
-        val isSettled: Boolean get() = hasLoaded && normalizedQuery != null && hitsQuery == normalizedQuery
+        /** Messages are loaded for every listed chat and the hits are for exactly the query on screen. */
+        val isSettled: Boolean
+            get() = hasLoaded && coversListed && normalizedQuery != null && hitsQuery == normalizedQuery
 
         /**
          * The hits to draw: the current query's once they exist, otherwise the earlier ones that
@@ -83,8 +86,11 @@ class GroupListSearchModel internal constructor(
     private var scanning: Job? = null
     private var inviteLinkLabel: String = ""
 
-    /** The chats the held or running read covers, or null before the field first takes focus. */
-    private var requested: Set<ChatId>? = null
+    /** The chats whose messages are held: those the last read that got its messages asked for. */
+    private var loaded: Set<ChatId> = emptySet()
+
+    /** The chats the running read asks for, empty when none runs, null before the field first takes focus. */
+    private var pending: Set<ChatId>? = null
 
     /** Counts reads, so one that finishes after a newer read started is dropped. */
     private var reads = 0
@@ -104,7 +110,8 @@ class GroupListSearchModel internal constructor(
         scanning?.cancel()
         loading = null
         scanning = null
-        requested = null
+        loaded = emptySet()
+        pending = null
         reads++
         _state.value = State()
     }
@@ -118,20 +125,25 @@ class GroupListSearchModel internal constructor(
     fun focused(listed: List<ChatId>, inviteLinkLabel: String) {
         if (scope == null || !_state.value.isSearching || loading?.isActive == true) return
         this.inviteLinkLabel = inviteLinkLabel
-        requested = listed.toSet()
+        pending = listed.toSet()
         read(listed)
     }
 
     /**
-     * The main list now shows [listed]. A chat that joined it since the last read has no messages
-     * held, so the read runs again for every chat asked for so far, replacing any read still running.
-     * Chats that left need nothing: hits are matched to the listed chats when drawn.
+     * The main list now shows [listed]. A chat whose messages aren't held, and that no running read
+     * asks for, starts a read of it with every chat held or pending, replacing any read still
+     * running. A chat whose read failed is asked for again on the next change. Until its messages
+     * land the search is unsettled, so it never says "No results" without them. Chats that left need
+     * nothing: hits are matched to the listed chats when drawn.
      */
     fun listedChanged(listed: List<ChatId>) {
-        val held = requested ?: return
-        if (!_state.value.isSearching || held.containsAll(listed)) return
-        val all = held + listed
-        requested = all
+        val pending = pending ?: return
+        if (!_state.value.isSearching) return
+        val missing = listed.filterNot { it in loaded }
+        _state.update { it.copy(coversListed = missing.isEmpty()) }
+        if (pending.containsAll(missing)) return
+        val all = loaded + pending + missing
+        this.pending = all
         read(all.toList())
     }
 
@@ -146,17 +158,24 @@ class GroupListSearchModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 reportSearchReadFailure(e)
+                if (read == reads) pending = emptySet()
                 return@launch
             }
             // A newer read or the end of the search replaced this one while it ran.
             if (read != reads) return@launch
+            pending = emptySet()
+            if (data.messages != null) loaded = listed.toSet()
+            val covers = loaded.containsAll(listed)
             _state.update { state ->
                 val held = state.data?.takeIf { state.hasLoaded }
                 when {
                     !state.isSearching -> state
-                    data.messages != null -> state.copy(data = data, hasLoaded = true)
+                    data.messages != null -> state.copy(data = data, hasLoaded = true, coversListed = true)
                     // The messages failed: keep the ones held, with the roster just read.
-                    held != null -> state.copy(data = GroupSearchData(held.messages, data.members, data.knownName))
+                    held != null -> state.copy(
+                        data = GroupSearchData(held.messages, data.members, data.knownName),
+                        coversListed = covers,
+                    )
                     else -> state.copy(data = data)
                 }
             }

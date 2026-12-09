@@ -216,6 +216,66 @@ class GroupListSearchModelTest {
         assertEquals(listOf(2L, 1L), model.state.value.visibleHits.map { it.messageId })
     }
 
+    /** A source whose reads that ask for [newcomer] fail with [failure] the first [failures] times. */
+    private fun joiningSource(failures: Int, failure: () -> GroupSearchData): GroupSearchSource {
+        var failed = 0
+        return GroupSearchSource { listed ->
+            if (newcomer in listed && failed++ < failures) return@GroupSearchSource failure()
+            val messages = listOf(message(1, "trailhead")) +
+                if (newcomer in listed) listOf(message(2, "trail mix", newcomer)) else emptyList()
+            GroupSearchData(messages, emptyMap()) { null }
+        }
+    }
+
+    private fun TestScope.retriesAfter(failure: () -> GroupSearchData) {
+        val model = model(joiningSource(failures = 1, failure))
+        model.focused(listOf(chat), "Invite link")
+        model.updateQuery("trail")
+        advanceUntilIdle()
+        assertTrue(model.state.value.isSettled)
+
+        model.listedChanged(listOf(chat, newcomer))
+        advanceUntilIdle()
+        assertFalse(model.state.value.isSettled)
+        assertEquals(listOf(1L), model.state.value.visibleHits.map { it.messageId })
+
+        // The newcomer's message moves it to the top.
+        model.listedChanged(listOf(newcomer, chat))
+        advanceUntilIdle()
+        assertTrue(model.state.value.isSettled)
+        assertEquals(listOf(2L, 1L), model.state.value.visibleHits.map { it.messageId })
+    }
+
+    @Test
+    fun `a joined chat whose read lost the messages is read again on the next change`() = runTest {
+        retriesAfter { GroupSearchData(null, emptyMap()) { null } }
+    }
+
+    @Test
+    fun `a joined chat whose read threw is read again on the next change`() = runTest {
+        retriesAfter { throw IllegalStateException("db down") }
+    }
+
+    @Test
+    fun `the search is unsettled while a joined chat's read runs`() = runTest {
+        val joined = CompletableDeferred<Unit>()
+        val source = joiningSource(failures = 0) { error("unused") }
+        val model = model { listed -> if (newcomer in listed) joined.await(); source.read(listed) }
+        model.focused(listOf(chat), "Invite link")
+        model.updateQuery("trail")
+        advanceUntilIdle()
+
+        model.listedChanged(listOf(chat, newcomer))
+        advanceUntilIdle()
+        assertFalse(model.state.value.isSettled)
+        assertEquals(listOf(1L), model.state.value.visibleHits.map { it.messageId })
+
+        joined.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(model.state.value.isSettled)
+        assertEquals(listOf(2L, 1L), model.state.value.visibleHits.map { it.messageId })
+    }
+
     @Test
     fun `a read replaced by a newer one never lands`() = runTest {
         val first = CompletableDeferred<GroupSearchData>()
