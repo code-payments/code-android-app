@@ -67,7 +67,7 @@ class PhoneEntryBottomEdgeScreenshotTest {
             view = LocalView.current
             FlipcashTheme {
                 // The screen's focus request reads the navigation transition, as it does in NavDisplay.
-                AnimatedContent(Unit) {
+                AnimatedContent(Unit) { _ ->
                 CompositionLocalProvider(
                     LocalPhoneUtils provides PhoneUtils(composeRule.activity, mockk(relaxed = true)),
                     LocalNavAnimatedContentScope provides this,
