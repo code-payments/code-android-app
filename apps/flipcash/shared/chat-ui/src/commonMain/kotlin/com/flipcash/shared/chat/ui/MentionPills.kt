@@ -27,7 +27,7 @@ import com.getcode.theme.CodeTheme
 
 /**
  * How a mention is drawn: a rounded pill behind the handle, so it reads as a person rather than a
- * web link. iOS's `MentionPill`, value for value.
+ * web link. iOS's `MentionPill`, value for value, plus [descenderRoom].
  */
 internal object MentionPill {
     /** White at 14% in the dark appearance, black at 8% in light (iOS `MentionPill.fill`). */
@@ -36,6 +36,14 @@ internal object MentionPill {
 
     /** How far the pill reaches past the handle's letters, each side. */
     val padding = 5.75.dp
+
+    /**
+     * How far the pill reaches below the handle's own line. Not an iOS token: iOS sizes the pill to
+     * the handle's caret. Roboto's line leaves room above its tallest letters but none below `j`,
+     * `y` and `_`, so a pill just the line's height sits on its descenders; this gives the bottom
+     * about the room the top already has.
+     */
+    val descenderRoom = 2.dp
 
     /** The space between the pill and the neighbouring words: none, the words' own space is enough. */
     val gap = 0.dp
@@ -54,12 +62,15 @@ internal object MentionPill {
     fun baselineShift(bodySize: Float, mentionSize: Float, nudge: Float): Float =
         ((bodySize - mentionSize) * CAP_HEIGHT_EM / 2f + nudge) / mentionSize
 
-    /** The pill's height for a handle [mentionSize] px tall: its own line, not the body's. */
-    fun height(mentionSize: Float): Float = mentionSize * LINE_EM
+    /** The pill's height for a handle [mentionSize] px tall: its own line, not the body's, plus [descenderRoom] px. */
+    fun height(mentionSize: Float, descenderRoom: Float): Float = mentionSize * LINE_EM + descenderRoom
 
-    /** How far above the baseline its handle sits on the pill's centre lies: the shift, then half the capitals. */
-    fun centreAboveBaseline(bodySize: Float, mentionSize: Float, nudge: Float): Float =
-        baselineShift(bodySize, mentionSize, nudge) * mentionSize + mentionSize * CAP_HEIGHT_EM / 2f
+    /**
+     * How far above the baseline its handle sits on the pill's centre lies: the shift, then half the
+     * capitals, less half the [descenderRoom], so the extra height all goes below the letters.
+     */
+    fun centreAboveBaseline(bodySize: Float, mentionSize: Float, nudge: Float, descenderRoom: Float): Float =
+        baselineShift(bodySize, mentionSize, nudge) * mentionSize + mentionSize * CAP_HEIGHT_EM / 2f - descenderRoom / 2f
 }
 
 /**
@@ -194,8 +205,9 @@ internal fun DrawScope.drawMentionPills(layout: TextLayoutResult, handles: List<
     val padding = MentionPill.padding.toPx()
     val bodyPx = ChatStyle.bodySize.toPx()
     val mentionPx = ChatStyle.mentionSize.toPx()
-    val height = MentionPill.height(mentionPx)
-    val centre = MentionPill.centreAboveBaseline(bodyPx, mentionPx, ChatStyle.mentionBaselineNudge.toPx())
+    val room = MentionPill.descenderRoom.toPx()
+    val height = MentionPill.height(mentionPx, room)
+    val centre = MentionPill.centreAboveBaseline(bodyPx, mentionPx, ChatStyle.mentionBaselineNudge.toPx(), room)
     val radius = CornerRadius(height / 2f)
     handles.forEach { handle ->
         layout.mentionPillRects(handle, padding, height, centre).forEach { (topLeft, size) ->
