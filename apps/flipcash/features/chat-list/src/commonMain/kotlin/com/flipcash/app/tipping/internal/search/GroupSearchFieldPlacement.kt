@@ -11,7 +11,7 @@ internal data class GroupSearchFieldPlacement(
 )
 
 /**
- * Places the field. Browsing, it is the list's second item (under the notice, above Archived): it
+ * Places the field. Browsing, it is the list's first item (above the notice and Archived): it
  * sits where its slot sits and goes wherever the list scrolls it, passing under the title bar like
  * the rows do. A search docks it under the status bar, whatever the scroll position.
  *
@@ -20,8 +20,8 @@ internal data class GroupSearchFieldPlacement(
  * search's 0..1 progress; [slotOffset] is the slot's offset within the list's content (negative
  * once scrolled past the start); [fieldHeight] is the field's block.
  *
- * The search lifts the list by the field's travel (`rest - docked`) while the notice closes, so the
- * rows stay with the field: the slot's own position is followed down to the dock. A slot that was
+ * The search lifts the list by the field's travel (`rest - docked`), so the rows stay with the
+ * field: the slot's own position is followed to the dock. A slot that was
  * scrolled up out of view cannot be followed there, so it blends from where it was to the dock.
  */
 internal fun groupSearchFieldPlacement(

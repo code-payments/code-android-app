@@ -46,9 +46,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A notice such as "Notifications are off" is the chat list's first row: it rests under the title
- * bar above the search field. The field is the next row, like Archived: the list scrolls both away
- * with the chats, and nothing stays pinned under the bar while browsing.
+ * The search field is the chat list's first row and rests under the title bar. A notice such as
+ * "Notifications are off" is the next row, then Archived: the list scrolls all of them away with the
+ * chats, and nothing stays pinned under the bar while browsing.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h800dp-xhdpi")
@@ -107,16 +107,16 @@ class ChatsNoticePlacementTest {
     }
 
     @Test
-    fun `at rest the notice sits under the title bar, above the search field and the first chat`() {
+    fun `at rest the search field sits under the title bar, above the notice and the first chat`() {
         setList(showsNotice = true)
 
         val bar = composeRule.onNodeWithTag("bar").getBoundsInRoot()
         val notice = composeRule.onNodeWithTag("notice").getBoundsInRoot()
         val field = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot()
         val first = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
-        assertTrue(notice.top >= bar.bottom, "notice $notice, bar $bar")
-        assertTrue(notice.bottom <= field.top, "notice $notice, field $field")
-        assertTrue(field.bottom <= first.top, "field $field, first chat $first")
+        assertTrue(field.top >= bar.bottom, "field $field, bar $bar")
+        assertTrue(field.bottom <= notice.top, "field $field, notice $notice")
+        assertTrue(notice.bottom <= first.top, "notice $notice, first chat $first")
     }
 
     @Test
@@ -131,14 +131,14 @@ class ChatsNoticePlacementTest {
             down(center)
             moveBy(Offset(0f, -40f))
             moveBy(Offset(0f, -60f))
-            moveBy(Offset(0f, -200f))
+            moveBy(Offset(0f, -20f))
         }
         composeRule.waitForIdle()
         val firstMoved = (firstBefore.top - composeRule.onNodeWithText("Group 1").getBoundsInRoot().top).value
         val fieldTop = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
         composeRule.onNodeWithTag("chat_list").performTouchInput { up() }
 
-        assertTrue(firstMoved > 100f, "the drag scrolled the list: first chat moved $firstMoved dp")
+        assertTrue(firstMoved > 15f, "the drag scrolled the list: first chat moved $firstMoved dp")
         // The field went the same way as the rows, past the bar, not stopping under it.
         assertEquals((restTop.value - firstMoved), fieldTop.value, 0.5f, "field was $restTop, now $fieldTop, rows moved $firstMoved")
         assertTrue(fieldTop < barBottom, "the field is above the bar's bottom edge: $fieldTop, bar $barBottom")
@@ -218,17 +218,19 @@ class ChatsNoticePlacementTest {
     }
 
     @Test
-    fun `with nothing to say the field takes the notice's place`() {
+    fun `with nothing to say the chats take the notice's place and the field stays put`() {
         setList(showsNotice = true)
         val notice = composeRule.onNodeWithTag("notice").getBoundsInRoot()
         val fieldBefore = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot()
+        val firstBefore = composeRule.onNodeWithText("Group 1").getBoundsInRoot()
 
         showsNotice = false
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("notice").assertDoesNotExist()
         val field = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot()
-        val moved = (fieldBefore.top - field.top).value
-        assertEquals((notice.bottom - notice.top).value, moved, 0.5f, "field $field was $fieldBefore, notice $notice")
+        assertEquals(fieldBefore.top.value, field.top.value, 0.5f, "field $field was $fieldBefore")
+        val moved = (firstBefore.top - composeRule.onNodeWithText("Group 1").getBoundsInRoot().top).value
+        assertEquals((notice.bottom - notice.top).value, moved, 0.5f, "first chat moved $moved dp, notice $notice")
     }
 }

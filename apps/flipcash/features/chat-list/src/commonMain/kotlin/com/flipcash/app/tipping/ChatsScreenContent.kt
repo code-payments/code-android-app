@@ -166,8 +166,8 @@ fun ChatsScreenContent(
     // Select mode: a long press (with that chat) or Select Chats (with none) starts it.
     onStartSelection: (ChatId?) -> Unit = {},
     onToggleSelection: (ChatId) -> Unit = {},
-    // A notice such as "Notifications are off": the list's first row, above the search field, so it
-    // scrolls away with the chats, and the field below it scrolls with them too. A search closes it.
+    // A notice such as "Notifications are off": a list row under the search field and above Archived,
+    // so it scrolls away with the chats. A search closes it.
     // It is composed only while on screen, so whatever decides [showsNotice] has to be observed by
     // the caller, outside the list.
     showsNotice: Boolean = false,
@@ -301,7 +301,23 @@ fun ChatsScreenContent(
                             bottom = tabBarPadding,
                         ),
                     ) {
-                        // Always emitted, so the first item exists from the first composition (including while
+                        // The field, the list's first row: above the notice and the Archived row. Browsing it
+                        // is this pill. Once the real field is over it (see `fieldOverlaid`) the pill is only
+                        // the room the field takes.
+                        item(key = FIELD_SLOT_KEY, contentType = "field_slot") {
+                            if (showsField) {
+                                GroupSearchPill(
+                                    onClick = { engaged = true },
+                                    enabled = !state.isSelecting && !fieldOverlaid,
+                                    onHeightChanged = { fieldBlockPx = it },
+                                    modifier = Modifier
+                                        .graphicsLayer { alpha = if (fieldOverlaid) 0f else 1f }
+                                        .then(if (fieldOverlaid) Modifier.clearAndSetSemantics { } else Modifier),
+                                )
+                            }
+                        }
+
+                        // Always emitted, so its slot exists from the first composition (including while
                         // loading); empty when there is no notice.
                         item(key = "notice", contentType = "notice") {
                             Column(Modifier.animateItem(placementSpec = placement)) {
@@ -331,22 +347,6 @@ fun ChatsScreenContent(
                                         notice()
                                     }
                                 }
-                            }
-                        }
-
-                        // The field, below the notice. Browsing it is this pill, a row like the Archived one
-                        // below it. Once the real field is over it (see `fieldOverlaid`) the pill is only
-                        // the room the field takes.
-                        item(key = FIELD_SLOT_KEY, contentType = "field_slot") {
-                            if (showsField) {
-                                GroupSearchPill(
-                                    onClick = { engaged = true },
-                                    enabled = !state.isSelecting && !fieldOverlaid,
-                                    onHeightChanged = { fieldBlockPx = it },
-                                    modifier = Modifier
-                                        .graphicsLayer { alpha = if (fieldOverlaid) 0f else 1f }
-                                        .then(if (fieldOverlaid) Modifier.clearAndSetSemantics { } else Modifier),
-                                )
                             }
                         }
 
@@ -485,8 +485,8 @@ private fun Density.fieldPlacement(
     fieldBlockPx: Int,
 ): GroupSearchFieldPlacement {
     val slot = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == FIELD_SLOT_KEY }
-    // Out of sight: past the slot (index 1) it is just above the list; the notice before it is not.
-    val slotOffset = slot?.offset ?: if (listState.firstVisibleItemIndex > 1) -fieldBlockPx else 0
+    // Out of sight: past the slot (index 0) it is just above the list.
+    val slotOffset = slot?.offset ?: if (listState.firstVisibleItemIndex > 0) -fieldBlockPx else 0
     return groupSearchFieldPlacement(
         rest = barTop.roundToPx().toFloat(),
         docked = statusInsets.getTop(this).toFloat(),
