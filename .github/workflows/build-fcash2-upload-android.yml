@@ -33,19 +33,53 @@ on:
           - inProgress
           - halted
 
+      force_tests:
+        description: 'Run the tests even when ci.yml already passed "Unit tests" on this commit'
+        type: boolean
+        default: false
+
 jobs:
   test:
     runs-on: ubuntu-24.04 # ruby/setup-ruby has no Ruby 2.7 build for ubuntu-26.04
     # Passing runs take ~35 min. Without a bound a hung runner holds the job for GitHub's 6 h limit
     # (run 46758646294 did), and the release job waits on it.
     timeout-minutes: 60
+    # Read-only, for the ci.yml run lookup in scripts/ci/verify-unit-tests-green.sh.
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      # Skips the test steps below when ci.yml's push run already passed "Unit tests" on this
+      # commit. The script never fails the step: any doubt leaves verified=false, which runs the tests.
+      - name: Look up green Unit tests on this commit
+        id: verify-unit-tests
+        if: ${{ !inputs.force_tests }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/verify-unit-tests-green.sh "${{ github.repository }}" "${{ github.sha }}"
+
+      - name: Record test path
+        if: always()
+        env:
+          VERIFIED: ${{ steps.verify-unit-tests.outputs.verified }}
+          JOB_URL: ${{ steps.verify-unit-tests.outputs.job_url }}
+          FORCE_TESTS: ${{ inputs.force_tests }}
+        run: |
+          if [ "$VERIFIED" = "true" ]; then
+            echo "Tests skipped: \"Unit tests\" already passed on ${{ github.sha }} in ci.yml: $JOB_URL" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$FORCE_TESTS" = "true" ]; then
+            echo "Tests run: force_tests is set." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Tests run: no successful \"Unit tests\" job found for ${{ github.sha }} in ci.yml." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Setup Java env
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         uses: actions/setup-java@v3
         with:
           java-version: '21'
@@ -53,6 +87,7 @@ jobs:
           cache: 'gradle'
 
       - name: Gradle build cache
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         uses: actions/cache@v4
         with:
           path: |
@@ -63,12 +98,14 @@ jobs:
             gradle-build-cache-
 
       - name: Setup Ruby env
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: 2.7.2
           bundler-cache: true
 
       - name: Decode Google Services JSON file
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         uses: timheuer/base64-to-file@v1
         with:
           fileName: google-services.json
@@ -76,21 +113,26 @@ jobs:
           encodedString: ${{ secrets.FLIPCASH2_GOOGLE_SERVICES }}
 
       - name: Setup BugSnag API Key
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         run: echo BUGSNAG_API_KEY=\"${{ secrets.FLIPCASH_BUGSNAG_API_KEY }}\" > ./local.properties
 
       - name: Setup Google Cloud Project Number
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         run: echo GOOGLE_CLOUD_PROJECT_NUMBER=${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }} >> ./local.properties
 
       - name: Setup Mixpanel API Key
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         run: echo MIXPANEL_API_KEY=\"${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}\" >> ./local.properties
 
       - name: Setup Coinbase OnRamp API Key
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         run: echo COINBASE_ONRAMP_API_KEY=${{ secrets.COINBASE_ONRAMP_API_KEY }} >> ./local.properties
 
       # The heap caps from ci.yml's "Unit tests" job, which explains them. Without them the Gradle
       # and Kotlin daemons may each grow to gradle.properties' 6 GB beside four 2 GB test JVMs on a
       # 16 GB runner. The user-home file overrides the project's gradle.properties.
       - name: Cap Gradle heaps
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         run: |
           mkdir -p ~/.gradle
           cat >> ~/.gradle/gradle.properties <<'EOF'
@@ -99,6 +141,7 @@ jobs:
           EOF
 
       - name: Run tests
+        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
         run: bundle exec fastlane android flipcash_tests
         env:
           SKIP_COVERAGE: "true"
