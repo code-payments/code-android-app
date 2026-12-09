@@ -3,10 +3,15 @@ package com.getcode.ui.components.tray
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.getcode.ui.components.SwipeRetry
+import kotlinx.coroutines.flow.Flow
 
-/** Runs [onBack] for system back and predictive back while [enabled]; nothing on desktop. */
+/**
+ * Takes system back while [enabled]; nothing on desktop. [onBack] gets the gesture's progress, 0 to
+ * 1: the flow completes when the back commits (a plain back press sends no progress first) and
+ * throws `CancellationException` when the gesture is cancelled.
+ */
 @Composable
-internal expect fun TrayBackHandler(enabled: Boolean, onBack: () -> Unit)
+internal expect fun TrayBackHandler(enabled: Boolean, onBack: suspend (progress: Flow<Float>) -> Unit)
 
 /** Whether motion is off (Android's animator duration scale at 0): the tray keeps its fades only. */
 @Composable

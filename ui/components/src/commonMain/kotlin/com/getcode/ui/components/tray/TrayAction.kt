@@ -6,6 +6,7 @@ import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -308,7 +309,7 @@ private fun TrayActionButton(action: TrayAction) {
     ) {
         AnimatedContent(
             targetState = displayTitle,
-            transitionSpec = TrayMotion.labelTransition(),
+            transitionSpec = TrayMotion.fadeTransition(MaterialTheme.motionScheme),
             contentAlignment = Alignment.Center,
             label = "TrayAction title",
         ) { title ->

@@ -9,7 +9,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.ZeroCornerSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -415,7 +416,10 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                                     when {
                                         isTray || isFullscreen -> Modifier
                                         else -> Modifier.clip(
-                                            RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                                            MaterialTheme.shapes.extraLarge.copy(
+                                                bottomStart = ZeroCornerSize,
+                                                bottomEnd = ZeroCornerSize,
+                                            )
                                         )
                                     }
                                 )

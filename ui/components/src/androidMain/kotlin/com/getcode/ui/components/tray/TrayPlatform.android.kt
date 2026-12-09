@@ -2,6 +2,7 @@ package com.getcode.ui.components.tray
 
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -21,11 +22,12 @@ import com.getcode.ui.components.SlideToConfirm
 import com.getcode.ui.components.SwipeCommit
 import com.getcode.ui.components.SwipeRetry
 import com.getcode.ui.core.rememberAnimationScale
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 @Composable
-internal actual fun TrayBackHandler(enabled: Boolean, onBack: () -> Unit) {
-    // A predictive back gesture commits through the same callback.
-    BackHandler(enabled = enabled, onBack = onBack)
+internal actual fun TrayBackHandler(enabled: Boolean, onBack: suspend (progress: Flow<Float>) -> Unit) {
+    PredictiveBackHandler(enabled = enabled) { events -> onBack(events.map { it.progress }) }
 }
 
 @Composable

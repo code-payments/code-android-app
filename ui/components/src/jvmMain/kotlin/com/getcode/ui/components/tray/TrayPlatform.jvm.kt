@@ -13,9 +13,10 @@ import androidx.compose.ui.platform.testTag
 import com.getcode.ui.components.SwipeCommit
 import com.getcode.ui.components.SwipeRetry
 import com.getcode.ui.components.button.FlipcashButton
+import kotlinx.coroutines.flow.Flow
 
 @Composable
-internal actual fun TrayBackHandler(enabled: Boolean, onBack: () -> Unit) = Unit
+internal actual fun TrayBackHandler(enabled: Boolean, onBack: suspend (progress: Flow<Float>) -> Unit) = Unit
 
 @Composable
 internal actual fun rememberTrayReducesMotion(): Boolean = false
