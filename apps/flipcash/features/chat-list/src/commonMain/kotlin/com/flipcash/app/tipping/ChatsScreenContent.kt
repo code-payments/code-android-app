@@ -25,10 +25,7 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
@@ -57,12 +54,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.tipping.internal.ChatSearch
 import com.flipcash.app.tipping.internal.search.GroupSearchField
+import com.flipcash.app.tipping.internal.search.GroupSearchPill
 import com.flipcash.app.tipping.internal.search.GroupSearchFieldPlacement
 import com.flipcash.app.tipping.internal.search.GroupSearchMotionState
 import com.flipcash.app.tipping.internal.search.groupSearchFieldPlacement
@@ -103,7 +100,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -235,6 +231,13 @@ fun ChatsScreenContent(
     }
     val statusInsets = WindowInsets.statusBars
     var barTop by remember { mutableStateOf(0.dp) }
+    // Browsing, the field is a row of the list: a pill that scrolls and blurs under the title bar as
+    // the others do. A tap composes the real field over it, which takes the cursor and the keyboard
+    // and docks; the pill stays in the list, unseen, to keep its room until the field is back at rest.
+    var engaged by remember { mutableStateOf(false) }
+    LaunchedEffect(searching) { if (searching) engaged = false }
+    val searchingNow by rememberUpdatedState(searching)
+    val fieldOverlaid by remember { derivedStateOf { engaged || searchingNow || motion.rise.value > 0f } }
 
     Box(Modifier.fillMaxSize()) {
         CodeScaffold(
@@ -329,10 +332,20 @@ fun ChatsScreenContent(
                             }
                         }
 
-                        // The room the field takes below the notice. The field is drawn over it, outside the
-                        // list, and follows it as it scrolls, like the Archived row below.
+                        // The field, below the notice. Browsing it is this pill, a row like the Archived one
+                        // below it. Once the real field is over it (see `fieldOverlaid`) the pill is only
+                        // the room the field takes.
                         item(key = FIELD_SLOT_KEY, contentType = "field_slot") {
-                            Spacer(Modifier.height(fieldBlock))
+                            if (showsField) {
+                                GroupSearchPill(
+                                    onClick = { engaged = true },
+                                    enabled = !state.isSelecting,
+                                    onHeightChanged = { fieldBlockPx = it },
+                                    modifier = Modifier
+                                        .graphicsLayer { alpha = if (fieldOverlaid) 0f else 1f }
+                                        .then(if (fieldOverlaid) Modifier.clearAndSetSemantics { } else Modifier),
+                                )
+                            }
                         }
 
                         // Always emitted too, empty when there is no row. Its key never leaves the list, so animateItem
@@ -414,24 +427,22 @@ fun ChatsScreenContent(
                         }
                     }
                 }
+                // Under the title bar, and under the docked field once the search is open: it reaches down
+                // to the results' first row, so they blur into the field as the rows blur into the bar.
                 TopScrollEdge(
                     hazeState = hazeState,
                     listState = listState,
-                    height = barPadding.calculateTopPadding(),
+                    // UI tests: the edge follows whichever list is showing, not only the first one.
+                    modifier = Modifier.testTag(TOP_EDGE_TAG),
+                    heightPx = {
+                        val bar = barPadding.calculateTopPadding().roundToPx()
+                        val docked = statusInsets.getTop(this) + fieldBlockPx
+                        (bar + (docked - bar) * motion.rise.value).roundToInt()
+                    },
                 )
             }
         }
-        if (showsField) {
-            // The docked field leaves the status bar strip above it uncovered, and the results scroll
-            // up through it behind the clock. The strip fills in as the field docks.
-            Spacer(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .windowInsetsTopHeight(statusInsets)
-                    .graphicsLayer { alpha = motion.rise.value }
-                    .background(CodeTheme.colors.background)
-            )
+        if (showsField && fieldOverlaid) {
             GroupSearchField(
                 isSearching = searching,
                 onFocused = onSearchFocused,
@@ -440,29 +451,18 @@ fun ChatsScreenContent(
                 enabled = !state.isSelecting,
                 progress = { motion.rise.value },
                 onHeightChanged = { fieldBlockPx = it },
+                focusOnEntry = true,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset { IntOffset(0, fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx).top.roundToInt()) }
-                    // The list carries the field under the title bar as it scrolls: faded and cut off
-                    // at the bar, where the rows blur into it instead. The layer's clip also stops the
-                    // cut-off part taking touches meant for the bar's controls.
+                    // Coming down from a scrolled list the field passes the title bar: nothing of it is
+                    // drawn, or takes a touch, above the bar until the bar has faded out.
                     .graphicsLayer {
                         val placed = fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx)
                         alpha = placed.alpha
                         clip = true
                         shape = BelowTopEdge((placed.clipTop - placed.top).coerceAtLeast(0f))
-                    }
-                    // The field is a sibling of the list, so a drag that starts on it would not reach the
-                    // list. Browsing, it scrolls the list as a row would; searching, the results do.
-                    .then(
-                        if (searching) Modifier else Modifier.scrollable(
-                            state = mainListState,
-                            orientation = Orientation.Vertical,
-                            reverseDirection = ScrollableDefaults.reverseDirection(
-                                LocalLayoutDirection.current, Orientation.Vertical, reverseScrolling = false,
-                            ),
-                        )
-                    ),
+                    },
             )
         }
     }
@@ -498,6 +498,9 @@ private data class BelowTopEdge(private val top: Float) : Shape {
 }
 
 private const val FIELD_SLOT_KEY = "field_slot"
+
+/** Test tag of the blur under the title bar and, once the search is open, under the docked field. */
+internal const val TOP_EDGE_TAG = "top_scroll_edge"
 
 /** Swallows touches and hides the content from accessibility: a bar that is faded out. */
 private fun Modifier.inert(): Modifier = this

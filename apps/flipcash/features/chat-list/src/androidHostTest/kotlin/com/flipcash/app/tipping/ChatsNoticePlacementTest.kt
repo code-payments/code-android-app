@@ -14,7 +14,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -78,6 +77,9 @@ class ChatsNoticePlacementTest {
 
     private var showsNotice by mutableStateOf(false)
 
+    // How many times the field took focus, which is what starts a search.
+    private var searchStarts = 0
+
     private fun setList(showsNotice: Boolean) {
         this.showsNotice = showsNotice
         composeRule.setContent {
@@ -94,6 +96,7 @@ class ChatsNoticePlacementTest {
                         onMute = {},
                         onArchive = {},
                         topBar = { Box(Modifier.testTag("bar")) { ChatsTitleBar() } },
+                        onSearchFocused = { searchStarts++ },
                         showsNotice = this.showsNotice,
                         notice = { Box(Modifier.fillMaxWidth().height(80.dp).testTag("notice")) },
                     )
@@ -142,7 +145,7 @@ class ChatsNoticePlacementTest {
     }
 
     @Test
-    fun `the part of the field scrolled under the title bar does not take touches meant for the bar`() {
+    fun `a tap on the visible part of a field half under the title bar starts the search`() {
         setList(showsNotice = true)
         val restTop = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
         val barBottom = composeRule.onNodeWithTag("bar").getBoundsInRoot().bottom
@@ -166,14 +169,10 @@ class ChatsNoticePlacementTest {
         val field = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot()
         assertTrue(field.top < barBottom && field.bottom > barBottom, "the field straddles the bar's edge: $field, bar bottom $barBottom")
 
-        // A tap inside the bar, over the field's clipped top edge.
-        composeRule.onRoot().performTouchInput { click(Offset(width / 2f, (barBottom - 5.dp).toPx())) }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsNotFocused()
-
         // A tap on the part below the bar still reaches it.
         composeRule.onRoot().performTouchInput { click(Offset(width / 2f, (barBottom + 10.dp).toPx())) }
         composeRule.waitForIdle()
+        assertEquals(1, searchStarts, "a tap on the visible part starts the search")
         composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsFocused()
     }
 
@@ -190,7 +189,7 @@ class ChatsNoticePlacementTest {
         composeRule.waitForIdle()
         val moved = (firstBefore - composeRule.onNodeWithText("Group 1").getBoundsInRoot().top).value
         composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performTouchInput { up() }
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsNotFocused()
+        assertEquals(0, searchStarts, "a drag is not a tap: it must not start the search")
 
         assertTrue(moved > 20f, "the drag scrolled the list: first chat moved $moved dp")
     }

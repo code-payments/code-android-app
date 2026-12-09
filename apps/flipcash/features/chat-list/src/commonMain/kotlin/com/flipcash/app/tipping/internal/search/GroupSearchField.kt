@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -38,6 +39,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -87,6 +89,9 @@ internal fun GroupSearchField(
     // 0 at rest, 1 once docked: Cancel opens and closes on the same value the field rises on.
     progress: () -> Float = { if (isSearching) 1f else 0f },
     onHeightChanged: (Int) -> Unit = {},
+    // The field is composed when the pill in the list is tapped, so it takes the cursor and the
+    // keyboard as it arrives.
+    focusOnEntry: Boolean = false,
 ) {
     val text = rememberTextFieldState()
     val focusManager = LocalFocusManager.current
@@ -120,40 +125,14 @@ internal fun GroupSearchField(
         requester.requestFocus()
         keyboard?.show()
     }
-    val noIndication = remember { MutableInteractionSource() }
+    LaunchedEffect(Unit) { if (focusOnEntry && enabled) focusField() }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .onSizeChanged { onHeightChanged(it.height) }
-            // Opaque, so the empty slot the list keeps for the field, and a list scrolling under a docked
-            // field, are cut off at its edge rather than showing through it.
-            .background(CodeTheme.colors.background)
-            .padding(horizontal = CodeTheme.dimens.inset, vertical = CodeTheme.dimens.grid.x2),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = SearchFieldHeight)
-                .clip(CircleShape)
-                .background(CodeTheme.colors.surfaceVariant)
-                // The whole pill takes focus, not only the text's own width.
-                .clickable(
-                    interactionSource = noIndication,
-                    indication = null,
-                    enabled = enabled,
-                    onClick = ::focusField,
-                )
-                .padding(horizontal = CodeTheme.dimens.grid.x3),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                tint = CodeTheme.colors.textSecondary,
-                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x5),
-            )
+    SearchFieldRow(
+        modifier = modifier,
+        enabled = enabled,
+        onPillClick = ::focusField,
+        onHeightChanged = onHeightChanged,
+        pill = {
             BasicTextField(
                 state = text,
                 enabled = enabled,
@@ -178,14 +157,7 @@ internal fun GroupSearchField(
                 onKeyboardAction = { keyboard?.hide() },
                 decorator = TextFieldDecorator { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (text.text.isEmpty()) {
-                            Text(
-                                text = stringResource(Res.string.hint_search),
-                                style = CodeTheme.typography.textMedium,
-                                color = CodeTheme.colors.textSecondary,
-                                maxLines = 1,
-                            )
-                        }
+                        if (text.text.isEmpty()) SearchHint()
                         inner()
                     }
                 },
@@ -211,29 +183,122 @@ internal fun GroupSearchField(
                     )
                 }
             }
-        }
-        // Cancel opens and closes on the field's own rise, so the two never drift apart. Its node is
-        // there from the moment a search starts until the field is back at rest.
-        val cancelPresent by remember { derivedStateOf { progress() > 0f } }
-        if (isSearching || cancelPresent) {
-            Text(
-                text = stringResource(UiRes.string.action_cancel),
-                style = CodeTheme.typography.textMedium,
-                color = CodeTheme.colors.textMain,
-                maxLines = 1,
-                softWrap = false,
+        },
+        trailing = {
+            // Cancel opens and closes on the field's own rise, so the two never drift apart. Its node is
+            // there from the moment a search starts until the field is back at rest.
+            val cancelPresent by remember { derivedStateOf { progress() > 0f } }
+            if (isSearching || cancelPresent) {
+                Text(
+                    text = stringResource(UiRes.string.action_cancel),
+                    style = CodeTheme.typography.textMedium,
+                    color = CodeTheme.colors.textMain,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .testTag(SEARCH_CANCEL_TAG)
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+                            val width = (placeable.width * progress().coerceIn(0f, 1f)).roundToInt()
+                            layout(width, placeable.height) { placeable.place(0, 0) }
+                        }
+                        .graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
+                        .clickable(enabled = isSearching, role = Role.Button, onClick = onCancel)
+                        .minimumInteractiveComponentSize()
+                        .padding(start = CodeTheme.dimens.grid.x1),
+                )
+            }
+        },
+    )
+}
+
+/**
+ * The pill the list keeps for the field while browsing. It is a row of the list like any other:
+ * it scrolls, blurs under the title bar and takes touches as one. Tapping it composes the real
+ * field, which takes the cursor and the keyboard (see `ChatsScreenContent`).
+ */
+@Composable
+internal fun GroupSearchPill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onHeightChanged: (Int) -> Unit = {},
+) {
+    SearchFieldRow(
+        modifier = modifier,
+        pillModifier = Modifier.testTag(SEARCH_FIELD_TAG),
+        enabled = enabled,
+        onPillClick = onClick,
+        onHeightChanged = onHeightChanged,
+        pill = {
+            Box(
                 modifier = Modifier
-                    .testTag(SEARCH_CANCEL_TAG)
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
-                        val width = (placeable.width * progress().coerceIn(0f, 1f)).roundToInt()
-                        layout(width, placeable.height) { placeable.place(0, 0) }
-                    }
-                    .graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
-                    .clickable(enabled = isSearching, role = Role.Button, onClick = onCancel)
-                    .minimumInteractiveComponentSize()
-                    .padding(start = CodeTheme.dimens.grid.x1),
+                    .weight(1f)
+                    .padding(horizontal = CodeTheme.dimens.grid.x2),
+                contentAlignment = Alignment.CenterStart,
+            ) { SearchHint() }
+        },
+    )
+}
+
+/**
+ * The field's frame, shared by the pill in the list and the real field so the two are the same
+ * picture: the magnifier and [pill] inside a rounded fill, with [trailing] beside it. The frame has
+ * no background of its own; only the pill is filled.
+ */
+@Composable
+private fun SearchFieldRow(
+    modifier: Modifier,
+    pillModifier: Modifier = Modifier,
+    enabled: Boolean,
+    onPillClick: () -> Unit,
+    onHeightChanged: (Int) -> Unit,
+    pill: @Composable RowScope.() -> Unit,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    val noIndication = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { onHeightChanged(it.height) }
+            .padding(horizontal = CodeTheme.dimens.inset, vertical = CodeTheme.dimens.grid.x2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = pillModifier
+                .weight(1f)
+                .heightIn(min = SearchFieldHeight)
+                .clip(CircleShape)
+                // Opaque, so results blurring past a docked field do not show through the pill.
+                .background(CodeTheme.colors.surfaceVariant.compositeOver(CodeTheme.colors.background))
+                // The whole pill takes the tap, not only the text's own width.
+                .clickable(
+                    interactionSource = noIndication,
+                    indication = null,
+                    enabled = enabled,
+                    onClick = onPillClick,
+                )
+                .padding(horizontal = CodeTheme.dimens.grid.x3),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = CodeTheme.colors.textSecondary,
+                modifier = Modifier.size(CodeTheme.dimens.staticGrid.x5),
             )
+            pill()
         }
+        trailing()
     }
+}
+
+@Composable
+private fun SearchHint() {
+    Text(
+        text = stringResource(Res.string.hint_search),
+        style = CodeTheme.typography.textMedium,
+        color = CodeTheme.colors.textSecondary,
+        maxLines = 1,
+    )
 }

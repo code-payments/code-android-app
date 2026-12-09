@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -61,6 +62,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import androidx.compose.ui.unit.dp
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -165,7 +167,7 @@ class ChatsSearchUiTest {
         setList()
         composeRule.onNodeWithTag(SEARCH_CANCEL_TAG).assertDoesNotExist()
 
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        openSearch()
         composeRule.waitForIdle()
 
         assertEquals(1, focused)
@@ -176,7 +178,7 @@ class ChatsSearchUiTest {
     @Test
     fun `each time the field takes focus the messages are read again`() {
         setList()
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        openSearch()
         composeRule.waitForIdle()
         composeRule.runOnIdle { focusManager.clearFocus(force = true) }
         composeRule.waitForIdle()
@@ -190,7 +192,7 @@ class ChatsSearchUiTest {
     @Test
     fun `typing reports the text, and clear empties it but leaves the search open`() {
         setList()
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        openSearch()
         composeRule.onNode(hasSetTextAction()).performTextInput("ball")
         composeRule.waitForIdle()
         assertEquals("ball", queries.last())
@@ -207,7 +209,7 @@ class ChatsSearchUiTest {
     @Test
     fun `Cancel ends the search and empties the field`() {
         setList()
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        openSearch()
         composeRule.onNode(hasSetTextAction()).performTextInput("ball")
         composeRule.waitForIdle()
 
@@ -222,7 +224,7 @@ class ChatsSearchUiTest {
     @Test
     fun `scrolling the list drops the keyboard and keeps the search open`() {
         setList()
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).requestFocus()
+        openSearch()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsFocused()
 
@@ -299,9 +301,17 @@ class ChatsSearchUiTest {
         // A disabled field offers no way in: no focus action, no text action.
         composeRule.onNodeWithTag(SEARCH_FIELD_TAG)
             .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.RequestFocus))
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performClick()
+        composeRule.waitForIdle()
         composeRule.waitForIdle()
 
         assertEquals(0, focused, "a disabled field takes no focus, so nothing reads messages")
+    }
+
+    // A tap on the list's pill: it composes the real field, which takes focus and so starts the search.
+    private fun openSearch() {
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performClick()
+        composeRule.waitForIdle()
     }
 
     private fun dragListUp() {
@@ -338,19 +348,50 @@ class ChatsSearchUiTest {
     fun `a search started by an accessibility click from a scrolled list docks the field, and Cancel puts it back in the list`() {
         setList()
         val rest = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
-        dragListUp()
+        // Far enough that the field is half under the bar, not so far that the list drops it.
+        val barBottom = composeRule.onNodeWithTag("bar").getBoundsInRoot().bottom
+        val travel = rest - (barBottom - 20.dp)
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -travel.toPx() / 2f))
+            moveBy(Offset(0f, -travel.toPx() / 2f))
+            advanceEventTime(1_000)
+            up()
+        }
+        composeRule.waitForIdle()
         val scrolled = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
 
         // A semantics click, as TalkBack or a keyboard makes it: a finger cannot reach a field that is
         // scrolled off screen, so this test says nothing about touch.
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         val docked = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
-        assertTrue(docked > scrolled, "it came down from above the bar to the dock: $scrolled to $docked")
+        assertTrue(docked < scrolled, "it rose from where the scroll left it, under the bar, to the dock: $scrolled to $docked")
         assertTrue(docked < rest, "the dock is above where it rests: $docked, rests at $rest")
 
         composeRule.onNodeWithTag(SEARCH_CANCEL_TAG).performClick()
         composeRule.waitForIdle()
         assertEquals(scrolled.value, composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top.value, 0.5f)
+    }
+
+    @Test
+    fun `results scrolling under the docked field get the blur edge even though the list behind them never scrolled`() {
+        // The edge decides whether to show from the list it follows. It once kept reading the browsing
+        // list after the results replaced it, so results scrolled under the field with no blur.
+        setList()
+        isSearching = true
+        results = resultsFor("group")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TOP_EDGE_TAG).assertDoesNotExist()
+
+        composeRule.onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -40f))
+            moveBy(Offset(0f, -300f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(TOP_EDGE_TAG).assertExists()
     }
 }
