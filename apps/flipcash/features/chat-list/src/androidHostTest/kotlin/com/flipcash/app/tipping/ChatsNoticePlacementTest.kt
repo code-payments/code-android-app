@@ -13,7 +13,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -135,6 +139,60 @@ class ChatsNoticePlacementTest {
         // The field went the same way as the rows, past the bar, not stopping under it.
         assertEquals((restTop.value - firstMoved), fieldTop.value, 0.5f, "field was $restTop, now $fieldTop, rows moved $firstMoved")
         assertTrue(fieldTop < barBottom, "the field is above the bar's bottom edge: $fieldTop, bar $barBottom")
+    }
+
+    @Test
+    fun `the part of the field scrolled under the title bar does not take touches meant for the bar`() {
+        setList(showsNotice = true)
+        val restTop = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
+        val barBottom = composeRule.onNodeWithTag("bar").getBoundsInRoot().bottom
+
+        // Scroll until the field's top edge is 10 dp above the bar's bottom, then let go without a fling.
+        // The finger's first stretch is spent on touch slop, so move, read, then make up the difference.
+        val target = barBottom - 10.dp
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -(restTop - target).toPx() / 2f))
+            moveBy(Offset(0f, -(restTop - target).toPx() / 2f))
+        }
+        composeRule.waitForIdle()
+        val short = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top - target
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            moveBy(Offset(0f, -short.toPx()))
+            advanceEventTime(1_000)
+            up()
+        }
+        composeRule.waitForIdle()
+        val field = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot()
+        assertTrue(field.top < barBottom && field.bottom > barBottom, "the field straddles the bar's edge: $field, bar bottom $barBottom")
+
+        // A tap inside the bar, over the field's clipped top edge.
+        composeRule.onRoot().performTouchInput { click(Offset(width / 2f, (barBottom - 5.dp).toPx())) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsNotFocused()
+
+        // A tap on the part below the bar still reaches it.
+        composeRule.onRoot().performTouchInput { click(Offset(width / 2f, (barBottom + 10.dp).toPx())) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsFocused()
+    }
+
+    @Test
+    fun `a drag that starts on the field scrolls the list, as one on a row does`() {
+        setList(showsNotice = true)
+        val firstBefore = composeRule.onNodeWithText("Group 1").getBoundsInRoot().top
+
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -40f))
+            moveBy(Offset(0f, -100f))
+        }
+        composeRule.waitForIdle()
+        val moved = (firstBefore - composeRule.onNodeWithText("Group 1").getBoundsInRoot().top).value
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performTouchInput { up() }
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertIsNotFocused()
+
+        assertTrue(moved > 20f, "the drag scrolled the list: first chat moved $moved dp")
     }
 
     @Test

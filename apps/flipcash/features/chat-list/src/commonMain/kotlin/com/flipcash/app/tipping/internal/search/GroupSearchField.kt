@@ -126,8 +126,8 @@ internal fun GroupSearchField(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { onHeightChanged(it.height) }
-            // Opaque, so the list scrolling under the pinned field is cut off at its edge rather than
-            // showing through it.
+            // Opaque, so the empty slot the list keeps for the field, and a list scrolling under a docked
+            // field, are cut off at its edge rather than showing through it.
             .background(CodeTheme.colors.background)
             .padding(horizontal = CodeTheme.dimens.inset, vertical = CodeTheme.dimens.grid.x2),
         verticalAlignment = Alignment.CenterVertically,

@@ -25,7 +25,10 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
@@ -41,16 +44,20 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -437,16 +444,25 @@ fun ChatsScreenContent(
                     .align(Alignment.TopStart)
                     .offset { IntOffset(0, fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx).top.roundToInt()) }
                     // The list carries the field under the title bar as it scrolls: faded and cut off
-                    // at the bar, where the rows blur into it instead.
+                    // at the bar, where the rows blur into it instead. The layer's clip also stops the
+                    // cut-off part taking touches meant for the bar's controls.
                     .graphicsLayer {
-                        alpha = fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx).alpha
-                    }
-                    .drawWithContent {
                         val placed = fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx)
-                        clipRect(top = (placed.clipTop - placed.top).coerceAtLeast(0f)) {
-                            this@drawWithContent.drawContent()
-                        }
-                    },
+                        alpha = placed.alpha
+                        clip = true
+                        shape = BelowTopEdge((placed.clipTop - placed.top).coerceAtLeast(0f))
+                    }
+                    // The field is a sibling of the list, so a drag that starts on it would not reach the
+                    // list. Browsing, it scrolls the list as a row would; searching, the results do.
+                    .then(
+                        if (searching) Modifier else Modifier.scrollable(
+                            state = mainListState,
+                            orientation = Orientation.Vertical,
+                            reverseDirection = ScrollableDefaults.reverseDirection(
+                                LocalLayoutDirection.current, Orientation.Vertical, reverseScrolling = false,
+                            ),
+                        )
+                    ),
             )
         }
     }
@@ -473,6 +489,12 @@ private fun Density.fieldPlacement(
         slotOffset = slotOffset.toFloat(),
         fieldHeight = fieldBlockPx.toFloat(),
     )
+}
+
+/** A shape that keeps everything at or below [top], for clipping a layer's drawing and its touches. */
+private data class BelowTopEdge(private val top: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rectangle(Rect(0f, top.coerceAtMost(size.height), size.width, size.height))
 }
 
 private const val FIELD_SLOT_KEY = "field_slot"

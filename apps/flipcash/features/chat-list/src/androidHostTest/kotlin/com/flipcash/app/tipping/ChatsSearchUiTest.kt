@@ -23,6 +23,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
@@ -334,13 +335,15 @@ class ChatsSearchUiTest {
     }
 
     @Test
-    fun `a search opened from a scrolled list docks the field at the top, and Cancel puts it back in the list`() {
+    fun `a search started by an accessibility click from a scrolled list docks the field, and Cancel puts it back in the list`() {
         setList()
         val rest = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
         dragListUp()
         val scrolled = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
 
-        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performClick()
+        // A semantics click, as TalkBack or a keyboard makes it: a finger cannot reach a field that is
+        // scrolled off screen, so this test says nothing about touch.
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
         val docked = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot().top
         assertTrue(docked > scrolled, "it came down from above the bar to the dock: $scrolled to $docked")
