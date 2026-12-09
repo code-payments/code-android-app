@@ -7,6 +7,7 @@ import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.shared.chat.ui.labelInviteLinks
 import com.getcode.opencode.model.core.ID
+import java.text.BreakIterator
 import java.text.Normalizer
 import kotlin.time.Instant
 
@@ -48,29 +49,54 @@ internal object GroupListSearch {
     /** How many characters of a hit's text show before the match, at most, once it is cut. */
     const val EXCERPT_LEAD = 24
 
-    /** The trimmed [raw] text, or null when it is blank and the full list shows. */
-    fun normalize(raw: String): String? = raw.trim().takeIf { it.isNotEmpty() }
+    /**
+     * The [raw] text without the Unicode White_Space at its ends, or null when nothing is left and
+     * the full list shows. U+0085 and U+001C-U+001F stay: iOS keeps U+0085, and Kotlin's
+     * `isWhitespace()` would otherwise trim the four separators that Unicode does not call space.
+     */
+    fun normalize(raw: String): String? = raw.trim(::isTrimmed).takeIf { it.isNotEmpty() }
 
-    /** Whether [text] contains [query], ignoring case and accents. */
-    fun matches(text: String?, query: String): Boolean {
-        text ?: return false
-        val needle = fold(query, mapped = false).text
-        return needle.isNotEmpty() && fold(text, mapped = false).text.contains(needle)
-    }
+    private fun isTrimmed(c: Char) = c.isWhitespace() && c !in '\u001C'..'\u001F'
+
+    /** Whether [query] matches [text]; see [match]. */
+    fun matches(text: String?, query: String): Boolean = match(text, query) != null
 
     /**
-     * Where [query] first matches in [text], as a range of [text] itself. A match takes the
-     * combining marks that follow its last letter, so a bold never splits a letter from its accent.
+     * Where [query] first matches in [text], as a range of [text] itself. Both sides are folded one
+     * character (extended grapheme cluster) at a time: decomposed, accents dropped, each scalar
+     * lowercased. A match starts and ends on a character boundary, so 👩 is not in 👩‍💻, 👍 is not in
+     * 👍🏽 and 하 is not in 한; a hit that misses the boundary is skipped and the search goes on. A
+     * match takes the combining marks that follow its last letter, so a bold never splits a letter
+     * from its accent.
      */
     fun match(text: String?, query: String): Span? {
         text ?: return null
         val needle = fold(query, mapped = false).text
         if (needle.isEmpty()) return null
         val folded = fold(text, mapped = true)
-        val at = folded.text.indexOf(needle)
+        var at = folded.text.indexOf(needle)
         if (at < 0) return null
-        return Span(folded.starts[at], folded.ends[at + needle.length - 1])
+        val size = folded.text.length
+        var characters: BreakIterator? = null
+        while (at >= 0) {
+            val last = at + needle.length
+            val startsCharacter = at == 0 || folded.starts[at] != folded.starts[at - 1]
+            val endsCharacter = last == size || folded.starts[last] != folded.starts[last - 1]
+            if (startsCharacter && endsCharacter) {
+                val span = Span(folded.starts[at], folded.ends[last - 1])
+                val boundaries = characters ?: characterBreaks(text).also { characters = it }
+                if (boundaries.isBoundary(span.start) && boundaries.isBoundary(span.end)) return span
+            }
+            at = folded.text.indexOf(needle, at + 1)
+        }
+        return null
     }
+
+    private fun characterBreaks(text: String): BreakIterator =
+        BreakIterator.getCharacterInstance().apply { setText(text) }
+
+    /** Whether the folded [text] holds the folded [needle] anywhere, boundaries aside: a cheap reject. */
+    private fun mayContain(text: String, needle: String) = fold(text, mapped = false).text.contains(needle)
 
     /**
      * The chats of [listed] whose [name] or [people] match [query], in the order given. A name
@@ -84,7 +110,7 @@ internal object GroupListSearch {
     ): List<ChatMatch<T>> {
         val needle = fold(query, mapped = false).text
         if (needle.isEmpty()) return emptyList()
-        fun hit(text: String?) = text != null && fold(text, mapped = false).text.contains(needle)
+        fun hit(text: String?) = text != null && mayContain(text, needle) && match(text, query) != null
         return listed.mapNotNull { chat ->
             if (hit(name(chat))) return@mapNotNull ChatMatch(chat, person = null)
             val person = people(chat).firstOrNull(::hit) ?: return@mapNotNull null
@@ -111,15 +137,29 @@ internal object GroupListSearch {
         return (memberNames + senderNames).filter { it.isNotEmpty() }
     }
 
-    /** The senders of [messages], by chat, in the order first seen. The viewer is left out. */
+    private data class Latest(val at: Instant, val messageId: Long) : Comparable<Latest> {
+        override fun compareTo(other: Latest): Int =
+            compareValuesBy(this, other, Latest::at, Latest::messageId)
+    }
+
+    /**
+     * The senders of [messages], by chat, newest latest message first (the higher message id when
+     * two share an instant), so the order does not depend on how the store returned them. The
+     * viewer is left out.
+     */
     fun senders(messages: List<StoredMessage>): Map<ChatId, Set<ID>> {
-        val senders = LinkedHashMap<ChatId, MutableSet<ID>>()
+        val latest = LinkedHashMap<ChatId, MutableMap<ID, Latest>>()
         for ((chatId, message) in messages) {
             val sender = message.senderId ?: continue
             if (message.isFromSelf) continue
-            senders.getOrPut(chatId) { LinkedHashSet() }.add(sender)
+            val mark = Latest(message.timestamp, message.messageId)
+            val bySender = latest.getOrPut(chatId) { HashMap() }
+            val seen = bySender[sender]
+            if (seen == null || mark > seen) bySender[sender] = mark
         }
-        return senders
+        return latest.mapValues { (_, bySender) ->
+            bySender.entries.sortedByDescending { it.value }.mapTo(LinkedHashSet()) { it.key }
+        }
     }
 
     /**
@@ -152,7 +192,7 @@ internal object GroupListSearch {
             val text = searchableText(message.content)
                 ?.let { labelInviteLinks(it, inviteLinkLabel) }
                 ?: return@mapNotNull null
-            if (!fold(text, mapped = false).text.contains(needle)) return@mapNotNull null
+            if (!mayContain(text, needle) || match(text, query) == null) return@mapNotNull null
             MessageHit(
                 chatId = chatId,
                 messageId = message.messageId,
@@ -199,17 +239,24 @@ internal object GroupListSearch {
 
     /**
      * [text] on one line, cut at a word shortly before [query]'s first match and marked with "…".
-     * Line breaks read as single spaces. The cut never splits a surrogate pair.
+     * Line breaks read as single spaces. The lead counts characters (grapheme clusters), not UTF-16
+     * units, and the cut never splits one.
      */
     fun excerpt(text: String, query: String): Excerpt {
         val line = text.split(LineBreak).filter { it.isNotEmpty() }.joinToString(" ")
         val match = match(line, query) ?: return Excerpt(line, null)
-        if (match.start <= EXCERPT_LEAD) return Excerpt(line, match)
-        var start = match.start - EXCERPT_LEAD
-        if (line[start].isLowSurrogate()) start++
+        val characters = characterBreaks(line)
+        var start = match.start
+        repeat(EXCERPT_LEAD) {
+            val before = characters.preceding(start)
+            if (before == BreakIterator.DONE) return Excerpt(line, match)
+            start = before
+        }
+        if (start == 0) return Excerpt(line, match)
         // Forward to the next word, so the cut never splits one.
         val space = line.indexOf(' ', start)
         if (space in start until match.start) start = space + 1
+        if (!characters.isBoundary(start)) start = characters.following(start)
         val shift = 1 - start
         return Excerpt("…" + line.substring(start), Span(match.start + shift, match.end + shift))
     }

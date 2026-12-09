@@ -36,11 +36,11 @@ abstract class GroupListSearchVectors {
         assertEquals(24, vectors["excerptLead"]!!.prim.int)
         assertEquals(24, GroupListSearch.EXCERPT_LEAD)
         assertEquals("Invite link", label)
-        assertEquals(6, cases("normalize").size)
-        assertEquals(17, cases("match").size)
-        assertEquals(13, cases("chats").size)
-        assertEquals(9, cases("messages").size)
-        assertEquals(13, cases("excerpts").size)
+        assertEquals(12, cases("normalize").size)
+        assertEquals(28, cases("match").size)
+        assertEquals(15, cases("chats").size)
+        assertEquals(10, cases("messages").size)
+        assertEquals(15, cases("excerpts").size)
         assertEquals(7, cases("authors").size)
     }
 
@@ -62,7 +62,11 @@ abstract class GroupListSearchVectors {
     @Test
     fun `chats`() = cases("chats").forEach { case ->
         val scene = scene(case.str("scene")!!)
-        val senders = GroupListSearch.senders(scene.stored)
+        scene.inBothOrders { stored -> chatsCase(case, scene, stored) }
+    }
+
+    private fun chatsCase(case: Case, scene: Scene, stored: List<StoredMessage>) {
+        val senders = GroupListSearch.senders(stored)
         val found = GroupListSearch.chats(
             listed = scene.chats.filter { it.listed },
             query = case.str("query")!!,
@@ -84,14 +88,16 @@ abstract class GroupListSearchVectors {
     fun `messages`() = cases("messages").forEach { case ->
         val scene = scene(case.str("scene")!!)
         val listed = scene.chats.filter { it.listed }.map { it.chatId }.toSet()
-        val found = GroupListSearch.listedHits(
-            GroupListSearch.hits(scene.stored, case.str("query")!!, label),
-            listed,
-        ).map { Triple(scene.chatKey(it.chatId), it.messageId, it.text) }
-        val expected = case.expected.map {
-            Triple(it.obj.str("chat")!!, it.obj["message"]!!.prim.long, it.obj.str("text")!!)
+        scene.inBothOrders { stored ->
+            val found = GroupListSearch.listedHits(
+                GroupListSearch.hits(stored, case.str("query")!!, label),
+                listed,
+            ).map { Triple(scene.chatKey(it.chatId), it.messageId, it.text) }
+            val expected = case.expected.map {
+                Triple(it.obj.str("chat")!!, it.obj["message"]!!.prim.long, it.obj.str("text")!!)
+            }
+            assertEquals(expected, found, case.name)
         }
-        assertEquals(expected, found, case.name)
     }
 
     @Test
@@ -152,6 +158,12 @@ abstract class GroupListSearchVectors {
         val stored: List<StoredMessage>,
     ) {
         fun chatKey(chatId: ChatId) = chats.single { it.chatId == chatId }.key
+
+        /** The store hands messages back in no particular order, so each case runs on both. */
+        fun inBothOrders(run: (List<StoredMessage>) -> Unit) {
+            run(stored)
+            run(stored.reversed())
+        }
     }
 
     private fun id(name: String): ID = name.encodeToByteArray().toList()
@@ -213,8 +225,7 @@ abstract class GroupListSearchVectors {
             viewer = id(viewer),
             knownNames = json["knownNames"]!!.obj.entries.associate { (key, value) -> id(key) to value.prim.content },
             chats = chats,
-            // The store hands messages back in no particular order; the vectors rely on that.
-            stored = stored.sortedBy { it.message.messageId },
+            stored = stored,
         )
     }
 
