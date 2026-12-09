@@ -13,7 +13,9 @@ import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.ChatMetadata
+import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.MessageContent
+import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.services.user.UserManager
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
@@ -118,6 +120,14 @@ internal class DmOutgoingEncryption @Inject constructor(
             checkBlobSealing(blobSealedFor, chatId, seals).onFailure { return Result.failure(it) }
         }
         if (!seals) {
+            // A DM's payment request widget names a request between two people. It is never sent in
+            // plaintext, even in a chat the policy doesn't encrypt, so the send fails and the row
+            // offers a retry.
+            if (chat.isDm() && content.any { it.isPaymentRequestWidget() }) {
+                return Result.failure(
+                    IllegalStateException("A payment request in $chatId can't go out unsealed"),
+                )
+            }
             return Result.success(Outgoing(plaintext = content, wire = content, isSealed = false))
         }
 
@@ -138,6 +148,11 @@ internal class DmOutgoingEncryption @Inject constructor(
         }
         return sealed.map { Outgoing(plaintext = content, wire = listOf(it), isSealed = true) }
     }
+
+    private fun ChatMetadata.isDm() = type == ChatType.CONTACT_DM || type == ChatType.TIP_DM
+
+    private fun MessageContent.isPaymentRequestWidget() =
+        this is MessageContent.Widget && widget is WidgetContent.PaymentRequest
 
     override suspend fun blobSealer(chatId: ChatId): Result<BlobSealer?> {
         val chat = chat(chatId)

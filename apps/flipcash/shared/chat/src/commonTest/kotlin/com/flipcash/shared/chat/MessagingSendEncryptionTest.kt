@@ -31,6 +31,7 @@ import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.MessageContent
+import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.services.user.UserManager
 import com.flipcash.app.core.backup.MessageSendObserver
 import com.flipcash.shared.chat.internal.DmOutgoingEncryption
@@ -375,6 +376,59 @@ class MessagingSendEncryptionTest {
 
         assertIs<IOException>(result.exceptionOrNull())
         coVerify(exactly = 0) { controller.sendMessage(any(), any(), any()) }
+        coVerify { messages.failPending(chatId, clientMessageId) }
+    }
+
+    @Test
+    fun `a payment request widget in an encrypted DM goes out sealed`() = runTest {
+        storedChat(chat())
+        val wires = answerSends()
+
+        delegate.sendPaymentRequest(chatId, requestId = List(16) { 4 }).getOrThrow()
+
+        assertEquals(1, wires.size)
+        assertIs<MessageContent.Encrypted>(wires.single().single())
+        assertIs<MessageContent.Widget>(openAsPeer(wires.single()))
+    }
+
+    @Test
+    fun `a payment request widget in an encrypted DM is never sent plain when sealing fails`() = runTest {
+        storedChat(chat())
+        keys.peerFails = IOException("offline")
+        val wires = answerSends()
+
+        val result = delegate.sendPaymentRequest(chatId, requestId = List(16) { 4 })
+
+        assertEquals(true, result.isFailure)
+        assertEquals(emptyList(), wires.filter { wire -> wire.none { it is MessageContent.Encrypted } })
+        coVerify(exactly = 0) { controller.sendMessage(chatId, match { wire -> wire.none { it is MessageContent.Encrypted } }, any()) }
+    }
+
+    @Test
+    fun `a payment request widget in a DM that does not encrypt is never sent plain`() = runTest {
+        for (type in listOf(ChatType.CONTACT_DM, ChatType.TIP_DM)) {
+            storedChat(chat(type = type, useE2ee = false))
+            val wires = answerSends()
+
+            val result = delegate.sendPaymentRequest(chatId, requestId = List(16) { 4 })
+
+            assertIs<PaymentRequestNotSent>(result.exceptionOrNull(), "type=$type")
+            assertEquals(emptyList(), wires, "type=$type")
+        }
+        coVerify(exactly = 0) { controller.sendMessage(chatId, any(), any()) }
+    }
+
+    @Test
+    fun `retrying a payment request widget in a DM that does not encrypt fails and sends nothing plain`() = runTest {
+        storedChat(chat(type = ChatType.TIP_DM, useE2ee = false))
+        val wires = answerSends()
+        val widget = listOf(MessageContent.Widget(WidgetContent.PaymentRequest(List(16) { 4 })))
+
+        val result = delegate.retryMessage(chatId, "09", widget)
+
+        assertEquals(true, result.isFailure)
+        assertEquals(emptyList(), wires)
+        coVerify(exactly = 0) { controller.sendMessage(chatId, any(), any()) }
         coVerify { messages.failPending(chatId, clientMessageId) }
     }
 
