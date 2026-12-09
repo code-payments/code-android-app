@@ -8,6 +8,8 @@ import androidx.compose.material.LocalContentColor
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Shapes
 import androidx.compose.material.TextFieldDefaults
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -615,9 +617,11 @@ fun ProvideColorScheme(
 }
 
 /**
- * The Material 3 bridge: an M3 [Material3Theme] whose colour scheme comes from [colors], so M3
+ * The Material 3 bridge: an M3 Expressive theme whose colour scheme comes from [colors], so M3
  * components never fall back to the baseline purple, and whose typography is the M3 type scale in
- * the bundled Roboto, so chrome takes M3 sizes. The content colour of both Material libraries is
+ * the bundled Roboto, so chrome takes M3 sizes. Its motion is [MotionScheme.expressive], which M3
+ * components and [Material3Theme.motionScheme] readers animate with, and its shapes are
+ * [material3Shapes]. The content colour of both Material libraries is
  * [ColorScheme.textMain], and the text selection colours are [textSelectionColors] for [colors]. The
  * indication and M3's text style are the ones from outside, which M3's theme would otherwise replace
  * with its ripple and `bodyLarge`; a text style that names no family takes the bundled Roboto.
@@ -632,7 +636,12 @@ private fun ProvideMaterial3Colors(
     // M3's ColorScheme has no equals and LocalColorScheme is static, so a fresh instance on every
     // pass would recompose the whole subtree; rebuild it only when a slot it reads changes.
     val material3Colors by remember(colors) { derivedStateOf { colors.toMaterial3() } }
-    Material3Theme(colorScheme = material3Colors, typography = material3Typography) {
+    MaterialExpressiveTheme(
+        colorScheme = material3Colors,
+        motionScheme = MotionScheme.expressive(),
+        shapes = material3Shapes,
+        typography = material3Typography,
+    ) {
         CompositionLocalProvider(
             LocalIndication provides indication,
             // From this scheme, so a surface wrapped in the dark scheme gets a handle that shows on it.
