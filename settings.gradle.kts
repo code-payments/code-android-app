@@ -385,8 +385,18 @@ val koverModules = includedProjectPaths.filter { path ->
 // gates + pure-JVM lib tests), and :kmp. Android library modules expose `testDebugUnitTest`;
 // KMP modules (`com.android.kotlin.multiplatform.library` + `withHostTest {}`) expose
 // `testAndroidHostTest`; pure-JVM modules expose `test`; `:benchmark` is androidTest-only and the
-// `:kmp:shared-core` umbrella has no tests of its own.
-val unitTestPaths = listOf(":apps:flipcash", ":services:flipcash", ":services:opencode", ":libs", ":kmp")
+// `:kmp:shared-core` umbrella has no tests of its own. Each entry matches itself and its children,
+// not siblings that share a prefix: `:services:opencode` does not match `:services:opencode-model`,
+// so the split-out opencode modules are listed on their own.
+val unitTestPaths = listOf(
+    ":apps:flipcash",
+    ":services:flipcash",
+    ":services:opencode",
+    ":services:opencode-model",
+    ":services:opencode-solana",
+    ":libs",
+    ":kmp",
+)
 val jvmUnitTestModules = setOf(":apps:flipcash:shared:ksp")
 // KMP modules run their host tests via `testAndroidHostTest`, not `testDebugUnitTest`.
 val kmpUnitTestModules = setOf(
