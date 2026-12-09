@@ -4,33 +4,32 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,12 +38,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import com.flipcash.app.core.navigation.NavBarButton
@@ -52,10 +48,11 @@ import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.components.Badge
+import com.getcode.theme.onAccent
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.ui.components.glass.FloatingChrome
 import com.getcode.ui.components.glass.floatingSurface
+import com.getcode.ui.components.unreadCountLabel
 import com.getcode.util.resources.icons.CentralIcon
 
 data class NavigationBarState(
@@ -103,6 +100,12 @@ fun navigationBarRowPadding(shell: NavBarShell, leftAligned: Boolean): PaddingVa
     return PaddingValues(start = start, end = inset)
 }
 
+/**
+ * The app's tab bar: M3 Expressive's [ShortNavigationBar] floating in the app's capsule. The
+ * selected tab's indicator grows in place around its glyph on the theme's spatial spring, a long
+ * press shows the tab's name in a plain tooltip, and the Chats tab's unread count is an M3 [Badge].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NavigationBar(
     modifier: Modifier = Modifier,
@@ -122,31 +125,30 @@ fun NavigationBar(
     val order = shell.tabs
     if (order.isEmpty()) return
 
-    // The design frames glyph and name with 5pt above and below in an 86.5 x 50pt item (node
-    // 10599:65384). The item wraps its column rather than fixing a height, so a large font scale
-    // grows the bar instead of clipping the name.
-    val itemPadding = CodeTheme.dimens.staticGrid.x1
-    val indicatorOverhang = CodeTheme.dimens.staticGrid.x2
-    // M3's labelMedium (12/500), the navigation bar's label role. Its 16sp line would leave the name
-    // floating in slack under the glyph, so the name takes the font's own line height instead (~14
-    // for Roboto at 12sp; Compose won't set a single line shorter than the font's height), which
-    // keeps the bar at 58dp.
-    val labelStyle = MaterialTheme.typography.labelMedium.copy(lineHeight = TextUnit.Unspecified)
-    val selectedIndex = order.indexOf(state.selectedTab)
-        .takeIf { it >= 0 && it <= order.lastIndex }
-        ?: order.indexOf(NavBarButton.Wallet)
-
     // Tonal, not glass (redesign plan §0): an opaque backgroundSecondary capsule, the same on every
     // API level, over the scanner's camera as over a list.
     val pillBackground = Modifier.floatingSurface()
-    val horizontalPadding = CodeTheme.dimens.grid.x1 + indicatorOverhang
+    val horizontalPadding = CodeTheme.dimens.grid.x1
 
     // The pill is sized to its tabs and centred in the width it is given (frames 1-01 and 1-02,
     // node 13729:411), or starts there when leftAligned. Each tab takes the earlier design's 86.5pt
-    // item (node 10599:65384); 85 is the nearest fixed step.
+    // item (node 10599:65384); 85 is the nearest fixed step. A max, not a fixed width: the bar's
+    // Surface hands its minimum width down to the item row, and ShortNavigationBar coerces each
+    // item's equal share into that minimum, so a fixed width would stretch every tab to the pill.
     val pillWidth = Modifier
         .wrapContentWidth(if (leftAligned) Alignment.Start else Alignment.CenterHorizontally)
-        .width(CodeTheme.dimens.staticGrid.x17 * order.size + horizontalPadding * 2)
+        .widthIn(max = CodeTheme.dimens.staticGrid.x17 * order.size + horizontalPadding * 2)
+
+    // The glyph and the photo slot dim through glyphAlpha, so the item's icon colour stays at full
+    // strength; the name dims through the item's own label colour. The badge is never dimmed.
+    val itemColors = ShortNavigationBarItemDefaults.colors(
+        selectedIconColor = CodeTheme.colors.textMain,
+        selectedTextColorTopIconPosition = CodeTheme.colors.textMain,
+        selectedIndicatorColor = CodeTheme.colors.fillSelected,
+        unselectedIconColor = CodeTheme.colors.textMain,
+        unselectedTextColor = CodeTheme.colors.textMain.copy(alpha = NavBarUnselectedAlpha),
+    )
+    val alphaSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
     // The bar grows with the font scale but stops at NavBarMaxFontScale: past it the names of
     // neighbouring tabs run together and the badge's count outgrows its circle. iOS doesn't scale
@@ -154,91 +156,54 @@ fun NavigationBar(
     val density = LocalDensity.current
     val barDensity = Density(density.density, density.fontScale.coerceAtMost(NavBarMaxFontScale))
     CompositionLocalProvider(LocalDensity provides barDensity) {
-        BoxWithConstraints(
+        ShortNavigationBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(modifier)
                 .then(pillWidth)
                 .then(pillBackground)
-                // Fixed, not window-scaled: the bar is 58 dp at every width.
-                .padding(vertical = CodeTheme.dimens.staticGrid.x1)
                 .padding(horizontal = horizontalPadding),
+            containerColor = Color.Transparent,
+            contentColor = CodeTheme.colors.textMain,
+            windowInsets = WindowInsets(0),
         ) {
-            val itemWidth = maxWidth / order.size
-
-            // Selected-state pill that slides to the active tab, drawn behind the icons. It takes the
-            // row's height rather than one of its own, so it always frames the whole item, and reaches
-            // indicatorOverhang past the item on each side into the bar's side padding, as the iOS bar
-            // does. That leaves the end pills the same gap to the bar's edge as above and below.
-            val indicatorOffset by animateDpAsState(
-                targetValue = itemWidth * selectedIndex - indicatorOverhang,
-                animationSpec = FloatingChrome.slideSpec(),
-                label = "navBarIndicatorOffset",
-            )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
-                    .wrapContentWidth(Alignment.Start, unbounded = true)
-                    .width(itemWidth + indicatorOverhang * 2)
-                    .background(CodeTheme.colors.fillSelected, CircleShape),
-            )
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                order.fastForEach { button ->
-                    val selected = button == state.selectedTab
-                    // The unselected tabs dim to half, glyph and name alike, as iOS's bar does
-                    // (TabBarItemStyle.unselectedOpacity); the unread badge stays at full strength.
-                    val iconAlpha by animateFloatAsState(
-                        targetValue = if (selected) 1f else NavBarUnselectedAlpha,
-                        label = "navBarIconAlpha",
-                    )
-                    val badgeCount = state.badgeCount(button)
-                    val interactionSource = remember { MutableInteractionSource() }
-                    Box(modifier = Modifier.weight(1f)) {
-                        // The press ripple, in the indicator's capsule: it reaches the same overhang
-                        // past the item, so a press lights the shape the selection then slides into.
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .wrapContentWidth(unbounded = true)
-                                .requiredWidth(itemWidth + indicatorOverhang * 2)
-                                .clip(CircleShape)
-                                .indication(interactionSource, ripple(color = CodeTheme.colors.textMain)),
-                        )
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag(button.testTag)
-                                // Deliberately unclipped: the unread badge overhangs the icon's top-right
-                                // corner and a clip would shave it. The ripple is drawn by the clipped
-                                // box behind, which shares this interaction source.
-                                .clickable(
-                                    interactionSource = interactionSource,
-                                    indication = null,
-                                    onClick = { onButtonClick(button) },
-                                )
-                                .padding(vertical = itemPadding),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
+            order.fastForEach { button ->
+                val selected = button == state.selectedTab
+                // The unselected tabs dim to half, glyph and name alike, as iOS's bar does
+                // (TabBarItemStyle.unselectedOpacity); the unread badge stays at full strength.
+                val iconAlpha by animateFloatAsState(
+                    targetValue = if (selected) 1f else NavBarUnselectedAlpha,
+                    animationSpec = alphaSpec,
+                    label = "navBarIconAlpha",
+                )
+                val name = stringResource(button.label(shell))
+                // The tooltip wraps each item in a box of its own, so both fill the slot the bar
+                // measures for the item.
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(),
+                    tooltip = { PlainTooltip { Text(name) } },
+                    state = rememberTooltipState(),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    ShortNavigationBarItem(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag(button.testTag),
+                        selected = selected,
+                        onClick = { onButtonClick(button) },
+                        icon = {
                             NavBarGlyph(
                                 button = button,
                                 selected = selected,
-                                badgeCount = badgeCount,
+                                badgeCount = state.badgeCount(button),
                                 avatar = avatar,
                                 glyphAlpha = { iconAlpha },
                                 shell = shell,
                             )
-                            Text(
-                                modifier = Modifier.graphicsLayer { alpha = iconAlpha },
-                                text = stringResource(button.label(shell)),
-                                style = labelStyle,
-                                color = CodeTheme.colors.textMain,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                            )
-                        }
-                    }
+                        },
+                        label = { Text(text = name, maxLines = 1) },
+                        colors = itemColors,
+                    )
                 }
             }
         }
@@ -272,68 +237,67 @@ fun NavBarGlyph(
     glyphAlpha: () -> Float = { 1f },
     shell: NavBarShell = NavBarShell.GroupMoney,
 ) {
-    // Sized to the glyph so a wide badge overflows it instead of widening it,
-    // which would pull the glyph off the item's centre.
-    Box(modifier = modifier.size(NavBarGlyphSize)) {
-        if (button == NavBarButton.TipCard && avatar != null) {
-            // The photo slot has its own unselected state (node 9713:664): the ring
-            // thins from 2dp to 1dp and drops to 50%, which the slot's
-            // 0.5 alpha then halves again. The photo itself keeps its size — the
-            // ring is inset, and the padding around it does not change.
-            val ringWidth by animateDpAsState(
-                targetValue = if (selected) {
-                    CodeTheme.dimens.thickBorder
-                } else {
-                    CodeTheme.dimens.border
-                },
-                label = "navBarAvatarRingWidth",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = glyphAlpha() }
-                    .padding(CodeTheme.dimens.thickBorder),
-            ) {
-                avatar(Modifier.fillMaxSize().clip(CircleShape))
-                // Drawn over the photo rather than behind it, so the ring survives
-                // whatever background the avatar paints for itself. glyphAlpha is
-                // the ring's own fade, on top of the slot's — the two compose to
-                // the 25% the unselected ring reads at.
+    // The badge sits over the glyph's top-right corner at M3's badge offset and never widens the
+    // slot, so a wide count can't pull the glyph off the item's centre. It stays at full strength
+    // whether or not its tab is selected, so the count stays readable on an unselected tab.
+    BadgedBox(
+        modifier = modifier,
+        badge = {
+            if (badgeCount > 0) {
+                Badge(
+                    containerColor = CodeTheme.colors.unreadIndicator,
+                    contentColor = CodeTheme.colors.onAccent,
+                ) {
+                    Text(unreadCountLabel(badgeCount))
+                }
+            }
+        },
+    ) {
+        Box(modifier = Modifier.size(NavBarGlyphSize)) {
+            if (button == NavBarButton.TipCard && avatar != null) {
+                // The photo slot has its own unselected state (node 9713:664): the ring
+                // thins from 2dp to 1dp and drops to 50%, which the slot's
+                // 0.5 alpha then halves again. The photo itself keeps its size — the
+                // ring is inset, and the padding around it does not change.
+                val ringWidth by animateDpAsState(
+                    targetValue = if (selected) {
+                        CodeTheme.dimens.thickBorder
+                    } else {
+                        CodeTheme.dimens.border
+                    },
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                    label = "navBarAvatarRingWidth",
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .border(
-                            ringWidth,
-                            CodeTheme.colors.textMain.copy(alpha = glyphAlpha()),
-                            CircleShape,
-                        ),
+                        .graphicsLayer { alpha = glyphAlpha() }
+                        .padding(CodeTheme.dimens.thickBorder),
+                ) {
+                    avatar(Modifier.fillMaxSize().clip(CircleShape))
+                    // Drawn over the photo rather than behind it, so the ring survives
+                    // whatever background the avatar paints for itself. glyphAlpha is
+                    // the ring's own fade, on top of the slot's — the two compose to
+                    // the 25% the unselected ring reads at.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .border(
+                                ringWidth.coerceAtLeast(0.dp),
+                                CodeTheme.colors.textMain.copy(alpha = glyphAlpha()),
+                                CircleShape,
+                            ),
+                    )
+                }
+            } else {
+                FlipcashIcon(
+                    icon = button.icon(selected, shell),
+                    modifier = Modifier.graphicsLayer { alpha = glyphAlpha() },
+                    size = NavBarGlyphSize,
+                    tint = CodeTheme.colors.textMain,
                 )
             }
-        } else {
-            FlipcashIcon(
-                icon = button.icon(selected, shell),
-                modifier = Modifier.graphicsLayer { alpha = glyphAlpha() },
-                size = NavBarGlyphSize,
-                tint = CodeTheme.colors.textMain,
-            )
         }
-        // Overlaps the glyph's top-right corner (node 10599:65444): a 17.5pt circle
-        // starting 16pt into the glyph and rising 3.25pt above it, which leaves a
-        // sliver of the pill above. Anchored by its start so a longer count ("12",
-        // "99+") grows into the empty side of the item rather than over the glyph.
-        // Full opacity regardless of tab selection — the count must stay readable
-        // on an unselected tab.
-        Badge(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = 16.dp, y = (-3.25).dp)
-                .wrapContentSize(Alignment.TopStart, unbounded = true),
-            count = badgeCount,
-            color = CodeTheme.colors.unreadIndicator,
-            textStyle = CodeTheme.typography.caption.copy(lineHeight = TextUnit.Unspecified),
-            contentPadding = PaddingValues(horizontal = CodeTheme.dimens.staticGrid.x1),
-            height = 17.5.dp,
-        )
     }
 }
 
