@@ -110,6 +110,31 @@ class PaymentRequestStorageTest {
             ),
         )
 
+    private fun dmCollection() =
+        request(PaymentRequestText.Plain("t", "")).copy(
+            kind = PaymentRequest.Kind.DmCollection(
+                chatId = chatId,
+                collection = PaymentCollection(
+                    text = PaymentRequestText.Plain("", ""),
+                    currency = CurrencyCode.USD,
+                    endsAt = null,
+                    amount = CollectionAmount.Fixed(Fiat(quarks = 5_000_000, currencyCode = CurrencyCode.USD)),
+                ),
+            ),
+        )
+
+    @Test
+    fun `a dm collection is stored on the dm arm and round trips as a dm collection`() {
+        val request = dmCollection()
+
+        val parsed = PaymentRequestModel.PaymentRequestMetadata.parseFrom(request.encodePaymentRequest())
+
+        assertEquals(PaymentRequestModel.PaymentRequestMetadata.KindCase.DM, parsed.kindCase)
+        assertEquals(false, parsed.hasGroupChat())
+        assertEquals(false, parsed.dm.collection.hasEndsAt())
+        assertEquals(request, decodePaymentRequest(request.encodePaymentRequest()))
+    }
+
     @Test
     fun `a collection with a deadline round trips`() {
         val request = collection(endsAt = Instant.fromEpochSeconds(1_000))

@@ -7,8 +7,8 @@ import com.getcode.opencode.model.financial.Fiat
 import kotlin.time.Instant
 
 /**
- * A payment request: `paymentrequest.v1.PaymentRequestMetadata`, of the kinds the app knows, a
- * split or a collection in a group chat.
+ * A payment request: `paymentrequest.v1.PaymentRequestMetadata`, of the kinds the app knows: a
+ * split or a collection in a group chat, or a one-payer collection in a contact DM.
  *
  * [status] is as the server last sent it. Read [resolvedStatus] and [resolvedClosedAt] instead: an
  * OPEN request past its [endsAt] has expired by the clock, which the server never announces.
@@ -31,20 +31,49 @@ data class PaymentRequest(
     sealed interface Kind {
         data class GroupSplit(val chatId: ChatId, val split: Split) : Kind
         data class GroupCollection(val chatId: ChatId, val collection: PaymentCollection) : Kind
+
+        /**
+         * A collection in a 1:1 DM (`DmPaymentRequest`): the other member is the one payer, and it
+         * stays open after they pay, so paid is [PayerSummary.paidCount] at least 1.
+         */
+        data class DmCollection(val chatId: ChatId, val collection: PaymentCollection) : Kind
         data object Unsupported : Kind
     }
 
     val split: Split? get() = (kind as? Kind.GroupSplit)?.split
-    val collection: PaymentCollection? get() = (kind as? Kind.GroupCollection)?.collection
+
+    /** A collection's terms, in a group chat or a DM. */
+    val collection: PaymentCollection?
+        get() = when (val kind = kind) {
+            is Kind.GroupCollection -> kind.collection
+            is Kind.DmCollection -> kind.collection
+            else -> null
+        }
+
+    /** Whether this is a one-payer collection in a DM, which reads "Not paid yet" rather than "each". */
+    val isDm: Boolean get() = kind is Kind.DmCollection
 
     /** A split's chat. Null for any other kind, so lists built for splits leave collections out. */
     val chatId: ChatId? get() = (kind as? Kind.GroupSplit)?.chatId
 
-    /** The group chat a split or a collection was made in. Null for an [Kind.Unsupported] request. */
+    /** The group chat a split or a collection was made in. Null for a DM or an [Kind.Unsupported] request. */
     val groupChatId: ChatId?
         get() = when (val kind = kind) {
             is Kind.GroupSplit -> kind.chatId
             is Kind.GroupCollection -> kind.chatId
+            is Kind.DmCollection -> null
+            Kind.Unsupported -> null
+        }
+
+    /**
+     * The chat the request was made in, a group chat or a DM. Null for an [Kind.Unsupported]
+     * request. This is the chat a payment's `RequestedPayment` names.
+     */
+    val requestChatId: ChatId?
+        get() = when (val kind = kind) {
+            is Kind.GroupSplit -> kind.chatId
+            is Kind.GroupCollection -> kind.chatId
+            is Kind.DmCollection -> kind.chatId
             Kind.Unsupported -> null
         }
 
@@ -53,6 +82,7 @@ data class PaymentRequest(
         get() = when (val kind = kind) {
             is Kind.GroupSplit -> kind.split.endsAt
             is Kind.GroupCollection -> kind.collection.endsAt
+            is Kind.DmCollection -> kind.collection.endsAt
             Kind.Unsupported -> null
         }
 
@@ -61,6 +91,7 @@ data class PaymentRequest(
         get() = when (val kind = kind) {
             is Kind.GroupSplit -> kind.split.currency
             is Kind.GroupCollection -> kind.collection.currency
+            is Kind.DmCollection -> kind.collection.currency
             Kind.Unsupported -> null
         }
 
@@ -253,7 +284,7 @@ fun newerOf(held: PaymentRequest?, incoming: PaymentRequest): PaymentRequest = w
     else -> incoming
 }
 
-/** What a creator sends to open a request in a private group. */
+/** What a creator sends to open a request in a private group or a contact DM. */
 sealed interface NewPaymentRequest {
     val chatId: ChatId
 }
@@ -277,6 +308,16 @@ data class NewSplitRequest(
  * creator closes it. [amount] is a whole number, at least one, of the currency's smallest unit.
  */
 data class NewCollectionRequest(
+    override val chatId: ChatId,
+    val amount: Fiat,
+) : NewPaymentRequest
+
+/**
+ * What a creator sends to open a one-payer collection in a contact DM (`DmPaymentRequest`): the
+ * other member pays [amount] once. It carries no text and no deadline, like [NewCollectionRequest].
+ * [amount] is a whole number, at least one, of the currency's smallest unit.
+ */
+data class NewDmCollectionRequest(
     override val chatId: ChatId,
     val amount: Fiat,
 ) : NewPaymentRequest
