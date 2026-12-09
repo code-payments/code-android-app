@@ -304,7 +304,7 @@ private fun <Step : Any> TrayStackContent(
                 titles = titles.takeIf { screenReaderOn },
                 iconColor = style.iconColor,
                 pageTransition = { TrayMotion.pageTransition(motion, density, reducesMotion, isBack) { scrubbing } },
-                fadeTransition = { TrayMotion.fadeTransition(motion) },
+                fadeTransition = { TrayMotion.fadeTransition(motion) { scrubbing } },
                 close = when {
                     canGoBack -> CloseAction(
                         description = Res.string.cd_trayBack,

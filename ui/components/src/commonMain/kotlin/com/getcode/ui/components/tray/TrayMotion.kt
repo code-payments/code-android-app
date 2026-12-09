@@ -78,9 +78,18 @@ object TrayMotion {
 
     private fun <T> scrubSpec() = tween<T>(ScrubDurationMillis, easing = LinearEasing)
 
-    /** A header title or an action's title changing: a fade alone, so it reads as the same line. */
-    fun <S> fadeTransition(motion: MotionScheme): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-        (fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())) using
-            SizeTransform(clip = false) { _, _ -> snap() }
+    /**
+     * A header title or an action's title changing: a fade alone, so it reads as the same line. While
+     * [scrubbing], the fades are linear for the same reason as [pageTransition]'s: a back gesture
+     * seeks them by fraction, and an effects spring is nearly done a third of the way in.
+     */
+    fun <S> fadeTransition(
+        motion: MotionScheme,
+        scrubbing: () -> Boolean = { false },
+    ): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
+        val scrub = scrubbing()
+        val fadeIn = fadeIn(if (scrub) scrubSpec() else motion.defaultEffectsSpec())
+        val fadeOut = fadeOut(if (scrub) scrubSpec() else motion.fastEffectsSpec())
+        (fadeIn togetherWith fadeOut) using SizeTransform(clip = false) { _, _ -> snap() }
     }
 }
