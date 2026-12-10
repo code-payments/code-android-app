@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import coil3.decode.DataSource
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.shared.chat.ui.BubblePosition
 import com.flipcash.shared.chat.ui.Bubble
@@ -83,7 +84,8 @@ private const val FADE_IN_MILLIS = 250
  * The photo fills a box [maxWidth] wide whose height follows [ChatMediaBubbleSizing]; the image is
  * center-cropped. Layers, bottom to top: the BlurHash from [blurHash]; then, in this order of
  * preference, [localModel] (the sender's own copy, shown at once) or [model] (the remote image,
- * fading in over 250ms once it loads). [progress] is drawn on top, for the upload capsule.
+ * fading in over 250ms when it loads from disk or the network; a memory-cache hit is drawn at
+ * once). [progress] is drawn on top, for the upload capsule.
  *
  * [blurhashOnly] shows the BlurHash and loads nothing — a redacted photo, or one in a chat the
  * viewer has not joined — and is not clickable. [unavailable] does the same and says so in white
@@ -472,6 +474,10 @@ internal fun PhotoLayers(
 
             model != null -> {
                 var loaded by remember(model) { mutableStateOf(false) }
+                // A memory-cache hit was already on screen before this composition (a chat opened
+                // again, a row scrolled back), so it is drawn at once rather than faded in over
+                // its blurhash.
+                var fromMemory by remember(model) { mutableStateOf(false) }
                 // Our own photo replaces the same picture, so it is swapped in, not faded.
                 val alpha by animateFloatAsState(
                     targetValue = if (loaded) 1f else 0f,
@@ -484,11 +490,13 @@ internal fun PhotoLayers(
                     contentScale = ContentScale.Crop,
                     onState = {
                         loaded = it is AsyncImagePainter.State.Success
+                        fromMemory = it is AsyncImagePainter.State.Success &&
+                            it.result.dataSource == DataSource.MEMORY_CACHE
                         if (it is AsyncImagePainter.State.Error) onLoadError?.invoke(it.result.throwable)
                     },
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { this.alpha = alpha },
+                        .graphicsLayer { this.alpha = if (fromMemory) 1f else alpha },
                 )
             }
         }
