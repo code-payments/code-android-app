@@ -4327,9 +4327,10 @@ internal class ChatViewModel @AssistedInject constructor(
      * order is the reverse of the design frame's, by the product owner's decision.
      */
     private fun presentMoneyActions() {
-        // Two rows and nothing else, as the spec lays the sheet out: no title, no Dismiss.
+        // Two rows and nothing else, as the spec lays the sheet out: no title, no X, no Dismiss.
         BottomBarManager.showMessage(
             title = "",
+            showClose = false,
             actions = listOf(
                 bottomBarCardAction(
                     title = resources.getString(R.string.action_requestMoney),

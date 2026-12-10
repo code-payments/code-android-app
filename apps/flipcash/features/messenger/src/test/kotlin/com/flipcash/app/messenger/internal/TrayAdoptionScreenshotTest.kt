@@ -15,9 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import com.flipcash.app.funding.bottomBarCardAction
 import com.flipcash.app.messenger.internal.screens.MuteChatSheet
 import com.flipcash.app.messenger.internal.screens.SilenceUserSheet
 import com.flipcash.app.theme.FlipcashTheme
+import com.flipcash.features.messenger.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarCheckbox
 import com.getcode.manager.BottomBarManager
@@ -114,6 +116,34 @@ class TrayAdoptionScreenshotTest {
         showCancel = false,
         type = BottomBarMessageType.DEFAULT,
     ))
+
+    /** The private group's Money tray: two card rows, no title, no X, no Dismiss. */
+    @Test fun groupMoney() {
+        val context = composeRule.activity
+        bar(
+            "bar_group_money.png",
+            BottomBarManager.BottomBarMessage(
+                title = "",
+                actions = listOf(
+                    bottomBarCardAction(
+                        title = context.getString(R.string.action_requestMoney),
+                        subtitle = context.getString(R.string.subtitle_requestMoney_group),
+                        iconRes = R.drawable.ic_menu_deposit,
+                        onClick = {},
+                    ),
+                    bottomBarCardAction(
+                        title = context.getString(R.string.action_sendMoney),
+                        subtitle = context.getString(R.string.subtitle_sendMoney_group),
+                        iconRes = R.drawable.ic_menu_withdraw,
+                        onClick = {},
+                    ),
+                ),
+                showCancel = false,
+                showClose = false,
+                type = BottomBarMessageType.DEFAULT,
+            ),
+        )
+    }
 
     @Test fun mute() = render("mute_sheet.png") {
         MuteChatSheet(isMuted = true, isWorking = false, onApply = {}, onDismiss = {})

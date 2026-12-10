@@ -179,7 +179,7 @@ private suspend fun InWindowSheetState.hideFully() {
 /**
  * [bottomBarMessage] as a one-step tray card: its title, subtitle and checkbox, its custom-body
  * actions as option rows, and its titled actions and Cancel in the action bar (see [trayButtons]).
- * The X shows only on a dismissible message. Each tap runs the action's `onClick` once and then
+ * The X shows only on a dismissible message with `showClose`. Each tap runs the action's `onClick` once and then
  * [onClose] with its selection: the action's index for a user action, `-1` for Cancel, the X and
  * the localized OK. Draw it in a tray sheet; it is the card alone.
  */
@@ -244,7 +244,7 @@ fun BottomBarView(
 
     TrayStack(
         flow = rememberTrayFlow(Unit),
-        onClose = if (message.isDismissible) ({ act(null, -1) }) else null,
+        onClose = if (message.isDismissible && message.showClose) ({ act(null, -1) }) else null,
         actions = { trayActions },
         modifier = modifier,
         icon = { message.type.trayIcon },

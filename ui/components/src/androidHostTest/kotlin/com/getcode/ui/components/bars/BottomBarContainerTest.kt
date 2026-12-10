@@ -179,6 +179,19 @@ class BottomBarContainerTest {
     }
 
     @Test
+    fun `a dismissible tray with showClose false has no X and still closes on back`() {
+        host()
+        show(confirm().copy(showClose = false))
+
+        composeRule.onNodeWithContentDescription("Close").assertDoesNotExist()
+        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(-1), closes)
+        composeRule.onNodeWithText("Leave Chat?").assertDoesNotExist()
+    }
+
+    @Test
     fun `a timed message times out through onTimeout, not onClose`() {
         var timeouts = 0
         host()

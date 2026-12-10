@@ -1,6 +1,9 @@
 package com.getcode.ui.components.tray
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -10,6 +13,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
@@ -60,9 +64,43 @@ class TrayHeaderLayoutTest {
         assertTrue(abs(redColumns.size - iconPx) <= 1f, "icon is ${redColumns.size} px wide, not $iconPx")
     }
 
+    @Test
+    fun `a tray with no icon, header title or X collapses its header`() {
+        composeRule.setContent {
+            DesignSystem {
+                TrayStack(
+                    flow = rememberTrayFlow(Unit),
+                    onClose = null,
+                    actions = { emptyList() },
+                    modifier = Modifier.width(396.dp).testTag(CARD),
+                ) {
+                    TrayPage(title = null) {
+                        Box(Modifier.fillMaxWidth().height(48.dp).testTag(BODY))
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val card = composeRule.onNodeWithTag(CARD).getBoundsInRoot()
+        val body = composeRule.onNodeWithTag(BODY).getBoundsInRoot()
+        val topGap = body.top - card.top
+        assertTrue(
+            abs((topGap - TrayMetrics.Padding).value) <= 1f,
+            "body starts $topGap below card top, expected ${TrayMetrics.Padding}",
+        )
+        val cardHeight = card.bottom - card.top
+        val expectedHeight = TrayMetrics.Padding * 2 + 48.dp
+        assertTrue(
+            abs((cardHeight - expectedHeight).value) <= 1f,
+            "card height is $cardHeight, expected $expectedHeight",
+        )
+    }
+
     private fun Color.isMarker() = red > 0.9f && green < 0.1f && blue < 0.1f
 
     private companion object {
         const val CARD = "card"
+        const val BODY = "body"
     }
 }

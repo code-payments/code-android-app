@@ -479,6 +479,7 @@ private fun <Step : Any> TrayHeader(
     fadeTransition: () -> AnimatedContentTransitionScope<Step>.() -> ContentTransform,
     close: CloseAction?,
 ) {
+    val hasLeading = content.icon != null || content.shownTitle != null
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         // Keyed on what the header shows: the same icon on the next step stays put, and only a
         // change moves it with the page. A title swapped for a title only fades.
@@ -521,7 +522,7 @@ private fun <Step : Any> TrayHeader(
                                 ),
                         )
                     }
-                    else -> Spacer(Modifier.size(TrayMetrics.CloseSize))
+                    close != null -> Spacer(Modifier.size(TrayMetrics.CloseSize))
                 }
             }
         }
@@ -547,7 +548,7 @@ private fun <Step : Any> TrayHeader(
                     },
                 )
             }
-        } else {
+        } else if (hasLeading) {
             Spacer(Modifier.size(TrayMetrics.CloseSize))
         }
     }
@@ -641,7 +642,7 @@ private class TrayCardMeasurePolicy(
         val actions = actionsSlot.map { it.measure(inner) }
         val headerHeight = header.maxOfOrNull { it.height } ?: 0
         val actionsHeight = actions.maxOfOrNull { it.height } ?: 0
-        val iconToTitle = TrayMetrics.IconToTitle.roundToPx()
+        val iconToTitle = if (headerHeight > 0) TrayMetrics.IconToTitle.roundToPx() else 0
         val actionsGap = if (actionsHeight > 0) TrayMetrics.ContentToActions.roundToPx() else 0
         val fixed = padding + headerHeight + iconToTitle + actionsGap + actionsHeight + bottom
 
