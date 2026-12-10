@@ -41,7 +41,7 @@ internal actual fun TraySwipeControl(
     action: suspend () -> Unit,
     completion: (suspend () -> Unit)?,
     onInFlightChanged: (Boolean) -> Unit,
-    onActionRunningChanged: (Boolean) -> Unit,
+    onHoldsTrayChanged: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val commit = remember { SwipeCommit() }
@@ -49,13 +49,13 @@ internal actual fun TraySwipeControl(
     val currentAction by rememberUpdatedState(action)
     val currentCompletion by rememberUpdatedState(completion)
     val currentOnInFlightChanged by rememberUpdatedState(onInFlightChanged)
-    val currentOnActionRunningChanged by rememberUpdatedState(onActionRunningChanged)
+    val currentOnHoldsTrayChanged by rememberUpdatedState(onHoldsTrayChanged)
 
     DisposableEffect(commit) {
         onDispose {
             commit.cancel()
             currentOnInFlightChanged(false)
-            currentOnActionRunningChanged(false)
+            currentOnHoldsTrayChanged(false)
         }
     }
 
@@ -63,9 +63,8 @@ internal actual fun TraySwipeControl(
         currentOnInFlightChanged(commit.isInFlight)
     }
 
-    val actionRunning = commit.phase == SwipeCommit.Phase.Loading
-    LaunchedEffect(actionRunning) {
-        currentOnActionRunningChanged(actionRunning)
+    LaunchedEffect(commit.holdsTray) {
+        currentOnHoldsTrayChanged(commit.holdsTray)
     }
 
     val label = if (commit.offersRetry && retry != null) retry.title else title
@@ -84,6 +83,9 @@ internal actual fun TraySwipeControl(
                 action = { currentAction() },
                 completion = currentCompletion?.let { comp -> { comp() } },
             )
+            // Reported now, not from the effect a frame later: a queue that moves on before then
+            // would start the hand-off under the send.
+            currentOnHoldsTrayChanged(commit.holdsTray)
         },
     )
 }

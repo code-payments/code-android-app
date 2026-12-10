@@ -39,8 +39,9 @@ internal expect fun rememberTrayAnnouncer(): (String) -> Unit
 /**
  * Platform swipe control for a [TrayAction.Role.Swipe] action: on Android renders `SlideToConfirm`
  * driven by `SwipeCommit`; on desktop renders a primary `FlipcashButton` driven by `SwipeCommit`.
- * [onInFlightChanged] reports the whole send, check and completion included; [onActionRunningChanged]
- * reports only the [action] itself.
+ * [onInFlightChanged] reports the whole send, check and completion included; [onHoldsTrayChanged]
+ * reports `SwipeCommit.holdsTray`, which holds a hand-off to a queued tray while the send runs and
+ * after it fails, until one succeeds.
  */
 @Composable
 internal expect fun TraySwipeControl(
@@ -51,6 +52,6 @@ internal expect fun TraySwipeControl(
     action: suspend () -> Unit,
     completion: (suspend () -> Unit)?,
     onInFlightChanged: (Boolean) -> Unit,
-    onActionRunningChanged: (Boolean) -> Unit,
+    onHoldsTrayChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 )

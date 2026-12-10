@@ -73,7 +73,8 @@ class TrayFlow<Step : Any>(
 
     /**
      * Replaces the whole tray with a new one at [root]. In a tray host the sheet dismisses and presents
-     * it, after any send action running on the tray it replaces has finished.
+     * it once no swipe send holds the tray it replaces: one still running, or one that failed, until
+     * a retry succeeds or the X lets the tray go.
      */
     fun replace(root: Step) {
         direction = Direction.Forward

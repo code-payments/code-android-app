@@ -66,9 +66,25 @@ class SwipeCommit(
     var failures: Int by mutableIntStateOf(0)
         private set
 
+    /** Whether the last send that ran to an outcome failed. */
+    var lastSendFailed: Boolean by mutableStateOf(false)
+        private set
+
     /** Whether a send is under way, from the commit until the check clears. */
     val isInFlight: Boolean
         get() = phase == Phase.Loading || phase == Phase.Success
+
+    /**
+     * Whether the send holds its tray in place, so a queued tray waits to take its place: while its
+     * action runs, and from a failure until a send succeeds; false once a send succeeds, so its
+     * completion can move the tray on.
+     */
+    val holdsTray: Boolean
+        get() = when (phase) {
+            Phase.Loading, Phase.Failure -> true
+            Phase.Success -> false
+            Phase.Normal -> lastSendFailed
+        }
 
     private var run: Job? = null
 
@@ -118,6 +134,7 @@ class SwipeCommit(
 
         val error = outcome.exceptionOrNull()
         if (error == null) {
+            lastSendFailed = false
             phase = Phase.Success
             try {
                 sleep(SwipeMetrics.SuccessHoldMillis)
@@ -140,6 +157,8 @@ class SwipeCommit(
         }
 
         failures += 1
+        // Before the phase leaves Loading, so the hold never lets go in between.
+        lastSendFailed = true
         isWashed = true
         if (retries) {
             phase = Phase.Normal

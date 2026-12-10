@@ -109,9 +109,10 @@ fun <Step : Any> TrayStack(
     if (cycle == null) {
         // No sheet to take down: a queued tray takes the old one's place in the card.
         TrayStackContent(
-            flow = flow, generation = flow.generation, step = flow.current, onClose = onClose,
+            generation = flow.generation, step = flow.current,
+            canGoBack = flow.canGoBack, movedOn = false, close = { flow.close(it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, page = page, onSendActionRunningChanged = {},
+            style = style, page = page, onSendHoldsTrayChanged = {},
         )
         return
     }
@@ -119,29 +120,28 @@ fun <Step : Any> TrayStack(
     // In a sheet, a queued tray is a new tray: the sheet slides off with the one that finished, and
     // slides back up with the next. The flow has already moved on, so the outgoing tray's last step
     // stays on screen until the sheet is down.
-    var presentedGeneration by remember { mutableIntStateOf(flow.generation) }
+    val handOff = remember { TrayHandOff(presentedGeneration = flow.generation) }
+    val presentedGeneration = handOff.presentedGeneration
     val lastPresented = remember { LastPresentedStep(flow.current) }
     val advancing = flow.generation != presentedGeneration
     val step = if (advancing) lastPresented.step else flow.current
-    SideEffect { if (!advancing) lastPresented.step = flow.current }
-    // True while the presented tray's send action runs. Its own completion moves the queue on after
-    // the action, so this is false by then; any other advance waits, since the tray is locked.
-    var sendActionRunning by remember { mutableStateOf(false) }
-
-    LaunchedEffect(flow.generation) {
-        if (flow.generation != presentedGeneration) {
-            snapshotFlow { sendActionRunning }.first { !it }
-            cycle { presentedGeneration = flow.generation }
-        }
+    SideEffect {
+        if (!advancing) lastPresented.step = flow.current
     }
+
+    LaunchedEffect(flow.generation) { handOff.advance(flow, cycle) }
 
     // Keyed so the next tray starts fresh: its own height, page and X, with nothing carried over
     // from the tray before it.
     key(presentedGeneration) {
         TrayStackContent(
-            flow = flow, generation = presentedGeneration, step = step, onClose = onClose,
+            generation = presentedGeneration, step = step,
+            // Once the flow has moved on, the tray on screen has no step left to go back to, which
+            // a send may hold there: its X and back both let it go to the next tray.
+            canGoBack = !advancing && flow.canGoBack, movedOn = advancing,
+            close = { handOff.close(flow, it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, page = page, onSendActionRunningChanged = { sendActionRunning = it },
+            style = style, page = page, onSendHoldsTrayChanged = { handOff.isHeldBySend = it },
         )
     }
 }
@@ -150,9 +150,11 @@ private class LastPresentedStep<Step : Any>(var step: Step)
 
 @Composable
 private fun <Step : Any> TrayStackContent(
-    flow: TrayFlow<Step>,
     generation: Int,
     step: Step,
+    canGoBack: Boolean,
+    movedOn: Boolean,
+    close: (dismiss: () -> Unit) -> Unit,
     onClose: (() -> Unit)?,
     actions: (Step) -> List<TrayAction>,
     modifier: Modifier,
@@ -160,7 +162,7 @@ private fun <Step : Any> TrayStackContent(
     headerTitle: (Step) -> String?,
     style: TrayStyle,
     page: @Composable (Step) -> Unit,
-    onSendActionRunningChanged: (Boolean) -> Unit,
+    onSendHoldsTrayChanged: (Boolean) -> Unit,
 ) {
     val reducesMotion = rememberTrayReducesMotion()
     val stepIdentity = TrayStepIdentity(generation = generation, step = step)
@@ -174,7 +176,7 @@ private fun <Step : Any> TrayStackContent(
     var isSettling by remember { mutableStateOf(false) }
     var lastSettledGeneration by remember { mutableIntStateOf(generation) }
 
-    TrayBackHandler(enabled = flow.canGoBack && !isSending) { flow.back() }
+    TrayBackHandler(enabled = (canGoBack || movedOn) && !isSending) { close {} }
     TrayDismissLockEffect(locked = isSending)
 
     LaunchedEffect(generation) {
@@ -227,15 +229,21 @@ private fun <Step : Any> TrayStackContent(
                 iconColor = style.iconColor,
                 reducesMotion = reducesMotion,
                 close = when {
-                    flow.canGoBack -> CloseAction(
+                    canGoBack -> CloseAction(
                         description = Res.string.cd_trayBack,
                         enabled = !isSending,
-                        onClick = { flow.back() },
+                        onClick = { close {} },
+                    )
+                    // Closes this tray only: the flow already holds the next one.
+                    movedOn -> CloseAction(
+                        description = Res.string.cd_trayClose,
+                        enabled = !isSending,
+                        onClick = { close {} },
                     )
                     onClose != null -> CloseAction(
                         description = Res.string.cd_trayClose,
                         enabled = !isSending,
-                        onClick = { flow.close(onClose) },
+                        onClick = { close(onClose) },
                     )
                     else -> null
                 },
@@ -264,7 +272,7 @@ private fun <Step : Any> TrayStackContent(
                     actions = stepActions,
                     stepIdentity = stepIdentity,
                     onSendInFlightChanged = { isSending = it },
-                    onSendActionRunningChanged = onSendActionRunningChanged,
+                    onSendHoldsTrayChanged = onSendHoldsTrayChanged,
                 )
             }
         },

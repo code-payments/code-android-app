@@ -14,6 +14,9 @@ import com.getcode.navigation.scenes.InWindowSheetState
 import com.getcode.navigation.scenes.InWindowTraySheet
 import com.getcode.navigation.scenes.rememberInWindowSheetState
 import com.getcode.theme.DesignSystem
+import com.getcode.theme.SwipeMetrics
+import com.getcode.ui.components.SwipeControlFailure
+import com.getcode.ui.components.SwipeRetry
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,20 +43,30 @@ class TrayQueueSheetTest {
     private var dismissals = 0
     private lateinit var flow: TrayFlow<String>
 
-    private fun showQueue(send: suspend () -> Unit = {}) {
+    private fun showQueue(
+        upcoming: List<String> = listOf("carol"),
+        retry: SwipeRetry? = null,
+        closable: Boolean = true,
+        send: suspend () -> Unit = {},
+    ) {
         composeRule.setContent {
             DesignSystem {
                 val state: InWindowSheetState = rememberInWindowSheetState()
                 InWindowTraySheet(state = state, onDismissRequest = { dismissals += 1 }) {
-                    val flow = rememberTrayFlow(root = "bob", upcoming = listOf("carol"))
+                    val flow = rememberTrayFlow(root = "bob", upcoming = upcoming)
                     this@TrayQueueSheetTest.flow = flow
                     TrayStack(
                         flow = flow,
-                        onClose = { state.dismiss() },
+                        onClose = if (closable) {
+                            { state.dismiss() }
+                        } else {
+                            null
+                        },
                         actions = {
                             listOf(
                                 TrayAction.swipe(
                                     title = "Swipe to Invite",
+                                    retry = retry,
                                     testTag = SwipeTag,
                                     action = send,
                                     completion = { flow.finish { state.dismiss() } },
@@ -137,6 +150,166 @@ class TrayQueueSheetTest {
         assertEquals(0, dismissals)
     }
 
+    @Test
+    fun `a queue advance in the frame a send starts still waits for the send`() {
+        val send = CompletableDeferred<Unit>()
+        // The queue moves on before the frame after the swipe, when the swipe's effects run.
+        showQueue(send = { flow.replace("carol"); send.await() })
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.mainClock.advanceTimeBy(3_000)
+        composeRule.waitForIdle()
+
+        assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its send was in flight")
+        assertEquals(null, topOf("Invite @carol"), "carol presented while bob's send was in flight")
+
+        send.complete(Unit)
+        composeRule.waitForIdle()
+
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present once bob's send settled")
+    }
+
+    @Test
+    fun `a sent tray hands off within its check's hold, which skips its completion`() {
+        val send = CompletableDeferred<Unit>()
+        showQueue(upcoming = listOf("dave"), send = { send.await() })
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.waitForIdle()
+
+        // The swap disposes bob's swipe, which cancels its check's hold before the completion runs.
+        composeRule.mainClock.autoAdvance = false
+        send.complete(Unit)
+        val released = composeRule.mainClock.currentTime
+        while (topOf("Invite @bob") != null && composeRule.mainClock.currentTime - released < 3_000) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        val swapped = composeRule.mainClock.currentTime - released
+        composeRule.mainClock.autoAdvance = true
+        composeRule.mainClock.advanceTimeBy(3_000)
+        composeRule.waitForIdle()
+
+        assertTrue(
+            swapped < SwipeMetrics.SuccessHoldMillis,
+            "the swap took ${swapped}ms, past the check's ${SwipeMetrics.SuccessHoldMillis}ms hold",
+        )
+        assertEquals(listOf("dave"), flow.upcoming, "bob's completion ran after carol's tray took its place")
+    }
+
+    @Test
+    fun `a failed send holds its tray when the queue moves on, until a retry succeeds`() {
+        var attempts = 0
+        showQueue(upcoming = listOf("dave"), retry = Retry) {
+            attempts += 1
+            if (attempts == 1) throw SwipeControlFailure()
+        }
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(Retry.title).fetchSemanticsNode()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.mainClock.advanceTimeBy(3_000)
+        composeRule.waitForIdle()
+
+        assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its failed send showed")
+        assertEquals(null, topOf("Invite @carol"), "carol presented over bob's failed send")
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+
+        assertEquals(2, attempts)
+        assertEquals(null, topOf("Invite @bob"))
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present once bob's retry succeeded")
+        assertEquals(listOf("dave"), flow.upcoming, "bob's completion ran after carol's tray took its place")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `one X on a tray whose send failed moves on to the next queued tray`() {
+        showQueue(upcoming = listOf("carol", "dave"), retry = Retry) { throw SwipeControlFailure() }
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(Retry.title).fetchSemanticsNode()
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(null, topOf("Invite @bob"), "bob's failed tray stayed up after its X")
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after one X")
+        assertEquals(listOf("dave"), flow.upcoming)
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `a held tray's control reads Close once the queue moved on, and lets it go`() {
+        var attempts = 0
+        showQueue(upcoming = emptyList(), retry = Retry) {
+            attempts += 1
+            if (attempts == 1) throw SwipeControlFailure()
+        }
+        composeRule.runOnIdle { flow.push("bob's note") }
+        composeRule.waitForIdle()
+        val restingTop = topOf("Invite @bob's note")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(Retry.title).fetchSemanticsNode()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.waitForIdle()
+
+        // The note's step is gone from the flow, so its control can't step back to bob.
+        composeRule.onNodeWithContentDescription("Back").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(null, topOf("Invite @bob's note"), "bob's held tray stayed up after its X")
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after one X")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `a held tray with no close of its own still gets an X once the queue moved on`() {
+        showQueue(upcoming = emptyList(), retry = Retry, closable = false) { throw SwipeControlFailure() }
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(Retry.title).fetchSemanticsNode()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(null, topOf("Invite @bob"), "bob's held tray stayed up with no way to let it go")
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after the X")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `back on a held tray lets it go to the tray the queue moved on to`() {
+        showQueue(upcoming = emptyList(), retry = Retry) { throw SwipeControlFailure() }
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(Retry.title).fetchSemanticsNode()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.waitForIdle()
+
+        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+
+        assertEquals(null, topOf("Invite @bob"), "bob's held tray stayed up after back")
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after back")
+        assertEquals(0, dismissals)
+    }
+
     private fun topOf(text: String): Float? =
         composeRule.onAllNodesWithText(text).fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
 
@@ -157,6 +330,8 @@ class TrayQueueSheetTest {
 
     private companion object {
         const val SwipeTag = "tray_swipe"
+
+        val Retry = SwipeRetry(title = "Try Again", announcement = "Couldn't send invite. Try again.")
 
         /** Five seconds: the send's check hold, the slide off and the slide up, with room to spare. */
         const val MaxFrames = 5_000 / 16
