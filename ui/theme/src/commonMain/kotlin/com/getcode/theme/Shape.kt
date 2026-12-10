@@ -19,6 +19,22 @@ internal val shapes = Shapes(
     large = RoundedCornerShape(15.dp)
 )
 
+/**
+ * The M3 shape scale the M3 Expressive bridge provides. Every slot is M3's default (4, 8, 12, 16
+ * and 28dp, as `Shapes()` gives); none is taken from this theme's tokens. Some radii coincide:
+ * small and medium equal this theme's M2 small and medium, extra-small equals [tiny], and
+ * extra-large equals the tray card's 28dp corner (`TrayMetrics.CornerRadius`). Large does not: M3's
+ * is 16dp, the M2 large 15dp. The expressive slots (`largeIncreased`, `extraLargeIncreased`,
+ * `extraExtraLarge`) are left unset, so they are M3's defaults too.
+ */
+internal val material3Shapes = androidx.compose.material3.Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
 val Shapes.tiny: CornerBasedShape
     @Composable get() = RoundedCornerShape(4.dp)
 val Shapes.extraSmall: CornerBasedShape

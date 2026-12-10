@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.theme.FlipcashPreview
+import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.app.tipping.internal.CreateGroupViewModel
 import com.flipcash.features.tipping.R
 import com.getcode.theme.BadgeFocus
@@ -51,12 +54,15 @@ class NewGroupFormGroupMoneyInviteSpec {
         composeRule.setContent {
             CompositionLocalProvider(LocalNavBarShell provides shell) {
                 FlipcashPreview(showBackground = true) {
-                    NewGroupFormContent(
-                        state = state,
-                        onBack = {},
-                        onCreate = onCreate,
-                        onPickPicture = {},
-                    )
+                    // FlipcashPreview is always dark; follow the `+night` qualifier instead.
+                    FlipcashTheme(darkTheme = isSystemInDarkTheme()) {
+                        NewGroupFormContent(
+                            state = state,
+                            onBack = {},
+                            onCreate = onCreate,
+                            onPickPicture = {},
+                        )
+                    }
                 }
             }
         }
@@ -93,18 +99,28 @@ class NewGroupFormGroupMoneyInviteSpec {
     }
 
     @Test
-    fun `group money Create takes the wallpaper accent when enabled`() {
+    fun `group money Create takes the wallpaper accent when enabled`() = assertCreateWearsAccent(dark = false)
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun `group money Create takes the dark wallpaper accent in dark`() = assertCreateWearsAccent(dark = true)
+
+    /** The accent follows the appearance: the light dynamic scheme's primary in light, the dark one's in dark. */
+    private fun assertCreateWearsAccent(dark: Boolean) {
         show(NavBarShell.GroupMoney, named)
 
-        val accent = dynamicDarkColorScheme(composeRule.activity).primary
+        val accent = accent(dark)
         assertTrue(close(accent, createFill()), "Create fill ${hex(createFill())}, wanted ${hex(accent.toArgb())}")
     }
+
+    private fun accent(dark: Boolean) =
+        (if (dark) dynamicDarkColorScheme(composeRule.activity) else dynamicLightColorScheme(composeRule.activity)).primary
 
     @Test
     fun `group money Create is not accented while disabled`() {
         show(NavBarShell.GroupMoney, blank)
 
-        val accent = dynamicDarkColorScheme(composeRule.activity).primary
+        val accent = accent(dark = false)
         assertFalse(close(accent, createFill()), "disabled Create should stay grey, was ${hex(createFill())}")
     }
 
