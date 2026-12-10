@@ -232,6 +232,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import android.graphics.Bitmap
 import android.net.Uri
 import java.io.File
@@ -2295,6 +2296,7 @@ internal class ChatViewModel @AssistedInject constructor(
         // Essential — needed immediately for chat display
         initChatHandlers()
         initTranscriptPrefetch()
+        initUnreadBoundaryObserver()
         initLinkCardFreshness()
         initClaimReplies()
         initMentionHandlers()
@@ -2304,6 +2306,7 @@ internal class ChatViewModel @AssistedInject constructor(
 
         viewModelScope.launch {
             // Yield to let the first frame render before setting up remaining collectors
+            yield()
             initTokenAndExchangeObservers()
             initTypingHandlers()
             initSendHandlers()
@@ -3797,9 +3800,12 @@ internal class ChatViewModel @AssistedInject constructor(
                 .onEach { dispatchEvent(Event.GatedLandingChanged(it)) }
                 .launchIn(viewModelScope)
         }
+    }
 
+    private fun initUnreadBoundaryObserver() {
         // Read once per chat id. The list holds read reporting until this lands, so the pointer
-        // it reads is the one the viewer arrived with.
+        // it reads is the one the viewer arrived with. Started from the essential half of init, so
+        // the yield before the deferred half doesn't hold it.
         stateFlow.mapNotNull { it.chatId }
             .distinctUntilChanged()
             .onEach { chatId ->
