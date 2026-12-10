@@ -178,6 +178,8 @@ class TrayAction private constructor(
  * A tray's [actions] (at most two) side by side at equal widths, the secondary on the left, or
  * stacked full width with the primary on top when a title wouldn't fit whole in its share. A swipe
  * action stands alone across the whole bar and starts at rest on each new [stepIdentity].
+ * [onSendInFlightChanged] covers a swipe's whole send, its check and completion included;
+ * [onSendActionRunningChanged] covers only its action, before the outcome is known.
  */
 @Composable
 fun TrayActionBar(
@@ -185,6 +187,7 @@ fun TrayActionBar(
     modifier: Modifier = Modifier,
     stepIdentity: Any = 0,
     onSendInFlightChanged: ((Boolean) -> Unit)? = null,
+    onSendActionRunningChanged: ((Boolean) -> Unit)? = null,
 ) {
     val swipe = actions.firstOrNull { it.role == TrayAction.Role.Swipe }
     val swipePerform = swipe?.perform as? TrayAction.Perform.Swipe
@@ -198,6 +201,7 @@ fun TrayActionBar(
                 action = swipePerform.action,
                 completion = swipePerform.completion,
                 onInFlightChanged = { onSendInFlightChanged?.invoke(it) },
+                onActionRunningChanged = { onSendActionRunningChanged?.invoke(it) },
                 modifier = modifier,
             )
         }

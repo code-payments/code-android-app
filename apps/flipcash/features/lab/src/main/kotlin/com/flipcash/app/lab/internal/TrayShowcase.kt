@@ -291,8 +291,8 @@ private fun FreeInviteTray(onClose: () -> Unit) {
 }
 
 /**
- * Three people's trays in one sheet: a send's check or the X swaps in the next person's tray, and
- * the last one dismisses the sheet.
+ * Three people's trays queued: a send's check or the X dismisses one person's tray and presents the
+ * next person's, and the last one dismisses the sheet.
  */
 @Composable
 private fun InviteQueueTray(onClose: () -> Unit) {

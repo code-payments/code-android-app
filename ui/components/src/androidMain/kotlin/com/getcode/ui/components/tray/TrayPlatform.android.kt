@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import com.getcode.navigation.scenes.LocalTraySheetCycle
 import com.getcode.navigation.scenes.LocalTraySheetDismissLock
 import com.getcode.ui.components.SlideToConfirm
 import com.getcode.ui.components.SwipeCommit
@@ -54,6 +55,10 @@ internal actual fun TrayDismissLockEffect(locked: Boolean) {
 }
 
 @Composable
+internal actual fun rememberTraySheetCycle(): (suspend (swap: () -> Unit) -> Unit)? =
+    LocalTraySheetCycle.current
+
+@Composable
 internal actual fun rememberTrayAnnouncer(): (String) -> Unit {
     val view = LocalView.current
     return remember(view) {
@@ -73,6 +78,7 @@ internal actual fun TraySwipeControl(
     action: suspend () -> Unit,
     completion: (suspend () -> Unit)?,
     onInFlightChanged: (Boolean) -> Unit,
+    onActionRunningChanged: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val commit = remember { SwipeCommit() }
@@ -81,16 +87,23 @@ internal actual fun TraySwipeControl(
     val currentAction by rememberUpdatedState(action)
     val currentCompletion by rememberUpdatedState(completion)
     val currentOnInFlightChanged by rememberUpdatedState(onInFlightChanged)
+    val currentOnActionRunningChanged by rememberUpdatedState(onActionRunningChanged)
 
     DisposableEffect(commit) {
         onDispose {
             commit.cancel()
             currentOnInFlightChanged(false)
+            currentOnActionRunningChanged(false)
         }
     }
 
     LaunchedEffect(commit.isInFlight) {
         currentOnInFlightChanged(commit.isInFlight)
+    }
+
+    val actionRunning = commit.phase == SwipeCommit.Phase.Loading
+    LaunchedEffect(actionRunning) {
+        currentOnActionRunningChanged(actionRunning)
     }
 
     LaunchedEffect(commit.failures) {

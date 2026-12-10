@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
@@ -58,15 +59,38 @@ class InWindowSheetState internal constructor(
     private var hidesRunning by mutableIntStateOf(0)
     private var hiddenByCaller by mutableStateOf(false)
     private var dismissing by mutableStateOf(false)
+    private var cyclesRunning by mutableIntStateOf(0)
 
     /** True while a [hide] runs or once one has closed the sheet: no dismiss request follows. */
     internal val hidingByCaller: Boolean get() = hidesRunning > 0 || hiddenByCaller
 
+    /** True while [cycle] takes the sheet down and back up: its stop at hidden is no dismissal. */
+    internal val isCycling: Boolean get() = cyclesRunning > 0
+
     /**
-     * True while [hide] or [dismiss] slides the sheet down. The close is committed: nothing
-     * reaches the sheet until it settles, so a catch or a second tap can't cut it short.
+     * True while [hide] or [dismiss] slides the sheet down, or [cycle] takes it down and back up.
+     * The close is committed: nothing reaches the sheet until it settles, so a catch or a second
+     * tap can't cut it short.
      */
-    internal val isClosing: Boolean get() = hidesRunning > 0 || dismissing
+    internal val isClosing: Boolean get() = hidesRunning > 0 || dismissing || cyclesRunning > 0
+
+    /**
+     * Slides the sheet down as a dismiss does, runs [swap] once it is hidden, and slides it up to
+     * its content's height as an open does; returns when it has settled. Like [hide] it ignores the
+     * lock, and it never calls `onDismissRequest`.
+     */
+    internal suspend fun cycle(swap: () -> Unit) {
+        cyclesRunning++
+        try {
+            sheet.animateTo(SheetDetent.Hidden)
+            swap()
+            // Let the swapped-in content compose and record its height before the sheet rises to it.
+            withFrameNanos { }
+            sheet.animateTo(wrapContent.detent)
+        } finally {
+            cyclesRunning--
+        }
+    }
 
     /** Slides the sheet down and returns when it has settled. Does not call `onDismissRequest`. */
     suspend fun hide() {
@@ -107,7 +131,7 @@ fun rememberInWindowSheetState(isLocked: () -> Boolean = { false }): InWindowShe
         initialDetent = SheetDetent.Hidden,
         detents = listOf(SheetDetent.Hidden, state.wrapContent.detent),
         confirmDetentChange = { detent ->
-            detent != SheetDetent.Hidden || state.hidingByCaller || !state.isLocked()
+            detent != SheetDetent.Hidden || state.hidingByCaller || state.isCycling || !state.isLocked()
         },
     )
     return state
@@ -176,6 +200,7 @@ fun InWindowTraySheet(
 ) {
     var dismissLocked by remember { mutableStateOf(false) }
     val setDismissLocked = remember { { locked: Boolean -> dismissLocked = locked } }
+    val cycle: suspend (() -> Unit) -> Unit = remember(state) { { swap -> state.cycle(swap) } }
     val allowScrimTap = dismissOnScrimTap && !dismissLocked
     val allowGestures = gesturesEnabled && !dismissLocked
     InWindowSheet(
@@ -192,7 +217,10 @@ fun InWindowTraySheet(
             onTapOutside = if (allowScrimTap) requestClose else null,
             onDismiss = if (dismissLocked) null else state::dismiss,
         ) {
-            CompositionLocalProvider(LocalTraySheetDismissLock provides setDismissLocked) {
+            CompositionLocalProvider(
+                LocalTraySheetDismissLock provides setDismissLocked,
+                LocalTraySheetCycle provides cycle,
+            ) {
                 content()
             }
         }
@@ -219,9 +247,11 @@ private fun InWindowSheet(
     // [UnstyledBottomSheet] has no dismissal callback: watch for it settling Hidden after it was
     // shown, the way the navigation sheets do, and ignore a close the caller asked for itself.
     // Every other close only slides the sheet down, so this is the one place the request is made.
+    // A cycle's stop at hidden, between one queued tray and the next, is no close.
     LaunchedEffect(sheet) {
         snapshotFlow { sheet.targetDetent }.first { it != SheetDetent.Hidden }
-        snapshotFlow { sheet.isIdle && sheet.currentDetent == SheetDetent.Hidden }.first { it }
+        snapshotFlow { sheet.isIdle && sheet.currentDetent == SheetDetent.Hidden && !state.isCycling }
+            .first { it }
         if (!state.hidingByCaller) currentOnDismiss()
     }
 
