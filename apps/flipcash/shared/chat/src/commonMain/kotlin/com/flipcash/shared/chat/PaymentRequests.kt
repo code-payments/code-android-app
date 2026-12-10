@@ -116,10 +116,11 @@ class PaymentRequests @Inject constructor(
      * offline.
      */
     fun inChat(chatId: ChatId): Flow<List<PaymentRequest>> = channelFlow {
-        val stored = launch { hydrate(chatId) }
-        withTimeoutOrNull(HYDRATE_WAIT) { stored.join() }
+        // A chat the list already loaded ([hydrate]) has nothing to wait for.
+        val stored = if (chatId in hydrated.value) null else launch { hydrate(chatId) }
+        if (stored != null) withTimeoutOrNull(HYDRATE_WAIT) { stored.join() }
         launch {
-            stored.join()
+            stored?.join()
             openHeld { it.chatId == chatId }
         }
         requests.map { all -> all.values.filter { it.chatId == chatId } }.distinctUntilChanged().collect { send(it) }
@@ -377,12 +378,15 @@ class PaymentRequests @Inject constructor(
      * A caller that arrives during the read waits for it and returns once the requests are in the
      * map. A read cancelled before it lands leaves the chat for the next caller to load.
      *
+     * The chat list calls this for each group it shows, so opening one finds its requests held and
+     * its first paint isn't held for the read.
+     *
      * The read, the rows' decoding and the opening run on [DispatcherProvider.IO]. The first caller
      * is usually the chat screen on the main thread, where the rows queued behind the chat's first
      * frames before they decoded. The lock is taken and released there too: released on the main
      * thread, it waited for those frames, and every caller waiting on it ran out its wait.
      */
-    private suspend fun hydrate(chatId: ChatId) {
+    suspend fun hydrate(chatId: ChatId) {
         if (chatId in hydrated.value) return
         val lock = hydrateLocks.updateAndGet { if (chatId in it) it else it + (chatId to Mutex()) }.getValue(chatId)
         withContext(dispatchers.IO) {

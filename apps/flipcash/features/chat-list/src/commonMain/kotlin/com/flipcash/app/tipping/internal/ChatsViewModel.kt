@@ -268,6 +268,15 @@ open class ChatsViewModel @Inject constructor(
         hostedGroups
             .onEach { groups -> groups.keys.forEach { chatId -> viewModelScope.launch { hostLobbies.load(chatId) } } }
             .launchIn(viewModelScope)
+
+        // Each group's stored payment requests are read while it sits on the list, so opening it
+        // draws its request cards on the first frame instead of holding the frame for the read.
+        // Archived groups are left to their own screen. A chat already read returns at once.
+        chatCoordinator.chatListFeeds()
+            .map { feeds -> feeds.main.filter { it.metadata.type == ChatType.GROUP }.mapTo(HashSet()) { it.metadata.chatId } }
+            .distinctUntilChanged()
+            .onEach { groups -> groups.forEach { chatId -> viewModelScope.launch { paymentRequests.hydrate(chatId) } } }
+            .launchIn(viewModelScope)
     }
 
     companion object {
