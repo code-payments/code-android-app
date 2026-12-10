@@ -1,7 +1,13 @@
 package com.getcode.ui.components
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.offset
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -63,17 +69,34 @@ object AppBarDefaults {
     internal val BarHeight: Dp
         get() = TopAppBarDefaults.TopAppBarExpandedHeight
 
-    // An IconButton's laid-out size (its minimum touch target), and the 4dp M3 sets around the
-    // leading and trailing slots.
+    // An IconButton's laid-out size (its minimum touch target), the 40dp circle it draws centred in
+    // that, and the 4dp M3 sets around the leading and trailing slots.
     internal val ControlSize = 48.dp
+    private val CircleSize = 40.dp
     private val SlotPadding = 4.dp
 
     /**
-     * How far the bar's leading and trailing glyphs sit from the screen edge (M3's 16dp keyline),
-     * for content under the bar that should line up with them.
+     * How far the bar's leading and trailing control circles sit from the screen edge (the 16dp
+     * keyline, where iOS draws its bar buttons), for content under the bar that should line up with
+     * them.
      */
-    val ControlInset: Dp
-        get() = SlotPadding + (ControlSize - IconSize) / 2
+    val ControlInset: Dp = 16.dp
+
+    // What the bar adds inside M3's slot padding, before a leading control and after the trailing
+    // ones, so a 48dp control's circle lands on [ControlInset] rather than 8dp in. A slot with
+    // nothing in it takes none, so a title-only bar keeps its title on the keyline.
+    internal val SlotInset: Dp
+        get() = ControlInset - SlotPadding - (ControlSize - CircleSize) / 2
+
+    /**
+     * The frame a bar control that draws to its own edges (a bare 40dp [CircularIconButton], a text
+     * capsule) wears, so it lays out as an [IconButton] does: 4dp clear at each side, and at least a
+     * 48dp target. Its circle or capsule then lands on [ControlInset] like every other control.
+     */
+    val ControlFrame: Modifier
+        get() = Modifier
+            .minimumInteractiveComponentSize()
+            .padding(horizontal = (ControlSize - CircleSize) / 2)
 
     /**
      * How far a leading control's touch target can grow past it, for a start-aligned title: to the
@@ -87,9 +110,9 @@ object AppBarDefaults {
         controlSize: Dp = ControlSize,
     ): PaddingValues {
         val direction = LocalLayoutDirection.current
-        val start = contentPadding.calculateStartPadding(direction)
-        // M3 centres the control in the bar and starts a start-aligned title at the M3 keyline past
-        // the navigation slot, which is the slot's padding plus its control.
+        val start = contentPadding.calculateStartPadding(direction) + SlotInset
+        // M3 centres the control in the bar and starts a start-aligned title just past the
+        // navigation slot, which is the slot's padding, the bar's inset and its control.
         val controlTop = (BarHeight - controlSize) / 2
         val titleStart = start + controlSize + TitleGap
         return PaddingValues(
@@ -191,7 +214,7 @@ object AppBarDefaults {
         if (glassOver == null) {
             IconAction(onClick = onClick, modifier = modifier, testTag = testTag, content = content)
         } else {
-            CircularIconButton(modifier = modifier, hazeState = glassOver, onClick = onClick, testTag = testTag) {
+            CircularIconButton(modifier = ControlFrame.then(modifier), hazeState = glassOver, onClick = onClick, testTag = testTag) {
                 CompositionLocalProvider(LocalContentColor provides CodeTheme.colors.textMain, content = content)
             }
         }
@@ -406,12 +429,21 @@ private fun TopAppBarBase(
 ) {
     val isInsideSheet = LocalSheetNavigator.current != null
     val windowInsets = if (isInsideSheet) WindowInsets(0) else WindowInsets.statusBars
+    val navigationIcon: @Composable () -> Unit = {
+        Box(Modifier.insetUnlessEmpty(start = AppBarDefaults.SlotInset)) { leftIcon() }
+    }
+    val actions: @Composable RowScope.() -> Unit = {
+        Row(
+            modifier = Modifier.insetUnlessEmpty(end = AppBarDefaults.SlotInset),
+            verticalAlignment = Alignment.CenterVertically,
+        ) { rightContents() }
+    }
     if (titleAlignment == Alignment.CenterHorizontally) {
         CenterAlignedTopAppBar(
             title = titleRegion,
             modifier = modifier,
-            navigationIcon = leftIcon,
-            actions = rightContents,
+            navigationIcon = navigationIcon,
+            actions = actions,
             expandedHeight = AppBarDefaults.BarHeight,
             windowInsets = windowInsets,
             colors = AppBarDefaults.colors(),
@@ -421,8 +453,8 @@ private fun TopAppBarBase(
         TopAppBar(
             title = titleRegion,
             modifier = modifier,
-            navigationIcon = leftIcon,
-            actions = rightContents,
+            navigationIcon = navigationIcon,
+            actions = actions,
             expandedHeight = AppBarDefaults.BarHeight,
             windowInsets = windowInsets,
             colors = AppBarDefaults.colors(),
@@ -430,6 +462,23 @@ private fun TopAppBarBase(
         )
     }
 }
+
+/**
+ * Pads the content by [start] and [end] when it has any width, and takes no room when it is empty,
+ * so a slot with no control in it leaves the title where M3 puts it.
+ */
+private fun Modifier.insetUnlessEmpty(start: Dp = 0.dp, end: Dp = 0.dp): Modifier =
+    layout { measurable, constraints ->
+        val horizontal = (start + end).roundToPx()
+        val placeable = measurable.measure(constraints.offset(horizontal = -horizontal))
+        if (placeable.width == 0) {
+            layout(0, placeable.height) { placeable.placeRelative(0, 0) }
+        } else {
+            layout(placeable.width + horizontal, placeable.height) {
+                placeable.placeRelative(start.roundToPx(), 0)
+            }
+        }
+    }
 
 @Preview
 @Composable

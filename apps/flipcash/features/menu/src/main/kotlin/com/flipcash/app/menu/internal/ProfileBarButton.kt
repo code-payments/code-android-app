@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -43,6 +44,7 @@ internal fun ProfileBarButton(
             // A round button's corner is already empty, so the dot sits on it with no offset.
             WithNotificationDot(isShown = showDot, offset = DpOffset.Zero) {
                 CircularIconButton(
+                    modifier = AppBarDefaults.ControlFrame,
                     hazeState = hazeState,
                     onClick = onClick,
                     testTag = testTag,

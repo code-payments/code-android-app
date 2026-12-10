@@ -795,7 +795,7 @@ private fun GroupProfileOverflow(
     val description = stringResource(R.string.action_moreProfileActions)
     Box(modifier = Modifier.onSizeChanged { anchorHeight = with(density) { it.height.toDp() } }) {
         if (hazeState != null) {
-            CircularIconButton(hazeState = hazeState, onClick = { menuOpen = true }) { size ->
+            CircularIconButton(modifier = AppBarDefaults.ControlFrame, hazeState = hazeState, onClick = { menuOpen = true }) { size ->
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
                     contentDescription = description,
