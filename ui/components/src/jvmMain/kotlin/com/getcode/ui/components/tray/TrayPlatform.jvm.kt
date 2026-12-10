@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,10 +64,11 @@ internal actual fun TraySwipeControl(
         currentOnInFlightChanged(commit.isInFlight)
     }
 
+    // Reported as the composition that sees the change applies, not from an effect a frame later:
+    // TrayStack holds a queue advance on it, and one landing in between would take the tray down
+    // mid-send.
     val actionRunning = commit.phase == SwipeCommit.Phase.Loading
-    LaunchedEffect(actionRunning) {
-        currentOnActionRunningChanged(actionRunning)
-    }
+    SideEffect { currentOnActionRunningChanged(actionRunning) }
 
     val label = if (commit.offersRetry && retry != null) retry.title else title
     FlipcashButton(

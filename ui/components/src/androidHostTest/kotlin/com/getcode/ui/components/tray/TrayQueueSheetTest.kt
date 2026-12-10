@@ -142,6 +142,34 @@ class TrayQueueSheetTest {
     }
 
     @Test
+    fun `a queue advance in the same frame the send starts still waits for it`() {
+        val send = CompletableDeferred<Unit>()
+        var sendStarted = false
+        showQueue(send = { sendStarted = true; send.await() })
+        val restingTop = topOf("Invite @bob")!!
+
+        composeRule.mainClock.autoAdvance = false
+        dragSwipeToEnd()
+        var frames = 0
+        while (!sendStarted && frames++ < MaxFrames) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(sendStarted, "the swipe never sent")
+        // No idle wait: the advance lands before the frame that recomposes the swipe as loading.
+        composeRule.runOnUiThread { flow.replace("dave") }
+        composeRule.mainClock.advanceTimeBy(3_000)
+
+        assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its send was in flight")
+        assertEquals(null, topOf("Invite @dave"), "dave presented while bob's send was in flight")
+
+        composeRule.mainClock.autoAdvance = true
+        send.complete(Unit)
+        composeRule.waitForIdle()
+        assertEquals(restingTop, topOf("Invite @dave")!!, 1f, "dave's tray should present once bob's send settled")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
     fun `an advance landing just after the swap presents the newest tray without a dismissal`() {
         showQueue()
         val restingTop = topOf("Invite @bob")!!
