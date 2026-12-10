@@ -425,7 +425,16 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                                         { dismiss(true) }
                                     } else null,
                                     onDismiss = if (isNonDismissable) null else {
-                                        { dismiss(true); true }
+                                        {
+                                            // Mid-cycle the dismiss is swallowed: say so, as the
+                                            // in-window host does, so TalkBack doesn't report it done.
+                                            if (trayCycling) {
+                                                false
+                                            } else {
+                                                dismiss(true)
+                                                true
+                                            }
+                                        }
                                     },
                                 ) {
                                     CompositionLocalProvider(
