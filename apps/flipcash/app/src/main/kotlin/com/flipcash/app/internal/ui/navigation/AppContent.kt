@@ -23,6 +23,7 @@ import com.getcode.ui.components.toast.LocalFloatingToastHost
 import dev.chrisbanes.haze.HazeState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -283,7 +284,15 @@ internal fun AppContent(
                         // CardExpandTransition + TokenCardStack.
                         isTokenInfoKey(targetState.key) ->
                             CardExpandTransition.openEnter togetherWith CardExpandTransition.openExit
-                        landsOnTab || isSearchKey(targetState.key) ->
+                        landsOnTab ->
+                            // Outgoing tab stays at alpha 1 while the incoming opaque tab fades
+                            // over it: SrcOver yields `t * incoming + (1 - t) * outgoing` (a true
+                            // symmetric crossfade of both the Groups/Money title and +/avatar,
+                            // matching iOS ShellTabSwitch's 300ms easeInOut without the (1 - t)^2
+                            // washout of simultaneous fadeIn + fadeOut).
+                            fadeIn(tween(300, easing = EaseInOut)) togetherWith
+                                ExitTransition.KeepUntilTransitionsFinished
+                        isSearchKey(targetState.key) ->
                             fadeIn(tween(300)) togetherWith fadeOut(tween(300))
                         else ->
                             slideInHorizontally(initialOffsetX = { it }) togetherWith
