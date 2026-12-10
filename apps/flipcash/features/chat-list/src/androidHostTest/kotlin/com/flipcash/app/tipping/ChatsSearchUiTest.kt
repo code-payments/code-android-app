@@ -472,6 +472,22 @@ class ChatsSearchUiTest {
     }
 
     @Test
+    fun `results start under the docked field`() {
+        setList()
+        openSearch()
+        results = resultsFor("group")
+        composeRule.waitForIdle()
+
+        val field = composeRule.onNodeWithTag(SEARCH_FIELD_TAG).getBoundsInRoot()
+        val list = composeRule.onNodeWithTag("chat_search_results").fetchSemanticsNode()
+        val first = list.children.minOf { it.boundsInRoot.top } / composeRule.density.density
+        assertTrue(
+            first >= field.bottom.value && first - field.bottom.value < 24f,
+            "first result at $first dp, docked field ends at ${field.bottom}",
+        )
+    }
+
+    @Test
     fun `results scrolling under the docked field get the blur edge even though the list behind them never scrolled`() {
         // The edge decides whether to show from the list it follows. It once kept reading the browsing
         // list after the results replaced it, so results scrolled under the field with no blur.

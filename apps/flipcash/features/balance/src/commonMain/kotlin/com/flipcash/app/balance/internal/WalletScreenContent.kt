@@ -10,6 +10,7 @@ import com.flipcash.core.resources.action_moneySeeMore
 import com.flipcash.core.resources.action_moneySeeMoreDescription
 import com.flipcash.core.resources.action_withdraw
 import com.flipcash.core.resources.label_currencyCount
+import com.flipcash.core.resources.title_tabMoney
 import com.flipcash.core.resources.title_tabWallet
 import com.getcode.util.resources.ic_chevron_right
 import com.getcode.util.resources.Res as UiRes
@@ -76,12 +77,11 @@ import com.flipcash.shared.transactionhistory.MoneyActivitySection
 import com.flipcash.shared.transactionhistory.recentActivitySection
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.components.LargeTitleTopAppBar
+import com.getcode.ui.components.TabLargeTitle
+import com.getcode.ui.components.TabTitleDefaults
+import com.getcode.ui.components.TabTopAppBar
 import com.getcode.ui.components.TopScrollEdge
 import com.getcode.ui.core.drawnMarker
-import com.getcode.ui.components.rememberLargeTitleScrollBehavior
-import androidx.compose.material3.TopAppBarScrollBehavior
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.theme.ScaffoldBarPlacement
@@ -95,7 +95,7 @@ fun WalletScreen(
     viewModel: WalletViewModel,
     tokenViewModel: SelectTokenViewModel,
     money: Boolean = false,
-    topBar: @Composable (TopAppBarScrollBehavior) -> Unit = {},
+    topBar: @Composable () -> Unit = {},
 ) {
     val balanceState by viewModel.stateFlow.collectAsStateWithLifecycle()
     val tokenState by tokenViewModel.stateFlow.collectAsStateWithLifecycle()
@@ -109,8 +109,9 @@ fun WalletScreen(
 }
 
 /**
- * @param topBar The Money tab's title bar, drawn only when [money] and handed the large title's
- * scroll behavior. The wallet draws its own large "Wallet" title.
+ * @param topBar The Money tab's pinned bar (the avatar), drawn only when [money]. The wallet's bar
+ * has no actions. Either way the tab's large title is the list's first row, so it scrolls away
+ * under the bar.
  */
 @Composable
 internal fun WalletScreenContent(
@@ -118,7 +119,7 @@ internal fun WalletScreenContent(
     tokenState: SelectTokenViewModel.State,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     money: Boolean = false,
-    topBar: @Composable (TopAppBarScrollBehavior) -> Unit = {},
+    topBar: @Composable () -> Unit = {},
 ) {
     // Time-to-full-display for a logged-in launch. This tab is where the app lands, and the gate
     // below means "landed" is not the same frame as "composed" -- registering a reporter here holds
@@ -140,25 +141,14 @@ internal fun WalletScreenContent(
     }
 
     // Pinned the way the Groups tab pins its bar: the list runs the full height and passes under the
-    // bar, blurring into it (TopScrollEdge), and at rest starts clear of it. The bar sits outside the
-    // loading gate, so the title is in place before the balance is.
+    // bar, blurring into it (TopScrollEdge). Only the bar's actions are pinned: the tab's large title
+    // (Money's, or the wallet's "Wallet"; every tab home has one, redesign plan §0) is the list's
+    // first row, resting in the bar's row and scrolling away under it.
     val hazeState = rememberHazeState()
-    // The tab's large title collapses as the tab scrolls and comes back at its top: Money's from
-    // [topBar], the wallet's "Wallet" (every tab home has one, redesign plan §0).
-    val titleScroll = rememberLargeTitleScrollBehavior()
     CodeScaffold(
-        modifier = Modifier.nestedScroll(titleScroll.nestedScrollConnection),
         barPlacement = ScaffoldBarPlacement.Overlay,
         topBar = {
-            if (money) {
-                topBar(titleScroll)
-            } else {
-                LargeTitleTopAppBar(
-                    title = stringResource(Res.string.title_tabWallet),
-                    scrollBehavior = titleScroll,
-                    titleTestTag = "wallet_title",
-                )
-            }
+            if (money) topBar() else TabTopAppBar()
         },
     ) { barPadding ->
         val barHeight = barPadding.calculateTopPadding()
@@ -169,7 +159,8 @@ internal fun WalletScreenContent(
                 dispatchEvent = dispatchEvent,
                 money = money,
                 listState = listState,
-                listTop = barHeight,
+                // The title row starts in the bar's own row, so the list is padded by the bar less it.
+                listTop = (barHeight - TabTitleDefaults.RowHeight).coerceAtLeast(0.dp),
                 listModifier = Modifier.hazeSource(hazeState),
             )
             TopScrollEdge(hazeState = hazeState, listState = listState, height = barHeight)
@@ -178,9 +169,10 @@ internal fun WalletScreenContent(
 }
 
 /**
- * The tab below its title bar: a spinner until the token set arrives, then the list.
+ * The tab below its bar: its title over a spinner until the token set arrives, then the list,
+ * which starts with the title.
  *
- * @param listTop The list's top content padding, where its first row comes to rest.
+ * @param listTop The list's top content padding, where its first row (the title) comes to rest.
  */
 @Composable
 private fun WalletBody(
@@ -206,13 +198,17 @@ private fun WalletBody(
     // explicitly. BalanceHeader's own spinner stays dead code: the header is only ever drawn once
     // the balance has resolved.
     if (tokenState.isAwaitingTokens) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = LocalTabBarPadding.current.calculateBottomPadding()),
-            contentAlignment = Alignment.Center,
-        ) {
-            CodeCircularProgressIndicator()
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Where the list's first row will rest, so the title is in place before the balance is.
+            WalletTabTitle(money = money, modifier = Modifier.padding(top = listTop))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = LocalTabBarPadding.current.calculateBottomPadding()),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodeCircularProgressIndicator()
+            }
         }
         return
     }
@@ -291,6 +287,8 @@ private fun WalletBody(
             // Recent Activity takes the height left under the balance and its buttons, down to the
             // bottom of the list (node 13729:744), and grows past it when it has more rows than fit.
             StretchLastToList {
+                // Inside the stretch, so the activity fills what the title leaves at rest.
+                WalletTabTitle(money = true, listHorizontalPadding = CodeTheme.dimens.inset)
                 MoneyHeader(
                     balance = reveal?.let { LocalFiat.fromUsd(it.totalBefore, tokenState.rate) }
                         ?: tokenState.totalBalance,
@@ -331,7 +329,13 @@ private fun WalletBody(
                     },
                 )
             }
-        } else item {
+        } else {
+            item(key = "title", contentType = "title") {
+                WalletTabTitle(money = false, listHorizontalPadding = CodeTheme.dimens.inset)
+            }
+        }
+
+        if (!money) item {
             // v2 wallet header: 44 dp bottom per Figma node 8966:1578. The frame's 96 dp top sat under
             // no bar; under the large title the balance takes Money's gap instead.
             BalanceHeader(
@@ -398,8 +402,9 @@ private fun WalletBody(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("wallet_token_card_stack"),
-                    // Measured from the list's top padding, which is the title bar's bottom.
-                    pinInset = CodeTheme.dimens.grid.x2,
+                    // Measured from the list's top padding, which is the bar's row's top: the title's
+                    // row down, so the deck pins clear of the bar.
+                    pinInset = TabTitleDefaults.RowHeight + CodeTheme.dimens.grid.x2,
                     scrolledPast = scrolledPast,
                     expansion = expandingMint?.let { mint ->
                         TokenCardExpansion(
@@ -590,6 +595,28 @@ private fun MoneyHeader(
             }
         }
     }
+}
+
+/**
+ * The tab's large title, as its list's first row: "Money" beside the bar's avatar, or "Wallet",
+ * whose bar has no actions.
+ *
+ * @param listHorizontalPadding The list's start and end padding, which the row reaches through so
+ * the title sits on the screen's keyline.
+ */
+@Composable
+private fun WalletTabTitle(
+    money: Boolean,
+    modifier: Modifier = Modifier,
+    listHorizontalPadding: Dp = 0.dp,
+) {
+    TabLargeTitle(
+        title = stringResource(if (money) Res.string.title_tabMoney else Res.string.title_tabWallet),
+        modifier = modifier,
+        titleTestTag = if (money) "money_title" else "wallet_title",
+        listHorizontalPadding = listHorizontalPadding,
+        trailingSpace = if (money) TabTitleDefaults.TrailingSpaceBesideAction else TabTitleDefaults.Keyline,
+    )
 }
 
 /**

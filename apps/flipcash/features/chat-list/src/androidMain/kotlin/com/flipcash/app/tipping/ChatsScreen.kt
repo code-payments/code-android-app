@@ -34,19 +34,18 @@ import com.flipcash.app.tipping.internal.rememberNotificationsCard
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.action_undo
 import com.flipcash.core.resources.message_chatsArchived
-import com.flipcash.core.resources.title_tabGroups
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.rememberDynamicAccent
 import com.getcode.ui.components.AppBarDefaults
-import com.getcode.ui.components.LargeTitleTopAppBar
-import androidx.compose.material3.TopAppBarScrollBehavior
+import com.getcode.ui.components.TabTopAppBar
 import com.getcode.ui.components.toast.LocalFloatingToastHost
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The "Chats" root tab: tip DMs and groups under a collapsing large title (see [ChatsTitleBar]),
+ * The "Chats" root tab: tip DMs and groups under a large title that scrolls with them, Add pinned
+ * above (see [ChatsTitleBar]),
  * with no dismiss affordance (the root nav bar is the chrome). The tip card lives on the "You" tab.
  *
  * Wires [ChatsScreenContent] to the Android view model, the navigator and the root toast host.
@@ -139,14 +138,14 @@ fun ChatsScreen() {
         // Hidden while selecting, as the title bar is taken over (iOS TipConversationsScreen).
         showsNotice = showsNotificationsCard && !state.isSelecting,
         notice = { NotificationsOffCard(notificationsCard) },
-        topBar = { titleScroll ->
+        topBar = {
             // Select mode takes the bar over, as a message selection does in a chat.
             ChatSelectionTopBar(
                 selectionActions = if (state.isSelecting) state.selectionActions else null,
                 onClose = viewModel::endSelection,
                 label = "chat list bar",
             ) {
-                ChatsTitleBar(scrollBehavior = titleScroll)
+                ChatsTitleBar()
             }
         },
         // Select mode's actions, in the hidden tab bar's place.
@@ -168,22 +167,14 @@ fun ChatsScreen() {
 }
 
 /**
- * The chat list's title bar outside select mode: a large title that collapses into the bar as the
- * list scrolls ([scrollBehavior], from [ChatsScreenContent]), as iOS's Chat title does. The Groups
- * tab has no "…" menu: Add sits alone at the end (frame 1-01, node 13729:420), and a long press on
- * a row is the way into select mode. The Money tab draws its title through the same bar, so
- * switching tabs leaves it in place.
+ * The chat list's pinned bar outside select mode: Add alone at the end. The large "Groups" title
+ * is the list's first row ([ChatsScreenContent]), so it scrolls away while Add stays. The Groups
+ * tab has no "…" menu (frame 1-01, node 13729:420), and a long press on a row is the way into
+ * select mode. The Money tab's bar is the same row, so switching tabs leaves the button in place.
  */
 @Composable
-internal fun ChatsTitleBar(
-    scrollBehavior: TopAppBarScrollBehavior? = null,
-) {
-    LargeTitleTopAppBar(
-        title = stringResource(Res.string.title_tabGroups),
-        scrollBehavior = scrollBehavior,
-        titleTestTag = "chat_list_title",
-        actions = { ChatsAddAction() },
-    )
+internal fun ChatsTitleBar() {
+    TabTopAppBar(actions = { ChatsAddAction() })
 }
 
 /**

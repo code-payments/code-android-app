@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.TopAppBarState
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -32,8 +30,8 @@ import com.flipcash.app.theme.internal.FlipcashLightColors
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.components.LargeTitleTopAppBar
-import com.getcode.ui.components.rememberLargeTitleScrollBehavior
+import com.getcode.ui.components.TabLargeTitle
+import com.getcode.ui.components.TabTopAppBar
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,8 +45,8 @@ import kotlin.math.abs
 /**
  * The tab shell's chrome in both appearances, written to `build/screenshots/` to set beside iOS:
  * the floating tab bar on its tonal surface (classic, badged, and Group Money), and the M3 top app
- * bars (a pushed screen's, a sheet-style centred one, and a tab home's large title open and
- * collapsed). Key pixels are checked: the bar's capsule takes `backgroundSecondary`, and the top
+ * bars (a pushed screen's, a sheet-style centred one, and a tab home's pinned actions over its
+ * large title at rest). Key pixels are checked: the bar's capsule takes `backgroundSecondary`, and the top
  * app bars are transparent over the screen.
  *
  * Left at mdpi, so a dp is a pixel. The `_fontScale2` captures render both at twice the text size.
@@ -129,13 +127,7 @@ class TabShellScreenshotTest {
     }
 
     private fun topAppBars(dark: Boolean, fontScale: Float = 1f) {
-        var collapsedState: TopAppBarState? = null
-        val pixels = capture(dark, "top_app_bars", fontScale, afterSetUp = {
-            // Collapse the second large title once the bar has measured its range.
-            composeRule.runOnIdle {
-                collapsedState?.let { it.heightOffset = it.heightOffsetLimit }
-            }
-        }) {
+        val pixels = capture(dark, "top_app_bars", fontScale) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // A pushed screen: back arrow, start title, overflow.
                 AppBarWithTitle(
@@ -150,27 +142,17 @@ class TabShellScreenshotTest {
                     onBackIconClicked = {},
                     endContent = { AppBarDefaults.Share {} },
                 )
-                // A tab home's large title, open.
-                LargeTitleTopAppBar(
-                    modifier = Modifier.testTag(BAR),
-                    title = "Chat",
-                    scrollBehavior = rememberLargeTitleScrollBehavior(),
-                    actions = {
-                        AppBarDefaults.Add {}
-                        AppBarDefaults.Overflow {}
-                    },
-                )
-                // The same title collapsed into the bar's row.
-                val state = rememberTopAppBarState()
-                collapsedState = state
-                LargeTitleTopAppBar(
-                    title = "Chat",
-                    scrollBehavior = rememberLargeTitleScrollBehavior(state = state),
-                    actions = {
-                        AppBarDefaults.Add {}
-                        AppBarDefaults.Overflow {}
-                    },
-                )
+                // A tab home at rest: the pinned actions, with the list's large title row under
+                // them. Scrolled, the title leaves with the list and only the actions stay.
+                Box(modifier = Modifier.testTag(BAR)) {
+                    TabLargeTitle(title = "Chat")
+                    TabTopAppBar(
+                        actions = {
+                            AppBarDefaults.Add {}
+                            AppBarDefaults.Overflow {}
+                        },
+                    )
+                }
             }
         }
         // Between the large title and the actions, the bar draws nothing of its own.

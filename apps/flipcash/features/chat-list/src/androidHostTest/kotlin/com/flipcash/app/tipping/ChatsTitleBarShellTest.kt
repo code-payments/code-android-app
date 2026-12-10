@@ -37,7 +37,7 @@ import com.getcode.navigation.core.CodeNavigator
 import com.getcode.navigation.core.EmptyCodeNavigator
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.ui.components.AppBarDefaults
-import com.getcode.ui.components.LargeTitleTopAppBar
+import com.getcode.ui.components.TabTopAppBar
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,9 +48,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The chat list's title bar. The Groups tab has no "…" menu, so its
- * "Groups" title can sit flush start (frame 1-01, node 13729:420), and a long press on a row is
- * the way into select mode.
+ * The chat list's title bar and title. The Groups tab has no "…" menu, so its "Groups" title can
+ * sit flush start (frame 1-01, node 13729:420), and a long press on a row is the way into select
+ * mode. The title is the list's first row; the bar holds only Add.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h800dp-xhdpi")
@@ -94,12 +94,18 @@ class ChatsTitleBarShellTest {
     }
 
     @Test
-    fun `group money titles the list Groups, on the large title's keyline`() {
-        setBar(NavBarShell.GroupMoney)
+    fun `group money titles the list Groups, on the large title's keyline beside Add`() {
+        setList(NavBarShell.GroupMoney)
 
         // M3's 16dp keyline, where iOS's large title sits too.
-        val title = composeRule.onNodeWithText("Groups").getBoundsInRoot()
+        val title = composeRule.onNodeWithTag("chat_list_title").getBoundsInRoot()
+        val add = composeRule.onNodeWithTag("action_add").getBoundsInRoot()
         assertEquals(16.dp, title.left)
+        assertEquals("Groups", composeRule.onNodeWithTag("chat_list_title").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString())
+        val centres = "title ${(title.top + title.bottom) / 2}, Add ${(add.top + add.bottom) / 2}"
+        assertTrue(kotlin.math.abs(((title.top + title.bottom) - (add.top + add.bottom)).value) / 2 < 1f, centres)
+        assertTrue(title.right <= add.left, "title $title, Add $add")
         composeRule.onNodeWithText("Chat").assertDoesNotExist()
     }
 
@@ -111,7 +117,7 @@ class ChatsTitleBarShellTest {
     }
 
     @Test
-    fun `group money draws its title and Add where the Money tab's bar draws its own`() {
+    fun `group money draws Add where the Money tab's bar draws its own control`() {
         setContent(NavBarShell.GroupMoney) {
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
@@ -119,19 +125,51 @@ class ChatsTitleBarShellTest {
                 }
                 // The bar MoneyTitleBar draws, with a control of Add's size at the end.
                 Box(Modifier.fillMaxSize()) {
-                    LargeTitleTopAppBar(title = "Money", scrollBehavior = null, actions = { AppBarDefaults.Add {} })
+                    TabTopAppBar(actions = { AppBarDefaults.Add {} })
                 }
             }
         }
 
-        val groups = composeRule.onNodeWithText("Groups").getBoundsInRoot()
-        val money = composeRule.onNodeWithText("Money").getBoundsInRoot()
-        val seen = "Groups $groups, Money $money"
-        assertEquals(money.left, groups.left, "start, $seen")
-        assertEquals(money.top, groups.top, "top, $seen")
-        assertEquals(money.bottom, groups.bottom, "bottom, $seen")
         val adds = composeRule.onAllNodesWithTag("action_add")
         assertEquals(adds[1].getBoundsInRoot(), adds[0].getBoundsInRoot(), "Add")
+    }
+
+    @Test
+    fun `the title scrolls away with the chats while Add stays, and is back at the top`() {
+        val many = (1..30).map { ConversationReference(chatId = id(it), title = "Group $it", isGroup = true) }
+        state = reduce(
+            ChatsViewModel.State(),
+            ChatsViewModel.Event.ChatsUpdated(
+                Loadable.Loaded(many),
+                ChatListProjection.Empty.copy(main = many.map { it.chatId.toString() }),
+            ),
+        )
+        setList(NavBarShell.GroupMoney)
+        val titleAtRest = composeRule.onNodeWithTag("chat_list_title").getBoundsInRoot()
+        val addAtRest = composeRule.onNodeWithTag("action_add").getBoundsInRoot()
+
+        // A finger drags the list up 400dp, held still before lifting so no fling follows.
+        val dy = 400f * composeRule.density.density
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            repeat(40) { moveBy(Offset(0f, -dy / 40), delayMillis = 16) }
+            repeat(10) { moveBy(Offset.Zero, delayMillis = 16) }
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_list_title").assertDoesNotExist()
+        assertEquals(addAtRest, composeRule.onNodeWithTag("action_add").getBoundsInRoot(), "Add, scrolled")
+
+        // And back down past the top.
+        composeRule.onNodeWithTag("chat_list").performTouchInput {
+            down(center)
+            repeat(40) { moveBy(Offset(0f, dy * 1.5f / 40), delayMillis = 16) }
+            repeat(10) { moveBy(Offset.Zero, delayMillis = 16) }
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(titleAtRest, composeRule.onNodeWithTag("chat_list_title").getBoundsInRoot(), "title, back at the top")
+        assertEquals(addAtRest, composeRule.onNodeWithTag("action_add").getBoundsInRoot(), "Add, back at the top")
     }
 
     // --- select mode from a row, with the overflow gone ---
@@ -194,9 +232,8 @@ class ChatsTitleBarShellTest {
     }
 
     /**
-     * Select mode swaps the large title out for the selection bar, but the title's scroll behavior
-     * stays on the list. A drag up must scroll the rows from its first pixel rather than collapse a
-     * title that is no longer on screen.
+     * Select mode fades the large title out for the selection bar. A drag up must scroll the rows
+     * from its first pixel.
      */
     @Test
     fun `in select mode a drag up scrolls the list at once`() {
@@ -220,13 +257,13 @@ class ChatsTitleBarShellTest {
                 onStartSelection = { state = reduce(state, ChatsViewModel.Event.SelectionStarted(it)) },
                 onToggleSelection = { state = reduce(state, ChatsViewModel.Event.SelectionToggled(it)) },
                 // As ChatsScreen wires it: the selection bar takes the large title's place.
-                topBar = { titleScroll ->
+                topBar = {
                     ChatSelectionTopBar(
                         selectionActions = if (state.isSelecting) state.selectionActions else null,
                         onClose = {},
                         label = "bar",
                     ) {
-                        ChatsTitleBar(scrollBehavior = titleScroll)
+                        ChatsTitleBar()
                     }
                 },
             )
