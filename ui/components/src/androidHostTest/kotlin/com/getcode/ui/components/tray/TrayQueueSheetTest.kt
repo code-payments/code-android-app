@@ -46,6 +46,7 @@ class TrayQueueSheetTest {
     private fun showQueue(
         upcoming: List<String> = listOf("carol"),
         retry: SwipeRetry? = null,
+        closable: Boolean = true,
         send: suspend () -> Unit = {},
     ) {
         composeRule.setContent {
@@ -56,7 +57,11 @@ class TrayQueueSheetTest {
                     this@TrayQueueSheetTest.flow = flow
                     TrayStack(
                         flow = flow,
-                        onClose = { state.dismiss() },
+                        onClose = if (closable) {
+                            { state.dismiss() }
+                        } else {
+                            null
+                        },
                         actions = {
                             listOf(
                                 TrayAction.swipe(
@@ -217,6 +222,71 @@ class TrayQueueSheetTest {
         assertEquals(null, topOf("Invite @bob"), "bob's failed tray stayed up after its X")
         assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after one X")
         assertEquals(listOf("dave"), flow.upcoming)
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `a held tray's control reads Close once the queue moved on, and lets it go`() {
+        var attempts = 0
+        showQueue(upcoming = emptyList(), retry = Retry) {
+            attempts += 1
+            if (attempts == 1) throw SwipeControlFailure()
+        }
+        composeRule.runOnIdle { flow.push("bob's note") }
+        composeRule.waitForIdle()
+        val restingTop = topOf("Invite @bob's note")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(Retry.title).fetchSemanticsNode()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.waitForIdle()
+
+        // The note's step is gone from the flow, so its control can't step back to bob.
+        composeRule.onNodeWithContentDescription("Back").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(null, topOf("Invite @bob's note"), "bob's held tray stayed up after its X")
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after one X")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `a held tray with no close of its own still gets an X once the queue moved on`() {
+        showQueue(upcoming = emptyList(), retry = Retry, closable = false) { throw SwipeControlFailure() }
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(Retry.title).fetchSemanticsNode()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(null, topOf("Invite @bob"), "bob's held tray stayed up with no way to let it go")
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after the X")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `back on a held tray lets it go to the tray the queue moved on to`() {
+        showQueue(upcoming = emptyList(), retry = Retry) { throw SwipeControlFailure() }
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(Retry.title).fetchSemanticsNode()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.waitForIdle()
+
+        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+
+        assertEquals(null, topOf("Invite @bob"), "bob's held tray stayed up after back")
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after back")
         assertEquals(0, dismissals)
     }
 

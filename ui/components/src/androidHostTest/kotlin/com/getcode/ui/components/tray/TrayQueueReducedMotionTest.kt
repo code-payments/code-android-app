@@ -26,7 +26,9 @@ import kotlin.test.assertNotNull
 
 /**
  * A queued tray in an in-window sheet with animations off (animator duration scale 0, Android's
- * reduced motion): the hand-off swaps the trays in place, so nothing slides.
+ * reduced motion): the hand-off swaps the trays in place, so nothing slides. This checks only that
+ * nothing moves. The swap is a cut, not the cross-fade iOS plays under Reduce Motion, and adding
+ * one is still open.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w400dp-h800dp")
