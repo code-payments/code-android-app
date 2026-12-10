@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -127,7 +128,8 @@ fun <Step : Any> TrayStack(
         // No sheet to take down: a queued tray takes the old one's place in the card.
         TrayStackContent(
             flow = flow, generation = flow.generation, step = flow.current,
-            canGoBack = flow.canGoBack, movedOn = false, close = { flow.close(it) }, onClose = onClose,
+            canGoBack = flow.canGoBack, movedOn = false, interactive = true,
+            close = { flow.close(it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
             style = style, page = page, onSendHoldsTrayChanged = {},
         )
@@ -139,14 +141,35 @@ fun <Step : Any> TrayStack(
     // stays on screen until the sheet is down.
     val handOff = remember { TrayHandOff(presentedGeneration = flow.generation) }
     val presentedGeneration = handOff.presentedGeneration
-    val lastPresented = remember { LastPresentedStep(flow.current) }
+    val lastPresented = remember { LastPresentedStep(flow.current, flow.canGoBack) }
     val advancing = flow.generation != presentedGeneration
     val step = if (advancing) lastPresented.step else flow.current
+    // While a failed send holds the tray after the queue moved on, its X reads Close and lets the
+    // held tray go; while an unheld outgoing tray slides off during a cycle, keep its Back/Close
+    // choice so the glyph doesn't flip mid-slide.
+    val heldAfterAdvance = advancing && handOff.isHeldBySend
+    val canGoBack = when {
+        heldAfterAdvance -> false
+        advancing -> lastPresented.canGoBack
+        else -> flow.canGoBack
+    }
     SideEffect {
-        if (!advancing) lastPresented.step = flow.current
+        if (!advancing) {
+            lastPresented.step = flow.current
+            lastPresented.canGoBack = flow.canGoBack
+        }
     }
 
-    LaunchedEffect(flow.generation) { handOff.advance(flow, cycle) }
+    // One loop for the tray's life, not one effect per advance: an advance landing mid-cycle must
+    // not cancel the cycle under way, or the sheet could stop at hidden with no cycle to bring it
+    // back up. The swap takes the newest tray, and anything that came after it gets a cycle of its own.
+    val currentCycle by rememberUpdatedState(cycle)
+    LaunchedEffect(flow) {
+        while (true) {
+            snapshotFlow { flow.generation != handOff.presentedGeneration }.first { it }
+            handOff.advance(flow) { swap -> currentCycle(swap) }
+        }
+    }
 
     // Keyed so the next tray starts fresh: its own height, page and X, with nothing carried over
     // from the tray before it.
@@ -154,8 +177,11 @@ fun <Step : Any> TrayStack(
         TrayStackContent(
             flow = flow, generation = presentedGeneration, step = step,
             // Once the flow has moved on, the tray on screen has no step left to go back to, which
-            // a send may hold there: its X and back both let it go to the next tray.
-            canGoBack = !advancing && flow.canGoBack, movedOn = advancing,
+            // a send may hold there: its X and back both let it go to the next tray. While the
+            // sheet cycles (or is about to with no send hold), disable the X, back and actions for
+            // TalkBack and keyboards too, since the shield only blocks pointers.
+            canGoBack = canGoBack, movedOn = heldAfterAdvance,
+            interactive = !handOff.isCycling && (!advancing || handOff.isHeldBySend),
             close = { handOff.close(flow, it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
             style = style, page = page, onSendHoldsTrayChanged = { handOff.isHeldBySend = it },
@@ -163,7 +189,7 @@ fun <Step : Any> TrayStack(
     }
 }
 
-private class LastPresentedStep<Step : Any>(var step: Step)
+private class LastPresentedStep<Step : Any>(var step: Step, var canGoBack: Boolean)
 
 @Composable
 private fun <Step : Any> TrayStackContent(
@@ -172,6 +198,7 @@ private fun <Step : Any> TrayStackContent(
     step: Step,
     canGoBack: Boolean,
     movedOn: Boolean,
+    interactive: Boolean,
     close: (dismiss: () -> Unit) -> Unit,
     onClose: (() -> Unit)?,
     actions: (Step) -> List<TrayAction>,
@@ -220,7 +247,7 @@ private fun <Step : Any> TrayStackContent(
         scrubbing = false
     }
 
-    TrayBackHandler(enabled = (canGoBack || movedOn) && !isSending) { progress ->
+    TrayBackHandler(enabled = (canGoBack || movedOn) && !isSending && interactive) { progress ->
         if (movedOn) {
             // The flow has already moved on to the next tray; nothing to scrub back to.
             progress.collect {}
@@ -309,18 +336,18 @@ private fun <Step : Any> TrayStackContent(
                 close = when {
                     canGoBack -> CloseAction(
                         description = Res.string.cd_trayBack,
-                        enabled = !isSending,
+                        enabled = !isSending && interactive,
                         onClick = { close {} },
                     )
                     // Closes this tray only: the flow already holds the next one.
                     movedOn -> CloseAction(
                         description = Res.string.cd_trayClose,
-                        enabled = !isSending,
+                        enabled = !isSending && interactive,
                         onClick = { close {} },
                     )
                     onClose != null -> CloseAction(
                         description = Res.string.cd_trayClose,
-                        enabled = !isSending,
+                        enabled = !isSending && interactive,
                         onClick = { close(onClose) },
                     )
                     else -> null
@@ -347,6 +374,7 @@ private fun <Step : Any> TrayStackContent(
                 TrayActionBar(
                     actions = stepActions,
                     stepIdentity = stepIdentity,
+                    enabled = interactive,
                     onSendInFlightChanged = { isSending = it },
                     onSendHoldsTrayChanged = onSendHoldsTrayChanged,
                 )

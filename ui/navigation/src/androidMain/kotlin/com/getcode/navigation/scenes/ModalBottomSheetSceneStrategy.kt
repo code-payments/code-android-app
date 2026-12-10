@@ -26,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
@@ -278,11 +277,7 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                 { swap ->
                     trayCycling = true
                     try {
-                        sheetState.animateTo(SheetDetent.Hidden)
-                        swap()
-                        // Let the next tray compose and record its height before the sheet rises to it.
-                        withFrameNanos { }
-                        sheetState.animateTo(restingDetent)
+                        sheetState.cycleTray(restingDetent = { restingDetent }, swap = swap)
                     } finally {
                         trayCycling = false
                     }
@@ -434,7 +429,16 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                                         { dismiss(true) }
                                     } else null,
                                     onDismiss = if (isNonDismissable) null else {
-                                        { dismiss(true); true }
+                                        {
+                                            // Mid-cycle the dismiss is swallowed: say so, as the
+                                            // in-window host does, so TalkBack doesn't report it done.
+                                            if (trayCycling) {
+                                                false
+                                            } else {
+                                                dismiss(true)
+                                                true
+                                            }
+                                        }
                                     },
                                 ) {
                                     CompositionLocalProvider(

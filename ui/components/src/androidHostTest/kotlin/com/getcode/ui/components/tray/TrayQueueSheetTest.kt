@@ -2,6 +2,9 @@ package com.getcode.ui.components.tray
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -9,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import com.getcode.navigation.scenes.InWindowSheetState
 import com.getcode.navigation.scenes.InWindowTraySheet
@@ -135,18 +139,19 @@ class TrayQueueSheetTest {
 
         dragSwipeToEnd()
         composeRule.waitForIdle()
-        composeRule.runOnIdle { flow.replace("carol") }
+        // dave isn't queued, so only the replace can bring him up.
+        composeRule.runOnIdle { flow.replace("dave") }
         composeRule.mainClock.advanceTimeBy(3_000)
         composeRule.waitForIdle()
 
         assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its send was in flight")
-        assertEquals(null, topOf("Invite @carol"), "carol presented while bob's send was in flight")
+        assertEquals(null, topOf("Invite @dave"), "dave presented while bob's send was in flight")
 
         send.complete(Unit)
         composeRule.waitForIdle()
 
         assertEquals(null, topOf("Invite @bob"))
-        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present once bob's send settled")
+        assertEquals(restingTop, topOf("Invite @dave")!!, 1f, "dave's tray should present once bob's send settled")
         assertEquals(0, dismissals)
     }
 
@@ -308,6 +313,106 @@ class TrayQueueSheetTest {
         assertEquals(null, topOf("Invite @bob"), "bob's held tray stayed up after back")
         assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after back")
         assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `a queue advance in the same frame the send starts still waits for it`() {
+        val send = CompletableDeferred<Unit>()
+        var sendStarted = false
+        showQueue(send = { sendStarted = true; send.await() })
+        val restingTop = topOf("Invite @bob")!!
+
+        composeRule.mainClock.autoAdvance = false
+        dragSwipeToEnd()
+        var frames = 0
+        while (!sendStarted && frames++ < MaxFrames) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(sendStarted, "the swipe never sent")
+        // No idle wait: the advance lands before the frame that recomposes the swipe as loading.
+        composeRule.runOnUiThread { flow.replace("dave") }
+        composeRule.mainClock.advanceTimeBy(3_000)
+
+        assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its send was in flight")
+        assertEquals(null, topOf("Invite @dave"), "dave presented while bob's send was in flight")
+
+        composeRule.mainClock.autoAdvance = true
+        send.complete(Unit)
+        composeRule.waitForIdle()
+        assertEquals(restingTop, topOf("Invite @dave")!!, 1f, "dave's tray should present once bob's send settled")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `a queue advance as the send's action starts still waits for it`() {
+        val gate = CompletableDeferred<Unit>()
+        // The earliest an advance can land: from inside the action, before anything recomposes.
+        showQueue(send = { flow.replace("dave"); gate.await() })
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.mainClock.advanceTimeBy(3_000)
+        composeRule.waitForIdle()
+        assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its send was in flight")
+        assertEquals(null, topOf("Invite @dave"), "dave presented while bob's send was in flight")
+
+        gate.complete(Unit)
+        composeRule.waitForIdle()
+        assertEquals(restingTop, topOf("Invite @dave")!!, 1f, "dave's tray should present once bob's send settled")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `an advance landing just after the swap presents the newest tray without a dismissal`() {
+        showQueue()
+        val restingTop = topOf("Invite @bob")!!
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        var frames = 0
+        while (topOf("Invite @carol") == null && frames++ < MaxFrames) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(frames < MaxFrames, "carol was never swapped in")
+        // carol has just been swapped in at hidden; the next advance lands before her sheet rises.
+        composeRule.runOnUiThread { flow.replace("dave") }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals(0, dismissals)
+        assertEquals(restingTop, topOf("Invite @dave")!!, 1f, "dave's tray should rest where bob's did")
+    }
+
+    @Test
+    fun `TalkBack can't press the X or the swipe while a queued tray cycles`() {
+        var sends = 0
+        showQueue(send = { sends += 1 })
+        val restingTop = topOf("Invite @bob")!!
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        var frames = 0
+        while (topOf("Invite @bob")!! <= restingTop && frames++ < MaxFrames) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(frames < MaxFrames, "bob's tray never started down")
+        // bob's tray is on its way down.
+        composeRule.onNodeWithContentDescription("Close").assertIsNotEnabled()
+        composeRule.onNodeWithTag(SwipeTag).performSemanticsAction(SemanticsActions.OnClick)
+
+        frames = 0
+        while (topOf("Invite @carol") == null && frames++ < MaxFrames) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(frames < MaxFrames, "carol was never swapped in")
+        // carol has been swapped in; her sheet is still on its way up.
+        composeRule.onNodeWithContentDescription("Close").assertIsNotEnabled()
+        composeRule.onNodeWithTag(SwipeTag).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals(0, sends, "a swipe pressed mid-cycle sent")
+        composeRule.onNodeWithContentDescription("Close").assertIsEnabled()
     }
 
     private fun topOf(text: String): Float? =

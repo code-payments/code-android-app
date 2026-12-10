@@ -6,6 +6,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,9 +104,9 @@ internal actual fun TraySwipeControl(
         currentOnInFlightChanged(commit.isInFlight)
     }
 
-    LaunchedEffect(commit.holdsTray) {
-        currentOnHoldsTrayChanged(commit.holdsTray)
-    }
+    // TrayStack holds a queue advance on this, so it can't lag a frame behind: the start is reported
+    // as the commit starts (see onConfirm), and the end as the composition that sees it applies.
+    SideEffect { currentOnHoldsTrayChanged(commit.holdsTray) }
 
     LaunchedEffect(commit.failures) {
         if (commit.failures > 0 && commit.offersRetry && retry != null) {
@@ -116,6 +117,9 @@ internal actual fun TraySwipeControl(
     val label = if (commit.offersRetry && retry != null) retry.title else title
     SlideToConfirm(
         onConfirm = {
+            // Report the send as holding the tray before it starts: the action can run, and a
+            // queue advance land, before start() returns. start() only starts from Normal.
+            if (commit.phase == SwipeCommit.Phase.Normal) currentOnHoldsTrayChanged(true)
             commit.start(
                 scope = scope,
                 retries = retry != null,

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,9 +65,9 @@ internal actual fun TraySwipeControl(
         currentOnInFlightChanged(commit.isInFlight)
     }
 
-    LaunchedEffect(commit.holdsTray) {
-        currentOnHoldsTrayChanged(commit.holdsTray)
-    }
+    // TrayStack holds a queue advance on this, so it can't lag a frame behind: the start is reported
+    // as the commit starts (see onClick), and the end as the composition that sees it applies.
+    SideEffect { currentOnHoldsTrayChanged(commit.holdsTray) }
 
     val label = if (commit.offersRetry && retry != null) retry.title else title
     FlipcashButton(
@@ -78,6 +79,9 @@ internal actual fun TraySwipeControl(
         isLoading = commit.phase == SwipeCommit.Phase.Loading,
         isSuccess = commit.phase == SwipeCommit.Phase.Success,
         onClick = {
+            // Report the send as holding the tray before it starts: the action can run, and a
+            // queue advance land, before start() returns. start() only starts from Normal.
+            if (commit.phase == SwipeCommit.Phase.Normal) currentOnHoldsTrayChanged(true)
             commit.start(
                 scope = scope,
                 retries = retry != null,
