@@ -55,7 +55,6 @@ import com.getcode.ui.utils.sheetResignmentBehavior
 internal fun LabsScreenContent(
     viewModel: LabsScreenViewModel,
     onboarding: Boolean = false,
-    onShowTrays: () -> Unit = {},
 ) {
     val betaFlagsController = LocalFeatureFlags.current
     val allFlags by betaFlagsController.observe().collectAsStateWithLifecycle()
@@ -239,11 +238,15 @@ internal fun LabsScreenContent(
         }
 
         if (BuildConfig.DEBUG && !onboarding) {
+            item(contentType = "section_header") {
+                ListSectionTitle("Design")
+            }
             item(contentType = "list_item") {
                 ListRow(
-                    title = "Tray Showcase",
+                    modifier = Modifier.testTag("design_playground"),
+                    title = "Design Playground",
                     showDivider = false,
-                    onClick = onShowTrays,
+                    onClick = { navigator.navigate(AppRoute.Menu.DesignPlayground) },
                     leading = { ListRowIcon(rememberVectorPainter(Icons.Default.ViewAgenda)) },
                 ) { ListRowDefaults.Chevron() }
             }

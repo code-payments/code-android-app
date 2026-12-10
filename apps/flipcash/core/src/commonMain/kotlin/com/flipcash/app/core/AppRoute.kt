@@ -403,6 +403,10 @@ sealed interface AppRoute : NavKey, Parcelable {
 
         @Serializable
         data class Lab(val onboarding: Boolean = false) : Menu
+
+        /** Debug-only Design Playground (Tray Showcase and Swipe Showcase), pushed from Labs. */
+        @Serializable
+        data object DesignPlayground : Menu
     }
 
     @Serializable

@@ -1,17 +1,37 @@
 package com.flipcash.app.lab.internal
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import com.getcode.navigation.scenes.InWindowTraySheet
 import com.getcode.navigation.scenes.rememberInWindowSheetState
+import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.SwipeControlFailure
+import com.getcode.ui.components.SwipeRetry
+import com.getcode.ui.components.tray.LocalTraySendInFlight
+import com.getcode.ui.components.tray.Tray
 import com.getcode.ui.components.tray.TrayAction
-import com.getcode.ui.components.tray.TrayFlow
 import com.getcode.ui.components.tray.TrayIcon
 import com.getcode.ui.components.tray.TrayMetrics
 import com.getcode.ui.components.tray.TrayOptionRow
@@ -21,151 +41,325 @@ import com.getcode.ui.components.tray.TrayStyle
 import com.getcode.ui.components.tray.rememberTrayFlow
 import com.getcode.util.resources.icons.CentralIcon
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
- * A debug-only tray showcase over the Labs screen: one stepped tray whose root lists every kind,
- * to feel on a device that the card grows and shrinks on one spring with no detent jitter, that
- * steps cross-fade, and that back on a step goes back. Copy is placeholder English: debug only.
+ * Debug-only showcase trays listed in [com.flipcash.app.lab.DesignPlaygroundScreen]. Mirrors iOS's
+ * `TrayKind` in `TraySandbox.swift`. Copy is placeholder English: debug only.
+ */
+internal enum class TrayShowcaseKind(
+    val tag: String,
+    val label: String,
+    val isDismissable: Boolean = true,
+) {
+    TwoActions("two-actions", "Two actions"),
+    Stacked("stacked", "Stacked actions"),
+    Destructive("destructive", "Destructive"),
+    Error("error", "Error"),
+    Success("success", "Success", isDismissable = false),
+    Mute("mute", "Options and a loading CTA"),
+    MultiStep("multi-step", "Multi-step flow"),
+    PaidInvite("paid-invite", "Swipe, fails once"),
+    FreeInvite("free-invite", "Buttons, fails once"),
+    InviteQueue("invite-queue", "Back-to-back trays"),
+}
+
+@Composable
+internal fun TrayShowcaseHost(
+    kind: TrayShowcaseKind,
+    onDismiss: () -> Unit,
+) {
+    val state = rememberInWindowSheetState()
+    val close: () -> Unit = { state.dismiss() }
+    InWindowTraySheet(
+        state = state,
+        onDismissRequest = onDismiss,
+        dismissOnScrimTap = kind.isDismissable,
+        gesturesEnabled = kind.isDismissable,
+    ) {
+        when (kind) {
+            TrayShowcaseKind.TwoActions -> Tray(
+                title = "End-to-End Encrypted",
+                message = "Messages in this chat are encrypted on your phone and can only be read by the people in it.",
+                icon = TrayIcon.Central(CentralIcon.lock),
+                onClose = close,
+                actions = listOf(
+                    TrayAction("Learn More", TrayAction.Role.Secondary, onClick = close),
+                    TrayAction("OK", onClick = close),
+                ),
+            )
+
+            TrayShowcaseKind.Stacked -> Tray(
+                title = "A Long Action",
+                message = "When a title won't fit whole in its half, the actions stack with the primary on top.",
+                icon = TrayIcon.Central(CentralIcon.lock),
+                onClose = close,
+                actions = listOf(
+                    TrayAction("Not Now", TrayAction.Role.Secondary, onClick = close),
+                    TrayAction("Continue to Withdrawal Confirmation", onClick = close),
+                ),
+            )
+
+            TrayShowcaseKind.Destructive -> Tray(
+                title = "Leave Chat?",
+                message = "You won't get new messages from this chat. You can rejoin with an invite.",
+                icon = TrayIcon.Destructive,
+                onClose = close,
+                actions = listOf(
+                    TrayAction("Cancel", TrayAction.Role.Secondary, onClick = close),
+                    TrayAction("Leave", TrayAction.Role.Destructive, onClick = close),
+                ),
+            )
+
+            TrayShowcaseKind.Error -> Tray(
+                title = "Something Went Wrong",
+                message = "Your cash wasn't sent. Please try again.",
+                icon = TrayIcon.Destructive,
+                style = TrayStyle.Error,
+                onClose = close,
+                actions = listOf(TrayAction("OK", onClick = close)),
+            )
+
+            TrayShowcaseKind.Success -> Tray(
+                title = "Sent",
+                message = "Your cash is on its way.",
+                icon = TrayIcon.Success,
+                style = TrayStyle.Success,
+                onClose = null,
+                actions = listOf(TrayAction("OK", onClick = close)),
+            )
+
+            TrayShowcaseKind.Mute -> MuteShowcaseTray(onClose = close)
+            TrayShowcaseKind.MultiStep -> MultiStepShowcaseTray(onClose = close)
+            TrayShowcaseKind.PaidInvite -> PaidInviteTray(onClose = close)
+            TrayShowcaseKind.FreeInvite -> FreeInviteTray(onClose = close)
+            TrayShowcaseKind.InviteQueue -> InviteQueueTray(onClose = close)
+        }
+    }
+}
+
+@Composable
+private fun MuteShowcaseTray(onClose: () -> Unit) {
+    val options = remember { listOf("1 Hour", "8 Hours", "1 Week", "Always") }
+    var selected by remember { mutableStateOf(options.first()) }
+    var muting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(muting) {
+        if (muting) {
+            delay(1_500)
+            muting = false
+            onClose()
+        }
+    }
+
+    Tray(
+        title = "Mute Notifications",
+        icon = TrayIcon.Central(CentralIcon.bellOff),
+        onClose = onClose,
+        actions = listOf(TrayAction("Mute", isLoading = muting) { muting = true }),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(TrayMetrics.RowGap)) {
+            options.forEach { option ->
+                TrayOptionRow(
+                    title = option,
+                    icon = CentralIcon.clock,
+                    isSelected = option == selected,
+                    onClick = { selected = option },
+                )
+            }
+        }
+    }
+}
+
+private enum class MultiStep { One, Two, Three }
+
+@Composable
+private fun MultiStepShowcaseTray(onClose: () -> Unit) {
+    val flow = rememberTrayFlow(MultiStep.One)
+    TrayStack(
+        flow = flow,
+        onClose = onClose,
+        icon = { step ->
+            when (step) {
+                MultiStep.One, MultiStep.Two -> TrayIcon.Central(CentralIcon.circleInfo)
+                MultiStep.Three -> null
+            }
+        },
+        headerTitle = { step ->
+            if (step == MultiStep.Three) "Step Three" else null
+        },
+        actions = { step ->
+            when (step) {
+                MultiStep.One -> listOf(TrayAction("Next") { flow.push(MultiStep.Two) })
+                MultiStep.Two -> listOf(
+                    TrayAction("Back", TrayAction.Role.Secondary) { flow.back() },
+                    TrayAction("Next") { flow.push(MultiStep.Three) },
+                )
+                MultiStep.Three -> listOf(TrayAction("Done", onClick = onClose))
+            }
+        },
+    ) { step ->
+        when (step) {
+            MultiStep.One -> TrayPage(title = "Step One", message = "A short step.")
+            MultiStep.Two -> TrayPage(
+                title = "Step Two",
+                message = "A taller step. The card grows on one spring, its top edge moving while the actions " +
+                    "stay put, and the sheet under it jumps up at once instead of following frame by frame. " +
+                    "Back, the X or the system back gesture returns to step one, where the card shrinks and " +
+                    "the sheet drops only once it has settled.",
+            )
+            MultiStep.Three -> TrayPage(
+                title = null,
+                message = "A step with no icon and its title in the header.",
+            )
+        }
+    }
+}
+
+/**
+ * A swipe in the bar under a fee line: the first swipe fails and offers Try Again, the second
+ * holds its check for a second and then closes the tray.
  */
 @Composable
-internal fun TrayShowcase(onDismiss: () -> Unit) {
-    val state = rememberInWindowSheetState()
-    val flow = rememberTrayFlow<Demo>(Demo.Menu)
-    val mute = remember { MuteState() }
-    LaunchedEffect(mute.muting) {
-        if (mute.muting) {
-            delay(1_500)
-            mute.muting = false
-            flow.back()
-        }
-    }
-
-    InWindowTraySheet(state = state, onDismissRequest = onDismiss) {
-        TrayStack(
-            flow = flow,
-            onClose = { state.dismiss() },
-            style = flow.current.style,
-            icon = { it.icon },
-            headerTitle = { step ->
-                when (step) {
-                    Demo.Menu -> "Trays"
-                    Demo.StepThree -> "Step Three"
-                    else -> null
-                }
-            },
-            actions = { actions(it, flow, mute) },
-        ) { step -> Page(step, flow, mute) }
+private fun PaidInviteTray(onClose: () -> Unit) {
+    var attempts by remember { mutableIntStateOf(0) }
+    Tray(
+        title = "Send Invite to @carol?",
+        message = "They aren\u2019t in this group yet",
+        onClose = onClose,
+        actions = listOf(
+            TrayAction.swipe(
+                title = "Swipe to Invite",
+                retry = SandboxInvite.retry,
+                action = {
+                    attempts += 1
+                    delay(1_000)
+                    if (attempts == 1) throw SwipeControlFailure()
+                },
+                completion = { onClose() },
+            ),
+        ),
+    ) {
+        SandboxFeeLine()
     }
 }
 
-private enum class Demo(val label: String) {
-    Menu("Trays"),
-    TwoActions("Two actions"),
-    Stacked("Stacked actions"),
-    Destructive("Destructive"),
-    Error("Error"),
-    Success("Success"),
-    Mute("Options and a loading CTA"),
-    StepOne("Three steps"),
-    StepTwo("Step two"),
-    StepThree("Step three"),
-}
-
-private val Demo.style: TrayStyle
-    get() = when (this) {
-        Demo.Error -> TrayStyle.Error
-        Demo.Success -> TrayStyle.Success
-        else -> TrayStyle.Standard
-    }
-
-private val Demo.icon: TrayIcon?
-    get() = when (this) {
-        Demo.Menu, Demo.StepThree -> null
-        Demo.TwoActions, Demo.Stacked -> TrayIcon.Central(CentralIcon.lock)
-        Demo.Destructive, Demo.Error -> TrayIcon.Destructive
-        Demo.Success -> TrayIcon.Success
-        Demo.Mute -> TrayIcon.Central(CentralIcon.bellOff)
-        Demo.StepOne, Demo.StepTwo -> TrayIcon.Central(CentralIcon.circleInfo)
-    }
-
-/** The Mute demo's choice and its CTA's progress. */
-private class MuteState {
-    val options = listOf("1 Hour", "8 Hours", "1 Week", "Always")
-    var selected by mutableStateOf(options.first())
-    var muting by mutableStateOf(false)
-}
-
-private fun actions(step: Demo, flow: TrayFlow<Demo>, mute: MuteState): List<TrayAction> = when (step) {
-    Demo.Menu -> emptyList()
-    Demo.Mute -> listOf(TrayAction("Mute", isLoading = mute.muting) { mute.muting = true })
-    Demo.TwoActions -> listOf(
-        TrayAction("Learn More", TrayAction.Role.Secondary) { flow.back() },
-        TrayAction("OK") { flow.back() },
-    )
-    Demo.Stacked -> listOf(
-        TrayAction("Not Now", TrayAction.Role.Secondary) { flow.back() },
-        TrayAction("Continue to Withdrawal Confirmation") { flow.back() },
-    )
-    Demo.Destructive -> listOf(
-        TrayAction("Cancel", TrayAction.Role.Secondary) { flow.back() },
-        TrayAction("Leave", TrayAction.Role.Destructive) { flow.back() },
-    )
-    Demo.Error, Demo.Success -> listOf(TrayAction("OK") { flow.back() })
-    Demo.StepOne -> listOf(TrayAction("Next") { flow.push(Demo.StepTwo) })
-    Demo.StepTwo -> listOf(
-        TrayAction("Back", TrayAction.Role.Secondary) { flow.back() },
-        TrayAction("Next") { flow.push(Demo.StepThree) },
-    )
-    Demo.StepThree -> listOf(TrayAction("Done") { flow.back(); flow.back() })
-}
-
+/**
+ * Not Now and Send Invite: the first send fails, shakes and reads Try Again; the second shows the
+ * check for 500 ms and closes the tray.
+ */
 @Composable
-private fun Page(step: Demo, flow: TrayFlow<Demo>, mute: MuteState) {
-    when (step) {
-        Demo.Menu -> TrayPage(title = null) {
-            Column(verticalArrangement = Arrangement.spacedBy(TrayMetrics.RowGap)) {
-                Demo.entries
-                    .filter { it != Demo.Menu && it != Demo.StepTwo && it != Demo.StepThree }
-                    .forEach { demo -> TrayOptionRow(demo.label, onClick = { flow.push(demo) }) }
-            }
+private fun FreeInviteTray(onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var isLoading by remember { mutableStateOf(false) }
+    var isSuccess by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<TrayAction.Failure?>(null) }
+    var attempts by remember { mutableIntStateOf(0) }
+
+    val isIdle = !isLoading && !isSuccess
+    Tray(
+        title = "Send Invite to @dave?",
+        message = "They aren\u2019t in this group yet",
+        onClose = onClose,
+        actions = listOf(
+            TrayAction("Not Now", role = TrayAction.Role.Secondary, enabled = isIdle, onClick = onClose),
+            TrayAction(
+                title = "Send Invite",
+                isLoading = isLoading,
+                isSuccess = isSuccess,
+                failure = failure,
+                onClick = {
+                    scope.launch {
+                        failure = null
+                        attempts += 1
+                        isLoading = true
+                        delay(1_000)
+                        if (attempts == 1) {
+                            isLoading = false
+                            failure = SandboxInvite.failure()
+                            return@launch
+                        }
+                        isLoading = false
+                        isSuccess = true
+                        delay(500)
+                        onClose()
+                    }
+                },
+            ),
+        ),
+    )
+}
+
+/**
+ * Three people's trays in one sheet: a send's check or the X swaps in the next person's tray, and
+ * the last one dismisses the sheet.
+ */
+@Composable
+private fun InviteQueueTray(onClose: () -> Unit) {
+    val flow = rememberTrayFlow(root = "bob", upcoming = listOf("carol", "dave"))
+    TrayStack(
+        flow = flow,
+        onClose = onClose,
+        actions = {
+            listOf(
+                TrayAction.swipe(
+                    title = "Swipe to Invite",
+                    retry = SandboxInvite.retry,
+                    action = { delay(1_000) },
+                    completion = { flow.finish(onClose) },
+                ),
+            )
+        },
+    ) { name ->
+        TrayPage(
+            title = "Send Invite to @$name?",
+            message = "They aren\u2019t in this group yet",
+        ) {
+            SandboxFeeLine()
         }
-        Demo.TwoActions -> TrayPage(
-            title = "End-to-End Encrypted",
-            message = "Messages in this chat are encrypted on your phone and can only be read by the people in it.",
+    }
+}
+
+private object SandboxInvite {
+    val retry = SwipeRetry(
+        title = "Try Again",
+        announcement = "Couldn\u2019t send invite. Try again.",
+    )
+
+    fun failure() = TrayAction.Failure(
+        title = "Try Again",
+        announcement = "Couldn\u2019t send invite. Try again.",
+    )
+}
+
+/** The fee and a stand-in for the token selector on one line, held at 20% while a send is out. */
+@Composable
+private fun SandboxFeeLine() {
+    val isSending = LocalTraySendInFlight.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "$0.25 to start a chat",
+            style = CodeTheme.typography.textSmall,
+            color = CodeTheme.colors.textSecondary,
+            modifier = Modifier.weight(1f),
         )
-        Demo.Stacked -> TrayPage(
-            title = "A Long Action",
-            message = "When a title won't fit whole in its half, the actions stack with the primary on top.",
-        )
-        Demo.Destructive -> TrayPage(
-            title = "Leave Chat?",
-            message = "You won't get new messages from this chat. You can rejoin with an invite.",
-        )
-        Demo.Error -> TrayPage(
-            title = "Something Went Wrong",
-            message = "Your cash wasn't sent. Please try again.",
-        )
-        Demo.Success -> TrayPage(title = "Sent", message = "Your cash is on its way.")
-        Demo.Mute -> TrayPage(title = "Mute Notifications") {
-            Column(verticalArrangement = Arrangement.spacedBy(TrayMetrics.RowGap)) {
-                mute.options.forEach { option ->
-                    TrayOptionRow(
-                        title = option,
-                        icon = CentralIcon.clock,
-                        isSelected = option == mute.selected,
-                        onClick = { mute.selected = option },
-                    )
-                }
-            }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .graphicsLayer { alpha = if (isSending) TrayMetrics.CloseSendingAlpha else 1f }
+                .heightIn(min = 44.dp)
+                .background(CodeTheme.colors.actionSecondary, CircleShape)
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Cash",
+                style = CodeTheme.typography.textMedium,
+                color = CodeTheme.colors.textMain,
+            )
         }
-        Demo.StepOne -> TrayPage(title = "Step One", message = "A short step.")
-        Demo.StepTwo -> TrayPage(
-            title = "Step Two",
-            message = "A taller step. The card grows on one spring, its top edge moving while the actions " +
-                "stay put, and the sheet under it jumps up at once instead of following frame by frame. " +
-                "Back, the X or the system back gesture returns to step one, where the card shrinks and " +
-                "the sheet drops only once it has settled.",
-        )
-        Demo.StepThree -> TrayPage(message = "A step with no icon and its title in the header.", title = null)
     }
 }
