@@ -3009,7 +3009,12 @@ internal class ChatViewModel @AssistedInject constructor(
             .onEach { chatId -> chatCoordinator.loadMessages(chatId) }
             .launchIn(viewModelScope)
 
-        // Advance read pointer when user scrolls to messages
+        // Advance read pointer when user scrolls to messages. A message at or below one already
+        // read, or being read, is not sent: moving back would undo the stored pointer. A read
+        // counts as made only once the call succeeds, so one that failed goes again the next time
+        // its message is reported.
+        var readThrough: Pair<ChatId, Long>? = null
+        var sentThrough: Pair<ChatId, Long>? = null
         eventFlow
             .filterIsInstance<Event.AdvanceReadPointer>()
             .onEach { event ->
@@ -3018,7 +3023,22 @@ internal class ChatViewModel @AssistedInject constructor(
                 // A read pointer is a member's: an eligible non-member can see the messages now,
                 // but the server refuses to move a pointer for someone outside the chat.
                 if (state.isOutsideGroup) return@onEach
-                viewModelScope.launch { chatCoordinator.advanceReadPointer(chatId, event.messageId) }
+                val messageId = event.messageId
+                if (sentThrough?.takeIf { it.first == chatId }?.let { messageId <= it.second } == true) return@onEach
+                sentThrough = chatId to messageId
+                viewModelScope.launch {
+                    chatCoordinator.advanceReadPointer(chatId, messageId)
+                        .onSuccess {
+                            if (readThrough?.takeIf { it.first == chatId }?.let { messageId <= it.second } != true) {
+                                readThrough = chatId to messageId
+                            }
+                        }
+                        .onFailure {
+                            // A newer read sent since this one stands; otherwise fall back to the
+                            // last read the server took.
+                            if (sentThrough == chatId to messageId) sentThrough = readThrough?.takeIf { it.first == chatId }
+                        }
+                }
             }
             .launchIn(viewModelScope)
     }

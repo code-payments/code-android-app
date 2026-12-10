@@ -157,6 +157,8 @@ class ChatEventStallTest {
         // Offline, the refresh's RPC never returns. The event bus has no buffer, so a handler
         // waiting on it inline stalls every event after it: picked photos never reached the composer.
         coEvery { chatCoordinator.refreshReactions(any(), any()) } coAnswers { awaitCancellation() }
+        // A relaxed mock's Result can't be read, and the read's outcome is.
+        coEvery { chatCoordinator.advanceReadPointer(any(), any()) } returns Result.success(Unit)
         val chatId = ChatId(UUID.randomUUID().bytes)
 
         val vm = createViewModel()
