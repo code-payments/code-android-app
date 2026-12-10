@@ -66,6 +66,7 @@ import com.flipcash.shared.payments.group.GroupSendPaymentDelegate
 import com.getcode.opencode.model.financial.CurrencyCode
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -237,8 +238,10 @@ class ChatGroupCashLinkTest {
 
         val sheet = BottomBarManager.messages.value.single()
         val actions = sheet.actions
-        // The spec's sheet is two rows: no title and no Dismiss.
+        // The spec's sheet is two rows: no title, no X and no Dismiss, still dismissible.
         assertEquals("", sheet.title)
+        assertFalse(sheet.showClose)
+        assertTrue(sheet.isDismissible)
         assertEquals(listOf("money_action_request", "money_action_send"), actions.map { it.testTag })
         assertTrue(events.none { it is ChatViewModel.Event.NavigateToAmountEntry })
 
