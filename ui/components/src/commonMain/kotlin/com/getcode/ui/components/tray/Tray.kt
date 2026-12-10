@@ -110,9 +110,9 @@ fun <Step : Any> TrayStack(
     if (cycle == null) {
         // No sheet to take down: a queued tray takes the old one's place in the card.
         TrayStackContent(
-            flow = flow, generation = flow.generation, step = flow.current, onClose = onClose,
-            actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, page = page, onSendActionRunningChanged = {},
+            flow = flow, generation = flow.generation, step = flow.current, canGoBack = flow.canGoBack,
+            interactive = true, onClose = onClose, actions = actions, modifier = modifier, icon = icon,
+            headerTitle = headerTitle, style = style, page = page, onSendActionRunningChanged = {},
         )
         return
     }
@@ -121,10 +121,21 @@ fun <Step : Any> TrayStack(
     // slides back up with the next. The flow has already moved on, so the outgoing tray's last step
     // stays on screen until the sheet is down.
     var presentedGeneration by remember { mutableIntStateOf(flow.generation) }
-    val lastPresented = remember { LastPresentedStep(flow.current) }
+    val lastPresented = remember { LastPresentedStep(flow.current, flow.canGoBack) }
     val advancing = flow.generation != presentedGeneration
     val step = if (advancing) lastPresented.step else flow.current
-    SideEffect { if (!advancing) lastPresented.step = flow.current }
+    // The X keeps the outgoing step's back-or-close choice: the flow's own now belongs to the next tray.
+    val canGoBack = if (advancing) lastPresented.canGoBack else flow.canGoBack
+    SideEffect {
+        if (!advancing) {
+            lastPresented.step = flow.current
+            lastPresented.canGoBack = flow.canGoBack
+        }
+    }
+    // True from the moment a cycle starts until the next tray has risen. The shield only blocks
+    // pointers, so the X, back and the actions are disabled for TalkBack and keyboards too while
+    // the flow has moved on or the sheet is moving.
+    var cycling by remember { mutableStateOf(false) }
     // True while the presented tray's send action runs. Its own completion moves the queue on after
     // the action, so this is false by then; any other advance waits, since the tray is locked.
     var sendActionRunning by remember { mutableStateOf(false) }
@@ -136,7 +147,12 @@ fun <Step : Any> TrayStack(
     LaunchedEffect(flow) {
         while (true) {
             snapshotFlow { flow.generation != presentedGeneration && !sendActionRunning }.first { it }
-            currentCycle { presentedGeneration = flow.generation }
+            cycling = true
+            try {
+                currentCycle { presentedGeneration = flow.generation }
+            } finally {
+                cycling = false
+            }
         }
     }
 
@@ -144,20 +160,23 @@ fun <Step : Any> TrayStack(
     // from the tray before it.
     key(presentedGeneration) {
         TrayStackContent(
-            flow = flow, generation = presentedGeneration, step = step, onClose = onClose,
-            actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, page = page, onSendActionRunningChanged = { sendActionRunning = it },
+            flow = flow, generation = presentedGeneration, step = step, canGoBack = canGoBack,
+            interactive = !advancing && !cycling, onClose = onClose, actions = actions,
+            modifier = modifier, icon = icon, headerTitle = headerTitle, style = style, page = page,
+            onSendActionRunningChanged = { sendActionRunning = it },
         )
     }
 }
 
-private class LastPresentedStep<Step : Any>(var step: Step)
+private class LastPresentedStep<Step : Any>(var step: Step, var canGoBack: Boolean)
 
 @Composable
 private fun <Step : Any> TrayStackContent(
     flow: TrayFlow<Step>,
     generation: Int,
     step: Step,
+    canGoBack: Boolean,
+    interactive: Boolean,
     onClose: (() -> Unit)?,
     actions: (Step) -> List<TrayAction>,
     modifier: Modifier,
@@ -179,7 +198,7 @@ private fun <Step : Any> TrayStackContent(
     var isSettling by remember { mutableStateOf(false) }
     var lastSettledGeneration by remember { mutableIntStateOf(generation) }
 
-    TrayBackHandler(enabled = flow.canGoBack && !isSending) { flow.back() }
+    TrayBackHandler(enabled = canGoBack && !isSending && interactive) { flow.back() }
     TrayDismissLockEffect(locked = isSending)
 
     LaunchedEffect(generation) {
@@ -232,14 +251,14 @@ private fun <Step : Any> TrayStackContent(
                 iconColor = style.iconColor,
                 reducesMotion = reducesMotion,
                 close = when {
-                    flow.canGoBack -> CloseAction(
+                    canGoBack -> CloseAction(
                         description = Res.string.cd_trayBack,
-                        enabled = !isSending,
+                        enabled = !isSending && interactive,
                         onClick = { flow.back() },
                     )
                     onClose != null -> CloseAction(
                         description = Res.string.cd_trayClose,
-                        enabled = !isSending,
+                        enabled = !isSending && interactive,
                         onClick = { flow.close(onClose) },
                     )
                     else -> null
@@ -268,6 +287,7 @@ private fun <Step : Any> TrayStackContent(
                 TrayActionBar(
                     actions = stepActions,
                     stepIdentity = stepIdentity,
+                    enabled = interactive,
                     onSendInFlightChanged = { isSending = it },
                     onSendActionRunningChanged = onSendActionRunningChanged,
                 )

@@ -2,6 +2,9 @@ package com.getcode.ui.components.tray
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -9,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import com.getcode.navigation.scenes.InWindowSheetState
 import com.getcode.navigation.scenes.InWindowTraySheet
@@ -156,6 +160,38 @@ class TrayQueueSheetTest {
 
         assertEquals(0, dismissals)
         assertEquals(restingTop, topOf("Invite @dave")!!, 1f, "dave's tray should rest where bob's did")
+    }
+
+    @Test
+    fun `TalkBack can't press the X or the swipe while a queued tray cycles`() {
+        var sends = 0
+        showQueue(send = { sends += 1 })
+        val restingTop = topOf("Invite @bob")!!
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        var frames = 0
+        while (topOf("Invite @bob")!! <= restingTop && frames++ < MaxFrames) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(frames < MaxFrames, "bob's tray never started down")
+        // bob's tray is on its way down.
+        composeRule.onNodeWithContentDescription("Close").assertIsNotEnabled()
+        composeRule.onNodeWithTag(SwipeTag).performSemanticsAction(SemanticsActions.OnClick)
+
+        frames = 0
+        while (topOf("Invite @carol") == null && frames++ < MaxFrames) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(frames < MaxFrames, "carol was never swapped in")
+        // carol has been swapped in; her sheet is still on its way up.
+        composeRule.onNodeWithContentDescription("Close").assertIsNotEnabled()
+        composeRule.onNodeWithTag(SwipeTag).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals(0, sends, "a swipe pressed mid-cycle sent")
+        composeRule.onNodeWithContentDescription("Close").assertIsEnabled()
     }
 
     private fun topOf(text: String): Float? =

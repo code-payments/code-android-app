@@ -179,13 +179,15 @@ class TrayAction private constructor(
  * stacked full width with the primary on top when a title wouldn't fit whole in its share. A swipe
  * action stands alone across the whole bar and starts at rest on each new [stepIdentity].
  * [onSendInFlightChanged] covers a swipe's whole send, its check and completion included;
- * [onSendActionRunningChanged] covers only its action, before the outcome is known.
+ * [onSendActionRunningChanged] covers only its action, before the outcome is known. While [enabled]
+ * is false no action can start, on top of each action's own [TrayAction.enabled].
  */
 @Composable
 fun TrayActionBar(
     actions: List<TrayAction>,
     modifier: Modifier = Modifier,
     stepIdentity: Any = 0,
+    enabled: Boolean = true,
     onSendInFlightChanged: ((Boolean) -> Unit)? = null,
     onSendActionRunningChanged: ((Boolean) -> Unit)? = null,
 ) {
@@ -196,7 +198,7 @@ fun TrayActionBar(
             TraySwipeControl(
                 title = swipe.title,
                 retry = swipePerform.retry,
-                enabled = swipe.enabled,
+                enabled = swipe.enabled && enabled,
                 testTag = swipe.testTag,
                 action = swipePerform.action,
                 completion = swipePerform.completion,
@@ -224,7 +226,7 @@ fun TrayActionBar(
     TrayActionLayout(spacing = TrayMetrics.ActionGap, idealWidths = idealWidths, modifier = modifier) {
         ordered.forEach { action ->
             key(action.slot) {
-                TrayActionButton(action = action)
+                TrayActionButton(action = action, enabled = action.enabled && enabled)
             }
         }
     }
@@ -232,7 +234,7 @@ fun TrayActionBar(
 
 /** One capsule button of the bar, with the shake, red wash and announcement of its failure. */
 @Composable
-private fun TrayActionButton(action: TrayAction) {
+private fun TrayActionButton(action: TrayAction, enabled: Boolean) {
     val reducesMotion = rememberTrayReducesMotion()
     val haptics = LocalHapticFeedback.current
     val announcer = rememberTrayAnnouncer()
@@ -301,7 +303,7 @@ private fun TrayActionButton(action: TrayAction) {
             }
             .then(action.testTag?.let { Modifier.testTag(it) } ?: Modifier),
         style = action.buttonStyle,
-        enabled = action.enabled,
+        enabled = enabled,
         isLoading = action.isLoading,
         isSuccess = action.isSuccess,
         containerColor = containerColor,
