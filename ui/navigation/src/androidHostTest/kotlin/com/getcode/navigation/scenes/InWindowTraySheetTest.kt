@@ -241,7 +241,6 @@ class InWindowTraySheetTest {
         assertEquals(1, dismissals)
     }
 
-<<<<<<< HEAD
     private fun back(block: OnBackPressedDispatcher.() -> Unit) = composeTestRule.runOnUiThread { dispatcher.block() }
 
     private fun event(progress: Float) = BackEventCompat(0f, 0f, progress, BackEventCompat.EDGE_LEFT)
