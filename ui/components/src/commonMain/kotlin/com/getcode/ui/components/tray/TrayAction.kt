@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -256,15 +257,25 @@ private fun TrayActionButton(action: TrayAction) {
         isWashed = false
     }
 
-    val washAlpha by animateFloatAsState(
-        targetValue = if (isWashed) SwipeMetrics.FailureTint else 0f,
+    val washProgress by animateFloatAsState(
+        targetValue = if (isWashed) 1f else 0f,
         animationSpec = tween(SwipeMetrics.FailureTintFadeMillis, easing = EaseOut),
         label = "TrayAction failure wash",
     )
-    // The wash sits over the button's fill and under the label so the title keeps its contrast.
-    val baseFill = FlipcashButtonDefaults.colors(action.buttonStyle).containerColor
-    val containerColor = if (washAlpha > 0f) {
-        CodeTheme.colors.bannerError.copy(alpha = washAlpha).compositeOver(baseFill)
+    // The wash sits under the label so the title keeps its contrast. On a light-mode Primary
+    // capsule, `action` is near-black and 35% red over black reads as muddy brown, so wash to
+    // solid `bannerError` while keeping the white `textAction` label crisp throughout the fade.
+    val styleColors = FlipcashButtonDefaults.colors(action.buttonStyle)
+    val isLightPrimary = !CodeTheme.colors.isDark && action.role == TrayAction.Role.Primary
+    val washedFill = if (isLightPrimary) {
+        CodeTheme.colors.bannerError
+    } else {
+        CodeTheme.colors.bannerError
+            .copy(alpha = SwipeMetrics.FailureTint)
+            .compositeOver(styleColors.containerColor)
+    }
+    val containerColor = if (washProgress > 0f) {
+        lerp(styleColors.containerColor, washedFill, washProgress)
     } else {
         Color.Unspecified
     }
