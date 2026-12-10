@@ -28,12 +28,15 @@ import javax.inject.Singleton
  */
 @Singleton
 internal class SystemAccountBytes @Inject constructor(
-    @ApplicationContext context: Context,
+    @ApplicationContext private val context: Context,
     private val dispatchers: DispatcherProvider,
 ) : BlockStoreBytes {
 
     private val manager = AccountManager.get(context)
-    private val accountType = context.getString(R.string.flipcash_account_type)
+
+    // Read on first use, not at injection: a Robolectric graph without the app's resources
+    // (AndroidWiringTest) constructs this class but never calls it.
+    private val accountType by lazy { context.getString(R.string.flipcash_account_type) }
 
     override suspend fun read(): ByteArray? = call("read") {
         val account = account() ?: return@call ByteArray(0)
