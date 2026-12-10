@@ -327,6 +327,32 @@ class TraySheetSceneTest {
     }
 
     @Test
+    fun `the card's dismiss action reports that it did nothing mid-cycle`() {
+        var cycleDone = false
+        lateinit var startCycle: () -> Unit
+        showTray {
+            val cycle = assertNotNull(LocalTraySheetCycle.current)
+            val scope = rememberCoroutineScope()
+            startCycle = { scope.launch { cycle {}; cycleDone = true } }
+            Box(Modifier.fillMaxWidth().height(CardHeight).background(Color.Gray).testTag(CardTag))
+        }
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle { startCycle() }
+        composeTestRule.mainClock.advanceTimeBy(48)
+        val dismissAction = composeTestRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+            .fetchSemanticsNode().config[SemanticsActions.Dismiss].action!!
+        var handled: Boolean? = null
+        composeTestRule.runOnUiThread { handled = dismissAction() }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitUntil(5_000) { cycleDone }
+        composeTestRule.waitForIdle()
+
+        assertEquals(false, handled, "TalkBack was told a swallowed dismiss went through")
+        assertEquals(0, backCount)
+    }
+
+    @Test
     fun `a cycle cut short on its way down by the sheet presenting again still brings the next card up`() {
         val navigator = testNavigator(AppHome, DemoTray)
         var label by mutableStateOf("first")
