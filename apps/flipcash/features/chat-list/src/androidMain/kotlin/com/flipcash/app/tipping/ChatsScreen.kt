@@ -113,6 +113,7 @@ fun ChatsScreen() {
         },
         onOpenChat = { chat ->
             viewModel.endSearch()
+            viewModel.prepareOpen(chat.chatId)
             navigator.push(AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(chat.chatId)))
         },
         onOpenMessage = { chat, messageId ->
