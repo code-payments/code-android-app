@@ -65,7 +65,7 @@ internal actual fun TraySwipeControl(
     }
 
     // TrayStack holds a queue advance on this, so it can't lag a frame behind: the start is reported
-    // as the commit starts (see onConfirm), and the end as the composition that sees it applies.
+    // as the commit starts (see onClick), and the end as the composition that sees it applies.
     val actionRunning = commit.phase == SwipeCommit.Phase.Loading
     SideEffect { currentOnActionRunningChanged(actionRunning) }
 
