@@ -70,6 +70,19 @@ class ChatDraftStoreOrderingTest {
     }
 
     @Test
+    fun `a background write starts on the IO dispatcher, not the caller`() = runTest {
+        val store = store()
+
+        // The caller is the main thread closing a chat: encoding the reply target and reading the
+        // row belong after the hop to IO, not before it.
+        store.saveInBackground(chatId, draft("hi"))
+        coVerify(exactly = 0) { dataSource.get(any()) }
+
+        advanceUntilIdle()
+        assertEquals("hi", store.load(chatId)?.text)
+    }
+
+    @Test
     fun `an unchanged draft is not written again`() = runTest {
         val store = store()
 

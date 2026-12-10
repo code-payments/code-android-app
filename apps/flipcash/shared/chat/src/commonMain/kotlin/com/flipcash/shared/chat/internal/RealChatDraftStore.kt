@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -65,9 +66,13 @@ class RealChatDraftStore internal constructor(
 
     override fun saveInBackground(chatId: ChatId, snapshot: ChatDraftSnapshot) {
         // Undispatched so the lock is requested now, in call order, and not whenever the IO
-        // dispatcher gets to this coroutine.
+        // dispatcher gets to this coroutine. Once it's held, the yield moves the write itself (the
+        // reply target's encoding and the row read) off the caller, usually the main thread.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            writes.withLock { write(chatId.hex, snapshot) }
+            writes.withLock {
+                yield()
+                write(chatId.hex, snapshot)
+            }
         }
     }
 
