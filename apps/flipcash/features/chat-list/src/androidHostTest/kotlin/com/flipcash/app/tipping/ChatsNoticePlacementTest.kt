@@ -95,7 +95,7 @@ class ChatsNoticePlacementTest {
                         onOpenChat = {},
                         onMute = {},
                         onArchive = {},
-                        topBar = { collapse -> Box(Modifier.testTag("bar")) { ChatsTitleBar(collapsedFraction = collapse) } },
+                        topBar = { Box(Modifier.testTag("bar")) { ChatsTitleBar() } },
                         onSearchFocused = { searchStarts++ },
                         showsNotice = this.showsNotice,
                         notice = { Box(Modifier.fillMaxWidth().height(80.dp).testTag("notice")) },

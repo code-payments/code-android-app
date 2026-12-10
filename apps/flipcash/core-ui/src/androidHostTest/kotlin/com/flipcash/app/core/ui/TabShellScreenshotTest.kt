@@ -30,7 +30,8 @@ import com.flipcash.app.theme.internal.FlipcashLightColors
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
-import com.getcode.ui.components.LargeTitleTopAppBar
+import com.getcode.ui.components.TabLargeTitle
+import com.getcode.ui.components.TabTopAppBar
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -44,8 +45,8 @@ import kotlin.math.abs
 /**
  * The tab shell's chrome in both appearances, written to `build/screenshots/` to set beside iOS:
  * the floating tab bar on its tonal surface (classic, badged, and Group Money), and the M3 top app
- * bars (a pushed screen's, a sheet-style centred one, and a tab home's large title open and
- * collapsed). Key pixels are checked: the bar's capsule takes `backgroundSecondary`, and the top
+ * bars (a pushed screen's, a sheet-style centred one, and a tab home's pinned actions over its
+ * large title at rest). Key pixels are checked: the bar's capsule takes `backgroundSecondary`, and the top
  * app bars are transparent over the screen.
  *
  * Left at mdpi, so a dp is a pixel. The `_fontScale2` captures render both at twice the text size.
@@ -141,24 +142,17 @@ class TabShellScreenshotTest {
                     onBackIconClicked = {},
                     endContent = { AppBarDefaults.Share {} },
                 )
-                // A tab home's large title, open.
-                LargeTitleTopAppBar(
-                    modifier = Modifier.testTag(BAR),
-                    title = "Chat",
-                    actions = {
-                        AppBarDefaults.Add {}
-                        AppBarDefaults.Overflow {}
-                    },
-                )
-                // The same title collapsed, centred in the bar's row.
-                LargeTitleTopAppBar(
-                    title = "Chat",
-                    collapsedFraction = { 1f },
-                    actions = {
-                        AppBarDefaults.Add {}
-                        AppBarDefaults.Overflow {}
-                    },
-                )
+                // A tab home at rest: the pinned actions, with the list's large title row under
+                // them. Scrolled, the title leaves with the list and only the actions stay.
+                Box(modifier = Modifier.testTag(BAR)) {
+                    TabLargeTitle(title = "Chat")
+                    TabTopAppBar(
+                        actions = {
+                            AppBarDefaults.Add {}
+                            AppBarDefaults.Overflow {}
+                        },
+                    )
+                }
             }
         }
         // Between the large title and the actions, the bar draws nothing of its own.

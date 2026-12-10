@@ -47,12 +47,11 @@ fun WalletScreen(
             viewModel,
             tokenViewModel,
             money = money,
-            topBar = { titleCollapse ->
+            topBar = {
                 MoneyTitleBar(
                     profileAvatar = profileAvatar,
                     dispatchEvent = viewModel::dispatchEvent,
                     onProfileLongClick = onProfileLongClick,
-                    collapsedFraction = titleCollapse,
                 )
             },
         )

@@ -80,7 +80,7 @@ class MoneyAppreciationTest {
                     tokenState = tokenState,
                     dispatchEvent = {},
                     money = this.money,
-                    topBar = { collapse -> MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}, collapsedFraction = collapse) },
+                    topBar = { MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}) },
                 )
             }
         }

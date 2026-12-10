@@ -237,7 +237,7 @@ in `App.kt`, from the `SystemBarIconsState` MainActivity provides as `LocalSyste
 
 From PR 07:
 
-- **A screen's top bar is `AppBarWithTitle`; a tab home's is `LargeTitleTopAppBar`.** Don't build
+- **A screen's top bar is `AppBarWithTitle`; a tab home's is `TabTopAppBar`.** Don't build
   a `Row` of a back button and a `Text`. Controls in either bar are `AppBarDefaults` controls or
   `AppBarDefaults.IconAction`, not `CircularIconButton`. The public group profile (PR 14) is a
   transparent `AppBarWithTitle` over its cover, its controls in `LocalDarkColorScheme` while the
@@ -249,12 +249,13 @@ From PR 07:
   `CircularIconButton` glass and `glassNavigation` puts the back on the same glass, so both read
   on any photo; You's `ProfileBarButton` puts its close on its gear's glass the same way. Search
   and the scanner's gallery button are floating chrome, not bars.
-- **A large title needs its scroll behavior wired.** `rememberLargeTitleScrollBehavior()` goes in
-  the content composable, its `nestedScrollConnection` on the screen's `CodeScaffold` (a parent of
-  the list), and the bar gets the behavior through a `topBar: @Composable
-  (TopAppBarScrollBehavior) -> Unit` slot. A list that rests below its start passes `isAtRest`. A
-  screen that swaps the large bar out while the list stays (select mode) passes `canScroll`, or the
-  hidden title keeps taking the first part of every drag.
+- **A tab home's large title is the list's first item, not part of the bar.** `TabTopAppBar`
+  holds only the pinned controls (Groups' +, Money's avatar). `TabLargeTitle` goes first in the
+  list, which is padded by the bar's height less `TabTitleDefaults.RowHeight`, so at rest the title
+  sits in the bar's row on the 16 dp keyline and scrolls away with the list. There is no collapsed
+  or centred title. A full-height empty or loading item uses `fillParentMaxSizeBelowTabTitle()`, or
+  the list overflows by the title's row. A list with horizontal padding passes it as
+  `listHorizontalPadding` so the title still lands on the keyline.
 - **`contentPadding` on a bar is M3's:** its top and bottom add to the 64 dp. Pass horizontal
   padding only, or none.
 - **Bar geometry is M3's.** 64 dp, controls on 48 dp targets, glyphs on the 16 dp keyline

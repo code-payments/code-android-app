@@ -8,6 +8,7 @@ import com.flipcash.app.tipping.internal.components.SelectCircles
 import com.flipcash.app.tipping.internal.components.rememberSelectCircles
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.core.resources.Res
+import com.flipcash.core.resources.title_tabGroups
 import com.flipcash.core.resources.action_undo
 import com.flipcash.core.resources.content_description_archiveChat
 import com.flipcash.core.resources.content_description_archivedUnread
@@ -133,7 +134,9 @@ import com.flipcash.shared.chat.ui.ConversationReference
 import com.flipcash.shared.chat.ui.rememberIsMuted
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.TopScrollEdge
-import com.getcode.ui.components.rememberLargeTitleCollapse
+import com.getcode.ui.components.TabLargeTitle
+import com.getcode.ui.components.TabTitleDefaults
+import com.getcode.ui.components.fillParentMaxSizeBelowTabTitle
 import com.getcode.ui.components.SwipeAction
 import com.getcode.ui.components.SwipeActionRow
 import com.getcode.ui.components.SwipeRevealGroup
@@ -145,8 +148,8 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
 /**
- * The "Chats" root tab: tip DMs and groups under the standard centred screen title, with no dismiss
- * affordance (the root nav bar is the chrome). The tip card lives on the "You" tab.
+ * The "Chats" root tab: tip DMs and groups under a large title that scrolls with them, with no
+ * dismiss affordance (the root nav bar is the chrome). The tip card lives on the "You" tab.
  */
 @Composable
 fun ChatsScreenContent(
@@ -155,8 +158,9 @@ fun ChatsScreenContent(
     onOpenChat: (ConversationReference) -> Unit,
     onMute: (ConversationReference) -> Unit,
     onArchive: (ConversationReference) -> Unit,
-    // The tab's title bar, handed how far its title has collapsed, 0 to 1 (see ChatsTitleBar).
-    topBar: @Composable (collapsedFraction: () -> Float) -> Unit,
+    // The tab's pinned bar: Add, or select mode's bar (see ChatsTitleBar). The title is the list's
+    // first row, not part of the bar.
+    topBar: @Composable () -> Unit,
     // The leading swipe: Mark as Read or Mark as Unread, whichever the row offers.
     onToggleRead: (ConversationReference) -> Unit = {},
     // Select mode: a long press (with that chat) or Select Chats (with none) starts it.
@@ -240,11 +244,6 @@ fun ChatsScreenContent(
     val searchingNow by rememberUpdatedState(searching)
     val fieldOverlaid by remember { derivedStateOf { engaged || searchingNow || motion.rise.value > 0f } }
 
-    // The large title shrinks into the bar's centre as the list scrolls into its rows and grows
-    // back at the list's top, following the list's position. iOS keeps its tab title large; the
-    // collapse is Android's.
-    val titleCollapse = rememberLargeTitleCollapse(mainListState)
-
     Box(Modifier.fillMaxSize()) {
         CodeScaffold(
             // The list runs the full height and passes under the title bar, where it blurs into the bar
@@ -257,7 +256,7 @@ fun ChatsScreenContent(
                     Modifier
                         .graphicsLayer { alpha = motion.barAlpha.value }
                         .then(if (searching) Modifier.inert() else Modifier)
-                ) { topBar(titleCollapse) }
+                ) { topBar() }
             },
             bottomBar = bottomBar,
         ) { barPadding ->
@@ -297,9 +296,11 @@ fun ChatsScreenContent(
                         state = mainListState,
                         contentPadding = PaddingValues(
                             // The bar's height as content padding rather than as a layout inset: the viewport
-                            // runs the full height and rows scroll under the bar, but at rest the first item
-                            // still sits clear of it. The field's own room is the `field_slot` item below.
-                            top = barPadding.calculateTopPadding(),
+                            // runs the full height and rows scroll under the bar. The title row starts in
+                            // the bar's own row, beside Add, so at rest the rows below it sit clear of the bar.
+                            // The field's own room is the `field_slot` item below the title.
+                            top = (barPadding.calculateTopPadding() - TabTitleDefaults.RowHeight)
+                                .coerceAtLeast(0.dp),
                             // Clears the hoisted tab bar, or in select mode (which hides it) the actions
                             // bar in its place: keeps the last row reachable. Both paddings are measured
                             // out of `fillParentMaxSize`, so the empty states stay centered in the space
@@ -307,8 +308,36 @@ fun ChatsScreenContent(
                             bottom = tabBarPadding + barPadding.calculateBottomPadding(),
                         ),
                     ) {
-                        // The field, the list's first row: above the notice and the Archived row. Browsing it
-                        // is this pill. Once the real field is over it (see `fieldOverlaid`) the pill is only
+                        // The tab's large title scrolls with the rows; only Add stays pinned. Select mode's
+                        // bar takes its place, so it fades out there, keeping its row so the chats hold still.
+                        // A search closes its row as it does the notice's, following the field's rise, so
+                        // the field below it docks under the status bar as it did with the title in the bar.
+                        item(key = "title", contentType = "title") {
+                            Box(
+                                Modifier
+                                    .clipToBounds()
+                                    .layout { measurable, constraints ->
+                                        val placeable = measurable.measure(
+                                            constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
+                                        )
+                                        val open = (1f - motion.rise.value).coerceIn(0f, 1f)
+                                        layout(placeable.width, (placeable.height * open).roundToInt()) {
+                                            placeable.place(0, 0)
+                                        }
+                                    }
+                                    .graphicsLayer { alpha = (1f - motion.rise.value).coerceIn(0f, 1f) }
+                                    .then(if (searching) Modifier.clearAndSetSemantics { } else Modifier),
+                            ) {
+                                TabLargeTitle(
+                                    title = stringResource(Res.string.title_tabGroups),
+                                    titleTestTag = "chat_list_title",
+                                    visible = !state.isSelecting,
+                                )
+                            }
+                        }
+
+                        // The field, the list's first row under the title: above the notice and the Archived
+                        // row. Browsing it is this pill. Once the real field is over it (see `fieldOverlaid`) the pill is only
                         // the room the field takes.
                         item(key = FIELD_SLOT_KEY, contentType = "field_slot") {
                             if (showsField) {
@@ -378,17 +407,17 @@ fun ChatsScreenContent(
                             // A full-height spacer: with only an empty Archived slot the content is shorter
                             // than the viewport.
                             !chats.isLoaded() -> item(key = "loading") {
-                                Spacer(Modifier.fillParentMaxSize())
+                                Spacer(fillParentMaxSizeBelowTabTitle())
                             }
                             // The empty states fade like the rows do, so an archive that empties the
                             // list doesn't drop the message on top of rows still fading out.
                             state.hasNoChatsAtAll -> item(key = "empty") {
                                 NoChatsYet(
-                                    Modifier.animateItem().fillParentMaxSize()
+                                    Modifier.animateItem().then(fillParentMaxSizeBelowTabTitle())
                                 )
                             }
                             state.visibleChats.isEmpty() -> item(key = "empty_archived") {
-                                AllChatsArchived(Modifier.animateItem().fillParentMaxSize())
+                                AllChatsArchived(Modifier.animateItem().then(fillParentMaxSizeBelowTabTitle()))
                             }
                             else -> tipChatItems(
                                 chats = state.visibleChats,
