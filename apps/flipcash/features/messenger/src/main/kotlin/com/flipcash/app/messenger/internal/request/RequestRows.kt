@@ -6,6 +6,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.models.paymentrequest.Split
+import com.flipcash.shared.chat.SealedTitle
 import com.flipcash.shared.chat.models.ChatListItem
 import com.flipcash.shared.chat.models.SeparatorConfig
 import com.getcode.opencode.model.core.ID
@@ -37,20 +38,53 @@ internal fun Split.paidFractionAfterPayment(payer: ID?, sentAt: Instant): Float 
     return paidFractionAsOf(paidAt, payer)
 }
 
-/** A change to a request that posts no message, at the time it happened. */
+/** A change to a request that posts no message, at the time it happened, and the title its row reads. */
 internal sealed interface RequestEvent {
     val request: PaymentRequest
     val at: Instant
+    val title: RowTitle
 
-    data class MarkedPaid(override val request: PaymentRequest, val userId: ID, override val at: Instant) : RequestEvent
-    data class Closed(override val request: PaymentRequest, override val at: Instant) : RequestEvent
+    data class MarkedPaid(
+        override val request: PaymentRequest,
+        val userId: ID,
+        override val at: Instant,
+        override val title: RowTitle,
+    ) : RequestEvent
+
+    data class Closed(override val request: PaymentRequest, override val at: Instant, override val title: RowTitle) : RequestEvent
 }
 
-/** The title of a request this chat can show rows for, or null: another chat's, unsupported or unopened. */
-internal fun PaymentRequest.rowTitle(chatId: ChatId): String? {
+/** What a request's row draws for its title. */
+internal sealed interface RowTitle {
+    data class Shown(val text: String) : RowTitle
+
+    /** Sealed until the chat's key opens it: [placeholder] is drawn redacted in its place. */
+    data class Redacted(val placeholder: String) : RowTitle
+
+    /** The title failed to open after the row was placed: the row stays, reading without it. */
+    data object Untitled : RowTitle
+}
+
+/**
+ * The title of a request this chat can show rows for, or null: another chat's, in an unknown
+ * scheme, or one that failed to open before any row of it was placed.
+ *
+ * [placedUntitled] holds the requests placed while sealed. One of them whose text then fails to open
+ * keeps its rows, untitled, so a row the viewer saw doesn't vanish.
+ */
+internal fun PaymentRequest.rowTitle(chatId: ChatId, placedUntitled: Set<ID> = emptySet()): RowTitle? {
     val kind = kind as? PaymentRequest.Kind.GroupSplit ?: return null
     if (kind.chatId != chatId) return null
-    return (kind.split.text as? PaymentRequestText.Plain)?.title
+    return when (val text = kind.split.text) {
+        is PaymentRequestText.Plain -> RowTitle.Shown(text.title)
+        is PaymentRequestText.Encrypted ->
+            if (text.scheme == PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305) {
+                RowTitle.Redacted(SealedTitle.placeholderFor(this) ?: SealedTitle.FILLER)
+            } else {
+                null
+            }
+        PaymentRequestText.Undecryptable -> RowTitle.Untitled.takeIf { id in placedUntitled }
+    }
 }
 
 /**
@@ -59,15 +93,24 @@ internal fun PaymentRequest.rowTitle(chatId: ChatId): String? {
  * Reads the status as the server sent it: a request that expired by the clock, or completed, has no
  * closed row. A share the creator marked and the member then paid reads `Payment`, so its mark is
  * gone and the payment's own message draws the row.
+ *
+ * A sealed request's rows are placed with the title redacted, and its id joins [placedUntitled], so
+ * they stay, untitled, if its text then fails to open.
  */
-internal fun requestEvents(requests: Collection<PaymentRequest>, chatId: ChatId): List<RequestEvent> =
-    requests.filter { it.rowTitle(chatId) != null }.flatMap { request ->
+internal fun requestEvents(
+    requests: Collection<PaymentRequest>,
+    chatId: ChatId,
+    placedUntitled: MutableSet<ID> = mutableSetOf(),
+): List<RequestEvent> =
+    requests.flatMap { request ->
+        val title = request.rowTitle(chatId, placedUntitled) ?: return@flatMap emptyList()
+        if (title is RowTitle.Redacted) placedUntitled += request.id
         val marks = request.split?.shares.orEmpty().mapNotNull { share ->
             share.paid?.takeIf { it.how == PaidShare.How.Manual }
-                ?.let { RequestEvent.MarkedPaid(request, share.userId, it.paidAt) }
+                ?.let { RequestEvent.MarkedPaid(request, share.userId, it.paidAt, title) }
         }
         val closed = request.closedAt?.takeIf { request.status == PaymentRequestStatus.Closed }
-            ?.let { RequestEvent.Closed(request, it) }
+            ?.let { RequestEvent.Closed(request, it, title) }
         marks + listOfNotNull(closed)
     }.sortedByDescending { it.at }
 
@@ -109,10 +152,11 @@ internal fun List<RequestEvent>.toNotices(
             last.request.id == event.request.id && !config.shouldSeparate(last.at, event.at)
         if (run != null && joins) run += event else runs += mutableListOf(event)
     }
-    return runs.mapNotNull { run ->
+    return runs.map { run ->
         val head = run.first()
         val request = head.request
-        val title = request.rowTitle(chatId) ?: return@mapNotNull null
+        val title = (head.title as? RowTitle.Shown)?.text
+        val sealedTitle = (head.title as? RowTitle.Redacted)?.placeholder
         val creatorName = if (request.creator == viewerId) null else nameOf(request.creator)
         when (head) {
             is RequestEvent.Closed -> ChatListItem.RequestNotice(
@@ -123,6 +167,7 @@ internal fun List<RequestEvent>.toNotices(
                 creatorName = creatorName,
                 title = title,
                 above = above,
+                sealedTitle = sealedTitle,
             )
             is RequestEvent.MarkedPaid -> ChatListItem.RequestNotice(
                 key = "request-marked-${keyOf(request.id)}-${keyOf(head.userId)}",
@@ -137,6 +182,7 @@ internal fun List<RequestEvent>.toNotices(
                 creatorName = creatorName,
                 title = title,
                 above = above,
+                sealedTitle = sealedTitle,
             )
         }
     }

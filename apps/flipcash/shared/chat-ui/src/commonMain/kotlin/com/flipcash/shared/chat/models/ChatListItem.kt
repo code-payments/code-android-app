@@ -122,6 +122,9 @@ sealed interface ChatListItem {
      *
      * @param creatorName null when the viewer is the creator ("You marked", "You closed").
      * @param key unique per request and event; a collapsed run of marks keys on its newest.
+     * @param title null while the chat's key hasn't opened the title, or once it has failed to.
+     * @param sealedTitle the placeholder the row redacts in the title's place while it is sealed;
+     *   null once the title is known, and for a row whose title failed to open, which reads untitled.
      */
     data class RequestNotice(
         val key: String,
@@ -129,8 +132,9 @@ sealed interface ChatListItem {
         val timestamp: Instant,
         val kind: Kind,
         val creatorName: String?,
-        val title: String,
+        val title: String?,
         val above: TranscriptMessage? = null,
+        val sealedTitle: String? = null,
     ) : ChatListItem {
         sealed interface Kind {
             /**

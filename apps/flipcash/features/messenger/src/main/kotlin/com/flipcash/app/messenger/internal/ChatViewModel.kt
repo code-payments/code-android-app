@@ -2051,7 +2051,10 @@ internal class ChatViewModel @AssistedInject constructor(
             val events = if (direct) {
                 flowOf(emptyList<RequestEvent>())
             } else {
-                paymentRequests.inChat(chatId).map { requestEvents(it, chatId) }.distinctUntilChanged()
+                // Requests placed while sealed, for this visit to the chat: one whose title then fails to
+                // open keeps its rows, untitled. iOS keeps this per process.
+                val placedUntitled = mutableSetOf<ID>()
+                paymentRequests.inChat(chatId).map { requestEvents(it, chatId, placedUntitled) }.distinctUntilChanged()
             }
             combine(events, senderProfiles) { events, profiles -> RequestNoticeInputs(chatId, events, profiles) }
         }

@@ -9,6 +9,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.models.paymentrequest.Share
 import com.flipcash.services.models.paymentrequest.Split
 import com.flipcash.shared.chat.RequestCardState
+import com.flipcash.shared.chat.SealedTitle
 import com.flipcash.shared.chat.requestCardState
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -80,5 +81,26 @@ class ShareRowDetailTest {
     fun `a row whose request can't be shown has neither`() {
         assertNull(shareRowDetail(null, payer, t0).title)
         assertNull(shareRowDetail(null, payer, t0).progress)
+    }
+
+    @Test
+    fun `a sealed split's payment row keeps its ring and redacts its title`() {
+        val sealed = request(
+            PaymentRequest.Kind.GroupSplit(
+                chatId = chat,
+                split = Split(
+                    PaymentRequestText.Encrypted(PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305, ByteArray(24), ByteArray(2 + 11 + 16)),
+                    CurrencyCode.USD,
+                    Instant.fromEpochSeconds(1_800_000_000),
+                    listOf(Share(payer, ten, null)),
+                ),
+            ),
+        )
+        val state = requestCardState(sealed, false, chat, creator, collections = true)
+        assertIs<RequestCardState.AwaitingSeal>(state)
+        val detail = shareRowDetail(state, payer, t0)
+        assertNull(detail.title)
+        assertEquals(SealedTitle.placeholder(11), detail.sealedTitle)
+        assertNotNull(detail.progress)
     }
 }
