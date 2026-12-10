@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,6 +26,7 @@ import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.withSeparators
 import com.flipcash.app.theme.FlipcashPreview
+import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatType
@@ -170,12 +173,15 @@ class GroupReadyGroupMoneyInviteSpec {
         composeRule.setContent {
             CompositionLocalProvider(LocalNavBarShell provides shell) {
                 FlipcashPreview(showBackground = true) {
-                    UserControlBottomBar(
-                        state = chatState(memberCount = 1L),
-                        hazeState = HazeState(),
-                        onAction = {},
-                        dispatch = {},
-                    )
+                    // FlipcashPreview is always dark; follow the `+night` qualifier instead.
+                    FlipcashTheme(darkTheme = isSystemInDarkTheme()) {
+                        UserControlBottomBar(
+                            state = chatState(memberCount = 1L),
+                            hazeState = HazeState(),
+                            onAction = {},
+                            dispatch = {},
+                        )
+                    }
                 }
             }
         }
@@ -193,12 +199,19 @@ class GroupReadyGroupMoneyInviteSpec {
     }
 
     @Test
-    fun `group money $ button wears the Groups +'s accent`() {
+    fun `group money $ button wears the Groups +'s accent`() = assertDollarWearsAccent(dark = false)
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun `group money $ button wears the Groups +'s accent in dark`() = assertDollarWearsAccent(dark = true)
+
+    private fun assertDollarWearsAccent(dark: Boolean) {
         showComposer(NavBarShell.GroupMoney)
 
-        // The Groups tab's + (ChatsAddAction) fills with rememberDynamicAccent: the wallpaper
-        // scheme's primary, with onPrimary on top. The $ must resolve to the same pair.
-        val scheme = dynamicDarkColorScheme(composeRule.activity)
+        // The Groups tab's + (ChatsAddAction) fills with rememberDynamicAccent: the primary of the
+        // wallpaper scheme for the current appearance, with onPrimary on top. The $ must resolve to
+        // the same pair.
+        val scheme = if (dark) dynamicDarkColorScheme(composeRule.activity) else dynamicLightColorScheme(composeRule.activity)
         val accent = scheme.primary.toArgb()
         val onAccent = scheme.onPrimary.toArgb()
 
