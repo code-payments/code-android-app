@@ -39,6 +39,7 @@ import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.TabLargeTitle
+import com.getcode.ui.components.TabTitleDefaults
 import com.getcode.ui.components.TabTopAppBar
 import org.junit.Rule
 import org.junit.Test
@@ -101,10 +102,10 @@ class MoneyTitlePositionTest {
         ),
     )
 
-    /** Where the chat list rests its title row: under the status bar, in the bar's own row. */
+    /** Where the chat list rests its title row: in the bar's own row, its top space under the status bar. */
     @androidx.compose.runtime.Composable
     private fun GroupsTitleRow(title: String) {
-        Box(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+        Box(Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(top = TabTitleDefaults.TopSpace)) {
             TabLargeTitle(title = title)
         }
     }

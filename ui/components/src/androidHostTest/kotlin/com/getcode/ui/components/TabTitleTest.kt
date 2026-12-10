@@ -141,6 +141,16 @@ class TabTitleTest {
     }
 
     @Test
+    fun `the row sits below the status bar and the action's circle is on the keyline`() {
+        setTab()
+        val action = action()
+        // The harness has no status bar, so the row starts at TopSpace.
+        assertNear(TabTitleDefaults.TopSpace + TabTitleDefaults.RowHeight / 2, action.centreY(), "action's centre")
+        // A 48dp IconButton draws its 40dp circle 4dp in from its end.
+        assertNear(16.dp, SCREEN_WIDTH - (action.right - 4.dp), "circle's inset from the screen's end")
+    }
+
+    @Test
     fun `part-way, the title moves with the list at its full size`() {
         setTab()
         val open = title()
@@ -230,6 +240,7 @@ class TabTitleTest {
         const val BAR = "bar"
         const val LIST = "list"
         const val ROW = 56
+        val SCREEN_WIDTH = 400.dp
         // The title, then the empty notice and archive rows.
         const val LEADING_ROWS = 3
     }

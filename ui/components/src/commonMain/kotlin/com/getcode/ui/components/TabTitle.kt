@@ -33,8 +33,10 @@ import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
 
 /**
- * A tab home's top bar: only its [actions], at the end of a [TabTitleDefaults.RowHeight] row under
- * the status bar. The tab's title is not in the bar but in the list under it ([TabLargeTitle]), so
+ * A tab home's top bar: only its [actions], at the end of a [TabTitleDefaults.RowHeight] row
+ * [TabTitleDefaults.TopSpace] under the status bar. The actions' end padding puts a 40dp control
+ * circle on the 16dp keyline, where iOS draws its trailing bar button, rather than M3's 4dp slot
+ * padding, which leaves the circle 8dp from the edge. The tab's title is not in the bar but in the list under it ([TabLargeTitle]), so
  * it scrolls away with the list while the actions stay put.
  *
  * The bar is transparent: a list passing under it shows through, and the screen's TopScrollEdge
@@ -51,6 +53,7 @@ fun TabTopAppBar(
             modifier = modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(top = TabTitleDefaults.TopSpace)
                 .height(TabTitleDefaults.RowHeight)
                 .padding(end = ActionsEndPadding),
             horizontalArrangement = Arrangement.End,
@@ -126,10 +129,16 @@ object TabTitleDefaults {
     /** The bar's row under the status bar, and the title's row in the list: M3's small bar height. */
     val RowHeight: Dp = 64.dp
 
+    /**
+     * Space between the status bar and the bar's row, so the title and actions sit as far below the
+     * status bar's text as iOS's do.
+     */
+    val TopSpace: Dp = 8.dp
+
     /** Where the title starts from the screen's edge. */
     val Keyline: Dp = 16.dp
 
-    /** What one 48dp action takes at the bar's end, with the bar's 4dp end padding. */
+    /** What one 48dp action takes at the bar's end, with the bar's end padding. */
     val TrailingSpaceBesideAction: Dp = 48.dp + ActionsEndPadding
 }
 
@@ -147,4 +156,5 @@ private fun Modifier.bleedHorizontally(padding: Dp): Modifier =
         layout(placeable.width - 2 * extra, placeable.height) { placeable.placeRelative(-extra, 0) }
     }
 
-private val ActionsEndPadding = 4.dp
+// A 48dp IconButton draws its 40dp circle 4dp in from its edge, so 12dp puts the circle on 16dp.
+private val ActionsEndPadding = 12.dp
