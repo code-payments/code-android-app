@@ -135,6 +135,7 @@ import com.flipcash.shared.chat.ui.rememberIsMuted
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.TopScrollEdge
 import com.getcode.ui.components.TabLargeTitle
+import com.getcode.ui.components.TabTitleDefaults
 import com.getcode.ui.components.fillParentMaxSizeBelowTabTitle
 import com.getcode.ui.components.SwipeAction
 import com.getcode.ui.components.SwipeActionRow
@@ -232,7 +233,7 @@ fun ChatsScreenContent(
         else -> with(density) { fieldBlockPx.toDp() }
     }
     val statusInsets = WindowInsets.statusBars
-    var barTop by remember { mutableStateOf(0.dp) }
+    var contentTop by remember { mutableStateOf(0.dp) }
     // Browsing, the field is a row of the list: a pill that scrolls and blurs under the title bar as
     // the others do. A tap composes the real field over it, which takes the cursor and the keyboard
     // and docks; the pill stays in the list, unseen, to keep its room until the field is back at rest.
@@ -260,7 +261,9 @@ fun ChatsScreenContent(
             bottomBar = bottomBar,
         ) { barPadding ->
             // The field is drawn above the scaffold (see below), so it needs the bar's height from in here.
-            SideEffect { barTop = barPadding.calculateTopPadding() }
+            // The list's content starts in the bar's own row, where the title rests beside Add.
+            val listTop = (barPadding.calculateTopPadding() - TabTitleDefaults.RowHeight).coerceAtLeast(0.dp)
+            SideEffect { contentTop = listTop }
             val circles = rememberSelectCircles(state.selection)
             Box(modifier = Modifier.fillMaxSize()) {
                 // Both lists sit in one box that the search lifts by the distance the field travels
@@ -271,7 +274,7 @@ fun ChatsScreenContent(
                         .imePadding()
                         .layout { measurable, constraints ->
                             val lift = (
-                                (barPadding.calculateTopPadding().roundToPx() - statusInsets.getTop(this)) *
+                                (listTop.roundToPx() - statusInsets.getTop(this)) *
                                     motion.rise.value
                                 ).roundToInt().coerceAtLeast(0)
                             val height = constraints.maxHeight + lift
@@ -295,10 +298,10 @@ fun ChatsScreenContent(
                         state = mainListState,
                         contentPadding = PaddingValues(
                             // The bar's height as content padding rather than as a layout inset: the viewport
-                            // runs the full height and rows scroll under the bar. The title row rests under
-                            // the bar's row, where M3's large flexible bar draws its open title. The field's
-                            // own room is the `field_slot` item below the title.
-                            top = barPadding.calculateTopPadding(),
+                            // runs the full height and rows scroll under the bar. The title row starts in
+                            // the bar's own row, beside Add, so at rest the rows below it sit clear of the bar.
+                            // The field's own room is the `field_slot` item below the title.
+                            top = listTop,
                             // Clears the hoisted tab bar, or in select mode (which hides it) the actions
                             // bar in its place: keeps the last row reachable. Both paddings are measured
                             // out of `fillParentMaxSize`, so the empty states stay centered in the space
@@ -493,11 +496,11 @@ fun ChatsScreenContent(
                 focusOnEntry = engaged,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset { IntOffset(0, fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx).top.roundToInt()) }
+                    .offset { IntOffset(0, fieldPlacement(mainListState, contentTop, statusInsets, motion, fieldBlockPx).top.roundToInt()) }
                     // Coming down from a scrolled list the field passes the title bar: nothing of it is
                     // drawn, or takes a touch, above the bar until the bar has faded out.
                     .graphicsLayer {
-                        val placed = fieldPlacement(mainListState, barTop, statusInsets, motion, fieldBlockPx)
+                        val placed = fieldPlacement(mainListState, contentTop, statusInsets, motion, fieldBlockPx)
                         clip = true
                         shape = BelowTopEdge((placed.clipTop - placed.top).coerceAtLeast(0f))
                     },
@@ -512,7 +515,7 @@ fun ChatsScreenContent(
  */
 private fun Density.fieldPlacement(
     listState: LazyListState,
-    barTop: Dp,
+    contentTop: Dp,
     statusInsets: WindowInsets,
     motion: GroupSearchMotionState,
     fieldBlockPx: Int,
@@ -521,7 +524,7 @@ private fun Density.fieldPlacement(
     // Out of sight: past the slot (index 1, under the title) it is just above the list.
     val slotOffset = slot?.offset ?: if (listState.firstVisibleItemIndex > 0) -fieldBlockPx else 0
     return groupSearchFieldPlacement(
-        rest = barTop.roundToPx().toFloat(),
+        rest = contentTop.roundToPx().toFloat(),
         docked = statusInsets.getTop(this).toFloat(),
         rise = motion.rise.value,
         slotOffset = slotOffset.toFloat(),

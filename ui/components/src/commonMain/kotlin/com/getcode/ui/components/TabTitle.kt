@@ -33,13 +33,13 @@ import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
 
 /**
- * A tab home's top bar: only its [actions], at the end of a [TabTitleDefaults.BarRowHeight] row
- * under the status bar. The tab's title is not in the bar but in the list under it
- * ([TabLargeTitle]), so it scrolls away with the list while the actions stay put.
+ * A tab home's top bar: only its [actions], at the end of a [TabTitleDefaults.RowHeight] row under
+ * the status bar. The tab's title is not in the bar but in the list under it ([TabLargeTitle]), so
+ * it scrolls away with the list while the actions stay put.
  *
  * The bar is transparent: a list passing under it shows through, and the screen's TopScrollEdge
- * blurs it there. Pad the list by the bar's full height, so the title row comes to rest under the
- * bar's row, where M3's large flexible bar draws its open title.
+ * blurs it there. Pad the list by the bar's height less [TabTitleDefaults.RowHeight], so the title
+ * row comes to rest in the bar's row, beside the actions.
  */
 @Composable
 fun TabTopAppBar(
@@ -51,7 +51,7 @@ fun TabTopAppBar(
             modifier = modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .height(TabTitleDefaults.BarRowHeight)
+                .height(TabTitleDefaults.RowHeight)
                 .padding(end = ActionsEndPadding),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
@@ -62,16 +62,16 @@ fun TabTopAppBar(
 
 /**
  * A tab home's large title, drawn as the first row of the tab's list so it scrolls up and out with
- * the list and is back in place whenever the list is at its top. At rest it sits under
- * [TabTopAppBar]'s row as M3's large flexible bar draws its open title: a
- * [TabTitleDefaults.TitleRowHeight] row with the text at its top on the 16dp keyline.
+ * the list and is back in place whenever the list is at its top. The row is as tall as
+ * [TabTopAppBar]'s, so at rest the title reads from the 16dp keyline, centred on the bar's actions.
  *
- * The style is that bar's open title, `displaySmall` (36sp), in SemiBold, the family's heaviest
- * weight, where iOS draws its tab titles Bold. A larger font scale grows the row rather than
- * clipping the title.
+ * The style is M3's large flexible bar's open title, `displaySmall` (36sp), in SemiBold, the family's
+ * heaviest weight, where iOS draws its tab titles Bold. Its 44sp line fits the 64dp row.
  *
  * @param listHorizontalPadding The list's own start and end content padding. The row reaches
  * through it, so the title stays on the screen's keyline in a padded list.
+ * @param trailingSpace Room kept clear at the end for the bar's actions, so a long title ellipsizes
+ * before them rather than running under them.
  * @param visible False fades the title out but keeps its row, so the rows below don't move: the
  * chat list's select mode, whose bar takes the title's place.
  */
@@ -81,19 +81,16 @@ fun TabLargeTitle(
     modifier: Modifier = Modifier,
     titleTestTag: String? = null,
     listHorizontalPadding: Dp = 0.dp,
+    trailingSpace: Dp = TabTitleDefaults.TrailingSpaceBesideAction,
     visible: Boolean = true,
 ) {
     Box(
         modifier = modifier
             .bleedHorizontally(listHorizontalPadding)
             .fillMaxWidth()
-            .heightIn(min = TabTitleDefaults.TitleRowHeight)
-            .padding(
-                start = TabTitleDefaults.Keyline,
-                end = TabTitleDefaults.TitleEndPadding,
-                bottom = TabTitleDefaults.TitleBottomPadding,
-            ),
-        contentAlignment = Alignment.TopStart,
+            .heightIn(min = TabTitleDefaults.RowHeight)
+            .padding(start = TabTitleDefaults.Keyline, end = trailingSpace),
+        contentAlignment = Alignment.CenterStart,
     ) {
         AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
             Text(
@@ -119,31 +116,21 @@ fun LazyItemScope.fillParentMaxSizeBelowTabTitle(): Modifier =
     Modifier
         .fillParentMaxSize()
         .layout { measurable, constraints ->
-            val height = (constraints.maxHeight - TabTitleDefaults.TitleRowHeight.roundToPx())
+            val height = (constraints.maxHeight - TabTitleDefaults.RowHeight.roundToPx())
                 .coerceAtLeast(0)
             val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
             layout(placeable.width, height) { placeable.place(0, 0) }
         }
 
-/**
- * The tab title's geometry, M3's large flexible top app bar's at rest (no subtitle): a 64dp row of
- * controls over a 56dp row for the open title, 120dp in all.
- */
 object TabTitleDefaults {
-    /** The bar's row under the status bar: M3's collapsed (small) bar height. */
-    val BarRowHeight: Dp = 64.dp
-
-    /** The title's row in the list: M3's open bar height (120dp) less its [BarRowHeight]. */
-    val TitleRowHeight: Dp = 56.dp
+    /** The bar's row under the status bar, and the title's row in the list: M3's small bar height. */
+    val RowHeight: Dp = 64.dp
 
     /** Where the title starts from the screen's edge. */
     val Keyline: Dp = 16.dp
 
-    /** Where a long title ellipsizes from the screen's end, as M3's open title does. */
-    val TitleEndPadding: Dp = 8.dp
-
-    /** Under the title's 44sp line, the rest of its [TitleRowHeight]. */
-    val TitleBottomPadding: Dp = 12.dp
+    /** What one 48dp action takes at the bar's end, with the bar's 4dp end padding. */
+    val TrailingSpaceBesideAction: Dp = 48.dp + ActionsEndPadding
 }
 
 /** Widens a row by [padding] on each side and shifts it back, so it spans its parent's padding. */

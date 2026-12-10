@@ -19,7 +19,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -40,7 +39,6 @@ import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.TabLargeTitle
-import com.getcode.ui.components.TabTitleDefaults
 import com.getcode.ui.components.TabTopAppBar
 import org.junit.Rule
 import org.junit.Test
@@ -54,7 +52,7 @@ import kotlin.time.Instant
 /**
  * Under Group Money, Groups and Money sit side by side in the nav bar, so switching tabs must leave
  * the title where it is. The Groups tab's bar and title row (the title as the first row of a list
- * padded by the bar's height) are drawn over the Money tab, both filling the same root,
+ * padded by the bar less the title's row) are drawn over the Money tab, both filling the same root,
  * and the two titles and end controls are compared where they land.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -103,10 +101,10 @@ class MoneyTitlePositionTest {
         ),
     )
 
-    /** Where the chat list rests its title row: under the status bar and the bar's row. */
+    /** Where the chat list rests its title row: under the status bar, in the bar's own row. */
     @androidx.compose.runtime.Composable
     private fun GroupsTitleRow(title: String) {
-        Box(Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(top = TabTitleDefaults.BarRowHeight)) {
+        Box(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
             TabLargeTitle(title = title)
         }
     }
@@ -174,23 +172,17 @@ class MoneyTitlePositionTest {
 
     private val DpRect.centerY get() = (top + bottom) / 2
 
-    /** The bar's bottom: its row is centred on the [avatar]. */
-    private fun barBottom(avatar: DpRect) = avatar.centerY + TabTitleDefaults.BarRowHeight / 2
-
     @Test
-    fun `at rest the Money title is on the keyline, under the avatar's row, at M3's open size`() {
+    fun `at rest the Money title is on the keyline, centred on the avatar`() {
         setTabs()
 
-        val node = composeRule.onNodeWithTag("money_title")
-        val title = node.getBoundsInRoot()
+        val title = composeRule.onNodeWithTag("money_title").getBoundsInRoot()
         val avatar = composeRule.onNodeWithTag("money_profile").getBoundsInRoot()
         val seen = "title $title, avatar $avatar"
         // The list is padded by the theme's inset; the title row reaches through it to M3's keyline.
         assertEquals(16f, title.left.value, 0.5f, "start, $seen")
-        assertEquals(barBottom(avatar).value, title.top.value, 0.5f, "top at the bar's bottom, $seen")
-        // M3's large flexible bar's open title, as code/cash's LargeTitleTopAppBar draws it.
-        assertEquals(36.sp, node.textStyle().fontSize, "font size")
-        assertEquals(44.sp, node.textStyle().lineHeight, "line height")
+        assertEquals(avatar.centerY.value, title.centerY.value, 0.5f, "centre y, $seen")
+        assertTrue(title.right <= avatar.left, "title clear of the avatar, $seen")
     }
 
     @Test
@@ -219,8 +211,8 @@ class MoneyTitlePositionTest {
         assertEquals(avatarAtRest, composeRule.onNodeWithTag("money_profile").getBoundsInRoot(), "avatar, back at the top")
     }
 
-    // Robolectric draws no status bar, so the list's top padding (the bar's height) is otherwise
-    // just the bar's row. A bar 24dp taller stands in for one, so the loading title's padding and
+    // Robolectric draws no status bar, so the list's top padding (the bar's height less the title's
+    // row) is otherwise zero. A bar 24dp taller stands in for one, so the loading title's padding and
     // the loaded list's are both exercised.
     @Test
     fun `under a status bar the loading title sits where the loaded one does`() {
@@ -254,7 +246,7 @@ class MoneyTitlePositionTest {
         val title = composeRule.onNodeWithTag("money_title").getBoundsInRoot()
 
         assertEquals(loading, title, "title, loading then loaded")
-        assertEquals(barBottom(avatar).value, title.top.value, 0.5f, "top at the bar's bottom, title $title, avatar $avatar")
+        assertEquals(avatar.centerY.value, title.centerY.value, 0.5f, "centre y, title $title, avatar $avatar")
         assertTrue(title.top > 24.dp, "title below the stand-in status bar: $title")
     }
 

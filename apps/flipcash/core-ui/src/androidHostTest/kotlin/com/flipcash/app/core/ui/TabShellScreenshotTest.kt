@@ -144,18 +144,18 @@ class TabShellScreenshotTest {
                 )
                 // A tab home at rest: the pinned actions, with the list's large title row under
                 // them. Scrolled, the title leaves with the list and only the actions stay.
-                Column(modifier = Modifier.testTag(BAR)) {
+                Box(modifier = Modifier.testTag(BAR)) {
+                    TabLargeTitle(title = "Chat")
                     TabTopAppBar(
                         actions = {
                             AppBarDefaults.Add {}
                             AppBarDefaults.Overflow {}
                         },
                     )
-                    TabLargeTitle(title = "Chat")
                 }
             }
         }
-        // In the bar's row, away from the actions, the bar draws nothing of its own.
+        // Between the large title and the actions, the bar draws nothing of its own.
         val clear = pixels[pixels.width / 2, 2]
         assertNear("top app bar container", scheme(dark).backgroundMain, clear)
     }
