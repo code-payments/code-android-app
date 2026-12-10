@@ -95,6 +95,16 @@ class PaymentRequests @Inject constructor(
     // One per chat: readers that open a chat together wait for one read of its stored requests.
     private val hydrateLocks = MutableStateFlow<Map<ChatId, Mutex>>(emptyMap())
 
+    // Bumped by [clear] (the session) and [forget] (one chat), before either drops anything. A
+    // stored read or a text-open started under an older epoch lands into nothing: what it read
+    // belongs to a session or a membership that has ended.
+    private val sessionEpoch = MutableStateFlow(0L)
+    private val chatEpochs = MutableStateFlow<Map<ChatId, Long>>(emptyMap())
+
+    private data class Epoch(val session: Long, val chat: Long)
+
+    private fun epochOf(chatId: ChatId) = Epoch(sessionEpoch.value, chatEpochs.value[chatId] ?: 0L)
+
     /**
      * The held requests made in [chatId], in no particular order.
      *
@@ -325,6 +335,9 @@ class PaymentRequests @Inject constructor(
 
     /** Drops what the session holds; the stored requests stay for the account's next session. */
     fun clear() {
+        sessionEpoch.update { it + 1 }
+        // A read the session left hanging keeps its own lock; the next session's readers take new ones.
+        hydrateLocks.value = emptyMap()
         requests.value = emptyMap()
         _missing.value = emptySet()
         missingIn.value = emptyMap()
@@ -339,9 +352,12 @@ class PaymentRequests @Inject constructor(
      * marked [missing] for the chat are un-marked too.
      */
     fun forget(chatId: ChatId) {
+        chatEpochs.update { it + (chatId to (it[chatId] ?: 0L) + 1) }
         val gone = requests.value.filterValues { it.groupChatId == chatId }.keys +
             missingIn.value.filterValues { it == chatId }.keys
-        requests.update { held -> held - gone }
+        // Filtered inside the update, so a merge that lands between the read above and this write
+        // goes too; any merge after it sees the bumped epoch.
+        requests.update { held -> held.filterValues { it.groupChatId != chatId } }
         _missing.update { it - gone }
         missingIn.update { it - gone }
         _payers.update { it - gone }
@@ -372,29 +388,31 @@ class PaymentRequests @Inject constructor(
         withContext(dispatchers.IO) {
             lock.withLock {
                 if (chatId in hydrated.value) return@withLock
+                val epoch = epochOf(chatId)
                 val stored = storeCatching { store.inChat(chatId) }
                 if (stored != null) {
-                    requests.update { held -> stored.fold(held, ::merge) }
+                    requests.update { held -> if (epochOf(chatId) != epoch) held else stored.fold(held, ::merge) }
                     coroutineScope {
                         stored.filter { it.split?.text is PaymentRequestText.Encrypted }.forEach { request ->
                             launch {
                                 val opened = open(request, localOnly = true)
                                 if (opened.split?.text !is PaymentRequestText.Encrypted) {
-                                    requests.update { held -> merge(held, opened) }
+                                    requests.update { held -> mergeIfHeld(held, opened) }
                                 }
                             }
                         }
                     }
                 }
-                hydrated.update { it.plusElement(chatId) }
+                hydrated.update { if (epochOf(chatId) != epoch) it else it.plusElement(chatId) }
             }
         }
     }
 
     private suspend fun hydrate(id: ID) {
+        val session = sessionEpoch.value
         val stored = storeCatching { store.find(id) } ?: return
         val opened = open(stored, localOnly = true)
-        requests.update { held -> merge(held, opened) }
+        requests.update { held -> if (sessionEpoch.value != session) held else merge(held, opened) }
     }
 
     /**
@@ -405,8 +423,13 @@ class PaymentRequests @Inject constructor(
         val sealed = requests.value.values.filter { which(it) && it.split?.text is PaymentRequestText.Encrypted }
         if (sealed.isEmpty()) return
         val opened = sealed.map { open(it) }.filter { it.split?.text !is PaymentRequestText.Encrypted }
-        requests.update { held -> opened.fold(held, ::merge) }
+        requests.update { held -> opened.fold(held, ::mergeIfHeld) }
     }
+
+    // An opened text only ever replaces a held copy. One no longer held was dropped by [forget] or
+    // [clear] while its key was fetched, and opening it is no reason to bring it back.
+    private fun mergeIfHeld(held: Map<ID, PaymentRequest>, opened: PaymentRequest): Map<ID, PaymentRequest> =
+        if (opened.id in held) merge(held, opened) else held
 
     private suspend fun persist(written: List<PaymentRequest>) {
         storeCatching { store.merge(written) }
