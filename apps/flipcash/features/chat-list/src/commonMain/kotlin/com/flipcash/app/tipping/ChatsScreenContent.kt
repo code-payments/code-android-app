@@ -185,6 +185,9 @@ fun ChatsScreenContent(
     val chats = state.chats
     val mainListState = rememberLazyListState()
     val resultsListState = rememberLazyListState()
+    // An Int that changes only when the list scrolls, read by the lifted box's layout: the list's
+    // layoutInfo itself is a new object on every pass, so reading it there would never settle.
+    val titleShowing by remember(mainListState) { derivedStateOf { mainListState.titleShowing() } }
     val results = search.results
     // The list the user is looking at: results replace it while a query is typed, over the top of
     // it, so nothing in it animates out as the results come and go.
@@ -267,16 +270,16 @@ fun ChatsScreenContent(
             val circles = rememberSelectCircles(state.selection)
             Box(modifier = Modifier.fillMaxSize()) {
                 // Both lists sit in one box that the search lifts by the distance the field travels
-                // (and grows by the same, so the bottom edge stays put).
+                // (and grows by the same, so the bottom edge stays put): from the list's top past what
+                // shows of the title row, to the dock under the status bar.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .imePadding()
                         .layout { measurable, constraints ->
-                            val lift = (
-                                (listTop.roundToPx() - statusInsets.getTop(this)) *
-                                    motion.rise.value
-                                ).roundToInt().coerceAtLeast(0)
+                            val travel = listTop.roundToPx() + titleShowing -
+                                statusInsets.getTop(this)
+                            val lift = (travel * motion.rise.value).roundToInt().coerceAtLeast(0)
                             val height = constraints.maxHeight + lift
                             val placeable = measurable.measure(
                                 Constraints(constraints.maxWidth, constraints.maxWidth, height, height),
@@ -311,21 +314,12 @@ fun ChatsScreenContent(
                     ) {
                         // The tab's large title scrolls with the rows; only Add stays pinned. Select mode's
                         // bar takes its place, so it fades out there, keeping its row so the chats hold still.
-                        // A search closes its row as it does the notice's, following the field's rise, so
-                        // the field below it docks under the status bar as it did with the title in the bar.
-                        item(key = "title", contentType = "title") {
+                        // A search fades it out as the field rises past it. Its row keeps its height: a row
+                        // that shrank under a list scrolled part-way into it would move the list's scroll
+                        // anchor to the field's slot, and Cancel would bring the list back further down.
+                        item(key = TITLE_KEY, contentType = "title") {
                             Box(
                                 Modifier
-                                    .clipToBounds()
-                                    .layout { measurable, constraints ->
-                                        val placeable = measurable.measure(
-                                            constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
-                                        )
-                                        val open = (1f - motion.rise.value).coerceIn(0f, 1f)
-                                        layout(placeable.width, (placeable.height * open).roundToInt()) {
-                                            placeable.place(0, 0)
-                                        }
-                                    }
                                     .graphicsLayer { alpha = (1f - motion.rise.value).coerceIn(0f, 1f) }
                                     .then(if (searching) Modifier.clearAndSetSemantics { } else Modifier),
                             ) {
@@ -453,7 +447,8 @@ fun ChatsScreenContent(
                                 .testTag("chat_search_results"),
                             state = resultsListState,
                             contentPadding = PaddingValues(
-                                top = barPadding.calculateTopPadding() + fieldBlock,
+                                // Under the docked field: the lifted box moves its top up by the field's travel.
+                                top = listTop + with(density) { titleShowing.toDp() } + fieldBlock,
                                 bottom = tabBarPadding + barPadding.calculateBottomPadding(),
                             ),
                         ) {
@@ -496,11 +491,11 @@ fun ChatsScreenContent(
                 focusOnEntry = engaged,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset { IntOffset(0, fieldPlacement(mainListState, contentTop, statusInsets, motion, fieldBlockPx).top.roundToInt()) }
+                    .offset { IntOffset(0, fieldPlacement(mainListState, contentTop, titleShowing, statusInsets, motion, fieldBlockPx).top.roundToInt()) }
                     // Coming down from a scrolled list the field passes the title bar: nothing of it is
                     // drawn, or takes a touch, above the bar until the bar has faded out.
                     .graphicsLayer {
-                        val placed = fieldPlacement(mainListState, contentTop, statusInsets, motion, fieldBlockPx)
+                        val placed = fieldPlacement(mainListState, contentTop, titleShowing, statusInsets, motion, fieldBlockPx)
                         clip = true
                         shape = BelowTopEdge((placed.clipTop - placed.top).coerceAtLeast(0f))
                     },
@@ -516,15 +511,17 @@ fun ChatsScreenContent(
 private fun Density.fieldPlacement(
     listState: LazyListState,
     contentTop: Dp,
+    titleShowing: Int,
     statusInsets: WindowInsets,
     motion: GroupSearchMotionState,
     fieldBlockPx: Int,
 ): GroupSearchFieldPlacement {
     val slot = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == FIELD_SLOT_KEY }
     // Out of sight: past the slot (index 1, under the title) it is just above the list.
-    val slotOffset = slot?.offset ?: if (listState.firstVisibleItemIndex > 0) -fieldBlockPx else 0
+    val slotOffset = (slot?.offset ?: if (listState.firstVisibleItemIndex > 0) -fieldBlockPx else 0) - titleShowing
+    // Measured from below what shows of the title row, the distance the lifted box rises by.
     return groupSearchFieldPlacement(
-        rest = contentTop.roundToPx().toFloat(),
+        rest = (contentTop.roundToPx() + titleShowing).toFloat(),
         docked = statusInsets.getTop(this).toFloat(),
         rise = motion.rise.value,
         slotOffset = slotOffset.toFloat(),
@@ -539,6 +536,13 @@ private data class BelowTopEdge(private val top: Float) : Shape {
 }
 
 private const val FIELD_SLOT_KEY = "field_slot"
+private const val TITLE_KEY = "title"
+
+/** How much of the title row shows below the list's top padding: all of it at the top, none once scrolled past. */
+private fun LazyListState.titleShowing(): Int =
+    layoutInfo.visibleItemsInfo.firstOrNull { it.key == TITLE_KEY }
+        ?.let { (it.size + it.offset).coerceIn(0, it.size) }
+        ?: 0
 
 /** Test tag of the blur under the title bar and, once the search is open, under the docked field. */
 internal const val TOP_EDGE_TAG = "top_scroll_edge"

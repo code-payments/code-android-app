@@ -15,11 +15,11 @@ internal data class GroupSearchFieldPlacement(
  * Archived): it sits where its slot sits and goes wherever the list scrolls it, passing under the title bar like
  * the rows do. A search docks it under the status bar, whatever the scroll position.
  *
- * Positions are in pixels. [rest] is where the list's content starts at scroll zero: the title
- * bar's own row, where the title rests beside the bar's actions; [docked] is the top of the screen's content under the status bar; [rise] is the
- * search's 0..1 progress; [slotOffset] is the slot's offset within the list's content (negative
- * once scrolled past the start); [fieldHeight] is the field's block. The title's row above the slot
- * closes as the search rises, so at the dock the slot's offset is the scroll's alone.
+ * Positions are in pixels. [rest] is the line the slot is measured from: the list's top (the title
+ * bar's own row, where the title rests beside the bar's actions) plus what shows of the title's row
+ * below it, so at scroll zero it is the bar's bottom. [docked] is the top of the screen's content
+ * under the status bar; [rise] is the search's 0..1 progress; [slotOffset] is the slot's offset from
+ * [rest] (negative once scrolled past it); [fieldHeight] is the field's block.
  *
  * The search lifts the list by the field's travel (`rest - docked`), so the rows stay with the
  * field: the slot's own position is followed to the dock. A slot that was
