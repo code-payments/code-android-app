@@ -53,6 +53,12 @@ interface PhotoPrefetchPlatform {
 
     /** Loads [photo] into the disk cache the way its bubble would, without drawing it anywhere. */
     suspend fun download(photo: ChatPhoto): PhotoPrefetchResult
+
+    /**
+     * Decodes [photo], already in the disk cache, into the memory cache, so its bubble draws it on
+     * the first frame instead of waiting for a disk load to reach the main thread.
+     */
+    suspend fun warm(photo: ChatPhoto)
 }
 
 /** Where the event stream reports a message from someone else that arrived live. */
@@ -117,6 +123,48 @@ class ChatPhotoPrefetcher internal constructor(
      */
     suspend fun prefetchPushed(chatId: ChatId, messageId: Long, inline: ChatMessage?, muted: Boolean) {
         prefetch(PhotoPrefetchTrigger.Push, chatId, messageId, inline, muted)
+    }
+
+    /**
+     * Warms the memory cache with the newest photos of [chatId] that are on disk, as its row is
+     * tapped. A disk load finishes off the main thread in about 20 ms, but its result then waits
+     * for the main thread, which is busy bringing the chat in; a memory hit is drawn on the first
+     * frame. Never downloads: a photo not on disk loads in its bubble as before.
+     */
+    fun warm(chatId: ChatId) {
+        scope.launch {
+            try {
+                warmNewest(chatId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                trace(tag = TAG, message = "Warm failed reason=${e::class.simpleName}", type = TraceType.Silent)
+            }
+        }
+    }
+
+    internal suspend fun warmNewest(chatId: ChatId) {
+        val chat = metadata.observeById(chatId).first() ?: return
+        val selfId = userManager.accountId
+        val isGroup = chat.chatType == ChatType.GROUP.name
+        var warmed = 0
+        for (messageId in messages.getNewestMessageIds(chatId, WARM_MESSAGES)) {
+            val message = messages.getMessage(chatId, messageId) ?: continue
+            if (message.redacted) continue
+            for (item in message.content.mapNotNull { it.mediaBody()?.items?.firstOrNull() }) {
+                val rendition = target.rendition(item, isGroup && message.senderId != selfId) ?: continue
+                if (rendition.blobId.bytes.isEmpty()) continue
+                // The warm caches a full decode, so its size is the rendition's own. An original
+                // (a sealed photo, or one the server has not sized yet) can be many times the
+                // bubble's, and a rendition without dimensions has no size to bound it by.
+                val image = rendition.blob?.image ?: continue
+                if (image.width.toLong() * image.height > WARM_MAX_PIXELS) continue
+                val photo = ChatPhoto(chatId, rendition, message.senderId, message.encryption != null, redacted = false)
+                if (!cache.holds(photo.cacheKey)) continue
+                platform.warm(photo)
+                if (++warmed == WARM_PHOTOS) return
+            }
+        }
     }
 
     /** Never throws, short of cancellation: a stream arrival runs it on a scope nothing watches. */
@@ -243,6 +291,18 @@ class ChatPhotoPrefetcher internal constructor(
 
         /** How long a prefetch waits for its chat, or a DM's other member, to be stored. */
         val READY_TIMEOUT: Duration = 10.seconds
+
+        /** The newest messages a warm reads: more than a screen of short ones. */
+        internal const val WARM_MESSAGES = 20
+
+        /**
+         * The most photos a warm decodes. A 1200x1600 rendition decodes to about 7.7 MB,
+         * and the chat opens at its newest messages, which hold at most a few photos on screen.
+         */
+        internal const val WARM_PHOTOS = 4
+
+        /** The largest rendition a warm decodes: about 12 MB as a full ARGB decode. */
+        internal const val WARM_MAX_PIXELS = 3_000_000L
     }
 }
 
