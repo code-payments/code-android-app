@@ -366,7 +366,8 @@ class InWindowTraySheetTest {
         composeTestRule.waitUntil(5_000) { cycleEnded }
         composeTestRule.waitForIdle()
 
-        // The card keeps its layout bounds while the sheet slides it away, so read the sheet.
+        // Once the sheet is hidden the card reads its resting bounds again (a plain hide does too),
+        // so read the sheet.
         composeTestRule.runOnIdle {
             assertEquals(SheetDetent.Hidden, state.sheet.currentDetent, "the sheet rose again after the hide")
             assertTrue(state.sheet.isIdle)
