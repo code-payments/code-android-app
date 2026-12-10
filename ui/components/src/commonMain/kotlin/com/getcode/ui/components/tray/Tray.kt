@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -146,7 +147,16 @@ fun <Step : Any> TrayStack(
         if (!advancing) lastPresented.step = flow.current
     }
 
-    LaunchedEffect(flow.generation) { handOff.advance(flow, cycle) }
+    // One loop for the tray's life, not one effect per advance: an advance landing mid-cycle must
+    // not cancel the cycle under way, or the sheet could stop at hidden with no cycle to bring it
+    // back up. The swap takes the newest tray, and anything that came after it gets a cycle of its own.
+    val currentCycle by rememberUpdatedState(cycle)
+    LaunchedEffect(flow) {
+        while (true) {
+            snapshotFlow { flow.generation != handOff.presentedGeneration }.first { it }
+            handOff.advance(flow) { swap -> currentCycle(swap) }
+        }
+    }
 
     // Keyed so the next tray starts fresh: its own height, page and X, with nothing carried over
     // from the tray before it.

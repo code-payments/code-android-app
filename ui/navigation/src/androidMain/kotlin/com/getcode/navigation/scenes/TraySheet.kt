@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -31,6 +33,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.composeunstyled.BottomSheetState
+import com.composeunstyled.SheetDetent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 
 /**
  * Lets a tray card lock its host sheet against drag-down, scrim taps and accessibility dismiss
@@ -43,10 +51,48 @@ val LocalTraySheetDismissLock = staticCompositionLocalOf<((Boolean) -> Unit)?> {
  * Takes a tray's host sheet down and brings it back up around a change of tray, as a queued tray
  * taking the current one's place does: the sheet slides down as a dismiss does, `swap` runs once it
  * is hidden, and the sheet slides up to the new card as an open does. Returns when the sheet has
- * settled. Nothing reaches the sheet meanwhile and no dismissal is requested. Provided by
- * `InWindowTraySheet` and tray-backed `ModalBottomSheetSceneStrategy` entries.
+ * settled. Nothing reaches the sheet meanwhile and no dismissal is requested. `swap` always runs
+ * unless the caller is cancelled, even when another move of the sheet cuts a slide short (see
+ * [cycleTray]). Provided by `InWindowTraySheet` and tray-backed `ModalBottomSheetSceneStrategy`
+ * entries.
  */
 val LocalTraySheetCycle = staticCompositionLocalOf<(suspend (swap: () -> Unit) -> Unit)?> { null }
+
+/**
+ * The hosts' side of [LocalTraySheetCycle]: slides this sheet down, runs [swap] while it is
+ * hidden, and slides it up to [restingDetent].
+ *
+ * Another move of the sheet can cut either slide short, such as the host animating it back to
+ * rest when it presents the route again. On the way down the cycle waits for that move to settle
+ * and goes down again, so the outgoing tray never stays up. A move that took the sheet down itself
+ * was a close (a caller's `hide`, a replacing route), so the cycle swaps the next tray in behind it
+ * and leaves the sheet down. On the way up, wherever the other move left the sheet stands.
+ */
+internal suspend fun BottomSheetState.cycleTray(restingDetent: () -> SheetDetent, swap: () -> Unit) {
+    while (!animateUncut(SheetDetent.Hidden)) {
+        if (currentDetent == SheetDetent.Hidden) {
+            swap()
+            return
+        }
+    }
+    swap()
+    // Let the swapped-in card compose and record its height before the sheet rises to it.
+    withFrameNanos { }
+    animateUncut(restingDetent())
+}
+
+/** Animates to [detent]. False if another move of the sheet cut it short, once that move has settled. */
+private suspend fun BottomSheetState.animateUncut(detent: SheetDetent): Boolean {
+    try {
+        animateTo(detent)
+        return true
+    } catch (e: CancellationException) {
+        // The caller itself was cancelled: stop here.
+        currentCoroutineContext().ensureActive()
+    }
+    snapshotFlow { isIdle }.first { it }
+    return false
+}
 
 /**
  * Where a tray's card sits on its sheet. `ui/components`'s `TrayMetrics` holds the same values (its
