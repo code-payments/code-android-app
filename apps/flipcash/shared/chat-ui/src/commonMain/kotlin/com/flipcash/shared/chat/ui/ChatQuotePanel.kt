@@ -36,7 +36,7 @@ import com.getcode.ui.core.addIf
 /**
  * A citation of another message inside a sent bubble: a rule in the author's colour, their name, and
  * a snippet of what they said, on a tonal inset one step above the bubble: the mention pill's fill
- * ([MentionPill.fill]), so a quote and a mention read as one family.
+ * in the bubble's [ink] ([MentionPill.fill]), so a quote and a mention read as one family.
  *
  * The composer's citation is [ComposerReplyStrip], not this. They look alike and were one component
  * until the composer half was matched to iOS, which grounds it in glass sampling the transcript
@@ -77,7 +77,7 @@ fun ChatQuotePanel(
             .addIf(ground != null) { Modifier.background(ground!!) }
             // A tonal step from the bubble rather than the author's hue: the name carries who it is,
             // and the same inset under a mention keeps the bubble's insets one family.
-            .background(MentionPill.fill)
+            .background(MentionPill.fill(ink))
             // Long-press comes down with the tap: the panel sits inside the bubble, so a press
             // it takes for its own target is a press the row behind it never sees.
             .addIf(onClick != null || onLongClick != null) {

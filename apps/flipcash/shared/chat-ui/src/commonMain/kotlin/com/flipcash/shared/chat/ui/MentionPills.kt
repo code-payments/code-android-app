@@ -26,16 +26,25 @@ import androidx.compose.ui.unit.sp
 import com.getcode.theme.CodeTheme
 
 /**
- * How a mention is drawn: a rounded pill behind the handle, so it reads as a person rather than a
- * web link. iOS's `MentionPill`, value for value, plus [descenderRoom].
+ * How a mention is drawn: a fully rounded tonal pill behind the handle, so it reads as a person
+ * rather than a web link. Behaviour follows iOS's `MentionPill`; the look is Material 3 Expressive's
+ * tonal container, taken from the bubble the pill sits in rather than iOS's fixed white or black.
  */
 internal object MentionPill {
-    /** White at 14% in the dark appearance, black at 8% in light (iOS `MentionPill.fill`). */
-    val fill: Color
-        @Composable get() = ChatStyle.ink(dark = 0.14f, light = 0.08f)
+    /**
+     * The pill's fill on a bubble whose body is [ink]: that ink at a tonal step, so a pill on a sent
+     * bubble takes the sent blue's ink and one on a received bubble the grey's, in either appearance.
+     * A reply's quote panel takes the same fill, so a quote and a mention read as one family.
+     */
+    @Composable
+    fun fill(ink: Color): Color =
+        ink.copy(alpha = if (CodeTheme.colors.isDark) DARK_FILL_ALPHA else LIGHT_FILL_ALPHA)
+
+    private const val DARK_FILL_ALPHA = 0.16f
+    private const val LIGHT_FILL_ALPHA = 0.10f
 
     /** How far the pill reaches past the handle's letters, each side. */
-    val padding = 5.75.dp
+    val padding = 4.dp
 
     /**
      * How far the pill reaches below the handle's own line. Not an iOS token: iOS sizes the pill to
@@ -74,17 +83,17 @@ internal object MentionPill {
 }
 
 /**
- * A handle's letters in a bubble whose body is [ChatStyle.body]: [ChatStyle.mentionSize] SemiBold
- * in [com.getcode.theme.ChatColors.mentionText], raised so its capitals centre on the body's.
+ * A handle's letters in a bubble whose body is [ChatStyle.body] in [ink]: [ChatStyle.mentionSize]
+ * Medium in the body's own ink, raised so its capitals centre on the body's. The ink is the bubble's,
+ * the same one [MentionPill.fill] tints, so the letters hold their contrast on the pill wherever it is.
  */
-@Composable
-internal fun mentionSpanStyle(): SpanStyle {
-    val body = ChatStyle.body.fontSize.value
+internal fun mentionSpanStyle(ink: Color): SpanStyle {
+    val body = ChatStyle.bodySize.value
     val size = ChatStyle.mentionSize.value
     return SpanStyle(
-        color = CodeTheme.colors.chat.mentionText,
+        color = ink,
         fontSize = ChatStyle.mentionSize,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         baselineShift = BaselineShift(
             MentionPill.baselineShift(body, size, ChatStyle.mentionBaselineNudge.value),
         ),

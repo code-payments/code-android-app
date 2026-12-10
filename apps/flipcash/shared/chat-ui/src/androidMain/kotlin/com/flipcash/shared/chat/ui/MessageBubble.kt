@@ -602,7 +602,7 @@ private fun TextBubble(
         )
         // The pill is what marks a mention. A tappable span with no style of its own is drawn as a
         // web link, underlined in the platform's colour, so the handle carries its own.
-        val mentionStyle = mentionSpanStyle()
+        val mentionStyle = mentionSpanStyle(ink = ChatStyle.text(isFromSelf))
         // Read through the latest handler, so a recomposition that hands over a new lambda does
         // not rebuild the body; only whether mentions can be tapped at all is part of its key.
         val currentOnMentionClick by rememberUpdatedState(onMentionClick)
@@ -668,7 +668,7 @@ private fun TextBubble(
                         if (handles.isEmpty()) {
                             Modifier
                         } else {
-                            val pillFill = MentionPill.fill
+                            val pillFill = MentionPill.fill(ink = ChatStyle.text(isFromSelf))
                             Modifier.drawBehind { bodyLayout?.let { drawMentionPills(it, handles, pillFill) } }
                         }
                     ),

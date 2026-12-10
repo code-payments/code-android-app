@@ -66,7 +66,7 @@ class MentionPillClearanceTest {
                     text = text,
                     mentions = detectMentions(text, emptyList()),
                     linkStyle = SpanStyle(),
-                    mentionStyle = mentionSpanStyle().copy(color = letters),
+                    mentionStyle = mentionSpanStyle(ink = letters),
                     onMentionClick = null,
                 )
                 val density = LocalDensity.current
