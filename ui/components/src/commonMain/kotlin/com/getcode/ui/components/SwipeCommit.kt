@@ -70,6 +70,13 @@ class SwipeCommit(
     val isInFlight: Boolean
         get() = phase == Phase.Loading || phase == Phase.Success
 
+    /**
+     * Whether the send holds its tray in place, so a queued tray waits to take its place: while its
+     * action runs; false once it returns, so its completion can move the tray on.
+     */
+    val holdsTray: Boolean
+        get() = phase == Phase.Loading
+
     private var run: Job? = null
 
     /**
