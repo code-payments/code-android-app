@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 
 /**
@@ -271,15 +273,33 @@ open class ChatsViewModel @Inject constructor(
 
         // Each group's stored payment requests are read while it sits on the list, so opening it
         // draws its request cards on the first frame instead of holding the frame for the read.
-        // Archived groups are left to their own screen. A chat already read returns at once.
+        // Archived groups are left to their own screen. A chat already read returns at once. After
+        // the stored read, titles whose key isn't on the device have it fetched. Reads and opens
+        // each take a permit, so a long list doesn't start every read at once, and opens waiting
+        // offline for a connection don't hold up the reads.
+        val reads = Semaphore(PRELOAD_READS)
+        val opens = Semaphore(PRELOAD_OPENS)
         chatCoordinator.chatListFeeds()
             .map { feeds -> feeds.main.filter { it.metadata.type == ChatType.GROUP }.mapTo(HashSet()) { it.metadata.chatId } }
             .distinctUntilChanged()
-            .onEach { groups -> groups.forEach { chatId -> viewModelScope.launch { paymentRequests.hydrate(chatId) } } }
+            .onEach { groups ->
+                groups.forEach { chatId ->
+                    viewModelScope.launch {
+                        reads.withPermit { paymentRequests.hydrate(chatId) }
+                        opens.withPermit { paymentRequests.openSealed(chatId) }
+                    }
+                }
+            }
             .launchIn(viewModelScope)
     }
 
     companion object {
+        /** How many groups' stored requests the list reads at once. */
+        internal const val PRELOAD_READS = 3
+
+        /** How many groups' sealed titles the list opens at once; offline each one waits. */
+        internal const val PRELOAD_OPENS = 2
+
         internal val updateStateForEvent: (Event) -> (State.() -> State) = { event ->
             when (event) {
                 is Event.ChatsUpdated -> { state ->

@@ -440,6 +440,15 @@ class PaymentRequests @Inject constructor(
     }
 
     /**
+     * Opens [chatId]'s held requests whose text is still sealed, fetching the chat's key when this
+     * device doesn't hold it. The chat list calls this after [hydrate], so a title the stored read
+     * couldn't open is open before the chat is. Offline it waits for a connection.
+     */
+    suspend fun openSealed(chatId: ChatId) {
+        withContext(dispatchers.IO) { openHeld { it.chatId == chatId } }
+    }
+
+    /**
      * Opens the held requests matching [which] whose text is still sealed. One whose key can't be
      * fetched stays sealed; a copy that arrived meanwhile wins by [merge]'s rules.
      */

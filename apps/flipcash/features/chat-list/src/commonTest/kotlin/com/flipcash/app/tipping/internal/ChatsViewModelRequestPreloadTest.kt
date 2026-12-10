@@ -14,21 +14,27 @@ import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.util.resources.ResourceHelper
+import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.time.Instant
 
 /**
@@ -63,16 +69,13 @@ class ChatsViewModelRequestPreloadTest {
     private val dm = chat(2, ChatType.CONTACT_DM)
     private val archivedGroup = chat(3, ChatType.GROUP)
 
-    @Test
-    fun `each group on the list has its stored requests read once`() = runTest(mainDispatcher) {
-        val feeds = MutableStateFlow(ChatFeeds(main = listOf(group, dm), archived = listOf(archivedGroup)))
-        val paymentRequests = mockk<PaymentRequests>(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) }
+    private fun TestScope.viewModel(feeds: MutableStateFlow<ChatFeeds>, paymentRequests: PaymentRequests): ChatsViewModel {
         val chatCoordinator = mockk<ChatCoordinator>(relaxed = true).also {
             every { it.feedWithArchived(*anyVararg()) } returns feeds
             every { it.currentFeedWithArchived(*anyVararg()) } returns null
             every { it.observeSenderProfiles() } returns flowOf(emptyMap())
         }
-        ChatsViewModel(
+        return ChatsViewModel(
             exchange = mockk<Exchange>(relaxed = true).also {
                 every { it.observePreferredRate() } returns flowOf(Rate(fx = 1.0, currency = CurrencyCode.USD))
                 every { it.observeRates() } returns flowOf(emptyMap())
@@ -91,6 +94,15 @@ class ChatsViewModelRequestPreloadTest {
             paymentRequests = paymentRequests,
             rowActions = mockk(relaxed = true),
         )
+    }
+
+    private fun paymentRequests() = mockk<PaymentRequests>(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) }
+
+    @Test
+    fun `each group on the list has its stored requests read once`() = runTest(mainDispatcher) {
+        val feeds = MutableStateFlow(ChatFeeds(main = listOf(group, dm), archived = listOf(archivedGroup)))
+        val paymentRequests = paymentRequests()
+        viewModel(feeds, paymentRequests)
         advanceUntilIdle()
 
         // A new message reorders the list without adding a group.
@@ -101,5 +113,46 @@ class ChatsViewModelRequestPreloadTest {
         coVerify(exactly = 0) { paymentRequests.hydrate(dm.metadata.chatId) }
         // Archived rows aren't on the Chats screen; their screen opens them one at a time.
         coVerify(exactly = 0) { paymentRequests.hydrate(archivedGroup.metadata.chatId) }
+    }
+
+    @Test
+    fun `each group on the list has its sealed titles opened after its stored read`() = runTest(mainDispatcher) {
+        val feeds = MutableStateFlow(ChatFeeds(main = listOf(group, dm), archived = listOf(archivedGroup)))
+        val paymentRequests = paymentRequests()
+        viewModel(feeds, paymentRequests)
+        advanceUntilIdle()
+
+        coVerifyOrder {
+            paymentRequests.hydrate(group.metadata.chatId)
+            paymentRequests.openSealed(group.metadata.chatId)
+        }
+        coVerify(exactly = 1) { paymentRequests.openSealed(group.metadata.chatId) }
+        coVerify(exactly = 0) { paymentRequests.openSealed(dm.metadata.chatId) }
+        coVerify(exactly = 0) { paymentRequests.openSealed(archivedGroup.metadata.chatId) }
+    }
+
+    @Test
+    fun `a long list reads a few groups' requests at a time`() = runTest(mainDispatcher) {
+        val groups = (10..19).map { chat(it.toByte(), ChatType.GROUP) }
+        val feeds = MutableStateFlow(ChatFeeds(main = groups, archived = emptyList()))
+        val release = CompletableDeferred<Unit>()
+        var reading = 0
+        var mostAtOnce = 0
+        val paymentRequests = paymentRequests().also {
+            coEvery { it.hydrate(any()) } coAnswers {
+                reading++
+                mostAtOnce = maxOf(mostAtOnce, reading)
+                release.await()
+                reading--
+            }
+        }
+        viewModel(feeds, paymentRequests)
+        runCurrent()
+
+        assertEquals(ChatsViewModel.PRELOAD_READS, mostAtOnce)
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        groups.forEach { coVerify(exactly = 1) { paymentRequests.hydrate(it.metadata.chatId) } }
     }
 }
