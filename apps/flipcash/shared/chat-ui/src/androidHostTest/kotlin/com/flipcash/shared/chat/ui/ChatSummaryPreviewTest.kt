@@ -49,6 +49,7 @@ import com.getcode.solana.keys.Mint
 import com.getcode.util.resources.ResourceHelper
 import com.getcode.utils.hexEncodedString
 import io.mockk.every
+import io.mockk.verify
 import io.mockk.mockk
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -739,5 +740,27 @@ class ChatSummaryPreviewTest {
 
         assertEquals("Alice sent request", groupPreview(other))
         assertEquals("You sent request", groupPreview(self))
+    }
+
+    @Test
+    fun `a DM request previews as the amount it asks, with no each, whatever the Group Money flag says`() {
+        val ten = Fiat(10.0, CurrencyCode.USD)
+        val shown = ten.formatted(Fiat.FormattingRule.Truncated)
+        every { resources.getString(Res.string.label_chat_preview_sentRequest, shown) } returns "You sent request for $shown"
+        val dm = collection(ten).copy(
+            kind = PaymentRequest.Kind.DmCollection(
+                chatId = ChatId(byteArrayOf(9)),
+                collection = PaymentCollection(PaymentRequestText.Plain("", ""), CurrencyCode.USD, null, CollectionAmount.Fixed(ten)),
+            ),
+        )
+        val widget = listOf(MessageContent.Widget(WidgetContent.PaymentRequest(requestId)))
+
+        fun dmPreview(collections: Boolean) = summary(widget, self)
+            .toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to dm), collections = collections)
+            .lastMessagePreview
+
+        assertEquals("You sent request for $shown", dmPreview(collections = false))
+        assertEquals("You sent request for $shown", dmPreview(collections = true))
+        verify(exactly = 0) { resources.getString(Res.string.label_requestEachAmount, any()) }
     }
 }
