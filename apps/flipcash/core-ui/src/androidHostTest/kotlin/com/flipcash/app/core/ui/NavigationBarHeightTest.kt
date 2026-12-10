@@ -17,10 +17,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
- * The tab bar keeps the design's 5 dp above and below its tabs, so it is 58 dp tall on a device
- * (redesign plan §0), whatever the window's width class.
+ * The tab bar is M3 Expressive's ShortNavigationBar: its tabs fill the bar top to bottom and the
+ * bar is never shorter than the stock 64 dp, whatever the window's width class. This replaces the
+ * design's 58 dp bar with 5 dp above and below the tabs (redesign plan §0): chrome follows M3E.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -32,15 +34,15 @@ class NavigationBarHeightTest {
 
     @Test
     @Config(qualifiers = "w400dp-h800dp-mdpi")
-    fun `the bar keeps 5dp above and below its tabs on a phone`() = assertBarHeight()
+    fun `the tabs fill a stock-height bar on a phone`() = assertBarHeight()
 
     @Test
     @Config(qualifiers = "w320dp-h800dp-mdpi")
-    fun `the bar keeps 5dp above and below its tabs on a compact phone`() = assertBarHeight()
+    fun `the tabs fill a stock-height bar on a compact phone`() = assertBarHeight()
 
     @Test
     @Config(qualifiers = "w700dp-h1000dp-mdpi")
-    fun `the bar keeps 5dp above and below its tabs on a tablet`() = assertBarHeight()
+    fun `the tabs fill a stock-height bar on a tablet`() = assertBarHeight()
 
     private fun assertBarHeight() {
         composeRule.setContent {
@@ -55,9 +57,9 @@ class NavigationBarHeightTest {
         }
         val bar = composeRule.onNodeWithTag(HOST).getUnclippedBoundsInRoot()
         val tab = composeRule.onNodeWithTag("nav_chats").getUnclippedBoundsInRoot()
-        // The tab's own height rides on the host's font metrics; the bar's padding does not.
-        assertEquals(5f, (tab.top - bar.top).value, 0.5f, "above the tabs")
-        assertEquals(5f, (bar.bottom - tab.bottom).value, 0.5f, "below the tabs")
+        assertEquals(0f, (tab.top - bar.top).value, 0.5f, "above the tabs")
+        assertEquals(0f, (bar.bottom - tab.bottom).value, 0.5f, "below the tabs")
+        assertTrue((bar.bottom - bar.top).value >= 64f - 0.5f, "bar height ${bar.bottom - bar.top}")
     }
 
     private companion object {

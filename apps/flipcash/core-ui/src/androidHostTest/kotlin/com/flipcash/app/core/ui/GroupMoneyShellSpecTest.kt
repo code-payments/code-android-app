@@ -42,14 +42,15 @@ class GroupMoneyShellSpecTest {
 
     private val clicks = mutableListOf<NavBarButton>()
 
-    // The pill's side padding inside its glass, grid.x1 plus the indicator's overhang
-    // (staticGrid.x2). grid.x1 follows the screen's width class, so it is read from the theme.
+    // The pill's side padding inside its glass, grid.x1. The stock bar's indicator sits inside its
+    // item, so nothing overhangs. grid.x1 follows the screen's width class, so it is read from the
+    // theme.
     private var pillPadding = 0.dp
 
     private fun setBar(shell: NavBarShell, selected: NavBarButton = NavBarButton.Chats) {
         composeRule.setContent {
             FlipcashPreview {
-                pillPadding = CodeTheme.dimens.grid.x1 + CodeTheme.dimens.staticGrid.x2
+                pillPadding = CodeTheme.dimens.grid.x1
                 Box(Modifier.fillMaxWidth().testTag(HOST)) {
                     NavigationBar(
                         state = rememberNavigationBarState(selectedTab = selected),
@@ -138,7 +139,7 @@ class GroupMoneyShellSpecTest {
     private fun setRow(shell: NavBarShell) {
         composeRule.setContent {
             FlipcashPreview {
-                pillPadding = CodeTheme.dimens.grid.x1 + CodeTheme.dimens.staticGrid.x2
+                pillPadding = CodeTheme.dimens.grid.x1
                 rowInset = FloatingChrome.horizontalInset
                 contentMargin = CodeTheme.dimens.inset
                 Box(Modifier.fillMaxWidth().testTag(HOST)) {
