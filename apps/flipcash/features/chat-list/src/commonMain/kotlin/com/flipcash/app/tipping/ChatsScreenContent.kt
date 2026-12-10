@@ -188,8 +188,9 @@ fun ChatsScreenContent(
     // it, so nothing in it animates out as the results come and go.
     val listState = if (results != null) resultsListState else mainListState
     val searching = search.isSearching
-    // Nothing to search until chats are there to find; the list emptying ends the search.
-    val showsField = chats.isLoaded() && state.visibleChats.isNotEmpty()
+    // Nothing to search until chats are there to find, in the list or the archive. With every chat
+    // archived the field stays; only both emptying ends the search.
+    val showsField = chats.isLoaded() && state.searchable.isNotEmpty()
     val focusManager = LocalFocusManager.current
     // One row open at a time: swiping another row closes the one left revealed.
     val revealGroup = rememberSwipeRevealGroup()

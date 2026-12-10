@@ -2,6 +2,11 @@ package com.flipcash.app.tipping.internal
 
 import com.flipcash.app.tipping.internal.search.GroupListSearchModel
 import com.flipcash.app.tipping.internal.search.GroupSearchData
+import com.flipcash.app.tipping.internal.search.StoredMessage
+import com.flipcash.services.models.UserProfile
+import com.flipcash.services.models.chat.ChatMember
+import com.flipcash.services.models.chat.ChatMessage
+import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMetadata
@@ -48,13 +53,13 @@ class ChatsViewModelSearchTest {
     @AfterTest
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun summary(title: String, seed: Byte) = ChatSummary(
+    private fun summary(title: String, seed: Byte, at: Long = 1_000) = ChatSummary(
         metadata = ChatMetadata(
             chatId = ChatId(ByteArray(16) { seed }.toList()),
             type = ChatType.GROUP,
             members = emptyList(),
             lastMessage = null,
-            lastActivity = Instant.fromEpochSeconds(1_000),
+            lastActivity = Instant.fromEpochSeconds(at),
             title = title,
             latestEventSequence = 0,
         ),
@@ -66,6 +71,9 @@ class ChatsViewModelSearchTest {
 
     /** The chats each search read asked for, in order. */
     private val reads = mutableListOf<List<ChatId>>()
+
+    /** What each search read brings back. */
+    private var data = GroupSearchData(emptyList(), emptyMap()) { null }
 
     private val feeds = MutableStateFlow(ChatFeeds(main = listOf(ballers, brothers), archived = emptyList()))
 
@@ -96,7 +104,7 @@ class ChatsViewModelSearchTest {
             rowActions = mockk(relaxed = true),
             search = GroupListSearchModel { listed ->
                 reads += listed
-                GroupSearchData(emptyList(), emptyMap()) { null }
+                data
             },
         )
     }
@@ -167,9 +175,17 @@ class ChatsViewModelSearchTest {
     }
 
     @Test
-    fun `the list emptying ends the search`() = runTest(mainDispatcher) {
+    fun `archiving every chat keeps the search open`() = runTest(mainDispatcher) {
         val vm = opened()
         feeds.value = ChatFeeds(main = emptyList(), archived = listOf(ballers, brothers))
+        advanceUntilIdle()
+        assertTrue(vm.searchUi.value.isSearching)
+    }
+
+    @Test
+    fun `the search ends once neither the list nor the archive has a chat`() = runTest(mainDispatcher) {
+        val vm = opened()
+        feeds.value = ChatFeeds(main = emptyList(), archived = emptyList())
         advanceUntilIdle()
         assertFalse(vm.searchUi.value.isSearching)
     }
@@ -187,13 +203,93 @@ class ChatsViewModelSearchTest {
     }
 
     @Test
-    fun `an archived chat is not searched`() = runTest(mainDispatcher) {
+    fun `the search reads the archived chats with the listed ones, newest first`() = runTest(mainDispatcher) {
+        val older = summary("Older", 6, at = 500)
+        val newest = summary("Newest", 7, at = 2_000)
+        feeds.value = ChatFeeds(main = listOf(brothers, older), archived = listOf(newest, ballers))
+        val vm = opened()
+        vm.searchFocused()
+        advanceUntilIdle()
+        assertEquals(
+            listOf(newest, brothers, ballers, older).map { it.metadata.chatId },
+            reads.single(),
+        )
+        assertTrue(vm.stateFlow.value.visibleChats.none { it.chatId == newest.metadata.chatId }, "the list itself leaves archived chats out")
+    }
+
+    @Test
+    fun `an archived chat's name is found`() = runTest(mainDispatcher) {
         feeds.value = ChatFeeds(main = listOf(brothers), archived = listOf(ballers))
         val vm = opened()
         vm.searchFocused()
         vm.updateSearchQuery("ball")
         advanceUntilIdle()
         val results = assertNotNull(vm.searchUi.value.results)
-        assertTrue(results.chats.isEmpty())
+        assertEquals(listOf(ballers.metadata.chatId), results.chats.map { it.chat.chatId })
     }
+
+    @Test
+    fun `an archived chat is found by a member's name`() = runTest(mainDispatcher) {
+        feeds.value = ChatFeeds(main = listOf(brothers), archived = listOf(ballers))
+        data = GroupSearchData(
+            messages = emptyList(),
+            members = mapOf(
+                ballers.metadata.chatId to listOf(
+                    ChatMember(userId = listOf(7), userProfile = UserProfile.Empty.copy(displayName = "Grace Hopper"), pointers = emptyList()),
+                ),
+            ),
+        ) { null }
+        val vm = opened()
+        vm.searchFocused()
+        vm.updateSearchQuery("grace")
+        advanceUntilIdle()
+        val results = assertNotNull(vm.searchUi.value.results)
+        assertEquals(listOf(ballers.metadata.chatId to "Grace Hopper"), results.chats.map { it.chat.chatId to it.person })
+    }
+
+    @Test
+    fun `a message in an archived chat is found`() = runTest(mainDispatcher) {
+        feeds.value = ChatFeeds(main = listOf(brothers), archived = listOf(ballers))
+        data = GroupSearchData(messages = listOf(storedMessage(ballers, 11, "meet at the trailhead")), members = emptyMap()) { null }
+        val vm = opened()
+        vm.searchFocused()
+        vm.updateSearchQuery("trail")
+        advanceUntilIdle()
+        val results = assertNotNull(vm.searchUi.value.results)
+        assertEquals(listOf(ballers.metadata.chatId to 11L), results.messages.map { it.chat.chatId to it.hit.messageId })
+        assertTrue(results.isSettled)
+    }
+
+    @Test
+    fun `a chat that joins the archive while searching is read`() = runTest(mainDispatcher) {
+        val vm = opened()
+        vm.searchFocused()
+        advanceUntilIdle()
+        val newcomer = summary("Newcomers", 5)
+        feeds.value = ChatFeeds(main = listOf(ballers, brothers), archived = listOf(newcomer))
+        advanceUntilIdle()
+        assertEquals(2, reads.size)
+        assertTrue(newcomer.metadata.chatId in reads.last())
+    }
+
+    @Test
+    fun `archiving a chat while searching reads nothing again`() = runTest(mainDispatcher) {
+        val vm = opened()
+        vm.searchFocused()
+        advanceUntilIdle()
+        feeds.value = ChatFeeds(main = listOf(brothers), archived = listOf(ballers))
+        advanceUntilIdle()
+        assertEquals(1, reads.size, "the archived chat's messages are already held")
+    }
+
+    private fun storedMessage(chat: ChatSummary, id: Long, text: String) = StoredMessage(
+        chat.metadata.chatId,
+        ChatMessage(
+            messageId = id,
+            senderId = listOf(2),
+            content = listOf(MessageContent.Text(text)),
+            timestamp = Instant.fromEpochSeconds(id),
+            unreadSeq = 0,
+        ),
+    )
 }

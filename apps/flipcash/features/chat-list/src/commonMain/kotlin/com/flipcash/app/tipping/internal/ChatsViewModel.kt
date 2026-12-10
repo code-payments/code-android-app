@@ -79,6 +79,8 @@ open class ChatsViewModel @Inject constructor(
         val projection: ChatListProjection = ChatListProjection.Empty,
         // Select mode: the chats picked so far, or null outside it. Empty right after Select Chats.
         val selection: Set<ChatId>? = null,
+        // What the search looks through: the main list and the archived chats, newest first.
+        val searchable: List<ConversationReference> = emptyList(),
     ) {
 
         val isSelecting: Boolean get() = selection != null
@@ -114,7 +116,7 @@ open class ChatsViewModel @Inject constructor(
     val searchUi: StateFlow<ChatSearch> = combine(stateFlow, search.state) { chats, found ->
         ChatSearch(
             isSearching = found.isSearching,
-            results = searchResults(found, chats.visibleChats, userManager.accountId),
+            results = searchResults(found, chats.searchable, userManager.accountId),
         )
     }
         .flowOn(dispatchers.Default)
@@ -124,6 +126,8 @@ open class ChatsViewModel @Inject constructor(
         data class ChatsUpdated(
             val chats: Loadable<List<ConversationReference>>,
             val projection: ChatListProjection,
+            /** The main list and the archived chats, newest first: what the search looks through. */
+            val searchable: List<ConversationReference> = chats.dataOrNull.orEmpty(),
         ) : Event
 
         data class SelectionStarted(val chatId: ChatId?) : Event
@@ -157,10 +161,10 @@ open class ChatsViewModel @Inject constructor(
         if (!stateFlow.value.isSelecting) search.start()
     }
 
-    /** The search field took focus: reads the messages of the main-list chats. */
+    /** The search field took focus: reads the messages of the main-list and archived chats. */
     fun searchFocused() {
         search.focused(
-            listed = stateFlow.value.visibleChats.map { it.chatId },
+            listed = stateFlow.value.searchable.map { it.chatId },
             inviteLinkLabel = resources.getString(Res.string.label_inviteLinkPreview),
         )
     }
@@ -230,9 +234,9 @@ open class ChatsViewModel @Inject constructor(
 
     init {
         search.bind(viewModelScope, dispatchers.Default)
-        // A chat that joins the list while the search is open has no messages read yet.
+        // A chat that joins the list or the archive while the search is open has no messages read yet.
         stateFlow
-            .map { state -> state.visibleChats.map { it.chatId } }
+            .map { state -> state.searchable.map { it.chatId } }
             .distinctUntilChanged()
             .onEach(search::listedChanged)
             .launchIn(viewModelScope)
@@ -273,10 +277,15 @@ open class ChatsViewModel @Inject constructor(
                 pendingRequests = row.joinRequests.size,
                 newestRequestMs = row.joinRequests.maxOfOrNull { it.enteredAt.toEpochMilliseconds() } ?: 0L,
             )
-            val projection = projectChatList(
-                mainRows.map { entry(it, isArchived = false) } + archivedRows.map { entry(it, isArchived = true) }
+            val entries = mainRows.map { entry(it, isArchived = false) } + archivedRows.map { entry(it, isArchived = true) }
+            val projection = projectChatList(entries)
+            // The search covers archived chats too, merged into the list's newest-first order.
+            val searchOrder = entries.sortedByDescending { it.sortTimeMs }.map { it.id }
+            return Event.ChatsUpdated(
+                chats = Loadable.Loaded(mainRows.inOrderOf(projection.main)),
+                projection = projection,
+                searchable = (mainRows + archivedRows).inOrderOf(searchOrder),
             )
-            return Event.ChatsUpdated(Loadable.Loaded(mainRows.inOrderOf(projection.main)), projection)
         }
 
         // On a cold launch the feed is usually built before this screen is, so draw it on the first
@@ -313,8 +322,8 @@ open class ChatsViewModel @Inject constructor(
             .flowOn(dispatchers.Default)
             .onEach {
                 dispatchEvent(it)
-                // The list emptied under the search (everything archived, say): nothing is left to search.
-                if (it.chats.dataOrNull.orEmpty().isEmpty()) search.end()
+                // No chats left in the list or the archive: nothing is left to search.
+                if (it.searchable.isEmpty()) search.end()
             }
             .launchIn(viewModelScope)
 
@@ -332,7 +341,7 @@ open class ChatsViewModel @Inject constructor(
         internal val updateStateForEvent: (Event) -> (State.() -> State) = { event ->
             when (event) {
                 is Event.ChatsUpdated -> { state ->
-                    state.copy(chats = event.chats, projection = event.projection)
+                    state.copy(chats = event.chats, projection = event.projection, searchable = event.searchable)
                 }
                 is Event.SelectionStarted -> { state -> state.copy(selection = setOfNotNull(event.chatId)) }
                 is Event.SelectionToggled -> { state ->

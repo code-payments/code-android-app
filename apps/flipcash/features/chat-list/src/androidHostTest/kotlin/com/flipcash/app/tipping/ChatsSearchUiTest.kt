@@ -24,6 +24,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -288,6 +289,61 @@ class ChatsSearchUiTest {
 
         assertEquals(listOf(chats[1] to 42L), openedMessages)
         assertTrue(openedChats.isEmpty())
+    }
+
+    // Every chat archived: the list shows only the Archived row, and the search still covers them.
+    private val archivedOnly = ChatsViewModel.updateStateForEvent(
+        ChatsViewModel.Event.ChatsUpdated(
+            chats = Loadable.Loaded(emptyList()),
+            projection = ChatListProjection.Empty.copy(
+                archived = chats.take(2).map { it.chatId.toString() },
+                archivedRowVisible = true,
+            ),
+            searchable = chats.take(2),
+        )
+    )(ChatsViewModel.State())
+
+    @Test
+    fun `with every chat archived the field stays above the Archived row`() {
+        setList(archivedOnly)
+
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertExists()
+        // The row clears its own semantics to a description, so it is found by that.
+        composeRule.onNodeWithContentDescription("Archived").assertExists()
+        composeRule.onNodeWithText("Group 1").assertDoesNotExist()
+    }
+
+    @Test
+    fun `with no chats listed or archived there is no field`() {
+        setList(
+            ChatsViewModel.updateStateForEvent(
+                ChatsViewModel.Event.ChatsUpdated(Loadable.Loaded(emptyList()), ChatListProjection.Empty)
+            )(ChatsViewModel.State())
+        )
+
+        composeRule.onNodeWithTag(SEARCH_FIELD_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `an archived chat's result opens its chat`() {
+        isSearching = true
+        results = searchResults(
+            state = GroupListSearchModel.State(
+                isSearching = true,
+                query = "group 2",
+                data = GroupSearchData(emptyList(), emptyMap()) { null },
+                hasLoaded = true,
+                hitsQuery = GroupListSearch.normalize("group 2"),
+            ),
+            listed = archivedOnly.searchable,
+            viewerId = null,
+        )
+        setList(archivedOnly)
+
+        composeRule.onNodeWithTag(SEARCH_CHAT_RESULT_TAG).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(chats[1]), openedChats)
     }
 
     @Test
