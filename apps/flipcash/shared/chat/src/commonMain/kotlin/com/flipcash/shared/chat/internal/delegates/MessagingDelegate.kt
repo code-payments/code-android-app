@@ -230,9 +230,9 @@ class MessagingDelegate @Inject constructor(
 
     override fun observeMessagesPaged(chatId: ChatId): Flow<PagingData<ChatMessage>> {
         return Pager(
-            // The first load defaults to three pages. One 30-row page fills ~2-3 screenfuls while
-            // keeping the initial Room query + quote/link mapping lean before the transcript draws.
-            config = PagingConfig(pageSize = 30, initialLoadSize = 30),
+            // The first load defaults to three pages. One fills the screen, and every row in it
+            // is mapped (quotes included) before the transcript can draw.
+            config = PagingConfig(pageSize = 50, initialLoadSize = 50),
             remoteMediator = ChatMessageRemoteMediator(chatId, messagingController, messageDataSource),
         ) {
             messageDataSource.observeForChat(chatId)
