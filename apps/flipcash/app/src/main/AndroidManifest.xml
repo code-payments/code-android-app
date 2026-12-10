@@ -357,11 +357,6 @@
             </intent-filter>
         </activity>
 
-        <!--
-             Prompt Google Play services to install the backported photo picker module
-             https://developer.android.com/training/data-storage/shared/photopicker#device-availability
-        -->
-        <!--suppress AndroidDomInspection -->
         <!-- Owns the system account that keeps a second copy of the account list, which survives
              Clear storage. -->
         <service
@@ -375,6 +370,11 @@
                 android:resource="@xml/account_authenticator" />
         </service>
 
+        <!--
+             Prompt Google Play services to install the backported photo picker module
+             https://developer.android.com/training/data-storage/shared/photopicker#device-availability
+        -->
+        <!--suppress AndroidDomInspection -->
         <service android:name="com.google.android.gms.metadata.ModuleDependencies"
             android:enabled="false"
             android:exported="false"

@@ -299,4 +299,38 @@ class BlockStoreAccountStoreTest {
 
         assertTrue(mirrored(blockStore, systemAccount).all().isEmpty())
     }
+
+    /** The stores disagree here, so the removal must still date after the sign-in it follows. */
+    @Test
+    fun `a removal one store missed stands when the clock went backwards before it`() = runTest {
+        var now = 5_000L
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+
+        now = 1_000L
+        systemAccount.canWrite = false
+        mirrored(blockStore, systemAccount) { now }.setDeleted(entropy(1), deleted = true)
+        systemAccount.canWrite = true
+
+        assertTrue(mirrored(blockStore, systemAccount).all().isEmpty())
+    }
+
+    /** The reverse: a sign-in one store missed must date after the removal it undoes. */
+    @Test
+    fun `a sign-in one store missed stands when the clock went backwards before it`() = runTest {
+        var now = 1_000L
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+        now = 5_000L
+        mirrored(blockStore, systemAccount) { now }.setDeleted(entropy(1), deleted = true)
+
+        now = 2_000L
+        systemAccount.canWrite = false
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+        systemAccount.canWrite = true
+
+        assertEquals(listOf(entropy(1)), mirrored(blockStore, systemAccount).all().map { it.entropy })
+    }
 }

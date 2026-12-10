@@ -3,6 +3,7 @@ package com.flipcash.app.auth.internal.accounts
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
+import android.os.Bundle
 import android.util.Base64
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.shared.authentication.R
@@ -36,16 +37,24 @@ internal class SystemAccountBytes @Inject constructor(
 
     override suspend fun read(): ByteArray? = call("read") {
         val account = account() ?: return@call ByteArray(0)
-        manager.getUserData(account, KEY)
-            ?.let { Base64.decode(it, Base64.NO_WRAP) }
-            ?: ByteArray(0)
+        val stored = manager.getUserData(account, KEY) ?: return@call ByteArray(0)
+        // Unreadable data reads as empty so the next write replaces it. Reading it as a failure
+        // would keep the store from ever being written again.
+        runCatching { Base64.decode(stored, Base64.NO_WRAP) }.getOrElse { ByteArray(0) }
     }
 
     override suspend fun write(bytes: ByteArray): Boolean = call("write") {
-        val account = account() ?: Account(ACCOUNT_NAME, accountType).also {
-            check(manager.addAccountExplicitly(it, null, null)) { "addAccountExplicitly refused" }
+        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val account = account()
+        if (account == null) {
+            // The list goes in with the account, so a new account never exists without it.
+            val userData = Bundle().apply { putString(KEY, encoded) }
+            check(manager.addAccountExplicitly(Account(ACCOUNT_NAME, accountType), null, userData)) {
+                "addAccountExplicitly refused"
+            }
+        } else {
+            manager.setUserData(account, KEY, encoded)
         }
-        manager.setUserData(account, KEY, Base64.encodeToString(bytes, Base64.NO_WRAP))
         true
     } ?: false
 
