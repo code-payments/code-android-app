@@ -1,7 +1,12 @@
 // kmp-audit: hiltViewModel and BackHandler are Android-only; the screen content is ChatsScreenContent in commonMain.
 package com.flipcash.app.tipping
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import com.flipcash.app.tipping.internal.components.ChatSelectionBottomBar
@@ -82,11 +87,42 @@ fun ChatsScreen() {
     // Close or system back leaves select mode; deselecting the last row does not.
     BackHandler(enabled = state.isSelecting) { viewModel.endSelection() }
 
+    val search by viewModel.searchUi.collectAsStateWithLifecycle()
+    // System Back ends the search like Cancel; a second Back leaves the list.
+    BackHandler(enabled = search.isSearching && !state.isSelecting) { viewModel.endSearch() }
+    // Leaving the list (a tab switch, a sheet over it that removes the tab) ends the search. A
+    // rotation does not leave it.
+    val activity = LocalContext.current.findActivity()
+    DisposableEffect(viewModel) {
+        onDispose { if (activity?.isChangingConfigurations != true) viewModel.endSearch() }
+    }
+
     ChatsScreenContent(
         state = state,
-        onOpenArchived = { navigator.push(AppRoute.Messaging.ArchivedChats) },
+        search = search,
+        onSearchFocused = {
+            viewModel.startSearch()
+            viewModel.searchFocused()
+        },
+        onSearchQueryChange = viewModel::updateSearchQuery,
+        onCancelSearch = viewModel::endSearch,
+        // Opening Archived, or any chat, leaves the list, and the way back is the plain list.
+        onOpenArchived = {
+            viewModel.endSearch()
+            navigator.push(AppRoute.Messaging.ArchivedChats)
+        },
         onOpenChat = { chat ->
+            viewModel.endSearch()
             navigator.push(AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(chat.chatId)))
+        },
+        onOpenMessage = { chat, messageId ->
+            viewModel.endSearch()
+            navigator.push(
+                AppRoute.Messaging.Chat(
+                    identifier = ChatIdentifier.ByChatId(chat.chatId),
+                    jumpToMessageId = messageId,
+                ),
+            )
         },
         onMute = { chat -> navigator.push(AppRoute.Messaging.MuteChat(chat.chatId, chat.chatType)) },
         onArchive = { chat ->
@@ -169,4 +205,10 @@ internal fun ChatsAddAction() {
         analytics.track(GroupEvents.newOpened(GroupType.PRIVATE))
         navigator.push(AppRoute.Messaging.NewGroup(isPrivate = true))
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

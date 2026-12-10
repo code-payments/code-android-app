@@ -191,6 +191,7 @@ class ChatListSelectionTest {
             hostLobbies = mockk(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) },
             paymentRequests = mockk(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) },
             rowActions = rowActions,
+            search = com.flipcash.app.tipping.internal.search.unusedSearchModel(),
         )
     }
 

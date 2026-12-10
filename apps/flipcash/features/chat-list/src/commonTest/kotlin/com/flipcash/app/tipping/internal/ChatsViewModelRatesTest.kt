@@ -112,6 +112,7 @@ class ChatsViewModelRatesTest {
                 hostLobbies = mockk(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) },
                 paymentRequests = mockk(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) },
                 rowActions = mockk(relaxed = true),
+                search = com.flipcash.app.tipping.internal.search.unusedSearchModel(),
             )
 
             val states = mutableListOf<ChatsViewModel.State>()

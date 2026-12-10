@@ -69,6 +69,8 @@ internal fun TipChatRow(
     circleReveal: () -> Float = { if (selected != null) 1f else 0f },
     circleChecked: Boolean = selected == true,
     onLongClick: (() -> Unit)? = null,
+    // Replaces the preview line, as the Groups search does to name the person it matched.
+    subtitleOverride: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val selectedTint = CodeTheme.colors.surfaceVariant
@@ -123,7 +125,7 @@ internal fun TipChatRow(
                 unreadCount = chat.rowUnreadCount,
             )
         },
-        subtitle = {
+        subtitle = subtitleOverride ?: {
             val request = joinRequestText(chat.joinRequests)
             // Someone typing is live and passes in seconds, so it keeps the slot; the request
             // comes back when they stop.

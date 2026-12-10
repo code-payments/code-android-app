@@ -95,6 +95,19 @@ interface ChatMessageDao {
     )
     suspend fun getSearchable(limit: Int): List<ChatMessageEntity>
 
+    /**
+     * [getSearchable] over [chatIdHexes] only, and every message of theirs, not a capped few: a
+     * message that is stored must not be reported as "No results" because it is old. There is no
+     * SQL filter on the text for the reason above.
+     */
+    @Query(
+        "SELECT * FROM chat_messages WHERE chat_id_hex IN (:chatIdHexes) AND is_deleted = 0 " +
+            "AND content_json IS NOT NULL AND content_json != '[]' " +
+            "AND (encryption_state IS NULL OR encryption_state = 'DECRYPTED') " +
+            "ORDER BY timestamp_epoch_ms DESC, message_id DESC"
+    )
+    suspend fun getSearchableIn(chatIdHexes: List<String>): List<ChatMessageEntity>
+
     @Query("SELECT * FROM chat_messages WHERE chat_id_hex = :chatIdHex ORDER BY timestamp_epoch_ms DESC LIMIT 1")
     suspend fun getLatest(chatIdHex: String): ChatMessageEntity?
 

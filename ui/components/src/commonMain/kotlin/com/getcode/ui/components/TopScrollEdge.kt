@@ -5,15 +5,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
@@ -41,7 +42,7 @@ fun TopScrollEdge(
     threshold: Dp = 0.dp,
 ) {
     val thresholdPx = with(LocalDensity.current) { threshold.toPx() }
-    val visible by remember(thresholdPx) { derivedStateOf { scrollState.value > thresholdPx } }
+    val visible by remember(scrollState, thresholdPx) { derivedStateOf { scrollState.value > thresholdPx } }
     TopScrollEdge(hazeState = hazeState, visible = visible, height = height, modifier = modifier)
 }
 
@@ -54,13 +55,33 @@ fun TopScrollEdge(
     modifier: Modifier = Modifier,
     threshold: Dp = 0.dp,
 ) {
+    TopScrollEdge(
+        hazeState = hazeState,
+        listState = listState,
+        heightPx = { height.roundToPx() },
+        modifier = modifier,
+        threshold = threshold,
+    )
+}
+
+/** [TopScrollEdge] for a lazy list, with a [heightPx] read in layout (see the `visible` overload). */
+@Composable
+fun TopScrollEdge(
+    hazeState: HazeState,
+    listState: LazyListState,
+    heightPx: Density.() -> Int,
+    modifier: Modifier = Modifier,
+    threshold: Dp = 0.dp,
+) {
     val thresholdPx = with(LocalDensity.current) { threshold.toPx() }
-    val visible by remember(thresholdPx) {
+    // Keyed on the state too: a caller may swap the list it follows (the Groups list hands over to its
+    // search results), and a derivation remembered against the first one would keep reading it.
+    val visible by remember(listState, thresholdPx) {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > thresholdPx
         }
     }
-    TopScrollEdge(hazeState = hazeState, visible = visible, height = height, modifier = modifier)
+    TopScrollEdge(hazeState = hazeState, visible = visible, heightPx = heightPx, modifier = modifier)
 }
 
 /** [TopScrollEdge] shown whenever [visible] is true. */
@@ -71,13 +92,35 @@ fun TopScrollEdge(
     height: Dp,
     modifier: Modifier = Modifier,
 ) {
+    TopScrollEdge(
+        hazeState = hazeState,
+        visible = visible,
+        heightPx = { height.roundToPx() },
+        modifier = modifier,
+    )
+}
+
+/**
+ * [TopScrollEdge] whose height is read in layout, so it can follow an animation without
+ * recomposing: a bar that gives way to a taller or shorter one, say.
+ */
+@Composable
+fun TopScrollEdge(
+    hazeState: HazeState,
+    visible: Boolean,
+    heightPx: Density.() -> Int,
+    modifier: Modifier = Modifier,
+) {
     val material = HazeMaterials.ultraThin(containerColor = CodeTheme.colors.backgroundMain)
 
     AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(height)
+                .layout { measurable, constraints ->
+                    val h = heightPx().coerceAtLeast(0)
+                    val placeable = measurable.measure(Constraints.fixed(constraints.maxWidth, h))
+                    layout(placeable.width, h) { placeable.place(0, 0) }
+                }
                 .hazeBlur(
                     HazeInput.Sources(hazeState),
                     material.then {
