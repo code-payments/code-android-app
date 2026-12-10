@@ -66,6 +66,7 @@ import com.flipcash.app.messenger.ShareProfileToChatsScreen
 import com.flipcash.app.messenger.ReportFlowScreen
 import com.flipcash.app.discovery.TokenDiscoveryScreen
 import com.flipcash.app.internal.ui.navigation.decorators.rememberNavMessagingEntryDecorator
+import com.flipcash.app.lab.DesignPlaygroundScreen
 import com.flipcash.app.lab.LabsScreen
 import com.flipcash.app.login.AccountSelectionScreen
 import com.flipcash.app.login.OnboardingFlowScreen
@@ -253,6 +254,7 @@ internal fun appEntryProvider(
 
     // Menu
     annotatedEntry<AppRoute.Menu.Lab> { key -> LabsScreen(onboarding = key.onboarding) }
+    annotatedEntry<AppRoute.Menu.DesignPlayground> { DesignPlaygroundScreen() }
     annotatedEntry<AppRoute.Menu.UserProfile> { UserProfileScreen() }
     annotatedEntry<AppRoute.Menu.Settings> { SettingsScreen() }
     annotatedEntry<AppRoute.Menu.EditProfile> { EditProfileScreen() }

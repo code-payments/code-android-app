@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -173,21 +174,28 @@ fun InWindowTraySheet(
     showScrim: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    var dismissLocked by remember { mutableStateOf(false) }
+    val setDismissLocked = remember { { locked: Boolean -> dismissLocked = locked } }
+    val allowScrimTap = dismissOnScrimTap && !dismissLocked
+    val allowGestures = gesturesEnabled && !dismissLocked
     InWindowSheet(
         state = state,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-        dismissOnScrimTap = dismissOnScrimTap,
-        gesturesEnabled = gesturesEnabled,
+        dismissOnScrimTap = allowScrimTap,
+        gesturesEnabled = allowGestures,
         sheetModifier = Modifier,
         showScrim = showScrim,
     ) { requestClose ->
         TraySheetLayer(
             wrapContent = state.wrapContent,
-            onTapOutside = if (dismissOnScrimTap) requestClose else null,
-            onDismiss = state::dismiss,
-            content = content,
-        )
+            onTapOutside = if (allowScrimTap) requestClose else null,
+            onDismiss = if (dismissLocked) null else state::dismiss,
+        ) {
+            CompositionLocalProvider(LocalTraySheetDismissLock provides setDismissLocked) {
+                content()
+            }
+        }
     }
 }
 

@@ -33,6 +33,9 @@ object TrayMetrics {
     /** The close control's tap target: M3's 48 dp minimum, where iOS's is 44. */
     val CloseHitSize: Dp = 48.dp
 
+    /** The X's opacity while a swipe's send is out and it can't be tapped. */
+    const val CloseSendingAlpha: Float = 0.2f
+
     /** Between two actions: the button gap. */
     val ActionGap: Dp = ButtonMetrics.Gap
 

@@ -29,6 +29,9 @@ object TrayMotion {
     /** The card's height as a step changes: iOS 0.35 s, bounce 0. */
     val Resize: SpringSpec<Float> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 322f)
 
+    /** How long a queued tray's resize takes to settle before taps are re-enabled: iOS 0.35 s. */
+    const val RESIZE_SETTLE_MILLIS: Long = 350L
+
     /** The incoming page fading and growing into place: iOS 0.27 s, bounce 0. */
     const val CONTENT_IN_STIFFNESS: Float = 541.5f
 
