@@ -93,4 +93,20 @@ class ChatReadPointerTest {
         coVerify(exactly = 1) { chatCoordinator.advanceReadPointer(chatId, 7L) }
         coVerify(exactly = 0) { chatCoordinator.advanceReadPointer(chatId, 6L) }
     }
+
+    @Test
+    fun `after a failed read any report sends the newest message seen, never an older one`() = runTest(dispatcher) {
+        coEvery { chatCoordinator.advanceReadPointer(chatId, 7L) } returnsMany listOf(Result.failure(IllegalStateException("offline")), Result.success(Unit))
+        val viewModel = opened()
+        advanceUntilIdle()
+
+        viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(7L))
+        advanceUntilIdle()
+        // Scrolled up a row: 7 is already stored on the device, so 6 would move the pointer back.
+        viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(6L))
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { chatCoordinator.advanceReadPointer(chatId, 7L) }
+        coVerify(exactly = 0) { chatCoordinator.advanceReadPointer(chatId, 6L) }
+    }
 }
