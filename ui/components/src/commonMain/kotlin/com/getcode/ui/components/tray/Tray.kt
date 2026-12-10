@@ -111,7 +111,7 @@ fun <Step : Any> TrayStack(
         TrayStackContent(
             flow = flow, generation = flow.generation, step = flow.current, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, page = page,
+            style = style, page = page, onSendActionRunningChanged = {},
         )
         return
     }
@@ -124,9 +124,13 @@ fun <Step : Any> TrayStack(
     val advancing = flow.generation != presentedGeneration
     val step = if (advancing) lastPresented.step else flow.current
     SideEffect { if (!advancing) lastPresented.step = flow.current }
+    // True while the presented tray's send action runs. Its own completion moves the queue on after
+    // the action, so this is false by then; any other advance waits, since the tray is locked.
+    var sendActionRunning by remember { mutableStateOf(false) }
 
     LaunchedEffect(flow.generation) {
         if (flow.generation != presentedGeneration) {
+            snapshotFlow { sendActionRunning }.first { !it }
             cycle { presentedGeneration = flow.generation }
         }
     }
@@ -137,7 +141,7 @@ fun <Step : Any> TrayStack(
         TrayStackContent(
             flow = flow, generation = presentedGeneration, step = step, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, page = page,
+            style = style, page = page, onSendActionRunningChanged = { sendActionRunning = it },
         )
     }
 }
@@ -156,6 +160,7 @@ private fun <Step : Any> TrayStackContent(
     headerTitle: (Step) -> String?,
     style: TrayStyle,
     page: @Composable (Step) -> Unit,
+    onSendActionRunningChanged: (Boolean) -> Unit,
 ) {
     val reducesMotion = rememberTrayReducesMotion()
     val stepIdentity = TrayStepIdentity(generation = generation, step = step)
@@ -259,6 +264,7 @@ private fun <Step : Any> TrayStackContent(
                     actions = stepActions,
                     stepIdentity = stepIdentity,
                     onSendInFlightChanged = { isSending = it },
+                    onSendActionRunningChanged = onSendActionRunningChanged,
                 )
             }
         },

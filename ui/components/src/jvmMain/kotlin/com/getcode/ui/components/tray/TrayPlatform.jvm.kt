@@ -41,6 +41,7 @@ internal actual fun TraySwipeControl(
     action: suspend () -> Unit,
     completion: (suspend () -> Unit)?,
     onInFlightChanged: (Boolean) -> Unit,
+    onActionRunningChanged: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val commit = remember { SwipeCommit() }
@@ -48,16 +49,23 @@ internal actual fun TraySwipeControl(
     val currentAction by rememberUpdatedState(action)
     val currentCompletion by rememberUpdatedState(completion)
     val currentOnInFlightChanged by rememberUpdatedState(onInFlightChanged)
+    val currentOnActionRunningChanged by rememberUpdatedState(onActionRunningChanged)
 
     DisposableEffect(commit) {
         onDispose {
             commit.cancel()
             currentOnInFlightChanged(false)
+            currentOnActionRunningChanged(false)
         }
     }
 
     LaunchedEffect(commit.isInFlight) {
         currentOnInFlightChanged(commit.isInFlight)
+    }
+
+    val actionRunning = commit.phase == SwipeCommit.Phase.Loading
+    LaunchedEffect(actionRunning) {
+        currentOnActionRunningChanged(actionRunning)
     }
 
     val label = if (commit.offersRetry && retry != null) retry.title else title

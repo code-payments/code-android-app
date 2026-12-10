@@ -20,6 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -37,13 +38,15 @@ class TrayQueueSheetTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private var dismissals = 0
+    private lateinit var flow: TrayFlow<String>
 
-    private fun showQueue() {
+    private fun showQueue(send: suspend () -> Unit = {}) {
         composeRule.setContent {
             DesignSystem {
                 val state: InWindowSheetState = rememberInWindowSheetState()
                 InWindowTraySheet(state = state, onDismissRequest = { dismissals += 1 }) {
                     val flow = rememberTrayFlow(root = "bob", upcoming = listOf("carol"))
+                    this@TrayQueueSheetTest.flow = flow
                     TrayStack(
                         flow = flow,
                         onClose = { state.dismiss() },
@@ -52,7 +55,7 @@ class TrayQueueSheetTest {
                                 TrayAction.swipe(
                                     title = "Swipe to Invite",
                                     testTag = SwipeTag,
-                                    action = {},
+                                    action = send,
                                     completion = { flow.finish { state.dismiss() } },
                                 ),
                             )
@@ -109,6 +112,29 @@ class TrayQueueSheetTest {
         composeRule.onNodeWithContentDescription("Close").performClick()
         composeRule.waitForIdle()
         assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun `a queue advance mid-send waits for the send before taking the tray down`() {
+        val send = CompletableDeferred<Unit>()
+        showQueue(send = { send.await() })
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.mainClock.advanceTimeBy(3_000)
+        composeRule.waitForIdle()
+
+        assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its send was in flight")
+        assertEquals(null, topOf("Invite @carol"), "carol presented while bob's send was in flight")
+
+        send.complete(Unit)
+        composeRule.waitForIdle()
+
+        assertEquals(null, topOf("Invite @bob"))
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present once bob's send settled")
+        assertEquals(0, dismissals)
     }
 
     private fun topOf(text: String): Float? =

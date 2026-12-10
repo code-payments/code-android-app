@@ -71,7 +71,10 @@ class TrayFlow<Step : Any>(
         upcoming = upcoming + root
     }
 
-    /** Replaces the whole tray with a new one at [root]; in a tray host the sheet dismisses and presents it. */
+    /**
+     * Replaces the whole tray with a new one at [root]. In a tray host the sheet dismisses and presents
+     * it, after any send action running on the tray it replaces has finished.
+     */
     fun replace(root: Step) {
         direction = Direction.Forward
         generation += 1
