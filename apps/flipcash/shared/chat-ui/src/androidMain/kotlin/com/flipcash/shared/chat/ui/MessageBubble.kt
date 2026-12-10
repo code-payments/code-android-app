@@ -693,6 +693,10 @@ private fun TextBubble(
                                 quote = quote,
                                 ink = ChatStyle.text(isFromSelf),
                                 lightName = quote.lightNameColor(),
+                                darkName = quote.darkNameColor(
+                                    ink = ChatStyle.text(isFromSelf),
+                                    bubble = ChatStyle.fill(isFromSelf),
+                                ),
                                 onClick = onQuoteClick,
                                 onLongClick = onQuoteLongClick,
                                 onDoubleClick = onQuoteDoubleClick,
@@ -765,6 +769,7 @@ private fun BareWebCard(
                 ChatQuotePanel(
                     quote = quote,
                     lightName = quote.lightNameColor(),
+                    darkName = quote.darkNameColor(ink = CodeTheme.colors.textMain, bubble = null),
                     onClick = onQuoteClick,
                     onLongClick = onQuoteLongClick,
                     onDoubleClick = onQuoteDoubleClick,
@@ -843,6 +848,7 @@ internal fun BareLinkCard(
                 ChatQuotePanel(
                     quote = quote,
                     lightName = quote.lightNameColor(),
+                    darkName = quote.darkNameColor(ink = CodeTheme.colors.textMain, bubble = null),
                     onClick = onQuoteClick,
                     onLongClick = onQuoteLongClick,
                     onDoubleClick = onDoubleClick,

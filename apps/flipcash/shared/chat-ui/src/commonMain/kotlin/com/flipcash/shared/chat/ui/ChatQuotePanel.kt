@@ -62,10 +62,15 @@ fun ChatQuotePanel(
      * rule takes it too, as the raw stop all but vanishes on a pale bubble there (iOS).
      */
     lightName: Color? = null,
+    /**
+     * The author's name lifted to read on this panel in the dark appearance, where the raw stop can
+     * sink into a sent bubble's blue. Only the name takes it; the rule keeps the raw stop.
+     */
+    darkName: Color? = null,
 ) {
     val accent = quote.accent ?: CodeTheme.colors.tertiary
     val adapted = lightName?.takeIf { !CodeTheme.colors.isDark }
-    val name = adapted ?: quote.nameAccent ?: accent
+    val name = adapted ?: darkName?.takeIf { CodeTheme.colors.isDark } ?: quote.nameAccent ?: accent
     val rule = adapted ?: accent
     val photo = (quote.snippet as? ChatQuoteSnippet.Photo)?.takeIf { !it.redacted }
 
