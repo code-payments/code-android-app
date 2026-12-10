@@ -1,6 +1,7 @@
 package com.getcode.libs.emojis.reactions
 
 import com.flipcash.app.core.storage.PreferencesFiles
+import com.flipcash.libs.coroutines.DispatcherProvider
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -24,5 +25,8 @@ object ReactionsModule {
 
     @Provides
     @Singleton
-    fun providesReactionEmojiCache(loader: EmojiCatalogLoader): ReactionEmojiCache = ReactionEmojiCache(loader)
+    fun providesReactionEmojiCache(
+        loader: EmojiCatalogLoader,
+        dispatchers: DispatcherProvider,
+    ): ReactionEmojiCache = ReactionEmojiCache(loader, dispatcher = dispatchers.Default)
 }

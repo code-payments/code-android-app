@@ -1,7 +1,6 @@
 package com.getcode.libs.emojis.reactions
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -13,7 +12,7 @@ import kotlinx.coroutines.withContext
 class ReactionEmojiCache(
     private val loader: EmojiCatalogLoader,
     private val probe: EmojiDrawability.GlyphProbe = deviceGlyphProbe(),
-    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val dispatcher: CoroutineDispatcher,
 ) {
     /** The first catalog category in order, and which of those emoji the device can't draw. */
     data class Strip(val fill: List<String>, val undrawable: Set<String>)

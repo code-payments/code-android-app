@@ -25,6 +25,7 @@ class ReactionEmojiCacheTest {
         val cache = ReactionEmojiCache(
             loader = EmojiCatalogLoader(resourceLoader = { reads.incrementAndGet(); catalogJson }),
             probe = { emoji -> probes.incrementAndGet(); emoji != "🫩" },
+            dispatcher = Dispatchers.Default,
         )
 
         val opens = (1..5).map { async(Dispatchers.Default) { cache.strip() } }.awaitAll()
