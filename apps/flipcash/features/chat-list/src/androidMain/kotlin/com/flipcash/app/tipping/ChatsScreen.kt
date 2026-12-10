@@ -40,7 +40,6 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.rememberDynamicAccent
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.LargeTitleTopAppBar
-import androidx.compose.material3.TopAppBarScrollBehavior
 import com.getcode.ui.components.toast.LocalFloatingToastHost
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -139,14 +138,14 @@ fun ChatsScreen() {
         // Hidden while selecting, as the title bar is taken over (iOS TipConversationsScreen).
         showsNotice = showsNotificationsCard && !state.isSelecting,
         notice = { NotificationsOffCard(notificationsCard) },
-        topBar = { titleScroll ->
+        topBar = { titleCollapse ->
             // Select mode takes the bar over, as a message selection does in a chat.
             ChatSelectionTopBar(
                 selectionActions = if (state.isSelecting) state.selectionActions else null,
                 onClose = viewModel::endSelection,
                 label = "chat list bar",
             ) {
-                ChatsTitleBar(scrollBehavior = titleScroll)
+                ChatsTitleBar(collapsedFraction = titleCollapse)
             }
         },
         // Select mode's actions, in the hidden tab bar's place.
@@ -168,19 +167,19 @@ fun ChatsScreen() {
 }
 
 /**
- * The chat list's title bar outside select mode: a large title that collapses into the bar as the
- * list scrolls ([scrollBehavior], from [ChatsScreenContent]), as iOS's Chat title does. The Groups
+ * The chat list's title bar outside select mode: a large title beside Add that shrinks into the
+ * bar's centre as the list scrolls ([collapsedFraction], from [ChatsScreenContent]). The Groups
  * tab has no "…" menu: Add sits alone at the end (frame 1-01, node 13729:420), and a long press on
  * a row is the way into select mode. The Money tab draws its title through the same bar, so
  * switching tabs leaves it in place.
  */
 @Composable
 internal fun ChatsTitleBar(
-    scrollBehavior: TopAppBarScrollBehavior? = null,
+    collapsedFraction: () -> Float = { 0f },
 ) {
     LargeTitleTopAppBar(
         title = stringResource(Res.string.title_tabGroups),
-        scrollBehavior = scrollBehavior,
+        collapsedFraction = collapsedFraction,
         titleTestTag = "chat_list_title",
         actions = { ChatsAddAction() },
     )

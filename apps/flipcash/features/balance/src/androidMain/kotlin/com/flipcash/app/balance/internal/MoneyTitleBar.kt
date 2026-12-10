@@ -16,14 +16,13 @@ import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.title_tabMoney
 import androidx.compose.ui.unit.dp
 import com.getcode.ui.components.LargeTitleTopAppBar
-import androidx.compose.material3.TopAppBarScrollBehavior
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The Money tab's title bar (node 13729:744): a large "Money" that collapses as the tab scrolls
- * ([scrollBehavior], from WalletScreenContent), with the viewer's avatar at the end, which opens
- * You. The Groups tab draws its title through the same bar, so switching between the two tabs
- * leaves the title where it is.
+ * The Money tab's title bar (node 13729:744): a large "Money" that shrinks into the bar's centre as
+ * the tab scrolls ([collapsedFraction], from WalletScreenContent), with the viewer's avatar at the
+ * end, which opens You. The Groups tab draws its title through the same bar, so switching between
+ * the two tabs leaves the title where it is.
  *
  * @param onProfileLongClick What a long press on the avatar does. The shell has no You tab, so the
  * avatar takes the You tab's long press, the account switcher. Null, which the app passes while the
@@ -34,11 +33,11 @@ internal fun MoneyTitleBar(
     profileAvatar: @Composable () -> Unit,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     onProfileLongClick: (() -> Unit)? = null,
-    scrollBehavior: TopAppBarScrollBehavior? = null,
+    collapsedFraction: () -> Float = { 0f },
 ) {
     LargeTitleTopAppBar(
         title = stringResource(Res.string.title_tabMoney),
-        scrollBehavior = scrollBehavior,
+        collapsedFraction = collapsedFraction,
         titleTestTag = "money_title",
         actions = {
             Box(

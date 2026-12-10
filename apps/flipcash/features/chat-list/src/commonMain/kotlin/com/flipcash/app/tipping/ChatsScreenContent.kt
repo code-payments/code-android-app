@@ -133,9 +133,7 @@ import com.flipcash.shared.chat.ui.ConversationReference
 import com.flipcash.shared.chat.ui.rememberIsMuted
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.TopScrollEdge
-import com.getcode.ui.components.rememberLargeTitleScrollBehavior
-import androidx.compose.material3.TopAppBarScrollBehavior
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.getcode.ui.components.rememberLargeTitleCollapse
 import com.getcode.ui.components.SwipeAction
 import com.getcode.ui.components.SwipeActionRow
 import com.getcode.ui.components.SwipeRevealGroup
@@ -157,8 +155,8 @@ fun ChatsScreenContent(
     onOpenChat: (ConversationReference) -> Unit,
     onMute: (ConversationReference) -> Unit,
     onArchive: (ConversationReference) -> Unit,
-    // The tab's title bar, handed the large title's scroll behavior (see ChatsTitleBar).
-    topBar: @Composable (TopAppBarScrollBehavior) -> Unit,
+    // The tab's title bar, handed how far its title has collapsed, 0 to 1 (see ChatsTitleBar).
+    topBar: @Composable (collapsedFraction: () -> Float) -> Unit,
     // The leading swipe: Mark as Read or Mark as Unread, whichever the row offers.
     onToggleRead: (ConversationReference) -> Unit = {},
     // Select mode: a long press (with that chat) or Select Chats (with none) starts it.
@@ -242,19 +240,13 @@ fun ChatsScreenContent(
     val searchingNow by rememberUpdatedState(searching)
     val fieldOverlaid by remember { derivedStateOf { engaged || searchingNow || motion.rise.value > 0f } }
 
-    // The large title collapses as the list scrolls into its rows, following the scroll position,
-    // and opens again at the list's top: M3's exit-until-collapsed, as iOS collapses its Chat title.
-    val currentState by rememberUpdatedState(state)
-    val titleScroll = rememberLargeTitleScrollBehavior(
-        // Select mode swaps the title for the selection bar, and the search fades it out; the list
-        // then takes every scroll, so the bar comes back on Cancel as it was left.
-        canScroll = { !currentState.isSelecting && !searchingNow },
-    )
+    // The large title shrinks into the bar's centre as the list scrolls into its rows and grows
+    // back at the list's top, following the list's position. iOS keeps its tab title large; the
+    // collapse is Android's.
+    val titleCollapse = rememberLargeTitleCollapse(mainListState)
 
     Box(Modifier.fillMaxSize()) {
         CodeScaffold(
-            // The title bar takes a scroll into the list first; the list sees what the title leaves.
-            modifier = Modifier.nestedScroll(titleScroll.nestedScrollConnection),
             // The list runs the full height and passes under the title bar, where it blurs into the bar
             // (TopScrollEdge) as iOS's soft scroll edge does, rather than being cut off at the bar.
             barPlacement = ScaffoldBarPlacement.Overlay,
@@ -265,7 +257,7 @@ fun ChatsScreenContent(
                     Modifier
                         .graphicsLayer { alpha = motion.barAlpha.value }
                         .then(if (searching) Modifier.inert() else Modifier)
-                ) { topBar(titleScroll) }
+                ) { topBar(titleCollapse) }
             },
             bottomBar = bottomBar,
         ) { barPadding ->

@@ -59,7 +59,7 @@ class MoneyTitlePositionTest {
         composeRule.setContent {
             FlipcashPreview {
                 Box(Modifier.fillMaxSize()) {
-                    LargeTitleTopAppBar(title = "Money", scrollBehavior = null)
+                    LargeTitleTopAppBar(title = "Money")
                     WalletScreenContent(
                         balanceState = WalletViewModel.State(
                             receivedMoney = true,
@@ -110,7 +110,6 @@ class MoneyTitlePositionTest {
                     Box(Modifier.fillMaxSize()) {
                         LargeTitleTopAppBar(
                             title = "Groups",
-                            scrollBehavior = null,
                             actions = { AppBarDefaults.Add {} },
                         )
                     }
@@ -120,7 +119,7 @@ class MoneyTitlePositionTest {
                             tokenState = tokenState,
                             dispatchEvent = {},
                             money = true,
-                            topBar = { scroll -> MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}, scrollBehavior = scroll) },
+                            topBar = { collapse -> MoneyTitleBar(profileAvatar = {}, dispatchEvent = {}, collapsedFraction = collapse) },
                         )
                     }
                 }

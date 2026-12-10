@@ -101,7 +101,7 @@ class GroupMoneyShellSpecTest {
                     dispatchEvent = { events += it },
                     money = money,
                     // The bar WalletScreen hands the tab; the classic wallet must not draw it.
-                    topBar = { scroll -> MoneyTitleBar(profileAvatar = {}, dispatchEvent = { events += it }, scrollBehavior = scroll) },
+                    topBar = { collapse -> MoneyTitleBar(profileAvatar = {}, dispatchEvent = { events += it }, collapsedFraction = collapse) },
                 )
             }
         }

@@ -77,11 +77,9 @@ import com.flipcash.shared.transactionhistory.recentActivitySection
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.LargeTitleTopAppBar
-import com.getcode.ui.components.rememberLargeTitleScrollBehavior
+import com.getcode.ui.components.rememberLargeTitleCollapse
 import com.getcode.ui.components.TopScrollEdge
 import com.getcode.ui.core.drawnMarker
-import androidx.compose.material3.TopAppBarScrollBehavior
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.ui.theme.ScaffoldBarPlacement
@@ -95,7 +93,7 @@ fun WalletScreen(
     viewModel: WalletViewModel,
     tokenViewModel: SelectTokenViewModel,
     money: Boolean = false,
-    topBar: @Composable (TopAppBarScrollBehavior) -> Unit = {},
+    topBar: @Composable (collapsedFraction: () -> Float) -> Unit = {},
 ) {
     val balanceState by viewModel.stateFlow.collectAsStateWithLifecycle()
     val tokenState by tokenViewModel.stateFlow.collectAsStateWithLifecycle()
@@ -109,8 +107,8 @@ fun WalletScreen(
 }
 
 /**
- * @param topBar The Money tab's title bar, drawn only when [money] and handed the large title's
- * scroll behavior. The wallet draws its own large "Wallet" title.
+ * @param topBar The Money tab's title bar, drawn only when [money] and handed how far its title
+ * has collapsed, 0 to 1. The wallet draws its own large "Wallet" title.
  */
 @Composable
 internal fun WalletScreenContent(
@@ -118,7 +116,7 @@ internal fun WalletScreenContent(
     tokenState: SelectTokenViewModel.State,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     money: Boolean = false,
-    topBar: @Composable (TopAppBarScrollBehavior) -> Unit = {},
+    topBar: @Composable (collapsedFraction: () -> Float) -> Unit = {},
 ) {
     // Time-to-full-display for a logged-in launch. This tab is where the app lands, and the gate
     // below means "landed" is not the same frame as "composed" -- registering a reporter here holds
@@ -143,19 +141,19 @@ internal fun WalletScreenContent(
     // bar, blurring into it (TopScrollEdge), and at rest starts clear of it. The bar sits outside the
     // loading gate, so the title is in place before the balance is.
     val hazeState = rememberHazeState()
-    // The tab's large title collapses as the tab scrolls and comes back at its top: Money's from
-    // [topBar], the wallet's "Wallet" (every tab home has one, redesign plan §0).
-    val titleScroll = rememberLargeTitleScrollBehavior()
+    // The tab's large title shrinks into the bar's centre as the tab scrolls and grows back at its
+    // top, following the list's position: Money's from [topBar], the wallet's "Wallet" (every tab
+    // home has one, redesign plan §0).
+    val titleCollapse = rememberLargeTitleCollapse(listState)
     CodeScaffold(
-        modifier = Modifier.nestedScroll(titleScroll.nestedScrollConnection),
         barPlacement = ScaffoldBarPlacement.Overlay,
         topBar = {
             if (money) {
-                topBar(titleScroll)
+                topBar(titleCollapse)
             } else {
                 LargeTitleTopAppBar(
                     title = stringResource(Res.string.title_tabWallet),
-                    scrollBehavior = titleScroll,
+                    collapsedFraction = titleCollapse,
                     titleTestTag = "wallet_title",
                 )
             }

@@ -119,7 +119,7 @@ class ChatsTitleBarShellTest {
                 }
                 // The bar MoneyTitleBar draws, with a control of Add's size at the end.
                 Box(Modifier.fillMaxSize()) {
-                    LargeTitleTopAppBar(title = "Money", scrollBehavior = null, actions = { AppBarDefaults.Add {} })
+                    LargeTitleTopAppBar(title = "Money", actions = { AppBarDefaults.Add {} })
                 }
             }
         }
@@ -169,7 +169,7 @@ class ChatsTitleBarShellTest {
                 onArchive = {},
                 onStartSelection = { state = reduce(state, ChatsViewModel.Event.SelectionStarted(it)) },
                 onToggleSelection = { state = reduce(state, ChatsViewModel.Event.SelectionToggled(it)) },
-                topBar = { scroll -> ChatsTitleBar(scrollBehavior = scroll) },
+                topBar = { collapse -> ChatsTitleBar(collapsedFraction = collapse) },
             )
     }
 
@@ -194,9 +194,8 @@ class ChatsTitleBarShellTest {
     }
 
     /**
-     * Select mode swaps the large title out for the selection bar, but the title's scroll behavior
-     * stays on the list. A drag up must scroll the rows from its first pixel rather than collapse a
-     * title that is no longer on screen.
+     * Select mode swaps the large title out for the selection bar. A drag up must scroll the rows
+     * from its first pixel rather than collapse a title that is no longer on screen.
      */
     @Test
     fun `in select mode a drag up scrolls the list at once`() {
@@ -220,13 +219,13 @@ class ChatsTitleBarShellTest {
                 onStartSelection = { state = reduce(state, ChatsViewModel.Event.SelectionStarted(it)) },
                 onToggleSelection = { state = reduce(state, ChatsViewModel.Event.SelectionToggled(it)) },
                 // As ChatsScreen wires it: the selection bar takes the large title's place.
-                topBar = { titleScroll ->
+                topBar = { titleCollapse ->
                     ChatSelectionTopBar(
                         selectionActions = if (state.isSelecting) state.selectionActions else null,
                         onClose = {},
                         label = "bar",
                     ) {
-                        ChatsTitleBar(scrollBehavior = titleScroll)
+                        ChatsTitleBar(collapsedFraction = titleCollapse)
                     }
                 },
             )
