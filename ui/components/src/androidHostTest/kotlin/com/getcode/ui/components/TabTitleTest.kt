@@ -28,7 +28,6 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.height
 import com.getcode.theme.DesignSystem
 import org.junit.Rule
 import org.junit.Test

@@ -19,6 +19,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.padding
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.tokens.ui.SelectTokenViewModel
@@ -205,6 +209,45 @@ class MoneyTitlePositionTest {
         composeRule.waitForIdle()
         assertEquals(titleAtRest, composeRule.onNodeWithTag("money_title").getBoundsInRoot(), "title, back at the top")
         assertEquals(avatarAtRest, composeRule.onNodeWithTag("money_profile").getBoundsInRoot(), "avatar, back at the top")
+    }
+
+    // Robolectric draws no status bar, so the list's top padding (the bar's height less the title's
+    // row) is otherwise zero. A bar 24dp taller stands in for one, so the loading title's padding and
+    // the loaded list's are both exercised.
+    @Test
+    fun `under a status bar the loading title sits where the loaded one does`() {
+        var loaded by mutableStateOf(false)
+        composeRule.setContent {
+            FlipcashPreview {
+                WalletScreenContent(
+                    balanceState = WalletViewModel.State(
+                        receivedMoney = true,
+                        holdsBalance = true,
+                        feedSyncState = FeedSyncState.Synced,
+                    ),
+                    tokenState = if (loaded) tokenState() else tokenState().copy(tokens = null),
+                    dispatchEvent = {},
+                    money = true,
+                    topBar = {
+                        Box(Modifier.padding(top = 24.dp)) {
+                            MoneyTitleBar(profileAvatar = {}, dispatchEvent = {})
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val loading = composeRule.onNodeWithTag("money_title").getBoundsInRoot()
+        val avatar = composeRule.onNodeWithTag("money_profile").getBoundsInRoot()
+
+        loaded = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wallet_content").assertExists()
+        val title = composeRule.onNodeWithTag("money_title").getBoundsInRoot()
+
+        assertEquals(loading, title, "title, loading then loaded")
+        assertEquals(avatar.centerY.value, title.centerY.value, 0.5f, "centre y, title $title, avatar $avatar")
+        assertTrue(title.top > 24.dp, "title below the stand-in status bar: $title")
     }
 
     @Test
