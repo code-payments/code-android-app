@@ -39,6 +39,8 @@ kotlin {
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))
             implementation(libs.bundles.unit.testing)
+            implementation(libs.bundles.compose.ui.testing)
+            implementation(project(":apps:flipcash:shared:theme"))
         }
     }
 }
