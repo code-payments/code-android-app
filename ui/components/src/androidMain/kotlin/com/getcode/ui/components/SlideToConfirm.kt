@@ -260,6 +260,8 @@ fun SlideToConfirm(
         )
     },
     isFailure: Boolean = false,
+    isWashed: Boolean = false,
+    failureTrigger: Int = 0,
     onProgress: ((Float) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -415,6 +417,23 @@ fun SlideToConfirm(
         shake.snapTo(0f)
         phase = SlidePhase.Rest
     }
+    // External failure trigger (used by SwipeCommit's retry mode, where the thumb returns to rest
+    // while the track shakes, flashes red and announces the retry copy).
+    LaunchedEffect(failureTrigger) {
+        if (failureTrigger <= 0) return@LaunchedEffect
+        haptics.performHapticFeedback(HapticFeedbackType.Reject)
+        if (!reduceMotion) {
+            shake.snapTo(0f)
+            shake.animateTo(1f, tween(SwipeMetrics.ShakeDurationMillis, easing = LinearEasing))
+            shake.snapTo(0f)
+        }
+    }
+    // A retry swiped while the shake still plays settles the track at once.
+    LaunchedEffect(isLoading) {
+        if (isLoading && shake.value > 0f) {
+            shake.snapTo(0f)
+        }
+    }
 
     // The idle nudge: a short push along the track every few seconds while nothing touches it.
     var isNudging by remember { mutableStateOf(false) }
@@ -438,7 +457,7 @@ fun SlideToConfirm(
     )
 
     val trackFill by animateColorAsState(
-        targetValue = if (phase == SlidePhase.Failure) {
+        targetValue = if (phase == SlidePhase.Failure || isWashed) {
             CodeTheme.colors.bannerError.copy(alpha = SwipeMetrics.FailureTint)
         } else {
             trackColor

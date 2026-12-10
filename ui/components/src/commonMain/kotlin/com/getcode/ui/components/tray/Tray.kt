@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
@@ -62,6 +64,7 @@ import com.getcode.ui.components.resources.Res
 import com.getcode.ui.components.resources.cd_trayBack
 import com.getcode.ui.components.resources.cd_trayClose
 import com.getcode.ui.components.resources.cd_trayPane
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
@@ -98,21 +101,36 @@ fun <Step : Any> TrayStack(
 ) {
     val reducesMotion = rememberTrayReducesMotion()
     val step = flow.current
+    val generation = flow.generation
+    val stepIdentity = TrayStepIdentity(generation = generation, step = step)
     val stepActions = actions(step)
-    val header = HeaderContent(icon(step), headerTitle(step))
+    val header = HeaderContent(generation = generation, icon = icon(step), title = headerTitle(step))
 
-    TrayBackHandler(enabled = flow.canGoBack) { flow.back() }
+    var isSending by remember { mutableStateOf(false) }
+    // Set while a tray that just took the old one's place resizes, so a tap meant for the old one
+    // can't land on the new one.
+    var isSettling by remember { mutableStateOf(false) }
+
+    TrayBackHandler(enabled = flow.canGoBack && !isSending) { flow.back() }
+    TrayDismissLockEffect(locked = isSending)
+
+    LaunchedEffect(generation) {
+        if (generation == 0) return@LaunchedEffect
+        isSettling = true
+        delay(TrayMotion.RESIZE_SETTLE_MILLIS)
+        isSettling = false
+    }
 
     val titles = remember { TrayTitles(headerFocus = FocusRequester()) }
     val screenReaderOn = rememberTrayScreenReaderOn()
-    val paneTitle = header.shownTitle ?: titles.pageTitle(step) ?: stringResource(Res.string.cd_trayPane)
+    val paneTitle = header.shownTitle ?: titles.pageTitle(stepIdentity) ?: stringResource(Res.string.cd_trayPane)
     if (screenReaderOn) {
-        LaunchedEffect(step) {
+        LaunchedEffect(stepIdentity) {
             // The page composes after this starts: wait for the step's title to attach.
             val title = snapshotFlow {
                 when {
                     header.shownTitle != null -> titles.headerFocus.takeIf { titles.headerTitleShown }
-                    else -> titles.pageTitle(step)?.let { titles.pageFocus(step) }
+                    else -> titles.pageTitle(stepIdentity)?.let { titles.pageFocus(stepIdentity) }
                 }
             }.filterNotNull().first()
             title.requestFocus()
@@ -121,7 +139,23 @@ fun <Step : Any> TrayStack(
 
     TrayCard(
         style = style,
-        modifier = modifier.semantics { this.paneTitle = paneTitle },
+        modifier = modifier
+            .then(
+                if (isSettling) {
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                    .changes
+                                    .forEach { it.consume() }
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .semantics { this.paneTitle = paneTitle },
         header = {
             TrayHeader(
                 content = header,
@@ -129,27 +163,45 @@ fun <Step : Any> TrayStack(
                 iconColor = style.iconColor,
                 reducesMotion = reducesMotion,
                 close = when {
-                    flow.canGoBack -> CloseAction(Res.string.cd_trayBack) { flow.back() }
-                    onClose != null -> CloseAction(Res.string.cd_trayClose, onClose)
+                    flow.canGoBack -> CloseAction(
+                        description = Res.string.cd_trayBack,
+                        enabled = !isSending,
+                        onClick = { flow.back() },
+                    )
+                    onClose != null -> CloseAction(
+                        description = Res.string.cd_trayClose,
+                        enabled = !isSending,
+                        onClick = { flow.close(onClose) },
+                    )
                     else -> null
                 },
             )
         },
         page = {
-            AnimatedContent(
-                targetState = step,
-                transitionSpec = TrayMotion.pageTransition(reducesMotion),
-                contentAlignment = Alignment.TopStart,
-                label = "Tray page",
-            ) { shown ->
-                val pageTitle = remember(shown, screenReaderOn) { TrayPageTitle(titles, shown, screenReaderOn) }
-                CompositionLocalProvider(LocalTrayPageTitle provides pageTitle) {
-                    Box(Modifier.fillMaxWidth()) { page(shown) }
+            CompositionLocalProvider(LocalTraySendInFlight provides isSending) {
+                AnimatedContent(
+                    targetState = stepIdentity,
+                    transitionSpec = TrayMotion.pageTransition(reducesMotion),
+                    contentAlignment = Alignment.TopStart,
+                    label = "Tray page",
+                ) { shown ->
+                    val pageTitle = remember(shown, screenReaderOn) {
+                        TrayPageTitle(titles, shown, screenReaderOn)
+                    }
+                    CompositionLocalProvider(LocalTrayPageTitle provides pageTitle) {
+                        Box(Modifier.fillMaxWidth()) { page(shown.step) }
+                    }
                 }
             }
         },
         actions = if (stepActions.isEmpty()) null else {
-            { TrayActionBar(stepActions) }
+            {
+                TrayActionBar(
+                    actions = stepActions,
+                    stepIdentity = stepIdentity,
+                    onSendInFlightChanged = { isSending = it },
+                )
+            }
         },
     )
 }
@@ -184,6 +236,21 @@ fun Tray(
 }
 
 private object SingleStep
+
+/**
+ * One tray's step: the same step in a later queued tray is a new page, so its state (such as a
+ * swipe thumb or TalkBack focus) starts over.
+ */
+internal data class TrayStepIdentity<Step : Any>(
+    val generation: Int,
+    val step: Step,
+)
+
+/**
+ * Whether the tray's swipe action has a send out, from its commit until its check clears; a page
+ * disables and dims its own controls (such as a token selector) while it is.
+ */
+val LocalTraySendInFlight = staticCompositionLocalOf { false }
 
 // Titles
 
@@ -241,13 +308,14 @@ private fun Modifier.trayHeaderTitle(titles: TrayTitles): Modifier {
 
 // Header
 
-private data class HeaderContent(val icon: TrayIcon?, val title: String?) {
+private data class HeaderContent(val generation: Int, val icon: TrayIcon?, val title: String?) {
     /** The title the header shows: only a step with no icon shows one. */
     val shownTitle: String? get() = title.takeIf { icon == null }
 }
 
 private class CloseAction(
     val description: StringResource,
+    val enabled: Boolean = true,
     val onClick: () -> Unit,
 )
 
@@ -305,12 +373,20 @@ private fun TrayHeader(
             }
         }
         if (close != null) {
-            TrayCloseButton(
-                contentDescription = stringResource(close.description),
-                onClick = close.onClick,
-                // Read last, after the title, page and actions, as iOS's VoiceOver order has it.
-                modifier = Modifier.semantics { traversalIndex = 1f },
-            )
+            // Each queued tray brings its own X, fading in with its page.
+            AnimatedContent(
+                targetState = content.generation,
+                transitionSpec = TrayMotion.pageTransition(reducesMotion),
+                label = "Tray close",
+            ) {
+                TrayCloseButton(
+                    contentDescription = stringResource(close.description),
+                    onClick = close.onClick,
+                    enabled = close.enabled,
+                    // Read last, after the title, page and actions, as iOS's VoiceOver order has it.
+                    modifier = Modifier.semantics { traversalIndex = 1f },
+                )
+            }
         } else {
             Spacer(Modifier.size(TrayMetrics.CloseSize))
         }

@@ -100,6 +100,15 @@ object SwipeMetrics {
     /** How long the failure shows before the control returns to rest. */
     const val FailureHoldMillis: Long = 600
 
+    /** How long the check shows before the completion runs. */
+    const val SuccessHoldMillis: Long = 1000
+
+    /**
+     * How long the check stays after the completion before the control resets, so a caller that
+     * dismisses on its own clock leaves before the thumb returns.
+     */
+    const val SuccessRestMillis: Long = 1000
+
     /** One shimmer sweep across the label, whatever the label's length. */
     const val ShimmerPeriodMillis: Int = 2750
 

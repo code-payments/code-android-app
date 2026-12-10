@@ -118,7 +118,7 @@ private fun BottomBarMessage.buttonCandidates(): List<BottomBarButtonSource> {
 /** Whether the role takes the tray's leading (right-hand) place. */
 private val TrayAction.Role.leads: Boolean
     get() = when (this) {
-        TrayAction.Role.Primary, TrayAction.Role.Destructive -> true
+        TrayAction.Role.Primary, TrayAction.Role.Destructive, TrayAction.Role.Swipe -> true
         TrayAction.Role.Secondary -> false
     }
 

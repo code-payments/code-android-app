@@ -127,9 +127,11 @@ internal class ModalBottomSheetScene<T : Any> constructor(
     override val content: @Composable (() -> Unit) = {
         val navigator = LocalCodeNavigator.current
         key(key) {
+            var trayDismissLocked by remember { mutableStateOf(false) }
             val isNonDismissable =
                 (metadata[NavMetadataKeys.IsNonDismissable.key] as? Boolean ?: false)
                         || navigator.sheetDismissDisabled
+                        || trayDismissLocked
 
             val effectiveProperties = if (isNonDismissable) {
                 BottomSheetProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
@@ -372,6 +374,7 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                         // Only block dragging for a scrim that puts CONTENT over the sheet; a plain
                         // bill dim beneath the sheet must not disable the sheet's own gestures.
                         enabled = !navigator.sheetDragDisabled &&
+                                !trayDismissLocked &&
                                 !(scrim.visible && scrim.overlayContent != null),
                     ) {
                         Sheet(
@@ -408,6 +411,7 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                                     CompositionLocalProvider(
                                         LocalBottomSheetDismissDispatcher provides { dismiss(true) },
                                         LocalSheetNavigator provides navigator,
+                                        LocalTraySheetDismissLock provides { trayDismissLocked = it },
                                     ) {
                                         entry.Content()
                                     }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,6 +31,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+
+/**
+ * Lets a tray card lock its host sheet against drag-down, scrim taps and accessibility dismiss
+ * while a swipe action's send is in flight. Provided by `InWindowTraySheet` and tray-backed
+ * `ModalBottomSheetSceneStrategy` entries.
+ */
+val LocalTraySheetDismissLock = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
 
 /**
  * Where a tray's card sits on its sheet. `ui/components`'s `TrayMetrics` holds the same values (its
