@@ -88,6 +88,7 @@ import com.flipcash.app.messenger.internal.invites.inviteMetaLine
 import kotlinx.coroutines.flow.Flow
 import com.flipcash.app.shareable.LocalShareController
 import com.flipcash.app.shareable.Shareable
+import com.flipcash.core.R as CoreR
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.ChatId
@@ -506,7 +507,7 @@ internal fun GroupInviteSheet(
                                 // The card encodes the link, so it waits for it as Share and Copy do.
                                 enabled = !creating,
                                 // The Scan tab's outline glyph, as the iOS tile draws it.
-                                icon = R.drawable.ic_nav_tipcard,
+                                icon = if (group != null) CoreR.drawable.ic_qr_code else R.drawable.ic_nav_tipcard,
                                 label = stringResource(
                                     if (group != null) {
                                         R.string.action_showGroupCard
@@ -685,7 +686,7 @@ private fun GroupInviteSheetContent(
                         GroupInviteTile.QrCode -> if (onShowCard != null) InviteLinkTile(
                             modifier = tileModifier,
                             enabled = !creating,
-                            icon = R.drawable.ic_nav_tipcard,
+                            icon = CoreR.drawable.ic_qr_code,
                             label = stringResource(R.string.action_qrCode),
                             onClick = onShowCard,
                             testTag = GroupCardTileTag,

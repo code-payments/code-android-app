@@ -37,18 +37,23 @@ private fun List<PathOp>.toAndroidPath(): android.graphics.Path = android.graphi
 
 /** The group card's QR: the styled tile, square, filling its [modifier]. */
 @Composable
-fun GroupCardQr(matrix: QrMatrix, modifier: Modifier = Modifier) {
+fun GroupCardQr(
+    matrix: QrMatrix,
+    modifier: Modifier = Modifier,
+    tileColor: Color = Color(StyledQrGeometry.TileColorArgb),
+    // colour-literal: exporter; default dark-card modules are white
+    moduleColor: Color = Color.White,
+) {
     val path = remember(matrix) { StyledQrGeometry.build(matrix).toComposePath() }
     val units = StyledQrGeometry.tileUnits(matrix)
     ComposeCanvas(modifier = modifier) {
         drawRoundRect(
-            color = Color(StyledQrGeometry.TileColorArgb),
+            color = tileColor,
             cornerRadius = CornerRadius(size.width * StyledQrGeometry.TileCornerFraction),
         )
         val unit = size.width / units
         scale(scaleX = unit, scaleY = unit, pivot = Offset.Zero) {
-            // colour-literal: exporter; the QR is drawn on the dark group card
-            drawPath(path = path, color = Color.White)
+            drawPath(path = path, color = moduleColor)
         }
     }
 }
