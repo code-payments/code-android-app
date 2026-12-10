@@ -4,6 +4,7 @@ import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.UnreadBoundary
+import com.flipcash.app.tokens.TokenCoordinator
 import com.getcode.libs.emojis.reactions.EmojiCatalog
 import com.getcode.libs.emojis.reactions.EmojiCatalogLoader
 import com.getcode.opencode.exchange.Exchange
@@ -13,6 +14,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.MainCoroutineDispatcher
@@ -67,14 +69,21 @@ class ChatInitYieldTest {
         val exchange = mockk<Exchange>(relaxed = true) {
             every { preferredRate } returns Rate.oneToOne
         }
+        val tokenCoordinator = mockk<TokenCoordinator>(relaxed = true) {
+            every { observeSelectedTokenMint() } returns emptyFlow()
+        }
 
         val viewModel = chatViewModel(
             dispatcher = queue,
             chatCoordinator = chatCoordinator,
             emojiCatalogLoader = emojiCatalogLoader,
             exchange = exchange,
+            tokenCoordinator = tokenCoordinator,
         )
 
+        // The deferred half's first step subscribes to the selected token inline, so a call here
+        // means it ran inside the constructor.
+        verify(exactly = 0) { tokenCoordinator.observeSelectedTokenMint() }
         coVerify(exactly = 0) { emojiCatalogLoader.load() }
 
         viewModel.dispatchEvent(ChatViewModel.Event.ChatFound(chatId))
@@ -82,6 +91,7 @@ class ChatInitYieldTest {
 
         coVerify(exactly = 1) { chatCoordinator.resolveUnreadBoundary(chatId) }
         coVerify(atLeast = 1) { emojiCatalogLoader.load() }
+        verify(atLeast = 1) { tokenCoordinator.observeSelectedTokenMint() }
     }
 
     private class ImmediateMain(private val queue: TestDispatcher) : MainCoroutineDispatcher() {
