@@ -85,6 +85,21 @@ class PaymentRequestsForgetTest {
     }
 
     @Test
+    fun `a single request's stored read that lands after the chat is left doesn't bring it back`() = runTest {
+        val read = CompletableDeferred<PaymentRequest?>()
+        coEvery { store.find(request().id) } coAnswers { read.await() }
+        val requests = requests()
+        backgroundScope.launch { requests.request(request().id).collect {} }
+        runCurrent()
+
+        requests.forget(chatId)
+        read.complete(request())
+        runCurrent()
+
+        assertEquals(emptyMap(), requests.state.value)
+    }
+
+    @Test
     fun `a stored read that lands after logout doesn't bring its requests back`() = runTest {
         val read = CompletableDeferred<List<PaymentRequest>>()
         coEvery { store.inChat(chatId) } coAnswers { read.await() }

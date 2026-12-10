@@ -103,7 +103,23 @@ class PaymentRequests @Inject constructor(
 
     private data class Epoch(val session: Long, val chat: Long)
 
-    private fun epochOf(chatId: ChatId) = Epoch(sessionEpoch.value, chatEpochs.value[chatId] ?: 0L)
+    private fun epochOf(chatId: ChatId?) =
+        Epoch(sessionEpoch.value, chatId?.let { chatEpochs.value[it] } ?: 0L)
+
+    /**
+     * Merges [incoming], all from [chatId], unless the epoch has moved past [epoch]. The check in
+     * the update isn't atomic with [forget]'s or [clear]'s drop: a drop that removed nothing leaves
+     * the map equal to what the update read, and StateFlow's compare-and-set compares by equality,
+     * so the merge still lands. Checking again after the write takes back what landed late.
+     */
+    private fun mergeUnder(epoch: Epoch, chatId: ChatId?, incoming: List<PaymentRequest>) {
+        if (incoming.isEmpty()) return
+        requests.update { held -> if (epochOf(chatId) != epoch) held else incoming.fold(held, ::merge) }
+        if (epochOf(chatId) != epoch) {
+            val ids = incoming.map { it.id }.toSet()
+            requests.update { held -> held - ids }
+        }
+    }
 
     /**
      * The held requests made in [chatId], in no particular order.
@@ -395,7 +411,7 @@ class PaymentRequests @Inject constructor(
                 val epoch = epochOf(chatId)
                 val stored = storeCatching { store.inChat(chatId) }
                 if (stored != null) {
-                    requests.update { held -> if (epochOf(chatId) != epoch) held else stored.fold(held, ::merge) }
+                    mergeUnder(epoch, chatId, stored)
                     coroutineScope {
                         stored.filter { it.split?.text is PaymentRequestText.Encrypted }.forEach { request ->
                             launch {
@@ -408,15 +424,19 @@ class PaymentRequests @Inject constructor(
                     }
                 }
                 hydrated.update { if (epochOf(chatId) != epoch) it else it.plusElement(chatId) }
+                if (epochOf(chatId) != epoch) hydrated.update { it - chatId }
             }
         }
     }
 
     private suspend fun hydrate(id: ID) {
+        // The chat isn't known until the row is read, so every chat's epoch is taken before it.
         val session = sessionEpoch.value
+        val chats = chatEpochs.value
         val stored = storeCatching { store.find(id) } ?: return
-        val opened = open(stored, localOnly = true)
-        requests.update { held -> if (sessionEpoch.value != session) held else merge(held, opened) }
+        val chatId = stored.groupChatId
+        val epoch = Epoch(session, chatId?.let { chats[it] } ?: 0L)
+        mergeUnder(epoch, chatId, listOf(open(stored, localOnly = true)))
     }
 
     /**
