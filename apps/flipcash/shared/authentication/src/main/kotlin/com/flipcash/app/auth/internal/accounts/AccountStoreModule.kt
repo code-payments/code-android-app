@@ -1,5 +1,6 @@
 package com.flipcash.app.auth.internal.accounts
 
+import com.flipcash.shared.authentication.BuildConfig
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -25,6 +26,19 @@ internal abstract class AccountStoreModule {
         fun provideAccountStore(
             blockStore: BlockStoreBytes,
             systemAccount: SystemAccountBytes,
-        ): AccountStore = BlockStoreAccountStore(listOf(blockStore, systemAccount))
+        ): AccountStore =
+            BlockStoreAccountStore(listOfNotNull(blockStore, systemAccountCopy(systemAccount)))
+
+        /**
+         * The system account's copy, in release builds only. Android lets any app signed with the
+         * same key read the account's data, and debug and benchmark builds are signed with the
+         * contributors keystore committed to this repo.
+         *
+         * The copy is plaintext. To encrypt it, wrap [systemAccount] here in a [BlockStoreBytes]
+         * that seals on write and opens on read. The key can't come from Keystore, because Clear
+         * storage deletes the app's Keystore keys too. Reads must still accept today's plaintext.
+         */
+        private fun systemAccountCopy(systemAccount: SystemAccountBytes): BlockStoreBytes? =
+            systemAccount.takeUnless { BuildConfig.DEBUG }
     }
 }
