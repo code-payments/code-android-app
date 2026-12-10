@@ -357,6 +357,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Owns the system account that keeps a second copy of the account list, which survives
+             Clear storage. -->
+        <service
+            android:name="com.flipcash.app.internal.accounts.AccountAuthenticatorService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.accounts.AccountAuthenticator" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accounts.AccountAuthenticator"
+                android:resource="@xml/account_authenticator" />
+        </service>
+
         <!--
              Prompt Google Play services to install the backported photo picker module
              https://developer.android.com/training/data-storage/shared/photopicker#device-availability
