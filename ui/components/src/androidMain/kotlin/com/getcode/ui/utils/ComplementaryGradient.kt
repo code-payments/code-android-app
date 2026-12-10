@@ -51,8 +51,40 @@ internal fun darkenedForLightGround(red: Double, green: Double, blue: Double): D
     return doubleArrayOf(r, g, b)
 }
 
+/**
+ * This colour lifted until it reads on the dark, opaque [ground] a name is drawn on: each step moves
+ * every gamma sRGB channel 15% of the way to white, until it holds 4.5:1 against [ground] or ten
+ * steps have run. The dark counterpart of [readableOnLightGround], for a ground the palette's raw stop
+ * was not chosen against, such as a quote panel inside a dark sent bubble. Android only: iOS draws
+ * the raw stop in the dark appearance.
+ */
+fun Color.readableOnDarkGround(ground: Color): Color {
+    val (r, g, b) = liftedForDarkGround(
+        red.toDouble(), green.toDouble(), blue.toDouble(),
+        relativeLuminance(ground.red.toDouble(), ground.green.toDouble(), ground.blue.toDouble()),
+    )
+    // colour-literal: built from computed components, not a literal
+    return Color(red = r.toFloat(), green = g.toFloat(), blue = b.toFloat(), alpha = alpha)
+}
+
+/** [readableOnDarkGround]'s arithmetic on unrounded channels, against a ground of luminance [ground]. */
+internal fun liftedForDarkGround(red: Double, green: Double, blue: Double, ground: Double): DoubleArray {
+    var r = red
+    var g = green
+    var b = blue
+    var steps = 0
+    while (contrast(relativeLuminance(r, g, b), ground) < NAME_MINIMUM_CONTRAST && steps < NAME_MAX_STEPS) {
+        r = 1.0 - (1.0 - r) * LIGHT_NAME_DARKEN
+        g = 1.0 - (1.0 - g) * LIGHT_NAME_DARKEN
+        b = 1.0 - (1.0 - b) * LIGHT_NAME_DARKEN
+        steps++
+    }
+    return doubleArrayOf(r, g, b)
+}
+
 /** sRGB #CFCFCF: a grey just under the darkest light ground a name is drawn on. */
 private const val LIGHT_NAME_GROUND = 0xCF / 255.0
+/** The share of a channel's distance to black (light) or to white (dark) kept per step. */
 private const val LIGHT_NAME_DARKEN = 0.85
 private const val NAME_MINIMUM_CONTRAST = 4.5
 private const val NAME_MAX_STEPS = 10

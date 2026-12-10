@@ -26,16 +26,33 @@ import androidx.compose.ui.unit.sp
 import com.getcode.theme.CodeTheme
 
 /**
- * How a mention is drawn: a rounded pill behind the handle, so it reads as a person rather than a
- * web link. iOS's `MentionPill`, value for value.
+ * How a mention is drawn: a fully rounded tonal pill behind the handle, so it reads as a person
+ * rather than a web link. Behaviour follows iOS's `MentionPill`; the look is Material 3 Expressive's
+ * tonal container, taken from the bubble the pill sits in rather than iOS's fixed white or black.
  */
 internal object MentionPill {
-    /** White at 14% in the dark appearance, black at 8% in light (iOS `MentionPill.fill`). */
-    val fill: Color
-        @Composable get() = ChatStyle.ink(dark = 0.14f, light = 0.08f)
+    /**
+     * The pill's fill on a bubble whose body is [ink]: that ink at a tonal step, so a pill on a sent
+     * bubble takes the sent blue's ink and one on a received bubble the grey's, in either appearance.
+     * A reply's quote panel takes the same fill, so a quote and a mention read as one family.
+     */
+    @Composable
+    fun fill(ink: Color): Color =
+        ink.copy(alpha = if (CodeTheme.colors.isDark) DARK_FILL_ALPHA else LIGHT_FILL_ALPHA)
+
+    private const val DARK_FILL_ALPHA = 0.16f
+    private const val LIGHT_FILL_ALPHA = 0.10f
 
     /** How far the pill reaches past the handle's letters, each side. */
-    val padding = 5.75.dp
+    val padding = 4.dp
+
+    /**
+     * How far the pill reaches below the handle's own line. Not an iOS token: iOS sizes the pill to
+     * the handle's caret. Roboto's line leaves room above its tallest letters but none below `j`,
+     * `y` and `_`, so a pill just the line's height sits on its descenders; this gives the bottom
+     * about the room the top already has.
+     */
+    val descenderRoom = 2.dp
 
     /** The space between the pill and the neighbouring words: none, the words' own space is enough. */
     val gap = 0.dp
@@ -54,26 +71,29 @@ internal object MentionPill {
     fun baselineShift(bodySize: Float, mentionSize: Float, nudge: Float): Float =
         ((bodySize - mentionSize) * CAP_HEIGHT_EM / 2f + nudge) / mentionSize
 
-    /** The pill's height for a handle [mentionSize] px tall: its own line, not the body's. */
-    fun height(mentionSize: Float): Float = mentionSize * LINE_EM
+    /** The pill's height for a handle [mentionSize] px tall: its own line, not the body's, plus [descenderRoom] px. */
+    fun height(mentionSize: Float, descenderRoom: Float): Float = mentionSize * LINE_EM + descenderRoom
 
-    /** How far above the baseline its handle sits on the pill's centre lies: the shift, then half the capitals. */
-    fun centreAboveBaseline(bodySize: Float, mentionSize: Float, nudge: Float): Float =
-        baselineShift(bodySize, mentionSize, nudge) * mentionSize + mentionSize * CAP_HEIGHT_EM / 2f
+    /**
+     * How far above the baseline its handle sits on the pill's centre lies: the shift, then half the
+     * capitals, less half the [descenderRoom], so the extra height all goes below the letters.
+     */
+    fun centreAboveBaseline(bodySize: Float, mentionSize: Float, nudge: Float, descenderRoom: Float): Float =
+        baselineShift(bodySize, mentionSize, nudge) * mentionSize + mentionSize * CAP_HEIGHT_EM / 2f - descenderRoom / 2f
 }
 
 /**
- * A handle's letters in a bubble whose body is [ChatStyle.body]: [ChatStyle.mentionSize] SemiBold
- * in [com.getcode.theme.ChatColors.mentionText], raised so its capitals centre on the body's.
+ * A handle's letters in a bubble whose body is [ChatStyle.body] in [ink]: [ChatStyle.mentionSize]
+ * Medium in the body's own ink, raised so its capitals centre on the body's. The ink is the bubble's,
+ * the same one [MentionPill.fill] tints, so the letters hold their contrast on the pill wherever it is.
  */
-@Composable
-internal fun mentionSpanStyle(): SpanStyle {
-    val body = ChatStyle.body.fontSize.value
+internal fun mentionSpanStyle(ink: Color): SpanStyle {
+    val body = ChatStyle.bodySize.value
     val size = ChatStyle.mentionSize.value
     return SpanStyle(
-        color = CodeTheme.colors.chat.mentionText,
+        color = ink,
         fontSize = ChatStyle.mentionSize,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         baselineShift = BaselineShift(
             MentionPill.baselineShift(body, size, ChatStyle.mentionBaselineNudge.value),
         ),
@@ -194,8 +214,9 @@ internal fun DrawScope.drawMentionPills(layout: TextLayoutResult, handles: List<
     val padding = MentionPill.padding.toPx()
     val bodyPx = ChatStyle.bodySize.toPx()
     val mentionPx = ChatStyle.mentionSize.toPx()
-    val height = MentionPill.height(mentionPx)
-    val centre = MentionPill.centreAboveBaseline(bodyPx, mentionPx, ChatStyle.mentionBaselineNudge.toPx())
+    val room = MentionPill.descenderRoom.toPx()
+    val height = MentionPill.height(mentionPx, room)
+    val centre = MentionPill.centreAboveBaseline(bodyPx, mentionPx, ChatStyle.mentionBaselineNudge.toPx(), room)
     val radius = CornerRadius(height / 2f)
     handles.forEach { handle ->
         layout.mentionPillRects(handle, padding, height, centre).forEach { (topLeft, size) ->

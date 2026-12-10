@@ -357,7 +357,7 @@ private fun CaptionBubble(
             color = ink,
             textDecoration = TextDecoration.Underline,
         )
-        val mentionStyle = mentionSpanStyle()
+        val mentionStyle = mentionSpanStyle(ink)
         val currentOnMentionClick by rememberUpdatedState(onMentionClick)
         val mentionsTappable = onMentionClick != null
         val mentioned = remember(text, mentions, linkStyle, mentionStyle, mentionsTappable) {
@@ -404,7 +404,7 @@ private fun CaptionBubble(
                         if (handles.isEmpty()) {
                             Modifier
                         } else {
-                            val pillFill = MentionPill.fill
+                            val pillFill = MentionPill.fill(ink)
                             Modifier.drawBehind { layout?.let { drawMentionPills(it, handles, pillFill) } }
                         },
                     ),

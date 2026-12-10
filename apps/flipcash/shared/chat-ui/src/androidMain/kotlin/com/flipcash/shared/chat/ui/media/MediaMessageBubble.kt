@@ -47,6 +47,7 @@ import com.flipcash.shared.chat.models.ReceiptStatus
 import com.flipcash.shared.chat.ui.Bubble
 import com.flipcash.shared.chat.ui.BubblePosition
 import com.flipcash.shared.chat.ui.ChatQuotePanel
+import com.flipcash.shared.chat.ui.darkNameColor
 import com.getcode.utils.TraceType
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMessage
@@ -316,12 +317,15 @@ internal fun MediaMessageBubble(
                     ) {
                         // Over the photo, so it keeps the dark ground and ink in either appearance (iOS).
                         ProvideColorScheme(FlipcashDarkColors) {
+                            // Near-opaque so the snippet reads on any photo, light or dark.
+                            val ground = CodeTheme.colors.backgroundMain.copy(alpha = PhotoQuoteDefaults.groundAlpha)
                             ChatQuotePanel(
                                 modifier = Modifier.testTag(PHOTO_QUOTE_TAG),
                                 quote = quote,
                                 shape = RoundedCornerShape(chip.topStart, chip.topEnd, chip.bottomEnd, chip.bottomStart),
-                                // Near-opaque so the snippet reads on any photo, light or dark.
-                                ground = CodeTheme.colors.backgroundMain.copy(alpha = PhotoQuoteDefaults.groundAlpha),
+                                ground = ground,
+                                // Read against the ground as if the photo under it were the transcript.
+                                darkName = quote.darkNameColor(ink = CodeTheme.colors.textMain, bubble = ground),
                                 onClick = onQuoteClick,
                                 onLongClick = onLongClick,
                                 onDoubleClick = onDoubleClick,

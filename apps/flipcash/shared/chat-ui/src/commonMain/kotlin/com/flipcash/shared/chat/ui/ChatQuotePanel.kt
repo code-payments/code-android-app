@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.max
 import com.flipcash.shared.chat.models.ChatQuote
 import com.flipcash.shared.chat.models.ChatQuoteSnippet
 import com.getcode.theme.CodeTheme
@@ -36,11 +35,12 @@ import com.getcode.ui.core.addIf
 
 /**
  * A citation of another message inside a sent bubble: a rule in the author's colour, their name, and
- * a snippet of what they said, on a ground tinted by that same colour.
+ * a snippet of what they said, on a tonal inset one step above the bubble: the mention pill's fill
+ * in the bubble's [ink] ([MentionPill.fill]), so a quote and a mention read as one family.
  *
  * The composer's citation is [ComposerReplyStrip], not this. They look alike and were one component
  * until the composer half was matched to iOS, which grounds it in glass sampling the transcript
- * while this one is tinted — a panel inside a filled bubble cannot blur what is behind it, because
+ * while this one is an inset — a panel inside a filled bubble cannot blur what is behind it, because
  * what is behind it is the bubble. Sharing a composable meant either carrying a mode flag or padding
  * one into the other's shape, so they are separate and each keeps its styling in its own defaults.
  */
@@ -51,7 +51,7 @@ fun ChatQuotePanel(
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)? = null,
-    /** A solid fill under the tint, for a panel that sits on a photo rather than a filled bubble. */
+    /** A solid fill under the inset, for a panel that sits on a photo rather than a filled bubble. */
     ground: Color? = null,
     /** Overrides the panel's own corners, for a panel nested in something other than a text bubble. */
     shape: Shape? = null,
@@ -59,13 +59,18 @@ fun ChatQuotePanel(
     ink: Color = CodeTheme.colors.textMain,
     /**
      * The author's name darkened to read on a pale bubble, for the light appearance. In light the
-     * rule takes it too, as the raw stop all but vanishes into its own tint there (iOS).
+     * rule takes it too, as the raw stop all but vanishes on a pale bubble there (iOS).
      */
     lightName: Color? = null,
+    /**
+     * The author's name lifted to read on this panel in the dark appearance, where the raw stop can
+     * sink into a sent bubble's blue. Only the name takes it; the rule keeps the raw stop.
+     */
+    darkName: Color? = null,
 ) {
     val accent = quote.accent ?: CodeTheme.colors.tertiary
     val adapted = lightName?.takeIf { !CodeTheme.colors.isDark }
-    val name = adapted ?: quote.nameAccent ?: accent
+    val name = adapted ?: darkName?.takeIf { CodeTheme.colors.isDark } ?: quote.nameAccent ?: accent
     val rule = adapted ?: accent
     val photo = (quote.snippet as? ChatQuoteSnippet.Photo)?.takeIf { !it.redacted }
 
@@ -75,9 +80,9 @@ fun ChatQuotePanel(
         modifier = modifier
             .clip(shape ?: QuotePanelDefaults.shape)
             .addIf(ground != null) { Modifier.background(ground!!) }
-            // The author's own colour at low alpha rather than a neutral scrim: the panel sits on a
-            // filled bubble, and tinting it to match the rule is what separates the two surfaces.
-            .background(accent.copy(alpha = QuotePanelDefaults.groundAlpha))
+            // A tonal step from the bubble rather than the author's hue: the name carries who it is,
+            // and the same inset under a mention keeps the bubble's insets one family.
+            .background(MentionPill.fill(ink))
             // Long-press comes down with the tap: the panel sits inside the bubble, so a press
             // it takes for its own target is a press the row behind it never sees.
             .addIf(onClick != null || onLongClick != null) {
@@ -123,10 +128,11 @@ fun ChatQuotePanel(
                 // "Invite link" rather than leaking its fragment, which is the group's key.
                 is ChatQuoteSnippet.Text -> Text(
                     text = labelInviteLinks(snippet.body, stringResource(Res.string.label_inviteLinkPreview)),
+                    // Caption in the bubble's own ink at ChatStyle's muted alpha, as iOS mutes a
+                    // quote's snippet. The theme's secondary is a blue-grey, a second hue on a sent
+                    // bubble's blue.
                     style = CodeTheme.typography.caption,
-                    // The ink's alphas rather than the theme's secondary, which is a blue-grey: the
-                    // ground under this text is the author's colour, and a second hue muddies it.
-                    color = ink.copy(alpha = QuotePanelDefaults.snippetAlpha),
+                    color = ink.copy(alpha = ChatStyle.mutedTextAlpha),
                     maxLines = QuotePanelDefaults.snippetMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -137,7 +143,7 @@ fun ChatQuotePanel(
                         stringResource(Res.string.label_chat_media_photo),
                     ),
                     style = CodeTheme.typography.caption,
-                    color = ink.copy(alpha = QuotePanelDefaults.snippetAlpha),
+                    color = ink.copy(alpha = ChatStyle.mutedTextAlpha),
                     maxLines = QuotePanelDefaults.snippetMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -168,6 +174,7 @@ fun ChatQuotePanel(
 
         // At the trailing edge, centred on the panel, as iOS places it.
         if (photo != null) {
+            // Its 5dp corner is the panel's 10dp less the 5dp gap it sits in: concentric too.
             QuotedPhotoThumbnail(photo, Modifier.padding(end = QuotePanelDefaults.cashGap))
         }
     }
@@ -181,21 +188,14 @@ fun ChatQuotePanel(
 private object QuotePanelDefaults {
     /**
      * Concentric with the bubble: an inner corner whose arc is the outer one less the gap between
-     * them holds that gap constant all the way round the turn. That only means anything because
-     * [BubbleDefaults.surroundInset] is the same gap on all three sides the panel touches — a panel
-     * inset by one number down the sides and another at the top has no single arc to parallel.
-     *
-     * Floored at the bubble's own flattened corner. iOS takes the arithmetic straight, but its 3pt
-     * result is a continuous curve; the same number as a circular arc draws a hard rectangle inside
-     * a rounded one, which is the thing being fixed rather than a tighter version of it.
+     * them holds that gap constant all the way round the turn (20 less 10, so 10dp). That only means
+     * anything because [BubbleDefaults.surroundInset] is the same gap on all three sides the panel
+     * touches. iOS's inset is 9, so its panel corner is 11; the 1dp difference follows the inset and
+     * is not a separate value to match. It used to be floored at the bubble's joined corner, which is also 20dp, so the
+     * panel drew as a capsule inside the bubble's rounded rectangle.
      */
     val shape: Shape
-        @Composable get() = RoundedCornerShape(
-            max(
-                BubbleDefaults.cornerLarge - BubbleDefaults.surroundInset,
-                BubbleDefaults.cornerSmall,
-            )
-        )
+        @Composable get() = RoundedCornerShape(BubbleDefaults.cornerLarge - BubbleDefaults.surroundInset)
 
     /**
      * One step in from the bubble's own padding on each axis. Matching the bubble exactly is what
@@ -216,11 +216,6 @@ private object QuotePanelDefaults {
     /** The accent bar is a rule, not a gutter, so it takes the theme's thick border. */
     val accentWidth: Dp
         @Composable get() = CodeTheme.dimens.thickBorder
-    const val groundAlpha = 0.14f
-
-    /** The snippet's share of the ink: 55% in dark, 70% in light, where a pale bubble needs more. */
-    val snippetAlpha: Float
-        @Composable get() = if (CodeTheme.colors.isDark) 0.55f else 0.7f
 
     /** A quoted amount's share of the ink: 75% in dark, 85% in light. */
     val amountAlpha: Float
