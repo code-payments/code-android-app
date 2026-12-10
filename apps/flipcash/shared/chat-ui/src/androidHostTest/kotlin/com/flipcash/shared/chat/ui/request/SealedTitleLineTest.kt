@@ -136,14 +136,26 @@ class SealedTitleLineTest {
     }
 
     @Test
-    fun `a two-byte title at the one-line byte limit fits one line and one past it wraps`() {
+    fun `a two-byte title of exactly the one-line byte limit fits one line and two bytes more wraps`() {
         val fits = "Ужин в кафе у реки"
-        val wraps = "Билеты в кино и ужин"
-        assertTrue(fits.encodeToByteArray().size <= SealedTitle.ONE_LINE_TEXT_BYTES)
-        assertTrue(wraps.encodeToByteArray().size > SealedTitle.ONE_LINE_TEXT_BYTES)
+        val wraps = "Ужин в кафе у речки"
+        assertEquals(SealedTitle.ONE_LINE_TEXT_BYTES, fits.encodeToByteArray().size)
+        assertEquals(SealedTitle.ONE_LINE_TEXT_BYTES + 2, wraps.encodeToByteArray().size)
         val (one, two) = measure(ready(fits), ready(wraps))
         assertEquals(1, one.titleLines)
         assertEquals(2, two.titleLines)
+    }
+
+    // The limit is set by ordinary words, not the widest letters: a run of the script's widest
+    // capitals wraps at 22 bytes, and sizing for that would give every 11-16 letter title in a
+    // two-byte script a two-line placeholder though most fit one line. Such a title's card grows
+    // a line when it opens.
+    @Test
+    fun `a run of the widest two-byte capitals fits ten letters`() {
+        val wide = "ШЖЩЮМ".repeat(3)
+        val (ten, eleven) = measure(ready(wide.take(10)), ready(wide.take(11)))
+        assertEquals(1, ten.titleLines)
+        assertEquals(2, eleven.titleLines)
     }
 
     @Test

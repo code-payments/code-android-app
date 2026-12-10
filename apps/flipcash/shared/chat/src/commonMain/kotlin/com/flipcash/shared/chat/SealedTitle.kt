@@ -23,10 +23,11 @@ object SealedTitle {
     const val ONE_LINE_PLACEHOLDER_LENGTH = 20
 
     /**
-     * The most text bytes a one-line card title can take: a full line of a two-byte script, as on
-     * iOS. Pinned by `SealedTitleLineTest` in `:apps:flipcash:shared:chat-ui`.
+     * The most text bytes a one-line card title can take: a full line of ordinary words in a
+     * two-byte script. iOS's wider line takes 34. Pinned by `SealedTitleLineTest` in
+     * `:apps:flipcash:shared:chat-ui`.
      */
-    const val ONE_LINE_TEXT_BYTES = 34
+    const val ONE_LINE_TEXT_BYTES = 32
 
     /**
      * A run of placeholder words for [request]'s sealed title, sized from the ciphertext so the line
