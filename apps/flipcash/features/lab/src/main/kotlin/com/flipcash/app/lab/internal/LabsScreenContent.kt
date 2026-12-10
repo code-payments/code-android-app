@@ -106,6 +106,37 @@ internal fun LabsScreenContent(
             }
         }
 
+        if (BuildConfig.DEBUG && showAllFlags && !onboarding) {
+            item(contentType = "section_header") {
+                ListSectionTitle("Design")
+            }
+            item(contentType = "list_item") {
+                ListRow(
+                    modifier = Modifier.testTag("design_playground"),
+                    title = "Design Playground",
+                    showDivider = false,
+                    onClick = { navigator.navigate(AppRoute.Menu.DesignPlayground) },
+                    leading = { ListRowIcon(rememberVectorPainter(Icons.Default.ViewAgenda)) },
+                ) { ListRowDefaults.Chevron() }
+            }
+        }
+
+        // Debug builds only, as on iOS: the prompt can't be owed again from a release build.
+        if (BuildConfig.DEBUG && showAllFlags) {
+            item(contentType = "section_header") {
+                ListSectionTitle(stringResource(R.string.title_settingsSectionPrompts))
+            }
+            item(contentType = "list_item") {
+                ListRow(
+                    modifier = Modifier.testTag("reset_access_key_backup"),
+                    title = stringResource(R.string.action_resetAccessKeyBackup),
+                    showDivider = false,
+                    onClick = { viewModel.resetAccessKeyBackup() },
+                    leading = { ListRowIcon(rememberVectorPainter(Icons.Default.Key)) },
+                )
+            }
+        }
+
         if (showAllFlags) {
             item(contentType = "section_header") {
                 ListSectionTitle(stringResource(R.string.title_settingsSectionFeatures))
@@ -191,22 +222,6 @@ internal fun LabsScreenContent(
             }
         }
 
-        // Debug builds only, as on iOS: the prompt can't be owed again from a release build.
-        if (BuildConfig.DEBUG && showAllFlags) {
-            item(contentType = "section_header") {
-                ListSectionTitle(stringResource(R.string.title_settingsSectionPrompts))
-            }
-            item(contentType = "list_item") {
-                ListRow(
-                    modifier = Modifier.testTag("reset_access_key_backup"),
-                    title = stringResource(R.string.action_resetAccessKeyBackup),
-                    showDivider = false,
-                    onClick = { viewModel.resetAccessKeyBackup() },
-                    leading = { ListRowIcon(rememberVectorPainter(Icons.Default.Key)) },
-                )
-            }
-        }
-
         if (showAllFlags && isStaff) {
             item(contentType = "section_header") {
                 ListSectionTitle(stringResource(R.string.title_settingsSectionDeveloper))
@@ -234,21 +249,6 @@ internal fun LabsScreenContent(
 
             items(contractInfo(), key = { it.name }, contentType = { "contract_info" }) { info ->
                 ContractInfoRow(info)
-            }
-        }
-
-        if (BuildConfig.DEBUG && !onboarding) {
-            item(contentType = "section_header") {
-                ListSectionTitle("Design")
-            }
-            item(contentType = "list_item") {
-                ListRow(
-                    modifier = Modifier.testTag("design_playground"),
-                    title = "Design Playground",
-                    showDivider = false,
-                    onClick = { navigator.navigate(AppRoute.Menu.DesignPlayground) },
-                    leading = { ListRowIcon(rememberVectorPainter(Icons.Default.ViewAgenda)) },
-                ) { ListRowDefaults.Chevron() }
             }
         }
     }

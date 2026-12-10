@@ -128,6 +128,7 @@ internal class ModalBottomSheetScene<T : Any> constructor(
         val navigator = LocalCodeNavigator.current
         key(key) {
             var trayDismissLocked by remember { mutableStateOf(false) }
+            val setTrayDismissLocked = remember { { locked: Boolean -> trayDismissLocked = locked } }
             val isNonDismissable =
                 (metadata[NavMetadataKeys.IsNonDismissable.key] as? Boolean ?: false)
                         || navigator.sheetDismissDisabled
@@ -411,7 +412,7 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                                     CompositionLocalProvider(
                                         LocalBottomSheetDismissDispatcher provides { dismiss(true) },
                                         LocalSheetNavigator provides navigator,
-                                        LocalTraySheetDismissLock provides { trayDismissLocked = it },
+                                        LocalTraySheetDismissLock provides setTrayDismissLocked,
                                     ) {
                                         entry.Content()
                                     }

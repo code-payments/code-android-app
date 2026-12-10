@@ -175,6 +175,7 @@ fun InWindowTraySheet(
     content: @Composable () -> Unit,
 ) {
     var dismissLocked by remember { mutableStateOf(false) }
+    val setDismissLocked = remember { { locked: Boolean -> dismissLocked = locked } }
     val allowScrimTap = dismissOnScrimTap && !dismissLocked
     val allowGestures = gesturesEnabled && !dismissLocked
     InWindowSheet(
@@ -191,7 +192,7 @@ fun InWindowTraySheet(
             onTapOutside = if (allowScrimTap) requestClose else null,
             onDismiss = if (dismissLocked) null else state::dismiss,
         ) {
-            CompositionLocalProvider(LocalTraySheetDismissLock provides { dismissLocked = it }) {
+            CompositionLocalProvider(LocalTraySheetDismissLock provides setDismissLocked) {
                 content()
             }
         }

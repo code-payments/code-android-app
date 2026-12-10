@@ -19,6 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
@@ -49,6 +50,7 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
@@ -108,14 +110,17 @@ fun <Step : Any> TrayStack(
 
     var isSending by remember { mutableStateOf(false) }
     // Set while a tray that just took the old one's place resizes, so a tap meant for the old one
-    // can't land on the new one.
+    // can't land on the new one. Remember the initial generation so restoring mid-queue doesn't
+    // block taps with no resize happening.
     var isSettling by remember { mutableStateOf(false) }
+    var lastSettledGeneration by remember { mutableIntStateOf(generation) }
 
     TrayBackHandler(enabled = flow.canGoBack && !isSending) { flow.back() }
     TrayDismissLockEffect(locked = isSending)
 
     LaunchedEffect(generation) {
-        if (generation == 0) return@LaunchedEffect
+        if (generation == lastSettledGeneration) return@LaunchedEffect
+        lastSettledGeneration = generation
         isSettling = true
         delay(TrayMotion.RESIZE_SETTLE_MILLIS)
         isSettling = false
@@ -250,7 +255,7 @@ internal data class TrayStepIdentity<Step : Any>(
  * Whether the tray's swipe action has a send out, from its commit until its check clears; a page
  * disables and dims its own controls (such as a token selector) while it is.
  */
-val LocalTraySendInFlight = staticCompositionLocalOf { false }
+val LocalTraySendInFlight = compositionLocalOf { false }
 
 // Titles
 
@@ -373,18 +378,25 @@ private fun TrayHeader(
             }
         }
         if (close != null) {
-            // Each queued tray brings its own X, fading in with its page.
+            // Each queued tray brings its own X, fading in with its page. Only the incoming copy is
+            // interactive and exposed to TalkBack so a double-tap mid-crossfade can't hit the
+            // outgoing X.
             AnimatedContent(
                 targetState = content.generation,
                 transitionSpec = TrayMotion.pageTransition(reducesMotion),
                 label = "Tray close",
-            ) {
+            ) { shownGeneration ->
+                val isCurrent = shownGeneration == content.generation
                 TrayCloseButton(
                     contentDescription = stringResource(close.description),
                     onClick = close.onClick,
-                    enabled = close.enabled,
+                    enabled = close.enabled && isCurrent,
                     // Read last, after the title, page and actions, as iOS's VoiceOver order has it.
-                    modifier = Modifier.semantics { traversalIndex = 1f },
+                    modifier = if (isCurrent) {
+                        Modifier.semantics { traversalIndex = 1f }
+                    } else {
+                        Modifier.clearAndSetSemantics {}
+                    },
                 )
             }
         } else {

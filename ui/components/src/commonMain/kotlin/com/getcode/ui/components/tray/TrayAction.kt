@@ -106,13 +106,15 @@ class TrayAction private constructor(
 
     /**
      * A failed tap the button shows: it shakes, washes red under its title, relabels itself, and
-     * announces [announcement]. Each new instance is distinct (reference equality) so passing the
-     * same copy again replays the shake and announcement; the caller clears it when retrying.
+     * announces [announcement]. Each new [id] plays once; pass a stable counter/id from state when
+     * constructing inline during composition so recomposition doesn't replay the beat, or omit [id]
+     * when storing the instance in state.
      */
     @Immutable
-    class Failure(
+    data class Failure(
         val title: String,
         val announcement: String,
+        val id: Long = nextFailureId(),
     )
 
     internal sealed interface Perform {
@@ -145,7 +147,8 @@ class TrayAction private constructor(
         /**
          * Creates a swipe action that fills the bar alone: runs [action] on commit and [completion]
          * once its check has shown for a second. With [retry], a `SwipeControlFailure` relabels the
-         * track and returns the thumb to rest instead of showing the cross.
+         * track and returns the thumb to rest instead of showing the cross. Callers must map
+         * user-visible send errors to `SwipeControlFailure`; any other exception resets silently.
          */
         fun swipe(
             title: String,
@@ -348,3 +351,6 @@ internal fun TrayActionLayout(
 }
 
 private const val MAX_ACTIONS = 2
+
+private var failureSequence = 0L
+private fun nextFailureId(): Long = ++failureSequence
