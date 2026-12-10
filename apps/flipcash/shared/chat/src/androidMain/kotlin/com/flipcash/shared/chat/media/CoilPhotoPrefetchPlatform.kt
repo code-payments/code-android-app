@@ -52,6 +52,11 @@ internal class CoilPhotoPrefetchPlatform @Inject constructor(
     }
 
     override suspend fun warm(photo: ChatPhoto) {
+        val loader = SingletonImageLoader.get(context)
+        // The disk entry itself, not a presence check that a memory entry also satisfies: a
+        // sampled memory copy does not serve this full-size request, and the fetcher would then
+        // download, past the mute and data-saver gates the prefetch keeps.
+        if (loader.diskCache?.openSnapshot(photo.cacheKey)?.use { true } != true) return
         val request = ImageRequest.Builder(context)
             .data(photo)
             // The rendition is the one picked for the bubble, so its full decode is about bubble
@@ -61,7 +66,7 @@ internal class CoilPhotoPrefetchPlatform @Inject constructor(
             .build()
         // execute, not enqueue: with no target it runs on this IO coroutine, where enqueue would
         // start on the main thread the warm is meant to stay clear of.
-        SingletonImageLoader.get(context).execute(request)
+        loader.execute(request)
     }
 
     /** The failure's class, and the open failure or download cause when there is one. Never a message. */

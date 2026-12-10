@@ -63,13 +63,13 @@ class ChatPhotoPrefetcherTest {
         item.renditions.firstOrNull { it.role == MediaItemRendition.Role.DISPLAY } ?: item.renditions.firstOrNull()
     }
 
-    private fun rendition(role: MediaItemRendition.Role, id: Byte, sizeBytes: Long?) = MediaItemRendition(
+    private fun rendition(role: MediaItemRendition.Role, id: Byte, sizeBytes: Long?, width: Int = 10, height: Int = 10) = MediaItemRendition(
         role = role,
         blobId = BlobId(byteArrayOf(id)),
         blob = sizeBytes?.let {
             BlobMetadata(
                 mimeType = "image/jpeg", sizeBytes = it, downloadUrl = "https://cdn.example/$id",
-                expiresAtMillis = null, image = ImageMetadata(10, 10, ""),
+                expiresAtMillis = null, image = ImageMetadata(width, height, ""),
             )
         },
     )
@@ -184,8 +184,9 @@ class ChatPhotoPrefetcherTest {
     }
 
     @Test
-    fun `warming a chat decodes its newest photos on disk and downloads none`() = runTest {
-        val onDisk = rendition(MediaItemRendition.Role.DISPLAY, 0x0d, sizeBytes = 200_000)
+    fun `warming a chat decodes its photos on disk and leaves the rest alone`() = runTest {
+        // A sealed photo's only rendition is its original, which the policy keeps this small.
+        val onDisk = rendition(MediaItemRendition.Role.ORIGINAL, 0x0d, sizeBytes = 200_000, width = 1200, height = 1600)
         coEvery { messages.getNewestMessageIds(chatId, ChatPhotoPrefetcher.WARM_MESSAGES) } returns listOf(9, 8)
         coEvery { messages.getMessage(chatId, 9) } returns photoMessage(onDisk).copy(messageId = 9)
         coEvery { messages.getMessage(chatId, 8) } returns photoMessage(display).copy(messageId = 8)
@@ -194,17 +195,32 @@ class ChatPhotoPrefetcherTest {
 
         prefetcher().warmNewest(chatId)
 
-        coVerify(exactly = 1) { platform.warm(expected(onDisk)) }
         coVerify(exactly = 1) { platform.warm(any()) }
-        coVerify(exactly = 0) { platform.download(any()) }
+        coVerify(exactly = 1) { platform.warm(expected(onDisk)) }
+    }
+
+    @Test
+    fun `warming a chat skips redacted messages and photos too large or unsized to bound`() = runTest {
+        val large = rendition(MediaItemRendition.Role.ORIGINAL, 0x0e, sizeBytes = 4_000_000, width = 3000, height = 4000)
+        val unsized = rendition(MediaItemRendition.Role.ORIGINAL, 0x0f, sizeBytes = null)
+        coEvery { messages.getNewestMessageIds(chatId, any()) } returns listOf(9, 8, 6)
+        coEvery { messages.getMessage(chatId, 9) } returns photoMessage(display).copy(messageId = 9, redacted = true)
+        coEvery { messages.getMessage(chatId, 8) } returns photoMessage(large).copy(messageId = 8)
+        coEvery { messages.getMessage(chatId, 6) } returns photoMessage(unsized).copy(messageId = 6)
+        coEvery { cache.holds(any()) } returns true
+        chatRow.value = chat()
+
+        prefetcher().warmNewest(chatId)
+
+        coVerify(exactly = 0) { platform.warm(any()) }
     }
 
     @Test
     fun `warming a chat stops after its newest few photos`() = runTest {
-        val ids = (1L..10L).toList()
-        coEvery { messages.getNewestMessageIds(chatId, any()) } returns ids
-        ids.forEach { id ->
-            val photo = rendition(MediaItemRendition.Role.DISPLAY, id.toByte(), sizeBytes = 200_000)
+        val newestFirst = (10L downTo 1L).toList()
+        val photos = newestFirst.associateWith { rendition(MediaItemRendition.Role.DISPLAY, it.toByte(), sizeBytes = 200_000) }
+        coEvery { messages.getNewestMessageIds(chatId, any()) } returns newestFirst
+        photos.forEach { (id, photo) ->
             coEvery { messages.getMessage(chatId, id) } returns photoMessage(photo).copy(messageId = id)
         }
         coEvery { cache.holds(any()) } returns true
@@ -213,5 +229,8 @@ class ChatPhotoPrefetcherTest {
         prefetcher().warmNewest(chatId)
 
         coVerify(exactly = ChatPhotoPrefetcher.WARM_PHOTOS) { platform.warm(any()) }
+        newestFirst.take(ChatPhotoPrefetcher.WARM_PHOTOS).forEach { id ->
+            coVerify(exactly = 1) { platform.warm(expected(photos.getValue(id))) }
+        }
     }
 }

@@ -154,6 +154,11 @@ class ChatPhotoPrefetcher internal constructor(
             for (item in message.content.mapNotNull { it.mediaBody()?.items?.firstOrNull() }) {
                 val rendition = target.rendition(item, isGroup && message.senderId != selfId) ?: continue
                 if (rendition.blobId.bytes.isEmpty()) continue
+                // The warm caches a full decode, so its size is the rendition's own. An original
+                // (a sealed photo, or one the server has not sized yet) can be many times the
+                // bubble's, and a rendition without dimensions has no size to bound it by.
+                val image = rendition.blob?.image ?: continue
+                if (image.width.toLong() * image.height > WARM_MAX_PIXELS) continue
                 val photo = ChatPhoto(chatId, rendition, message.senderId, message.encryption != null, redacted = false)
                 if (!cache.holds(photo.cacheKey)) continue
                 platform.warm(photo)
@@ -291,10 +296,13 @@ class ChatPhotoPrefetcher internal constructor(
         internal const val WARM_MESSAGES = 20
 
         /**
-         * The most photos a warm decodes. A 1200x1600 display rendition decodes to about 7.7 MB,
+         * The most photos a warm decodes. A 1200x1600 rendition decodes to about 7.7 MB,
          * and the chat opens at its newest messages, which hold at most a few photos on screen.
          */
         internal const val WARM_PHOTOS = 4
+
+        /** The largest rendition a warm decodes: about 12 MB as a full ARGB decode. */
+        internal const val WARM_MAX_PIXELS = 3_000_000L
     }
 }
 
