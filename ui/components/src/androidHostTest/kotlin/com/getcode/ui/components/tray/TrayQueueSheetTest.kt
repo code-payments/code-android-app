@@ -126,18 +126,19 @@ class TrayQueueSheetTest {
 
         dragSwipeToEnd()
         composeRule.waitForIdle()
-        composeRule.runOnIdle { flow.replace("carol") }
+        // dave isn't queued, so only the replace can bring him up.
+        composeRule.runOnIdle { flow.replace("dave") }
         composeRule.mainClock.advanceTimeBy(3_000)
         composeRule.waitForIdle()
 
         assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its send was in flight")
-        assertEquals(null, topOf("Invite @carol"), "carol presented while bob's send was in flight")
+        assertEquals(null, topOf("Invite @dave"), "dave presented while bob's send was in flight")
 
         send.complete(Unit)
         composeRule.waitForIdle()
 
         assertEquals(null, topOf("Invite @bob"))
-        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present once bob's send settled")
+        assertEquals(restingTop, topOf("Invite @dave")!!, 1f, "dave's tray should present once bob's send settled")
         assertEquals(0, dismissals)
     }
 
