@@ -134,6 +134,7 @@ class InternalPurchaseMethodController @Inject constructor(
                 }
             },
             showCancel = false,
+            showClose = false,
             showScrim = true,
             onDismiss = {
                 if (!selected) {
