@@ -220,11 +220,10 @@ fun PaymentRequestCardContent(
                         .background(glyphFill, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // colour-literal: glyph on a coloured disc
                     Text(
                         text = "$",
                         style = CodeTheme.typography.textLarge,
-                        color = Color.Black,
+                        color = Color.Black, // colour-literal: glyph on a coloured disc
                         // Decorative: the card reads as "Request", its title, amounts and status.
                         modifier = Modifier.testTag(REQUEST_GLYPH_TAG).clearAndSetSemantics {},
                     )
