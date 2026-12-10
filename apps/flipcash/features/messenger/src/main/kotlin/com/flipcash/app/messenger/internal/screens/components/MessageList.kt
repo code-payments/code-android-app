@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
@@ -604,7 +605,8 @@ internal fun MessageList(
             ) {
                 items(
                     count = messages.itemCount,
-                    key = messages.itemKey { it.itemKey }
+                    key = messages.itemKey { it.itemKey },
+                    contentType = messages.itemContentType { it.itemContentType },
                 ) { index ->
                     val item = messages[index] ?: return@items
 
