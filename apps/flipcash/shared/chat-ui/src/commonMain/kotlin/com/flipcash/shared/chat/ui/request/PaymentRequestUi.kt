@@ -38,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,6 +135,9 @@ fun RequestProgressBar(fraction: Float, ended: Boolean, modifier: Modifier = Mod
     }
 }
 
+/** Tags a split's "$" glyph, which TalkBack skips, so tests can find it without its text. */
+const val REQUEST_GLYPH_TAG = "request_glyph"
+
 /**
  * The request card's contents (frames 07 and 08): label, title, progress line, bar and status
  * line. A split leads with its glyph. A collection (frame 1.13) has no glyph and no bar, stacks its
@@ -142,7 +147,9 @@ fun RequestProgressBar(fraction: Float, ended: Boolean, modifier: Modifier = Mod
  * in the transcript, a full-width card in the expanded deck. [detailModifier] goes on the pieces
  * the deck pill has no counterpart for (label, bar, status line), so the deck can fade them apart
  * from the card. [standing], given in the deck, which holds only splits, puts the viewer's part at
- * the footer's trailing end and the paid badge on the split's glyph.
+ * the footer's trailing end and the paid badge on the split's glyph. [sealedTitle], given with a
+ * split whose title the chat's key hasn't opened, draws everything else as it is and lays the title
+ * out redacted with that text, so only the words change when it opens; it is never read aloud.
  */
 @Composable
 fun PaymentRequestCardContent(
@@ -155,8 +162,10 @@ fun PaymentRequestCardContent(
     amountsModifier: Modifier = Modifier,
     detailModifier: Modifier = Modifier,
     standing: ViewerStanding? = null,
+    sealedTitle: String? = null,
 ) {
-    val loading = request == null || title == null
+    val sealed = request != null && title == null && sealedTitle != null
+    val loading = request == null || (title == null && !sealed)
     val ended = request != null && !request.isOpen(now)
     val glyphFill by animateColorAsState(
         if (ended) CodeTheme.colors.textSecondary else CodeTheme.colors.success,
@@ -212,7 +221,13 @@ fun PaymentRequestCardContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     // colour-literal: glyph on a coloured disc
-                    Text(text = "$", style = CodeTheme.typography.textLarge, color = Color.Black)
+                    Text(
+                        text = "$",
+                        style = CodeTheme.typography.textLarge,
+                        color = Color.Black,
+                        // Decorative: the card reads as "Request", its title, amounts and status.
+                        modifier = Modifier.testTag(REQUEST_GLYPH_TAG).clearAndSetSemantics {},
+                    )
                     PaidBadge(glyph = 34.dp, ended = ended, paid = standing is ViewerStanding.Paid)
                 }
                 Column {
@@ -222,14 +237,35 @@ fun PaymentRequestCardContent(
                         color = CodeTheme.colors.textSecondary,
                         modifier = detailModifier,
                     )
-                    Text(
-                        text = if (loading) PlaceholderLine else title.orEmpty(),
-                        style = titleStyle,
-                        color = titleColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (loading) Modifier.width(120.dp).shimmer(RoundedCornerShape(4.dp)) else titleModifier,
-                    )
+                    when {
+                        loading -> Text(
+                            text = PlaceholderLine,
+                            style = titleStyle,
+                            color = titleColor,
+                            maxLines = 2,
+                            modifier = Modifier.width(120.dp).shimmer(RoundedCornerShape(4.dp)),
+                        )
+                        // The placeholder's words are laid out unseen, so the line count and height
+                        // are the title's; only the shimmer behind them shows.
+                        sealed -> Text(
+                            text = sealedTitle.orEmpty(),
+                            style = titleStyle,
+                            color = Color.Transparent,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = titleModifier
+                                .clearAndSetSemantics {}
+                                .shimmer(RoundedCornerShape(4.dp)),
+                        )
+                        else -> Text(
+                            text = title.orEmpty(),
+                            style = titleStyle,
+                            color = titleColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = titleModifier,
+                        )
+                    }
                 }
             }
         }

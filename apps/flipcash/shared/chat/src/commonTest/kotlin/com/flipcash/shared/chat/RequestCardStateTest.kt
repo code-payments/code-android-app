@@ -68,9 +68,14 @@ class RequestCardStateTest {
     }
 
     @Test
-    fun `text still sealed under the known scheme is loading`() {
-        val sealed = PaymentRequestText.Encrypted(1, ByteArray(24), ByteArray(17))
-        assertEquals(RequestCardState.Loading, requestCardState(request(text = sealed), false, chat, creator))
+    fun `text still sealed under the known scheme draws the request with its title redacted`() {
+        // "Dinner" sealed: tag, length, six bytes, and the 16-byte AEAD tag.
+        val sealed = PaymentRequestText.Encrypted(1, ByteArray(24), ByteArray(2 + 6 + 16))
+        val request = request(text = sealed)
+        assertEquals(
+            RequestCardState.AwaitingSeal(request, placeholderTitle = "xxxxxx"),
+            requestCardState(request, false, chat, creator),
+        )
     }
 
     @Test

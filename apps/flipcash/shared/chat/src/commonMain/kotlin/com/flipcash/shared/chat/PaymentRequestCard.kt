@@ -7,11 +7,18 @@ import com.getcode.opencode.model.core.ID
 
 /** What a payment request widget message draws as. */
 sealed interface RequestCardState {
-    /** The request isn't held yet, or its text hasn't opened yet: the card's frame with placeholders. */
+    /** The request isn't held yet: the card's frame with placeholders. */
     data object Loading : RequestCardState
 
     /** Drawn as the chat's unsupported-message bubble. */
     data object Unsupported : RequestCardState
+
+    /**
+     * A split whose title the chat's key hasn't opened yet. Only the title is sealed, so the card
+     * draws the request's amounts and status as they are and lays the title out redacted with
+     * [placeholderTitle], sized to the sealed text, so only the words change when it opens.
+     */
+    data class AwaitingSeal(val request: PaymentRequest, val placeholderTitle: String) : RequestCardState
 
     /** [title] is a split's; a collection has none, so its card reads its amount instead. */
     data class Ready(val request: PaymentRequest, val title: String) : RequestCardState
@@ -48,8 +55,11 @@ fun requestCardState(
     return when (val text = kind.split.text) {
         is PaymentRequestText.Plain -> RequestCardState.Ready(request, text.title)
         is PaymentRequestText.Encrypted ->
-            if (text.scheme == PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305) RequestCardState.Loading
-            else RequestCardState.Unsupported
+            if (text.scheme == PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305) {
+                RequestCardState.AwaitingSeal(request, SealedTitle.placeholderFor(request) ?: SealedTitle.FILLER)
+            } else {
+                RequestCardState.Unsupported
+            }
         PaymentRequestText.Undecryptable -> RequestCardState.Unsupported
     }
 }
