@@ -34,6 +34,7 @@ import com.flipcash.shared.payments.ContactPaymentDelegate
 import com.flipcash.shared.payments.TipPaymentDelegate
 import com.flipcash.shared.payments.group.GroupSendPaymentDelegate
 import com.getcode.libs.emojis.reactions.EmojiCatalogLoader
+import com.getcode.libs.emojis.reactions.ReactionEmojiCache
 import com.getcode.libs.emojis.reactions.RecentReactionsStore
 import com.getcode.opencode.controllers.TransactionController
 import com.getcode.opencode.exchange.Exchange
@@ -118,7 +119,7 @@ internal fun chatViewModel(
     groupSendPayments = groupSendPayments,
     chatDraftStore = chatDraftStore,
     recentReactionsStore = recentReactionsStore,
-    emojiCatalogLoader = emojiCatalogLoader,
+    reactionEmojiCache = ReactionEmojiCache(emojiCatalogLoader, probe = { true }, dispatcher = dispatcher),
     toastController = toastController,
     userProfileDataSource = userProfileDataSource,
     rosterSearch = rosterSearch,

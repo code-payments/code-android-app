@@ -187,8 +187,7 @@ import com.flipcash.shared.payments.TipPaymentDelegate
 import com.flipcash.shared.payments.sendback.SendBackPaymentDelegate
 import com.flipcash.services.controllers.ChatMessagingController
 import com.flipcash.app.messenger.internal.sendback.SendBackFlow
-import com.getcode.libs.emojis.reactions.EmojiCatalogLoader
-import com.getcode.libs.emojis.reactions.EmojiDrawability
+import com.getcode.libs.emojis.reactions.ReactionEmojiCache
 import com.getcode.libs.emojis.reactions.RecentReactions
 import com.getcode.libs.emojis.reactions.RecentReactionsStore
 import com.getcode.manager.BottomBarAction
@@ -232,6 +231,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import android.graphics.Bitmap
 import android.net.Uri
 import java.io.File
@@ -330,7 +330,7 @@ internal class ChatViewModel @AssistedInject constructor(
     private val groupSendPayments: GroupSendPaymentDelegate,
     private val chatDraftStore: ChatDraftStore,
     private val recentReactionsStore: RecentReactionsStore,
-    private val emojiCatalogLoader: EmojiCatalogLoader,
+    private val reactionEmojiCache: ReactionEmojiCache,
     private val toastController: SystemToastController,
     private val userProfileDataSource: UserProfileDataSource,
     private val rosterSearch: RosterSearchSource,
@@ -2051,7 +2051,10 @@ internal class ChatViewModel @AssistedInject constructor(
             val events = if (direct) {
                 flowOf(emptyList<RequestEvent>())
             } else {
-                paymentRequests.inChat(chatId).map { requestEvents(it, chatId) }.distinctUntilChanged()
+                // Requests placed while sealed, for this visit to the chat: one whose title then fails to
+                // open keeps its rows, untitled. iOS keeps this per process.
+                val placedUntitled = mutableSetOf<ID>()
+                paymentRequests.inChat(chatId).map { requestEvents(it, chatId, placedUntitled) }.distinctUntilChanged()
             }
             combine(events, senderProfiles) { events, profiles -> RequestNoticeInputs(chatId, events, profiles) }
         }
@@ -2295,6 +2298,7 @@ internal class ChatViewModel @AssistedInject constructor(
         // Essential — needed immediately for chat display
         initChatHandlers()
         initTranscriptPrefetch()
+        initUnreadBoundaryObserver()
         initLinkCardFreshness()
         initClaimReplies()
         initMentionHandlers()
@@ -2304,6 +2308,7 @@ internal class ChatViewModel @AssistedInject constructor(
 
         viewModelScope.launch {
             // Yield to let the first frame render before setting up remaining collectors
+            yield()
             initTokenAndExchangeObservers()
             initTypingHandlers()
             initSendHandlers()
@@ -3004,7 +3009,15 @@ internal class ChatViewModel @AssistedInject constructor(
             .onEach { chatId -> chatCoordinator.loadMessages(chatId) }
             .launchIn(viewModelScope)
 
-        // Advance read pointer when user scrolls to messages
+        // Advance read pointer when user scrolls to messages. [ReadPointerMark] picks the read to
+        // send: one at a time, always the newest message seen.
+        val readMark = ReadPointerMark()
+        fun sendRead(chatId: ChatId, messageId: Long) {
+            viewModelScope.launch {
+                chatCoordinator.advanceReadPointer(chatId, messageId)
+                readMark.ended(chatId, messageId)?.let { sendRead(chatId, it) }
+            }
+        }
         eventFlow
             .filterIsInstance<Event.AdvanceReadPointer>()
             .onEach { event ->
@@ -3013,7 +3026,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 // A read pointer is a member's: an eligible non-member can see the messages now,
                 // but the server refuses to move a pointer for someone outside the chat.
                 if (state.isOutsideGroup) return@onEach
-                viewModelScope.launch { chatCoordinator.advanceReadPointer(chatId, event.messageId) }
+                readMark.report(chatId, event.messageId)?.let { sendRead(chatId, it) }
             }
             .launchIn(viewModelScope)
     }
@@ -3213,15 +3226,11 @@ internal class ChatViewModel @AssistedInject constructor(
         reactionOverlay.map { it[messageId]?.selfReactions }.distinctUntilChanged()
 
     private suspend fun loadQuickReactionInputs(): QuickReactionInputs {
-        val catalog = emojiCatalogLoader.load()
-        val fill = catalog.firstCategoryEntries.map { it.emoji }
-        val undrawable = withContext(dispatchers.Default) {
-            fill.filterNot { EmojiDrawability.isDrawable(it) }.toSet()
-        }
+        val strip = reactionEmojiCache.strip()
         return QuickReactionInputs(
             recentStats = recentReactionsStore.stats(),
-            catalogFill = fill,
-            undrawable = undrawable,
+            catalogFill = strip.fill,
+            undrawable = strip.undrawable,
         )
     }
 
@@ -3797,9 +3806,12 @@ internal class ChatViewModel @AssistedInject constructor(
                 .onEach { dispatchEvent(Event.GatedLandingChanged(it)) }
                 .launchIn(viewModelScope)
         }
+    }
 
+    private fun initUnreadBoundaryObserver() {
         // Read once per chat id. The list holds read reporting until this lands, so the pointer
-        // it reads is the one the viewer arrived with.
+        // it reads is the one the viewer arrived with. Started from the essential half of init, so
+        // the yield before the deferred half doesn't hold it.
         stateFlow.mapNotNull { it.chatId }
             .distinctUntilChanged()
             .onEach { chatId ->

@@ -95,6 +95,38 @@ class PaymentRequests @Inject constructor(
     // One per chat: readers that open a chat together wait for one read of its stored requests.
     private val hydrateLocks = MutableStateFlow<Map<ChatId, Mutex>>(emptyMap())
 
+    // Bumped by [clear] (the session) and [forget] (one chat), before either drops anything. A
+    // stored read or a text-open started under an older epoch lands into nothing: what it read
+    // belongs to a session or a membership that has ended.
+    private val sessionEpoch = MutableStateFlow(0L)
+    private val chatEpochs = MutableStateFlow<Map<ChatId, Long>>(emptyMap())
+
+    private data class Epoch(val session: Long, val chat: Long)
+
+    private fun epochOf(chatId: ChatId?) =
+        Epoch(sessionEpoch.value, chatId?.let { chatEpochs.value[it] } ?: 0L)
+
+    /**
+     * Merges [incoming], all from [chatId], unless the epoch has moved past [epoch]. The check in
+     * the update isn't atomic with [forget]'s or [clear]'s drop: a drop that removed nothing leaves
+     * the map equal to what the update read, and StateFlow's compare-and-set compares by equality,
+     * so the merge still lands. Checking again after the write takes back what landed late. Only a
+     * merge that landed is taken back: a skipped one wrote nothing, and what the map holds by then
+     * arrived under the new epoch.
+     */
+    private fun mergeUnder(epoch: Epoch, chatId: ChatId?, incoming: List<PaymentRequest>) {
+        if (incoming.isEmpty()) return
+        var merged = false
+        requests.update { held ->
+            merged = epochOf(chatId) == epoch
+            if (merged) incoming.fold(held, ::merge) else held
+        }
+        if (merged && epochOf(chatId) != epoch) {
+            val ids = incoming.map { it.id }.toSet()
+            requests.update { held -> held - ids }
+        }
+    }
+
     /**
      * The held requests made in [chatId], in no particular order.
      *
@@ -106,10 +138,11 @@ class PaymentRequests @Inject constructor(
      * offline.
      */
     fun inChat(chatId: ChatId): Flow<List<PaymentRequest>> = channelFlow {
-        val stored = launch { hydrate(chatId) }
-        withTimeoutOrNull(HYDRATE_WAIT) { stored.join() }
+        // A chat the list already loaded ([hydrate]) has nothing to wait for.
+        val stored = if (chatId in hydrated.value) null else launch { hydrate(chatId) }
+        if (stored != null) withTimeoutOrNull(HYDRATE_WAIT) { stored.join() }
         launch {
-            stored.join()
+            stored?.join()
             openHeld { it.chatId == chatId }
         }
         requests.map { all -> all.values.filter { it.chatId == chatId } }.distinctUntilChanged().collect { send(it) }
@@ -325,6 +358,9 @@ class PaymentRequests @Inject constructor(
 
     /** Drops what the session holds; the stored requests stay for the account's next session. */
     fun clear() {
+        sessionEpoch.update { it + 1 }
+        // A read the session left hanging keeps its own lock; the next session's readers take new ones.
+        hydrateLocks.value = emptyMap()
         requests.value = emptyMap()
         _missing.value = emptySet()
         missingIn.value = emptyMap()
@@ -339,9 +375,12 @@ class PaymentRequests @Inject constructor(
      * marked [missing] for the chat are un-marked too.
      */
     fun forget(chatId: ChatId) {
+        chatEpochs.update { it + (chatId to (it[chatId] ?: 0L) + 1) }
         val gone = requests.value.filterValues { it.groupChatId == chatId }.keys +
             missingIn.value.filterValues { it == chatId }.keys
-        requests.update { held -> held - gone }
+        // Filtered inside the update, so a merge that lands between the read above and this write
+        // goes too; any merge after it sees the bumped epoch.
+        requests.update { held -> held.filterValues { it.groupChatId != chatId } }
         _missing.update { it - gone }
         missingIn.update { it - gone }
         _payers.update { it - gone }
@@ -361,40 +400,63 @@ class PaymentRequests @Inject constructor(
      * A caller that arrives during the read waits for it and returns once the requests are in the
      * map. A read cancelled before it lands leaves the chat for the next caller to load.
      *
+     * The chat list calls this for each group it shows, so opening one finds its requests held and
+     * its first paint isn't held for the read.
+     *
      * The read, the rows' decoding and the opening run on [DispatcherProvider.IO]. The first caller
      * is usually the chat screen on the main thread, where the rows queued behind the chat's first
      * frames before they decoded. The lock is taken and released there too: released on the main
      * thread, it waited for those frames, and every caller waiting on it ran out its wait.
      */
-    private suspend fun hydrate(chatId: ChatId) {
+    suspend fun hydrate(chatId: ChatId) {
         if (chatId in hydrated.value) return
         val lock = hydrateLocks.updateAndGet { if (chatId in it) it else it + (chatId to Mutex()) }.getValue(chatId)
         withContext(dispatchers.IO) {
             lock.withLock {
                 if (chatId in hydrated.value) return@withLock
+                val epoch = epochOf(chatId)
                 val stored = storeCatching { store.inChat(chatId) }
                 if (stored != null) {
-                    requests.update { held -> stored.fold(held, ::merge) }
+                    mergeUnder(epoch, chatId, stored)
                     coroutineScope {
                         stored.filter { it.split?.text is PaymentRequestText.Encrypted }.forEach { request ->
                             launch {
                                 val opened = open(request, localOnly = true)
                                 if (opened.split?.text !is PaymentRequestText.Encrypted) {
-                                    requests.update { held -> merge(held, opened) }
+                                    requests.update { held -> mergeIfHeld(held, opened) }
                                 }
                             }
                         }
                     }
                 }
-                hydrated.update { it.plusElement(chatId) }
+                var marked = false
+                hydrated.update {
+                    marked = epochOf(chatId) == epoch
+                    if (marked) it.plusElement(chatId) else it
+                }
+                // A mark this read didn't make belongs to the new epoch's load.
+                if (marked && epochOf(chatId) != epoch) hydrated.update { it - chatId }
             }
         }
     }
 
     private suspend fun hydrate(id: ID) {
+        // The chat isn't known until the row is read, so every chat's epoch is taken before it.
+        val session = sessionEpoch.value
+        val chats = chatEpochs.value
         val stored = storeCatching { store.find(id) } ?: return
-        val opened = open(stored, localOnly = true)
-        requests.update { held -> merge(held, opened) }
+        val chatId = stored.groupChatId
+        val epoch = Epoch(session, chatId?.let { chats[it] } ?: 0L)
+        mergeUnder(epoch, chatId, listOf(open(stored, localOnly = true)))
+    }
+
+    /**
+     * Opens [chatId]'s held requests whose text is still sealed, fetching the chat's key when this
+     * device doesn't hold it. The chat list calls this after [hydrate], so a title the stored read
+     * couldn't open is open before the chat is. Offline it waits for a connection.
+     */
+    suspend fun openSealed(chatId: ChatId) {
+        withContext(dispatchers.IO) { openHeld { it.chatId == chatId } }
     }
 
     /**
@@ -405,8 +467,13 @@ class PaymentRequests @Inject constructor(
         val sealed = requests.value.values.filter { which(it) && it.split?.text is PaymentRequestText.Encrypted }
         if (sealed.isEmpty()) return
         val opened = sealed.map { open(it) }.filter { it.split?.text !is PaymentRequestText.Encrypted }
-        requests.update { held -> opened.fold(held, ::merge) }
+        requests.update { held -> opened.fold(held, ::mergeIfHeld) }
     }
+
+    // An opened text only ever replaces a held copy. One no longer held was dropped by [forget] or
+    // [clear] while its key was fetched, and opening it is no reason to bring it back.
+    private fun mergeIfHeld(held: Map<ID, PaymentRequest>, opened: PaymentRequest): Map<ID, PaymentRequest> =
+        if (opened.id in held) merge(held, opened) else held
 
     private suspend fun persist(written: List<PaymentRequest>) {
         storeCatching { store.merge(written) }

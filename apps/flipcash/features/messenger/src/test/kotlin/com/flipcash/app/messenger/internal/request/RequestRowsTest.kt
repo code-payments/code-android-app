@@ -9,6 +9,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.models.paymentrequest.Share
 import com.flipcash.services.models.paymentrequest.Split
+import com.flipcash.shared.chat.SealedTitle
 import com.flipcash.shared.chat.UnreadBoundary
 import com.flipcash.shared.chat.models.ChatListItem
 import com.flipcash.shared.chat.models.SeparatorConfig
@@ -49,6 +50,7 @@ class RequestRowsTest {
         closedAt: Instant? = null,
         inChat: ChatId = chat,
         paid: Map<ID, PaidShare> = emptyMap(),
+        text: PaymentRequestText = PaymentRequestText.Plain("Tahoe cabin", ""),
     ) = PaymentRequest(
         id = id,
         creator = alex,
@@ -59,7 +61,7 @@ class RequestRowsTest {
         kind = PaymentRequest.Kind.GroupSplit(
             chatId = inChat,
             split = Split(
-                text = PaymentRequestText.Plain("Tahoe cabin", ""),
+                text = text,
                 currency = CurrencyCode.USD,
                 endsAt = t0 + 240.hours,
                 shares = listOf(
@@ -112,8 +114,9 @@ class RequestRowsTest {
         requests: List<PaymentRequest>,
         viewer: ID? = c,
         newestLoaded: Boolean = true,
+        placed: MutableSet<ID> = mutableSetOf(),
     ): List<ChatListItem> {
-        val events = requestEvents(requests, chat)
+        val events = requestEvents(requests, chat, placed)
         fun notices(newer: ChatListItem.TranscriptMessage?, older: ChatListItem.TranscriptMessage?) =
             eventsBetween(newer, older, events).toNotices(
                 chatId = chat,
@@ -355,5 +358,57 @@ class RequestRowsTest {
         assertIs<ChatListItem.UnreadDivider>(
             separatorBetweenItems(notice, older, UnreadBoundary.At(1, 1), SeparatorConfig.DayOnly),
         )
+    }
+
+    // A sealed title of 11 bytes: the title field's 2 header bytes, the text, the AEAD tag.
+    private val sealed = PaymentRequestText.Encrypted(
+        PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305,
+        ByteArray(24),
+        ByteArray(2 + 11 + 16),
+    )
+
+    @Test
+    fun `a sealed request's rows are placed with only the title redacted`() {
+        val request = request(status = PaymentRequestStatus.Closed, closedAt = at(6), paid = mapOf(b to mark(at(3))), text = sealed)
+        val notices = timeline(listOf(text(1, at(1))), listOf(request)).notices()
+        assertEquals(2, notices.size)
+        for (notice in notices) {
+            assertNull(notice.title)
+            assertEquals(SealedTitle.placeholder(11), notice.sealedTitle)
+        }
+        val marked = notices.single { it.kind is ChatListItem.RequestNotice.Kind.MarkedPaid }
+        assertEquals(0.5f, (marked.kind as ChatListItem.RequestNotice.Kind.MarkedPaid).progress)
+    }
+
+    @Test
+    fun `a placed request whose text won't open keeps its rows, untitled`() {
+        val placed = mutableSetOf<ID>()
+        val closed = { text: PaymentRequestText -> request(status = PaymentRequestStatus.Closed, closedAt = at(6), text = text) }
+        timeline(listOf(text(1, at(1))), listOf(closed(sealed)), placed = placed)
+        val notice = timeline(listOf(text(1, at(1))), listOf(closed(PaymentRequestText.Undecryptable)), placed = placed)
+            .notices().single()
+        assertNull(notice.title)
+        assertNull(notice.sealedTitle)
+    }
+
+    @Test
+    fun `a request whose text won't open and was never placed has no rows`() {
+        val request = request(status = PaymentRequestStatus.Closed, closedAt = at(6), text = PaymentRequestText.Undecryptable)
+        assertTrue(timeline(listOf(text(1, at(1))), listOf(request)).notices().isEmpty())
+    }
+
+    @Test
+    fun `a sealed request in an unknown scheme has no rows`() {
+        val unknown = PaymentRequestText.Encrypted(99, ByteArray(24), ByteArray(40))
+        val request = request(status = PaymentRequestStatus.Closed, closedAt = at(6), text = unknown)
+        assertTrue(timeline(listOf(text(1, at(1))), listOf(request)).notices().isEmpty())
+    }
+
+    @Test
+    fun `a titled request's rows carry its title and no placeholder`() {
+        val request = request(status = PaymentRequestStatus.Closed, closedAt = at(6))
+        val notice = timeline(listOf(text(1, at(1))), listOf(request)).notices().single()
+        assertEquals("Tahoe cabin", notice.title)
+        assertNull(notice.sealedTitle)
     }
 }

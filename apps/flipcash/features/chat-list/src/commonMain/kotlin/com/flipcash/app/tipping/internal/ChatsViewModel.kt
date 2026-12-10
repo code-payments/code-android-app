@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 
 /**
@@ -268,9 +270,41 @@ open class ChatsViewModel @Inject constructor(
         hostedGroups
             .onEach { groups -> groups.keys.forEach { chatId -> viewModelScope.launch { hostLobbies.load(chatId) } } }
             .launchIn(viewModelScope)
+
+        // Each group's stored payment requests are read while it sits on the list, so opening it
+        // draws its request cards on the first frame instead of holding the frame for the read.
+        // Archived groups are left to their own screen. A chat already read returns at once. After
+        // the stored read, titles whose key isn't on the device have it fetched. Reads and opens
+        // each take a permit, so a long list doesn't start every read at once, and opens waiting
+        // offline for a connection don't hold up the reads. A group is loaded once while it stays
+        // on the list, so a change to the set doesn't queue its open again; one that leaves and
+        // comes back, as on a rejoin, loads afresh.
+        val reads = Semaphore(PRELOAD_READS)
+        val opens = Semaphore(PRELOAD_OPENS)
+        val preloaded = HashSet<ChatId>()
+        chatCoordinator.chatListFeeds()
+            .map { feeds -> feeds.main.filter { it.metadata.type == ChatType.GROUP }.mapTo(HashSet()) { it.metadata.chatId } }
+            .distinctUntilChanged()
+            .onEach { groups ->
+                preloaded.retainAll(groups)
+                groups.forEach { chatId ->
+                    if (!preloaded.add(chatId)) return@forEach
+                    viewModelScope.launch {
+                        reads.withPermit { paymentRequests.hydrate(chatId) }
+                        opens.withPermit { paymentRequests.openSealed(chatId) }
+                    }
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     companion object {
+        /** How many groups' stored requests the list reads at once. */
+        internal const val PRELOAD_READS = 3
+
+        /** How many groups' sealed titles the list opens at once; offline each one waits. */
+        internal const val PRELOAD_OPENS = 2
+
         internal val updateStateForEvent: (Event) -> (State.() -> State) = { event ->
             when (event) {
                 is Event.ChatsUpdated -> { state ->

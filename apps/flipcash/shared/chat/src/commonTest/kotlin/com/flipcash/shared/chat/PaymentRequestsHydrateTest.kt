@@ -300,4 +300,28 @@ class PaymentRequestsHydrateTest {
         assertTrue(requests.loadChat(chatId).isSuccess)
         assertEquals(fetched, requests.state.value[id])
     }
+
+    @Test
+    fun `a chat the list already read opens with its requests at once`() = runTest {
+        coEvery { store.inChat(chatId) } returns listOf(stored)
+        val requests = requests()
+        requests.hydrate(chatId)
+
+        val started = currentTime
+        assertEquals(listOf(stored), requests.inChat(chatId).first())
+        assertEquals(0, currentTime - started)
+        coVerify(exactly = 1) { store.inChat(chatId) }
+    }
+
+    @Test
+    fun `an open doesn't wait past the cap for a list read that never answers`() = runTest {
+        coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
+        val requests = requests()
+        backgroundScope.launch { requests.hydrate(chatId) }
+        runCurrent()
+
+        val started = currentTime
+        assertEquals(emptyList(), requests.inChat(chatId).first())
+        assertEquals(250, currentTime - started)
+    }
 }

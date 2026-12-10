@@ -19,7 +19,8 @@ interface ChatDraftStore {
 
     /**
      * Writes [snapshot] as the draft for [chatId], or deletes the row when the snapshot is
-     * [ChatDraftSnapshot.isEmpty].
+     * [ChatDraftSnapshot.isEmpty]. Writes from this and [saveInBackground] land in the order they
+     * were called, and one that would leave the row as it is doesn't write.
      */
     suspend fun save(chatId: ChatId, snapshot: ChatDraftSnapshot)
 

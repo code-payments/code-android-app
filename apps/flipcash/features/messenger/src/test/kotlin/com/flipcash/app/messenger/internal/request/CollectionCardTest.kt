@@ -13,6 +13,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -25,6 +26,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.models.paymentrequest.Split
 import com.flipcash.shared.chat.ui.request.PaymentRequestCardContent
+import com.flipcash.shared.chat.ui.request.REQUEST_GLYPH_TAG
 import com.getcode.opencode.compose.ExchangeStub
 import com.getcode.opencode.compose.LocalExchange
 import com.getcode.opencode.model.core.ID
@@ -174,7 +176,7 @@ class CollectionCardTest {
     @Test
     fun `a collection draws no glyph`() {
         show(collection(paid = usd(20.0)))
-        composeTestRule.onNodeWithText("\$", useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(REQUEST_GLYPH_TAG, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -199,7 +201,7 @@ class CollectionCardTest {
     @Test
     fun `a split keeps its glyph`() {
         show(split(), title = "Dinner")
-        composeTestRule.onNodeWithText("\$", useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithTag(REQUEST_GLYPH_TAG, useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -218,7 +220,7 @@ class CollectionCardTest {
     @Test
     fun `the placeholder is the one that shipped, glyph and all`() {
         show(request = null, title = null)
-        composeTestRule.onNodeWithText("\$", useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithTag(REQUEST_GLYPH_TAG, useUnmergedTree = true).assertExists()
         assertDrawnIn(captionStyle, "Request")
         // The blank title, progress and status lines keep the styles, and so the heights, they
         // shipped with. Each holds a space, which measures as a line of text.

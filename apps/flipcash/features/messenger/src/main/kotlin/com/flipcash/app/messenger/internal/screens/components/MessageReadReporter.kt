@@ -8,10 +8,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.alerts.LocalReactionAlerts
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.paging.compose.LazyPagingItems
 import com.flipcash.shared.chat.models.ChatAction
@@ -40,7 +36,6 @@ internal fun HandleMessageReads(
     keyboardPx: () -> Int = { 0 },
 ) {
     val actionHandler = LocalChatActionHandler.current
-    var lastAdvanced by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(listState, messages, enabled) {
         if (!enabled) return@LaunchedEffect
@@ -63,12 +58,9 @@ internal fun HandleMessageReads(
         }
             .filterNotNull()
             .distinctUntilChanged()
-            .collectLatest { messageId ->
-                if (messageId > lastAdvanced) {
-                    lastAdvanced = messageId
-                    actionHandler(ChatAction.AdvanceReadPointer(messageId))
-                }
-            }
+            // The view model drops a message no newer than one it has seen and decides when a
+            // read goes, so this reports what is on screen without remembering what it sent.
+            .collectLatest { messageId -> actionHandler(ChatAction.AdvanceReadPointer(messageId)) }
     }
 }
 

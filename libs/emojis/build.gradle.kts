@@ -16,6 +16,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(project(":apps:flipcash:core"))
+            implementation(project(":libs:coroutines"))
             implementation(libs.bundles.hilt.common)
             implementation(libs.bundles.kotlinx.serialization)
             implementation(libs.kotlinx.datetime)

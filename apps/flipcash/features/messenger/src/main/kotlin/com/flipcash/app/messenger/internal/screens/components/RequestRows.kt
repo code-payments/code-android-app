@@ -22,6 +22,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -60,7 +62,8 @@ import com.getcode.theme.CodeTheme
  *
  * [run] is newest first. The title and ring come from the request store; until the request is held
  * the row is the caption and amount alone, and it fetches the request as a card does. A request
- * that can't be shown leaves the row that way, with nothing to tap through to.
+ * that can't be shown leaves the row that way, with nothing to tap through to. A split whose title
+ * is still sealed draws its ring and a redacted title, and taps through once the title opens.
  */
 @Composable
 internal fun SharePaymentRow(run: List<ChatListItem.SharePayment>, modifier: Modifier = Modifier) {
@@ -77,7 +80,7 @@ internal fun SharePaymentRow(run: List<ChatListItem.SharePayment>, modifier: Mod
         LaunchedEffect(head.requestId, absent) { if (absent) cards.onNeeded(head.requestId) }
     }
     val ready = state as? RequestCardState.Ready
-    val detail = shareRowDetail(ready, head.payerId, head.timestamp)
+    val detail = shareRowDetail(state, head.payerId, head.timestamp)
 
     val amount = run.sumInDisplayCurrency().formatted(Fiat.FormattingRule.Truncated)
     val template = shareTemplate(run)
@@ -87,24 +90,35 @@ internal fun SharePaymentRow(run: List<ChatListItem.SharePayment>, modifier: Mod
     SharePaymentRowLayout(
         names = template.names,
         caption = { names -> styledTemplate(template.text, names.map { it to NameStyle } + (amount to amountStyle)) },
-        title = detail.title,
+        title = detail.title ?: detail.sealedTitle,
+        titleRedacted = detail.sealedTitle != null,
         progress = detail.progress,
         onClick = ready?.let { { cards?.onOpen?.invoke(head.requestId) } },
         modifier = modifier,
     )
 }
 
-/** What a share payment row adds to its caption: the request's title and its ring, either absent. */
-internal data class ShareRowDetail(val title: String?, val progress: Float?)
+/**
+ * What a share payment row adds to its caption: the request's title and its ring, either absent.
+ * [sealedTitle] is the placeholder drawn redacted in the title's place while the title is sealed.
+ */
+internal data class ShareRowDetail(val title: String?, val progress: Float?, val sealedTitle: String? = null)
 
 /**
- * A split's row reads " · title" and its ring as of the payment. A collection's reads neither: it
- * has no title, and with no total asked there is no fraction for a ring.
+ * A split's row reads " · title" and its ring as of the payment; while its title is sealed, the ring
+ * and a redacted placeholder. A collection's reads neither: it has no title, and with no total
+ * asked there is no fraction for a ring.
  */
-internal fun shareRowDetail(ready: RequestCardState.Ready?, payer: ID?, sentAt: Instant): ShareRowDetail = ShareRowDetail(
-    title = ready?.title?.takeIf { it.isNotBlank() },
-    progress = ready?.request?.split?.paidFractionAfterPayment(payer, sentAt),
-)
+internal fun shareRowDetail(state: RequestCardState?, payer: ID?, sentAt: Instant): ShareRowDetail = when (state) {
+    is RequestCardState.Ready -> ShareRowDetail(
+        title = state.title.takeIf { it.isNotBlank() },
+        progress = state.request.split?.paidFractionAfterPayment(payer, sentAt),
+    )
+    is RequestCardState.AwaitingSeal -> state.request.split?.let { split ->
+        ShareRowDetail(title = null, progress = split.paidFractionAfterPayment(payer, sentAt), sealedTitle = state.placeholderTitle)
+    } ?: ShareRowDetail(title = null, progress = null)
+    else -> ShareRowDetail(title = null, progress = null)
+}
 
 /** The run's amounts as the viewer reads them, added up. */
 @Composable
@@ -155,7 +169,7 @@ private fun shareTemplate(run: List<ChatListItem.SharePayment>): CaptionTemplate
 /**
  * The share payment row for given text, which is all a preview or a test has. [caption] builds the
  * caption and amount from the names; [title] and [progress] null draw neither the
- * " · title" nor the ring.
+ * " · title" nor the ring. [titleRedacted] draws [title] as a placeholder bar that is never read.
  */
 @Composable
 internal fun SharePaymentRowLayout(
@@ -165,13 +179,14 @@ internal fun SharePaymentRowLayout(
     progress: Float?,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    titleRedacted: Boolean = false,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(vertical = SYSTEM_ROW_VERTICAL_PADDING)
-            .semantics(mergeDescendants = true) {},
+            .rowSemantics(spokenWhenRedacted = { caption(names) }.takeIf { titleRedacted }),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -185,31 +200,57 @@ internal fun SharePaymentRowLayout(
                 title = title,
                 progress = progress,
                 maxWidth = maxWidth,
+                titleStyle = if (titleRedacted) redactedTitleStyle() else null,
             )
         }
     }
 }
 
 /**
+ * The row as one element to TalkBack. With a redacted title, [spokenWhenRedacted] is all it reads:
+ * the placeholder is never read, and the row has no action while its title is sealed.
+ */
+private fun Modifier.rowSemantics(spokenWhenRedacted: (() -> AnnotatedString)?): Modifier =
+    if (spokenWhenRedacted == null) {
+        semantics(mergeDescendants = true) {}
+    } else {
+        clearAndSetSemantics { text = spokenWhenRedacted() }
+    }
+
+/** A sealed title: a bar the size of its placeholder's words, with the words themselves clear. */
+@Composable
+private fun redactedTitleStyle(): SpanStyle {
+    val bar = CodeTheme.colors.textSecondary.copy(alpha = 0.25f)
+    return remember(bar) { SpanStyle(color = Color.Transparent, background = bar) }
+}
+
+/**
  * A marked-paid or closed row: the system row's text, with names semibold but not links, since the
  * whole row taps through to Request details. A marked-paid row ends with the request's ring as of
  * that mark.
+ *
+ * While the title is sealed it is drawn redacted and the row has no tap; one whose title failed to
+ * open reads without it ("Alex closed"), also with no tap.
  */
 @Composable
 internal fun RequestNoticeRow(item: ChatListItem.RequestNotice, modifier: Modifier = Modifier) {
     val cards = LocalPaymentRequestCards.current
     val template = noticeTemplate(item)
+    val redacted = item.title == null && item.sealedTitle != null
+    val titleStyle = if (redacted) redactedTitleStyle() else null
     RequestNoticeRowLayout(
         names = template.names,
         caption = { names, title -> styledTemplate(template.text, (names + listOfNotNull(title)).mapIndexed { i, text ->
-            text to NameStyle.takeIf { i < names.size }
+            text to if (i < names.size) NameStyle else titleStyle
         }) },
         // A closed row's title is part of its sentence; a marked-paid row's follows the dot.
-        title = item.title,
+        title = item.title ?: item.sealedTitle,
         titleInCaption = item.kind is ChatListItem.RequestNotice.Kind.Closed,
         progress = (item.kind as? ChatListItem.RequestNotice.Kind.MarkedPaid)?.progress,
-        onClick = cards?.let { { it.onOpen(item.requestId) } },
+        // Request details open from a row only once its title is known.
+        onClick = cards?.takeIf { item.title != null }?.let { { it.onOpen(item.requestId) } },
         modifier = modifier,
+        titleRedacted = redacted,
     )
 }
 
@@ -253,25 +294,39 @@ private fun noticeTemplate(item: ChatListItem.RequestNotice): CaptionTemplate {
 internal fun RequestNoticeRowLayout(
     names: List<String>,
     caption: (names: List<String>, title: String?) -> AnnotatedString,
-    title: String,
+    title: String?,
     titleInCaption: Boolean,
     progress: Float?,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    titleRedacted: Boolean = false,
 ) {
+    // A closed row with no title is its sentence with the title's argument left empty.
+    val withoutTitle = { fitted: List<String> ->
+        if (titleInCaption) caption(fitted, "").trimmed() else caption(fitted, null)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(vertical = SYSTEM_ROW_VERTICAL_PADDING)
-            .semantics(mergeDescendants = true) {},
+            .rowSemantics(spokenWhenRedacted = { withoutTitle(names) }.takeIf { titleRedacted }),
         horizontalArrangement = Arrangement.Center,
     ) {
         BoxWithConstraints(
             modifier = Modifier.widthIn(max = SYSTEM_TEXT_MAX_WIDTH),
             contentAlignment = Alignment.Center,
         ) {
-            if (titleInCaption) {
+            val titleStyle = if (titleRedacted) redactedTitleStyle() else null
+            if (title == null) {
+                RequestRowCaption(
+                    names = names,
+                    caption = withoutTitle,
+                    title = null,
+                    progress = progress,
+                    maxWidth = maxWidth,
+                )
+            } else if (titleInCaption) {
                 // The title is an argument of the sentence, so it moves to the second line with it.
                 RequestRowCaption(
                     names = names + title,
@@ -280,6 +335,7 @@ internal fun RequestNoticeRowLayout(
                     progress = progress,
                     maxWidth = maxWidth,
                     titleAmongNames = true,
+                    titleStyle = titleStyle,
                 )
             } else {
                 RequestRowCaption(
@@ -288,6 +344,7 @@ internal fun RequestNoticeRowLayout(
                     title = title,
                     progress = progress,
                     maxWidth = maxWidth,
+                    titleStyle = titleStyle,
                 )
             }
         }
@@ -301,7 +358,8 @@ internal fun RequestNoticeRowLayout(
  * with the ring after the title's last word.
  *
  * [titleAmongNames] says the last of [names] is a title inside the caption's sentence: it moves to
- * the second line, as a title after the dot does.
+ * the second line, as a title after the dot does. [titleStyle] styles the title wherever it is drawn
+ * apart from the caption; a title among the names takes its style from [caption].
  */
 @Composable
 private fun RequestRowCaption(
@@ -311,6 +369,7 @@ private fun RequestRowCaption(
     progress: Float?,
     maxWidth: Dp,
     titleAmongNames: Boolean = false,
+    titleStyle: SpanStyle? = null,
 ) {
     val style = systemRowTextStyle()
     val measurer = rememberTextMeasurer()
@@ -328,12 +387,18 @@ private fun RequestRowCaption(
             // The sentence without its title, when the title is one of its arguments.
             val lineOne = if (titleAmongNames) caption(names.dropLast(1) + "").trimmed() else caption(names)
             Text(lineOne, style = style, color = color, textAlign = TextAlign.Center)
-            TitleAndRing(title = (if (titleAmongNames) names.last() else title).orEmpty(), progress = progress, style = style, color = color)
+            TitleAndRing(
+                title = (if (titleAmongNames) names.last() else title).orEmpty(),
+                titleStyle = titleStyle,
+                progress = progress,
+                style = style,
+                color = color,
+            )
         }
     } else {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(RING_GAP)) {
             Text(
-                text = if (titleAmongNames) caption(names) else oneLine(caption(names), title),
+                text = if (titleAmongNames) caption(names) else oneLine(caption(names), title, titleStyle),
                 modifier = Modifier.weight(1f, fill = false),
                 style = style,
                 color = color,
@@ -349,9 +414,9 @@ private fun RequestRowCaption(
  * goes where the last line ends. A word joiner keeps the ring from breaking onto a line of its own.
  */
 @Composable
-private fun TitleAndRing(title: String, progress: Float?, style: TextStyle, color: Color) {
+private fun TitleAndRing(title: String, titleStyle: SpanStyle?, progress: Float?, style: TextStyle, color: Color) {
     if (progress == null) {
-        Text(title, style = style, color = color, textAlign = TextAlign.Center)
+        Text(styled(title, titleStyle), style = style, color = color, textAlign = TextAlign.Center)
         return
     }
     val density = LocalDensity.current
@@ -364,9 +429,9 @@ private fun TitleAndRing(title: String, progress: Float?, style: TextStyle, colo
             )
         }
     }
-    val text = remember(title) {
+    val text = remember(title, titleStyle) {
         buildAnnotatedString {
-            append(title)
+            append(styled(title, titleStyle))
             append(WORD_JOINER)
             appendInlineContent(RING_CONTENT_ID, "ring")
         }
@@ -377,12 +442,15 @@ private fun TitleAndRing(title: String, progress: Float?, style: TextStyle, colo
 private const val RING_CONTENT_ID = "ring"
 private const val WORD_JOINER = "\u2060"
 
-private fun oneLine(caption: AnnotatedString, title: String?): AnnotatedString =
+private fun oneLine(caption: AnnotatedString, title: String?, titleStyle: SpanStyle? = null): AnnotatedString =
     if (title == null) caption else buildAnnotatedString {
         append(caption)
         append(" · ")
-        append(title)
+        append(styled(title, titleStyle))
     }
+
+private fun styled(text: String, style: SpanStyle?): AnnotatedString =
+    if (style == null) AnnotatedString(text) else AnnotatedString(text, style)
 
 /** [this] without the blanks an empty argument leaves at either end. */
 private fun AnnotatedString.trimmed(): AnnotatedString {

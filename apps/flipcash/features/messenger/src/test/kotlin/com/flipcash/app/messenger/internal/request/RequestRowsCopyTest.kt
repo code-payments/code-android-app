@@ -1,8 +1,10 @@
 package com.flipcash.app.messenger.internal.request
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -15,6 +17,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.models.paymentrequest.Share
 import com.flipcash.services.models.paymentrequest.Split
+import com.flipcash.shared.chat.SealedTitle
 import com.flipcash.shared.chat.models.ChatListItem
 import com.flipcash.shared.chat.ui.request.LocalPaymentRequestCards
 import com.flipcash.shared.chat.ui.request.PaymentRequestCards
@@ -100,12 +103,13 @@ class RequestRowsCopyTest {
     private fun show(
         held: Boolean = true,
         missing: Boolean = false,
+        stored: PaymentRequest = request,
         content: @androidx.compose.runtime.Composable () -> Unit,
     ) {
         val cards = PaymentRequestCards(
             chatId = chat,
             viewerId = sam,
-            requests = if (held) mapOf(requestId to request) else emptyMap(),
+            requests = if (held) mapOf(requestId to stored) else emptyMap(),
             missing = if (missing) setOf(requestId) else emptySet(),
             now = t0 + 2.hours,
             onNeeded = {},
@@ -174,13 +178,19 @@ class RequestRowsCopyTest {
         composeTestRule.onNodeWithText("Jordan paid Alex \$40").assertExists().assertHasNoClickAction()
     }
 
-    private fun notice(kind: ChatListItem.RequestNotice.Kind, creatorName: String?) = ChatListItem.RequestNotice(
+    private fun notice(
+        kind: ChatListItem.RequestNotice.Kind,
+        creatorName: String?,
+        title: String? = "Tahoe cabin",
+        sealedTitle: String? = null,
+    ) = ChatListItem.RequestNotice(
         key = "k",
         requestId = requestId,
         timestamp = t0 + 1.hours,
         kind = kind,
         creatorName = creatorName,
-        title = "Tahoe cabin",
+        title = title,
+        sealedTitle = sealedTitle,
     )
 
     private fun marked(vararg people: Pair<String, Boolean>) = ChatListItem.RequestNotice.Kind.MarkedPaid(
@@ -226,5 +236,64 @@ class RequestRowsCopyTest {
     fun `the creator reads you closed`() {
         show { RequestNoticeRow(notice(ChatListItem.RequestNotice.Kind.Closed, creatorName = null)) }
         composeTestRule.onNodeWithText("You closed Tahoe cabin").assertExists()
+    }
+
+    private val placeholder = SealedTitle.placeholder(11)
+
+    private val sealedRequest = request.copy(
+        kind = (request.kind as PaymentRequest.Kind.GroupSplit).let {
+            it.copy(
+                split = it.split.copy(
+                    text = PaymentRequestText.Encrypted(
+                        PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305,
+                        ByteArray(24),
+                        ByteArray(2 + 11 + 16),
+                    ),
+                ),
+            )
+        },
+    )
+
+    /**
+     * Nothing TalkBack reads has the placeholder or a stand-in for the title. That is the merged
+     * tree: a cleared row's children stay in the unmerged one, but accessibility skips them.
+     */
+    private fun assertTitleSilent() {
+        for (text in listOf("xxxxx", "Tahoe", "title")) {
+            composeTestRule.onAllNodes(hasText(text, substring = true, ignoreCase = true)).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun `a share payment whose request is sealed reads its caption alone and is not tappable`() {
+        show(stored = sealedRequest) { SharePaymentRow(listOf(payment())) }
+        composeTestRule.onNodeWithText("Jordan paid Alex \$40").assertExists().assertHasNoClickAction()
+        assertTitleSilent()
+    }
+
+    @Test
+    fun `a sealed closed row reads who closed it and is not tappable`() {
+        show { RequestNoticeRow(notice(ChatListItem.RequestNotice.Kind.Closed, "Alex", title = null, sealedTitle = placeholder)) }
+        composeTestRule.onNodeWithText("Alex closed").assertExists().assertHasNoClickAction()
+        assertTitleSilent()
+    }
+
+    @Test
+    fun `a sealed marked-paid row reads its caption and is not tappable`() {
+        show { RequestNoticeRow(notice(marked("Sam" to false), "Alex", title = null, sealedTitle = placeholder)) }
+        composeTestRule.onNodeWithText("Alex marked Sam as paid").assertExists().assertHasNoClickAction()
+        assertTitleSilent()
+    }
+
+    @Test
+    fun `an untitled closed row reads who closed it and is not tappable`() {
+        show { RequestNoticeRow(notice(ChatListItem.RequestNotice.Kind.Closed, "Alex", title = null)) }
+        composeTestRule.onNodeWithText("Alex closed").assertExists().assertHasNoClickAction()
+    }
+
+    @Test
+    fun `the creator's untitled closed row reads you closed`() {
+        show { RequestNoticeRow(notice(ChatListItem.RequestNotice.Kind.Closed, null, title = null)) }
+        composeTestRule.onNodeWithText("You closed").assertExists().assertHasNoClickAction()
     }
 }

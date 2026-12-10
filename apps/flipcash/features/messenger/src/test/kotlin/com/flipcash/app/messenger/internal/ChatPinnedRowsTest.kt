@@ -139,7 +139,7 @@ class ChatPinnedRowsTest {
         groupSendPayments = groupSendPayments,
         chatDraftStore = chatDraftStore,
         recentReactionsStore = mockk(relaxed = true),
-        emojiCatalogLoader = mockk(relaxed = true),
+        reactionEmojiCache = mockk(relaxed = true),
         toastController = mockk(relaxed = true),
         userProfileDataSource = mockk(relaxed = true),
         rosterSearch = mockk(relaxed = true),
