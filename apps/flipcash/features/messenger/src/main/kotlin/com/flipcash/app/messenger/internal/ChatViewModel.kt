@@ -187,8 +187,7 @@ import com.flipcash.shared.payments.TipPaymentDelegate
 import com.flipcash.shared.payments.sendback.SendBackPaymentDelegate
 import com.flipcash.services.controllers.ChatMessagingController
 import com.flipcash.app.messenger.internal.sendback.SendBackFlow
-import com.getcode.libs.emojis.reactions.EmojiCatalogLoader
-import com.getcode.libs.emojis.reactions.EmojiDrawability
+import com.getcode.libs.emojis.reactions.ReactionEmojiCache
 import com.getcode.libs.emojis.reactions.RecentReactions
 import com.getcode.libs.emojis.reactions.RecentReactionsStore
 import com.getcode.manager.BottomBarAction
@@ -331,7 +330,7 @@ internal class ChatViewModel @AssistedInject constructor(
     private val groupSendPayments: GroupSendPaymentDelegate,
     private val chatDraftStore: ChatDraftStore,
     private val recentReactionsStore: RecentReactionsStore,
-    private val emojiCatalogLoader: EmojiCatalogLoader,
+    private val reactionEmojiCache: ReactionEmojiCache,
     private val toastController: SystemToastController,
     private val userProfileDataSource: UserProfileDataSource,
     private val rosterSearch: RosterSearchSource,
@@ -3216,15 +3215,11 @@ internal class ChatViewModel @AssistedInject constructor(
         reactionOverlay.map { it[messageId]?.selfReactions }.distinctUntilChanged()
 
     private suspend fun loadQuickReactionInputs(): QuickReactionInputs {
-        val catalog = emojiCatalogLoader.load()
-        val fill = catalog.firstCategoryEntries.map { it.emoji }
-        val undrawable = withContext(dispatchers.Default) {
-            fill.filterNot { EmojiDrawability.isDrawable(it) }.toSet()
-        }
+        val strip = reactionEmojiCache.strip()
         return QuickReactionInputs(
             recentStats = recentReactionsStore.stats(),
-            catalogFill = fill,
-            undrawable = undrawable,
+            catalogFill = strip.fill,
+            undrawable = strip.undrawable,
         )
     }
 

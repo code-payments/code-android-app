@@ -21,4 +21,8 @@ object ReactionsModule {
     @Provides
     @Singleton
     fun providesEmojiCatalogLoader(): EmojiCatalogLoader = EmojiCatalogLoader()
+
+    @Provides
+    @Singleton
+    fun providesReactionEmojiCache(loader: EmojiCatalogLoader): ReactionEmojiCache = ReactionEmojiCache(loader)
 }
