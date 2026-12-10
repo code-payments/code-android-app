@@ -83,6 +83,9 @@ internal actual fun TraySwipeControl(
                 action = { currentAction() },
                 completion = currentCompletion?.let { comp -> { comp() } },
             )
+            // Reported now, not from the effect a frame later: a queue that moves on before then
+            // would start the hand-off under the send.
+            currentOnHoldsTrayChanged(commit.holdsTray)
         },
     )
 }

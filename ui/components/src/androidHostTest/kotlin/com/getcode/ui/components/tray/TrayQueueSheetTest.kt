@@ -151,6 +151,26 @@ class TrayQueueSheetTest {
     }
 
     @Test
+    fun `a queue advance in the frame a send starts still waits for the send`() {
+        val send = CompletableDeferred<Unit>()
+        // The queue moves on before the frame after the swipe, when the swipe's effects run.
+        showQueue(send = { flow.replace("carol"); send.await() })
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.mainClock.advanceTimeBy(3_000)
+        composeRule.waitForIdle()
+
+        assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its send was in flight")
+        assertEquals(null, topOf("Invite @carol"), "carol presented while bob's send was in flight")
+
+        send.complete(Unit)
+        composeRule.waitForIdle()
+
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present once bob's send settled")
+    }
+
+    @Test
     fun `a sent tray hands off within its check's hold, which skips its completion`() {
         val send = CompletableDeferred<Unit>()
         showQueue(upcoming = listOf("dave"), send = { send.await() })
