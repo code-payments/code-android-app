@@ -64,9 +64,8 @@ internal actual fun TraySwipeControl(
         currentOnInFlightChanged(commit.isInFlight)
     }
 
-    // Reported as the composition that sees the change applies, not from an effect a frame later:
-    // TrayStack holds a queue advance on it, and one landing in between would take the tray down
-    // mid-send.
+    // TrayStack holds a queue advance on this, so it can't lag a frame behind: the start is reported
+    // as the commit starts (see onConfirm), and the end as the composition that sees it applies.
     val actionRunning = commit.phase == SwipeCommit.Phase.Loading
     SideEffect { currentOnActionRunningChanged(actionRunning) }
 
@@ -80,6 +79,9 @@ internal actual fun TraySwipeControl(
         isLoading = commit.phase == SwipeCommit.Phase.Loading,
         isSuccess = commit.phase == SwipeCommit.Phase.Success,
         onClick = {
+            // Report the action as running before it starts: it can run, and a queue advance land,
+            // before start() returns. start() only starts from Normal.
+            if (commit.phase == SwipeCommit.Phase.Normal) currentOnActionRunningChanged(true)
             commit.start(
                 scope = scope,
                 retries = retry != null,
