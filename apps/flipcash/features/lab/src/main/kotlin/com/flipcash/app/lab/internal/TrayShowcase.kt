@@ -292,20 +292,28 @@ private fun FreeInviteTray(onClose: () -> Unit) {
 
 /**
  * Three people's trays queued: a send's check or the X dismisses one person's tray and presents the
- * next person's, and the last one dismisses the sheet.
+ * next person's, and the last one dismisses the sheet. Carol's first send fails, so her tray stays
+ * up until a retry succeeds or her X moves on to Dave's.
  */
 @Composable
 private fun InviteQueueTray(onClose: () -> Unit) {
     val flow = rememberTrayFlow(root = "bob", upcoming = listOf("carol", "dave"))
+    var carolAttempts by remember { mutableIntStateOf(0) }
     TrayStack(
         flow = flow,
         onClose = onClose,
-        actions = {
+        actions = { name ->
             listOf(
                 TrayAction.swipe(
                     title = "Swipe to Invite",
                     retry = SandboxInvite.retry,
-                    action = { delay(1_000) },
+                    action = {
+                        delay(1_000)
+                        if (name == "carol") {
+                            carolAttempts += 1
+                            if (carolAttempts == 1) throw SwipeControlFailure()
+                        }
+                    },
                     completion = { flow.finish(onClose) },
                 ),
             )

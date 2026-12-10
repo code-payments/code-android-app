@@ -173,6 +173,23 @@ class TrayQueueSheetTest {
         assertEquals(0, dismissals)
     }
 
+    @Test
+    fun `one X on a tray whose send failed moves on to the next queued tray`() {
+        showQueue(upcoming = listOf("carol", "dave"), retry = Retry) { throw SwipeControlFailure() }
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(Retry.title).fetchSemanticsNode()
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(null, topOf("Invite @bob"), "bob's failed tray stayed up after its X")
+        assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present after one X")
+        assertEquals(listOf("dave"), flow.upcoming)
+        assertEquals(0, dismissals)
+    }
+
     private fun topOf(text: String): Float? =
         composeRule.onAllNodesWithText(text).fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
 

@@ -64,6 +64,8 @@ internal class TrayHandOff(presentedGeneration: Int) {
         if (isCycling) return
         if (flow.generation == presentedGeneration) {
             flow.close(dismiss)
+            // The X moved a held tray on to the next queued one, so the hold lets it go.
+            isHoldReleased = flow.generation != presentedGeneration
         } else {
             isHoldReleased = true
         }

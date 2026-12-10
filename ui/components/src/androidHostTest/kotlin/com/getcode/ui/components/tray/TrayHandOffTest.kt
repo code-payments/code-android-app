@@ -70,6 +70,23 @@ class TrayHandOffTest {
     }
 
     @Test
+    fun `one X on a tray its failed send holds closes it to the next queued tray`() = runTest {
+        val flow = TrayFlow("bob", upcoming = listOf("carol", "dave"))
+        val handOff = TrayHandOff(flow.generation)
+        var dismissals = 0
+
+        handOff.isHeldBySend = true
+        handOff.close(flow) { dismissals += 1 }
+        // TrayStack advances when the flow's generation changes.
+        backgroundScope.launch { handOff.advance(flow, swapAtOnce) }
+        settle()
+
+        assertPresents(handOff, flow, "carol")
+        assertEquals(listOf("dave"), flow.upcoming)
+        assertEquals(0, dismissals)
+    }
+
+    @Test
     fun `the X going back a step on a held tray doesn't let it go`() = runTest {
         val flow = TrayFlow("bob", upcoming = listOf("carol"))
         val handOff = TrayHandOff(flow.generation)
