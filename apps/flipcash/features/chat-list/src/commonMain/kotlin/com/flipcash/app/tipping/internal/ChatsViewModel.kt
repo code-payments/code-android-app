@@ -45,7 +45,10 @@ import com.flipcash.services.models.paymentrequest.PaymentRequest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
@@ -138,6 +141,24 @@ open class ChatsViewModel @Inject constructor(
 
         data object SelectionEnded : Event
     }
+
+    /**
+     * Starts the chat's newest-reactions read at the row tap. The chat screen's own read waits
+     * for its transcript (about 0.9 s after a cold tap), so reactions added while the app was away
+     * popped in after the first frame. Not awaited: the open never waits on it.
+     *
+     * One read per chat at a time, given up after [OPEN_READ_TIMEOUT]: offline, the call waits
+     * for a connection, and this scope outlives the chat screen that the screen's own read dies
+     * with. A read that misses the first frame is no use; the screen's read covers it.
+     */
+    fun prepareOpen(chatId: ChatId) {
+        if (openReads[chatId]?.isActive == true) return
+        openReads[chatId] = viewModelScope.launch {
+            withTimeoutOrNull(OPEN_READ_TIMEOUT) { chatCoordinator.refreshNewestReactions(chatId) }
+        }
+    }
+
+    private val openReads = mutableMapOf<ChatId, Job>()
 
     fun archive(chatId: ChatId) {
         viewModelScope.launch { archiveStore.archive(chatId) }
@@ -366,6 +387,9 @@ open class ChatsViewModel @Inject constructor(
     }
 
     companion object {
+        /** How long a row tap's reaction read may take before it is given up. */
+        internal val OPEN_READ_TIMEOUT = 3.seconds
+
         /** How many groups' stored requests the list reads at once. */
         internal const val PRELOAD_READS = 3
 

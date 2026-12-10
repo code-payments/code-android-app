@@ -501,9 +501,9 @@ class RealChatCoordinator @Inject constructor(
     /**
      * A reconnect has no screen asking for the chat's newest reactions (a resume does, as the
      * transcript comes back on screen), and the stream did not carry the ones added while it was
-     * down.
+     * down. An open from the chat list asks the same before its screen exists.
      */
-    private suspend fun refreshNewestReactions(chatId: ChatId) {
+    override suspend fun refreshNewestReactions(chatId: ChatId) {
         val ids = messagingDelegate.newestMessageIds(chatId, RECONNECT_REACTION_WINDOW)
         if (ids.isNotEmpty()) reactionsDelegate.refreshReactions(chatId, ids)
     }

@@ -219,6 +219,13 @@ interface ReactionOperations {
     suspend fun refreshReactions(chatId: ChatId, messageIds: List<Long>): Result<Unit>
 
     /**
+     * Reads the reactions on the chat's newest persisted messages, for a caller that knows the
+     * chat is about to open: started at the row tap, the read returns before the transcript's
+     * first frame instead of popping reactions in after it.
+     */
+    suspend fun refreshNewestReactions(chatId: ChatId) = Unit
+
+    /**
      * One page of the users who reacted to [messageId] with [emoji], for the "who reacted" sheet.
      * [limit] defaults to the reactors sheet's own page size (decision 4), not the
      * general-purpose [com.flipcash.services.models.QueryOptions] default.
