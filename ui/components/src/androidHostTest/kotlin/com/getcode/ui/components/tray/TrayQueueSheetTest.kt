@@ -137,6 +137,27 @@ class TrayQueueSheetTest {
         assertEquals(0, dismissals)
     }
 
+    @Test
+    fun `an advance landing just after the swap presents the newest tray without a dismissal`() {
+        showQueue()
+        val restingTop = topOf("Invite @bob")!!
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        var frames = 0
+        while (topOf("Invite @carol") == null && frames++ < MaxFrames) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(frames < MaxFrames, "carol was never swapped in")
+        // carol has just been swapped in at hidden; the next advance lands before her sheet rises.
+        composeRule.runOnUiThread { flow.replace("dave") }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals(0, dismissals)
+        assertEquals(restingTop, topOf("Invite @dave")!!, 1f, "dave's tray should rest where bob's did")
+    }
+
     private fun topOf(text: String): Float? =
         composeRule.onAllNodesWithText(text).fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
 

@@ -19,7 +19,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
@@ -77,16 +76,13 @@ class InWindowSheetState internal constructor(
     /**
      * Slides the sheet down as a dismiss does, runs [swap] once it is hidden, and slides it up to
      * its content's height as an open does; returns when it has settled. Like [hide] it ignores the
-     * lock, and it never calls `onDismissRequest`.
+     * lock, and it never calls `onDismissRequest`. A move that cuts it short is handled as
+     * [cycleTray] says.
      */
     internal suspend fun cycle(swap: () -> Unit) {
         cyclesRunning++
         try {
-            sheet.animateTo(SheetDetent.Hidden)
-            swap()
-            // Let the swapped-in content compose and record its height before the sheet rises to it.
-            withFrameNanos { }
-            sheet.animateTo(wrapContent.detent)
+            sheet.cycleTray(restingDetent = { wrapContent.detent }, swap = swap)
         } finally {
             cyclesRunning--
         }

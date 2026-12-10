@@ -28,6 +28,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -128,10 +129,14 @@ fun <Step : Any> TrayStack(
     // the action, so this is false by then; any other advance waits, since the tray is locked.
     var sendActionRunning by remember { mutableStateOf(false) }
 
-    LaunchedEffect(flow.generation) {
-        if (flow.generation != presentedGeneration) {
-            snapshotFlow { sendActionRunning }.first { !it }
-            cycle { presentedGeneration = flow.generation }
+    // One loop for the tray's life, not one effect per advance: an advance landing mid-cycle must
+    // not cancel the cycle under way, or the sheet could stop at hidden with no cycle to bring it
+    // back up. The swap takes the newest tray, and anything that came after it gets a cycle of its own.
+    val currentCycle by rememberUpdatedState(cycle)
+    LaunchedEffect(flow) {
+        while (true) {
+            snapshotFlow { flow.generation != presentedGeneration && !sendActionRunning }.first { it }
+            currentCycle { presentedGeneration = flow.generation }
         }
     }
 

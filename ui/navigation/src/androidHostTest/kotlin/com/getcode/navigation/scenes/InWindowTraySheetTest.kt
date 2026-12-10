@@ -14,7 +14,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onRoot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -31,6 +36,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import com.composeunstyled.SheetDetent
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.DesignSystem
 import com.getcode.theme.LocalSystemBarIcons
@@ -226,5 +232,86 @@ class InWindowTraySheetTest {
         composeTestRule.waitForIdle()
 
         assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun `a cycle cut short on its way down by another move of the sheet still brings the next card up`() {
+        var label by mutableStateOf("first")
+        var cycleEnded = false
+        lateinit var state: InWindowSheetState
+        lateinit var scope: CoroutineScope
+        composeTestRule.setContent {
+            DesignSystem {
+                state = rememberInWindowSheetState()
+                scope = rememberCoroutineScope()
+                InWindowTraySheet(state = state, onDismissRequest = { dismissals++ }) {
+                    Box(Modifier.fillMaxWidth().height(240.dp).background(Color.Gray).testTag(CardTag)) {
+                        Text(label)
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        val root = composeTestRule.onRoot().getBoundsInRoot()
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle {
+            scope.launch {
+                try {
+                    state.cycle { label = "second" }
+                } finally {
+                    cycleEnded = true
+                }
+            }
+        }
+        composeTestRule.mainClock.advanceTimeBy(48)
+        composeTestRule.runOnIdle { scope.launch { state.sheet.animateTo(state.wrapContent.detent) } }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitUntil(5_000) { cycleEnded }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("second").assertExists()
+        assertEquals(root.bottom, composeTestRule.onNodeWithTag(CardTag).getBoundsInRoot().bottom)
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `a hide that cuts a cycle short leaves the sheet down`() {
+        var cycleEnded = false
+        lateinit var state: InWindowSheetState
+        lateinit var scope: CoroutineScope
+        composeTestRule.setContent {
+            DesignSystem {
+                state = rememberInWindowSheetState()
+                scope = rememberCoroutineScope()
+                InWindowTraySheet(state = state, onDismissRequest = { dismissals++ }) {
+                    Box(Modifier.fillMaxWidth().height(240.dp).background(Color.Gray).testTag(CardTag))
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle {
+            scope.launch {
+                try {
+                    state.cycle {}
+                } finally {
+                    cycleEnded = true
+                }
+            }
+        }
+        composeTestRule.mainClock.advanceTimeBy(48)
+        composeTestRule.runOnIdle { scope.launch { state.hide() } }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitUntil(5_000) { cycleEnded }
+        composeTestRule.waitForIdle()
+
+        // The card keeps its layout bounds while the sheet slides it away, so read the sheet.
+        composeTestRule.runOnIdle {
+            assertEquals(SheetDetent.Hidden, state.sheet.currentDetent, "the sheet rose again after the hide")
+            assertTrue(state.sheet.isIdle)
+        }
+        assertEquals(0, dismissals)
     }
 }

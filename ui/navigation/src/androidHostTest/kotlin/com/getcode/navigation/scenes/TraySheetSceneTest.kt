@@ -45,6 +45,7 @@ import com.getcode.navigation.AppHome
 import com.getcode.navigation.NavMetadataKeys
 import com.getcode.navigation.Sheet
 import com.getcode.navigation.TraySheet
+import com.getcode.navigation.core.CodeNavigator
 import com.getcode.navigation.core.EmptyCodeNavigator
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.navigation.metadata
@@ -84,6 +85,7 @@ class TraySheetSceneTest {
 
     private fun showTray(
         cardHeight: Dp = CardHeight,
+        navigator: CodeNavigator = testNavigator(AppHome, DemoTray),
         card: @Composable () -> Unit = {
             Box(Modifier.fillMaxWidth().height(cardHeight).background(Color.Gray).testTag(CardTag))
         },
@@ -106,7 +108,7 @@ class TraySheetSceneTest {
             view = LocalView.current
             DesignSystem {
                 CompositionLocalProvider(
-                    LocalCodeNavigator provides testNavigator(AppHome, DemoTray),
+                    LocalCodeNavigator provides navigator,
                     LocalScrimController provides ScrimController(),
                 ) {
                     // What NavDisplay draws beneath an overlay scene.
@@ -322,6 +324,44 @@ class TraySheetSceneTest {
 
         assertEquals(0, backCount)
         assertEquals(root.bottom, composeTestRule.onNodeWithTag(CardTag).getBoundsInRoot().bottom)
+    }
+
+    @Test
+    fun `a cycle cut short on its way down by the sheet presenting again still brings the next card up`() {
+        val navigator = testNavigator(AppHome, DemoTray)
+        var label by mutableStateOf("first")
+        var cycleEnded = false
+        lateinit var startCycle: () -> Unit
+        showTray(navigator = navigator) {
+            val cycle = assertNotNull(LocalTraySheetCycle.current)
+            val scope = rememberCoroutineScope()
+            startCycle = {
+                scope.launch {
+                    try {
+                        cycle { label = "second" }
+                    } finally {
+                        cycleEnded = true
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(CardHeight).background(Color.Gray).testTag(CardTag)) {
+                Text(label)
+            }
+        }
+        val root = composeTestRule.onRoot().getBoundsInRoot()
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle { startCycle() }
+        composeTestRule.mainClock.advanceTimeBy(48)
+        // The host re-presents the sheet (a same-route replace), animating it back to rest mid-descent.
+        composeTestRule.runOnIdle { navigator.sheetGeneration++ }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitUntil(5_000) { cycleEnded }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("second").assertExists()
+        assertEquals(root.bottom, composeTestRule.onNodeWithTag(CardTag).getBoundsInRoot().bottom)
+        assertEquals(0, backCount)
     }
 
     private companion object {
