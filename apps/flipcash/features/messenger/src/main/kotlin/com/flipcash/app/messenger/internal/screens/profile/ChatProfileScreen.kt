@@ -65,6 +65,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.theme.ProvideColorScheme
 import com.getcode.theme.SystemBarIcons
+import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.components.BottomScrollEdge
 import com.getcode.ui.components.CircularIconButton
@@ -300,7 +301,7 @@ internal fun PersonProfileScreen(
                                 val density = LocalDensity.current
                                 var menuAnchorHeight by remember { mutableStateOf(0.dp) }
                                 Box(modifier = Modifier.onSizeChanged { menuAnchorHeight = with(density) { it.height.toDp() } }) {
-                                    CircularIconButton(hazeState = hazeState, onClick = { menuOpen = true }) { size ->
+                                    CircularIconButton(modifier = AppBarDefaults.ControlFrame, hazeState = hazeState, onClick = { menuOpen = true }) { size ->
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
                                             contentDescription = stringResource(R.string.action_moreProfileActions),

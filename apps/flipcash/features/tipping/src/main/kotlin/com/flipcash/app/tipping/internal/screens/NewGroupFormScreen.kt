@@ -67,6 +67,7 @@ import com.flipcash.shared.common.ui.amount.AmountChipDefaults
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.rememberDynamicAccent
 import com.getcode.theme.extraSmall
+import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
 import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.utils.rememberKeyboardController
@@ -264,7 +265,8 @@ private fun CreateAction(
     }
 
     Box(
-        modifier = Modifier
+        // Laid out as a bar control is, so the capsule's end lands on the bar's keyline.
+        modifier = AppBarDefaults.ControlFrame
             .clip(CircleShape)
             .background(container)
             .clickable(enabled = clickable, onClick = onClick)
