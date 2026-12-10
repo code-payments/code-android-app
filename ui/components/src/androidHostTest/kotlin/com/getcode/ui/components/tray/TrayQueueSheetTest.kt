@@ -344,6 +344,25 @@ class TrayQueueSheetTest {
     }
 
     @Test
+    fun `a queue advance as the send's action starts still waits for it`() {
+        val gate = CompletableDeferred<Unit>()
+        // The earliest an advance can land: from inside the action, before anything recomposes.
+        showQueue(send = { flow.replace("dave"); gate.await() })
+        val restingTop = topOf("Invite @bob")!!
+
+        dragSwipeToEnd()
+        composeRule.mainClock.advanceTimeBy(3_000)
+        composeRule.waitForIdle()
+        assertEquals(restingTop, topOf("Invite @bob"), "bob's tray moved while its send was in flight")
+        assertEquals(null, topOf("Invite @dave"), "dave presented while bob's send was in flight")
+
+        gate.complete(Unit)
+        composeRule.waitForIdle()
+        assertEquals(restingTop, topOf("Invite @dave")!!, 1f, "dave's tray should present once bob's send settled")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
     fun `an advance landing just after the swap presents the newest tray without a dismissal`() {
         showQueue()
         val restingTop = topOf("Invite @bob")!!
