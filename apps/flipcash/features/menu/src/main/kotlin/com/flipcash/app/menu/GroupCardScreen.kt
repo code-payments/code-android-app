@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -24,32 +25,52 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.flipcash.app.bills.components.cards.TipCardFlattened
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.share.groupcard.GroupCardQr
+import com.flipcash.app.core.share.groupcard.QrMatrix
+import com.flipcash.app.core.share.groupcard.StyledQrGeometry
 import com.flipcash.app.menu.internal.CardOverlay
 import com.flipcash.app.menu.internal.GroupCardViewModel
 import com.flipcash.core.R as CoreR
 import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.services.models.chat.BlobAccessContext
+import com.flipcash.shared.chat.GroupCardLinks
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.ProvideColorScheme
-import com.getcode.theme.StayDarkSystemBars
 
 /**
  * A group's scan card, full screen, behind `AppRoute.Menu.GroupCard`: the group's picture and name
  * over a QR of its invite link. Presents and closes exactly like the profile card
  * ([CardOverlay]). The card grows with its content rather than holding the profile card's ratio,
- * and the avatar straddles its top edge. The card stays dark in both appearances.
+ * and the avatar straddles its top edge. Follows the app's light/dark appearance: a dark card with
+ * light QR modules in dark mode, and a soft light card with a white QR tile and dark modules in
+ * light mode.
  */
 @Composable
-fun GroupCardScreen(route: AppRoute.Menu.GroupCard) = ProvideColorScheme(FlipcashDarkColors) {
-    StayDarkSystemBars()
+fun GroupCardScreen(route: AppRoute.Menu.GroupCard) {
     val viewModel = hiltViewModel<GroupCardViewModel, GroupCardViewModel.Factory>(
         creationCallback = { factory -> factory.create(route) },
     )
-    val matrix = viewModel.matrix
+    GroupCardContent(
+        route = route,
+        matrix = viewModel.matrix,
+        inviteLink = viewModel.inviteLink,
+        onDownload = viewModel::download,
+    )
+}
+
+@Composable
+internal fun GroupCardContent(
+    route: AppRoute.Menu.GroupCard,
+    matrix: QrMatrix?,
+    inviteLink: GroupCardLinks.Link?,
+    onDownload: () -> Unit,
+) {
+    val isDark = CodeTheme.colors.isDark
+    val cardBackground = if (isDark) TipCardFlattened else CodeTheme.colors.backgroundSecondary
+    val qrTileColor = if (isDark) Color(StyledQrGeometry.TileColorArgb) else CodeTheme.colors.backgroundMain
+    val qrModuleColor = if (isDark) CodeTheme.colors.textMain else FlipcashDarkColors.backgroundMain
 
     CardOverlay(
-        onDownload = viewModel::download,
+        onDownload = onDownload,
         downloadTestTag = "group-card-download",
         closeTestTag = "group-card-close",
     ) { cardModifier ->
@@ -58,7 +79,6 @@ fun GroupCardScreen(route: AppRoute.Menu.GroupCard) = ProvideColorScheme(Flipcas
         val textSize = with(LocalDensity.current) { (width * TextFraction).toSp() }
         val lineHeight = textSize * LineHeightRatio
 
-        val inviteLink = viewModel.inviteLink
         Column(
             modifier = cardModifier
                 .align(Alignment.Center)
@@ -73,7 +93,7 @@ fun GroupCardScreen(route: AppRoute.Menu.GroupCard) = ProvideColorScheme(Flipcas
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(width * CornerFraction))
-                    .background(TipCardFlattened)
+                    .background(cardBackground)
                     .padding(top = width * ContentTopFraction, bottom = width * ContentBottomFraction),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -93,6 +113,8 @@ fun GroupCardScreen(route: AppRoute.Menu.GroupCard) = ProvideColorScheme(Flipcas
                 if (matrix != null) {
                     GroupCardQr(
                         matrix = matrix,
+                        tileColor = qrTileColor,
+                        moduleColor = qrModuleColor,
                         modifier = Modifier
                             .padding(top = width * QrTopFraction)
                             .size(width * QrFraction)
