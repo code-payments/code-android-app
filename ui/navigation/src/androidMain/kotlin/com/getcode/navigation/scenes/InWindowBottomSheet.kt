@@ -1,12 +1,14 @@
 package com.getcode.navigation.scenes
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.ZeroCornerSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -29,16 +32,19 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import com.composeunstyled.BottomSheetState
 import com.composeunstyled.Sheet
 import com.composeunstyled.SheetDetent
 import com.composeunstyled.UnstyledBottomSheet
 import com.composeunstyled.rememberBottomSheetState
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.PredictiveBackEasing
 import com.getcode.theme.SystemBarIcons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * State of an [InWindowBottomSheet]. Create with [rememberInWindowSheetState].
@@ -168,7 +174,7 @@ fun InWindowBottomSheet(
         dismissOnScrimTap = dismissOnScrimTap,
         gesturesEnabled = gesturesEnabled,
         sheetModifier = Modifier
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .clip(MaterialTheme.shapes.extraLarge.copy(bottomStart = ZeroCornerSize, bottomEnd = ZeroCornerSize))
             .background(containerColor),
     ) { _ ->
         Box(with(state.wrapContent) { Modifier.fillMaxWidth().content() }) {
@@ -259,8 +265,29 @@ private fun InWindowSheet(
     SystemBarIcons(lightStatusBarIcons = null, lightNavigationBarIcons = CodeTheme.colors.isDark)
 
     val requestClose: () -> Unit = { state.dismiss() }
-    // Always taken, locked or not: back mid-send must not fall through and pop the route.
-    BackHandler(enabled = true, onBack = requestClose)
+    val backProgress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val springBack = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    // A sheet shown again starts whole, after a committed gesture left it drawn in.
+    LaunchedEffect(sheet) {
+        snapshotFlow { sheet.targetDetent }.collect { if (it != SheetDetent.Hidden) backProgress.snapTo(0f) }
+    }
+    // Always taken, locked or not: back mid-send must not fall through and pop the route. A tray's
+    // own step back registers later, inside the content, so it takes back first while it has a step.
+    PredictiveBackHandler(enabled = true) { events ->
+        // A locked sheet or one already closing won't close on this, so the gesture shows nothing.
+        val follows = !state.isLocked() && !state.isClosing
+        try {
+            events.collect { event ->
+                if (follows) backProgress.snapTo(PredictiveBackEasing.transform(event.progress))
+            }
+        } catch (e: CancellationException) {
+            scope.launch { backProgress.animateTo(0f, springBack) }
+            throw e
+        }
+        // Committed: the sheet slides away from where the gesture left it, still drawn in.
+        if (!state.dismiss()) scope.launch { backProgress.animateTo(0f, springBack) }
+    }
 
     val scrimColor = CodeTheme.colors.scrim
     // With a scrim, a dialog: TalkBack leaves out every node this covers, so only the sheet is
@@ -286,13 +313,32 @@ private fun InWindowSheet(
             modifier = Modifier.fillMaxSize(),
             enabled = gesturesEnabled && !state.isLocked(),
         ) {
-            Sheet(modifier = Modifier.fillMaxWidth().hiddenUntilPlaced(sheet).then(sheetModifier)) {
+            Sheet(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .hiddenUntilPlaced(sheet)
+                    .predictiveBack { backProgress.value }
+                    .then(sheetModifier),
+            ) {
                 content(requestClose)
             }
         }
         // A close in flight is committed. The sheet settles wherever a touch lets go of it, drag
         // or not, so while it slides down nothing reaches it.
         if (state.isClosing) Box(Modifier.fillMaxSize().modalScrim(onTap = null))
+    }
+}
+
+/**
+ * The sheet drawn in as a back gesture runs, M3's predictive back for a bottom sheet: it narrows by
+ * up to 48dp and shortens by up to 24dp about its bottom edge, so it reads as leaving downward.
+ */
+internal fun Modifier.predictiveBack(progress: () -> Float): Modifier = graphicsLayer {
+    val p = progress()
+    if (p > 0f && size.width > 0f && size.height > 0f) {
+        scaleX = 1f - lerp(0f, minOf(48.dp.toPx(), size.width) / size.width, p)
+        scaleY = 1f - lerp(0f, minOf(24.dp.toPx(), size.height) / size.height, p)
+        transformOrigin = TransformOrigin(0.5f, 1f)
     }
 }
 

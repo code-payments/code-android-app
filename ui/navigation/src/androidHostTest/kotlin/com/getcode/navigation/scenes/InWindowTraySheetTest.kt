@@ -1,6 +1,9 @@
 package com.getcode.navigation.scenes
 
 import android.view.View
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +27,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -64,16 +68,19 @@ class InWindowTraySheetTest {
 
     private var open by mutableStateOf(true)
     private var dismissals = 0
+    private var locked = false
     private lateinit var view: View
+    private lateinit var dispatcher: OnBackPressedDispatcher
 
     private fun showTray() {
         composeTestRule.setContent {
             view = LocalView.current
+            dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             DesignSystem {
                 Box(Modifier.fillMaxSize()) {
                     Text("Behind")
                     if (open) {
-                        val state = rememberInWindowSheetState()
+                        val state = rememberInWindowSheetState(isLocked = { locked })
                         InWindowTraySheet(state = state, onDismissRequest = { dismissals++; open = false }) {
                             Column(
                                 Modifier.fillMaxWidth().height(240.dp).background(Color.Gray).testTag(CardTag),
@@ -226,5 +233,57 @@ class InWindowTraySheetTest {
         composeTestRule.waitForIdle()
 
         assertEquals(1, dismissals)
+    }
+
+    private fun back(block: OnBackPressedDispatcher.() -> Unit) = composeTestRule.runOnUiThread { dispatcher.block() }
+
+    private fun event(progress: Float) = BackEventCompat(0f, 0f, progress, BackEventCompat.EDGE_LEFT)
+
+    private fun cardWidth() = composeTestRule.onNodeWithTag(CardTag).getBoundsInRoot().let { it.right - it.left }
+
+    private fun settle() = composeTestRule.mainClock.advanceTimeBy(2_000)
+
+    @Test
+    fun `a back gesture draws the card in, springs it back when cancelled, and dismisses once committed`() {
+        showTray()
+        val whole = cardWidth()
+        composeTestRule.mainClock.autoAdvance = false
+
+        back { dispatchOnBackStarted(event(0f)) }
+        back { dispatchOnBackProgressed(event(0.5f)) }
+        settle()
+        assertTrue(cardWidth() < whole, "drawn in to ${cardWidth()} from $whole")
+
+        back { dispatchOnBackCancelled() }
+        settle()
+        assertEquals(whole, cardWidth())
+        assertEquals(0, dismissals)
+
+        back { dispatchOnBackStarted(event(0f)) }
+        back { dispatchOnBackProgressed(event(0.5f)) }
+        settle()
+        back { onBackPressed() }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+        assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun `a back gesture on a locked card shows nothing and closes nothing`() {
+        locked = true
+        showTray()
+        val whole = cardWidth()
+        composeTestRule.mainClock.autoAdvance = false
+
+        back { dispatchOnBackStarted(event(0f)) }
+        back { dispatchOnBackProgressed(event(0.5f)) }
+        settle()
+        assertEquals(whole, cardWidth())
+        back { onBackPressed() }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+
+        assertEquals(0, dismissals)
+        composeTestRule.onNodeWithText("Card").assertIsDisplayed()
     }
 }

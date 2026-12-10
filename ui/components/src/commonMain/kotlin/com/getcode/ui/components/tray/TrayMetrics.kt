@@ -47,7 +47,10 @@ object TrayMetrics {
     /** The gap the card keeps below the status bar when it is at its tallest. */
     val TopInset: Dp = 8.dp
 
-    /** The card's top corners: M3's extra-large shape. Its bottom runs square into the screen's edge. */
+    /**
+     * The card's top corners, iOS's value. The card draws `MaterialTheme.shapes.extraLarge`, which the
+     * theme sets to this; its bottom runs square into the screen's edge.
+     */
     val CornerRadius: Dp = 28.dp
 
     // Type and ink

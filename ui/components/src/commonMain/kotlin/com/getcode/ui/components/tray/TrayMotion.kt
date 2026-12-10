@@ -1,136 +1,95 @@
 package com.getcode.ui.components.tray
 
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.AnimationVector
-import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.SpringSpec
-import androidx.compose.animation.core.TwoWayConverter
-import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.material3.MotionScheme
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /**
- * Every animation a tray runs, iOS's `TrayMotion` springs converted to Android's: `dampingRatio =
- * 1 - bounce`, `stiffness = (2π / duration)²` (the shared tokens' spring model).
+ * Every animation a tray runs, read from the theme's M3 Expressive [MotionScheme]: the spatial
+ * springs move and resize things, the effects springs fade them.
  *
- * The card animates its own height ([Resize]); the sheet under it never animates its measure: it
- * jumps up at once to a taller card and drops after a shorter one settles (#1929).
+ * The card animates its own height ([MotionScheme.defaultSpatialSpec]); the sheet under it never
+ * animates its measure: it jumps up at once to a taller card and drops after a shorter one settles
+ * (#1929).
  */
 object TrayMotion {
 
-    /** The card's height as a step changes: iOS 0.35 s, bounce 0. */
-    val Resize: SpringSpec<Float> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 322f)
-
-    /** How long a queued tray's resize takes to settle before taps are re-enabled: iOS 0.35 s. */
-    const val RESIZE_SETTLE_MILLIS: Long = 350L
-
-    /** The incoming page fading and growing into place: iOS 0.27 s, bounce 0. */
-    const val CONTENT_IN_STIFFNESS: Float = 541.5f
-
-    /** The outgoing page clearing, quicker than the entrance: iOS 0.20 s, bounce 0. */
-    const val CONTENT_OUT_STIFFNESS: Float = 987f
-
-    /** How long the incoming page waits, so it lands as the outgoing one clears. */
-    const val CONTENT_IN_DELAY_MILLIS: Int = 50
-
-    /** The action's old title clearing: iOS 0.17 s, bounce 0. */
-    const val LABEL_OUT_STIFFNESS: Float = 1366f
-
-    /** The action's new title settling: iOS 0.34 s, bounce 0.1. */
-    const val LABEL_IN_STIFFNESS: Float = 341.5f
-    const val LABEL_IN_DAMPING: Float = 0.9f
-
-    /** How long the new title waits, so it lands as the old one clears. */
-    const val LABEL_IN_DELAY_MILLIS: Int = 45
-
-    /** The scale a page leaves at and arrives from, about its centre. */
-    const val PAGE_SCALE: Float = 0.96f
+    /** How far a page travels along the X axis on a change of step: M3's shared-axis distance. */
+    val SharedAxisDistance: Dp = 30.dp
 
     /**
-     * A page change: the old page fades and shrinks to [PAGE_SCALE] while the new one fades and
-     * grows from it after [CONTENT_IN_DELAY_MILLIS]. No blur (iOS blurs 2 pt; RenderEffect needs API
-     * 31). With [reducedMotion] only the fade is left. The region takes the new page's height at
-     * once: the card's own [Resize] animates the change, and the old page stops taking room.
+     * How long taps stay blocked after a queued tray takes the old one's place, while the card
+     * resizes. A fixed window: the resize itself runs on [MotionScheme.defaultSpatialSpec], a spring,
+     * and this is not derived from it.
      */
-    fun <S> pageTransition(reducedMotion: Boolean): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-        val inSpec = delayed(CONTENT_IN_DELAY_MILLIS, spring<Float>(stiffness = CONTENT_IN_STIFFNESS))
-        val outSpec = spring<Float>(stiffness = CONTENT_OUT_STIFFNESS)
-        val enter = if (reducedMotion) {
-            fadeIn(inSpec)
+    const val RESIZE_SETTLE_MILLIS: Long = 350L
+
+    /**
+     * A change of step, M3's shared-axis X: going forward the new page slides in from the end while
+     * the old one leaves toward the start, and going back ([isBack]) the other way; both fade as they
+     * go. With [reducedMotion] only the fade is left. The region takes the new page's height at once:
+     * the card's own resize animates the change, and the old page stops taking room. While
+     * [scrubbing], the height is seeked with the rest, so it moves with the finger.
+     */
+    fun <S> pageTransition(
+        motion: MotionScheme,
+        density: Density,
+        reducedMotion: Boolean,
+        isBack: (initial: S, target: S) -> Boolean,
+        scrubbing: () -> Boolean = { false },
+    ): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
+        // A back gesture seeks this transition by fraction of its duration. A spring covers most of
+        // its travel early, so a scrub on one would jump home; linear specs make the page track the finger.
+        val scrub = scrubbing()
+        val fadeIn = fadeIn(if (scrub) scrubSpec() else motion.defaultEffectsSpec())
+        val fadeOut = fadeOut(if (scrub) scrubSpec() else motion.fastEffectsSpec())
+        val slideSpec = if (scrub) scrubSpec() else motion.defaultSpatialSpec<IntOffset>()
+        val transform = if (reducedMotion) {
+            fadeIn togetherWith fadeOut
         } else {
-            fadeIn(inSpec) + scaleIn(inSpec, initialScale = PAGE_SCALE)
+            val distance = with(density) { SharedAxisDistance.toPx() }.roundToInt()
+            // Toward the start for a step forward, so the new page arrives from the end.
+            val towards = if (isBack(initialState, targetState)) SlideDirection.End else SlideDirection.Start
+            val enter = slideIntoContainer(towards, slideSpec) { full -> distance * full.sign }
+            val exit = slideOutOfContainer(towards, slideSpec) { full -> distance * full.sign }
+            (fadeIn + enter) togetherWith (fadeOut + exit)
         }
-        val exit = if (reducedMotion) {
-            fadeOut(outSpec)
-        } else {
-            fadeOut(outSpec) + scaleOut(outSpec, targetScale = PAGE_SCALE)
-        }
-        (enter togetherWith exit) using SizeTransform(clip = false) { _, _ -> snap() }
+        // A scrub seeks the height too, so the card follows the finger rather than taking the
+        // previous page's height as soon as the gesture starts.
+        transform using SizeTransform(clip = false) { _, _ -> if (scrub) scrubSpec() else snap() }
     }
 
-    /** A header title change: a fade alone, on the page's timing, so it reads as the same line. */
-    fun <S> headerTitleTransition(): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-        val inSpec = delayed(CONTENT_IN_DELAY_MILLIS, spring<Float>(stiffness = CONTENT_IN_STIFFNESS))
-        val outSpec = spring<Float>(stiffness = CONTENT_OUT_STIFFNESS)
-        (fadeIn(inSpec) togetherWith fadeOut(outSpec)) using SizeTransform(clip = false) { _, _ -> snap() }
+    /** How long a scrubbed page transition lasts, so the rest of a committed gesture plays out over it. */
+    const val ScrubDurationMillis: Int = 300
+
+    private fun <T> scrubSpec() = tween<T>(ScrubDurationMillis, easing = LinearEasing)
+
+    /**
+     * A header title or an action's title changing: a fade alone, so it reads as the same line. While
+     * [scrubbing], the fades are linear for the same reason as [pageTransition]'s: a back gesture
+     * seeks them by fraction, and an effects spring is nearly done a third of the way in.
+     */
+    fun <S> fadeTransition(
+        motion: MotionScheme,
+        scrubbing: () -> Boolean = { false },
+    ): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
+        val scrub = scrubbing()
+        val fadeIn = fadeIn(if (scrub) scrubSpec() else motion.defaultEffectsSpec())
+        val fadeOut = fadeOut(if (scrub) scrubSpec() else motion.fastEffectsSpec())
+        (fadeIn togetherWith fadeOut) using SizeTransform(clip = false) { _, _ -> snap() }
     }
-
-    /** An action's title change: the old one clears while the new one lands in the same spot. */
-    fun <S> labelTransition(): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-        val inSpec = delayed(
-            LABEL_IN_DELAY_MILLIS,
-            spring<Float>(dampingRatio = LABEL_IN_DAMPING, stiffness = LABEL_IN_STIFFNESS),
-        )
-        val outSpec = spring<Float>(stiffness = LABEL_OUT_STIFFNESS)
-        (fadeIn(inSpec) togetherWith fadeOut(outSpec)) using SizeTransform(clip = false) { _, _ -> snap() }
-    }
-}
-
-/** [spec], started [delayMillis] late: a spring has no delay of its own. */
-internal fun <T> delayed(delayMillis: Int, spec: FiniteAnimationSpec<T>): FiniteAnimationSpec<T> =
-    DelayedSpec(delayMillis, spec)
-
-private class DelayedSpec<T>(
-    private val delayMillis: Int,
-    private val spec: FiniteAnimationSpec<T>,
-) : FiniteAnimationSpec<T> {
-
-    override fun <V : AnimationVector> vectorize(converter: TwoWayConverter<T, V>): VectorizedFiniteAnimationSpec<V> =
-        DelayedVectorizedSpec(delayMillis * 1_000_000L, spec.vectorize(converter))
-
-    override fun equals(other: Any?): Boolean =
-        other is DelayedSpec<*> && other.delayMillis == delayMillis && other.spec == spec
-
-    override fun hashCode(): Int = 31 * delayMillis + spec.hashCode()
-}
-
-private class DelayedVectorizedSpec<V : AnimationVector>(
-    private val delayNanos: Long,
-    private val spec: VectorizedFiniteAnimationSpec<V>,
-) : VectorizedFiniteAnimationSpec<V> {
-
-    override fun getValueFromNanos(playTimeNanos: Long, initialValue: V, targetValue: V, initialVelocity: V): V =
-        if (playTimeNanos < delayNanos) {
-            initialValue
-        } else {
-            spec.getValueFromNanos(playTimeNanos - delayNanos, initialValue, targetValue, initialVelocity)
-        }
-
-    override fun getVelocityFromNanos(playTimeNanos: Long, initialValue: V, targetValue: V, initialVelocity: V): V =
-        if (playTimeNanos < delayNanos) {
-            initialVelocity
-        } else {
-            spec.getVelocityFromNanos(playTimeNanos - delayNanos, initialValue, targetValue, initialVelocity)
-        }
-
-    override fun getDurationNanos(initialValue: V, targetValue: V, initialVelocity: V): Long =
-        delayNanos + spec.getDurationNanos(initialValue, targetValue, initialVelocity)
 }

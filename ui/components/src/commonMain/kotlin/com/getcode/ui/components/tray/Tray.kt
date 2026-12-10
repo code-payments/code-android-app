@@ -1,7 +1,13 @@
 package com.getcode.ui.components.tray
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -11,8 +17,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -28,6 +36,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -38,6 +47,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -53,6 +63,7 @@ import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
@@ -61,20 +72,24 @@ import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.PredictiveBackEasing
 import com.getcode.ui.components.resources.Res
 import com.getcode.ui.components.resources.cd_trayBack
 import com.getcode.ui.components.resources.cd_trayClose
 import com.getcode.ui.components.resources.cd_trayPane
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 
 /**
@@ -82,9 +97,11 @@ import kotlin.math.roundToInt
  * for a step with no icon), the step's [page] (a [TrayPage]) and its [actions] in a [TrayActionBar].
  *
  * The X goes back a step, or calls [onClose] on the root; with [onClose] null the root shows no X.
- * System back and predictive back go back a step too, and on the root fall through to the host. A
- * change of step cross-fades the page (and a changed icon) on [TrayMotion] and the card grows or
- * shrinks to it on [TrayMotion.Resize], its top edge moving while the actions stay put.
+ * System back goes back a step too, and on the root falls through to the host. A change of step
+ * moves the page (and a changed icon) on M3's shared axis X ([TrayMotion.pageTransition]), and the
+ * card grows or shrinks to it on the theme's spatial spring, its top edge moving while the actions
+ * stay put. A predictive back gesture scrubs that transition back toward the previous step:
+ * letting go finishes it, cancelling it springs the page back.
  *
  * This is the card alone. Present it with a tray host: a route marked `TraySheet`, or
  * `InWindowTraySheet`. A page taller than the screen allows scrolls between the header and actions.
@@ -109,7 +126,7 @@ fun <Step : Any> TrayStack(
     if (cycle == null) {
         // No sheet to take down: a queued tray takes the old one's place in the card.
         TrayStackContent(
-            generation = flow.generation, step = flow.current,
+            flow = flow, generation = flow.generation, step = flow.current,
             canGoBack = flow.canGoBack, movedOn = false, close = { flow.close(it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
             style = style, page = page, onSendHoldsTrayChanged = {},
@@ -135,7 +152,7 @@ fun <Step : Any> TrayStack(
     // from the tray before it.
     key(presentedGeneration) {
         TrayStackContent(
-            generation = presentedGeneration, step = step,
+            flow = flow, generation = presentedGeneration, step = step,
             // Once the flow has moved on, the tray on screen has no step left to go back to, which
             // a send may hold there: its X and back both let it go to the next tray.
             canGoBack = !advancing && flow.canGoBack, movedOn = advancing,
@@ -150,6 +167,7 @@ private class LastPresentedStep<Step : Any>(var step: Step)
 
 @Composable
 private fun <Step : Any> TrayStackContent(
+    flow: TrayFlow<Step>,
     generation: Int,
     step: Step,
     canGoBack: Boolean,
@@ -176,7 +194,64 @@ private fun <Step : Any> TrayStackContent(
     var isSettling by remember { mutableStateOf(false) }
     var lastSettledGeneration by remember { mutableIntStateOf(generation) }
 
-    TrayBackHandler(enabled = (canGoBack || movedOn) && !isSending) { close {} }
+    val motion = MaterialTheme.motionScheme
+    val density = LocalDensity.current
+    // One transition drives the page and the header, so a back gesture can scrub both.
+    val pages = remember { SeekableTransitionState(stepIdentity) }
+    val transition = rememberTransition(pages, label = "Tray page")
+    val scope = rememberCoroutineScope()
+    // The spring home after a cancelled back gesture, stopped by the next gesture or change of step.
+    var springBack by remember { mutableStateOf<Job?>(null) }
+    // True from a back gesture's first progress until its transition settles: the page specs go
+    // linear for it. A back with no progress (three-button navigation, Android 13 and below) never
+    // sets it, so it moves on the springs, as the X does.
+    var scrubbing by remember { mutableStateOf(false) }
+    // A queued tray taking the old one's place always moves forward, whatever its steps.
+    val isBack: (TrayStepIdentity<Step>, TrayStepIdentity<Step>) -> Boolean = { initial, target ->
+        initial.generation == target.generation && flow.isBack(initial.step, target.step)
+    }
+
+    LaunchedEffect(stepIdentity) {
+        springBack?.cancel()
+        // A scrub that let go already targets this step and finishes on its linear specs. Any other
+        // change, such as a step pushed mid-gesture, moves on the springs.
+        if (pages.targetState != stepIdentity) scrubbing = false
+        pages.animateTo(stepIdentity)
+        scrubbing = false
+    }
+
+    TrayBackHandler(enabled = (canGoBack || movedOn) && !isSending) { progress ->
+        if (movedOn) {
+            // The flow has already moved on to the next tray; nothing to scrub back to.
+            progress.collect {}
+            close {}
+            return@TrayBackHandler
+        }
+        springBack?.cancel()
+        val path = flow.path
+        val current = TrayStepIdentity(generation, path.last())
+        val previous = TrayStepIdentity(generation, path[path.lastIndex - 1])
+        // A step pushed or a tray queued in mid-gesture owns the transition now; stop scrubbing it.
+        val unchanged = { flow.path == path && flow.generation == generation }
+        try {
+            progress.collect { value ->
+                if (unchanged()) {
+                    scrubbing = true
+                    pages.seekTo(PredictiveBackEasing.transform(value), targetState = previous)
+                }
+            }
+            // Let go: the step changes and the effect above finishes the scrubbed transition.
+            if (unchanged()) close {}
+        } catch (e: CancellationException) {
+            if (unchanged()) {
+                springBack = scope.launch {
+                    pages.springBack(from = previous, to = current, motion.defaultEffectsSpec())
+                    scrubbing = false
+                }
+            }
+            throw e
+        }
+    }
     TrayDismissLockEffect(locked = isSending)
 
     LaunchedEffect(generation) {
@@ -224,10 +299,13 @@ private fun <Step : Any> TrayStackContent(
             .semantics { this.paneTitle = paneTitle },
         header = {
             TrayHeader(
+                transition = transition,
+                contentOf = { HeaderContent(generation = it.generation, icon = icon(it.step), title = headerTitle(it.step)) },
                 content = header,
                 titles = titles.takeIf { screenReaderOn },
                 iconColor = style.iconColor,
-                reducesMotion = reducesMotion,
+                pageTransition = { TrayMotion.pageTransition(motion, density, reducesMotion, isBack) { scrubbing } },
+                fadeTransition = { TrayMotion.fadeTransition(motion) { scrubbing } },
                 close = when {
                     canGoBack -> CloseAction(
                         description = Res.string.cd_trayBack,
@@ -251,11 +329,9 @@ private fun <Step : Any> TrayStackContent(
         },
         page = {
             CompositionLocalProvider(LocalTraySendInFlight provides isSending) {
-                AnimatedContent(
-                    targetState = stepIdentity,
-                    transitionSpec = TrayMotion.pageTransition(reducesMotion),
+                transition.AnimatedContent(
+                    transitionSpec = TrayMotion.pageTransition(motion, density, reducesMotion, isBack) { scrubbing },
                     contentAlignment = Alignment.TopStart,
-                    label = "Tray page",
                 ) { shown ->
                     val pageTitle = remember(shown, screenReaderOn) {
                         TrayPageTitle(titles, shown, screenReaderOn)
@@ -393,28 +469,32 @@ private class CloseAction(
 )
 
 @Composable
-private fun TrayHeader(
+private fun <Step : Any> TrayHeader(
+    transition: Transition<Step>,
+    contentOf: (Step) -> HeaderContent,
     content: HeaderContent,
     titles: TrayTitles?,
     iconColor: Color,
-    reducesMotion: Boolean,
+    pageTransition: () -> AnimatedContentTransitionScope<Step>.() -> ContentTransform,
+    fadeTransition: () -> AnimatedContentTransitionScope<Step>.() -> ContentTransform,
     close: CloseAction?,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        // The same icon on the next step stays put; only a change swaps it.
-        AnimatedContent(
-            targetState = content,
+        // Keyed on what the header shows: the same icon on the next step stays put, and only a
+        // change moves it with the page. A title swapped for a title only fades.
+        transition.AnimatedContent(
             modifier = Modifier.weight(1f),
             transitionSpec = {
-                if (initialState.icon == null && targetState.icon == null) {
-                    TrayMotion.headerTitleTransition<HeaderContent>().invoke(this)
+                if (contentOf(initialState).icon == null && contentOf(targetState).icon == null) {
+                    fadeTransition().invoke(this)
                 } else {
-                    TrayMotion.pageTransition<HeaderContent>(reducesMotion).invoke(this)
+                    pageTransition().invoke(this)
                 }
             },
             contentAlignment = Alignment.TopStart,
-            label = "Tray header",
-        ) { shown ->
+            contentKey = contentOf,
+        ) { step ->
+            val shown = contentOf(step)
             // The weighted region hands its full width down as a minimum; this lets the icon keep
             // its own size at the top left instead of stretching and drawing centred.
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopStart) {
@@ -451,7 +531,7 @@ private fun TrayHeader(
             // outgoing X.
             AnimatedContent(
                 targetState = content.generation,
-                transitionSpec = TrayMotion.pageTransition(reducesMotion),
+                transitionSpec = TrayMotion.fadeTransition(MaterialTheme.motionScheme),
                 label = "Tray close",
             ) { shownGeneration ->
                 val isCurrent = shownGeneration == content.generation
@@ -495,7 +575,9 @@ internal fun TrayCard(
     modifier: Modifier = Modifier,
     resize: TrayResizeState = rememberTrayResizeState(),
 ) {
-    LaunchedEffect(resize) { resize.run() }
+    val resizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(resize) { resize.run(resizeSpec) }
+    val corners = MaterialTheme.shapes.extraLarge
 
     val navigationBars = WindowInsets.navigationBars
     val surface = CodeTheme.colors.backgroundSecondary
@@ -516,7 +598,7 @@ internal fun TrayCard(
             .fillMaxWidth()
             .semantics { isTraversalGroup = true }
             .graphicsLayer {
-                shape = TraySurfaceShape(TrayMetrics.CornerRadius, resize.surfaceHeight())
+                shape = TraySurfaceShape(corners, resize.surfaceHeight())
                 clip = true
             }
             .drawBehind {
@@ -578,28 +660,63 @@ private class TrayCardMeasurePolicy(
         return layout(width, height) {
             val surfaceTop = height - resize.surfaceHeight().roundToInt()
             val headerY = surfaceTop + padding
+            val pageY = headerY + headerHeight + iconToTitle
+            // A step to a taller page measures it at its new height while the surface is still
+            // growing toward it, so the page reaches past its band. Clip it at the band's foot so
+            // it never draws over the actions or into the bottom padding.
+            val band = TrayPageBand(
+                left = -padding.toFloat(),
+                top = -pageY.toFloat(),
+                right = (width - padding).toFloat(),
+                bottom = (height - bottom - actionsHeight - actionsGap - pageY).toFloat(),
+            )
             header.forEach { it.placeRelative(padding, headerY) }
-            page.forEach { it.placeRelative(padding, headerY + headerHeight + iconToTitle) }
+            page.forEach {
+                it.placeRelativeWithLayer(padding, pageY) {
+                    shape = band
+                    clip = true
+                }
+            }
             actions.forEach { it.placeRelative(padding, height - bottom - actionsHeight) }
         }
     }
 }
 
+/**
+ * The part of the card a step's page may draw in, relative to the page's origin: the card's width
+ * and everything above the actions' gap. Its size ignores the page's own, which can run past it.
+ */
+private class TrayPageBand(
+    private val left: Float,
+    private val top: Float,
+    private val right: Float,
+    private val bottom: Float,
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rectangle(Rect(left, top, right, maxOf(top, bottom)))
+}
+
 private fun Constraints.constrainHeight(height: Int): Int =
     height.coerceIn(minHeight, if (hasBoundedHeight) maxHeight else Int.MAX_VALUE)
 
-/** The card's drawn surface: [surfaceHeight] tall at the bottom of the bounds, its top corners rounded. */
-private class TraySurfaceShape(private val radius: Dp, private val surfaceHeight: Float) : Shape {
+/**
+ * The card's drawn surface: [surfaceHeight] tall at the bottom of the bounds, its top corners those
+ * of [corners] (the theme's `shapes.extraLarge`) and its bottom square.
+ */
+private class TraySurfaceShape(private val corners: CornerBasedShape, private val surfaceHeight: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val r = with(density) { radius.toPx() }
+        val surface = Size(size.width, surfaceHeight)
+        val start = corners.topStart.toPx(surface, density)
+        val end = corners.topEnd.toPx(surface, density)
+        val (left, right) = if (layoutDirection == LayoutDirection.Ltr) start to end else end to start
         return Outline.Rounded(
             RoundRect(
                 left = 0f,
                 top = (size.height - surfaceHeight).coerceAtLeast(0f),
                 right = size.width,
                 bottom = size.height,
-                topLeftCornerRadius = CornerRadius(r, r),
-                topRightCornerRadius = CornerRadius(r, r),
+                topLeftCornerRadius = CornerRadius(left, left),
+                topRightCornerRadius = CornerRadius(right, right),
             )
         )
     }
@@ -631,11 +748,16 @@ internal class TrayResizeState {
         if (Snapshot.withoutReadObservation { target } != height) target = height
     }
 
-    /** The surface's drawn height: the spring's value, or the target before the first settle. */
-    fun surfaceHeight(): Float = if (started) surface.value else target.toFloat()
+    /**
+     * The surface's drawn height: the spring's value, or the target before the first settle. The
+     * expressive spring overshoots a grow; the card's bounds stop the surface there, so its top
+     * edge (and the header riding it) never leaves them.
+     */
+    fun surfaceHeight(): Float =
+        if (started) surface.value.coerceAtMost(maxOf(held, target).toFloat()) else target.toFloat()
 
-    /** Springs the surface to each new target; the held height drops only once a shrink settles. */
-    suspend fun run() {
+    /** Springs the surface to each new target on [spec]; the held height drops only once a shrink settles. */
+    suspend fun run(spec: FiniteAnimationSpec<Float>) {
         snapshotFlow { target }
             .filter { it > 0 }
             .collectLatest { next ->
@@ -646,7 +768,7 @@ internal class TrayResizeState {
                     return@collectLatest
                 }
                 held = maxOf(held, next)
-                surface.animateTo(next.toFloat(), TrayMotion.Resize)
+                surface.animateTo(next.toFloat(), spec)
                 held = next
             }
     }
@@ -654,3 +776,31 @@ internal class TrayResizeState {
 
 @Composable
 internal fun rememberTrayResizeState(): TrayResizeState = remember { TrayResizeState() }
+
+/** Whether going from [initial] to [target] is a step back: [initial] has left the path, or [target] sits before it. */
+internal fun <Step : Any> TrayFlow<Step>.isBack(initial: Step, target: Step): Boolean {
+    val from = path.lastIndexOf(initial)
+    return from < 0 || path.lastIndexOf(target) in 0 until from
+}
+
+/**
+ * Springs a cancelled back scrub home: the fraction toward [from] runs back to 0 on [spec], then the
+ * transition settles on [to] with nothing running.
+ */
+private suspend fun <Step : Any> SeekableTransitionState<Step>.springBack(
+    from: Step,
+    to: Step,
+    spec: FiniteAnimationSpec<Float>,
+) {
+    if (targetState == from) {
+        val scrub = Animatable(fraction)
+        coroutineScope {
+            val seeking = launch {
+                snapshotFlow { scrub.value.coerceIn(0f, 1f) }.collect { seekTo(it, targetState = from) }
+            }
+            scrub.animateTo(0f, spec)
+            seeking.cancel()
+        }
+    }
+    snapTo(to)
+}
