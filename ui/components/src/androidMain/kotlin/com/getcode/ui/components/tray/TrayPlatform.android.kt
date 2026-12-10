@@ -6,6 +6,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,9 +104,10 @@ internal actual fun TraySwipeControl(
         currentOnInFlightChanged(commit.isInFlight)
     }
 
-    LaunchedEffect(commit.holdsTray) {
-        currentOnHoldsTrayChanged(commit.holdsTray)
-    }
+    // Reported as the composition that sees the change applies, not from an effect a frame later:
+    // TrayStack holds a queue advance on it, and one landing in between would take the tray down
+    // mid-send.
+    SideEffect { currentOnHoldsTrayChanged(commit.holdsTray) }
 
     LaunchedEffect(commit.failures) {
         if (commit.failures > 0 && commit.offersRetry && retry != null) {
