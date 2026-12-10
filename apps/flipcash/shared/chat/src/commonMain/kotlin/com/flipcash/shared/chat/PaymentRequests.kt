@@ -110,12 +110,18 @@ class PaymentRequests @Inject constructor(
      * Merges [incoming], all from [chatId], unless the epoch has moved past [epoch]. The check in
      * the update isn't atomic with [forget]'s or [clear]'s drop: a drop that removed nothing leaves
      * the map equal to what the update read, and StateFlow's compare-and-set compares by equality,
-     * so the merge still lands. Checking again after the write takes back what landed late.
+     * so the merge still lands. Checking again after the write takes back what landed late. Only a
+     * merge that landed is taken back: a skipped one wrote nothing, and what the map holds by then
+     * arrived under the new epoch.
      */
     private fun mergeUnder(epoch: Epoch, chatId: ChatId?, incoming: List<PaymentRequest>) {
         if (incoming.isEmpty()) return
-        requests.update { held -> if (epochOf(chatId) != epoch) held else incoming.fold(held, ::merge) }
-        if (epochOf(chatId) != epoch) {
+        var merged = false
+        requests.update { held ->
+            merged = epochOf(chatId) == epoch
+            if (merged) incoming.fold(held, ::merge) else held
+        }
+        if (merged && epochOf(chatId) != epoch) {
             val ids = incoming.map { it.id }.toSet()
             requests.update { held -> held - ids }
         }
@@ -423,8 +429,13 @@ class PaymentRequests @Inject constructor(
                         }
                     }
                 }
-                hydrated.update { if (epochOf(chatId) != epoch) it else it.plusElement(chatId) }
-                if (epochOf(chatId) != epoch) hydrated.update { it - chatId }
+                var marked = false
+                hydrated.update {
+                    marked = epochOf(chatId) == epoch
+                    if (marked) it.plusElement(chatId) else it
+                }
+                // A mark this read didn't make belongs to the new epoch's load.
+                if (marked && epochOf(chatId) != epoch) hydrated.update { it - chatId }
             }
         }
     }
