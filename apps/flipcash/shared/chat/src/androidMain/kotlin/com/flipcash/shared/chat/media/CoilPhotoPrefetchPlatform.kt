@@ -51,6 +51,19 @@ internal class CoilPhotoPrefetchPlatform @Inject constructor(
         }
     }
 
+    override suspend fun warm(photo: ChatPhoto) {
+        val request = ImageRequest.Builder(context)
+            .data(photo)
+            // The rendition is the one picked for the bubble, so its full decode is about bubble
+            // size. A full (unsampled) decode in the memory cache serves the bubble's request at
+            // any size, which a decode sized here might not.
+            .size(Size.ORIGINAL)
+            .build()
+        // execute, not enqueue: with no target it runs on this IO coroutine, where enqueue would
+        // start on the main thread the warm is meant to stay clear of.
+        SingletonImageLoader.get(context).execute(request)
+    }
+
     /** The failure's class, and the open failure or download cause when there is one. Never a message. */
     private fun Throwable.reason(): String = when (this) {
         is ChatPhotoUnavailable.Open -> "Open(${reason})"

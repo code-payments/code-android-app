@@ -55,6 +55,7 @@ class ChatPhotoPrefetcherTest {
     private val platform = mockk<PhotoPrefetchPlatform> {
         every { network() } returns PrefetchNetwork(connected = true, dataSaver = false)
         coEvery { download(any()) } returns PhotoPrefetchResult.Cached(bytes = 200_000)
+        coEvery { warm(any()) } returns Unit
     }
 
     /** Stands in for the bubble's pick: the derived display rendition when there is one. */
@@ -180,5 +181,37 @@ class ChatPhotoPrefetcherTest {
         joinAll(push, stream)
 
         coVerify(exactly = 1) { platform.download(any()) }
+    }
+
+    @Test
+    fun `warming a chat decodes its newest photos on disk and downloads none`() = runTest {
+        val onDisk = rendition(MediaItemRendition.Role.DISPLAY, 0x0d, sizeBytes = 200_000)
+        coEvery { messages.getNewestMessageIds(chatId, ChatPhotoPrefetcher.WARM_MESSAGES) } returns listOf(9, 8)
+        coEvery { messages.getMessage(chatId, 9) } returns photoMessage(onDisk).copy(messageId = 9)
+        coEvery { messages.getMessage(chatId, 8) } returns photoMessage(display).copy(messageId = 8)
+        coEvery { cache.holds(expected(onDisk).cacheKey) } returns true
+        chatRow.value = chat()
+
+        prefetcher().warmNewest(chatId)
+
+        coVerify(exactly = 1) { platform.warm(expected(onDisk)) }
+        coVerify(exactly = 1) { platform.warm(any()) }
+        coVerify(exactly = 0) { platform.download(any()) }
+    }
+
+    @Test
+    fun `warming a chat stops after its newest few photos`() = runTest {
+        val ids = (1L..10L).toList()
+        coEvery { messages.getNewestMessageIds(chatId, any()) } returns ids
+        ids.forEach { id ->
+            val photo = rendition(MediaItemRendition.Role.DISPLAY, id.toByte(), sizeBytes = 200_000)
+            coEvery { messages.getMessage(chatId, id) } returns photoMessage(photo).copy(messageId = id)
+        }
+        coEvery { cache.holds(any()) } returns true
+        chatRow.value = chat()
+
+        prefetcher().warmNewest(chatId)
+
+        coVerify(exactly = ChatPhotoPrefetcher.WARM_PHOTOS) { platform.warm(any()) }
     }
 }

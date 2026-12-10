@@ -15,6 +15,8 @@ import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.HostLobbies
 import com.flipcash.shared.chat.LobbyRequests
 import com.flipcash.shared.chat.PaymentRequests
+import com.flipcash.shared.chat.media.ChatPhotoPrefetcher
+import com.flipcash.services.models.chat.ChatId
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.util.resources.ResourceHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -35,6 +37,7 @@ internal class HiltChatsViewModel @Inject constructor(
     hostLobbies: HostLobbies,
     paymentRequests: PaymentRequests,
     search: GroupListSearchModel,
+    private val photoPrefetcher: ChatPhotoPrefetcher,
 ) : ChatsViewModel(
     exchange = exchange,
     chatCoordinator = chatCoordinator,
@@ -49,6 +52,12 @@ internal class HiltChatsViewModel @Inject constructor(
     paymentRequests = paymentRequests,
     search = search,
 ) {
+
+    /**
+     * Decodes the newest photos of the chat being opened from disk into memory, so they are drawn
+     * on its first frame rather than faded in over their BlurHash. Android-only, like Coil.
+     */
+    fun warmPhotos(chatId: ChatId) = photoPrefetcher.warm(chatId)
 
     /**
      * Read All asks first: it moves the READ pointer, which everyone in those chats sees. Cancel

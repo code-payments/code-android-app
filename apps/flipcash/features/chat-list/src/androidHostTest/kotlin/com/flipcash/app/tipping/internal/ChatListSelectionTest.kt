@@ -192,6 +192,7 @@ class ChatListSelectionTest {
             paymentRequests = mockk(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) },
             rowActions = rowActions,
             search = com.flipcash.app.tipping.internal.search.unusedSearchModel(),
+            photoPrefetcher = mockk(relaxed = true),
         )
     }
 
