@@ -24,8 +24,8 @@ import org.junit.Test
 import java.util.UUID
 
 /**
- * The read pointer moves to the newest message the viewer has seen, and only a read the server
- * took counts as made: one that failed is sent again the next time its message is reported.
+ * The read pointer moves to the newest message the viewer has seen. One read is in flight at a time,
+ * and only a newer message sends another: offline, scrolling would otherwise send one per row.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatReadPointerTest {
@@ -55,19 +55,46 @@ class ChatReadPointerTest {
     }
 
     @Test
-    fun `a read that failed is sent again when its message is reported again`() = runTest(dispatcher) {
-        coEvery { chatCoordinator.advanceReadPointer(chatId, 5L) } returnsMany listOf(Result.failure(IllegalStateException("offline")), Result.success(Unit))
+    fun `a failed read goes again with the next newer message, not on every report`() = runTest(dispatcher) {
+        coEvery { chatCoordinator.advanceReadPointer(chatId, 5L) } returns Result.failure(IllegalStateException("offline"))
         val viewModel = opened()
         advanceUntilIdle()
 
         viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(5L))
         advanceUntilIdle()
-        viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(5L))
-        advanceUntilIdle()
-        viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(5L))
+        // Offline, scrolling over rows already seen reports them again; none of them is news.
+        listOf(4L, 5L, 3L, 5L).forEach {
+            viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(it))
+            advanceUntilIdle()
+        }
+        viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(6L))
         advanceUntilIdle()
 
-        coVerify(exactly = 2) { chatCoordinator.advanceReadPointer(chatId, 5L) }
+        coVerify(exactly = 1) { chatCoordinator.advanceReadPointer(chatId, 5L) }
+        coVerify(exactly = 1) { chatCoordinator.advanceReadPointer(chatId, 6L) }
+        coVerify(exactly = 2) { chatCoordinator.advanceReadPointer(chatId, any()) }
+    }
+
+    @Test
+    fun `newer messages seen during a read are sent as one read of the newest once it ends`() = runTest(dispatcher) {
+        val ended = CompletableDeferred<Result<Unit>>()
+        coEvery { chatCoordinator.advanceReadPointer(chatId, 7L) } coAnswers { ended.await() }
+        val viewModel = opened()
+        advanceUntilIdle()
+
+        viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(7L))
+        advanceUntilIdle()
+        listOf(8L, 9L, 10L).forEach {
+            viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(it))
+            advanceUntilIdle()
+        }
+        coVerify(exactly = 1) { chatCoordinator.advanceReadPointer(chatId, any()) }
+
+        ended.complete(Result.failure(IllegalStateException("offline")))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { chatCoordinator.advanceReadPointer(chatId, 10L) }
+        coVerify(exactly = 2) { chatCoordinator.advanceReadPointer(chatId, any()) }
     }
 
     @Test
@@ -91,22 +118,6 @@ class ChatReadPointerTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { chatCoordinator.advanceReadPointer(chatId, 7L) }
-        coVerify(exactly = 0) { chatCoordinator.advanceReadPointer(chatId, 6L) }
-    }
-
-    @Test
-    fun `after a failed read any report sends the newest message seen, never an older one`() = runTest(dispatcher) {
-        coEvery { chatCoordinator.advanceReadPointer(chatId, 7L) } returnsMany listOf(Result.failure(IllegalStateException("offline")), Result.success(Unit))
-        val viewModel = opened()
-        advanceUntilIdle()
-
-        viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(7L))
-        advanceUntilIdle()
-        // Scrolled up a row: 7 is already stored on the device, so 6 would move the pointer back.
-        viewModel.dispatchEvent(ChatViewModel.Event.AdvanceReadPointer(6L))
-        advanceUntilIdle()
-
-        coVerify(exactly = 2) { chatCoordinator.advanceReadPointer(chatId, 7L) }
         coVerify(exactly = 0) { chatCoordinator.advanceReadPointer(chatId, 6L) }
     }
 }

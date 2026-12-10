@@ -3,38 +3,44 @@ package com.flipcash.app.messenger.internal
 import com.flipcash.services.models.chat.ChatId
 
 /**
- * Which read to send for one chat: the newest message seen, the newest sent or in flight, and
- * the newest the server took. Only a read the server took counts as made, so after a failure the
- * next report sends the newest message seen again. Never sends below a read already sent: the
- * device stores the pointer before the call, and an older one would move it back.
+ * Which read to send for one chat. Only a message newer than any seen sends a read, at most one is
+ * in flight, and messages seen during it go as one read of the newest once it ends. A read always
+ * names the newest message seen, so it never goes below one already sent: the device stores the
+ * pointer before the call, and an older one would move it back.
+ *
+ * A failed read goes again with the next newer message, as on iOS (`PendingReadPointer`), not on
+ * every report: offline, scrolling over rows already seen would send one read per row. A read the
+ * server never took is also re-sent by the feed sync's report of unreported pointers.
+ *
+ * Not thread-safe: the chat's view model calls it only from the main thread.
  */
 internal class ReadPointerMark {
     private var chatId: ChatId? = null
     private var seen = 0L
-    private var sent = 0L
-    private var taken = 0L
+    private var inFlight = false
 
-    /** Records [messageId] as seen in [chatId]; the read to send, or null when none is due. */
+    /** Records [messageId] as seen in [chatId]; the read to send now, or null when none is due. */
     fun report(chatId: ChatId, messageId: Long): Long? {
         if (chatId != this.chatId) {
             this.chatId = chatId
             seen = 0L
-            sent = 0L
-            taken = 0L
+            inFlight = false
         }
-        seen = maxOf(seen, messageId)
-        if (seen <= sent) return null
-        sent = seen
+        if (messageId <= seen) return null
+        seen = messageId
+        if (inFlight) return null
+        inFlight = true
         return seen
     }
 
-    /** The server took the read of [messageId] in [chatId]. */
-    fun taken(chatId: ChatId, messageId: Long) {
-        if (chatId == this.chatId) taken = maxOf(taken, messageId)
-    }
-
-    /** The read of [messageId] in [chatId] failed; a newer one sent since it still stands. */
-    fun failed(chatId: ChatId, messageId: Long) {
-        if (chatId == this.chatId && sent == messageId) sent = taken
+    /**
+     * The read of [messageId] in [chatId] ended, taken or not; the read to send next, or null. A
+     * newer message seen while it ran goes now, and covers this one whether it failed or not.
+     */
+    fun ended(chatId: ChatId, messageId: Long): Long? {
+        if (chatId != this.chatId) return null
+        if (seen > messageId) return seen
+        inFlight = false
+        return null
     }
 }

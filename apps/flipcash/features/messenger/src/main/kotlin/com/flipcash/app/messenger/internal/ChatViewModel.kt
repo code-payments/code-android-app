@@ -3010,8 +3010,14 @@ internal class ChatViewModel @AssistedInject constructor(
             .launchIn(viewModelScope)
 
         // Advance read pointer when user scrolls to messages. [ReadPointerMark] picks the read to
-        // send: a failed one goes again on the next report.
+        // send: one at a time, always the newest message seen.
         val readMark = ReadPointerMark()
+        fun sendRead(chatId: ChatId, messageId: Long) {
+            viewModelScope.launch {
+                chatCoordinator.advanceReadPointer(chatId, messageId)
+                readMark.ended(chatId, messageId)?.let { sendRead(chatId, it) }
+            }
+        }
         eventFlow
             .filterIsInstance<Event.AdvanceReadPointer>()
             .onEach { event ->
@@ -3020,12 +3026,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 // A read pointer is a member's: an eligible non-member can see the messages now,
                 // but the server refuses to move a pointer for someone outside the chat.
                 if (state.isOutsideGroup) return@onEach
-                val messageId = readMark.report(chatId, event.messageId) ?: return@onEach
-                viewModelScope.launch {
-                    chatCoordinator.advanceReadPointer(chatId, messageId)
-                        .onSuccess { readMark.taken(chatId, messageId) }
-                        .onFailure { readMark.failed(chatId, messageId) }
-                }
+                readMark.report(chatId, event.messageId)?.let { sendRead(chatId, it) }
             }
             .launchIn(viewModelScope)
     }

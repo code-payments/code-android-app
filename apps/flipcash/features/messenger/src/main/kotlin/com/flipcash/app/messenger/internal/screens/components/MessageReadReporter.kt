@@ -58,8 +58,8 @@ internal fun HandleMessageReads(
         }
             .filterNotNull()
             .distinctUntilChanged()
-            // The view model drops a message at or below one it has read, and only it knows
-            // whether a read failed and should go again.
+            // The view model drops a message no newer than one it has seen and decides when a
+            // read goes, so this reports what is on screen without remembering what it sent.
             .collectLatest { messageId -> actionHandler(ChatAction.AdvanceReadPointer(messageId)) }
     }
 }
