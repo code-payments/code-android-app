@@ -37,6 +37,7 @@ import com.getcode.navigation.core.CodeNavigator
 import com.getcode.navigation.core.EmptyCodeNavigator
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.ui.components.AppBarDefaults
+import com.getcode.ui.components.TabTitleDefaults
 import com.getcode.ui.components.TabTopAppBar
 import org.junit.Rule
 import org.junit.Test
@@ -94,7 +95,7 @@ class ChatsTitleBarShellTest {
     }
 
     @Test
-    fun `group money titles the list Groups, on the large title's keyline beside Add`() {
+    fun `group money titles the list Groups, on the large title's keyline under Add's row`() {
         setList(NavBarShell.GroupMoney)
 
         // M3's 16dp keyline, where iOS's large title sits too.
@@ -103,9 +104,9 @@ class ChatsTitleBarShellTest {
         assertEquals(16.dp, title.left)
         assertEquals("Groups", composeRule.onNodeWithTag("chat_list_title").fetchSemanticsNode()
             .config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString())
-        val centres = "title ${(title.top + title.bottom) / 2}, Add ${(add.top + add.bottom) / 2}"
-        assertTrue(kotlin.math.abs(((title.top + title.bottom) - (add.top + add.bottom)).value) / 2 < 1f, centres)
-        assertTrue(title.right <= add.left, "title $title, Add $add")
+        // The bar's row is centred on Add; the title rests under it, where M3's open title does.
+        val barBottom = (add.top + add.bottom) / 2 + TabTitleDefaults.BarRowHeight / 2
+        assertTrue(kotlin.math.abs((title.top - barBottom).value) < 1f, "title $title, bar's bottom $barBottom")
         composeRule.onNodeWithText("Chat").assertDoesNotExist()
     }
 

@@ -135,7 +135,6 @@ import com.flipcash.shared.chat.ui.rememberIsMuted
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.TopScrollEdge
 import com.getcode.ui.components.TabLargeTitle
-import com.getcode.ui.components.TabTitleDefaults
 import com.getcode.ui.components.fillParentMaxSizeBelowTabTitle
 import com.getcode.ui.components.SwipeAction
 import com.getcode.ui.components.SwipeActionRow
@@ -296,11 +295,10 @@ fun ChatsScreenContent(
                         state = mainListState,
                         contentPadding = PaddingValues(
                             // The bar's height as content padding rather than as a layout inset: the viewport
-                            // runs the full height and rows scroll under the bar. The title row starts in
-                            // the bar's own row, beside Add, so at rest the rows below it sit clear of the bar.
-                            // The field's own room is the `field_slot` item below the title.
-                            top = (barPadding.calculateTopPadding() - TabTitleDefaults.RowHeight)
-                                .coerceAtLeast(0.dp),
+                            // runs the full height and rows scroll under the bar. The title row rests under
+                            // the bar's row, where M3's large flexible bar draws its open title. The field's
+                            // own room is the `field_slot` item below the title.
+                            top = barPadding.calculateTopPadding(),
                             // Clears the hoisted tab bar, or in select mode (which hides it) the actions
                             // bar in its place: keeps the last row reachable. Both paddings are measured
                             // out of `fillParentMaxSize`, so the empty states stay centered in the space
@@ -520,7 +518,7 @@ private fun Density.fieldPlacement(
     fieldBlockPx: Int,
 ): GroupSearchFieldPlacement {
     val slot = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == FIELD_SLOT_KEY }
-    // Out of sight: past the slot (index 0) it is just above the list.
+    // Out of sight: past the slot (index 1, under the title) it is just above the list.
     val slotOffset = slot?.offset ?: if (listState.firstVisibleItemIndex > 0) -fieldBlockPx else 0
     return groupSearchFieldPlacement(
         rest = barTop.roundToPx().toFloat(),

@@ -2,6 +2,8 @@ package com.getcode.ui.components
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,20 +13,33 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
@@ -36,17 +51,19 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * A tab home's large title is the list's first row: at the top it sits in the bar's row, on the
- * 16dp keyline and centred on the pinned action; scrolled, it leaves with the list while the action
- * holds still, and nothing takes its place; back at the top it is where it started.
+ * A tab home's large title is the list's first row: at the top it sits under the bar's row, on the
+ * 16dp keyline, where and as large as M3's large flexible bar draws its open title (code/cash's
+ * LargeTitleTopAppBar); scrolled, it leaves with the list while the action holds still, and nothing
+ * takes its place; back at the top it is where it started.
  *
- * The harness is laid out as the tabs are: the list runs under the bar, padded by the bar's height
- * less the title's row, and after the title come the chat list's two rows that are empty unless
- * there is a notice or an archive. Each step replays a finger on the list.
+ * The harness is laid out as the tabs are: the list runs under the bar, padded by the bar's height,
+ * and after the title come the chat list's two rows that are empty unless there is a notice or an
+ * archive. Each step replays a finger on the list.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h800dp-mdpi")
@@ -59,17 +76,19 @@ class TabTitleTest {
 
     private lateinit var list: LazyListState
 
-    private fun setTab(title: String = "Groups") {
+    private fun setTab(title: String = "Groups", m3: Boolean = false) {
         composeRule.setContent {
             DesignSystem {
                 list = rememberLazyListState()
                 var barHeight by remember { mutableIntStateOf(0) }
-                val top = with(LocalDensity.current) { barHeight.toDp() } - TabTitleDefaults.RowHeight
+                val top = with(LocalDensity.current) { barHeight.toDp() }
                 Box(Modifier.fillMaxSize()) {
+                    // code/cash's tab bar, open, drawn over the same root for comparison.
+                    if (m3) M3OpenTitle(title)
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().testTag(LIST),
                         state = list,
-                        contentPadding = PaddingValues(top = top.coerceAtLeast(0.dp)),
+                        contentPadding = PaddingValues(top = top),
                     ) {
                         item(key = "title") { TabLargeTitle(title = title, titleTestTag = TITLE) }
                         item(key = "notice") { Box(Modifier) }
@@ -110,8 +129,8 @@ class TabTitleTest {
         val index = list.firstVisibleItemIndex
         val above = when {
             index == 0 -> 0f
-            index < LEADING_ROWS -> TabTitleDefaults.RowHeight.value
-            else -> TabTitleDefaults.RowHeight.value + (index - LEADING_ROWS) * ROW
+            index < LEADING_ROWS -> TabTitleDefaults.TitleRowHeight.value
+            else -> TabTitleDefaults.TitleRowHeight.value + (index - LEADING_ROWS) * ROW
         }
         return above + list.firstVisibleItemScrollOffset
     }
@@ -132,12 +151,36 @@ class TabTitleTest {
     }
 
     @Test
-    fun `at the top the title is on the keyline, centred on the action`() {
+    fun `at the top the title is on the keyline, under the bar's row`() {
         setTab()
         val title = title()
         assertNear(16.dp, title.left, "title's start")
-        assertNear(action().centreY(), title.centreY(), "title's centre against the action's")
-        assertTrue(title.right <= action().left, "title ends at ${title.right}, action starts at ${action().left}")
+        assertNear(bar().bottom, title.top, "title's top against the bar's bottom")
+        assertTrue(title.top >= action().bottom, "title starts at ${title.top}, action ends at ${action().bottom}")
+    }
+
+    /**
+     * code/cash titles its tabs with M3's LargeFlexibleTopAppBar. Open, that bar's title must land
+     * where this one rests, at the same size: drawn over the same root, the two match.
+     */
+    @Test
+    fun `at the top the title is where and as large as M3's open large flexible bar's`() {
+        setTab(m3 = true)
+        val m3 = composeRule.onNodeWithTag(M3_TITLE)
+        val ours = composeRule.onNodeWithTag(TITLE)
+        assertSame(m3.getBoundsInRoot(), ours.getBoundsInRoot(), "title")
+
+        val m3Style = m3.textStyle()
+        val ourStyle = ours.textStyle()
+        assertEquals(36f, m3Style.fontSize.value, "M3's open title size, sp")
+        assertEquals(m3Style.fontSize, ourStyle.fontSize, "font size")
+        assertEquals(m3Style.lineHeight, ourStyle.lineHeight, "line height")
+        assertEquals(m3Style.fontWeight, ourStyle.fontWeight, "weight")
+        assertEquals(m3Style.lineHeightStyle, ourStyle.lineHeightStyle, "line height style")
+
+        // The content under it starts where M3's bar ends.
+        val firstRow = composeRule.onNodeWithText("Row 0").getBoundsInRoot()
+        assertNear(composeRule.onNodeWithTag(M3_BAR).getBoundsInRoot().bottom, firstRow.top, "first row's top")
     }
 
     @Test
@@ -201,12 +244,11 @@ class TabTitleTest {
     }
 
     @Test
-    fun `a long title ellipsizes clear of the action`() {
-        setTab(title = "Gruppen und Unterhaltungen mit sehr langem Titel")
+    fun `a long title ellipsizes on its own row, as M3's does`() {
+        setTab(title = "Gruppen und Unterhaltungen mit sehr langem Titel", m3 = true)
         val title = title()
-        val action = action()
-        assertTrue(title.right <= action.left, "title ends at ${title.right}, action starts at ${action.left}")
-        assertNear(16.dp, title.left, "title's start")
+        assertSame(composeRule.onNodeWithTag(M3_TITLE).getBoundsInRoot(), title, "title")
+        assertTrue(title.top >= action().bottom, "title starts at ${title.top}, action ends at ${action().bottom}")
     }
 
     @Test
@@ -224,7 +266,35 @@ class TabTitleTest {
         assertNear(16.dp, title().left, "title's start")
     }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    private fun M3OpenTitle(title: String) {
+        LargeFlexibleTopAppBar(
+            modifier = Modifier.testTag(M3_BAR),
+            title = {
+                // As code/cash's LargeTitleTopAppBar styles it.
+                Text(
+                    modifier = Modifier.testTag(M3_TITLE),
+                    text = title,
+                    style = LocalTextStyle.current.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            titleHorizontalAlignment = Alignment.Start,
+            windowInsets = WindowInsets.statusBars,
+        )
+    }
+
+    private fun SemanticsNodeInteraction.textStyle(): TextStyle {
+        val layouts = mutableListOf<TextLayoutResult>()
+        fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        return layouts.single().layoutInput.style
+    }
+
     private companion object {
+        const val M3_TITLE = "m3_title"
+        const val M3_BAR = "m3_bar"
         const val TITLE = "title"
         const val ACTION = "action"
         const val BAR = "bar"

@@ -78,7 +78,6 @@ import com.flipcash.shared.transactionhistory.recentActivitySection
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.TabLargeTitle
-import com.getcode.ui.components.TabTitleDefaults
 import com.getcode.ui.components.TabTopAppBar
 import com.getcode.ui.components.TopScrollEdge
 import com.getcode.ui.core.drawnMarker
@@ -143,7 +142,7 @@ internal fun WalletScreenContent(
     // Pinned the way the Groups tab pins its bar: the list runs the full height and passes under the
     // bar, blurring into it (TopScrollEdge). Only the bar's actions are pinned: the tab's large title
     // (Money's, or the wallet's "Wallet"; every tab home has one, redesign plan §0) is the list's
-    // first row, resting in the bar's row and scrolling away under it.
+    // first row, resting under the bar's row and scrolling away under it.
     val hazeState = rememberHazeState()
     CodeScaffold(
         barPlacement = ScaffoldBarPlacement.Overlay,
@@ -159,8 +158,8 @@ internal fun WalletScreenContent(
                 dispatchEvent = dispatchEvent,
                 money = money,
                 listState = listState,
-                // The title row starts in the bar's own row, so the list is padded by the bar less it.
-                listTop = (barHeight - TabTitleDefaults.RowHeight).coerceAtLeast(0.dp),
+                // The title row rests under the bar's row, as M3's large flexible bar's open title.
+                listTop = barHeight,
                 listModifier = Modifier.hazeSource(hazeState),
             )
             TopScrollEdge(hazeState = hazeState, listState = listState, height = barHeight)
@@ -402,9 +401,8 @@ private fun WalletBody(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("wallet_token_card_stack"),
-                    // Measured from the list's top padding, which is the bar's row's top: the title's
-                    // row down, so the deck pins clear of the bar.
-                    pinInset = TabTitleDefaults.RowHeight + CodeTheme.dimens.grid.x2,
+                    // Measured from the list's top padding, which is the bar's bottom.
+                    pinInset = CodeTheme.dimens.grid.x2,
                     scrolledPast = scrolledPast,
                     expansion = expandingMint?.let { mint ->
                         TokenCardExpansion(
@@ -598,7 +596,7 @@ private fun MoneyHeader(
 }
 
 /**
- * The tab's large title, as its list's first row: "Money" beside the bar's avatar, or "Wallet",
+ * The tab's large title, as its list's first row: "Money" under the bar's avatar, or "Wallet",
  * whose bar has no actions.
  *
  * @param listHorizontalPadding The list's start and end padding, which the row reaches through so
@@ -615,7 +613,6 @@ private fun WalletTabTitle(
         modifier = modifier,
         titleTestTag = if (money) "money_title" else "wallet_title",
         listHorizontalPadding = listHorizontalPadding,
-        trailingSpace = if (money) TabTitleDefaults.TrailingSpaceBesideAction else TabTitleDefaults.Keyline,
     )
 }
 
