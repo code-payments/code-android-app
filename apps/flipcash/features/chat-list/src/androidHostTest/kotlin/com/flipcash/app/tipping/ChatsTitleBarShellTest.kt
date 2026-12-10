@@ -123,7 +123,7 @@ class ChatsTitleBarShellTest {
                 Box(Modifier.fillMaxSize()) {
                     ChatsTitleBar()
                 }
-                // The bar MoneyTitleBar draws, with a control of Add's size at the end.
+                // The bar MoneyTitleBar draws, with a standard bar control at the end.
                 Box(Modifier.fillMaxSize()) {
                     TabTopAppBar(actions = { AppBarDefaults.Add {} })
                 }
@@ -131,7 +131,13 @@ class ChatsTitleBarShellTest {
         }
 
         val adds = composeRule.onAllNodesWithTag("action_add")
-        assertEquals(adds[1].getBoundsInRoot(), adds[0].getBoundsInRoot(), "Add")
+        val chatsAdd = adds[0].getBoundsInRoot()
+        val referenceAdd = adds[1].getBoundsInRoot()
+        val seen = "chats $chatsAdd, reference $referenceAdd"
+        assertEquals((referenceAdd.left + referenceAdd.right) / 2, (chatsAdd.left + chatsAdd.right) / 2, "centre x, $seen")
+        assertEquals((referenceAdd.top + referenceAdd.bottom) / 2, (chatsAdd.top + chatsAdd.bottom) / 2, "centre y, $seen")
+        assertEquals(44.dp, chatsAdd.right - chatsAdd.left, "width, $seen")
+        assertEquals(44.dp, chatsAdd.bottom - chatsAdd.top, "height, $seen")
     }
 
     @Test
