@@ -24,9 +24,9 @@ import com.getcode.ui.components.TabTopAppBar
 /**
  * The Money tab's pinned bar (node 13729:744): the viewer's avatar at the end, which opens You. The
  * large "Money" title is the list's first row (WalletScreenContent), so it scrolls away while the
- * avatar stays. The Groups tab's bar is the same row, so switching tabs leaves the avatar where Add
- * was, at Add's 40dp: a ring in the wallpaper accent Add fills with, a gap, then the photo, so it
- * reads as a control.
+ * avatar stays. The Groups tab's bar is the same row, so switching tabs leaves the avatar centred
+ * where Add was: a 44dp ring (40dp + one ring and gap) in the wallpaper accent Add fills with, a
+ * gap, then the 36dp photo, so it optically matches Add's 40dp solid circle and reads as a control.
  *
  * @param onProfileLongClick What a long press on the avatar does. The shell has no You tab, so the
  * avatar takes the You tab's long press, the account switcher. Null, which the app passes while the
@@ -61,9 +61,10 @@ internal fun MoneyTitleBar(
                         onClick = { dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Tabs.Menu)) },
                     )
                     .testTag("money_profile")
-                    // The ring is drawn on Add's 40dp circle, centred in the 48dp target.
+                    // Optical match for Add's 40dp solid circle: 44dp outer ring (2dp ring + 2dp
+                    // gap + 36dp photo), centred in the 48dp target.
                     .wrapContentSize()
-                    .size(CircularIconButtonDefaults.ButtonSize)
+                    .size(CircularIconButtonDefaults.ButtonSize + ring + MoneyAvatarGap)
                     .border(ring, accent, CircleShape)
                     .padding(ring + MoneyAvatarGap)
                     .clip(CircleShape),
@@ -75,6 +76,7 @@ internal fun MoneyTitleBar(
     )
 }
 
-// Between the ring and the photo. Add's 40dp circle holds ring, gap and photo (2 + 2 + 32 + 2 + 2).
+// Between the ring and the photo. The 44dp outer circle holds ring, gap and photo
+// (2 + 2 + 36 + 2 + 2), optically matching Add's 40dp solid fill.
 // The theme has no 2dp spacing step, so this stays a literal.
 private val MoneyAvatarGap = 2.dp
