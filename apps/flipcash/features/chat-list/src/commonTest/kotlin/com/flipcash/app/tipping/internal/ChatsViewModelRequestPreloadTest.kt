@@ -155,4 +155,62 @@ class ChatsViewModelRequestPreloadTest {
 
         groups.forEach { coVerify(exactly = 1) { paymentRequests.hydrate(it.metadata.chatId) } }
     }
+
+    @Test
+    fun `a group already loading isn't loaded again when another group joins the list`() = runTest(mainDispatcher) {
+        val other = chat(4, ChatType.GROUP)
+        val feeds = MutableStateFlow(ChatFeeds(main = listOf(group), archived = emptyList()))
+        // Offline, an open waits for a connection.
+        val paymentRequests = paymentRequests().also { coEvery { it.openSealed(any()) } coAnswers { CompletableDeferred<Unit>().await() } }
+        viewModel(feeds, paymentRequests)
+        runCurrent()
+
+        feeds.value = ChatFeeds(main = listOf(group, other), archived = emptyList())
+        runCurrent()
+
+        coVerify(exactly = 1) { paymentRequests.hydrate(group.metadata.chatId) }
+        coVerify(exactly = 1) { paymentRequests.openSealed(group.metadata.chatId) }
+        coVerify(exactly = 1) { paymentRequests.openSealed(other.metadata.chatId) }
+    }
+
+    @Test
+    fun `a group that leaves the list and comes back is loaded again`() = runTest(mainDispatcher) {
+        val feeds = MutableStateFlow(ChatFeeds(main = listOf(group), archived = emptyList()))
+        val paymentRequests = paymentRequests()
+        viewModel(feeds, paymentRequests)
+        advanceUntilIdle()
+
+        // Leaving drops the chat's requests; a rejoin reads them afresh.
+        feeds.value = ChatFeeds(main = emptyList(), archived = emptyList())
+        advanceUntilIdle()
+        feeds.value = ChatFeeds(main = listOf(group), archived = emptyList())
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { paymentRequests.hydrate(group.metadata.chatId) }
+    }
+
+    @Test
+    fun `opens waiting offline go a few at a time and don't hold up the reads`() = runTest(mainDispatcher) {
+        val groups = (10..19).map { chat(it.toByte(), ChatType.GROUP) }
+        val feeds = MutableStateFlow(ChatFeeds(main = groups, archived = emptyList()))
+        val online = CompletableDeferred<Unit>()
+        var opening = 0
+        var mostAtOnce = 0
+        val paymentRequests = paymentRequests().also {
+            coEvery { it.openSealed(any()) } coAnswers {
+                opening++
+                mostAtOnce = maxOf(mostAtOnce, opening)
+                online.await()
+                opening--
+            }
+        }
+        viewModel(feeds, paymentRequests)
+        runCurrent()
+
+        assertEquals(ChatsViewModel.PRELOAD_OPENS, mostAtOnce)
+        groups.forEach { coVerify(exactly = 1) { paymentRequests.hydrate(it.metadata.chatId) } }
+        online.complete(Unit)
+        advanceUntilIdle()
+        groups.forEach { coVerify(exactly = 1) { paymentRequests.openSealed(it.metadata.chatId) } }
+    }
 }

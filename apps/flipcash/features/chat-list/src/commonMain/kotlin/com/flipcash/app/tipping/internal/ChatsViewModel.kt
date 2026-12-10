@@ -276,14 +276,19 @@ open class ChatsViewModel @Inject constructor(
         // Archived groups are left to their own screen. A chat already read returns at once. After
         // the stored read, titles whose key isn't on the device have it fetched. Reads and opens
         // each take a permit, so a long list doesn't start every read at once, and opens waiting
-        // offline for a connection don't hold up the reads.
+        // offline for a connection don't hold up the reads. A group is loaded once while it stays
+        // on the list, so a change to the set doesn't queue its open again; one that leaves and
+        // comes back, as on a rejoin, loads afresh.
         val reads = Semaphore(PRELOAD_READS)
         val opens = Semaphore(PRELOAD_OPENS)
+        val preloaded = HashSet<ChatId>()
         chatCoordinator.chatListFeeds()
             .map { feeds -> feeds.main.filter { it.metadata.type == ChatType.GROUP }.mapTo(HashSet()) { it.metadata.chatId } }
             .distinctUntilChanged()
             .onEach { groups ->
+                preloaded.retainAll(groups)
                 groups.forEach { chatId ->
+                    if (!preloaded.add(chatId)) return@forEach
                     viewModelScope.launch {
                         reads.withPermit { paymentRequests.hydrate(chatId) }
                         opens.withPermit { paymentRequests.openSealed(chatId) }
