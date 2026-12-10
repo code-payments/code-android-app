@@ -87,7 +87,7 @@ class TrayHandOffTest {
     }
 
     @Test
-    fun `the X going back a step on a held tray doesn't let it go`() = runTest {
+    fun `the X's back step doesn't release the hold`() = runTest {
         val flow = TrayFlow("bob", upcoming = listOf("carol"))
         val handOff = TrayHandOff(flow.generation)
 
@@ -98,7 +98,9 @@ class TrayHandOffTest {
         backgroundScope.launch { handOff.advance(flow, swapAtOnce) }
         settle()
 
-        assertEquals(0, handOff.presentedGeneration, "bob's tray was let go by a back step")
+        // Only an X that moves the sheet to another tray releases it. On screen, the back step also
+        // drops the failed step's swipe, and its hold with it; this checks the release alone.
+        assertEquals(0, handOff.presentedGeneration, "the back step released the hold")
         assertFalse(handOff.isCycling)
     }
 

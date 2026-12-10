@@ -14,6 +14,7 @@ import com.getcode.navigation.scenes.InWindowSheetState
 import com.getcode.navigation.scenes.InWindowTraySheet
 import com.getcode.navigation.scenes.rememberInWindowSheetState
 import com.getcode.theme.DesignSystem
+import com.getcode.theme.SwipeMetrics
 import com.getcode.ui.components.SwipeControlFailure
 import com.getcode.ui.components.SwipeRetry
 import org.junit.Rule
@@ -142,6 +143,35 @@ class TrayQueueSheetTest {
         assertEquals(null, topOf("Invite @bob"))
         assertEquals(restingTop, topOf("Invite @carol")!!, 1f, "carol's tray should present once bob's send settled")
         assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `a sent tray hands off within its check's hold, which skips its completion`() {
+        val send = CompletableDeferred<Unit>()
+        showQueue(upcoming = listOf("dave"), send = { send.await() })
+
+        dragSwipeToEnd()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { flow.replace("carol") }
+        composeRule.waitForIdle()
+
+        // The swap disposes bob's swipe, which cancels its check's hold before the completion runs.
+        composeRule.mainClock.autoAdvance = false
+        send.complete(Unit)
+        val released = composeRule.mainClock.currentTime
+        while (topOf("Invite @bob") != null && composeRule.mainClock.currentTime - released < 3_000) {
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        val swapped = composeRule.mainClock.currentTime - released
+        composeRule.mainClock.autoAdvance = true
+        composeRule.mainClock.advanceTimeBy(3_000)
+        composeRule.waitForIdle()
+
+        assertTrue(
+            swapped < SwipeMetrics.SuccessHoldMillis,
+            "the swap took ${swapped}ms, past the check's ${SwipeMetrics.SuccessHoldMillis}ms hold",
+        )
+        assertEquals(listOf("dave"), flow.upcoming, "bob's completion ran after carol's tray took its place")
     }
 
     @Test
