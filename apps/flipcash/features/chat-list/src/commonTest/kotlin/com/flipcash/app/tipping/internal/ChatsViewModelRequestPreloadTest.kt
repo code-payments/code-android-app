@@ -93,6 +93,7 @@ class ChatsViewModelRequestPreloadTest {
             hostLobbies = mockk(relaxed = true) { every { state } returns MutableStateFlow(emptyMap()) },
             paymentRequests = paymentRequests,
             rowActions = mockk(relaxed = true),
+            search = com.flipcash.app.tipping.internal.search.unusedSearchModel(),
         )
     }
 
