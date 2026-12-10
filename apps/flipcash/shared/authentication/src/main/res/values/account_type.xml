@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The system account type that holds the second copy of the account list. The app module's
+         authenticator declares the same value, so the app owns the type. Debug and release share an
+         application ID, so they share the type too. -->
+    <string name="flipcash_account_type" translatable="false">com.flipcash.app.android.account</string>
+</resources>

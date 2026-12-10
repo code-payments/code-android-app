@@ -162,4 +162,141 @@ class BlockStoreAccountStoreTest {
         assertContentEquals(before, bytes.stored)
         assertEquals(listOf(entropy(2), entropy(1)), store(bytes).all().map { it.entropy })
     }
+
+    // Two stores: Block Store and the system account. Clear storage deletes Block Store's entry
+    // and leaves the system account; uninstall does the reverse when Backup is on.
+
+    private fun mirrored(
+        blockStore: FakeBlockStoreBytes,
+        systemAccount: FakeBlockStoreBytes,
+        clock: () -> Long = { 1_000L },
+    ) = BlockStoreAccountStore(listOf(blockStore, systemAccount), clock)
+
+    @Test
+    fun `a list wiped from one store is read from the other and written back`() = runTest {
+        var now = 1_000L
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+        now = 2_000L
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(2))
+
+        blockStore.stored = null
+        val store = mirrored(blockStore, systemAccount) { 3_000L }
+
+        assertEquals(listOf(entropy(2), entropy(1)), store.all().map { it.entropy })
+
+        store.upsert(entropy(1))
+        assertEquals(
+            listOf(entropy(2), entropy(1)),
+            store(blockStore).all().map { it.entropy },
+        )
+    }
+
+    @Test
+    fun `an account removed before a wipe stays removed`() = runTest {
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        mirrored(blockStore, systemAccount).let {
+            it.upsert(entropy(1))
+            it.upsert(entropy(2))
+            it.setDeleted(entropy(1), deleted = true)
+        }
+
+        blockStore.stored = null
+
+        assertEquals(listOf(entropy(2)), mirrored(blockStore, systemAccount).all().map { it.entropy })
+    }
+
+    @Test
+    fun `a store that cannot be read is not written while the other is`() = runTest {
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        mirrored(blockStore, systemAccount).upsert(entropy(1))
+        val blockStoreBefore = blockStore.stored
+
+        blockStore.canRead = false
+        mirrored(blockStore, systemAccount).upsert(entropy(2))
+
+        assertContentEquals(blockStoreBefore, blockStore.stored)
+        assertEquals(
+            setOf(entropy(1), entropy(2)),
+            store(systemAccount).all().map { it.entropy }.toSet(),
+        )
+    }
+
+    @Test
+    fun `writes nothing when neither store can be read`() = runTest {
+        val blockStore = FakeBlockStoreBytes().apply { canRead = false }
+        val systemAccount = FakeBlockStoreBytes().apply { canRead = false }
+
+        mirrored(blockStore, systemAccount).upsert(entropy(1))
+
+        assertNull(blockStore.stored)
+        assertNull(systemAccount.stored)
+    }
+
+    @Test
+    fun `clear empties every store`() = runTest {
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        val store = mirrored(blockStore, systemAccount)
+        store.upsert(entropy(1))
+
+        store.clear()
+
+        assertNull(blockStore.stored)
+        assertNull(systemAccount.stored)
+        assertTrue(store.allIncludingDeleted().isEmpty())
+    }
+
+    /** A removal one store missed must not hide an account the other saw signed in to since. */
+    @Test
+    fun `a later sign-in outweighs a removal the other store still holds`() = runTest {
+        var now = 1_000L
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+        now = 2_000L
+        mirrored(blockStore, systemAccount) { now }.setDeleted(entropy(1), deleted = true)
+
+        now = 3_000L
+        systemAccount.canWrite = false
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+        systemAccount.canWrite = true
+
+        val all = mirrored(blockStore, systemAccount).all()
+        assertEquals(listOf(entropy(1)), all.map { it.entropy })
+        assertEquals(3_000L, all.single().lastSeen)
+    }
+
+    /** The reverse: a removal one store missed still stands when it is the latest event. */
+    @Test
+    fun `a removal outweighs an earlier sign-in the other store still holds`() = runTest {
+        var now = 1_000L
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+
+        now = 2_000L
+        systemAccount.canWrite = false
+        mirrored(blockStore, systemAccount) { now }.setDeleted(entropy(1), deleted = true)
+        systemAccount.canWrite = true
+
+        assertTrue(mirrored(blockStore, systemAccount).all().isEmpty())
+    }
+
+    /** Both stores agree on the removal, so the timestamps are never compared. */
+    @Test
+    fun `a removal stands when the clock went backwards before it`() = runTest {
+        var now = 5_000L
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+
+        now = 1_000L
+        mirrored(blockStore, systemAccount) { now }.setDeleted(entropy(1), deleted = true)
+
+        assertTrue(mirrored(blockStore, systemAccount).all().isEmpty())
+    }
 }

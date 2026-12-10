@@ -16,9 +16,15 @@ internal abstract class AccountStoreModule {
     abstract fun bindBlockStoreBytes(impl: PlayBlockStoreBytes): BlockStoreBytes
 
     companion object {
+        /**
+         * Block Store survives uninstall when Backup is on; the system account survives Clear
+         * storage, which deletes Block Store's entry. The list is kept in both.
+         */
         @Provides
         @Singleton
-        fun provideAccountStore(bytes: BlockStoreBytes): AccountStore =
-            BlockStoreAccountStore(bytes)
+        fun provideAccountStore(
+            blockStore: BlockStoreBytes,
+            systemAccount: SystemAccountBytes,
+        ): AccountStore = BlockStoreAccountStore(listOf(blockStore, systemAccount))
     }
 }

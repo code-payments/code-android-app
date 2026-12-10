@@ -85,16 +85,6 @@
             file="src/main/res/mipmap-anydpi-v26"/>
     </issue>
 
-    <issue
-        id="UnusedResources"
-        message="The resource `R.xml.authenticator` appears to be unused"
-        errorLine1="&lt;account-authenticator"
-        errorLine2="^">
-        <location
-            file="src/debug/res/xml/authenticator.xml"
-            line="2"
-            column="1"/>
-    </issue>
 
     <issue
         id="UnusedResources"
