@@ -15,8 +15,9 @@ import androidx.compose.runtime.setValue
  * tray's X (back a step, or close on the root), the back gesture and the page transition. Create
  * with [rememberTrayFlow].
  *
- * A queued tray takes the current one's place in the same sheet when the current one closes, as
- * one person's invite gives way to the next.
+ * A queued tray takes the current one's place when the current one closes, as one person's invite
+ * gives way to the next. In a tray host the sheet slides off with the finished tray and back up
+ * with the next one ([TrayStack]).
  */
 @Stable
 class TrayFlow<Step : Any>(
@@ -70,7 +71,7 @@ class TrayFlow<Step : Any>(
         upcoming = upcoming + root
     }
 
-    /** Replaces the whole tray with a new one at [root], crossfading in the same sheet. */
+    /** Replaces the whole tray with a new one at [root]; in a tray host the sheet dismisses and presents it. */
     fun replace(root: Step) {
         direction = Direction.Forward
         generation += 1

@@ -11,6 +11,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -74,12 +82,15 @@ class TraySheetSceneTest {
 
     private var view: View? = null
 
-    private fun showTray(cardHeight: Dp = CardHeight) {
+    private fun showTray(
+        cardHeight: Dp = CardHeight,
+        card: @Composable () -> Unit = {
+            Box(Modifier.fillMaxWidth().height(cardHeight).background(Color.Gray).testTag(CardTag))
+        },
+    ) {
         backCount = 0
         val baseEntry = NavEntry<NavKey>(key = AppHome) { Box(Modifier.fillMaxSize()) }
-        val trayEntry = NavEntry<NavKey>(key = DemoTray) {
-            Box(Modifier.fillMaxWidth().height(cardHeight).background(Color.Gray).testTag(CardTag))
-        }
+        val trayEntry = NavEntry<NavKey>(key = DemoTray) { card() }
         val scene = ModalBottomSheetScene(
             key = DemoTray,
             previousEntries = listOf(baseEntry),
@@ -240,7 +251,81 @@ class TraySheetSceneTest {
         assertEquals(0, trayCardMaxHeight(100, 24, 300, 8))
     }
 
+    @Test
+    fun `a cycle takes the card off screen, swaps it while hidden, and brings the next one up`() {
+        var label by mutableStateOf("first")
+        var cardTop = Float.NaN
+        var topAtSwap = Float.NaN
+        var cycleDone = false
+        lateinit var startCycle: () -> Unit
+        showTray {
+            val cycle = assertNotNull(LocalTraySheetCycle.current)
+            // A tray mid-send holds the lock; the cycle is the tray's own close and runs through it.
+            val lock = LocalTraySheetDismissLock.current
+            val scope = rememberCoroutineScope()
+            startCycle = {
+                lock?.invoke(true)
+                scope.launch {
+                    cycle {
+                        topAtSwap = cardTop
+                        label = "second"
+                        lock?.invoke(false)
+                    }
+                    cycleDone = true
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(if (label == "first") CardHeight else NextCardHeight)
+                    .background(Color.Gray)
+                    .testTag(CardTag)
+                    .onGloballyPositioned { cardTop = it.positionInRoot().y },
+            ) { Text(label) }
+        }
+        val root = composeTestRule.onRoot().getBoundsInRoot()
+
+        composeTestRule.runOnIdle { startCycle() }
+        composeTestRule.waitUntil(5_000) { cycleDone }
+        composeTestRule.waitForIdle()
+
+        val rootBottomPx = with(composeTestRule.density) { root.bottom.toPx() }
+        assert(topAtSwap >= rootBottomPx - 1f) { "Swapped at top $topAtSwap, above the screen's bottom $rootBottomPx" }
+        val card = composeTestRule.onNodeWithTag(CardTag).getBoundsInRoot()
+        assertEquals(root.bottom, card.bottom)
+        assertEquals(NextCardHeight, card.bottom - card.top)
+        composeTestRule.onNodeWithText("second").assertExists()
+        assertEquals(0, backCount)
+    }
+
+    @Test
+    fun `a dismiss asked for mid-cycle neither pops the tray nor stops the next one coming up`() {
+        var cycleDone = false
+        lateinit var startCycle: () -> Unit
+        lateinit var dismiss: () -> Unit
+        showTray {
+            val cycle = assertNotNull(LocalTraySheetCycle.current)
+            dismiss = LocalBottomSheetDismissDispatcher.current
+            val scope = rememberCoroutineScope()
+            startCycle = { scope.launch { cycle {}; cycleDone = true } }
+            Box(Modifier.fillMaxWidth().height(CardHeight).background(Color.Gray).testTag(CardTag))
+        }
+        val root = composeTestRule.onRoot().getBoundsInRoot()
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.runOnIdle { startCycle() }
+        composeTestRule.mainClock.advanceTimeBy(48)
+        composeTestRule.runOnIdle { dismiss() }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitUntil(5_000) { cycleDone }
+        composeTestRule.waitForIdle()
+
+        assertEquals(0, backCount)
+        assertEquals(root.bottom, composeTestRule.onNodeWithTag(CardTag).getBoundsInRoot().bottom)
+    }
+
     private companion object {
         val CardHeight = 240.dp
+        val NextCardHeight = 320.dp
     }
 }

@@ -1,0 +1,138 @@
+package com.getcode.ui.components.tray
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import com.getcode.navigation.scenes.InWindowSheetState
+import com.getcode.navigation.scenes.InWindowTraySheet
+import com.getcode.navigation.scenes.rememberInWindowSheetState
+import com.getcode.theme.DesignSystem
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * A queued tray in an in-window sheet: the tray on screen slides off as a dismiss does, and only
+ * then does the next one slide up as an open does. The two are never on screen together.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w400dp-h800dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class TrayQueueSheetTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private var dismissals = 0
+
+    private fun showQueue() {
+        composeRule.setContent {
+            DesignSystem {
+                val state: InWindowSheetState = rememberInWindowSheetState()
+                InWindowTraySheet(state = state, onDismissRequest = { dismissals += 1 }) {
+                    val flow = rememberTrayFlow(root = "bob", upcoming = listOf("carol"))
+                    TrayStack(
+                        flow = flow,
+                        onClose = { state.dismiss() },
+                        actions = {
+                            listOf(
+                                TrayAction.swipe(
+                                    title = "Swipe to Invite",
+                                    testTag = SwipeTag,
+                                    action = {},
+                                    completion = { flow.finish { state.dismiss() } },
+                                ),
+                            )
+                        },
+                    ) { name ->
+                        TrayPage(title = "Invite @$name")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `a sent invite slides its tray off before the next one slides up`() {
+        showQueue()
+        val rootHeight = composeRule.onRoot().fetchSemanticsNode().size.height.toFloat()
+        val restingTop = topOf("Invite @bob")!!
+
+        composeRule.mainClock.autoAdvance = false
+        dragSwipeToEnd()
+
+        var lowestBobTop = restingTop
+        var carolFirstSeenAfterBobHidden: Boolean? = null
+        repeat(MaxFrames) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            val bob = topOf("Invite @bob")
+            val carol = topOf("Invite @carol")
+            if (bob != null && carol != null) fail("Both trays on screen at frame $frame")
+            if (bob != null) lowestBobTop = maxOf(lowestBobTop, bob)
+            if (carol != null && carolFirstSeenAfterBobHidden == null) {
+                carolFirstSeenAfterBobHidden = lowestBobTop >= rootHeight - 1f
+            }
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals(true, carolFirstSeenAfterBobHidden, "carol appeared before bob's sheet was hidden")
+        val carolTop = topOf("Invite @carol")
+        assertTrue(carolTop != null && carolTop < rootHeight, "carol's tray never presented")
+        assertEquals(restingTop, carolTop, 1f, "carol's tray should rest where bob's did")
+        assertEquals(0, dismissals)
+    }
+
+    @Test
+    fun `the last tray's X requests one dismissal after a queued tray took its place`() {
+        showQueue()
+
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Invite @carol").fetchSemanticsNode()
+        assertEquals(0, dismissals)
+
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, dismissals)
+    }
+
+    private fun topOf(text: String): Float? =
+        composeRule.onAllNodesWithText(text).fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
+
+    private fun dragSwipeToEnd() {
+        composeRule.onNodeWithTag(SwipeTag).performTouchInput {
+            val y = centerY
+            val startX = left + width * 0.1f
+            val endX = right - width * 0.05f
+            down(Offset(startX, y))
+            val steps = 10
+            for (i in 1..steps) {
+                advanceEventTime(16L)
+                moveTo(Offset(startX + (endX - startX) * (i / steps.toFloat()), y))
+            }
+            up()
+        }
+    }
+
+    private companion object {
+        const val SwipeTag = "tray_swipe"
+
+        /** Five seconds: the send's check hold, the slide off and the slide up, with room to spare. */
+        const val MaxFrames = 5_000 / 16
+    }
+}

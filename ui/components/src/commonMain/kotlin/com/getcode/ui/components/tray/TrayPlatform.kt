@@ -23,6 +23,15 @@ internal expect fun rememberTrayScreenReaderOn(): Boolean
 @Composable
 internal expect fun TrayDismissLockEffect(locked: Boolean)
 
+/**
+ * The enclosing tray sheet's cycle, or null when the tray is not in a sheet (desktop, a bare
+ * [TrayStack]). It slides the sheet off, runs `swap` while it is hidden, then slides it back up to
+ * the new content's height: the same dismiss and present a tray gets on its own. [TrayStack] runs
+ * it when a queued tray takes over from the one before.
+ */
+@Composable
+internal expect fun rememberTraySheetCycle(): (suspend (swap: () -> Unit) -> Unit)?
+
 /** Returns a callback that posts an accessibility announcement; no-op on desktop. */
 @Composable
 internal expect fun rememberTrayAnnouncer(): (String) -> Unit

@@ -18,11 +18,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +88,8 @@ import kotlin.math.roundToInt
  *
  * This is the card alone. Present it with a tray host: a route marked `TraySheet`, or
  * `InWindowTraySheet`. A page taller than the screen allows scrolls between the header and actions.
+ * When the flow moves on to a queued tray, the host's sheet slides off with the finished tray and
+ * slides back up with the next one, as if each had been opened on its own.
  *
  * TalkBack names the card by the step's title (the header's, else the page's), and moves to that
  * title when the tray appears and on each change of step.
@@ -101,9 +105,59 @@ fun <Step : Any> TrayStack(
     style: TrayStyle = TrayStyle.Standard,
     page: @Composable (Step) -> Unit,
 ) {
+    val cycle = rememberTraySheetCycle()
+    if (cycle == null) {
+        // No sheet to take down: a queued tray takes the old one's place in the card.
+        TrayStackContent(
+            flow = flow, generation = flow.generation, step = flow.current, onClose = onClose,
+            actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
+            style = style, page = page,
+        )
+        return
+    }
+
+    // In a sheet, a queued tray is a new tray: the sheet slides off with the one that finished, and
+    // slides back up with the next. The flow has already moved on, so the outgoing tray's last step
+    // stays on screen until the sheet is down.
+    var presentedGeneration by remember { mutableIntStateOf(flow.generation) }
+    val lastPresented = remember { LastPresentedStep(flow.current) }
+    val advancing = flow.generation != presentedGeneration
+    val step = if (advancing) lastPresented.step else flow.current
+    SideEffect { if (!advancing) lastPresented.step = flow.current }
+
+    LaunchedEffect(flow.generation) {
+        if (flow.generation != presentedGeneration) {
+            cycle { presentedGeneration = flow.generation }
+        }
+    }
+
+    // Keyed so the next tray starts fresh: its own height, page and X, with nothing carried over
+    // from the tray before it.
+    key(presentedGeneration) {
+        TrayStackContent(
+            flow = flow, generation = presentedGeneration, step = step, onClose = onClose,
+            actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
+            style = style, page = page,
+        )
+    }
+}
+
+private class LastPresentedStep<Step : Any>(var step: Step)
+
+@Composable
+private fun <Step : Any> TrayStackContent(
+    flow: TrayFlow<Step>,
+    generation: Int,
+    step: Step,
+    onClose: (() -> Unit)?,
+    actions: (Step) -> List<TrayAction>,
+    modifier: Modifier,
+    icon: (Step) -> TrayIcon?,
+    headerTitle: (Step) -> String?,
+    style: TrayStyle,
+    page: @Composable (Step) -> Unit,
+) {
     val reducesMotion = rememberTrayReducesMotion()
-    val step = flow.current
-    val generation = flow.generation
     val stepIdentity = TrayStepIdentity(generation = generation, step = step)
     val stepActions = actions(step)
     val header = HeaderContent(generation = generation, icon = icon(step), title = headerTitle(step))

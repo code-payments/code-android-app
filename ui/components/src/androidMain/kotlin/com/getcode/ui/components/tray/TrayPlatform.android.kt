@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import com.getcode.navigation.scenes.LocalTraySheetCycle
 import com.getcode.navigation.scenes.LocalTraySheetDismissLock
 import com.getcode.ui.components.SlideToConfirm
 import com.getcode.ui.components.SwipeCommit
@@ -52,6 +53,10 @@ internal actual fun TrayDismissLockEffect(locked: Boolean) {
     }
     BackHandler(enabled = locked) { /* Block system back while a swipe send is in flight. */ }
 }
+
+@Composable
+internal actual fun rememberTraySheetCycle(): (suspend (swap: () -> Unit) -> Unit)? =
+    LocalTraySheetCycle.current
 
 @Composable
 internal actual fun rememberTrayAnnouncer(): (String) -> Unit {

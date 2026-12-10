@@ -40,6 +40,15 @@ import androidx.compose.ui.unit.dp
 val LocalTraySheetDismissLock = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
 
 /**
+ * Takes a tray's host sheet down and brings it back up around a change of tray, as a queued tray
+ * taking the current one's place does: the sheet slides down as a dismiss does, `swap` runs once it
+ * is hidden, and the sheet slides up to the new card as an open does. Returns when the sheet has
+ * settled. Nothing reaches the sheet meanwhile and no dismissal is requested. Provided by
+ * `InWindowTraySheet` and tray-backed `ModalBottomSheetSceneStrategy` entries.
+ */
+val LocalTraySheetCycle = staticCompositionLocalOf<(suspend (swap: () -> Unit) -> Unit)?> { null }
+
+/**
  * Where a tray's card sits on its sheet. `ui/components`'s `TrayMetrics` holds the same values (its
  * conformance test checks them); this module can't see it.
  */

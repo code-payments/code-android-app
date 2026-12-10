@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
@@ -194,11 +195,16 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                 if (overflows) contentOverflows = true
             } }
 
+            // True while a tray's queue takes the sheet down and back up for its next tray (see
+            // [LocalTraySheetCycle]): the stop at Hidden is no dismissal, and nothing reaches the
+            // sheet until it is back up.
+            var trayCycling by remember { mutableStateOf(false) }
+
             val sheetState = rememberBottomSheetState(
                 initialDetent = SheetDetent.Hidden,
                 detents = listOf(SheetDetent.Hidden, restingDetent),
                 confirmDetentChange = { detent ->
-                    detent != SheetDetent.Hidden || allowDismiss
+                    detent != SheetDetent.Hidden || allowDismiss || trayCycling
                 },
             )
 
@@ -252,8 +258,9 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                 snapshotFlow { sheetState.targetDetent }.first { it != SheetDetent.Hidden }
                 // Settled, not merely targeted: mid-drag the target flips to Hidden and back as the
                 // finger crosses the dismiss threshold.
-                snapshotFlow { sheetState.isIdle && sheetState.currentDetent == SheetDetent.Hidden }
-                    .first { it }
+                snapshotFlow {
+                    sheetState.isIdle && sheetState.currentDetent == SheetDetent.Hidden && !trayCycling
+                }.first { it }
                 finishDismiss()
             }
 
@@ -266,8 +273,25 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                 { (sheetHeightPx - sheetState.offset).coerceAtLeast(0f) }
             }
 
+            val cycleTray: suspend (() -> Unit) -> Unit = remember(sheetState, restingDetent) {
+                { swap ->
+                    trayCycling = true
+                    try {
+                        sheetState.animateTo(SheetDetent.Hidden)
+                        swap()
+                        // Let the next tray compose and record its height before the sheet rises to it.
+                        withFrameNanos { }
+                        sheetState.animateTo(restingDetent)
+                    } finally {
+                        trayCycling = false
+                    }
+                }
+            }
+
             val dismiss = { hide: Boolean ->
-                if (hide && sheetState.currentDetent != SheetDetent.Hidden) {
+                if (trayCycling) {
+                    // Between one queued tray and the next; the cycle owns the sheet.
+                } else if (hide && sheetState.currentDetent != SheetDetent.Hidden) {
                     // A close in flight is committed (see the shield over the sheet), so a second
                     // tap adds nothing and a catch can't cut it short.
                     if (!closing) {
@@ -413,6 +437,7 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                                         LocalBottomSheetDismissDispatcher provides { dismiss(true) },
                                         LocalSheetNavigator provides navigator,
                                         LocalTraySheetDismissLock provides setTrayDismissLocked,
+                                        LocalTraySheetCycle provides cycleTray,
                                     ) {
                                         entry.Content()
                                     }
@@ -461,7 +486,7 @@ internal class ModalBottomSheetScene<T : Any> constructor(
                     }
                     // A close in flight is committed. The sheet settles wherever a touch lets go
                     // of it, drag or not, so while it slides down nothing reaches it.
-                    if (closing) Box(Modifier.fillMaxSize().modalScrim(onTap = null))
+                    if (closing || trayCycling) Box(Modifier.fillMaxSize().modalScrim(onTap = null))
                 }
             }
         } // end key(key)

@@ -27,6 +27,9 @@ internal actual fun rememberTrayScreenReaderOn(): Boolean = false
 internal actual fun TrayDismissLockEffect(locked: Boolean) = Unit
 
 @Composable
+internal actual fun rememberTraySheetCycle(): (suspend (swap: () -> Unit) -> Unit)? = null
+
+@Composable
 internal actual fun rememberTrayAnnouncer(): (String) -> Unit = {}
 
 @Composable
