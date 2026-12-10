@@ -10,6 +10,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.getcode.manager.BottomBarAction
@@ -19,11 +22,15 @@ import com.getcode.theme.CodeTheme
  * A card row for a [com.getcode.manager.BottomBarManager] sheet: title, subtitle and a trailing
  * icon. The Add Money method picker is built from these, and so is any sheet that offers a choice
  * of money actions the same way.
+ *
+ * [darkIconRes] replaces [iconRes] when [CodeTheme.colors] is dark, for an untinted brand mark that
+ * ships separate light- and dark-background variants.
  */
 fun bottomBarCardAction(
     title: String,
     subtitle: String,
     @DrawableRes iconRes: Int,
+    @DrawableRes darkIconRes: Int? = null,
     tintIcon: Boolean = true,
     testTag: String? = null,
     onClick: () -> Unit,
@@ -58,11 +65,20 @@ fun bottomBarCardAction(
             )
         } else {
             // Brand mark (Google Pay) — keep its own colours; constrain height, let width wrap.
+            // The app's appearance comes from CodeTheme, not night resource qualifiers, so pick the
+            // variant here.
+            val markRes = darkIconRes?.takeIf { CodeTheme.colors.isDark } ?: iconRes
             Image(
-                modifier = Modifier.height(28.dp),
-                painter = painterResource(iconRes),
+                modifier = Modifier
+                    .height(28.dp)
+                    .semantics { drawableRes = markRes },
+                painter = painterResource(markRes),
                 contentDescription = null,
             )
         }
     },
 )
+
+/** The drawable a card's brand mark draws, so tests can tell the light and dark marks apart. */
+internal val DrawableResKey = SemanticsPropertyKey<Int>("DrawableRes")
+internal var SemanticsPropertyReceiver.drawableRes by DrawableResKey

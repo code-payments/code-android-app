@@ -26,7 +26,8 @@ internal fun purchaseOptions(
             bottomBarCardAction(
                 title = resources.getString(R.string.label_debitCard),
                 subtitle = resources.getString(R.string.subtitle_depositDebitCard),
-                iconRes = R.drawable.ic_google_pay_brand_mark,
+                iconRes = R.drawable.ic_google_pay,
+                darkIconRes = R.drawable.ic_google_pay_brand_mark,
                 tintIcon = false,
                 testTag = "purchase_method_coinbase",
                 onClick = { onClick(PurchaseMethod.CoinbaseOnRamp) },
