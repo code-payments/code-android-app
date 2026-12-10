@@ -6,6 +6,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,6 +18,7 @@ import com.flipcash.app.core.AppRoute
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.rememberDynamicAccent
+import com.getcode.ui.components.CircularIconButtonDefaults
 import com.getcode.ui.components.TabTopAppBar
 
 /**
@@ -40,13 +43,14 @@ internal fun MoneyTitleBar(
         fallbackAccent = CodeTheme.colors.badgeFocus,
         fallbackOnAccent = CodeTheme.colors.onAction,
     )
+    val ring = CodeTheme.dimens.thickBorder
     TabTopAppBar(
         actions = {
             Box(
                 modifier = Modifier
                     // Add's 48dp target, so the avatar takes the place Add has on the Groups tab
                     // and takes taps across all of it.
-                    .size(MoneyAvatarTarget)
+                    .size(LocalMinimumInteractiveComponentSize.current)
                     .clip(CircleShape)
                     // A null onLongClick would turn a hold into a slow tap that opens You, so a
                     // closed gate still takes the long press and drops it, with the haptic
@@ -57,10 +61,11 @@ internal fun MoneyTitleBar(
                         onClick = { dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Tabs.Menu)) },
                     )
                     .testTag("money_profile")
-                    // The ring is drawn on Add's 40dp circle, inside the 48dp target.
-                    .padding((MoneyAvatarTarget - MoneyAvatarOuter) / 2)
-                    .border(MoneyAvatarRing, accent, CircleShape)
-                    .padding(MoneyAvatarRing + MoneyAvatarGap)
+                    // The ring is drawn on Add's 40dp circle, centred in the 48dp target.
+                    .wrapContentSize()
+                    .size(CircularIconButtonDefaults.ButtonSize)
+                    .border(ring, accent, CircleShape)
+                    .padding(ring + MoneyAvatarGap)
                     .clip(CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
@@ -70,9 +75,6 @@ internal fun MoneyTitleBar(
     )
 }
 
-private val MoneyAvatarTarget = 48.dp
-
-// Add's circle: ring, gap and photo together (2 + 2 + 32 + 2 + 2).
-private val MoneyAvatarOuter = 40.dp
-private val MoneyAvatarRing = 2.dp
+// Between the ring and the photo. Add's 40dp circle holds ring, gap and photo (2 + 2 + 32 + 2 + 2).
+// The theme has no 2dp spacing step, so this stays a literal.
 private val MoneyAvatarGap = 2.dp
