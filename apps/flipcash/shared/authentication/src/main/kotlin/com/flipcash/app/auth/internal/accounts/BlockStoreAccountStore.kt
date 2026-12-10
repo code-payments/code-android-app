@@ -39,9 +39,10 @@ internal class BlockStoreAccountStore(
         } else {
             records.map { record ->
                 if (record.entropy == entropy) {
-                    // Later than the removal it undoes, even with the clock set back, so a store
-                    // that still holds the removal cannot outweigh this sign-in in a merge.
-                    val lastSeen = maxOf(now, record.deletionDate?.plus(1) ?: now)
+                    // Never earlier than the last sign-in, and later than the removal it undoes,
+                    // even with the clock set back, so a store that still holds an older removal
+                    // cannot outweigh this sign-in in a merge.
+                    val lastSeen = maxOf(now, record.lastSeen, record.deletionDate?.plus(1) ?: now)
                     record.copy(lastSeen = lastSeen, deletionDate = null)
                 } else {
                     record

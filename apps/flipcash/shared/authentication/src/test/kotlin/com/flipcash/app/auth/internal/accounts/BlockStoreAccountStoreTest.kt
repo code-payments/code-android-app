@@ -333,4 +333,24 @@ class BlockStoreAccountStoreTest {
 
         assertEquals(listOf(entropy(1)), mirrored(blockStore, systemAccount).all().map { it.entropy })
     }
+
+    /** A sign-in after the clock went back must not date before an older removal one store holds. */
+    @Test
+    fun `a sign-in with the clock set back keeps outweighing a removal one store missed`() = runTest {
+        var now = 1_000L
+        val blockStore = FakeBlockStoreBytes()
+        val systemAccount = FakeBlockStoreBytes()
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+        now = 5_000L
+        mirrored(blockStore, systemAccount) { now }.setDeleted(entropy(1), deleted = true)
+
+        systemAccount.canWrite = false
+        now = 6_000L
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+        now = 2_000L
+        mirrored(blockStore, systemAccount) { now }.upsert(entropy(1))
+        systemAccount.canWrite = true
+
+        assertEquals(listOf(entropy(1)), mirrored(blockStore, systemAccount).all().map { it.entropy })
+    }
 }
