@@ -14,12 +14,18 @@ import com.flipcash.app.tipping.internal.components.ChatSelectionTopBar
 import com.flipcash.app.tipping.internal.components.SelectionArchiveAction
 import com.flipcash.services.models.chat.ChatId
 import org.jetbrains.compose.resources.getPluralString
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.SnackbarResult
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.analytics.GroupType
@@ -192,14 +198,24 @@ internal fun ChatsAddAction() {
         fallbackAccent = CodeTheme.colors.badgeFocus,
         fallbackOnAccent = CodeTheme.colors.onAction,
     )
-    AppBarDefaults.Add(
-        containerColor = accent,
-        contentColor = onAccent,
+    // Match Money's 44dp avatar ring and iOS's 44pt Add circle, centred in M3's 48dp slot so both
+    // tab bar actions share one footprint and centre point across tab crossfades.
+    Box(
+        modifier = Modifier.size(LocalMinimumInteractiveComponentSize.current),
+        contentAlignment = Alignment.Center,
     ) {
-        analytics.track(GroupEvents.newOpened(GroupType.PRIVATE))
-        navigator.push(AppRoute.Messaging.NewGroup(isPrivate = true))
+        AppBarDefaults.Add(
+            modifier = Modifier.size(ChatsAddCircleSize),
+            containerColor = accent,
+            contentColor = onAccent,
+        ) {
+            analytics.track(GroupEvents.newOpened(GroupType.PRIVATE))
+            navigator.push(AppRoute.Messaging.NewGroup(isPrivate = true))
+        }
     }
 }
+
+private val ChatsAddCircleSize = 44.dp
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
