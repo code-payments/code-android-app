@@ -122,10 +122,17 @@ fun <Step : Any> TrayStack(
     // stays on screen until the sheet is down.
     val handOff = remember { TrayHandOff(presentedGeneration = flow.generation) }
     val presentedGeneration = handOff.presentedGeneration
-    val lastPresented = remember { LastPresentedStep(flow.current) }
+    val lastPresented = remember { LastPresentedStep(flow.current, flow.canGoBack) }
     val advancing = flow.generation != presentedGeneration
     val step = if (advancing) lastPresented.step else flow.current
-    SideEffect { if (!advancing) lastPresented.step = flow.current }
+    // The X and back act on the tray on screen, which a send may hold after the flow moved on.
+    val canGoBack = if (advancing) lastPresented.canGoBack else flow.canGoBack
+    SideEffect {
+        if (!advancing) {
+            lastPresented.step = flow.current
+            lastPresented.canGoBack = flow.canGoBack
+        }
+    }
 
     LaunchedEffect(flow.generation) { handOff.advance(flow, cycle) }
 
@@ -134,14 +141,14 @@ fun <Step : Any> TrayStack(
     key(presentedGeneration) {
         TrayStackContent(
             generation = presentedGeneration, step = step,
-            canGoBack = flow.canGoBack, close = { handOff.close(flow, it) }, onClose = onClose,
+            canGoBack = canGoBack, close = { handOff.close(flow, it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
             style = style, page = page, onSendHoldsTrayChanged = { handOff.isHeldBySend = it },
         )
     }
 }
 
-private class LastPresentedStep<Step : Any>(var step: Step)
+private class LastPresentedStep<Step : Any>(var step: Step, var canGoBack: Boolean)
 
 @Composable
 private fun <Step : Any> TrayStackContent(

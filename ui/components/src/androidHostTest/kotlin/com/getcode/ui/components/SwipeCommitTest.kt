@@ -15,6 +15,7 @@ class SwipeCommitTest {
         val events = mutableListOf<String>()
         val washedDuringHold = mutableListOf<Boolean>()
         val phaseDuringHold = mutableListOf<SwipeCommit.Phase>()
+        val holdsTrayDuringHold = mutableListOf<Boolean>()
         lateinit var commit: SwipeCommit
         var sleepError: Throwable? = null
 
@@ -23,6 +24,7 @@ class SwipeCommitTest {
                 events.add("hold $millis")
                 washedDuringHold.add(commit.isWashed)
                 phaseDuringHold.add(commit.phase)
+                holdsTrayDuringHold.add(commit.holdsTray)
                 sleepError?.let { throw it }
             }
             commit = c
@@ -144,5 +146,51 @@ class SwipeCommitTest {
 
         assertFalse(commit.offersRetry)
         assertEquals(1, commit.failures)
+    }
+
+    @Test
+    fun `a send holds its tray only until its action returns, so its completion can move the tray on`() = runTest {
+        val recorder = Recorder()
+        val commit = recorder.makeCommit()
+        var heldDuringAction = false
+        var heldDuringCompletion = true
+
+        commit.send(
+            retries = false,
+            action = { heldDuringAction = commit.holdsTray },
+            completion = { heldDuringCompletion = commit.holdsTray },
+        )
+
+        assertTrue(heldDuringAction)
+        assertFalse(heldDuringCompletion)
+        assertFalse(commit.holdsTray)
+    }
+
+    @Test
+    fun `with a retry, a failed send holds its tray until a send succeeds`() = runTest {
+        assertFailureHoldsTrayUntilSuccess(retries = true, phaseDuringFailure = SwipeCommit.Phase.Normal)
+    }
+
+    @Test
+    fun `without a retry, a failed send holds its tray through the cross and after, until a send succeeds`() = runTest {
+        assertFailureHoldsTrayUntilSuccess(retries = false, phaseDuringFailure = SwipeCommit.Phase.Failure)
+    }
+
+    private suspend fun assertFailureHoldsTrayUntilSuccess(retries: Boolean, phaseDuringFailure: SwipeCommit.Phase) {
+        val recorder = Recorder()
+        val commit = recorder.makeCommit()
+        var heldDuringCompletion = true
+
+        commit.send(retries = retries, action = { throw SwipeControlFailure() }, completion = null)
+        assertEquals(listOf(phaseDuringFailure), recorder.phaseDuringHold)
+        assertEquals(listOf(true), recorder.holdsTrayDuringHold, "the failure's hold let the tray go")
+        assertEquals(SwipeCommit.Phase.Normal, commit.phase)
+        assertTrue(commit.holdsTray, "a failed send let its tray go once the thumb was back at rest")
+
+        recorder.holdsTrayDuringHold.clear()
+        commit.send(retries = retries, action = {}, completion = { heldDuringCompletion = commit.holdsTray })
+        assertEquals(listOf(false, false), recorder.holdsTrayDuringHold, "the check held the tray")
+        assertFalse(heldDuringCompletion)
+        assertFalse(commit.holdsTray)
     }
 }
