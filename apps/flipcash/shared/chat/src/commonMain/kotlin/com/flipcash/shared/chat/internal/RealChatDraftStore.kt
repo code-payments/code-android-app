@@ -12,8 +12,11 @@ import com.getcode.utils.TraceType
 import com.getcode.utils.hexEncodedString
 import com.getcode.utils.trace
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -42,6 +45,11 @@ class RealChatDraftStore internal constructor(
     // either would be cancelled at exactly the moment it matters.
     private val scope = CoroutineScope(dispatchers.IO + SupervisorJob())
 
+    // Every write takes this lock. kotlinx's Mutex hands it out in the order it was asked for, so
+    // writes land in call order and the last one asked for is the one left on disk: a flush from a
+    // closing chat can't overwrite the empty draft a send saved after it.
+    private val writes = Mutex()
+
     override suspend fun load(chatId: ChatId): ChatDraft? {
         val record = dataSource.get(chatId.hex) ?: return null
         return ChatDraft(
@@ -52,30 +60,47 @@ class RealChatDraftStore internal constructor(
     }
 
     override suspend fun save(chatId: ChatId, snapshot: ChatDraftSnapshot) {
-        if (snapshot.isEmpty) {
-            dataSource.delete(chatId.hex)
-            return
-        }
-        dataSource.upsert(
-            ChatDraftRecord(
-                chatIdHex = chatId.hex,
-                text = snapshot.text,
-                replyTargetJson = snapshot.replyTarget?.let { json.encodeToString(it) },
-                savedAt = now(),
-            )
-        )
+        writes.withLock { write(chatId.hex, snapshot) }
     }
 
     override fun saveInBackground(chatId: ChatId, snapshot: ChatDraftSnapshot) {
-        scope.launch { save(chatId, snapshot) }
+        // Undispatched so the lock is requested now, in call order, and not whenever the IO
+        // dispatcher gets to this coroutine.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            writes.withLock { write(chatId.hex, snapshot) }
+        }
     }
 
     override suspend fun clear(chatId: ChatId) {
-        dataSource.delete(chatId.hex)
+        writes.withLock { dataSource.delete(chatId.hex) }
     }
 
     override suspend fun clearAll() {
-        dataSource.clear()
+        writes.withLock { dataSource.clear() }
+    }
+
+    /**
+     * Writes [snapshot] unless the row already holds it. The check reads the row rather than
+     * remembering past writes: the database is per-account and drafts outlive a logout, so a memory
+     * of what was written could belong to another account's file. A read costs less than a write,
+     * which also wakes everything observing the table.
+     */
+    private suspend fun write(hex: String, snapshot: ChatDraftSnapshot) {
+        val replyTargetJson = snapshot.replyTarget?.let { json.encodeToString(it) }
+        val stored = dataSource.get(hex)
+        if (snapshot.isEmpty) {
+            if (stored != null) dataSource.delete(hex)
+            return
+        }
+        if (stored?.text == snapshot.text && stored.replyTargetJson == replyTargetJson) return
+        dataSource.upsert(
+            ChatDraftRecord(
+                chatIdHex = hex,
+                text = snapshot.text,
+                replyTargetJson = replyTargetJson,
+                savedAt = now(),
+            )
+        )
     }
 
     /**
