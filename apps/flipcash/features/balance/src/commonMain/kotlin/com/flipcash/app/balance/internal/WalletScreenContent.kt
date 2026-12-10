@@ -303,7 +303,7 @@ private fun WalletBody(
                     // the server, and an established account must not be told it has no activity.
                     showEmpty = balanceState.feedSyncState != FeedSyncState.Unknown,
                     modifier = Modifier
-                        .padding(top = grid.x6)
+                        .padding(top = MoneyActionsToActivityGap)
                         .testTag("money_activity"),
                     onItemClick = { item ->
                         dispatchEvent(WalletViewModel.Event.OpenTransaction(item))
@@ -531,19 +531,26 @@ private fun MoneyHeader(
         BalanceHeader(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = MoneyTitleToBalanceGap)
                 .graphicsLayer { alpha = balanceAlpha() }
                 .testTag("money_balance"),
             balance = balance,
             appreciation = null,
-            // The count's own x1 padding is part of the gap under the balance, so the balance adds
-            // only the rest of BalanceToCountGap.
-            bottomPadding = BalanceToCountGap - CodeTheme.dimens.grid.x1,
+            topPadding = 0.dp,
+            bottomPadding = 0.dp,
             showCurrency = false,
         ) {
             dispatchEvent(WalletViewModel.Event.OpenCurrencySelection)
         }
 
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                // The count's own x1 padding is part of the gap under the balance, so add only
+                // the rest of BalanceToCountGap.
+                .padding(top = (BalanceToCountGap - CodeTheme.dimens.grid.x1).coerceAtLeast(0.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Row(
                 modifier = Modifier
                     .testTag("money_currencies")
@@ -573,8 +580,9 @@ private fun MoneyHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = CodeTheme.dimens.grid.x6),
-            horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
+                // The count row's own bottom x1 padding already sits above this, so add only the rest.
+                .padding(top = (MoneyCountToActionsGap - CodeTheme.dimens.grid.x1).coerceAtLeast(0.dp)),
+            horizontalArrangement = Arrangement.spacedBy(MoneyActionsGap),
         ) {
             MoneyActionButton(
                 text = stringResource(Res.string.action_addMoney),
@@ -665,12 +673,24 @@ private fun LazyItemScope.StretchLastToList(
  */
 private val ArrivalRetention = 1500.milliseconds
 
+/** From the bottom of the Money title row to the top of the balance, matching iOS's 64 pt. */
+private val MoneyTitleToBalanceGap = 64.dp
+
 /**
  * From the bottom of the Money tab's balance to the top of the "N currencies" text. A fixed size
  * rather than a grid step: the grid's x1 is 2.5 dp on a compact width and 5 dp on a normal one, and
  * this gap is 10 at every width, as on iOS.
  */
 private val BalanceToCountGap = 10.dp
+
+/** From the bottom of the "N currencies" label to the Add Money / Withdraw buttons, matching iOS's 40 pt. */
+private val MoneyCountToActionsGap = 40.dp
+
+/** Between Add Money and Withdraw, matching iOS's `Metrics.buttonGap` (12 pt). */
+private val MoneyActionsGap = 12.dp
+
+/** From the Add Money / Withdraw buttons to Recent Activity, matching iOS's 44 pt. */
+private val MoneyActionsToActivityGap = 44.dp
 
 /** The visible gap from the last Recent Activity row's content to the See More button below it. */
 private val SEE_MORE_GAP = 16.dp
