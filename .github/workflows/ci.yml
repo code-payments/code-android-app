@@ -400,15 +400,29 @@ jobs:
           mixpanel-api-key: ${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}
           coinbase-onramp-api-key: ${{ secrets.COINBASE_ONRAMP_API_KEY }}
 
+      # Passes the committed contributors.keystore via android.injected.signing.* so AGP configures
+      # the same signing-present variant inputs as build-release (without exposing release keys or
+      # running signReleaseBundle). AGP hashes whether signing props are configured into
+      # processReleaseResources and minifyReleaseWithR8 — not the keystore contents — so this
+      # makes build-release hit FROM-CACHE on R8 and L8.
       - name: Warm release compile, R8, and native caches
-        run: >-
-          ./gradlew
-          -Dorg.gradle.jvmargs="-Xmx8g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true"
-          "-Pkotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g"
-          :apps:flipcash:app:minifyReleaseWithR8
-          :apps:flipcash:app:l8DexDesugarLibRelease
-          :apps:flipcash:app:mergeReleaseNativeLibs
-          :apps:flipcash:app:compileReleaseArtProfile
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE=$(grep '^KEYSTORE_FILE=' contributors.properties | cut -d= -f2-)
+          KEYSTORE_PASS=$(grep '^KEYSTORE_PASS=' contributors.properties | cut -d= -f2-)
+          KEY_ALIAS=$(grep '^KEY_ALIAS=' contributors.properties | cut -d= -f2-)
+          KEY_PASS=$(grep '^KEY_PASS=' contributors.properties | cut -d= -f2-)
+          ./gradlew \
+            -Dorg.gradle.jvmargs="-Xmx8g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true" \
+            "-Pkotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g" \
+            "-Pandroid.injected.signing.store.file=${GITHUB_WORKSPACE}/${KEYSTORE_FILE}" \
+            "-Pandroid.injected.signing.store.password=${KEYSTORE_PASS}" \
+            "-Pandroid.injected.signing.key.alias=${KEY_ALIAS}" \
+            "-Pandroid.injected.signing.key.password=${KEY_PASS}" \
+            :apps:flipcash:app:minifyReleaseWithR8 \
+            :apps:flipcash:app:l8DexDesugarLibRelease \
+            :apps:flipcash:app:mergeReleaseNativeLibs \
+            :apps:flipcash:app:compileReleaseArtProfile
 
       - name: Collect release build-cache delta
         run: bash scripts/ci/release-cache-collect.sh
