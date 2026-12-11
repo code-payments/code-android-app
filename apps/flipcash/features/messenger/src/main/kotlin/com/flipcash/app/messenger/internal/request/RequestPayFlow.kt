@@ -147,6 +147,8 @@ internal class RequestPayFlow(
          * own currency, not the wallet's selected one (group-collections spec, "Funding a payment").
          */
         val funding: Boolean = false,
+        /** Whether the open sheet pays a 1:1 DM request (whole amounts drop ".00" to match the card). */
+        val isDm: Boolean = false,
         /**
          * "Finishing Payment" in the sheet, in place of its content: a top-up has been charged and
          * its Dollars are landing, then the payment runs (frames 1.3, 4.4, 7.5, 8.4). Every write
@@ -387,6 +389,7 @@ internal class RequestPayFlow(
                     amount = found.amount,
                     creator = found.request.creator,
                     funding = false,
+                    isDm = found.request.isDm,
                     direct = false,
                 )
             }
@@ -420,6 +423,7 @@ internal class RequestPayFlow(
                         amount = found.amount,
                         creator = found.request.creator,
                         funding = true,
+                        isDm = found.request.isDm,
                         paymentMethod = method,
                     )
                 }
@@ -439,6 +443,7 @@ internal class RequestPayFlow(
                 amount = found.amount,
                 creator = found.request.creator,
                 funding = true,
+                isDm = found.request.isDm,
             )
         }
         when {
@@ -1070,6 +1075,7 @@ internal class RequestPayFlow(
                 amount = null,
                 creator = null,
                 funding = false,
+                isDm = false,
                 finishing = false,
                 direct = false,
                 paymentMethod = null,

@@ -13,6 +13,10 @@ import com.flipcash.services.models.paymentrequest.dmPaid
 import com.flipcash.services.models.chat.ChatType
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -101,5 +105,27 @@ class DmRequestTest {
         assertEquals("Sam", counterpartFirstName("  Sam ", fallbackName = "Flipcash User"))
         assertEquals("Flipcash", counterpartFirstName("", fallbackName = "Flipcash User"))
         assertEquals("Flipcash", counterpartFirstName(null, fallbackName = "Flipcash User"))
+    }
+
+    @Test
+    fun `paid payers stay held while the pay sheet is open and catch up once it closes`() = runTest {
+        val live = MutableStateFlow<List<String>>(emptyList())
+        val sheetOpen = MutableStateFlow(false)
+        val emissions = mutableListOf<List<String>>()
+
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+            heldWhilePaySheetOpen(live, sheetOpen, emptyList()).collect { emissions += it }
+        }
+
+        // Open the pay sheet, then simulate a live stream update arriving while the swipe spins.
+        sheetOpen.value = true
+        live.value = listOf("You")
+        assertEquals(listOf(emptyList()), emissions)
+
+        // Closing the sheet after the success hold releases the live paid list.
+        sheetOpen.value = false
+        assertEquals(listOf(emptyList(), listOf("You")), emissions)
+
+        job.cancel()
     }
 }

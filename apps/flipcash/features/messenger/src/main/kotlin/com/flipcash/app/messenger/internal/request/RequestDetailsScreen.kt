@@ -181,16 +181,24 @@ internal fun RequestDetailsScreen(
         },
         bottomBar = {
             val each = collection?.let {
-                payableCollectionAmount(it, viewerId, now, state.callerPaid, paidPayers, state.nothingToPay)
+                payableCollectionAmount(
+                    it,
+                    viewerId,
+                    now,
+                    callerPaid = state.callerPaid && !pay.open,
+                    paid = paidPayers,
+                    nothingToPay = state.nothingToPay,
+                )
             }
             if (each != null) {
+                val payAmount = if (collection.isDm) each.requestText() else each.inDisplayCurrency().collectionText()
                 CollectionPayButton(
                     // With no balance to fund it, the button is the top-up: "Pay $10.00" when the
                     // top-up is the amount (frame 1.1), "Add $5.00 and Pay $2.00" over Google Pay's
                     // minimum (2.1). It spins while Google Pay is up, and under the pay sheet's
                     // "Finishing Payment" once the top-up is charged (1.3).
                     text = directPay?.button
-                        ?: stringResource(R.string.action_payShare, each.inDisplayCurrency().collectionText()),
+                        ?: stringResource(R.string.action_payShare, payAmount),
                     footnote = directPay?.footnote,
                     isLoading = pay.preparing || (pay.direct && !pay.progress.isIdle),
                     onClick = viewModel::payTapped,
@@ -429,7 +437,7 @@ private fun CollectionDetailsContent(
             RequestedBy(request, members[request.creator], viewerId)
             Text(
                 text = if (total == null) {
-                    each.inDisplayCurrency().collectionText()
+                    each.requestText()
                 } else {
                     stringResource(
                         R.string.label_collectionHeader,
@@ -456,7 +464,9 @@ private fun CollectionDetailsContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(R.string.label_requestNoPayments),
+                    text = stringResource(
+                        if (request.isDm) R.string.label_dmRequest_notPaid else R.string.label_requestNoPayments,
+                    ),
                     style = CodeTheme.typography.textMedium,
                     color = CodeTheme.colors.textSecondary,
                     modifier = Modifier.testTag("request_details_no_payments"),
@@ -469,11 +479,12 @@ private fun CollectionDetailsContent(
             contentPadding = PaddingValues(bottom = CodeTheme.dimens.grid.x4),
         ) {
             items(paid, key = { it.userId }) { payer ->
+                val paidAmount = payer.amountPaid(collection.currency)
                 ShareRow(
                     member = members[payer.userId],
                     isViewer = payer.userId == viewerId,
                     paid = true,
-                    amount = payer.amountPaid(collection.currency).inDisplayCurrency().collectionText(),
+                    amount = if (request.isDm) paidAmount.requestText() else paidAmount.inDisplayCurrency().collectionText(),
                     requestOpen = request.isOpen(now),
                     onClick = null,
                 )
@@ -525,7 +536,7 @@ private fun ShareRow(
                         else -> stringResource(R.string.label_shareUnpaidEnded)
                     },
                     style = CodeTheme.typography.textSmall,
-                    color = if (state == 2) CodeTheme.colors.success else CodeTheme.colors.textSecondary,
+                    color = if (state == 2) CodeTheme.colors.textSuccess else CodeTheme.colors.textSecondary,
                 )
             }
         }

@@ -51,10 +51,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -161,11 +164,6 @@ internal class RequestDetailsViewModel @Inject constructor(
         all[s.chatId].orEmpty().associateBy { it.userId }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /** A collection's paid payers, newest first (`GetPayers` PAID); empty for a split or until loaded. */
-    val paidPayers: StateFlow<List<Payer>> = combine(_state, requests.payers) { s, all ->
-        s.requestId?.let { all[it]?.payers }.orEmpty()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     val token: StateFlow<Token?> get() = payFlow.token
 
     init {
@@ -254,6 +252,19 @@ internal class RequestDetailsViewModel @Inject constructor(
     }
 
     val pay: StateFlow<RequestPayFlow.State> = payFlow.state
+
+    /**
+     * A collection's paid payers, newest first (`GetPayers` PAID); empty for a split or until
+     * loaded. Held at its pre-sheet snapshot while the pay sheet is open so live stream updates
+     * from an in-flight swipe never flip the screen behind the scrim before the sheet dismisses.
+     */
+    val paidPayers: StateFlow<List<Payer>> = heldWhilePaySheetOpen(
+        live = combine(_state, requests.payers) { s, all ->
+            s.requestId?.let { all[it]?.payers }.orEmpty()
+        },
+        paySheetOpen = payFlow.state.map { it.open },
+        initial = emptyList(),
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val swipePayActions: SwipePayActions = payFlow.actions
     val collectionCurrencies: StateFlow<List<TokenWithLocalizedBalance>> get() = payFlow.collectionCurrencies
 
@@ -413,3 +424,18 @@ internal fun collectionHeaderText(resources: ResourceHelper, paid: Fiat, each: F
 /** A collection amount on its details: cents kept, except a whole zero. */
 internal fun Fiat.collectionText(): String =
     formatted(if (quarks == 0L) Fiat.FormattingRule.Truncated else Fiat.FormattingRule.None)
+
+/**
+ * Holds [live] at its pre-sheet snapshot while [paySheetOpen] is true so an in-flight payment's
+ * stream update never flips the details screen behind the scrim before the sheet finishes its
+ * success hold and dismisses.
+ */
+internal fun <T> heldWhilePaySheetOpen(
+    live: Flow<T>,
+    paySheetOpen: Flow<Boolean>,
+    initial: T,
+): Flow<T> = combine(live, paySheetOpen.distinctUntilChanged()) { value, open ->
+    value to open
+}.runningFold(initial) { shown, (value, open) ->
+    if (open) shown else value
+}.distinctUntilChanged()
