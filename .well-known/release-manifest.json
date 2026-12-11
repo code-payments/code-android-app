@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-09T23:38:37Z",
+  "updated": "2026-12-11T00:56:07Z",
   "tracks": {
     "production": {
       "versionCode": 5270,
@@ -8,8 +8,8 @@
     "beta": null,
     "alpha": null,
     "internal": {
-      "versionCode": 5270,
-      "versionName": "2026.12.1"
+      "versionCode": 5305,
+      "versionName": "2026.12.2"
     }
   }
 }
