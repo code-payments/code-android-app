@@ -159,16 +159,15 @@ bugsnag {
     }
 }
 
-// The build UUID goes on the mapping upload alone, not through `buildUuid` in the block
-// above. That property feeds two bugsnag-cli calls: `upload android-proguard`, which takes
-// `--build-uuid`, and `create-build`, which has never accepted it — not in the 3.10.2 that
-// bugsnag-gradle-plugin 1.2.0 embeds, nor in 3.10.5, the current release. Setting it there
-// fails the release build with `unknown flag --build-uuid`, so set it on the one task that
-// wants it and leave create-build on its working default. The plugin only writes this
-// property when the DSL supplies a value, so it will not overwrite what is set here whichever
-// order the two configuration actions run in. UploadMappingTask is internal to the plugin,
-// hence the lookup by task name.
-tasks.matching { it.name == "bugsnagUploadReleaseProguardMapping" }.configureEach {
+// The build UUID goes on the mapping upload and generated build-id tasks, not through `buildUuid`
+// in the block above. That property feeds `create-build`, which rejects `--build-uuid` in
+// bugsnag-cli 3.10.x. Setting it on `bugsnagGenerateReleaseBuildId` as well replaces the plugin's
+// default `UUID.randomUUID()` with the deterministic commit SHA so `bugsnag_android_build_uuid.xml`
+// stays stable across runners and `:apps:flipcash:app:minifyReleaseWithR8` can hit Gradle's build
+// cache. Both tasks are internal to the plugin, hence the lookup by task name.
+tasks.matching {
+    it.name == "bugsnagUploadReleaseProguardMapping" || it.name == "bugsnagGenerateReleaseBuildId"
+}.configureEach {
     @Suppress("UNCHECKED_CAST")
     val buildUuid = javaClass.getMethod("getBuildUuid").invoke(this) as Property<String>
     buildUuid.set(bugsnagBuildId)
@@ -390,7 +389,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tools)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material)
-    implementation(libs.compose.material.icons.extended)
+    implementation(libs.compose.material.icons.core)
     implementation(libs.compose.activities)
     implementation(libs.compose.view.models)
 

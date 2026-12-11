@@ -31,7 +31,7 @@ kotlin {
             implementation(libs.jetbrains.compose.foundation)
             implementation(libs.jetbrains.compose.ui)
             implementation(libs.jetbrains.compose.material3)
-            api(libs.jetbrains.compose.material.icons.extended)
+            api(libs.jetbrains.compose.material.icons.core)
             implementation(libs.coil3)
         }
         androidMain.dependencies {
@@ -42,7 +42,7 @@ kotlin {
             implementation(libs.bundles.compose)
             implementation(libs.bundles.haze)
             implementation(libs.compose.material)
-            api(libs.compose.material.icons.extended)
+            api(libs.compose.material.icons.core)
         }
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))

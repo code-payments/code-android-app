@@ -335,3 +335,118 @@ jobs:
             apps/flipcash/shared/tokens/build/reports/androidTests
             apps/flipcash/shared/tokens/build/outputs/androidTest-results
           if-no-files-found: ignore
+
+  # Pre-warms the release Gradle build cache (all 81 Android library release variants, R8
+  # minification, L8 desugaring, and CMake native libs) on pushes to code/cash so a subsequent
+  # Flipcash2 Build and Deploy run on the same commit gets cache hits on compilation and R8.
+  # Never runs on PRs or merge_group, needs no signing keys, and does not contact Bugsnag.
+  warm-release-cache:
+    name: Warm release cache
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      # Treeless full-depth clone matches build-release so gitVersionCode() is identical.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Setup Java env
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'corretto'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: unit-tests
+        with:
+          cache-read-only: true
+
+      - name: Cache release Gradle build outputs
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/release-build-cache
+          key: release-build-cache-v1-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties') }}-${{ github.sha }}
+          restore-keys: |
+            release-build-cache-v1-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties') }}-
+            release-build-cache-v1-
+
+      - name: Cache CMake native builds
+        id: cmake-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            libs/encryption/ed25519-native/.cxx
+            libs/encryption/ed25519-native/build/intermediates/cxx
+            vendor/kik/scanner/.cxx
+            vendor/kik/scanner/build/intermediates/cxx
+          key: cmake-native-v1-${{ hashFiles('libs/encryption/ed25519-native/**', 'vendor/kik/scanner/CMakeLists.txt', 'vendor/kik/scanner/src/main/cpp/**', 'vendor/kik/scanner/build.gradle.kts', 'vendor/opencv/sdk/native/jni/**') }}
+
+      - name: Prepare incremental release caches
+        env:
+          CMAKE_CACHE_HIT: ${{ steps.cmake-cache.outputs.cache-hit }}
+        run: bash scripts/ci/release-cache-prepare.sh
+
+      - name: Provision config
+        uses: ./.github/actions/provision-config
+        with:
+          google-services: ${{ secrets.FLIPCASH2_GOOGLE_SERVICES }}
+          bugsnag-api-key: ${{ secrets.FLIPCASH_BUGSNAG_API_KEY }}
+          google-cloud-project-number: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
+          mixpanel-api-key: ${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}
+          coinbase-onramp-api-key: ${{ secrets.COINBASE_ONRAMP_API_KEY }}
+
+      - name: Warm release compile, R8, and native caches
+        run: >-
+          ./gradlew
+          -Dorg.gradle.jvmargs="-Xmx8g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true"
+          "-Pkotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g"
+          :apps:flipcash:app:minifyReleaseWithR8
+          :apps:flipcash:app:l8DexDesugarLibRelease
+          :apps:flipcash:app:mergeReleaseNativeLibs
+          :apps:flipcash:app:compileReleaseArtProfile
+
+      - name: Collect release build-cache delta
+        run: bash scripts/ci/release-cache-collect.sh
+
+  # Keeps the repo well below GitHub Actions' 10 GB cache quota so the release workflow's
+  # incremental build cache isn't evicted between releases. Runs only after a push to code/cash
+  # finishes saving its fresh caches, retaining the two newest gradle-home entries per CI job
+  # and the two newest release build-cache entries. Never fails CI on API/permission errors.
+  prune-caches:
+    name: Prune old caches
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/code/cash' }}
+    needs: [unit-tests, ocp-sdk, lint, warm-release-cache]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete superseded code/cash caches
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          caches_json=$(gh api --paginate "repos/$REPO/actions/caches?ref=refs/heads/code/cash&per_page=100" --jq '.actions_caches[]')
+          [ -n "$caches_json" ] || exit 0
+          for prefix in \
+            "gradle-home-v1|Linux-X64|unit-tests[" \
+            "gradle-home-v1|Linux-X64|lint[" \
+            "gradle-home-v1|Linux-X64|ocp-sdk[" \
+            "release-build-cache-v1-"
+          do
+            ids=$(printf '%s\n' "$caches_json" | jq -rs --arg p "$prefix" '
+              [ .[] | select(.key | startswith($p)) ]
+              | sort_by(.created_at) | reverse | .[2:] | .[].id
+            ')
+            for id in $ids; do
+              echo "Deleting superseded cache $id ($prefix...)"
+              gh api -X DELETE "repos/$REPO/actions/caches/$id" || true
+            done
+          done

@@ -44,9 +44,13 @@ platform :android do
 
 desc "Build a new version of Flipcash"
     lane :build_flipcash do
+      # Bundle and upload the ProGuard mapping in one Gradle invocation so we don't pay the
+      # ~45s configuration phase twice.
       gradle(
-        task: "apps:flipcash:app:bundle",
-        build_type: "release",
+        tasks: [
+          ":apps:flipcash:app:bundleRelease",
+          ":apps:flipcash:app:bugsnagUploadReleaseProguardMapping"
+        ],
         properties: {
           "android.injected.signing.store.file" => ENV["STORE_FILE"],
           "android.injected.signing.store.password" => ENV["STORE_PASSWORD"],
@@ -61,19 +65,9 @@ desc "Build a new version of Flipcash"
         ks_key_alias: ENV["KEY_ALIAS"],
         ks_key_alias_password: ENV["KEY_PASSWORD"],
         bundletool_version: '1.10.0',
-        aab_path: Actions.lane_context[SharedValues::GRADLE_AAB_OUTPUT_PATH],
+        aab_path: Actions.lane_context[SharedValues::GRADLE_AAB_OUTPUT_PATH] || "apps/flipcash/app/build/outputs/bundle/release/app-release.aab",
         apk_output_path: "apps/flipcash/app/build/outputs/apk/release",
         verbose: true,
-      )
-
-      gradle(
-        task: "apps:flipcash:app:bugsnagUploadReleaseProguardMapping",
-        properties: {
-          "android.injected.signing.store.file" => ENV["STORE_FILE"],
-          "android.injected.signing.store.password" => ENV["STORE_PASSWORD"],
-          "android.injected.signing.key.alias" => ENV["KEY_ALIAS"],
-          "android.injected.signing.key.password" => ENV["KEY_PASSWORD"]
-        }
       )
     end
 

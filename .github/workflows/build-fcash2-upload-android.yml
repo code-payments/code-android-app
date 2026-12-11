@@ -44,24 +44,27 @@ on:
         default: false
 
 jobs:
-  test:
-    runs-on: ubuntu-24.04 # ruby/setup-ruby has no Ruby 2.7 build for ubuntu-26.04
-    # Passing runs take ~35 min. Without a bound a hung runner holds the job for GitHub's 6 h limit
-    # (run 46758646294 did), and the release job waits on it.
-    timeout-minutes: 60
-    # Read-only, for the ci.yml run lookup in scripts/ci/verify-unit-tests-green.sh.
+  # Lightweight gate: checks whether ci.yml's push run on this exact commit passed both
+  # "Unit tests" and "Lint", waiting if that push run is still in progress (e.g. a release
+  # dispatched right after merging to code/cash). Runs in parallel with build-release.
+  verify-ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     permissions:
       actions: read
       contents: read
+    outputs:
+      verified: ${{ steps.verify-unit-tests.outputs.verified }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          sparse-checkout: scripts/ci/verify-unit-tests-green.sh
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      # Skips the test steps below when ci.yml's push run passed both "Unit tests" and "Lint" on this
-      # commit. The script exits 0 on every path it controls. continue-on-error also covers an
-      # unexpected failure of the step: verified then stays unset, so the tests run.
+      # The script exits 0 on every path it controls. continue-on-error also covers an
+      # unexpected failure of the step: verified then stays unset, so test and lint run.
       - name: Look up green Unit tests and Lint on this commit
         id: verify-unit-tests
         if: ${{ !inputs.force_tests }}
@@ -88,171 +91,259 @@ jobs:
             echo "Tests run: no successful \"Unit tests\" and \"Lint\" pair found for $SHA in ci.yml." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Setup Java env
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        uses: actions/setup-java@v3
-        with:
-          java-version: '21'
-          distribution: 'corretto'
-
-      # Same read-only setup as build-release: restores the ci.yml unit-tests Gradle home
-      # and saves nothing. The job id is overridden to match ci.yml's cache key.
-      - name: Setup Gradle
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        uses: gradle/actions/setup-gradle@v4
-        env:
-          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: unit-tests
-        with:
-          cache-read-only: true
-
-      - name: Setup Ruby env
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: 2.7.2
-          bundler-cache: true
-
-      - name: Decode Google Services JSON file
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        uses: timheuer/base64-to-file@v1
-        with:
-          fileName: google-services.json
-          fileDir: ./apps/flipcash/app/src
-          encodedString: ${{ secrets.FLIPCASH2_GOOGLE_SERVICES }}
-
-      - name: Setup BugSnag API Key
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        run: echo BUGSNAG_API_KEY=\"${{ secrets.FLIPCASH_BUGSNAG_API_KEY }}\" > ./local.properties
-
-      - name: Setup Google Cloud Project Number
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        run: echo GOOGLE_CLOUD_PROJECT_NUMBER=${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }} >> ./local.properties
-
-      - name: Setup Mixpanel API Key
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        run: echo MIXPANEL_API_KEY=\"${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}\" >> ./local.properties
-
-      - name: Setup Coinbase OnRamp API Key
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        run: echo COINBASE_ONRAMP_API_KEY=${{ secrets.COINBASE_ONRAMP_API_KEY }} >> ./local.properties
-
-      # The heap caps from ci.yml's "Unit tests" job, which explains them. Without them the Gradle
-      # and Kotlin daemons may each grow to gradle.properties' 6 GB beside four 2 GB test JVMs on a
-      # 16 GB runner. The user-home file overrides the project's gradle.properties.
-      - name: Cap Gradle heaps
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        run: |
-          mkdir -p ~/.gradle
-          cat >> ~/.gradle/gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx4g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true
-          kotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g
-          EOF
-
-      - name: Run tests
-        if: ${{ steps.verify-unit-tests.outputs.verified != 'true' }}
-        run: bundle exec fastlane android flipcash_tests
-        env:
-          SKIP_COVERAGE: "true"
-
-  build-release:
-    runs-on: ubuntu-24.04 # ruby/setup-ruby has no Ruby 2.7 build for ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup Java env
-        uses: actions/setup-java@v3
-        with:
-          java-version: '21'
-          distribution: 'corretto'
-
-      # Restores the ci.yml unit-tests Gradle home (dependencies, transforms, wrapper)
-      # read-only. Setup-gradle keys its home cache by job, so the job id is overridden
-      # to match ci.yml's. Release runs save nothing.
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        env:
-          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: unit-tests
-        with:
-          cache-read-only: true
-
-      - name: Setup Ruby env
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: 2.7.2
-          bundler-cache: true
-
-      - name: Decode Google Services JSON file
-        uses: timheuer/base64-to-file@v1
-        with:
-          fileName: google-services.json
-          fileDir: ./apps/flipcash/app/src
-          encodedString: ${{ secrets.FLIPCASH2_GOOGLE_SERVICES }}
-
-      - name: Decode Upload Key Store file
-        uses: timheuer/base64-to-file@v1
-        id: signing_key
-        with:
-          fileName: key
-          fileDir: ./key
-          encodedString: ${{ secrets.UPLOAD_KEY_STORE }}
-
-      - name: Setup BugSnag API Key
-        run: echo BUGSNAG_API_KEY=\"${{ secrets.FLIPCASH_BUGSNAG_API_KEY }}\" > ./local.properties
-
-      - name: Setup Google Cloud Project Number
-        run: echo GOOGLE_CLOUD_PROJECT_NUMBER=${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }} >> ./local.properties
-
-      - name: Setup Mixpanel API Key
-        run: echo MIXPANEL_API_KEY=\"${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}\" >> ./local.properties
-
-      - name: Setup Coinbase OnRamp API Key
-        run: echo COINBASE_ONRAMP_API_KEY=${{ secrets.COINBASE_ONRAMP_API_KEY }} >> ./local.properties
-
-      - name: Build release
-        run: bundle exec fastlane android build_flipcash
-        env:
-          # base64-to-file reports a workspace-relative path, and AGP resolves
-          # android.injected.signing.store.file against the Gradle daemon's working
-          # directory, not the project — so pass it absolute.
-          STORE_FILE: ${{ github.workspace }}/${{ steps.signing_key.outputs.filePath }}
-          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-artifacts
-          path: |
-            apps/flipcash/app/build/outputs/bundle/release
-            apps/flipcash/app/build/outputs/apk/release
-            apps/flipcash/app/build/outputs/mapping/release/mapping.txt
-
-  deploy:
-    needs: [test, build-release]
-    if: ${{ inputs.deploy }}
-    runs-on: ubuntu-24.04 # ruby/setup-ruby has no Ruby 2.7 build for ubuntu-26.04
+  # Fallback unit tests — runs only when ci.yml did not pass on this commit (or force_tests is set).
+  # Mirrors ci.yml's "Unit tests" job directly (no Ruby/Fastlane overhead, fetch-depth: 1 to preserve
+  # cache parity with ci.yml, encrypted config cache, and lint split into a parallel job below).
+  test:
+    needs: verify-ci
+    if: ${{ needs.verify-ci.outputs.verified != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Setup Ruby env
-        uses: ruby/setup-ruby@v1
+      - name: Setup Java env
+        uses: actions/setup-java@v4
         with:
-          ruby-version: 2.7.2
-          bundler-cache: true
+          java-version: '21'
+          distribution: 'corretto'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: unit-tests
+        with:
+          cache-read-only: true
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Provision config
+        uses: ./.github/actions/provision-config
+        with:
+          google-services: ${{ secrets.FLIPCASH2_GOOGLE_SERVICES }}
+          bugsnag-api-key: ${{ secrets.FLIPCASH_BUGSNAG_API_KEY }}
+          google-cloud-project-number: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
+          mixpanel-api-key: ${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}
+          coinbase-onramp-api-key: ${{ secrets.COINBASE_ONRAMP_API_KEY }}
+
+      # Same heap caps as ci.yml's "Unit tests" job to fit four 2 GB test JVMs inside 16 GB RAM.
+      - name: Run unit tests
+        run: >-
+          ./gradlew
+          -Dorg.gradle.jvmargs="-Xmx4g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true"
+          "-Pkotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g"
+          -PskipCoverage=true
+          generateEmojiList kotlinStorePackageLock jsNodeTest flipcashTestDebug
+
+  # Fallback lint — runs in parallel with `test` using ci.yml's warm `lint` cache.
+  lint:
+    needs: verify-ci
+    if: ${{ needs.verify-ci.outputs.verified != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Java env
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'corretto'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: lint
+        with:
+          cache-read-only: true
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Provision config
+        uses: ./.github/actions/provision-config
+        with:
+          google-services: ${{ secrets.FLIPCASH2_GOOGLE_SERVICES }}
+          bugsnag-api-key: ${{ secrets.FLIPCASH_BUGSNAG_API_KEY }}
+          google-cloud-project-number: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
+          mixpanel-api-key: ${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}
+          coinbase-onramp-api-key: ${{ secrets.COINBASE_ONRAMP_API_KEY }}
+
+      - name: Run lint
+        run: ./gradlew generateEmojiList :apps:flipcash:app:lintDebug
+
+  build-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # Treeless full-depth clone: git rev-list --count HEAD (versionCode) needs the full commit
+      # graph, not historical file blobs.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Setup Java env
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'corretto'
+
+      # Restores ci.yml's unit-tests Gradle home (dependencies, transforms, wrapper, KMP androidMain
+      # build cache) read-only. Release-only compilation outputs are layered on top below.
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: unit-tests
+        with:
+          cache-read-only: true
+
+      # Incremental delta of release-variant Gradle build-cache entries (compileReleaseKotlin,
+      # kspReleaseKotlin, transformReleaseClassesWithAsm, minifyReleaseWithR8, etc.) that do not
+      # exist in unit-tests' debug-only cache.
+      - name: Cache release Gradle build outputs
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/release-build-cache
+          key: release-build-cache-v1-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties') }}-${{ github.sha }}
+          restore-keys: |
+            release-build-cache-v1-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties') }}-
+            release-build-cache-v1-
+
+      # Cache CMake native builds (4 ABIs for ed25519-native and kik:scanner); C++ rarely changes.
+      - name: Cache CMake native builds
+        id: cmake-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            libs/encryption/ed25519-native/.cxx
+            libs/encryption/ed25519-native/build/intermediates/cxx
+            vendor/kik/scanner/.cxx
+            vendor/kik/scanner/build/intermediates/cxx
+          key: cmake-native-v1-${{ hashFiles('libs/encryption/ed25519-native/**', 'vendor/kik/scanner/CMakeLists.txt', 'vendor/kik/scanner/src/main/cpp/**', 'vendor/kik/scanner/build.gradle.kts', 'vendor/opencv/sdk/native/jni/**') }}
+
+      - name: Cache bundletool
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bundletool
+          key: bundletool-v1-1.10.0
+
+      - name: Prepare incremental release caches
+        env:
+          CMAKE_CACHE_HIT: ${{ steps.cmake-cache.outputs.cache-hit }}
+        run: bash scripts/ci/release-cache-prepare.sh
+
+      - name: Provision config
+        uses: ./.github/actions/provision-config
+        with:
+          google-services: ${{ secrets.FLIPCASH2_GOOGLE_SERVICES }}
+          bugsnag-api-key: ${{ secrets.FLIPCASH_BUGSNAG_API_KEY }}
+          google-cloud-project-number: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
+          mixpanel-api-key: ${{ secrets.FLIPCASH_MIXPANEL_API_KEY }}
+          coinbase-onramp-api-key: ${{ secrets.COINBASE_ONRAMP_API_KEY }}
+
+      - name: Decode Upload Key Store file
+        env:
+          UPLOAD_KEY_STORE: ${{ secrets.UPLOAD_KEY_STORE }}
+        run: |
+          set -euo pipefail
+          mkdir -p ./key
+          printf '%s' "$UPLOAD_KEY_STORE" | tr -d ' \t\r\n' | base64 --decode > ./key/key
+
+      # Runs bundleRelease and bugsnagUploadReleaseProguardMapping in one Gradle invocation (avoids
+      # re-configuring 100+ modules twice) and skips Ruby/Fastlane setup. Gives Gradle/R8 8 GB heap
+      # on the 16 GB runner (no parallel test JVMs here).
+      - name: Build release bundle and upload ProGuard mapping
+        env:
+          STORE_FILE: ${{ github.workspace }}/key/key
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            -Dorg.gradle.jvmargs="-Xmx8g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true" \
+            "-Pkotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g" \
+            :apps:flipcash:app:bundleRelease \
+            :apps:flipcash:app:bugsnagUploadReleaseProguardMapping \
+            "-Pandroid.injected.signing.store.file=$STORE_FILE" \
+            "-Pandroid.injected.signing.store.password=$STORE_PASSWORD" \
+            "-Pandroid.injected.signing.key.alias=$KEY_ALIAS" \
+            "-Pandroid.injected.signing.key.password=$KEY_PASSWORD"
+
+      # Persist only the release build-cache entries read (mtime bumped by Gradle) or written during
+      # this build that aren't already in ci.yml's unit-tests cache.
+      - name: Collect release build-cache delta
+        run: bash scripts/ci/release-cache-collect.sh
+
+      - name: Build universal APK via bundletool
+        env:
+          STORE_FILE: ${{ github.workspace }}/key/key
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/bundletool" apps/flipcash/app/build/outputs/apk/release
+          jar="$HOME/.cache/bundletool/bundletool-all-1.10.0.jar"
+          if [ ! -f "$jar" ]; then
+            curl -fsSL -o "$jar" "https://github.com/google/bundletool/releases/download/1.10.0/bundletool-all-1.10.0.jar"
+          fi
+          apks_tmp=$(mktemp -u /tmp/flipcash-universal-XXXXXX.apks)
+          ks_pass_file=$(mktemp)
+          key_pass_file=$(mktemp)
+          trap 'rm -f "$apks_tmp" "$ks_pass_file" "$key_pass_file"' EXIT
+          chmod 600 "$ks_pass_file" "$key_pass_file"
+          printf '%s\n' "$STORE_PASSWORD" > "$ks_pass_file"
+          printf '%s\n' "$KEY_PASSWORD" > "$key_pass_file"
+          java -jar "$jar" build-apks \
+            --bundle=apps/flipcash/app/build/outputs/bundle/release/app-release.aab \
+            --output="$apks_tmp" \
+            --mode=universal \
+            --ks="$STORE_FILE" \
+            --ks-pass="file:$ks_pass_file" \
+            --ks-key-alias="$KEY_ALIAS" \
+            --key-pass="file:$key_pass_file"
+          unzip -p "$apks_tmp" universal.apk > apps/flipcash/app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          # AAB and APK are already ZIP-compressed; skipping re-compression speeds up upload and download.
+          compression-level: 0
+          path: |
+            apps/flipcash/app/build/outputs/bundle/release
+            apps/flipcash/app/build/outputs/apk/release
+            apps/flipcash/app/build/outputs/mapping/release/mapping.txt
+
+  deploy:
+    needs: [verify-ci, test, lint, build-release]
+    if: >-
+      ${{ inputs.deploy && !cancelled()
+      && needs.verify-ci.result == 'success'
+      && needs.build-release.result == 'success'
+      && (needs.test.result == 'success' || needs.test.result == 'skipped')
+      && (needs.lint.result == 'success' || needs.lint.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
 
       - name: Decode Service Account Key JSON file
-        uses: timheuer/base64-to-file@v1
-        id: service_account_json_file
-        with:
-          fileName: serviceAccount.json
-          encodedString: ${{ secrets.FLIPCASH_SERVICE_ACCOUNT_KEY_JSON }}
+        env:
+          SERVICE_ACCOUNT_KEY: ${{ secrets.FLIPCASH_SERVICE_ACCOUNT_KEY_JSON }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$SERVICE_ACCOUNT_KEY" | tr -d ' \t\r\n' | base64 --decode > "${GITHUB_WORKSPACE}/serviceAccount.json"
 
       - name: Download build artifacts
         uses: actions/download-artifact@v4
@@ -261,9 +352,9 @@ jobs:
           path: apps/flipcash/app/build/outputs
 
       - name: Upload to Play Store
-        run: bundle exec fastlane android upload_flipcash
+        run: bash scripts/ci/upload-play-store.sh
         env:
-          SERVICE_ACCOUNT_KEY_JSON: ${{ steps.service_account_json_file.outputs.filePath }}
+          SERVICE_ACCOUNT_KEY_JSON: ${{ github.workspace }}/serviceAccount.json
           PACKAGE_NAME: com.flipcash.app.android
           PLAYSTORE_TRACK: ${{ github.event.inputs.track }}
           RELEASE_STATUS: ${{ github.event.inputs.release_status }}
@@ -273,7 +364,7 @@ jobs:
       - name: Update release manifest
         id: manifest
         env:
-          SERVICE_ACCOUNT_KEY_JSON: ${{ steps.service_account_json_file.outputs.filePath }}
+          SERVICE_ACCOUNT_KEY_JSON: ${{ github.workspace }}/serviceAccount.json
           TRACKS: ${{ github.event.inputs.track }}
         run: bash scripts/update-release-manifest.sh
 
@@ -290,12 +381,3 @@ jobs:
           git checkout -- .
           git pull --rebase https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git code/cash
           git push https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git HEAD:code/cash
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: assets
-          path: |
-            ${{ github.workspace }}/apps/flipcash/app/build/outputs/bundle/release
-            ${{ github.workspace }}/apps/flipcash/app/build/outputs/apk/release

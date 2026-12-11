@@ -31,7 +31,7 @@ kotlin {
             // CodeTheme.shapes is Material 2's Shapes, so reading it needs the M2 artifact on the classpath.
             implementation(libs.jetbrains.compose.material)
             implementation(libs.jetbrains.compose.material3)
-            implementation(libs.jetbrains.compose.material.icons.extended)
+            implementation(libs.jetbrains.compose.material.icons.core)
             implementation(libs.jetbrains.compose.components.resources)
             implementation(libs.jetbrains.compose.ui.tooling.preview)
             // api: ComposerReplyStrip takes the host's HazeState so its card can sample the transcript.

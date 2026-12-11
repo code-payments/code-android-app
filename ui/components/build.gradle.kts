@@ -22,7 +22,7 @@ kotlin {
             implementation(libs.jetbrains.compose.material)
             api(libs.jetbrains.compose.material3)
             implementation(libs.jetbrains.compose.components.resources)
-            implementation(libs.jetbrains.compose.material.icons.extended)
+            implementation(libs.jetbrains.compose.material.icons.core)
             api(libs.jetbrains.compose.ui.tooling.preview)
             // api: TopScrollEdge and the app bar take a HazeState, so callers need the type.
             api(libs.bundles.haze)
@@ -51,7 +51,7 @@ kotlin {
             implementation(libs.compose.material)
             api(libs.compose.material3)
             api(libs.compose.ui.tools.preview)
-            implementation(libs.compose.material.icons.extended)
+            implementation(libs.compose.material.icons.core)
             implementation(libs.compose.paging)
             api(libs.vico.compose)
         }

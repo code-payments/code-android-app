@@ -31,7 +31,7 @@ kotlin {
             implementation(libs.jetbrains.compose.components.resources)
             implementation(libs.jetbrains.compose.material)
             implementation(libs.jetbrains.compose.material3)
-            implementation(libs.jetbrains.compose.material.icons.extended)
+            implementation(libs.jetbrains.compose.material.icons.core)
             implementation(libs.coil3)
         }
         androidMain.dependencies {
