@@ -84,7 +84,9 @@ class MessageTimeTest {
         contentIndex = 0,
         content = content,
         isFromSelf = true,
-        timestamp = Clock.System.now() - 5.minutes,
+        // MessageDay.of treats any timestamp on or after today as Today; a slight future offset
+        // avoids rolling into Yesterday when the test runs during 00:00–00:05 or crosses midnight.
+        timestamp = Clock.System.now() + 1.minutes,
     )
 
     private fun setMergedBubble(item: ChatListItem.ContentBubble) {
