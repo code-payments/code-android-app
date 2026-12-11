@@ -509,6 +509,12 @@ run {
 
         configurations.configureEach {
             exclude(mapOf("group" to "org.jetbrains.kotlin", "module" to "kotlin-stdlib-jdk7"))
+            // material-icons-extended ships 11,105 classes (~36 MB) and is pulled transitively by
+            // rinku-compose-ext even though it uses none of them. The 40 icons this app uses beyond
+            // material-icons-core live in :ui:core.
+            exclude(mapOf("group" to "org.jetbrains.compose.material", "module" to "material-icons-extended"))
+            exclude(mapOf("group" to "androidx.compose.material", "module" to "material-icons-extended"))
+            exclude(mapOf("group" to "androidx.compose.material", "module" to "material-icons-extended-android"))
             resolutionStrategy.force(*forcedDependencies.toTypedArray())
         }
         tasks.matching { task -> task.name.contains("kapt") }.configureEach {
