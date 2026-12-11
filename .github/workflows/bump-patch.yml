@@ -24,10 +24,17 @@ on:
         default: false
         type: boolean
 
+concurrency:
+  group: release-manifest
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Update manifest and bump patch
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the draft step exchanges this OIDC token for an Anthropic token
     steps:
       - name: Checkout repository
         uses: actions/checkout@master
@@ -70,3 +77,26 @@ jobs:
           git commit -m "$COMMIT_MSG"
           git pull --rebase https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git code/cash
           git push https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git HEAD:code/cash
+
+      # Runs on every dispatch, not only when production just changed: the script
+      # skips a release that already exists, so re-dispatching after a failed run
+      # finishes the job.
+      - name: Tag and draft release
+        # An internal/alpha/beta dispatch keeps a stale production entry, so only a
+        # production dispatch may draft.
+        if: github.event.inputs.track == 'production'
+        env:
+          GH_TOKEN: ${{ secrets.BOT_GITHUB_TOKEN }}
+          ANTHROPIC_FEDERATION_RULE_ID: fdrl_01UBFpa2KGXFM2RqbJh1z7nw
+          ANTHROPIC_ORGANIZATION_ID: 5721add9-6cac-473c-b60c-f0e6863634e2
+          ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01NVxMEoiy3ubVCMK2XyqsH7
+          ANTHROPIC_WORKSPACE_ID: wrkspc_012zKrJ4FfekqF7VnyzTygQg
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Re-read the pushed manifest: the production entry is what Play serves now.
+          CODE=$(jq -r '.tracks.production.versionCode // empty' .well-known/release-manifest.json)
+          NAME=$(jq -r '.tracks.production.versionName // empty' .well-known/release-manifest.json)
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch origin code/cash --tags --quiet
+          bash scripts/ci/draft-release.sh "$CODE" "$NAME"
