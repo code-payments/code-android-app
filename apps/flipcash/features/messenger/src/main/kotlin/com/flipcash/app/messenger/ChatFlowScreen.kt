@@ -292,9 +292,11 @@ internal fun chatEntryProvider(
     annotatedEntry<ChatStep.RequestMoney> { step ->
         val navigator = LocalCodeNavigator.current
         val dismissSheet = LocalBottomSheetDismissDispatcher.current
+        val chatViewModel = flowSharedViewModel<ChatViewModel>()
         RequestMoneyScreen(
             chatId = step.chatId,
             counterpartName = step.counterpartName,
+            onRetryRequestMessage = chatViewModel::retryPaymentRequestMessage,
             resultStateRegistry = resultStateRegistry,
             onClose = { dismissSheet() },
             onOpenScreen = { route -> navigator.navigate(route) },

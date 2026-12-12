@@ -123,6 +123,10 @@ internal class RequestMoneyViewModel @Inject constructor(
     private val effects = Channel<Effect>(Channel.BUFFERED)
     val effectFlow: Flow<Effect> = effects.receiveAsFlow()
 
+    // Conversation-scoped retry handler so tapping Retry on "Message Not Sent" still runs after
+    // Effect.Sent dismisses this sheet and cancels viewModelScope.
+    private var retryHandler: ((ChatId, ID, String) -> Unit)? = null
+
     private val currency = exchange.preferredRate.currency
 
     val amountDelegate = AmountEntryDelegate(
@@ -155,8 +159,17 @@ internal class RequestMoneyViewModel @Inject constructor(
     /**
      * [collections] is Group Money's flag: the flow starts at Amount Per Person and creates a
      * collection, with no request list to load.
+     *
+     * [onRetryMessage] handles the "Message Not Sent" Retry action after this sheet closes and its
+     * [viewModelScope] is cancelled; pass the conversation-scoped view model's retry handler.
      */
-    fun open(chatId: ChatId, collections: Boolean = false, counterpartName: String? = null) {
+    fun open(
+        chatId: ChatId,
+        collections: Boolean = false,
+        counterpartName: String? = null,
+        onRetryMessage: ((ChatId, ID, String) -> Unit)? = null,
+    ) {
+        if (onRetryMessage != null) retryHandler = onRetryMessage
         if (_state.value.chatId == chatId) return
         if (counterpartName != null) {
             // A tip DM: one payer, so no history, people or deadline; it never reads the flag.
@@ -366,9 +379,14 @@ internal class RequestMoneyViewModel @Inject constructor(
             message = resources.getString(R.string.description_messageNotSent),
             actions = listOf(
                 BottomBarAction(text = resources.getString(R.string.action_retry)) {
-                    viewModelScope.launch {
-                        val content = MessageContent.Widget(WidgetContent.PaymentRequest(requestId))
-                        chatCoordinator.retryMessage(chatId, failure.pendingClientIdHex, listOf(content))
+                    val handler = retryHandler
+                    if (handler != null) {
+                        handler(chatId, requestId, failure.pendingClientIdHex)
+                    } else {
+                        viewModelScope.launch {
+                            val content = MessageContent.Widget(WidgetContent.PaymentRequest(requestId))
+                            chatCoordinator.retryMessage(chatId, failure.pendingClientIdHex, listOf(content))
+                        }
                     }
                 },
             ),

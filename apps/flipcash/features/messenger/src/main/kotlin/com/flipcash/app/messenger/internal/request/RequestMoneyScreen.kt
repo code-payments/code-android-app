@@ -98,13 +98,15 @@ internal fun RequestMoneyScreen(
     onOpenScreen: (AppRoute) -> Unit,
     // The counterpart's first name when this is a tip DM; the flow is then a one-payer request.
     counterpartName: String? = null,
+    // Conversation-scoped retry handler so "Message Not Sent" Retry survives sheet dismissal.
+    onRetryRequestMessage: ((ChatId, com.getcode.opencode.model.core.ID, String) -> Unit)? = null,
 ) {
     // Read here, not inside an entry: an entry's hiltViewModel would be scoped to that step.
     val viewModel = hiltViewModel<RequestMoneyViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
     // Group Money's flag: Request Money creates a collection, starting at Amount Per Person.
     val collections = LocalNavBarShell.current == NavBarShell.GroupMoney
-    LaunchedEffect(chatId) { viewModel.open(chatId, collections, counterpartName) }
+    LaunchedEffect(chatId) { viewModel.open(chatId, collections, counterpartName, onRetryRequestMessage) }
     LaunchedEffect(viewModel) {
         viewModel.effectFlow.collect { effect ->
             when (effect) {

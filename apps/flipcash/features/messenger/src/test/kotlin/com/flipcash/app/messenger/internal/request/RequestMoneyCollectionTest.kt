@@ -18,7 +18,10 @@ import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.GroupRosters
 import com.flipcash.shared.chat.PaymentRequests
+import androidx.lifecycle.viewModelScope
+import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.exchange.Exchange
+import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Currency
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
@@ -29,6 +32,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -254,6 +258,33 @@ class RequestMoneyCollectionTest {
 
         coVerify(exactly = 3) { requests.create(any(), any()) }
         coVerify(exactly = 2) { chatCoordinator.sendPaymentRequest(chatId, any()) }
+    }
+
+    @Test
+    fun `Message Not Sent retry still runs via conversation handler after the request sheet closes`() {
+        BottomBarManager.clear()
+        try {
+            val createdId: ID = List(16) { 42 }
+            coEvery { requests.create(any(), any()) } returns Result.success(
+                mockk(relaxed = true) { every { id } returns createdId },
+            )
+            coEvery { chatCoordinator.sendPaymentRequest(chatId, createdId) } returns Result.failure(
+                com.flipcash.shared.chat.PaymentRequestNotSent("deadbeef", RuntimeException("offline")),
+            )
+            val retried = mutableListOf<Triple<ChatId, ID, String>>()
+            val vm = viewModel()
+            vm.open(chatId, counterpartName = "Sam") { c, r, p -> retried += Triple(c, r, p) }
+            vm.enter(10)
+
+            vm.send()
+            // Simulate sheet dismissal cancelling RequestMoneyViewModel's own scope before Retry is tapped.
+            vm.viewModelScope.cancel()
+            BottomBarManager.messages.value.last().actions.first().onClick()
+
+            assertEquals(listOf(Triple(chatId, createdId, "deadbeef")), retried)
+        } finally {
+            BottomBarManager.clear()
+        }
     }
 
     @Test

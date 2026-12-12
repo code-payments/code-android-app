@@ -7,6 +7,7 @@ import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.label_sharePayment
 import com.flipcash.core.resources.label_sharePayment_self
 import com.flipcash.core.resources.label_sharePayment_toViewer
+import com.flipcash.core.resources.title_unnamedUser
 import com.flipcash.core.resources.label_chat_preview_sharePaid_toViewer
 import com.flipcash.core.resources.label_chat_preview_sharePaid_self
 import com.flipcash.core.resources.label_chat_preview_sharePaid
@@ -481,15 +482,15 @@ class ChatSummaryPreviewTest {
 
     private val requestId: ID = List(32) { 7 }
 
-    private fun request(share: Fiat) = PaymentRequest(
+    private fun request(share: Fiat, creator: ID = other, chatId: ChatId = ChatId(byteArrayOf(9))) = PaymentRequest(
         id = requestId,
-        creator = other,
+        creator = creator,
         createdAt = sentAt,
         status = PaymentRequestStatus.Open,
         closedAt = null,
         version = 1,
         kind = PaymentRequest.Kind.GroupSplit(
-            chatId = ChatId(byteArrayOf(9)),
+            chatId = chatId,
             split = Split(
                 text = PaymentRequestText.Plain("Dinner", ""),
                 currency = CurrencyCode.USD,
@@ -506,10 +507,9 @@ class ChatSummaryPreviewTest {
         } returns "Alice sent request for Dinner"
         every { resources.getString(Res.string.label_chat_preview_sentRequest, "Dinner") } returns "You sent request for Dinner"
         val widget = listOf(MessageContent.Widget(WidgetContent.PaymentRequest(requestId)))
-        val requests = mapOf(requestId to request(Fiat(20.0, CurrencyCode.USD)))
 
         fun groupPreview(senderId: ID) = groupSummary(widget, senderId, "Alice")
-            .toConversationReference(self, emptyMap(), resources, paymentRequests = requests)
+            .toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to request(Fiat(20.0, CurrencyCode.USD), creator = senderId)))
             .lastMessagePreview
 
         assertEquals("Alice sent request for Dinner", groupPreview(other))
@@ -523,16 +523,18 @@ class ChatSummaryPreviewTest {
         } returns "Alice sent request"
         every { resources.getString(Res.string.label_chat_preview_sentRequest_untitled) } returns "You sent request"
         val widget = listOf(MessageContent.Widget(WidgetContent.PaymentRequest(requestId)))
-        val held = request(Fiat(20.0, CurrencyCode.USD))
-        val requests = mapOf(
-            requestId to held.copy(kind = (held.kind as PaymentRequest.Kind.GroupSplit).let { kind ->
-                kind.copy(split = kind.split.copy(text = PaymentRequestText.Undecryptable))
-            }),
-        )
 
-        fun groupPreview(senderId: ID) = groupSummary(widget, senderId, "Alice")
-            .toConversationReference(self, emptyMap(), resources, paymentRequests = requests)
-            .lastMessagePreview
+        fun groupPreview(senderId: ID): String? {
+            val held = request(Fiat(20.0, CurrencyCode.USD), creator = senderId)
+            val requests = mapOf(
+                requestId to held.copy(kind = (held.kind as PaymentRequest.Kind.GroupSplit).let { kind ->
+                    kind.copy(split = kind.split.copy(text = PaymentRequestText.Undecryptable))
+                }),
+            )
+            return groupSummary(widget, senderId, "Alice")
+                .toConversationReference(self, emptyMap(), resources, paymentRequests = requests)
+                .lastMessagePreview
+        }
 
         assertEquals("Alice sent request", groupPreview(other))
         assertEquals("You sent request", groupPreview(self))
@@ -700,9 +702,9 @@ class ChatSummaryPreviewTest {
         assertNull(groupSummary(listOf(cash), senderId = jordan).previewedPaymentRequestId())
     }
 
-    private fun collection(each: Fiat) = request(each).copy(
+    private fun collection(each: Fiat, creator: ID = other, chatId: ChatId = ChatId(byteArrayOf(9))) = request(each, creator, chatId).copy(
         kind = PaymentRequest.Kind.GroupCollection(
-            chatId = ChatId(byteArrayOf(9)),
+            chatId = chatId,
             collection = PaymentCollection(PaymentRequestText.Plain("", ""), CurrencyCode.USD, null, CollectionAmount.Fixed(each)),
         ),
     )
@@ -713,17 +715,16 @@ class ChatSummaryPreviewTest {
         val shown = ten.formatted(Fiat.FormattingRule.Truncated)
         every { resources.getString(Res.string.label_requestEachAmount, shown) } returns "$shown each"
         every {
-            resources.getString(Res.string.label_chat_preview_sentRequest_bySender, "Alice", "$shown each")
-        } returns "Alice sent request for $shown each"
+            resources.getString(Res.string.label_chat_preview_sentRequest_bySender, "Alice Smith", "$shown each")
+        } returns "Alice Smith sent request for $shown each"
         every { resources.getString(Res.string.label_chat_preview_sentRequest, "$shown each") } returns "You sent request for $shown each"
         val widget = listOf(MessageContent.Widget(WidgetContent.PaymentRequest(requestId)))
-        val requests = mapOf(requestId to collection(ten))
 
-        fun groupPreview(senderId: ID) = groupSummary(widget, senderId, "Alice")
-            .toConversationReference(self, emptyMap(), resources, paymentRequests = requests, collections = true)
+        fun groupPreview(senderId: ID) = groupSummary(widget, senderId, "Alice Smith")
+            .toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to collection(ten, creator = senderId)), collections = true)
             .lastMessagePreview
 
-        assertEquals("Alice sent request for $shown each", groupPreview(other))
+        assertEquals("Alice Smith sent request for $shown each", groupPreview(other))
         assertEquals("You sent request for $shown each", groupPreview(self))
     }
 
@@ -734,10 +735,9 @@ class ChatSummaryPreviewTest {
         } returns "Alice sent request"
         every { resources.getString(Res.string.label_chat_preview_sentRequest_untitled) } returns "You sent request"
         val widget = listOf(MessageContent.Widget(WidgetContent.PaymentRequest(requestId)))
-        val requests = mapOf(requestId to collection(Fiat(10.0, CurrencyCode.USD)))
 
         fun groupPreview(senderId: ID) = groupSummary(widget, senderId, "Alice")
-            .toConversationReference(self, emptyMap(), resources, paymentRequests = requests)
+            .toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to collection(Fiat(10.0, CurrencyCode.USD), creator = senderId)))
             .lastMessagePreview
 
         assertEquals("Alice sent request", groupPreview(other))
@@ -749,7 +749,7 @@ class ChatSummaryPreviewTest {
         val ten = Fiat(10.0, CurrencyCode.USD)
         val shown = ten.formatted(Fiat.FormattingRule.Truncated)
         every { resources.getString(Res.string.label_chat_preview_sentRequest, shown) } returns "You sent request for $shown"
-        val dm = collection(ten).copy(
+        val dm = collection(ten, creator = self).copy(
             kind = PaymentRequest.Kind.DmCollection(
                 chatId = ChatId(byteArrayOf(9)),
                 collection = PaymentCollection(PaymentRequestText.Plain("", ""), CurrencyCode.USD, null, CollectionAmount.Fixed(ten)),
@@ -814,5 +814,73 @@ class ChatSummaryPreviewTest {
             senderId = other,
         ).toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to dm)).lastMessagePreview
         assertEquals("Alice Smith paid you $shown", incomingPay)
+    }
+
+    @Test
+    fun `a request widget from another chat or another creator previews as nothing`() {
+        val ten = Fiat(10.0, CurrencyCode.USD)
+        val widget = listOf(MessageContent.Widget(WidgetContent.PaymentRequest(requestId)))
+        val otherChatDm = collection(ten, creator = other, chatId = ChatId(byteArrayOf(99))).copy(
+            kind = PaymentRequest.Kind.DmCollection(
+                chatId = ChatId(byteArrayOf(99)),
+                collection = PaymentCollection(PaymentRequestText.Plain("", ""), CurrencyCode.USD, null, CollectionAmount.Fixed(ten)),
+            ),
+        )
+        val wrongCreatorDm = collection(ten, creator = self).copy(
+            kind = PaymentRequest.Kind.DmCollection(
+                chatId = ChatId(byteArrayOf(9)),
+                collection = PaymentCollection(PaymentRequestText.Plain("", ""), CurrencyCode.USD, null, CollectionAmount.Fixed(ten)),
+            ),
+        )
+
+        assertNull(
+            summary(widget, other)
+                .toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to otherChatDm))
+                .lastMessagePreview,
+        )
+        assertNull(
+            summary(widget, other)
+                .toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to wrongCreatorDm))
+                .lastMessagePreview,
+        )
+    }
+
+    @Test
+    fun `an unnamed DM counterpart falls back to the unnamed user label in request and paid previews`() {
+        val ten = Fiat(10.0, CurrencyCode.USD)
+        val shown = ten.formatted(Fiat.FormattingRule.Truncated)
+        every { resources.getString(Res.string.title_unnamedUser) } returns "Flipcash User"
+        every { resources.getString(Res.string.label_chat_preview_sentRequest_bySender, "Flipcash", shown) } returns "Flipcash sent request for $shown"
+        every { resources.getString(Res.string.label_sharePayment_toViewer, "Flipcash User", shown) } returns "Flipcash User paid you $shown"
+
+        val dm = collection(ten, creator = other).copy(
+            kind = PaymentRequest.Kind.DmCollection(
+                chatId = ChatId(byteArrayOf(9)),
+                collection = PaymentCollection(PaymentRequestText.Plain("", ""), CurrencyCode.USD, null, CollectionAmount.Fixed(ten)),
+            ),
+        )
+        fun unnamedDmSummary(content: List<MessageContent>) = summary(content, other).let {
+            it.copy(
+                metadata = it.metadata.copy(
+                    members = listOf(
+                        ChatMember(userId = self, userProfile = profile("Me"), pointers = emptyList()),
+                        ChatMember(userId = other, userProfile = profile(""), pointers = emptyList()),
+                    ),
+                ),
+            )
+        }
+
+        assertEquals(
+            "Flipcash sent request for $shown",
+            unnamedDmSummary(listOf(MessageContent.Widget(WidgetContent.PaymentRequest(requestId))))
+                .toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to dm))
+                .lastMessagePreview,
+        )
+        assertEquals(
+            "Flipcash User paid you $shown",
+            unnamedDmSummary(listOf(MessageContent.Cash(intentId = listOf(2), amount = ten, mint = Mint.usdf, receiver = self, paymentRequestId = requestId)))
+                .toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to dm))
+                .lastMessagePreview,
+        )
     }
 }

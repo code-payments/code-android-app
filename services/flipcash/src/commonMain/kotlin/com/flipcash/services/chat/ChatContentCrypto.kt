@@ -35,6 +35,9 @@ class ChatContentCrypto @Inject constructor(
 
     private val chatKeys = ConcurrentHashMap<CacheKey, ChatKeys>()
 
+    /** Whether a DM seal can be built for [chatId] and [peerId] (keys available and valid). */
+    suspend fun canSeal(chatId: ChatId, peerId: ID): Boolean = chatKeys(chatId, peerId).isSuccess
+
     /**
      * Encrypts [content] from the viewer to [peerId]. Text, a photo that meets [SealedMediaContract],
      * and a Reply around either are sealed; anything else fails.

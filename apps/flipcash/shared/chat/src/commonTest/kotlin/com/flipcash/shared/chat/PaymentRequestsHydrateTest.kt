@@ -377,4 +377,33 @@ class PaymentRequestsHydrateTest {
         coVerify(exactly = 0) { controller.getPaymentRequest(elsewhere) }
         coVerify(exactly = 0) { controller.getPaymentRequest(id) }
     }
+
+    // H1: a transient first-read failure for a DM request must retry on poll so the card doesn't
+    // stay stuck loading until the user leaves and re-enters the conversation.
+    @Test
+    fun `a DM request whose first read failed transiently is retried on poll and cleared on forget`() = runTest {
+        coEvery { store.inChat(chatId) } returns emptyList()
+        val transientId = List<Byte>(16) { 10 }
+        val forgottenId = List<Byte>(16) { 11 }
+        val loaded = dmRequest(transientId)
+        var attempts = 0
+        coEvery { controller.getPaymentRequest(transientId) } coAnswers {
+            if (++attempts == 1) Result.failure(IllegalStateException("offline"))
+            else Result.success(PaymentRequestDetails(loaded, null))
+        }
+        coEvery { controller.getPaymentRequest(forgottenId) } returns Result.failure(IllegalStateException("offline"))
+        val requests = requests()
+
+        requests.fetchIfAbsent(transientId, chatId)
+        assertEquals(null, requests.state.value[transientId])
+
+        requests.refreshDmRequests(chatId)
+        assertEquals(loaded, requests.state.value[transientId])
+
+        // Forgetting the chat drops its failed-fetch record so a later poll does not retry it.
+        requests.fetchIfAbsent(forgottenId, chatId)
+        requests.forget(chatId)
+        requests.refreshDmRequests(chatId)
+        coVerify(exactly = 1) { controller.getPaymentRequest(forgottenId) }
+    }
 }

@@ -58,6 +58,9 @@ interface OutgoingEncryption {
      */
     suspend fun blobSealer(chatId: ChatId): Result<BlobSealer?>
 
+    /** Whether a DM payment request widget in [chatId] can be sealed right now (policy + peer key). */
+    suspend fun canSealDm(chatId: ChatId): Boolean = false
+
     /** Sends everything in plaintext. What a delegate built without one -- a unit test -- is given. */
     object None : OutgoingEncryption {
         override suspend fun prepare(
@@ -153,6 +156,14 @@ internal class DmOutgoingEncryption @Inject constructor(
 
     private fun MessageContent.isPaymentRequestWidget() =
         this is MessageContent.Widget && widget is WidgetContent.PaymentRequest
+
+    override suspend fun canSealDm(chatId: ChatId): Boolean {
+        val chat = chat(chatId) ?: return false
+        if (!chat.isDm() || !policy.shouldEncrypt(chat)) return false
+        val selfId = userManager.accountId ?: return false
+        val peerId = chat.members.firstOrNull { it.userId != selfId }?.userId ?: return false
+        return crypto.canSeal(chatId, peerId)
+    }
 
     override suspend fun blobSealer(chatId: ChatId): Result<BlobSealer?> {
         val chat = chat(chatId)

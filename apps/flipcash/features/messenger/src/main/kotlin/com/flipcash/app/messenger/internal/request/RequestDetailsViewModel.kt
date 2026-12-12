@@ -116,8 +116,11 @@ internal class RequestDetailsViewModel @Inject constructor(
         val hasPaymentIntent: Boolean = false,
         /** Group Money is on, so a collection gets its own details (group-collections spec). */
         val collections: Boolean = false,
-        /** The viewer has paid this collection: the last fetch's `caller_payer`, or a payment that landed here. */
-        val callerPaid: Boolean = false,
+        /**
+         * Whether the viewer has paid this collection: null until the first fetch resolves
+         * `caller_payer` (so Pay stays hidden until standing is known), then true/false.
+         */
+        val callerPaid: Boolean? = null,
         /** Pay found nothing to pay (ALREADY_PAID or NOT_A_PAYER), so it stays hidden here. */
         val nothingToPay: Boolean = false,
         /** Pay found the collection DENIED or NOT_FOUND: the screen says it is no longer available. */
@@ -183,7 +186,7 @@ internal class RequestDetailsViewModel @Inject constructor(
                 chatId = chatId,
                 requestId = id,
                 collections = collections,
-                callerPaid = false,
+                callerPaid = null,
                 nothingToPay = false,
                 payUnavailable = false,
             )
@@ -391,20 +394,23 @@ internal fun collectionDetailsOf(request: PaymentRequest, collections: Boolean):
 
 /**
  * What "Pay <amount>" pays on a collection, or null to hide it: the collection is OPEN, the viewer
- * is not its creator, and the viewer has not paid. Paid is `caller_payer` from the last fetch or the
- * viewer in the paid list, which the stream's payer updates keep current.
+ * is not its creator, caller standing is known to be unpaid (`callerPaid == false`), and the
+ * viewer is not in the paid list (and for a one-payer DM request, `paidCount` is still zero).
  */
 internal fun payableCollectionAmount(
     request: PaymentRequest,
     viewerId: ID?,
     now: Instant,
-    callerPaid: Boolean,
+    callerPaid: Boolean?,
     paid: List<Payer>,
     nothingToPay: Boolean = false,
+    payUnavailable: Boolean = false,
 ): Fiat? {
     val each = request.collection?.amountEach ?: return null
+    if (payUnavailable) return null
     if (viewerId == null || request.creator == viewerId || !request.isOpen(now)) return null
-    if (callerPaid || nothingToPay || paid.any { it.userId == viewerId }) return null
+    if (callerPaid != false || nothingToPay || paid.any { it.userId == viewerId }) return null
+    if (request.isDm && (request.payerSummary?.paidCount ?: 0) >= 1) return null
     return each
 }
 
@@ -412,7 +418,7 @@ internal fun payableCollectionAmount(
  * Whether the viewer has paid after a fetch lands. Paid never goes back to unpaid, so a fetch that
  * started before the viewer's payment landed cannot bring Pay back.
  */
-internal fun callerPaidAfterFetch(heldPaid: Boolean, fetchedPaid: Boolean): Boolean = heldPaid || fetchedPaid
+internal fun callerPaidAfterFetch(heldPaid: Boolean?, fetchedPaid: Boolean): Boolean = (heldPaid == true) || fetchedPaid
 
 /**
  * "<total paid> paid · <amount> each", as "$0 paid · $10.00 each": nothing paid reads as a whole

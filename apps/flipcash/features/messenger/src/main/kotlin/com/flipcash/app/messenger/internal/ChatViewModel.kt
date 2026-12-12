@@ -4126,7 +4126,14 @@ internal class ChatViewModel @AssistedInject constructor(
                 val state = stateFlow.value
                 when {
                     state.sendsToMembers -> presentMoneyActions()
-                    state.offersDmRequest -> presentDmMoneyActions(dmCounterpartFirstName())
+                    state.offersDmRequest -> {
+                        val chatId = state.chatId
+                        if (chatId != null && chatCoordinator.canSealDm(chatId)) {
+                            presentDmMoneyActions(dmCounterpartFirstName())
+                        } else {
+                            startSend()
+                        }
+                    }
                     else -> startSend()
                 }
             }.launchIn(viewModelScope)
@@ -4777,6 +4784,17 @@ internal class ChatViewModel @AssistedInject constructor(
                 // Let a later page map try again instead of leaving the name blank for good.
                 cashTokensInFlight.remove(mint)
             }
+        }
+    }
+
+    /**
+     * Retries a failed payment-request widget message in the conversation's own scope, so tapping
+     * Retry on the "Message Not Sent" alert still works after the Request Money sheet dismisses.
+     */
+    internal fun retryPaymentRequestMessage(chatId: ChatId, requestId: ID, pendingClientIdHex: String) {
+        viewModelScope.launch {
+            val content = MessageContent.Widget(com.flipcash.services.models.chat.WidgetContent.PaymentRequest(requestId))
+            chatCoordinator.retryMessage(chatId, pendingClientIdHex, listOf(content))
         }
     }
 

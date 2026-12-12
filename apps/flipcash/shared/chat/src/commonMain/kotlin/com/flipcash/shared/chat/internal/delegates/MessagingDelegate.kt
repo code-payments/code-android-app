@@ -612,6 +612,8 @@ class MessagingDelegate @Inject constructor(
         return send(chatId, withImage, clientMessageId, retryableIfDenied)
     }
 
+    override suspend fun canSealDm(chatId: ChatId): Boolean = outgoing.canSealDm(chatId)
+
     override suspend fun sendPaymentRequest(chatId: ChatId, requestId: ID): Result<ChatMessage> {
         val senderId = userManager.accountId
             ?: return Result.failure(IllegalStateException("Cannot send message without an account"))

@@ -185,9 +185,10 @@ internal fun RequestDetailsScreen(
                     it,
                     viewerId,
                     now,
-                    callerPaid = state.callerPaid && !pay.open,
+                    callerPaid = if (pay.open) false else state.callerPaid,
                     paid = paidPayers,
                     nothingToPay = state.nothingToPay,
+                    payUnavailable = state.payUnavailable,
                 )
             }
             if (each != null) {

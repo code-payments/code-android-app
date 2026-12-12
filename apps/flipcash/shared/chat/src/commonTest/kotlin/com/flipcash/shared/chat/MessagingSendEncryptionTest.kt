@@ -714,4 +714,26 @@ class MessagingSendEncryptionTest {
 
         assertEquals(List(3) { clientMessageId }, sent)
     }
+
+    @Test
+    fun `canSealDm is true only when encryption policy is on and the peer key resolves`() = runTest {
+        storedChat(chat(type = ChatType.TIP_DM, useE2ee = true))
+        assertEquals(true, delegate.canSealDm(chatId))
+
+        keys.peerFails = IOException("key fetch failed")
+        val freshCrypto = ChatContentCrypto(FakeChatCipher, keys)
+        val failingOutgoing = DmOutgoingEncryption(
+            policy = E2eePolicy(),
+            crypto = freshCrypto,
+            userManager = userManager,
+            chatController = chatController,
+            metadataDataSource = metadata,
+            memberDataSource = members,
+            groupCrypto = groupCrypto,
+        )
+        assertEquals(false, failingOutgoing.canSealDm(chatId))
+
+        storedChat(chat(type = ChatType.TIP_DM, useE2ee = false))
+        assertEquals(false, delegate.canSealDm(chatId))
+    }
 }

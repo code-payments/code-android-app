@@ -128,4 +128,17 @@ class DmRequestTest {
 
         job.cancel()
     }
+
+    @Test
+    fun `Pay stays hidden until caller standing loads, when DM summary is already paid, or when payUnavailable`() {
+        val viewer = List<Byte>(16) { 2 }
+        val now = Instant.fromEpochMilliseconds(0)
+        val unpaidDm = request(dm = true, paidCount = 0)
+        val paidDm = request(dm = true, paidCount = 1)
+
+        assertNull(payableCollectionAmount(unpaidDm, viewer, now, callerPaid = null, paid = emptyList()))
+        assertNotNull(payableCollectionAmount(unpaidDm, viewer, now, callerPaid = false, paid = emptyList()))
+        assertNull(payableCollectionAmount(paidDm, viewer, now, callerPaid = false, paid = emptyList()))
+        assertNull(payableCollectionAmount(unpaidDm, viewer, now, callerPaid = false, paid = emptyList(), payUnavailable = true))
+    }
 }
