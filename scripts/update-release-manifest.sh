@@ -80,11 +80,14 @@ echo "Got access token"
 # --- fetch tracks ---
 AUTH="Authorization: Bearer $ACCESS"
 BASE="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$PKG"
-EDIT_ID=$(curl -s -X POST "$BASE/edits" -H "$AUTH" | jq -r .id)
+# --fail: an HTTP error (a 503, say) must stop the run, not write a null track
+# into the manifest.
+EDIT_ID=$(curl -sS --fail --retry 3 -X POST "$BASE/edits" -H "$AUTH" | jq -er .id) \
+  || { echo "Could not open a Play edit"; exit 1; }
 echo "Created edit $EDIT_ID"
 
 fetch_track() {
-  curl -s "$BASE/edits/$EDIT_ID/tracks/$1" -H "$AUTH" \
+  curl -sS --fail --retry 3 "$BASE/edits/$EDIT_ID/tracks/$1" -H "$AUTH" \
     | jq -c '
         [ .releases[]? | select(.status == "completed") ]
         | map({ name, code: ([ .versionCodes[]? | tonumber ] | max) })

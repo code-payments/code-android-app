@@ -5,6 +5,9 @@ import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.controllers.PaymentRequestController
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.paymentrequest.CollectionAmount
+import com.flipcash.services.models.paymentrequest.PaymentCollection
+import com.flipcash.services.models.paymentrequest.PaymentRequestDetails
 import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.services.models.paymentrequest.PaymentRequestPage
 import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
@@ -323,5 +326,84 @@ class PaymentRequestsHydrateTest {
         val started = currentTime
         assertEquals(emptyList(), requests.inChat(chatId).first())
         assertEquals(250, currentTime - started)
+    }
+
+    private fun dmRequest(
+        id: List<Byte>,
+        version: Long = 1,
+        status: PaymentRequestStatus = PaymentRequestStatus.Open,
+        chatId: ChatId = this.chatId,
+    ) = request(id = id, version = version).copy(
+        status = status,
+        kind = PaymentRequest.Kind.DmCollection(
+            chatId = chatId,
+            collection = PaymentCollection(
+                text = PaymentRequestText.Plain("", ""),
+                currency = CurrencyCode.USD,
+                endsAt = null,
+                amount = CollectionAmount.Fixed(Fiat(quarks = 10_000_000L, currencyCode = CurrencyCode.USD)),
+            ),
+        ),
+    )
+
+    // A DM request has no ends_at, so the OPEN listing never returns it: it is refetched by id.
+    @Test
+    fun `an open DM request held for the chat is refetched by id, and a failed refetch leaves it held`() = runTest {
+        coEvery { store.inChat(chatId) } returns emptyList()
+        val refreshed = List<Byte>(16) { 5 }
+        val failing = List<Byte>(16) { 6 }
+        val closed = List<Byte>(16) { 7 }
+        val elsewhere = List<Byte>(16) { 8 }
+        val requests = requests()
+        val failingHeld = dmRequest(failing)
+        requests.ingest(
+            listOf(
+                dmRequest(refreshed),
+                failingHeld,
+                dmRequest(closed, status = PaymentRequestStatus.Closed),
+                dmRequest(elsewhere, chatId = ChatId(ByteArray(32) { 4 })),
+                stored,
+            ),
+        )
+        val newer = dmRequest(refreshed, version = 2)
+        coEvery { controller.getPaymentRequest(refreshed) } returns Result.success(PaymentRequestDetails(newer, null))
+        coEvery { controller.getPaymentRequest(failing) } returns Result.failure(IllegalStateException("offline"))
+
+        requests.refreshDmRequests(chatId)
+
+        assertEquals(newer, requests.state.value[refreshed])
+        assertEquals(failingHeld, requests.state.value[failing])
+        coVerify(exactly = 0) { controller.getPaymentRequest(closed) }
+        coVerify(exactly = 0) { controller.getPaymentRequest(elsewhere) }
+        coVerify(exactly = 0) { controller.getPaymentRequest(id) }
+    }
+
+    // H1: a transient first-read failure for a DM request must retry on poll so the card doesn't
+    // stay stuck loading until the user leaves and re-enters the conversation.
+    @Test
+    fun `a DM request whose first read failed transiently is retried on poll and cleared on forget`() = runTest {
+        coEvery { store.inChat(chatId) } returns emptyList()
+        val transientId = List<Byte>(16) { 10 }
+        val forgottenId = List<Byte>(16) { 11 }
+        val loaded = dmRequest(transientId)
+        var attempts = 0
+        coEvery { controller.getPaymentRequest(transientId) } coAnswers {
+            if (++attempts == 1) Result.failure(IllegalStateException("offline"))
+            else Result.success(PaymentRequestDetails(loaded, null))
+        }
+        coEvery { controller.getPaymentRequest(forgottenId) } returns Result.failure(IllegalStateException("offline"))
+        val requests = requests()
+
+        requests.fetchIfAbsent(transientId, chatId)
+        assertEquals(null, requests.state.value[transientId])
+
+        requests.refreshDmRequests(chatId)
+        assertEquals(loaded, requests.state.value[transientId])
+
+        // Forgetting the chat drops its failed-fetch record so a later poll does not retry it.
+        requests.fetchIfAbsent(forgottenId, chatId)
+        requests.forget(chatId)
+        requests.refreshDmRequests(chatId)
+        coVerify(exactly = 1) { controller.getPaymentRequest(forgottenId) }
     }
 }

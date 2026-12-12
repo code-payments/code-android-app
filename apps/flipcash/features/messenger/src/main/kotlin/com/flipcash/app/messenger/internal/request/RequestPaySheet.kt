@@ -217,7 +217,7 @@ private fun RequestPayFrameSheet(
             actions = gatedActions,
             feeLine = feeLine,
             showsHandle = !pay.funding,
-            showsCents = pay.funding,
+            showsCents = pay.funding && !pay.isDm,
             action = funding?.short?.takeIf { pay.funding }?.let { short ->
                 @Composable { modifier: Modifier ->
                     CollectionShortAction(short, swipePay, gatedAddAndPay, onDetails, modifier)

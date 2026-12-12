@@ -119,4 +119,30 @@ class RequestCardStateTest {
     fun `a split reads the same with collections on`() {
         assertEquals(requestCardState(request(), false, chat, creator), requestCardState(request(), false, chat, creator, collections = true))
     }
+
+    private fun dmRequest(chatId: ChatId = chat) = request(
+        kind = PaymentRequest.Kind.DmCollection(
+            chatId = chatId,
+            collection = PaymentCollection(
+                text = PaymentRequestText.Plain("", ""),
+                currency = CurrencyCode.USD,
+                endsAt = null,
+                amount = CollectionAmount.Fixed(Fiat(quarks = 10_000_000L, currencyCode = CurrencyCode.USD)),
+            ),
+        ),
+    )
+
+    // T7: a DM request draws as a card whatever the Group Money flag says.
+    @Test
+    fun `a DM request from the sender in this chat is a card with the flag off or on`() {
+        assertIs<RequestCardState.Ready>(requestCardState(dmRequest(), false, chat, creator, collections = false))
+        assertIs<RequestCardState.Ready>(requestCardState(dmRequest(), false, chat, creator, collections = true))
+    }
+
+    @Test
+    fun `a DM request from another chat or another sender is unsupported`() {
+        val other = ChatId(ByteArray(32) { 4 })
+        assertEquals(RequestCardState.Unsupported, requestCardState(dmRequest(other), false, chat, creator))
+        assertEquals(RequestCardState.Unsupported, requestCardState(dmRequest(), false, chat, List(16) { 2 }))
+    }
 }

@@ -29,6 +29,8 @@ import com.getcode.solana.keys.Checksum
 import com.getcode.solana.keys.PublicKey
 import com.flipcash.services.internal.network.extensions.toByteString
 import com.flipcash.services.models.paymentrequest.NewCollectionRequest
+import com.getcode.opencode.internal.extensions.fractionDigits
+import com.flipcash.services.models.paymentrequest.NewDmCollectionRequest
 import com.flipcash.services.models.paymentrequest.NewPaymentRequest
 import com.flipcash.services.models.paymentrequest.NewSplitRequest
 import com.google.protobuf.Timestamp
@@ -454,7 +456,45 @@ internal fun NewPaymentRequest.asGroupChatPaymentRequest(): PaymentRequestModel.
     when (this) {
         is NewSplitRequest -> asGroupChatSplit()
         is NewCollectionRequest -> asGroupChatCollection()
+        // A DM request is created on the `dm` arm (see [asDmPaymentRequest]), never on `group_chat`.
+        is NewDmCollectionRequest -> throw IllegalArgumentException("a DM request has no group chat arm")
     }
+
+// The same collection as a group's: no text and no deadline, so no cipher call and no `ends_at`.
+// The amount is a whole multiple of the currency's smallest unit, rounded half-up, since the
+// server refuses anything finer (`INVALID_AMOUNT`).
+internal fun NewDmCollectionRequest.asDmPaymentRequest(): PaymentRequestModel.DmPaymentRequest {
+    val collection = PaymentRequestModel.Collection.newBuilder()
+        .setCurrency(amount.currencyCode.name.lowercase())
+        .setFixed(
+            PaymentRequestModel.Collection.FixedAmount.newBuilder()
+                .setNativeAmount(amount.asWholeMinorUnitsNativeAmount())
+        )
+    return PaymentRequestModel.DmPaymentRequest.newBuilder()
+        .setChatId(chatId.asChatId())
+        .setCollection(collection)
+        .build()
+}
+
+/**
+ * [this] as a wire `native_amount` that is a whole multiple of its currency's smallest unit,
+ * rounded half-up. Done on the quarks: `Fiat.rounded` goes through the truncating `Fiat(Double)`
+ * constructor, which turns 2.01 into 2.009999 and the server refuses it as `INVALID_AMOUNT`. The
+ * minor-unit count and the power of ten are both exact doubles, so the division yields the double
+ * nearest the decimal the user typed.
+ */
+// Fiat.MULTIPLIER is 10^6: a quark is a millionth of a unit.
+private const val QUARK_DIGITS = 6
+
+internal fun Fiat.asWholeMinorUnitsNativeAmount(): Double {
+    val digits = currencyCode.fractionDigits.coerceIn(0, QUARK_DIGITS)
+    var unit = 1L
+    repeat(QUARK_DIGITS - digits) { unit *= 10 }
+    val minorUnits = (quarks + unit / 2).floorDiv(unit)
+    var scale = 1.0
+    repeat(digits) { scale *= 10 }
+    return minorUnits.toDouble() / scale
+}
 
 // A collection carries no text and no deadline: the contract leaves both unset, and the request
 // stays open until its creator closes it.

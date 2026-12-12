@@ -13,7 +13,9 @@ import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.ChatMetadata
+import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.MessageContent
+import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.services.user.UserManager
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
@@ -55,6 +57,9 @@ interface OutgoingEncryption {
      * [BlobSealer.chatId] is what [prepare] expects as `blobSealedFor` when the message is posted.
      */
     suspend fun blobSealer(chatId: ChatId): Result<BlobSealer?>
+
+    /** Whether a DM payment request widget in [chatId] can be sealed right now (policy + peer key). */
+    suspend fun canSealDm(chatId: ChatId): Boolean = false
 
     /** Sends everything in plaintext. What a delegate built without one -- a unit test -- is given. */
     object None : OutgoingEncryption {
@@ -118,6 +123,14 @@ internal class DmOutgoingEncryption @Inject constructor(
             checkBlobSealing(blobSealedFor, chatId, seals).onFailure { return Result.failure(it) }
         }
         if (!seals) {
+            // A DM's payment request widget names a request between two people. It is never sent in
+            // plaintext, even in a chat the policy doesn't encrypt, so the send fails and the row
+            // offers a retry.
+            if (chat.isDm() && content.any { it.isPaymentRequestWidget() }) {
+                return Result.failure(
+                    IllegalStateException("A payment request in $chatId can't go out unsealed"),
+                )
+            }
             return Result.success(Outgoing(plaintext = content, wire = content, isSealed = false))
         }
 
@@ -137,6 +150,19 @@ internal class DmOutgoingEncryption @Inject constructor(
             crypto.seal(chatId, peerId, single)
         }
         return sealed.map { Outgoing(plaintext = content, wire = listOf(it), isSealed = true) }
+    }
+
+    private fun ChatMetadata.isDm() = type == ChatType.CONTACT_DM || type == ChatType.TIP_DM
+
+    private fun MessageContent.isPaymentRequestWidget() =
+        this is MessageContent.Widget && widget is WidgetContent.PaymentRequest
+
+    override suspend fun canSealDm(chatId: ChatId): Boolean {
+        val chat = chat(chatId) ?: return false
+        if (!chat.isDm() || !policy.shouldEncrypt(chat)) return false
+        val selfId = userManager.accountId ?: return false
+        val peerId = chat.members.firstOrNull { it.userId != selfId }?.userId ?: return false
+        return crypto.canSeal(chatId, peerId)
     }
 
     override suspend fun blobSealer(chatId: ChatId): Result<BlobSealer?> {

@@ -937,7 +937,11 @@ internal fun PaymentRequestModel.PaymentRequestMetadata.toPaymentRequest(): Paym
     status = status.toDomain(),
     closedAt = if (hasClosedAt()) Instant.fromEpochSeconds(closedAt.seconds, closedAt.nanos) else null,
     version = version,
-    kind = groupChat.takeIf { hasGroupChat() }?.toKind() ?: PaymentRequest.Kind.Unsupported,
+    kind = when {
+        hasGroupChat() -> groupChat.toKind()
+        hasDm() -> dm.toKind()
+        else -> PaymentRequest.Kind.Unsupported
+    },
     payerSummary = if (hasPayerSummary()) payerSummary.toPayerSummary() else null,
 )
 
@@ -996,6 +1000,12 @@ private fun PaymentRequestModel.PaymentRequestUpdate.Update.toChange(): PaymentR
 private fun PaymentRequestModel.GroupChatPaymentRequest.toKind(): PaymentRequest.Kind = when {
     hasSplit() -> split.toSplit()?.let { PaymentRequest.Kind.GroupSplit(chatId.toChatId(), it) }
     hasCollection() -> collection.toCollection()?.let { PaymentRequest.Kind.GroupCollection(chatId.toChatId(), it) }
+    else -> null
+} ?: PaymentRequest.Kind.Unsupported
+
+// A DM request is only ever a collection; any other arm, currency or amount renders as unsupported.
+private fun PaymentRequestModel.DmPaymentRequest.toKind(): PaymentRequest.Kind = when {
+    hasCollection() -> collection.toCollection()?.let { PaymentRequest.Kind.DmCollection(chatId.toChatId(), it) }
     else -> null
 } ?: PaymentRequest.Kind.Unsupported
 

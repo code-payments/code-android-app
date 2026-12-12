@@ -389,7 +389,7 @@ Group payment requests: one amount asked of several members of a group chat. Pay
 
 ### Payment Request: Created
 
-A group payment request was created, on success or failure. The amount is the request's total, split between everyone in it, the creator included when they are. `Payer Count` is the number of people asked, not counting the creator.
+A payment request was created, on success or failure. The amount is the request's total, split between everyone in it, the creator included when they are. `Payer Count` is the number of people asked, not counting the creator: 0 for a group collection, which asks nobody in advance, and 1 for a request in a DM.
 
 | Property | Type | Optional | Values |
 |---|---|---|---|

@@ -218,29 +218,30 @@ class PaymentRequestPaymentDelegateTest {
     }
 
     // A collection the viewer's screen already holds, as the chat card and Request details do.
-    private fun collection(status: PaymentRequestStatus = PaymentRequestStatus.Open) = PaymentRequest(
+    private fun collection(status: PaymentRequestStatus = PaymentRequestStatus.Open, dm: Boolean = false) = PaymentRequest(
         id = requestId,
         creator = creator,
         createdAt = Clock.System.now(),
         status = status,
         closedAt = null,
         version = 3,
-        kind = PaymentRequest.Kind.GroupCollection(
-            chatId = chatId,
-            collection = PaymentCollection(
+        kind = run {
+            val body = PaymentCollection(
                 text = PaymentRequestText.Plain("", ""),
                 currency = CurrencyCode.EUR,
                 endsAt = null,
                 amount = CollectionAmount.Fixed(Fiat("10.00", CurrencyCode.EUR)),
-            ),
-        ),
+            )
+            if (dm) PaymentRequest.Kind.DmCollection(chatId = chatId, collection = body)
+            else PaymentRequest.Kind.GroupCollection(chatId = chatId, collection = body)
+        },
     )
 
-    private fun holdingCollection(intentId: Result<PaymentIntentId>) {
-        held.value = mapOf(requestId to collection())
+    private fun holdingCollection(intentId: Result<PaymentIntentId>, dm: Boolean = false) {
+        held.value = mapOf(requestId to collection(dm = dm))
         coEvery { paymentRequests.paymentIntentId(requestId) } returns intentId
         coEvery { paymentRequests.fetch(requestId) } returns
-            Result.success(PaymentRequestDetails(collection(PaymentRequestStatus.Closed), null))
+            Result.success(PaymentRequestDetails(collection(PaymentRequestStatus.Closed, dm), null))
         coEvery { paymentRequests.loadPayers(requestId) } returns Result.success(PaymentRequests.PaidPayers(4, emptyList()))
     }
 
@@ -336,6 +337,27 @@ class PaymentRequestPaymentDelegateTest {
         assertContentEquals(buildRequestedPaymentMetadata(chatId, requestId.toByteArray()), metadata.captured)
         coVerify(exactly = 1) { paymentRequests.fetch(requestId) }
         coVerify(exactly = 1) { paymentRequests.loadPayers(requestId) }
+    }
+
+    // T11: a DM request pays like a group collection, and `RequestedPayment` carries the DM's chat id
+    // and the request id: never the contact-DM or tip metadata, and never a payment_request_id on a Send.
+    @Test
+    fun `paying a DM request puts the DM chat id and request id in RequestedPayment`() = runTest {
+        holdingCollection(Result.success(PaymentIntentId(intentBytes)), dm = true)
+        val ready = delegate.prepare(requestId, viewer).getOrThrow() as ShareToPay.Ready
+        coEvery { calculator.compute(any(), any(), any(), any(), any()) } returns
+            Result.success(VerifiedFiat(mockk<LocalFiat>(relaxed = true), state))
+        val metadata = slot<ByteArray>()
+        val intentId = slot<PublicKey>()
+        coEvery {
+            transactionController.directTransfer(any(), token, source, creatorKey, capture(metadata), any(), capture(intentId), any())
+        } returns Result.success(mockk())
+
+        assertTrue(delegate.pay(ready, token, source).isSuccess)
+
+        assertEquals(Fiat("10.00", CurrencyCode.EUR), ready.amount)
+        assertContentEquals(intentBytes, intentId.captured.byteArray)
+        assertContentEquals(buildRequestedPaymentMetadata(chatId, requestId.toByteArray()), metadata.captured)
     }
 
     private suspend fun payCollectionWith(outcome: Result<Unit>): Pair<List<String>, Boolean> {

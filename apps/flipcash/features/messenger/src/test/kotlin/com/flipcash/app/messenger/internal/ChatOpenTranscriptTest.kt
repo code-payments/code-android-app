@@ -314,7 +314,8 @@ class ChatOpenTranscriptTest {
         val state = viewModel.stateFlow.value
         assertEquals(ChatType.TIP_DM, state.chatType)
         assertEquals(chatId, state.chatId)
-        assertNull(requestCardsChatId(state))
+        // A tip DM carries DM payment requests, so it draws their cards from the first frame.
+        assertEquals(chatId, requestCardsChatId(state))
     }
 
     @Test
@@ -334,8 +335,9 @@ class ChatOpenTranscriptTest {
         }
         advanceUntilIdle()
 
-        // An unknown kind would draw its request widgets as cards for a frame, then as unsupported.
-        assertEquals(listOf(ChatType.TIP_DM to null), seen)
+        // The kind is a tip DM from the first frame, never unknown first, so its request cards
+        // draw for this chat from that frame on.
+        assertEquals(listOf(ChatType.TIP_DM to chatId), seen)
     }
 
     @Test

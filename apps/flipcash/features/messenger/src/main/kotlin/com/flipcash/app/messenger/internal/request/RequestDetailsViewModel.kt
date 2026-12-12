@@ -51,10 +51,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -113,8 +116,11 @@ internal class RequestDetailsViewModel @Inject constructor(
         val hasPaymentIntent: Boolean = false,
         /** Group Money is on, so a collection gets its own details (group-collections spec). */
         val collections: Boolean = false,
-        /** The viewer has paid this collection: the last fetch's `caller_payer`, or a payment that landed here. */
-        val callerPaid: Boolean = false,
+        /**
+         * Whether the viewer has paid this collection: null until the first fetch resolves
+         * `caller_payer` (so Pay stays hidden until standing is known), then true/false.
+         */
+        val callerPaid: Boolean? = null,
         /** Pay found nothing to pay (ALREADY_PAID or NOT_A_PAYER), so it stays hidden here. */
         val nothingToPay: Boolean = false,
         /** Pay found the collection DENIED or NOT_FOUND: the screen says it is no longer available. */
@@ -126,6 +132,9 @@ internal class RequestDetailsViewModel @Inject constructor(
 
         /** The check Coinbase asks for before a top-up: open it for a result and answer [onVerified]. */
         data class Verify(val route: AppRoute.Verification) : Effect
+
+        /** Pay Another Way on a DM request: close details and put [text] in that chat's composer. */
+        data class ComposeDraft(val text: String) : Effect
     }
 
     private val _state = MutableStateFlow(State())
@@ -158,11 +167,6 @@ internal class RequestDetailsViewModel @Inject constructor(
         all[s.chatId].orEmpty().associateBy { it.userId }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /** A collection's paid payers, newest first (`GetPayers` PAID); empty for a split or until loaded. */
-    val paidPayers: StateFlow<List<Payer>> = combine(_state, requests.payers) { s, all ->
-        s.requestId?.let { all[it]?.payers }.orEmpty()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     val token: StateFlow<Token?> get() = payFlow.token
 
     init {
@@ -182,7 +186,7 @@ internal class RequestDetailsViewModel @Inject constructor(
                 chatId = chatId,
                 requestId = id,
                 collections = collections,
-                callerPaid = false,
+                callerPaid = null,
                 nothingToPay = false,
                 payUnavailable = false,
             )
@@ -206,7 +210,9 @@ internal class RequestDetailsViewModel @Inject constructor(
                         )
                     }
                     // A collection's details list its paid payers beside the request.
-                    if (_state.value.collections && details.paymentRequest.collection != null) requests.loadPayers(id)
+                    if ((_state.value.collections || details.paymentRequest.isDm) && details.paymentRequest.collection != null) {
+                        requests.loadPayers(id)
+                    }
                 }
             _now.value = Clock.System.now()
             delay(ChatRequestsViewModel.POLL_INTERVAL)
@@ -227,6 +233,7 @@ internal class RequestDetailsViewModel @Inject constructor(
         analytics = analytics,
         accessKeyBackup = accessKeyBackup,
         openScreen = { route -> effects.trySend(Effect.OpenScreen(route)) },
+        composeDraft = { text -> effects.trySend(Effect.ComposeDraft(text)) },
         verify = { route -> effects.trySend(Effect.Verify(route)) },
         onNothingToPay = {
             _state.update { it.copy(hasPaymentIntent = false, nothingToPay = true) }
@@ -243,11 +250,24 @@ internal class RequestDetailsViewModel @Inject constructor(
     private fun reloadCollectionPayers() {
         val s = _state.value
         val id = s.requestId ?: return
-        if (!s.collections || request.value?.collection == null) return
+        if (!(s.collections || request.value?.isDm == true) || request.value?.collection == null) return
         viewModelScope.launch { requests.loadPayers(id) }
     }
 
     val pay: StateFlow<RequestPayFlow.State> = payFlow.state
+
+    /**
+     * A collection's paid payers, newest first (`GetPayers` PAID); empty for a split or until
+     * loaded. Held at its pre-sheet snapshot while the pay sheet is open so live stream updates
+     * from an in-flight swipe never flip the screen behind the scrim before the sheet dismisses.
+     */
+    val paidPayers: StateFlow<List<Payer>> = heldWhilePaySheetOpen(
+        live = combine(_state, requests.payers) { s, all ->
+            s.requestId?.let { all[it]?.payers }.orEmpty()
+        },
+        paySheetOpen = payFlow.state.map { it.open },
+        initial = emptyList(),
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val swipePayActions: SwipePayActions = payFlow.actions
     val collectionCurrencies: StateFlow<List<TokenWithLocalizedBalance>> get() = payFlow.collectionCurrencies
 
@@ -272,7 +292,8 @@ internal class RequestDetailsViewModel @Inject constructor(
 
     /** "Send <share>", or a collection's Pay, which tops up without the sheet when nothing funds it. */
     fun payTapped() {
-        val collections = _state.value.collections
+        // A DM request is always a collection, whatever the Group Money flag says.
+        val collections = _state.value.collections || request.value?.isDm == true
         _state.value.requestId?.let { payFlow.start(it, fund = collections, direct = collections) }
     }
 
@@ -364,28 +385,33 @@ internal fun unpaidShareOf(request: PaymentRequest, viewerId: ID?, now: Instant)
     request.unpaidShareOf(viewerId, now)
 
 /**
- * [request] when Request details shows it by the collection rules: a collection with Group Money on.
- * A split, or anything with the flag off, keeps the shipped screen.
+ * [request] when Request details shows it by the collection rules: a group collection with Group
+ * Money on, or a DM request, which never reads the flag. A split, or anything else with the flag
+ * off, keeps the shipped screen.
  */
 internal fun collectionDetailsOf(request: PaymentRequest, collections: Boolean): PaymentRequest? =
-    request.takeIf { collections && it.collection != null }
+    request.takeIf { (collections || it.isDm) && it.collection != null }
 
 /**
  * What "Pay <amount>" pays on a collection, or null to hide it: the collection is OPEN, the viewer
- * is not its creator, and the viewer has not paid. Paid is `caller_payer` from the last fetch or the
- * viewer in the paid list, which the stream's payer updates keep current.
+ * is not its creator, caller standing is known to be unpaid (`callerPaid == false`), and the
+ * viewer is not in the paid list (and for a one-payer DM request, `paidCount` is still zero).
  */
 internal fun payableCollectionAmount(
     request: PaymentRequest,
     viewerId: ID?,
     now: Instant,
-    callerPaid: Boolean,
+    callerPaid: Boolean?,
     paid: List<Payer>,
     nothingToPay: Boolean = false,
+    payUnavailable: Boolean = false,
+    paySheetOpen: Boolean = false,
 ): Fiat? {
     val each = request.collection?.amountEach ?: return null
+    if (payUnavailable) return null
     if (viewerId == null || request.creator == viewerId || !request.isOpen(now)) return null
-    if (callerPaid || nothingToPay || paid.any { it.userId == viewerId }) return null
+    if (callerPaid != false || nothingToPay || paid.any { it.userId == viewerId }) return null
+    if (!paySheetOpen && request.isDm && (request.payerSummary?.paidCount ?: 0) >= 1) return null
     return each
 }
 
@@ -393,7 +419,7 @@ internal fun payableCollectionAmount(
  * Whether the viewer has paid after a fetch lands. Paid never goes back to unpaid, so a fetch that
  * started before the viewer's payment landed cannot bring Pay back.
  */
-internal fun callerPaidAfterFetch(heldPaid: Boolean, fetchedPaid: Boolean): Boolean = heldPaid || fetchedPaid
+internal fun callerPaidAfterFetch(heldPaid: Boolean?, fetchedPaid: Boolean): Boolean = (heldPaid == true) || fetchedPaid
 
 /**
  * "<total paid> paid · <amount> each", as "$0 paid · $10.00 each": nothing paid reads as a whole
@@ -405,3 +431,18 @@ internal fun collectionHeaderText(resources: ResourceHelper, paid: Fiat, each: F
 /** A collection amount on its details: cents kept, except a whole zero. */
 internal fun Fiat.collectionText(): String =
     formatted(if (quarks == 0L) Fiat.FormattingRule.Truncated else Fiat.FormattingRule.None)
+
+/**
+ * Holds [live] at its pre-sheet snapshot while [paySheetOpen] is true so an in-flight payment's
+ * stream update never flips the details screen behind the scrim before the sheet finishes its
+ * success hold and dismisses.
+ */
+internal fun <T> heldWhilePaySheetOpen(
+    live: Flow<T>,
+    paySheetOpen: Flow<Boolean>,
+    initial: T,
+): Flow<T> = combine(live, paySheetOpen.distinctUntilChanged()) { value, open ->
+    value to open
+}.runningFold(initial) { shown, (value, open) ->
+    if (open) shown else value
+}.distinctUntilChanged()

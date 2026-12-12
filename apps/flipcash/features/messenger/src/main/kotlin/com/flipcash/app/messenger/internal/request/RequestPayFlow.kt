@@ -26,6 +26,7 @@ import com.flipcash.app.core.tokens.brandedName
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.amountEach
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingError
 import com.flipcash.shared.payments.request.CollectionTopUp
@@ -123,6 +124,11 @@ internal class RequestPayFlow(
     private val payAnotherWayRoute: suspend (AppRoute.Messaging.PendingDm) -> AppRoute = { it },
     /** The requester's display name, for the DM the send-limit alert's Pay Another Way opens. */
     private val requesterName: (ID) -> String = { "" },
+    /**
+     * Pay Another Way on a DM request: the draft goes in that chat's composer. No chat is opened or
+     * created, since the request already lives in the DM with the requester.
+     */
+    private val composeDraft: (String) -> Unit = {},
 ) {
     data class State(
         val requestId: ID? = null,
@@ -141,6 +147,8 @@ internal class RequestPayFlow(
          * own currency, not the wallet's selected one (group-collections spec, "Funding a payment").
          */
         val funding: Boolean = false,
+        /** Whether the open sheet pays a 1:1 DM request (whole amounts drop ".00" to match the card). */
+        val isDm: Boolean = false,
         /**
          * "Finishing Payment" in the sheet, in place of its content: a top-up has been charged and
          * its Dollars are landing, then the payment runs (frames 1.3, 4.4, 7.5, 8.4). Every write
@@ -381,6 +389,7 @@ internal class RequestPayFlow(
                     amount = found.amount,
                     creator = found.request.creator,
                     funding = false,
+                    isDm = found.request.isDm,
                     direct = false,
                 )
             }
@@ -414,6 +423,7 @@ internal class RequestPayFlow(
                         amount = found.amount,
                         creator = found.request.creator,
                         funding = true,
+                        isDm = found.request.isDm,
                         paymentMethod = method,
                     )
                 }
@@ -433,6 +443,7 @@ internal class RequestPayFlow(
                 amount = found.amount,
                 creator = found.request.creator,
                 funding = true,
+                isDm = found.request.isDm,
             )
         }
         when {
@@ -966,7 +977,12 @@ internal class RequestPayFlow(
     private fun openPayAnotherWay(request: PaymentRequest?, recipientName: String) {
         // Read before dismiss() drops the request.
         val dm = request?.let { PayAnotherWay.dm(it, recipientName) }
+        val draft = request?.takeIf { it.isDm }?.collection?.amountEach?.let(PayAnotherWay::draft)
         dismiss()
+        if (draft != null) {
+            composeDraft(draft)
+            return
+        }
         if (dm == null) return
         scope.launch { openScreen(payAnotherWayRoute(dm)) }
     }
@@ -1059,6 +1075,7 @@ internal class RequestPayFlow(
                 amount = null,
                 creator = null,
                 funding = false,
+                isDm = false,
                 finishing = false,
                 direct = false,
                 paymentMethod = null,

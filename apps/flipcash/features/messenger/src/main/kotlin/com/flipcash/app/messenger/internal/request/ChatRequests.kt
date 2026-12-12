@@ -20,21 +20,24 @@ import com.getcode.opencode.model.core.ID
 import kotlin.time.Instant
 
 /**
- * The chat whose request widgets draw as cards: a group, or a chat whose kind is still unknown with
- * no feed row to give it, as one opened from a notification before the feed loads. That one draws as
+ * The chat whose request widgets draw as cards: a group, a tip DM, or a chat whose kind is still
+ * unknown with no feed row to give it, as one opened from a notification before the feed loads. That one draws as
  * a group until Room says what it is, as iOS draws it, so a stored card is filled on the first frame
  * instead of unsupported until GROUP lands. A chat in the feed has its kind at open, except a
- * contact DM, which waits on the contact lookup and draws no cards meanwhile.
+ * contact DM, which waits on the contact lookup and draws no cards meanwhile or after.
  */
 internal fun requestCardsChatId(state: ChatViewModel.State): ChatId? =
     state.chatId?.takeIf {
-        state.chatType == ChatType.GROUP || (state.chatType == ChatType.UNKNOWN && state.feedType == null)
+        // A tip DM draws its request cards too: it carries Request/Send requests, whatever the
+        // Group Money flag says. A contact DM (end of life) draws none, as before.
+        state.chatType == ChatType.GROUP || state.chatType == ChatType.TIP_DM ||
+            (state.chatType == ChatType.UNKNOWN && state.feedType == null)
     }
 
 /**
  * The transcript's payment request cards for the chat [requestCardsChatId] names, and the poll that
  * keeps them current while the chat is on screen with the app in the foreground. Null [chatId] (a
- * DM, or a contact DM still resolving) polls nothing and draws request widgets as unsupported.
+ * contact DM, resolving or not) polls nothing and draws request widgets as unsupported.
  */
 @Composable
 internal fun rememberPaymentRequestCards(
