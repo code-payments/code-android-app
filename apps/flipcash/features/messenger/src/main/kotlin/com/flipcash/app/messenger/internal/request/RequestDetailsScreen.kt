@@ -189,6 +189,7 @@ internal fun RequestDetailsScreen(
                     paid = paidPayers,
                     nothingToPay = state.nothingToPay,
                     payUnavailable = state.payUnavailable,
+                    paySheetOpen = pay.open,
                 )
             }
             if (each != null) {

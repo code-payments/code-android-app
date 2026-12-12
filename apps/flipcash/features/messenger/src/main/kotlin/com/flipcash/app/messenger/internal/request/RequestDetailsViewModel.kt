@@ -405,12 +405,13 @@ internal fun payableCollectionAmount(
     paid: List<Payer>,
     nothingToPay: Boolean = false,
     payUnavailable: Boolean = false,
+    paySheetOpen: Boolean = false,
 ): Fiat? {
     val each = request.collection?.amountEach ?: return null
     if (payUnavailable) return null
     if (viewerId == null || request.creator == viewerId || !request.isOpen(now)) return null
     if (callerPaid != false || nothingToPay || paid.any { it.userId == viewerId }) return null
-    if (request.isDm && (request.payerSummary?.paidCount ?: 0) >= 1) return null
+    if (!paySheetOpen && request.isDm && (request.payerSummary?.paidCount ?: 0) >= 1) return null
     return each
 }
 

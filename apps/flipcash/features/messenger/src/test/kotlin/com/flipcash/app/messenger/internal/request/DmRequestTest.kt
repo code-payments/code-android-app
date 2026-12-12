@@ -139,6 +139,7 @@ class DmRequestTest {
         assertNull(payableCollectionAmount(unpaidDm, viewer, now, callerPaid = null, paid = emptyList()))
         assertNotNull(payableCollectionAmount(unpaidDm, viewer, now, callerPaid = false, paid = emptyList()))
         assertNull(payableCollectionAmount(paidDm, viewer, now, callerPaid = false, paid = emptyList()))
+        assertNotNull(payableCollectionAmount(paidDm, viewer, now, callerPaid = false, paid = emptyList(), paySheetOpen = true))
         assertNull(payableCollectionAmount(unpaidDm, viewer, now, callerPaid = false, paid = emptyList(), payUnavailable = true))
     }
 }
