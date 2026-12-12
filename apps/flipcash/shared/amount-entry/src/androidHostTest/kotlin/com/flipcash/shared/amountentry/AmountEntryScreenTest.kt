@@ -1,6 +1,7 @@
 package com.flipcash.shared.amountentry
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.geometry.Offset
@@ -44,11 +46,11 @@ class AmountEntryScreenTest {
 
         val numbersPressed = mutableListOf<Int>()
         var decimalPressed = false
-        var backspacePressed = false
+        var backspaceCount = 0
 
         override fun onNumber(number: Int) { numbersPressed += number }
         override fun onDecimal() { decimalPressed = true }
-        override fun onBackspace() { backspacePressed = true }
+        override fun onBackspace() { backspaceCount++ }
 
         fun updateConfig(block: (AmountEntryConfig) -> AmountEntryConfig) {
             config.update(block)
@@ -250,11 +252,22 @@ class AmountEntryScreenTest {
     }
 
     @Test
-    fun `delete key exposes Delete content description and invokes onBackspace`() {
+    fun `delete key exposes Delete content description and invokes onBackspace once on tap`() {
         val controller = setScreen()
 
         composeTestRule.onNodeWithContentDescription("Delete").assertIsDisplayed().performClick()
-        assertTrue(controller.backspacePressed)
+        assertEquals(1, controller.backspaceCount)
+    }
+
+    @Test
+    fun `accessibility activation invokes digit and delete keys once`() {
+        val controller = setScreen()
+
+        composeTestRule.onNodeWithText("5").performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.onNodeWithContentDescription("Delete").performSemanticsAction(SemanticsActions.OnClick)
+
+        assertEquals(listOf(5), controller.numbersPressed)
+        assertEquals(1, controller.backspaceCount)
     }
 
     @Test

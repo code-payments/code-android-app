@@ -54,8 +54,8 @@ fun AmountEntryScreen(
                     .fillMaxWidth()
                     // The action slot: 32 from the screen's sides and bottom edge for the button
                     // and the swipe alike (iOS's `ActionSlotInsets`).
-                    .bottomEdgePadding(ACTION_SLOT_BOTTOM_INSET)
-                    .padding(horizontal = ACTION_SLOT_SIDE_INSET),
+                    .bottomEdgePadding(ACTION_SLOT_INSET)
+                    .padding(horizontal = ACTION_SLOT_INSET),
             ) {
                 when (config.action.style) {
                     ConfirmationStyle.Button -> {
@@ -146,8 +146,5 @@ fun AmountEntryScreen(
 /** The opacity everything but the amount, the swipe and an error falls to at the swipe's full travel. */
 private const val SWIPE_MAX_DIM = 0.1f
 
-/** The action slot's inset from the screen's sides (iOS's `ActionSlotInsets`). */
-private val ACTION_SLOT_SIDE_INSET = 32.dp
-
-/** The action slot's inset from the screen's bottom edge (iOS's `ActionSlotInsets`). */
-private val ACTION_SLOT_BOTTOM_INSET = 32.dp
+/** The action slot's inset from the screen's sides and bottom edge (iOS's `ActionSlotInsets`). */
+private val ACTION_SLOT_INSET = 32.dp

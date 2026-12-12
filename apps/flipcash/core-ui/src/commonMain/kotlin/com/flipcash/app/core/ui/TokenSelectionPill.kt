@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,23 +45,19 @@ fun TokenSelectionPill(
     onClick: () -> Unit
 ) {
     val hasBackground = background != Color.Transparent
-    val resolvedPadding = when {
-        hasBackground -> contentPadding
-        showsPicker -> TransparentPillPadding
-        else -> PaddingValues(0.dp)
-    }
+    val applyPadding = hasBackground || showsPicker
     Row(
         modifier = modifier
-            .clip(CircleShape)
+            .then(if (showsPicker) Modifier.minimumInteractiveComponentSize() else Modifier)
             .background(color = background, shape = CircleShape)
             .then(
                 if (showsPicker) {
                     Modifier.pressable(shape = CircleShape, onClick = onClick)
                 } else {
-                    Modifier
+                    Modifier.clip(CircleShape)
                 }
             )
-            .padding(resolvedPadding),
+            .then(if (applyPadding) Modifier.padding(contentPadding) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(
             space = CodeTheme.dimens.grid.x1,
@@ -127,7 +124,5 @@ fun TokenSelectionPill(
         }
     }
 }
-
-private val TransparentPillPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
 
 const val TOKEN_SELECTION_DROPDOWN_TAG = "token_selection_dropdown_mark"

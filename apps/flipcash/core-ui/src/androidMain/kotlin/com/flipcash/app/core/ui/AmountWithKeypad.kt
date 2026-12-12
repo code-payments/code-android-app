@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.text.AmountAnimatedInputUiModel
@@ -69,7 +68,7 @@ fun AmountWithKeypad(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = CodeTheme.dimens.inset)
-                        .padding(bottom = ACCESSORY_BOTTOM_GAP)
+                        .padding(bottom = CodeTheme.dimens.inset)
                         .graphicsLayer { alpha = dimAlpha() },
                 ) { it() }
             }
@@ -77,7 +76,7 @@ fun AmountWithKeypad(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = KEYPAD_TO_ACTION_GAP)
+                    .padding(bottom = CodeTheme.dimens.inset)
                     .height(keypadHeight)
                     .graphicsLayer { alpha = dimAlpha() }
                     .then(if (keypadLocked) Modifier.clearAndSetSemantics { } else Modifier),
@@ -114,12 +113,6 @@ private const val KEYPAD_ASPECT_RATIO = 1.18f
 
 /** Cap the keypad's height share on short or split-screen viewports so the header stays readable. */
 private const val KEYPAD_MAX_HEIGHT_FRACTION = 0.56f
-
-/** Gap between the optional accessory row and the keypad (iOS `Spacer().frame(maxHeight: 20)`). */
-private val ACCESSORY_BOTTOM_GAP = 20.dp
-
-/** Gap between the keypad and the bottom action control (iOS `SwipeDim.keypadToSwipe` / `.padding(.top, 20)`). */
-private val KEYPAD_TO_ACTION_GAP = 20.dp
 
 /**
  * The default amount field: centred in its region at display-large. Carries no currency flag or
@@ -158,7 +151,7 @@ fun BoxScope.AmountEntryField(
         textStyle = CodeTheme.typography.displayLarge,
         decimalPlaces = decimalPlaces,
         captionTextStyle = CodeTheme.typography.textMedium,
-        captionSpacing = 5.dp,
+        captionSpacing = CodeTheme.dimens.grid.x1,
         captionAlpha = hintAlpha,
     )
 }
@@ -225,9 +218,9 @@ fun LargeAmountField(
                 CodeTheme.colors.textMain
             },
             decimalPlaces = decimalPlaces,
-            // Amount entry v2 (iOS EnterAmountHeader): the hint reads 16sp Regular, 4dp below the amount.
+            // Amount entry v2 (iOS EnterAmountHeader): the hint reads 16sp Regular under the amount.
             captionTextStyle = CodeTheme.typography.textBody,
-            captionSpacing = 4.dp,
+            captionSpacing = CodeTheme.dimens.grid.x1,
             captionAlpha = hintAlpha,
         )
         caption?.let {
@@ -235,7 +228,7 @@ fun LargeAmountField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(top = 4.dp)
+                    .padding(top = CodeTheme.dimens.grid.x1)
                     .graphicsLayer { alpha = hintAlpha() },
             ) { it() }
         }

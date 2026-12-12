@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.LocalContentColor
 import androidx.compose.material.Text
 import androidx.compose.material.ripple
@@ -39,6 +38,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.extraSmall
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.ui.components.R
 import com.getcode.ui.core.rememberAnimationScale
@@ -59,13 +59,13 @@ fun CodeKeyPad(
         modifier = Modifier
             .widthIn(min = 100.dp)
             .then(modifier),
-        horizontalArrangement = Arrangement.spacedBy(KEY_SPACING),
+        horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
         verticalAlignment = Alignment.Bottom
     ) {
         for (column in 1..3) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(KEY_SPACING)
+                verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1)
             ) {
                 for (row in 1..4) {
                     val number = (row - 1) * 3 + column
@@ -138,15 +138,14 @@ private fun KeyBoardButton(
     }
 
     val textMain = CodeTheme.colors.textMain
-    val ink by transition.animateColor(label = "keypadInk") { isSelected ->
-        if (isSelected) textMain else textMain.copy(alpha = KEY_REST_INK_ALPHA)
-    }
+    // Immediate ink response on keystrokes (Motion R3), matching iOS KeyPadBorderlessStyle.
+    val ink = if (buttonPressed) textMain else textMain.copy(alpha = KEY_REST_INK_ALPHA)
     val ripple = remember(textMain) { ripple(bounded = false, color = textMain) }
     CompositionLocalProvider(LocalIndication provides ripple) {
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(KeyShape)
+                .clip(CodeTheme.shapes.extraSmall)
                 .background(bgColor)
                 .then(
                     if (contentDescription != null) {
@@ -175,7 +174,12 @@ private fun KeyBoardButton(
                     }
                     buttonPressed
                 }
-                .clickable { buttonPressed = false },
+                // Touch DOWN is consumed by pointerInteropFilter above, so this clickable handler
+                // only fires for accessibility activation (e.g. TalkBack double-tap).
+                .clickable {
+                    buttonPressed = false
+                    onClick()
+                },
             contentAlignment = Alignment.Center
         ) {
             CompositionLocalProvider(LocalContentColor provides ink) {
@@ -218,8 +222,8 @@ private fun KeyBoardButton(
     }
 }
 
-private val KEY_SPACING = 5.dp
-private val KeyShape = RoundedCornerShape(5.dp)
 private const val KEY_PRESSED_SCALE = 1.35f
 private const val KEY_REST_INK_ALPHA = 0.8f
+
+/** Mirrors iOS `KeyPadView`'s `.iconSize(36)` delete glyph override above the standard 16–28dp icon scale. */
 private val DELETE_ICON_SIZE = 36.dp
