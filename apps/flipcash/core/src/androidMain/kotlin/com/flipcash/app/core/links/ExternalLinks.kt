@@ -8,6 +8,13 @@ import com.getcode.manager.BottomBarCheckbox
 import com.getcode.manager.BottomBarManager
 import java.net.IDN
 
+/**
+ * Whether external links show the leaving-Flipcash warning, and Settings lists Trusted Websites.
+ * Off: links open straight away, and the check, warning and saved hosts stay unused but intact.
+ * iOS's `ExternalLinkOpener.confirmationEnabled` matches it.
+ */
+const val EXTERNAL_LINK_CONFIRMATION_ENABLED = false
+
 /** Where a link goes, as far as the external-link warning is concerned. */
 sealed interface LinkDestination {
     /** The host is exactly one of [FIRST_PARTY_HOSTS]; open without asking. */
@@ -94,10 +101,10 @@ private fun asciiHost(host: String): String {
 }
 
 /**
- * Runs [open] straight away for a first-party or trusted link, and otherwise asks first: "You're
- * Leaving Flipcash", naming the host, with Open Website as the primary button and Cancel as the
- * secondary. Above the button sits "Don't ask again for <host>", unchecked; [trusted] keeps the host
- * only when Open Website is tapped with it checked.
+ * Runs [open] straight away when [confirmationEnabled] is off or for a first-party or trusted link,
+ * and otherwise asks first: "You're Leaving Flipcash", naming the host, with Open Website as the
+ * primary button and Cancel as the secondary. Above the button sits "Don't ask again for <host>",
+ * unchecked; [trusted] keeps the host only when Open Website is tapped with it checked.
  *
  * Only for links someone else wrote, such as a chat message. A link the app opens on purpose
  * (terms, a token's socials) goes straight to the browser.
@@ -106,8 +113,13 @@ fun openWithExternalLinkCheck(
     context: Context,
     url: String,
     trusted: TrustedWebsites,
+    confirmationEnabled: Boolean = EXTERNAL_LINK_CONFIRMATION_ENABLED,
     open: () -> Unit,
 ) {
+    if (!confirmationEnabled) {
+        open()
+        return
+    }
     val trustedHosts = trusted.websites.value.mapTo(mutableSetOf()) { it.host }
     when (val destination = classifyLink(url, trustedHosts)) {
         LinkDestination.FirstParty,
@@ -171,8 +183,14 @@ class ExternalLinkUriHandler(
     private val context: Context,
     private val delegate: UriHandler,
     private val trusted: TrustedWebsites,
+    private val confirmationEnabled: Boolean = EXTERNAL_LINK_CONFIRMATION_ENABLED,
 ) : UriHandler {
     override fun openUri(uri: String) {
-        openWithExternalLinkCheck(context, uri, trusted) { delegate.openUri(uri) }
+        openWithExternalLinkCheck(
+            context = context,
+            url = uri,
+            trusted = trusted,
+            confirmationEnabled = confirmationEnabled,
+        ) { delegate.openUri(uri) }
     }
 }

@@ -9,6 +9,7 @@ import com.flipcash.app.appsettings.AppSettingsCoordinator
 import com.flipcash.app.auth.AuthManager
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.android.VersionInfo
+import com.flipcash.app.core.links.EXTERNAL_LINK_CONFIRMATION_ENABLED
 import com.flipcash.app.featureflags.BetaFeature
 import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.menu.MenuItem
@@ -283,13 +284,21 @@ internal class SettingsViewModel @Inject constructor(
             biometricsSupported: Boolean,
             betaUnlocked: Boolean,
             flags: List<BetaFeature>,
+            externalLinkConfirmationEnabled: Boolean = EXTERNAL_LINK_CONFIRMATION_ENABLED,
         ): List<SettingsSection> {
             val all = listOf(
                 SettingsSection(
                     R.string.title_settingsSectionSecurity,
                     listOf(AccessKey, RequireBiometrics),
                 ),
-                SettingsSection(R.string.title_settingsSectionPrivacy, listOf(Blocklist, TrustedWebsites)),
+                // Trusted Websites only exempts hosts from the external-link warning, so it hides with it.
+                SettingsSection(
+                    R.string.title_settingsSectionPrivacy,
+                    listOfNotNull(
+                        Blocklist,
+                        TrustedWebsites.takeIf { externalLinkConfirmationEnabled },
+                    ),
+                ),
                 SettingsSection(
                     R.string.title_currencies,
                     listOf(CreateCurrency, CurrencyLeaderboard),
