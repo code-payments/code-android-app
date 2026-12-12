@@ -5,7 +5,6 @@ package com.flipcash.shared.amountentry
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -20,8 +19,8 @@ import com.flipcash.app.core.ui.AmountEntryField
 import com.flipcash.app.core.ui.AmountWithKeypad
 import com.flipcash.app.core.ui.LargeAmountField
 import com.flipcash.app.core.ui.ConfirmationStyle
-import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.SlideToConfirm
+import com.getcode.ui.core.bottomEdgePadding
 import com.getcode.ui.core.drawnMarker
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.theme.CodeScaffold
@@ -53,11 +52,10 @@ fun AmountEntryScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .fillMaxWidth()
-                    // The action slot: 32 from the screen's sides for the button and the swipe alike.
-                    .padding(horizontal = ACTION_SLOT_SIDE_INSET)
-                    .padding(bottom = CodeTheme.dimens.grid.x2),
+                    // The action slot: 32 from the screen's sides and bottom edge for the button
+                    // and the swipe alike (iOS's `ActionSlotInsets`).
+                    .bottomEdgePadding(ACTION_SLOT_BOTTOM_INSET)
+                    .padding(horizontal = ACTION_SLOT_SIDE_INSET),
             ) {
                 when (config.action.style) {
                     ConfirmationStyle.Button -> {
@@ -150,3 +148,6 @@ private const val SWIPE_MAX_DIM = 0.1f
 
 /** The action slot's inset from the screen's sides (iOS's `ActionSlotInsets`). */
 private val ACTION_SLOT_SIDE_INSET = 32.dp
+
+/** The action slot's inset from the screen's bottom edge (iOS's `ActionSlotInsets`). */
+private val ACTION_SLOT_BOTTOM_INSET = 32.dp

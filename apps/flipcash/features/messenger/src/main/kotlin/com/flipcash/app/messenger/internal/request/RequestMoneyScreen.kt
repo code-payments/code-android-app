@@ -145,13 +145,22 @@ internal fun RequestMoneyScreen(
                 AmountEntryScreen(
                     controller = viewModel.amountDelegate,
                     onConfirm = viewModel::amountEntered,
-                    largeHeader = true,
+                    // Centered amount matching iOS PaymentRequestAmountScreen (no balance hint beneath).
+                    largeHeader = false,
                     appBar = {
-                        AppBarWithTitle(
-                            title = stringResource(R.string.title_amountPerPerson),
-                            titleAlignment = Alignment.CenterHorizontally,
-                            onBackIconClicked = back,
-                        )
+                        if (state.collections) {
+                            AppBarWithTitle(
+                                title = stringResource(R.string.title_amountPerPerson),
+                                titleAlignment = Alignment.CenterHorizontally,
+                                endContent = { AppBarDefaults.Close(onClick = back) },
+                            )
+                        } else {
+                            AppBarWithTitle(
+                                title = stringResource(R.string.title_amountPerPerson),
+                                titleAlignment = Alignment.CenterHorizontally,
+                                onBackIconClicked = back,
+                            )
+                        }
                     },
                 )
                 // A collection confirms from here: it has no Summary.

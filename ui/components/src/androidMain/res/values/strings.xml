@@ -30,4 +30,5 @@
     <string name="cd_trayClose">Close</string>
     <string name="cd_trayBack">Back</string>
     <string name="cd_trayPane">Dialog</string>
+    <string name="cd_keypadDelete">Delete</string>
 </resources>

@@ -25,6 +25,8 @@ import com.getcode.util.resources.ic_kin_brand
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.DesignSystem
 import com.getcode.theme.bolded
@@ -58,6 +60,10 @@ fun AmountArea(
     horizontalAlignment: Alignment.Horizontal = CenterHorizontally,
     /** Colour for the currency prefix and un-entered placeholder digits. */
     contentColor: Color = CodeTheme.colors.textMain,
+    /** Text style for [captionText]; amount entry overrides this per header variant to match iOS. */
+    captionTextStyle: TextStyle = CodeTheme.typography.textSmall,
+    /** Vertical gap between the amount row and [captionText]. */
+    captionSpacing: Dp = 0.dp,
     /** The caption's opacity, read at draw time, so a screen can dim it every frame without recomposing. */
     captionAlpha: () -> Float = { 1f },
     onClick: () -> Unit = {}
@@ -65,7 +71,8 @@ fun AmountArea(
     Column(
         modifier
             .let { if (isClickable) it.clickable { onClick() } else it },
-        horizontalAlignment = horizontalAlignment
+        horizontalAlignment = horizontalAlignment,
+        verticalArrangement = Arrangement.spacedBy(captionSpacing),
     ) {
         if (!isLoading) {
             Row(
@@ -125,6 +132,9 @@ fun AmountArea(
             iconColor = altCaptionColor ?: CodeTheme.colors.brandLight,
             captionColor = if (isAltCaption) (altCaptionColor ?: CodeTheme.colors.textError) else CodeTheme.colors.textSecondary,
             captionText = captionText,
+            captionTextStyle = captionTextStyle.copy(
+                textAlign = if (horizontalAlignment == Alignment.Start) TextAlign.Start else TextAlign.Center,
+            ),
             networkState = networkState
         )
     }
@@ -137,6 +147,7 @@ private fun ValueHint(
     iconColor: Color = CodeTheme.colors.textSecondary,
     captionText: String?,
     captionColor: Color = CodeTheme.colors.textSecondary,
+    captionTextStyle: TextStyle = CodeTheme.typography.textSmall.copy(textAlign = TextAlign.Center),
     networkState: NetworkState? = null
 ) {
     Row(
@@ -161,9 +172,7 @@ private fun ValueHint(
             Text(
                 text = captionText,
                 color = captionColor,
-                style = CodeTheme.typography.textSmall.copy(
-                    textAlign = TextAlign.Center
-                )
+                style = captionTextStyle,
             )
         }
     }

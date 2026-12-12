@@ -2,6 +2,7 @@ package com.flipcash.app.core.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.text.AmountAnimatedInputUiModel
@@ -47,59 +49,77 @@ fun AmountWithKeypad(
     keypadLocked: Boolean = false,
     amountField: @Composable BoxScope.() -> Unit,
 ) {
-    Column(
-        modifier = modifier,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.65f),
-            content = amountField,
-        )
+    BoxWithConstraints(modifier = modifier) {
+        // Match iOS KeyPadView's 1.18 aspect ratio so keys stay proportional on tall phones,
+        // while clamping on short viewports so the amount header never gets crushed.
+        val idealKeypadHeight = maxWidth / KEYPAD_ASPECT_RATIO
+        val maxKeypadHeight = maxHeight * KEYPAD_MAX_HEIGHT_FRACTION
+        val keypadHeight = minOf(idealKeypadHeight, maxKeypadHeight)
 
-        accessory?.let {
+        Column(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(bottom = CodeTheme.dimens.grid.x3)
-                    .graphicsLayer { alpha = dimAlpha() },
-            ) { it() }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = CodeTheme.dimens.inset)
-                .weight(1f)
-                .graphicsLayer { alpha = dimAlpha() }
-                .then(if (keypadLocked) Modifier.clearAndSetSemantics { } else Modifier),
-        ) {
-            CodeKeyPad(
-                modifier = Modifier.fillMaxSize(),
-                onNumber = onNumberPressed,
-                onClear = onBackspace,
-                onDecimal = onDecimal,
-                isDecimal = decimalPlaces > 0,
+                    .weight(1f),
+                content = amountField,
             )
-            if (keypadLocked) {
-                // On top of the keys, which read raw motion events and ignore consumption, so
-                // the touch never reaches them.
+
+            accessory?.let {
                 Box(
-                    Modifier
-                        .matchParentSize()
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent().changes.forEach { it.consume() }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = CodeTheme.dimens.inset)
+                        .padding(bottom = ACCESSORY_BOTTOM_GAP)
+                        .graphicsLayer { alpha = dimAlpha() },
+                ) { it() }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = KEYPAD_TO_ACTION_GAP)
+                    .height(keypadHeight)
+                    .graphicsLayer { alpha = dimAlpha() }
+                    .then(if (keypadLocked) Modifier.clearAndSetSemantics { } else Modifier),
+            ) {
+                CodeKeyPad(
+                    modifier = Modifier.fillMaxSize(),
+                    onNumber = onNumberPressed,
+                    onClear = onBackspace,
+                    onDecimal = onDecimal,
+                    isDecimal = decimalPlaces > 0,
+                )
+                if (keypadLocked) {
+                    // On top of the keys, which read raw motion events and ignore consumption, so
+                    // the touch never reaches them.
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent().changes.forEach { it.consume() }
+                                    }
                                 }
                             }
-                        }
-                )
+                    )
+                }
             }
         }
     }
 }
+
+/** iOS `KeyPadView`'s width-to-height ratio (`.aspectRatio(1.18, contentMode: .fit)`). */
+private const val KEYPAD_ASPECT_RATIO = 1.18f
+
+/** Cap the keypad's height share on short or split-screen viewports so the header stays readable. */
+private const val KEYPAD_MAX_HEIGHT_FRACTION = 0.56f
+
+/** Gap between the optional accessory row and the keypad (iOS `Spacer().frame(maxHeight: 20)`). */
+private val ACCESSORY_BOTTOM_GAP = 20.dp
+
+/** Gap between the keypad and the bottom action control (iOS `SwipeDim.keypadToSwipe` / `.padding(.top, 20)`). */
+private val KEYPAD_TO_ACTION_GAP = 20.dp
 
 /**
  * The default amount field: centred in its region at display-large. Carries no currency flag or
@@ -137,6 +157,8 @@ fun BoxScope.AmountEntryField(
         networkState = networkState,
         textStyle = CodeTheme.typography.displayLarge,
         decimalPlaces = decimalPlaces,
+        captionTextStyle = CodeTheme.typography.textMedium,
+        captionSpacing = 5.dp,
         captionAlpha = hintAlpha,
     )
 }
@@ -203,6 +225,9 @@ fun LargeAmountField(
                 CodeTheme.colors.textMain
             },
             decimalPlaces = decimalPlaces,
+            // Amount entry v2 (iOS EnterAmountHeader): the hint reads 16sp Regular, 4dp below the amount.
+            captionTextStyle = CodeTheme.typography.textBody,
+            captionSpacing = 4.dp,
             captionAlpha = hintAlpha,
         )
         caption?.let {
@@ -210,7 +235,7 @@ fun LargeAmountField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = CodeTheme.dimens.inset)
-                    .padding(top = CodeTheme.dimens.grid.x2)
+                    .padding(top = 4.dp)
                     .graphicsLayer { alpha = hintAlpha() },
             ) { it() }
         }

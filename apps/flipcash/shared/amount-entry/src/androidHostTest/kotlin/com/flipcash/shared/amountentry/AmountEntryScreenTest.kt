@@ -5,12 +5,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import org.robolectric.annotation.Config
 import com.flipcash.app.core.ui.ConfirmationStyle
 import com.getcode.theme.DesignSystem
 import com.getcode.view.LoadingSuccessState
@@ -245,6 +247,46 @@ class AmountEntryScreenTest {
         composeTestRule.onNodeWithText("2").performClick()
         composeTestRule.onNodeWithText("3").performClick()
         assertEquals(listOf(1, 2, 3), controller.numbersPressed)
+    }
+
+    @Test
+    fun `delete key exposes Delete content description and invokes onBackspace`() {
+        val controller = setScreen()
+
+        composeTestRule.onNodeWithContentDescription("Delete").assertIsDisplayed().performClick()
+        assertTrue(controller.backspacePressed)
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h852dp-xxhdpi")
+    fun `action slot sits 32dp from screen sides and bottom edge and keypad keeps 1_18 ratio`() {
+        setScreen(
+            FakeController(
+                config = AmountEntryConfig(
+                    canConfirm = true,
+                    action = AmountEntryAction(label = AmountEntryLabel.Plain("Next")),
+                ),
+            ),
+        )
+
+        val rootBounds = composeTestRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val actionBounds = composeTestRule.onNodeWithText("Next").fetchSemanticsNode().boundsInRoot
+        val density = composeTestRule.density.density
+
+        // 32dp side and bottom insets on the action slot (matching iOS ActionSlotInsets).
+        val leftDp = (actionBounds.left - rootBounds.left) / density
+        val rightDp = (rootBounds.right - actionBounds.right) / density
+        val bottomDp = (rootBounds.bottom - actionBounds.bottom) / density
+        assertEquals(32f, leftDp, absoluteTolerance = 2f)
+        assertEquals(32f, rightDp, absoluteTolerance = 2f)
+        assertEquals(32f, bottomDp, absoluteTolerance = 2f)
+
+        // Keypad spans from top of row 1 (key 1) to bottom of row 4 (Delete); height matches width / 1.18 (~333dp on 393dp wide).
+        val key1Bounds = composeTestRule.onNodeWithText("1").fetchSemanticsNode().boundsInRoot
+        val deleteBounds = composeTestRule.onNodeWithContentDescription("Delete").fetchSemanticsNode().boundsInRoot
+        val keypadHeightDp = (deleteBounds.bottom - key1Bounds.top) / density
+        val expectedHeightDp = (rootBounds.width / density) / 1.18f
+        assertEquals(expectedHeightDp, keypadHeightDp, absoluteTolerance = 4f)
     }
 
     // ---------------------------------------------------------------

@@ -325,11 +325,13 @@ internal fun AmountTextAnimated(
             }
         }
 
-        Spacer(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(CodeTheme.dimens.grid.x1)
-        )
+        if (horizontalArrangement != Arrangement.Start || (currencyResId != null && currencyResId > 0)) {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(CodeTheme.dimens.grid.x1)
+            )
+        }
 
 
         NormalizedPrefixText(
