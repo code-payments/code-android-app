@@ -1,12 +1,9 @@
 package com.flipcash.app.messenger.internal.screens.cash
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.core.ui.TokenSelectionPill
 import com.flipcash.app.messenger.internal.ChatViewModel
@@ -75,9 +72,6 @@ internal fun ChatAmountEntryContent(
                         Text(text = title, style = CodeTheme.typography.screenTitle)
                     } else {
                         TokenSelectionPill(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .wrapContentHeight(),
                             token = token
                         ) {
                             // A half sheet over this one, not the app's full-screen picker, so the

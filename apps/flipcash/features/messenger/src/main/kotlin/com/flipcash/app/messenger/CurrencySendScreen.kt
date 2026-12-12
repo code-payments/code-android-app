@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -157,9 +156,9 @@ fun CurrencySendScreen(mint: Mint, resultStateRegistry: NavResultStateRegistry) 
                             available?.let {
                                 Text(
                                     text = it,
-                                    // Medium 16 in #ffffff8c in dark.
-                                    style = CodeTheme.typography.textMessage,
-                                    color = ChatStyle.ink(dark = 0.55f, light = 0.6f),
+                                    // Amount entry v2 (iOS EnterAmountHeader): 16sp Regular in textSecondary.
+                                    style = CodeTheme.typography.textBody,
+                                    color = CodeTheme.colors.textSecondary,
                                 )
                             }
                         }
@@ -170,9 +169,6 @@ fun CurrencySendScreen(mint: Mint, resultStateRegistry: NavResultStateRegistry) 
                             titleContent = {
                                 // Locked to this currency: no dropdown mark, and nothing to tap.
                                 TokenSelectionPill(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .wrapContentHeight(),
                                     token = state.token,
                                     showsPicker = false,
                                 ) {}

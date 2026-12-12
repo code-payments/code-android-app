@@ -183,9 +183,11 @@ class RequestPaySheetTest {
         }
     }
 
-    // The pill's dropdown mark is the only image drawn with an empty description.
     private fun dropdownMarks() =
-        composeTestRule.onAllNodes(hasContentDescriptionExactly("")).fetchSemanticsNodes().size
+        composeTestRule.onAllNodes(
+            androidx.compose.ui.test.hasTestTag(com.flipcash.app.core.ui.TOKEN_SELECTION_DROPDOWN_TAG),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes().size
 
     @Test
     fun `a share's sheet keeps the handle and the pill's dropdown mark`() {

@@ -1,6 +1,7 @@
 package com.flipcash.shared.amountentry
 
 import android.graphics.Bitmap
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.ui.ConfirmationStyle
 import com.getcode.theme.DesignSystem
+import com.getcode.ui.components.AppBarDefaults
+import com.getcode.ui.components.AppBarWithTitle
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -33,18 +36,18 @@ class AmountEntrySwipeScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private class FakeController : AmountEntryController {
-        override val state = MutableStateFlow(AmountEntryDelegate.State())
-        override val config = MutableStateFlow(
-            AmountEntryConfig(
-                canConfirm = true,
-                hint = AmountEntryHint.Info("Enter up to \$250.00"),
-                action = AmountEntryAction(
-                    label = AmountEntryLabel.Plain(LABEL),
-                    style = ConfirmationStyle.Slide,
-                ),
+    private class FakeController(
+        config: AmountEntryConfig = AmountEntryConfig(
+            canConfirm = true,
+            hint = AmountEntryHint.Info("Enter up to \$250.00"),
+            action = AmountEntryAction(
+                label = AmountEntryLabel.Plain(LABEL),
+                style = ConfirmationStyle.Slide,
             ),
-        )
+        ),
+    ) : AmountEntryController {
+        override val state = MutableStateFlow(AmountEntryDelegate.State())
+        override val config = MutableStateFlow(config)
 
         override fun onNumber(number: Int) = Unit
         override fun onDecimal() = Unit
@@ -57,11 +60,48 @@ class AmountEntrySwipeScreenshotTest {
     @Test
     fun held() = render("held", held = 0.6f)
 
-    private fun render(name: String, held: Float) {
+    @Test
+    fun largeHeaderButton() = render(
+        name = "large_header",
+        held = 0f,
+        largeHeader = true,
+        controller = FakeController(
+            config = AmountEntryConfig(
+                canConfirm = false,
+                hint = AmountEntryHint.Info("\$100.00 available"),
+                action = AmountEntryAction(
+                    label = AmountEntryLabel.Plain("Next"),
+                    style = ConfirmationStyle.Button,
+                ),
+            ),
+        ),
+        showAppBar = true,
+    )
+
+    private fun render(
+        name: String,
+        held: Float,
+        largeHeader: Boolean = false,
+        controller: FakeController = FakeController(),
+        showAppBar: Boolean = false,
+    ) {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             DesignSystem {
-                AmountEntryScreen(controller = FakeController(), onConfirm = {})
+                AmountEntryScreen(
+                    controller = controller,
+                    onConfirm = {},
+                    largeHeader = largeHeader,
+                    appBar = if (showAppBar) {
+                        {
+                            AppBarWithTitle(
+                                title = "Amount to Send",
+                                titleAlignment = Alignment.CenterHorizontally,
+                                endContent = { AppBarDefaults.Close(onClick = {}) },
+                            )
+                        }
+                    } else null,
+                )
             }
         }
         repeat(30) { composeRule.mainClock.advanceTimeByFrame() }

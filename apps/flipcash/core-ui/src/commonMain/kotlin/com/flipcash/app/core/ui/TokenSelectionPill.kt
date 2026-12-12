@@ -1,6 +1,5 @@
 package com.flipcash.app.core.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,23 +8,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import org.jetbrains.compose.resources.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.getcode.opencode.model.financial.Token
 import com.getcode.theme.CodeTheme
-import com.getcode.util.resources.Res
-import com.getcode.util.resources.ic_dropdown
-import androidx.compose.ui.graphics.ColorFilter
+import com.getcode.ui.components.FlipcashIcon
+import com.getcode.ui.core.pressable
+import com.getcode.util.resources.icons.CentralIcon
 
 @Composable
 fun TokenSelectionPill(
@@ -45,15 +44,20 @@ fun TokenSelectionPill(
     showsDropdownMark: Boolean = showsPicker,
     onClick: () -> Unit
 ) {
-    // [contentPadding] only applies when a background is supplied, so call sites without one
-    // (e.g. app-bar titles) keep their original wrap-content layout.
     val hasBackground = background != Color.Transparent
+    val applyPadding = hasBackground || showsPicker
     Row(
         modifier = modifier
-            .clip(CircleShape)
+            .then(if (showsPicker) Modifier.minimumInteractiveComponentSize() else Modifier)
             .background(color = background, shape = CircleShape)
-            .clickable(enabled = showsPicker) { onClick() }
-            .then(if (hasBackground) Modifier.padding(contentPadding) else Modifier),
+            .then(
+                if (showsPicker) {
+                    Modifier.pressable(shape = CircleShape, onClick = onClick)
+                } else {
+                    Modifier.clip(CircleShape)
+                }
+            )
+            .then(if (applyPadding) Modifier.padding(contentPadding) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(
             space = CodeTheme.dimens.grid.x1,
@@ -69,12 +73,11 @@ fun TokenSelectionPill(
             )
 
             if (showsPicker && showsDropdownMark) {
-                Image(
-                    modifier = Modifier
-                        .size(CodeTheme.dimens.grid.x4),
-                    painter = painterResource(Res.drawable.ic_dropdown),
-                    contentDescription = "",
-                    colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
+                FlipcashIcon(
+                    icon = CentralIcon.chevronDownMedium,
+                    modifier = Modifier.testTag(TOKEN_SELECTION_DROPDOWN_TAG),
+                    size = 16.dp,
+                    tint = CodeTheme.colors.textMain,
                 )
             }
         }
@@ -112,13 +115,14 @@ fun TokenSelectionPill(
                 spacing = CodeTheme.dimens.grid.x1,
             )
 
-            Image(
-                modifier = Modifier
-                    .width(CodeTheme.dimens.grid.x4),
-                painter = painterResource(Res.drawable.ic_dropdown),
-                contentDescription = "",
-                colorFilter = ColorFilter.tint(CodeTheme.colors.textMain),
+            FlipcashIcon(
+                icon = CentralIcon.chevronDownMedium,
+                modifier = Modifier.testTag(TOKEN_SELECTION_DROPDOWN_TAG),
+                size = 16.dp,
+                tint = CodeTheme.colors.textMain,
             )
         }
     }
 }
+
+const val TOKEN_SELECTION_DROPDOWN_TAG = "token_selection_dropdown_mark"
