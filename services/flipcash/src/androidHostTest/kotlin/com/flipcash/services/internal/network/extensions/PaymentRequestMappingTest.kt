@@ -92,6 +92,69 @@ class PaymentRequestMappingTest {
         assertEquals(CurrencyCode.USD, request.currency)
     }
 
+    private fun dmMetadata(
+        dm: PaymentRequestModel.DmPaymentRequest.Builder,
+        payerSummary: PaymentRequestModel.PayerSummary? = null,
+    ) = PaymentRequestModel.PaymentRequestMetadata.newBuilder()
+        .setPaymentRequestId(PaymentRequestModel.PaymentRequestId.newBuilder().setValue(ByteString.copyFrom(ByteArray(16) { 9 })))
+        .setCreator(userId(List(16) { 1 }))
+        .setCreatedAt(ts(100))
+        .setStatus(PaymentRequestModel.PaymentRequestStatus.PAYMENT_REQUEST_STATUS_OPEN)
+        .setVersion(1)
+        .setDm(dm)
+        .apply { payerSummary?.let { setPayerSummary(it) } }
+        .build()
+
+    private fun dm() = PaymentRequestModel.DmPaymentRequest.newBuilder()
+        .setChatId(Common.ChatId.newBuilder().setValue(ByteString.copyFrom(chatBytes)))
+
+    @Test
+    fun `a dm collection maps with its chat id, amount and no deadline`() {
+        val request = dmMetadata(dm().setCollection(collection(endsAt = null).clearText())).toPaymentRequest()
+
+        val kind = assertIs<PaymentRequest.Kind.DmCollection>(request.kind)
+        assertContentEquals(chatBytes, kind.chatId.bytes)
+        assertEquals(CollectionAmount.Fixed(Fiat(quarks = 5_000_000, currencyCode = CurrencyCode.USD)), kind.collection.amount)
+        assertNull(kind.collection.endsAt)
+        assertEquals(PaymentRequestText.Plain("", ""), kind.collection.text)
+        assertEquals(kind.collection, request.collection)
+        assertEquals(true, request.isDm)
+        assertContentEquals(chatBytes, request.requestChatId?.bytes)
+        assertEquals(CurrencyCode.USD, request.currency)
+    }
+
+    @Test
+    fun `a dm request is no group chat request and no split`() {
+        val request = dmMetadata(dm().setCollection(collection(endsAt = null))).toPaymentRequest()
+
+        assertNull(request.groupChatId)
+        assertNull(request.chatId)
+        assertNull(request.split)
+    }
+
+    @Test
+    fun `a dm request with no collection is unsupported`() {
+        assertEquals(PaymentRequest.Kind.Unsupported, dmMetadata(dm()).toPaymentRequest().kind)
+    }
+
+    @Test
+    fun `a dm collection whose amount kind the app does not know is unsupported`() {
+        val request = dmMetadata(dm().setCollection(collection(fixed = null))).toPaymentRequest()
+
+        assertEquals(PaymentRequest.Kind.Unsupported, request.kind)
+    }
+
+    @Test
+    fun `a dm request stays open after its payer pays and reads paid from paid_count`() {
+        val summary = PaymentRequestModel.PayerSummary.newBuilder()
+            .setPayerCount(1).setPaidCount(1).setNativeAmountDue(0.0).setNativeAmountPaid(5.0).build()
+
+        val request = dmMetadata(dm().setCollection(collection(endsAt = null)), summary).toPaymentRequest()
+
+        assertEquals(PaymentRequestStatus.Open, request.status)
+        assertEquals(1, request.payerSummary?.paidCount)
+    }
+
     @Test
     fun `a collection is left out of split-only reads`() {
         val request = metadata(groupChat().setCollection(collection())).toPaymentRequest()

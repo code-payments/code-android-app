@@ -552,6 +552,12 @@ interface MessagingOperations {
     ): Result<ChatMessage>
 
     /**
+     * Whether a DM payment request widget in [chatId] can be sealed right now: encryption policy is
+     * on and the peer's public key can be resolved to build a seal.
+     */
+    suspend fun canSealDm(chatId: ChatId): Boolean = false
+
+    /**
      * Posts the widget for payment request [requestId] to [chatId], once the request exists. A
      * failed send is retried on the same pending row; after the last retry the failure is a
      * [PaymentRequestNotSent] naming that row, so it can be retried again with [retryMessage].

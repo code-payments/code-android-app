@@ -315,7 +315,14 @@ sealed interface ChatStep : FlowStep, Parcelable {
      */
     @Parcelize
     @Serializable
-    data class RequestMoney(val chatId: ChatId) : ChatStep, Sheet, FullscreenSheet
+    data class RequestMoney(
+        val chatId: ChatId,
+        /**
+         * The counterpart's first name when [chatId] is a tip DM: the flow then asks that one
+         * person, goes straight to amount entry and reads the DM copy. Null for a group.
+         */
+        val counterpartName: String? = null,
+    ) : ChatStep, Sheet, FullscreenSheet
 
     /**
      * Frames 09, 11, 24 and 35 — one payment request in [chatId]. [requestId] is the request's id

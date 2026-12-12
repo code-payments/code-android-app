@@ -53,6 +53,11 @@ private fun PaymentRequest.toMetadata(): PaymentRequestModel.PaymentRequestMetad
                 .setChatId(kind.chatId.toProto())
                 .setCollection(kind.collection.toProto()),
         )
+        is PaymentRequest.Kind.DmCollection -> builder.setDm(
+            PaymentRequestModel.DmPaymentRequest.newBuilder()
+                .setChatId(kind.chatId.toProto())
+                .setCollection(kind.collection.toProto()),
+        )
         PaymentRequest.Kind.Unsupported -> Unit
     }
     return builder.build()

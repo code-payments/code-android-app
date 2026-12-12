@@ -102,6 +102,21 @@ class GroupMoneyShellSpecTest {
         assertEquals("Weekend Trip", item.chatName)
     }
 
+    // U9: a DM has no title, so ChatMetadataDataSource.observeMemberTitles leaves it out and the
+    // feed looks up no name for it. The row then reads as a payment with the counterpart.
+    @Test
+    fun `a DM request payment has no chat name and reads like a payment with the counterpart`() {
+        val dm = RequestedPayment(chatId = ChatId(ByteArray(32) { 6 }), paymentRequestId = listOf<Byte>(7, 8))
+        val item = map(MessageMetadata.DirectlySentCrypto(userId = knownUserId, requestedPayment = dm), chatName = null)
+        val plain = map(MessageMetadata.DirectlySentCrypto(userId = knownUserId))
+        assertNull(item.chatName)
+        assertNull(item.chatPicture)
+        assertEquals("Ella", item.counterpartyName)
+        assertEquals(plain.title, item.title)
+        assertEquals(plain.avatar, item.avatar)
+        assertEquals(plain.signedAmountPrefix, item.signedAmountPrefix)
+    }
+
     @Test
     fun `a returned payment never counts as group activity`() {
         val item = map(MessageMetadata.DirectlySentCrypto(userId = knownUserId, returnedPayment = returned), "Weekend Trip")

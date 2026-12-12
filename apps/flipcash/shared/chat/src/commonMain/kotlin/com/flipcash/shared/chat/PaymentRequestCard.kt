@@ -43,6 +43,13 @@ fun requestCardState(
 ): RequestCardState {
     if (missing) return RequestCardState.Unsupported
     request ?: return RequestCardState.Loading
+    // A DM request draws whatever the Group Money flag says: the flag gates group collections only.
+    val dm = request.kind as? PaymentRequest.Kind.DmCollection
+    if (dm != null) {
+        if (dm.chatId != chatId) return RequestCardState.Unsupported
+        if (senderId == null || request.creator != senderId) return RequestCardState.Unsupported
+        return RequestCardState.Ready(request, title = "")
+    }
     val collection = request.kind as? PaymentRequest.Kind.GroupCollection
     if (collection != null && collections) {
         if (collection.chatId != chatId) return RequestCardState.Unsupported

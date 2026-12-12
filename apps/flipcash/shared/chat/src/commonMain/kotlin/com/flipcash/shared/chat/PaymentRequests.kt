@@ -80,6 +80,10 @@ class PaymentRequests @Inject constructor(
     // The chat each request in [missing] was fetched for, when the fetch named one.
     private val missingIn = MutableStateFlow<Map<ID, ChatId>>(emptyMap())
 
+    // Requests whose first fetch in a chat failed transiently (not DENIED / NOT_FOUND), keyed by
+    // the chat they belong to so [refreshDmRequests] can retry them while the chat stays open.
+    private val failedIn = MutableStateFlow<Map<ID, ChatId>>(emptyMap())
+
     private val _payers = MutableStateFlow<Map<ID, PaidPayers>>(emptyMap())
 
     /**
@@ -192,6 +196,28 @@ class PaymentRequests @Inject constructor(
     }
 
     /**
+     * Refetches the open DM requests held for [chatId], plus any requests in [chatId] whose first
+     * fetch failed transiently. A DM request has no `ends_at`, so it is never in the OPEN listing
+     * [loadChat] reads and nothing else brings in a payment made on another device or recovers a
+     * bubble whose initial read hit a transient error. A failed refetch leaves the state as it was.
+     */
+    suspend fun refreshDmRequests(chatId: ChatId) {
+        val heldIds = requests.value.values
+            .filter { it.isDm && it.requestChatId == chatId && it.status == PaymentRequestStatus.Open }
+            .map { it.id }
+        val retryIds = failedIn.value.filterValues { it == chatId }.keys
+        for (id in (heldIds + retryIds).distinct()) {
+            try {
+                refetch(id, chatId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Left as held or failed; the next pass tries again.
+            }
+        }
+    }
+
+    /**
      * One page of [chatId]'s ended requests, most recently ended first, for Request Money history.
      * [token] is the previous page's; null starts over.
      */
@@ -217,7 +243,10 @@ class PaymentRequests @Inject constructor(
                 if (it is GetPaymentRequestError.Denied || it is GetPaymentRequestError.NotFound) {
                     // The chat goes in first, so a mark is never seen without the chat that retries it.
                     if (chatId != null) missingIn.update { held -> held + (id to chatId) }
+                    failedIn.update { held -> held - setOf(id) }
                     _missing.update { set -> set.plusElement(id) }
+                } else if (chatId != null && id !in requests.value) {
+                    failedIn.update { held -> held + (id to chatId) }
                 }
             }
 
@@ -295,6 +324,7 @@ class PaymentRequests @Inject constructor(
         val arrived = opened.mapTo(HashSet()) { it.id }
         _missing.update { it - arrived }
         missingIn.update { it - arrived }
+        failedIn.update { it - arrived }
         persist(opened)
     }
 
@@ -364,6 +394,7 @@ class PaymentRequests @Inject constructor(
         requests.value = emptyMap()
         _missing.value = emptySet()
         missingIn.value = emptyMap()
+        failedIn.value = emptyMap()
         _payers.value = emptyMap()
         hydrated.value = emptySet()
     }
@@ -376,13 +407,15 @@ class PaymentRequests @Inject constructor(
      */
     fun forget(chatId: ChatId) {
         chatEpochs.update { it + (chatId to (it[chatId] ?: 0L) + 1) }
-        val gone = requests.value.filterValues { it.groupChatId == chatId }.keys +
-            missingIn.value.filterValues { it == chatId }.keys
+        val gone = requests.value.filterValues { it.requestChatId == chatId }.keys +
+            missingIn.value.filterValues { it == chatId }.keys +
+            failedIn.value.filterValues { it == chatId }.keys
         // Filtered inside the update, so a merge that lands between the read above and this write
         // goes too; any merge after it sees the bumped epoch.
-        requests.update { held -> held.filterValues { it.groupChatId != chatId } }
+        requests.update { held -> held.filterValues { it.requestChatId != chatId } }
         _missing.update { it - gone }
         missingIn.update { it - gone }
+        failedIn.update { it - gone }
         _payers.update { it - gone }
         hydrated.update { it - chatId }
     }
@@ -445,7 +478,7 @@ class PaymentRequests @Inject constructor(
         val session = sessionEpoch.value
         val chats = chatEpochs.value
         val stored = storeCatching { store.find(id) } ?: return
-        val chatId = stored.groupChatId
+        val chatId = stored.requestChatId
         val epoch = Epoch(session, chatId?.let { chats[it] } ?: 0L)
         mergeUnder(epoch, chatId, listOf(open(stored, localOnly = true)))
     }

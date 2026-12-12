@@ -28,6 +28,7 @@ internal fun reduceSend(event: Event, lifetime: UnreadDividerLifetime): (State) 
         is Event.RetryMessage -> { state -> state }
         is Event.NavigateToAmountEntry -> { state -> state.copy(sendProgress = LoadingSuccessState()) }
         Event.NavigateToRequestMoney -> { state -> state }
+        is Event.PrefillComposer -> { state -> state }
         is Event.PresentDepositOptions -> { state -> state }
         is Event.OpenScreen -> { state -> state }
         is Event.MentionTapped -> { state -> state }

@@ -35,10 +35,30 @@ internal class PaymentRequestApi @Inject constructor(
         owner: Ed25519.KeyPair,
         groupChat: Model.GroupChatPaymentRequest,
         idempotencyKey: Model.IdempotencyKey,
-    ): PaymentrequestService.CreatePaymentRequestResponse {
-        val request = PaymentrequestService.CreatePaymentRequestRequest.newBuilder()
+    ): PaymentrequestService.CreatePaymentRequestResponse = create(
+        PaymentrequestService.CreatePaymentRequestRequest.newBuilder()
             .setIdempotencyKey(idempotencyKey)
-            .setGroupChat(groupChat)
+            .setGroupChat(groupChat),
+        owner,
+    )
+
+    /** The `dm` arm: a request in a 1:1 DM, which the other member pays. */
+    suspend fun createDmPaymentRequest(
+        owner: Ed25519.KeyPair,
+        dm: Model.DmPaymentRequest,
+        idempotencyKey: Model.IdempotencyKey,
+    ): PaymentrequestService.CreatePaymentRequestResponse = create(
+        PaymentrequestService.CreatePaymentRequestRequest.newBuilder()
+            .setIdempotencyKey(idempotencyKey)
+            .setDm(dm),
+        owner,
+    )
+
+    private suspend fun create(
+        builder: PaymentrequestService.CreatePaymentRequestRequest.Builder,
+        owner: Ed25519.KeyPair,
+    ): PaymentrequestService.CreatePaymentRequestResponse {
+        val request = builder
             .apply { setAuth(authenticate(owner)) }
             .build()
 

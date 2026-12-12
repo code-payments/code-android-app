@@ -3,6 +3,7 @@ package com.flipcash.services.internal.network.services
 import com.flipcash.services.models.chat.IdempotencyKey
 import com.codeinc.flipcash.gen.paymentrequest.v1.PaymentrequestService
 import com.flipcash.services.internal.network.api.PaymentRequestApi
+import com.flipcash.services.internal.network.extensions.asDmPaymentRequest
 import com.flipcash.services.internal.network.extensions.asGroupChatPaymentRequest
 import com.flipcash.services.internal.network.extensions.asPaymentRequestId
 import com.flipcash.services.internal.network.extensions.asPaymentRequestIdempotencyKey
@@ -19,7 +20,10 @@ import com.flipcash.services.models.GetPaymentRequestError
 import com.flipcash.services.models.MarkPaymentRequestPaidError
 import com.flipcash.services.models.QueryOptions
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.paymentrequest.NewCollectionRequest
+import com.flipcash.services.models.paymentrequest.NewDmCollectionRequest
 import com.flipcash.services.models.paymentrequest.NewPaymentRequest
+import com.flipcash.services.models.paymentrequest.NewSplitRequest
 import com.flipcash.services.models.paymentrequest.PayerPage
 import com.flipcash.services.models.paymentrequest.PayerSection
 import com.flipcash.services.models.paymentrequest.PaymentIntentId
@@ -42,7 +46,12 @@ internal class PaymentRequestService @Inject constructor(
         idempotencyKey: IdempotencyKey,
     ): Result<PaymentRequest> {
         return runCatching {
-            api.createPaymentRequest(owner, request.asGroupChatPaymentRequest(), idempotencyKey.asPaymentRequestIdempotencyKey())
+            val key = idempotencyKey.asPaymentRequestIdempotencyKey()
+            when (request) {
+                is NewDmCollectionRequest -> api.createDmPaymentRequest(owner, request.asDmPaymentRequest(), key)
+                is NewSplitRequest, is NewCollectionRequest ->
+                    api.createPaymentRequest(owner, request.asGroupChatPaymentRequest(), key)
+            }
         }.foldWithSuppression(
             onSuccess = { response ->
                 when (response.result) {

@@ -254,6 +254,36 @@ class ChatGroupCashLinkTest {
     }
 
     @Test
+    fun `an encrypted tip DM offers Request Money or Send Money only when its seal can be built`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            val peerId: ID = UUID.randomUUID().bytes
+            coEvery { chatCoordinator.canSealDm(chatId) } returns true
+
+            val vm = createViewModel()
+            val events = recordEvents(vm)
+            vm.dispatchEvent(ChatViewModel.Event.ChatFound(chatId))
+            vm.dispatchEvent(ChatViewModel.Event.OnTipDmDetected)
+            vm.dispatchEvent(ChatViewModel.Event.OnTipUserResolved(peerId, mockk<UserProfile>(relaxed = true)))
+            vm.dispatchEvent(ChatViewModel.Event.OnEncryptionResolved(true))
+
+            vm.dispatchEvent(ChatViewModel.Event.OnSendCash)
+            advanceUntilIdle()
+
+            val sheet = BottomBarManager.messages.value.single()
+            assertEquals(listOf("money_action_request", "money_action_send"), sheet.actions.map { it.testTag })
+            assertTrue(events.none { it is ChatViewModel.Event.NavigateToAmountEntry })
+
+            // Without a seal, "$" falls back to the tip send path instead of creating an unsendable request.
+            BottomBarManager.clear()
+            coEvery { chatCoordinator.canSealDm(chatId) } returns false
+            vm.dispatchEvent(ChatViewModel.Event.OnSendCash)
+            advanceUntilIdle()
+
+            assertTrue(BottomBarManager.messages.value.isEmpty())
+            assertTrue(events.any { it is ChatViewModel.Event.NavigateToAmountEntry })
+        }
+
+    @Test
     fun `a group send posts a cash link and reports it`() = runTest(mainCoroutineRule.dispatcher) {
         val vm = createViewModel()
         val events = recordEvents(vm)

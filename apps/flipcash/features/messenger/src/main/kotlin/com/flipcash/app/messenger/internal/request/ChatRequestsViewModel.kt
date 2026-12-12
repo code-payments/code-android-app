@@ -166,6 +166,7 @@ internal class ChatRequestsViewModel(
         chatId.value = chat
         while (true) {
             requests.loadChat(chat).onSuccess { cycled.value = 0 }
+            requests.refreshDmRequests(chat)
             _now.value = clock.now()
             delay(POLL_INTERVAL)
         }

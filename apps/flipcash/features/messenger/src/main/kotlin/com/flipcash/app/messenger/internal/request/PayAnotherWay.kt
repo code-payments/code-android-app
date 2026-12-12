@@ -36,7 +36,7 @@ internal object PayAnotherWay {
      * group to prove membership with, or a collection that doesn't ask for a fixed amount.
      */
     fun dm(request: PaymentRequest, recipientName: String): AppRoute.Messaging.PendingDm? {
-        val chatId = request.groupChatId ?: return null
+        val chatId = request.requestChatId ?: return null
         val amount = request.collection?.amountEach ?: return null
         return AppRoute.Messaging.PendingDm(
             recipient = request.creator,
