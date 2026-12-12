@@ -138,6 +138,14 @@ private fun ChatSummary.groupSenderName(senderId: ID, senderProfiles: Map<String
         ?: senderProfiles[senderId.hexEncodedString()]?.displayName?.takeIf { it.isNotBlank() }
 }
 
+private fun ChatSummary.dmMemberName(senderId: ID, senderProfiles: Map<String, UserProfile>): String? {
+    groupSenderName(senderId, senderProfiles)?.let { return it }
+    val fromRoster = metadata.members.firstOrNull { it.userId == senderId }
+        ?.userProfile?.handle?.takeIf { it.isNotBlank() }
+    return fromRoster
+        ?: senderProfiles[senderId.hexEncodedString()]?.handle?.takeIf { it.isNotBlank() }
+}
+
 /** The payment request the row's preview names, when the last message is one; its share comes from the store. */
 fun ChatSummary.previewedPaymentRequestId(): ID? = when (val content = metadata.lastMessage?.content?.firstOrNull()) {
     is MessageContent.Widget -> (content.widget as? WidgetContent.PaymentRequest)?.id
@@ -171,7 +179,8 @@ private fun ChatSummary.formatPreview(
         ?.previewText(
             sentBySelf, senderName, isGroup, tokensByMint, resources, exchange, paymentRequests,
             selfId = selfId,
-            nameOf = { groupSenderName(it, senderProfiles) },
+            senderId = lastMsg.senderId,
+            nameOf = { if (isGroup) groupSenderName(it, senderProfiles) else dmMemberName(it, senderProfiles) },
             collections = collections,
         ) { content ->
             content.displayText(resources, selfId) { groupSenderName(it, senderProfiles) }
@@ -196,6 +205,8 @@ fun MessageContent.previewText(
     depth: Int = 0,
     /** The viewer and a member's name, for the one preview that names someone besides the sender: a share payment's receiver. */
     selfId: ID? = null,
+    /** The message's sender id, used in DMs (where [senderName] is null) by request and share-payment previews. */
+    senderId: ID? = null,
     nameOf: (ID) -> String? = { null },
     /** As on [toConversationReference]. */
     collections: Boolean = false,
@@ -224,18 +235,21 @@ fun MessageContent.previewText(
             ?.let { (it.split?.text as? PaymentRequestText.Plain)?.title }
             ?.takeIf { it.isNotBlank() }
         val receiverName = receiver?.let { nameOf(it) }
+        // In a DM `senderName` is null so regular text/cash previews don't repeat the row title;
+        // resolve the counterpart here so an incoming DM payment previews instead of blanking.
+        val payerName = senderName ?: senderId?.takeUnless { isGroup }?.let(nameOf)
         when {
             sentBySelf && title != null -> resources.getString(Res.string.label_chat_preview_sharePaid_self, paid, title)
             sentBySelf -> resources.getString(Res.string.label_sharePayment_self, paid)
-            senderName == null -> null
+            payerName == null -> null
             receiver != null && receiver == selfId -> if (title != null) {
-                resources.getString(Res.string.label_chat_preview_sharePaid_toViewer, senderName, paid, title)
+                resources.getString(Res.string.label_chat_preview_sharePaid_toViewer, payerName, paid, title)
             } else {
-                resources.getString(Res.string.label_sharePayment_toViewer, senderName, paid)
+                resources.getString(Res.string.label_sharePayment_toViewer, payerName, paid)
             }
-            receiverName == null -> resources.getString(Res.string.label_sharePayment_noReceiver, senderName, paid)
-            title != null -> resources.getString(Res.string.label_chat_preview_sharePaid, senderName, receiverName, paid, title)
-            else -> resources.getString(Res.string.label_sharePayment, senderName, receiverName, paid)
+            receiverName == null -> resources.getString(Res.string.label_sharePayment_noReceiver, payerName, paid)
+            title != null -> resources.getString(Res.string.label_chat_preview_sharePaid, payerName, receiverName, paid, title)
+            else -> resources.getString(Res.string.label_sharePayment, payerName, receiverName, paid)
         }
     }
 
@@ -284,7 +298,7 @@ fun MessageContent.previewText(
         null
     } else {
         content.firstOrNull()
-            ?.previewText(sentBySelf, senderName, isGroup, tokensByMint, resources, exchange, paymentRequests, depth + 1, selfId, nameOf, collections, systemText)
+            ?.previewText(sentBySelf, senderName, isGroup, tokensByMint, resources, exchange, paymentRequests, depth + 1, selfId, senderId, nameOf, collections, systemText)
     }
 
     // The feed carries the newest message that still has content, so a tombstone only
@@ -321,13 +335,16 @@ fun MessageContent.previewText(
                 if (request.isDm) text else resources.getString(Res.string.label_requestEachAmount, text)
             }
             val title = each ?: (request.split?.text as? PaymentRequestText.Plain)?.title?.takeIf { it.isNotBlank() }
+            val requesterName = (senderName ?: senderId?.takeUnless { isGroup }?.let(nameOf))
+                ?.trim()
+                ?.let { it.substringBefore(' ').ifEmpty { it } }
             when {
                 sentBySelf && title != null -> resources.getString(Res.string.label_chat_preview_sentRequest, title)
                 sentBySelf -> resources.getString(Res.string.label_chat_preview_sentRequest_untitled)
-                senderName != null && title != null ->
-                    resources.getString(Res.string.label_chat_preview_sentRequest_bySender, senderName, title)
-                senderName != null ->
-                    resources.getString(Res.string.label_chat_preview_sentRequest_untitled_bySender, senderName)
+                requesterName != null && title != null ->
+                    resources.getString(Res.string.label_chat_preview_sentRequest_bySender, requesterName, title)
+                requesterName != null ->
+                    resources.getString(Res.string.label_chat_preview_sentRequest_untitled_bySender, requesterName)
                 else -> null
             }
         }

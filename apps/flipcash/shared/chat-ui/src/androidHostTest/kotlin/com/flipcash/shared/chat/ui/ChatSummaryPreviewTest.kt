@@ -5,6 +5,8 @@ import com.flipcash.services.models.paymentrequest.CollectionAmount
 import com.flipcash.core.resources.label_requestEachAmount
 import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.label_sharePayment
+import com.flipcash.core.resources.label_sharePayment_self
+import com.flipcash.core.resources.label_sharePayment_toViewer
 import com.flipcash.core.resources.label_chat_preview_sharePaid_toViewer
 import com.flipcash.core.resources.label_chat_preview_sharePaid_self
 import com.flipcash.core.resources.label_chat_preview_sharePaid
@@ -762,5 +764,55 @@ class ChatSummaryPreviewTest {
         assertEquals("You sent request for $shown", dmPreview(collections = false))
         assertEquals("You sent request for $shown", dmPreview(collections = true))
         verify(exactly = 0) { resources.getString(Res.string.label_requestEachAmount, any()) }
+    }
+
+    @Test
+    fun `an incoming DM request and DM payment preview with the counterpart's name`() {
+        val ten = Fiat(10.0, CurrencyCode.USD)
+        val shown = ten.formatted(Fiat.FormattingRule.Truncated)
+        every {
+            resources.getString(Res.string.label_chat_preview_sentRequest_bySender, "Alice", shown)
+        } returns "Alice sent request for $shown"
+        every {
+            resources.getString(Res.string.label_sharePayment_self, shown)
+        } returns "You paid $shown"
+        every {
+            resources.getString(Res.string.label_sharePayment_toViewer, "Alice Smith", shown)
+        } returns "Alice Smith paid you $shown"
+
+        val dm = collection(ten).copy(
+            kind = PaymentRequest.Kind.DmCollection(
+                chatId = ChatId(byteArrayOf(9)),
+                collection = PaymentCollection(PaymentRequestText.Plain("", ""), CurrencyCode.USD, null, CollectionAmount.Fixed(ten)),
+            ),
+        )
+        fun namedDmSummary(content: List<MessageContent>, senderId: ID) = summary(content, senderId).let {
+            it.copy(
+                metadata = it.metadata.copy(
+                    members = listOf(
+                        ChatMember(userId = self, userProfile = profile("Me"), pointers = emptyList()),
+                        ChatMember(userId = other, userProfile = profile("Alice Smith"), pointers = emptyList()),
+                    ),
+                ),
+            )
+        }
+
+        val incomingRequest = namedDmSummary(
+            listOf(MessageContent.Widget(WidgetContent.PaymentRequest(requestId))),
+            senderId = other,
+        ).toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to dm)).lastMessagePreview
+        assertEquals("Alice sent request for $shown", incomingRequest)
+
+        val outgoingPay = namedDmSummary(
+            listOf(MessageContent.Cash(intentId = listOf(1), amount = ten, mint = Mint.usdf, receiver = other, paymentRequestId = requestId)),
+            senderId = self,
+        ).toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to dm)).lastMessagePreview
+        assertEquals("You paid $shown", outgoingPay)
+
+        val incomingPay = namedDmSummary(
+            listOf(MessageContent.Cash(intentId = listOf(2), amount = ten, mint = Mint.usdf, receiver = self, paymentRequestId = requestId)),
+            senderId = other,
+        ).toConversationReference(self, emptyMap(), resources, paymentRequests = mapOf(requestId to dm)).lastMessagePreview
+        assertEquals("Alice Smith paid you $shown", incomingPay)
     }
 }
