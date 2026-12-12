@@ -38,24 +38,7 @@ Display the raw output for the user to see.
 
 ### 2. Rewrite into release notes
 
-Use the Agent tool with `model: "haiku"`. Pass the raw changelog output with this prompt:
-
-> Given these git commits (conventional commit format), write user-facing release notes.
->
-> Rules:
-> - Group under: **Features**, **Bug Fixes**, **Improvements**, **Dependencies** (omit empty sections)
-> - Write for end users — no jargon, file names, or internals
-> - One short sentence per item
-> - Group related commits into a single bullet when they address the same area
-> - Use scope as context but write in plain language; keep scope in **bold** prefix when it adds clarity
-> - Include every bug fix; drop only pure refactors, CI pipeline changes, and release/manifest bookkeeping
-> - Feature bullets start with a lowercase verb (e.g., "add", "support", "enable")
-> - Bug fix bullets start with "Fixed" (capitalized)
-> - **Dependencies** section: list each dependency bump as `Name X.Y.Z → A.B.C` (use the human-readable library name, not the Maven coordinate). Include targetSdkVersion and Gradle wrapper bumps in this section too.
-> - Use 2-space indent before each bullet (`  - `)
-> - Do NOT include commit hashes
-> - If no user-facing changes, output: Bug fixes and performance improvements.
-> - Output ONLY the section markdown, no title or fences
+Use the Agent tool with `model: "haiku"`. Pass the raw changelog output with the prompt in `scripts/ci/release-notes-prompt.md`, the same one CI uses.
 
 ### 3. Generate App Store "What's New"
 
@@ -87,12 +70,22 @@ Show the assembled GitHub release notes **and** the App Store "What's New" to th
 
 ### 6. Publish
 
-After user confirms, create the release:
+After user confirms, check whether CI already opened a draft for the tag (`bump-patch.yml` drafts one when production changes):
+
 ```bash
-gh release create <to_tag> --repo code-payments/code-android-app --title "<version>" --notes "$(cat <<'EOF'
-<release_notes>
-EOF
-)"
+gh release list --repo code-payments/code-android-app --json tagName,isDraft --jq '.[]|select(.tagName=="<to_tag>")'
+```
+
+If a draft exists, replace its notes and leave it a draft unless the user says to publish:
+
+```bash
+gh release edit <to_tag> --repo code-payments/code-android-app --notes-file <notes_file>
+```
+
+If none exists, create the draft (tag the commit that built the versionCode first: the Nth commit on `origin/code/cash`, where N is the versionCode):
+
+```bash
+gh release create <to_tag> --repo code-payments/code-android-app --draft --verify-tag --title "<version>" --notes-file <notes_file>
 ```
 
 ## Never
