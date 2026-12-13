@@ -48,36 +48,39 @@ fun SettingsScreen() {
     // The Appearance row opens a tray over Settings rather than pushing a screen, as on iOS.
     var showAppearance by rememberSaveable { mutableStateOf(false) }
 
-    // The list runs under the app bar and blurs into it (TopScrollEdge), as iOS's soft scroll edge
-    // does, rather than stopping at the bar's bottom edge.
-    CodeScaffold(
-        barPlacement = ScaffoldBarPlacement.Overlay,
-        topBar = {
-            AppBarWithTitle(
-                title = {
-                    AppBarDefaults.Title(
-                        text = stringResource(R.string.title_settings),
-                    )
-                },
-                titleAlignment = Alignment.CenterHorizontally,
-                leftIcon = { AppBarDefaults.UpNavigation { navigator.pop() } },
-            )
-        },
-    ) { barPadding ->
-        val topPadding = barPadding.calculateTopPadding()
-        Box(modifier = Modifier.fillMaxSize()) {
-            SettingsScreen(
-                viewModel = viewModel,
-                listState = listState,
-                topPadding = topPadding,
-                hazeState = hazeState,
-            )
-            TopScrollEdge(hazeState = hazeState, listState = listState, height = topPadding)
+    // The tray is a layer over the scaffold, so both share one full-size parent.
+    Box(modifier = Modifier.fillMaxSize()) {
+        // The list runs under the app bar and blurs into it (TopScrollEdge), as iOS's soft scroll edge
+        // does, rather than stopping at the bar's bottom edge.
+        CodeScaffold(
+            barPlacement = ScaffoldBarPlacement.Overlay,
+            topBar = {
+                AppBarWithTitle(
+                    title = {
+                        AppBarDefaults.Title(
+                            text = stringResource(R.string.title_settings),
+                        )
+                    },
+                    titleAlignment = Alignment.CenterHorizontally,
+                    leftIcon = { AppBarDefaults.UpNavigation { navigator.pop() } },
+                )
+            },
+        ) { barPadding ->
+            val topPadding = barPadding.calculateTopPadding()
+            Box(modifier = Modifier.fillMaxSize()) {
+                SettingsScreen(
+                    viewModel = viewModel,
+                    listState = listState,
+                    topPadding = topPadding,
+                    hazeState = hazeState,
+                )
+                TopScrollEdge(hazeState = hazeState, listState = listState, height = topPadding)
+            }
         }
-    }
 
-    if (showAppearance) {
-        AppearanceTray(onDismiss = { showAppearance = false })
+        if (showAppearance) {
+            AppearanceTray(onDismiss = { showAppearance = false })
+        }
     }
 
     LaunchedEffect(viewModel) {

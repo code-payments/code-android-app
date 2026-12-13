@@ -18,6 +18,7 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.flipcash.app.appsettings.AppearanceOverride
@@ -84,7 +85,8 @@ class AppearanceTrayTest {
     fun `the tray is titled Appearance with no save action`() {
         show()
 
-        composeRule.onAllNodesWithText("Appearance").fetchSemanticsNodes().let { assertEquals(1, it.size) }
+        // The header may cross-fade a copy of its title, so ask for at least one.
+        composeRule.onAllNodesWithText("Appearance").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("Save").assertDoesNotExist()
     }
 

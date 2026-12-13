@@ -19,7 +19,6 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -45,7 +44,6 @@ import com.getcode.ui.components.tray.TrayPage
 import com.getcode.ui.components.tray.TrayStack
 import com.getcode.ui.components.tray.rememberTrayFlow
 import com.getcode.ui.theme.CodeToggleSwitch
-import kotlinx.coroutines.launch
 
 internal const val AppearanceThemePickerTag = "appearance-theme-picker"
 internal const val AppearancePreviewTag = "appearance-preview"
@@ -66,7 +64,6 @@ internal fun AppearanceTray(
     val stored by viewModel.settings.collectAsStateWithLifecycle()
     val settings = stored ?: AppearanceSettings()
     val sheet = rememberInWindowSheetState()
-    val scope = rememberCoroutineScope()
     InWindowTraySheet(state = sheet, onDismissRequest = onDismiss) {
         AppearanceTrayCard(
             theme = settings.theme,
@@ -74,12 +71,8 @@ internal fun AppearanceTray(
             deviceColorsSupported = DeviceColors.isSupported,
             onThemeSelected = viewModel::selectTheme,
             onDeviceColorsChanged = viewModel::setDeviceColors,
-            onClose = {
-                scope.launch {
-                    sheet.hide()
-                    onDismiss()
-                }
-            },
+            // The X closes the way a drag or the scrim does; onDismiss runs once it has settled.
+            onClose = { sheet.dismiss() },
         )
     }
 }
