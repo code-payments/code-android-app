@@ -32,6 +32,9 @@ kotlin {
         getByName("androidHostTest").dependencies {
             // RobotoFamilyTest draws each weight with Android's real text stack.
             implementation(libs.robolectric)
+            // AccentRolesResolverTest composes the accent resolver.
+            implementation(libs.testing.androidx.compose.test.junit4)
+            implementation(libs.testing.compose.uiTestManifest)
         }
         // Desktop reads the same font files Android packages from res/font.
         jvmMain.get().resources.srcDir("src/androidMain/res")

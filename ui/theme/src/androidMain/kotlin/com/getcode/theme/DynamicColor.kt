@@ -8,7 +8,9 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import com.getcode.utils.Log
 
 /**
  * The user's Material You (Monet) accent color, derived from their wallpaper / system theme.
@@ -112,8 +114,12 @@ fun rememberAccentRoles(useDeviceColors: Boolean): AccentRoles = rememberAccentR
 /**
  * [rememberAccentRoles] with the capability and the palette source passed in, so tests can run it
  * as an older device and count palette reads.
+ *
+ * Returns the fixed blue set before touching [source] when [supported] or [useDeviceColors] is
+ * false. Otherwise reads the palette once per context and configuration: a wallpaper or theme
+ * change that arrives as a new configuration reads it again without recreating the composition.
+ * The appearance isn't a key; [CodeTheme.accentRoles] picks the column where it is read.
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun rememberAccentRoles(
     useDeviceColors: Boolean,
@@ -121,7 +127,23 @@ internal fun rememberAccentRoles(
     source: AccentPaletteSource,
 ): AccentRoles {
     if (!supported || !useDeviceColors) return AccentRoles.Blue
-    // Stub: reading [source] and deriving both columns come with the derivation. Until then the
-    // resolver draws the fixed blue set and reads nothing.
-    return AccentRoles.Blue
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    return remember(context, configuration, source) { readAccentRoles(context, source) }
+}
+
+/** Both columns derived from [source]'s palette, or the fixed blue set when the read fails. */
+internal fun readAccentRoles(context: Context, source: AccentPaletteSource): AccentRoles {
+    val colors = try {
+        source.read(context)
+    } catch (e: Exception) {
+        Log.d("Accent palette read failed, drawing the fixed blue set: $e")
+        return AccentRoles.Blue
+    }
+    val palette = AccentPalette.of(colors)
+    if (palette == null) {
+        Log.d("Accent palette has ${colors.size} colours or a translucent tone, drawing the fixed blue set")
+        return AccentRoles.Blue
+    }
+    return AccentRoles.fromPalette(palette)
 }

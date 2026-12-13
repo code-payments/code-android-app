@@ -5,6 +5,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 /**
  * The accent colours for one appearance: the buttons and ring that carry the accent, the sent
@@ -110,9 +114,17 @@ class AccentPalette private constructor(
         /** The tones a palette holds, in order. */
         val Tones: List<Int> = listOf(0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99, 100)
 
-        /** A palette from [colors] in the order of [Tones], or null unless there are exactly thirteen. */
+        /**
+         * A palette from [colors] in the order of [Tones], or null unless there are exactly
+         * thirteen and every one is opaque. Derived roles are drawn as the palette gives them, so a
+         * translucent tone would blend with whatever is under it and its contrast couldn't be held.
+         */
         fun of(colors: List<Color>): AccentPalette? =
-            if (colors.size == Tones.size) AccentPalette(colors.toList()) else null
+            if (colors.size == Tones.size && colors.all { it.alpha == 1f }) {
+                AccentPalette(colors.toList())
+            } else {
+                null
+            }
     }
 }
 
@@ -122,12 +134,164 @@ class AccentPalette private constructor(
  *
  * Pure: no Android types, no platform reads.
  */
-@Suppress("UNUSED_PARAMETER")
-fun deriveAccentRoles(palette: AccentPalette, isDark: Boolean): AccentRoleSet {
-    // Stub: the tonal rules and the runtime repair come next. Until then every palette resolves
-    // to the blue column, which is also the repair's fallback.
-    return if (isDark) BlueDarkRoles else BlueLightRoles
+fun deriveAccentRoles(palette: AccentPalette, isDark: Boolean): AccentRoleSet =
+    traceAccentRoles(palette, isDark).roles
+
+/** A derived role and the tone it starts from in each appearance. */
+internal enum class AccentRole(val lightTone: Int, val darkTone: Int) {
+    Container(lightTone = 40, darkTone = 80),
+    Content(lightTone = 100, darkTone = 20),
+    SentFill(lightTone = 90, darkTone = 30),
+    SentInset(lightTone = 95, darkTone = 20),
+    SentText(lightTone = 10, darkTone = 90),
+    SentMuted(lightTone = 30, darkTone = 80),
+    PillFill(lightTone = 90, darkTone = 20),
+    PillRing(lightTone = 40, darkTone = 80),
+    PillCount(lightTone = 30, darkTone = 80),
+    StripFill(lightTone = 90, darkTone = 30),
+    StripRing(lightTone = 40, darkTone = 80),
+    ;
+
+    fun tone(isDark: Boolean): Int = if (isDark) darkTone else lightTone
 }
+
+/** What a role is measured against: another role, or a fixed ground under it. */
+internal sealed interface AccentBackdrop {
+    data class Of(val role: AccentRole) : AccentBackdrop
+
+    /** The page: white in light; `#121212` and `#000000` in dark, where the lower ratio counts. */
+    data object Page : AccentBackdrop
+
+    /** The quick-reaction strip's surface: white in light, `#303030` in dark. */
+    data object StripSurface : AccentBackdrop
+}
+
+/** One contrast pair: [role] must reach [minimum] against [against]. */
+internal data class AccentPair(
+    val role: AccentRole,
+    val against: AccentBackdrop,
+    val minimum: Double,
+)
+
+/** The pairs, in the order the repair walks them. */
+internal val AccentPairs: List<AccentPair> = listOf(
+    AccentPair(AccentRole.Container, AccentBackdrop.Of(AccentRole.Content), TextContrast),
+    AccentPair(AccentRole.Container, AccentBackdrop.Page, GraphicContrast),
+    AccentPair(AccentRole.SentText, AccentBackdrop.Of(AccentRole.SentFill), TextContrast),
+    AccentPair(AccentRole.SentText, AccentBackdrop.Of(AccentRole.SentInset), TextContrast),
+    AccentPair(AccentRole.SentMuted, AccentBackdrop.Of(AccentRole.SentFill), TextContrast),
+    AccentPair(AccentRole.SentMuted, AccentBackdrop.Of(AccentRole.SentInset), TextContrast),
+    AccentPair(AccentRole.PillRing, AccentBackdrop.Of(AccentRole.PillFill), GraphicContrast),
+    AccentPair(AccentRole.PillRing, AccentBackdrop.Page, GraphicContrast),
+    AccentPair(AccentRole.PillCount, AccentBackdrop.Of(AccentRole.PillFill), TextContrast),
+    AccentPair(AccentRole.StripRing, AccentBackdrop.Of(AccentRole.StripFill), GraphicContrast),
+    AccentPair(AccentRole.StripRing, AccentBackdrop.StripSurface, GraphicContrast),
+)
+
+/** The repair moved [role] from tone [fromTone] to [toTone]. */
+internal data class AccentRepair(val role: AccentRole, val fromTone: Int, val toTone: Int)
+
+/**
+ * How one appearance's roles were reached: the repairs made, and the pair that sent the set to the
+ * fixed blue column, if one did. When [failedPair] is set, [roles] is the blue column and
+ * [repairs] holds the moves made before it failed.
+ */
+internal data class AccentDerivation(
+    val roles: AccentRoleSet,
+    val repairs: List<AccentRepair>,
+    val failedPair: AccentPair?,
+)
+
+/**
+ * [deriveAccentRoles] with its working shown. Walks [AccentPairs] in order; when a pair is under its
+ * minimum, moves the pair's first role one tone at a time away from what it is measured against
+ * (darker if it is the darker of the two, lighter otherwise) and keeps the first tone that passes.
+ * When the ladder ends first, or the move breaks a pair already walked, the whole appearance falls
+ * back to the blue column.
+ */
+internal fun traceAccentRoles(palette: AccentPalette, isDark: Boolean): AccentDerivation {
+    val tones = AccentRole.entries.associateWith { it.tone(isDark) }.toMutableMap()
+    fun color(role: AccentRole): Color = palette.tone(tones.getValue(role))
+    fun grounds(pair: AccentPair): List<Color> = when (val against = pair.against) {
+        is AccentBackdrop.Of -> listOf(color(against.role))
+        AccentBackdrop.Page -> if (isDark) DarkPageGrounds else LightPageGrounds
+        AccentBackdrop.StripSurface -> if (isDark) DarkStripGrounds else LightStripGrounds
+    }
+    fun passes(pair: AccentPair): Boolean =
+        grounds(pair).all { contrastRatio(color(pair.role), it) >= pair.minimum }
+
+    val repairs = mutableListOf<AccentRepair>()
+    val blue = if (isDark) BlueDarkRoles else BlueLightRoles
+    AccentPairs.forEachIndexed { index, pair ->
+        if (passes(pair)) return@forEachIndexed
+        val fromTone = tones.getValue(pair.role)
+        val start = color(pair.role)
+        val ground = grounds(pair).minBy { contrastRatio(start, it) }
+        val step = if (relativeLuminance(start) < relativeLuminance(ground)) -1 else 1
+        var at = AccentPalette.Tones.indexOf(fromTone) + step
+        while (at in AccentPalette.Tones.indices) {
+            tones[pair.role] = AccentPalette.Tones[at]
+            if (passes(pair)) break
+            at += step
+        }
+        if (at !in AccentPalette.Tones.indices) {
+            return AccentDerivation(blue, repairs.toList(), failedPair = pair)
+        }
+        repairs += AccentRepair(pair.role, fromTone, AccentPalette.Tones[at])
+        val broken = AccentPairs.subList(0, index).firstOrNull { !passes(it) }
+        if (broken != null) return AccentDerivation(blue, repairs.toList(), failedPair = broken)
+    }
+
+    val container = color(AccentRole.Container)
+    val content = color(AccentRole.Content)
+    val sentText = color(AccentRole.SentText)
+    val sentMuted = color(AccentRole.SentMuted)
+    val roles = AccentRoleSet(
+        container = container,
+        content = content,
+        textContainer = container,
+        textContent = content,
+        sentFill = color(AccentRole.SentFill),
+        sentInset = color(AccentRole.SentInset),
+        sentText = sentText,
+        sentMuted = sentMuted,
+        pillFill = color(AccentRole.PillFill),
+        pillRing = color(AccentRole.PillRing),
+        pillCount = color(AccentRole.PillCount),
+        stripFill = color(AccentRole.StripFill),
+        stripRing = color(AccentRole.StripRing),
+        quoteSnippet = sentMuted,
+        quoteAmount = sentText,
+        quoteToken = sentMuted,
+    )
+    return AccentDerivation(roles, repairs.toList(), failedPair = null)
+}
+
+/** WCAG 2.x contrast of two opaque colours, read at 8 bits per channel and left unrounded. */
+internal fun contrastRatio(a: Color, b: Color): Double {
+    val la = relativeLuminance(a) + 0.05
+    val lb = relativeLuminance(b) + 0.05
+    return max(la, lb) / min(la, lb)
+}
+
+/** WCAG 2.x relative luminance of [color]'s 8-bit sRGB channels; alpha is ignored. */
+internal fun relativeLuminance(color: Color): Double {
+    val argb = color.toArgb()
+    fun linear(shift: Int): Double {
+        val c = ((argb shr shift) and 0xFF) / 255.0
+        return if (c <= 0.03928) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+    }
+    return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+}
+
+private const val TextContrast = 4.5
+private const val GraphicContrast = 3.0
+
+// The grounds the spec measures against. In dark a role must pass on both page greys.
+private val LightPageGrounds = listOf(White)
+private val DarkPageGrounds = listOf(Color(0xFF121212), Color(0xFF000000))
+private val LightStripGrounds = listOf(White)
+private val DarkStripGrounds = listOf(Color(0xFF303030))
 
 private val BlueLightRoles = AccentRoleSet(
     container = AccentBlueLight,
