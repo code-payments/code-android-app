@@ -162,7 +162,7 @@ internal fun App(
         }
     }
 
-    AppTheme(darkTheme = appIsDark()) {
+    AppTheme(darkTheme = appIsDark(), deviceColors = true) {
         rememberQrBitmapPainter(
             content = stringResource(
                 R.string.app_download_link,

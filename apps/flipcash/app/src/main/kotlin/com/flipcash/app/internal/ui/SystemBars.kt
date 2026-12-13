@@ -8,12 +8,15 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.toArgb
 import com.flipcash.app.theme.FlipcashTheme
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalAccentRoles
 import com.getcode.theme.LocalSystemBarIcons
+import com.getcode.theme.rememberAccentRoles
 
 /**
  * Draws edge to edge behind transparent status and navigation bars, each bar's icons light when
@@ -39,13 +42,20 @@ internal val ComponentActivity.systemIsDark: Boolean
 /**
  * The app's root theme: [FlipcashTheme] in [darkTheme], with the activity's system bars and window
  * background kept in step with it as the appearance changes in place.
+ *
+ * [deviceColors] is the stored "Use device colors" preference, passed through unread: the accent
+ * resolver alone decides between the wallpaper palette and the fixed blue set, and every screen
+ * reads the result as `CodeTheme.accentRoles`.
  */
 @Composable
-internal fun AppTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
+internal fun AppTheme(darkTheme: Boolean, deviceColors: Boolean, content: @Composable () -> Unit) {
     SystemBarsAppearance(isDark = darkTheme)
     FlipcashTheme(darkTheme = darkTheme) {
-        WindowBackground()
-        content()
+        val accentRoles = rememberAccentRoles(useDeviceColors = deviceColors)
+        CompositionLocalProvider(LocalAccentRoles provides accentRoles) {
+            WindowBackground()
+            content()
+        }
     }
 }
 

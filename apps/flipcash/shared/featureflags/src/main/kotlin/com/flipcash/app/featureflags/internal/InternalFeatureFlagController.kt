@@ -52,6 +52,9 @@ internal class InternalFeatureFlagController(
             get() = stringPreferencesKey("${key}_option")
 
         private val betaOverrideKey = booleanPreferencesKey("beta_override")
+
+        /** The option key the retired Labs Appearance flag (`appearance_override`) wrote. */
+        private val legacyAppearanceOverrideKey = stringPreferencesKey("appearance_override_option")
     }
 
     private val dataScope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatchers.IO)
@@ -214,5 +217,14 @@ internal class InternalFeatureFlagController(
                 // can still open the beta onboarding flow it gates.
             }
         }
+    }
+
+    // Stub: these don't yet wait for clearRestoredFlags(); the appearance migration adds that
+    // ordering before it calls them.
+    override suspend fun readLegacyAppearanceOverride(): String? =
+        betaFlags.data.map { prefs -> prefs[legacyAppearanceOverrideKey] }.firstOrNull()
+
+    override suspend fun removeLegacyAppearanceOverride() {
+        betaFlags.edit { prefs -> prefs.remove(legacyAppearanceOverrideKey) }
     }
 }

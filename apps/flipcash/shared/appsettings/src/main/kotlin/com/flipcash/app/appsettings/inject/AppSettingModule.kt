@@ -2,6 +2,8 @@ package com.flipcash.app.appsettings.inject
 
 import android.content.Context
 import com.flipcash.app.appsettings.AppSettingsController
+import com.flipcash.app.appsettings.AppearanceStore
+import com.flipcash.app.appsettings.internal.InMemoryAppearanceStore
 import com.flipcash.app.appsettings.internal.InternalAppSettingsController
 import com.flipcash.app.appsettings.internal.InternalTrustedWebsites
 import com.flipcash.app.core.links.TrustedWebsites
@@ -25,6 +27,10 @@ object AppSettingModule {
         @ApplicationContext context: Context,
         dispatchers: DispatcherProvider,
     ): AppSettingsController = InternalAppSettingsController(context, dispatchers)
+
+    @Provides
+    @Singleton
+    fun providesAppearanceStore(): AppearanceStore = InMemoryAppearanceStore()
 
     @Provides
     @Singleton

@@ -464,6 +464,17 @@
     <string name="label_backpack">Backpack</string>
 
     <string name="title_advancedFeatures">Advanced</string>
+
+    <!-- Settings > Appearance -->
+    <string name="title_appearance">Appearance</string>
+    <string name="label_appearanceSystem">System</string>
+    <string name="label_appearanceLight">Light</string>
+    <string name="label_appearanceDark">Dark</string>
+    <string name="title_useDeviceColors">Use device colors</string>
+    <string name="subtitle_useDeviceColors">Buttons and your messages use your wallpaper colors</string>
+    <!-- Sample text in the Appearance tray's decorative preview: one sent message. Not announced. -->
+    <string name="label_appearancePreviewMessage">See you at 7</string>
+
     <string name="title_wallet">Wallet</string>
     <string name="title_recentActivity">Recent</string>
     <string name="title_activity">Activity</string>

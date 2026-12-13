@@ -23,6 +23,16 @@ interface FeatureFlagController {
     fun getOption(flag: FeatureFlag<*>): StateFlow<String>
     fun reset(flag: FeatureFlag<*>)
     fun reset()
+
+    /**
+     * The option the retired Labs Appearance entry stored (`appearance_override_option`), or null
+     * when there is none. Waits for a restored install's flag reset to finish first, so a value
+     * restored from another device is never read. Only the appearance migration calls it.
+     */
+    suspend fun readLegacyAppearanceOverride(): String?
+
+    /** Removes the retired Labs Appearance option, if present. Only the appearance migration calls it. */
+    suspend fun removeLegacyAppearanceOverride()
 }
 
 object NoOpFeatureFlagController : FeatureFlagController {
@@ -43,6 +53,8 @@ object NoOpFeatureFlagController : FeatureFlagController {
 
     override fun reset(flag: FeatureFlag<*>) = Unit
     override fun reset() = Unit
+    override suspend fun readLegacyAppearanceOverride(): String? = null
+    override suspend fun removeLegacyAppearanceOverride() = Unit
 }
 
 val LocalFeatureFlags = staticCompositionLocalOf<FeatureFlagController> { NoOpFeatureFlagController }

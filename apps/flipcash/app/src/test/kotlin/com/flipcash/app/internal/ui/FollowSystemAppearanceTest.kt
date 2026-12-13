@@ -82,7 +82,7 @@ class FollowSystemAppearanceTest {
         activity.setContent {
             CompositionLocalProvider(LocalSystemBarIcons provides bars) {
                 // What App composes in a release build, where there is no Labs override.
-                AppTheme(darkTheme = resolveAppIsDark(null, isSystemInDarkTheme())) {}
+                AppTheme(darkTheme = resolveAppIsDark(null, isSystemInDarkTheme()), deviceColors = true) {}
             }
         }
         settle()
