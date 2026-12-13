@@ -258,16 +258,16 @@ class GroupReadyGroupMoneyInviteSpec {
         /** Distinct fills for the glyph and text pairs in each appearance, unlike any theme colour. */
         val TestRoles = AccentRoles(
             light = AccentRoles.Blue.light.copy(
-                container = Color(0xFFC0306A),
-                content = Color(0xFFFFF4E0),
-                textContainer = Color(0xFF2E8B57),
-                textContent = Color(0xFF101820),
+                container = Color.Magenta,
+                content = Color.Yellow,
+                textContainer = Color.Green,
+                textContent = Color.Red,
             ),
             dark = AccentRoles.Blue.dark.copy(
-                container = Color(0xFFE86A9A),
-                content = Color(0xFF3A0A1E),
-                textContainer = Color(0xFF6FD39A),
-                textContent = Color(0xFF101820),
+                container = Color.Cyan,
+                content = Color.Red,
+                textContainer = Color.Yellow,
+                textContent = Color.Blue,
             ),
         )
     }

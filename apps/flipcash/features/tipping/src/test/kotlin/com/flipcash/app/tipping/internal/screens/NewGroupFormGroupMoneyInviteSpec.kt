@@ -161,15 +161,15 @@ class NewGroupFormGroupMoneyInviteSpec {
     private companion object {
         /** Distinct fills for the glyph and text pairs in each appearance, unlike any theme colour. */
         val TestRoles = AccentRoles(
-            light = testRoleSet(glyph = Color(0xFFC0306A), text = Color(0xFF2E8B57)),
-            dark = testRoleSet(glyph = Color(0xFFE86A9A), text = Color(0xFF6FD39A)),
+            light = testRoleSet(glyph = Color.Magenta, text = Color.Green),
+            dark = testRoleSet(glyph = Color.Cyan, text = Color.Yellow),
         )
 
         fun testRoleSet(glyph: Color, text: Color) = AccentRoles.Blue.light.copy(
             container = glyph,
-            content = Color(0xFFFFF4E0),
+            content = Color.Red,
             textContainer = text,
-            textContent = Color(0xFF101820),
+            textContent = Color.Blue,
         )
     }
 }
