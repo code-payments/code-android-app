@@ -16,6 +16,7 @@ import com.flipcash.shared.flags.BuildConfig
 import com.flipcash.libs.coroutines.DispatcherProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -67,6 +68,9 @@ internal class InternalFeatureFlagController(
         produceFile = { context.preferencesDataStoreFile("beta-flags") }
     )
 
+    /** The clear of flags restored from a backup, when this launch runs one. Set by [init]. */
+    private var restoredFlagsClear: Job? = null
+
     init {
         // reset launched flags
         FeatureFlag.entries
@@ -88,7 +92,7 @@ internal class InternalFeatureFlagController(
      * where nothing set on the old device should carry over.
      */
     internal fun clearRestoredFlags() {
-        dataScope.launch {
+        restoredFlagsClear = dataScope.launch {
             betaFlags.edit { it.clear() }
         }
     }
@@ -219,12 +223,14 @@ internal class InternalFeatureFlagController(
         }
     }
 
-    // Stub: these don't yet wait for clearRestoredFlags(); the appearance migration adds that
-    // ordering before it calls them.
-    override suspend fun readLegacyAppearanceOverride(): String? =
-        betaFlags.data.map { prefs -> prefs[legacyAppearanceOverrideKey] }.firstOrNull()
+    override suspend fun readLegacyAppearanceOverride(): String? {
+        // A backup restore brings the old device's option back; it must be gone before anyone reads it.
+        restoredFlagsClear?.join()
+        return betaFlags.data.map { prefs -> prefs[legacyAppearanceOverrideKey] }.firstOrNull()
+    }
 
     override suspend fun removeLegacyAppearanceOverride() {
+        restoredFlagsClear?.join()
         betaFlags.edit { prefs -> prefs.remove(legacyAppearanceOverrideKey) }
     }
 }

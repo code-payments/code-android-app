@@ -11,7 +11,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
-import com.flipcash.app.featureflags.model.AppearanceOverride
+import com.flipcash.app.appsettings.AppearanceOverride
+import com.flipcash.app.appsettings.AppearanceSettings
+import com.flipcash.app.appsettings.LocalAppearanceStore
 import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.app.theme.internal.FlipcashLightColors
@@ -39,7 +41,7 @@ import kotlin.test.assertTrue
 
 /**
  * The app follows the system appearance (redesign PR 16): the launch window and splash take the
- * system's colours, the Labs override only applies in debug, and a switch of the system's
+ * system's colours, a stored theme applies in every build, and a switch of the system's
  * appearance recomposes MainActivity in place instead of recreating it mid-scan or mid-send, with
  * the bars and the window background following it.
  */
@@ -81,7 +83,7 @@ class FollowSystemAppearanceTest {
         val bars = SystemBarIconsState(appIsDark = true)
         activity.setContent {
             CompositionLocalProvider(LocalSystemBarIcons provides bars) {
-                // What App composes in a release build, where there is no Labs override.
+                // What App composes with no theme stored.
                 AppTheme(darkTheme = resolveAppIsDark(null, isSystemInDarkTheme()), deviceColors = true) {}
             }
         }
@@ -99,7 +101,35 @@ class FollowSystemAppearanceTest {
     }
 
     @Test
-    fun `the Labs override follows the system unless it names an appearance`() {
+    @Config(sdk = [34])
+    fun `the app draws the stored theme against the system, and follows it under System`() {
+        val controller = launchLikeMainActivity()
+        val store = FakeAppearanceStore(AppearanceSettings(AppearanceOverride.Light, deviceColors = false))
+        var dark: Boolean? = null
+        controller.get().setContent {
+            CompositionLocalProvider(
+                LocalAppearanceStore provides store,
+                LocalSystemBarIcons provides remember { SystemBarIconsState(appIsDark = false) },
+            ) {
+                StoredAppTheme { dark = CodeTheme.colors.isDark }
+            }
+        }
+        settle()
+
+        controller.switchSystemToDark()
+        assertEquals(false, dark, "a stored Light followed the dark system")
+
+        store.settings.value = AppearanceSettings(AppearanceOverride.System)
+        settle()
+        assertEquals(true, dark, "System did not follow the dark system")
+
+        store.settings.value = AppearanceSettings(AppearanceOverride.Dark)
+        settle()
+        assertEquals(true, dark)
+    }
+
+    @Test
+    fun `a stored theme follows the system unless it names an appearance`() {
         for (systemDark in listOf(false, true)) {
             assertEquals(systemDark, resolveAppIsDark(null, systemDark))
             assertEquals(systemDark, resolveAppIsDark(AppearanceOverride.System, systemDark))

@@ -1,0 +1,342 @@
+package com.flipcash.app.appsettings.internal
+
+import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
+import androidx.test.core.app.ApplicationProvider
+import com.flipcash.app.appsettings.AppearanceOverride
+import com.flipcash.app.appsettings.AppearanceSettings
+import com.flipcash.app.appsettings.AppearanceStore
+import com.flipcash.app.appsettings.inject.AppSettingModule
+import com.flipcash.app.featureflags.FeatureFlagController
+import com.flipcash.app.featureflags.NoOpFeatureFlagController
+import com.flipcash.app.featureflags.inject.FeatureFlagModule
+import com.flipcash.libs.coroutines.TestDispatcherProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.IOException
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DataStoreAppearanceStoreTest {
+
+    private val dispatcher = UnconfinedTestDispatcher()
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val file: File get() = File(context.noBackupFilesDir, DataStoreAppearanceStore.FILE_NAME)
+    private val betaFlagsFile: File get() = context.preferencesDataStoreFile("beta-flags")
+    private val jobs = mutableListOf<Job>()
+
+    @After
+    fun tearDown() = jobs.forEach { it.cancel() }
+
+    /** One launch's store over the appearance file; [close] ends it so another can open. */
+    private class Launch(val store: AppearanceStore, private val job: Job) {
+        suspend fun close() = job.cancelAndJoin()
+    }
+
+    private fun launchStore(flags: FeatureFlagController = NoOpFeatureFlagController): Launch {
+        val job = Job().also { jobs += it }
+        val store = DataStoreAppearanceStore(flags, CoroutineScope(dispatcher + job), { file })
+        return Launch(store, job)
+    }
+
+    private fun controller(on: TestDispatcher = dispatcher): FeatureFlagController =
+        FeatureFlagModule.provideFeatureFlagController(context, TestDispatcherProvider(on))
+
+    private suspend fun preferences(at: File): Preferences {
+        val job = Job()
+        return PreferenceDataStoreFactory.create(scope = CoroutineScope(dispatcher + job)) { at }
+            .data.first()
+            .also { job.cancelAndJoin() }
+    }
+
+    private suspend fun seed(at: File, change: (MutablePreferences) -> Unit) {
+        val job = Job()
+        PreferenceDataStoreFactory.create(scope = CoroutineScope(dispatcher + job)) { at }.edit(change)
+        job.cancelAndJoin()
+    }
+
+    /** A device that has already launched once, with [legacy] stored by the Labs option. */
+    private suspend fun seedLabsOption(legacy: String, initialized: Boolean = true) {
+        seed(betaFlagsFile) { it[LEGACY] = legacy }
+        if (initialized) File(context.noBackupFilesDir, "beta-flags-initialized").createNewFile()
+    }
+
+    // region stored values
+
+    @Test
+    fun `with nothing stored the theme is System and device colors are on`() = runTest(dispatcher) {
+        val launch = launchStore()
+
+        assertNull(launch.store.settings.value)
+        assertEquals(AppearanceSettings(AppearanceOverride.System, deviceColors = true), launch.store.load())
+        launch.close()
+
+        val stored = preferences(file)
+        assertNull(stored[THEME])
+        assertNull(stored[DEVICE_COLORS], "the default was written")
+    }
+
+    @Test
+    fun `an unknown stored theme reads as System and is not rewritten`() = runTest(dispatcher) {
+        seed(file) { it[THEME] = "Sepia" }
+        val launch = launchStore()
+
+        assertEquals(AppearanceOverride.System, launch.store.load().theme)
+        launch.store.setTheme(AppearanceOverride.System)
+        launch.close()
+
+        assertEquals("Sepia", preferences(file)[THEME])
+    }
+
+    @Test
+    fun `a chosen theme is published and written by the time the set returns`() = runTest(dispatcher) {
+        val first = launchStore()
+        first.store.setTheme(AppearanceOverride.Light)
+        assertEquals(AppearanceOverride.Light, first.store.settings.value?.theme)
+        first.close()
+        assertEquals("Light", preferences(file)[THEME])
+
+        val second = launchStore()
+        second.store.setTheme(AppearanceOverride.System)
+        assertEquals(AppearanceOverride.System, second.store.settings.value?.theme)
+        second.close()
+        assertNull(preferences(file)[THEME])
+    }
+
+    @Test
+    fun `turning device colors off survives a relaunch`() = runTest(dispatcher) {
+        val first = launchStore()
+        first.store.setDeviceColors(false)
+        assertEquals(false, first.store.settings.value?.deviceColors)
+        first.close()
+
+        val second = launchStore()
+        assertEquals(false, second.store.load().deviceColors)
+        second.store.setDeviceColors(true)
+        second.close()
+
+        assertEquals(true, preferences(file)[DEVICE_COLORS])
+    }
+
+    @Test
+    fun `setting device colors to what already shows writes nothing`() = runTest(dispatcher) {
+        val launch = launchStore()
+        launch.store.setDeviceColors(true)
+        launch.close()
+
+        assertNull(preferences(file)[DEVICE_COLORS])
+    }
+
+    @Test
+    fun `the module keeps the file out of cloud backup`() = runTest(dispatcher) {
+        AppSettingModule
+            .providesAppearanceStore(context, TestDispatcherProvider(dispatcher), NoOpFeatureFlagController)
+            .setTheme(AppearanceOverride.Dark)
+
+        assertTrue(File(context.noBackupFilesDir, "appearance.preferences_pb").exists())
+    }
+
+    // endregion
+
+    // region first load
+
+    @Test
+    fun `nothing is published before the stored value has been read`() = runTest(dispatcher) {
+        seed(file) { it[THEME] = "Dark" }
+        val gate = CompletableDeferred<String?>()
+        val launch = launchStore(object : FeatureFlagController by NoOpFeatureFlagController {
+            override suspend fun readLegacyAppearanceOverride(): String? = gate.await()
+        })
+
+        val loading = async { launch.store.load() }
+        testScheduler.runCurrent()
+        assertNull(launch.store.settings.value)
+
+        gate.complete(null)
+
+        assertEquals(AppearanceOverride.Dark, loading.await().theme)
+        assertEquals(AppearanceOverride.Dark, launch.store.settings.value?.theme)
+        launch.close()
+    }
+
+    @Test
+    fun `a file that cannot be read publishes the defaults`() = runTest(dispatcher) {
+        file.mkdirs()
+        val launch = launchStore()
+
+        assertEquals(AppearanceSettings(), launch.store.load())
+        assertEquals(AppearanceSettings(), launch.store.settings.value)
+        launch.close()
+    }
+
+    @Test
+    fun `a corrupt file publishes the defaults`() = runTest(dispatcher) {
+        file.writeBytes(byteArrayOf(0x7f, 0x13, 0x00, 0x42, 0x7f))
+        val launch = launchStore()
+
+        assertEquals(AppearanceSettings(), launch.store.load())
+        launch.close()
+    }
+
+    @Test
+    fun `a failed migration still publishes the stored theme and runs again next launch`() = runTest(dispatcher) {
+        seed(file) { it[DEVICE_COLORS] = false }
+        val failing = launchStore(object : FeatureFlagController by NoOpFeatureFlagController {
+            override suspend fun readLegacyAppearanceOverride(): String? = throw IOException("disk")
+        })
+
+        assertEquals(AppearanceSettings(deviceColors = false), failing.store.load())
+        failing.close()
+
+        val working = launchStore(object : FeatureFlagController by NoOpFeatureFlagController {
+            override suspend fun readLegacyAppearanceOverride(): String = "Dark"
+        })
+        assertEquals(AppearanceOverride.Dark, working.store.load().theme)
+        working.close()
+    }
+
+    // endregion
+
+    // region migration of the Labs option
+
+    @Test
+    fun `an old Dark override becomes the theme and the old key goes`() = runTest(dispatcher) {
+        seedLabsOption("Dark")
+        val flags = controller()
+        val launch = launchStore(flags)
+
+        assertEquals(AppearanceOverride.Dark, launch.store.load().theme)
+        assertNull(flags.readLegacyAppearanceOverride())
+        launch.close()
+
+        val stored = preferences(file)
+        assertEquals("Dark", stored[THEME])
+        assertEquals(true, stored[MIGRATED])
+    }
+
+    @Test
+    fun `an old System override stores no theme`() = runTest(dispatcher) {
+        seedLabsOption("System")
+        assertMigratesToNoTheme()
+    }
+
+    @Test
+    fun `no old override stores no theme`() = runTest(dispatcher) {
+        File(context.noBackupFilesDir, "beta-flags-initialized").createNewFile()
+        assertMigratesToNoTheme()
+    }
+
+    @Test
+    fun `an unknown old override stores no theme and the old key goes`() = runTest(dispatcher) {
+        seedLabsOption("Sepia")
+        assertMigratesToNoTheme()
+    }
+
+    private suspend fun assertMigratesToNoTheme() {
+        val flags = controller()
+        val launch = launchStore(flags)
+
+        assertEquals(AppearanceOverride.System, launch.store.load().theme)
+        assertNull(flags.readLegacyAppearanceOverride())
+        launch.close()
+
+        val stored = preferences(file)
+        assertNull(stored[THEME])
+        assertEquals(true, stored[MIGRATED])
+    }
+
+    @Test
+    fun `migrating a second time changes nothing`() = runTest(dispatcher) {
+        seedLabsOption("Light")
+        val flags = controller()
+        launchStore(flags).also { it.store.load() }.close()
+        val afterFirst = preferences(file).asMap()
+
+        launchStore(flags).also { it.store.load() }.close()
+
+        assertEquals(afterFirst, preferences(file).asMap())
+    }
+
+    @Test
+    fun `an old key that reappears never overwrites the chosen theme`() = runTest(dispatcher) {
+        seed(file) {
+            it[THEME] = "Light"
+            it[MIGRATED] = true
+        }
+        seedLabsOption("Dark")
+        val flags = controller()
+        val launch = launchStore(flags)
+
+        assertEquals(AppearanceOverride.Light, launch.store.load().theme)
+        assertNull(flags.readLegacyAppearanceOverride())
+        launch.close()
+    }
+
+    @Test
+    fun `turning Beta off and logging out leave the migrated choices alone`() = runTest(dispatcher) {
+        seedLabsOption("Dark")
+        val flags = controller()
+        val first = launchStore(flags)
+        first.store.setDeviceColors(false)
+        first.close()
+
+        flags.disableBetaFeatures()
+        flags.reset()
+        testScheduler.advanceUntilIdle()
+
+        val second = launchStore(flags)
+        assertEquals(AppearanceSettings(AppearanceOverride.Dark, deviceColors = false), second.store.load())
+        second.close()
+    }
+
+    @Test
+    fun `a restored install clears the old override before the migration reads it`() {
+        // A queued dispatcher, so the clear has not run when the migration first asks.
+        val queued = StandardTestDispatcher()
+        runTest(queued) {
+            seedLabsOption("Dark", initialized = false)
+            val flags = controller(queued)
+            val launch = launchStore(flags)
+
+            assertEquals(AppearanceOverride.System, launch.store.load().theme)
+            launch.close()
+
+            assertNull(preferences(file)[THEME])
+        }
+    }
+
+    // endregion
+
+    private companion object {
+        val THEME = stringPreferencesKey("theme")
+        val DEVICE_COLORS = booleanPreferencesKey("device_colors")
+        val MIGRATED = booleanPreferencesKey("theme_migrated")
+        val LEGACY = stringPreferencesKey("appearance_override_option")
+    }
+}

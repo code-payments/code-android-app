@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.android.BuildConfig
 import com.flipcash.app.appsettings.AppSettingsCoordinator
+import com.flipcash.app.appsettings.AppearanceStore
+import com.flipcash.app.appsettings.LocalAppearanceStore
 import com.flipcash.app.appsettings.LocalAppSettings
 import com.flipcash.app.bill.customization.BillPlaygroundController
 import com.flipcash.app.bill.customization.LocalBillPlaygroundController
@@ -39,6 +41,7 @@ import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.app.featureflags.LocalFeatureFlags
 import com.flipcash.app.internal.ui.App
 import com.flipcash.app.internal.ui.applySystemBarsAppearance
+import com.flipcash.app.internal.ui.showInStoredAppearance
 import com.flipcash.app.internal.ui.systemIsDark
 import com.flipcash.app.phone.LocalPhoneUtils
 import com.flipcash.app.phone.PhoneUtils
@@ -130,6 +133,9 @@ class MainActivity : FragmentActivity() {
     lateinit var featureFlagController: FeatureFlagController
 
     @Inject
+    lateinit var appearanceStore: AppearanceStore
+
+    @Inject
     lateinit var analytics: FlipcashAnalytics
 
     @Inject
@@ -177,10 +183,10 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleUncaughtException()
-        // The system's appearance until the app's theme says otherwise, so the first frame's bar
-        // icons read on the window background, which follows it too.
+        // The system's appearance until the stored one is read, so the bar icons read on the launch
+        // splash, which follows it too.
         applySystemBarsAppearance(lightStatusBarIcons = systemIsDark)
-        // The same for the state's first read, before App's theme writes the app's appearance into it.
+        // The same for the state, until the stored appearance is read.
         systemBarIcons.appIsDark = systemIsDark
 
         // Warm libphonenumber metadata off the main thread so the phone
@@ -195,42 +201,46 @@ class MainActivity : FragmentActivity() {
         // stage the share a second time.
         if (savedInstanceState == null) receiveShare(intent)
 
-        setContent {
-            CompositionLocalProvider(
-                LocalResources provides resources,
-                LocalSystemSettings provides settingsHelper,
-                LocalNetworkObserver provides networkObserver,
-                LocalExchange provides exchange,
-                LocalAnalytics provides analytics,
-                LocalVibrator provides vibrator,
-                LocalRouter provides router,
-                LocalUserManager provides userManager,
-                LocalTrustedWebsites provides trustedWebsites,
-                LocalSessionController provides sessionController,
-                LocalShareController provides shareController,
-                LocalInviteController provides inviteController,
-                LocalAppSettings provides appSettingsCoordinator,
-                LocalFeatureFlags provides featureFlagController,
-                LocalPhoneUtils provides phoneUtils,
-                LocalBillPlaygroundController provides billPlaygroundController,
-                LocalAppUpdater provides appUpdater,
-                LocalEmailCodeChannel provides emailCodeChannel,
-                LocalContactCoordinator provides contactCoordinator,
-                LocalToastController provides toastController,
-                LocalAndroidSystemToastController provides systemToastController,
-                LocalCoinbaseOnRampController provides coinbaseOnRampController,
-                LocalTipCoordinator provides tippingCoordinator,
-                LocalMediaUrlResolver provides mediaUrlResolver,
-                LocalPendingChatShares provides pendingChatShares,
-                LocalDepositWait provides depositWait,
-                LocalUiTesting provides intent.getBooleanExtra(UI_TEST, false),
-                LocalSystemBarIcons provides systemBarIcons,
-            ) {
-                ProvidePermissionChecker(permissionChecker) {
-                    Rinku {
-                        App(
-                            tipsEngine = tipsEngine,
-                        )
+        // Nothing is composed or drawn until the stored appearance is read, so the first frame is in it.
+        showInStoredAppearance(appearanceStore, systemBarIcons) {
+            setContent {
+                CompositionLocalProvider(
+                    LocalResources provides resources,
+                    LocalSystemSettings provides settingsHelper,
+                    LocalNetworkObserver provides networkObserver,
+                    LocalExchange provides exchange,
+                    LocalAnalytics provides analytics,
+                    LocalVibrator provides vibrator,
+                    LocalRouter provides router,
+                    LocalUserManager provides userManager,
+                    LocalTrustedWebsites provides trustedWebsites,
+                    LocalSessionController provides sessionController,
+                    LocalShareController provides shareController,
+                    LocalInviteController provides inviteController,
+                    LocalAppSettings provides appSettingsCoordinator,
+                    LocalFeatureFlags provides featureFlagController,
+                    LocalAppearanceStore provides appearanceStore,
+                    LocalPhoneUtils provides phoneUtils,
+                    LocalBillPlaygroundController provides billPlaygroundController,
+                    LocalAppUpdater provides appUpdater,
+                    LocalEmailCodeChannel provides emailCodeChannel,
+                    LocalContactCoordinator provides contactCoordinator,
+                    LocalToastController provides toastController,
+                    LocalAndroidSystemToastController provides systemToastController,
+                    LocalCoinbaseOnRampController provides coinbaseOnRampController,
+                    LocalTipCoordinator provides tippingCoordinator,
+                    LocalMediaUrlResolver provides mediaUrlResolver,
+                    LocalPendingChatShares provides pendingChatShares,
+                    LocalDepositWait provides depositWait,
+                    LocalUiTesting provides intent.getBooleanExtra(UI_TEST, false),
+                    LocalSystemBarIcons provides systemBarIcons,
+                ) {
+                    ProvidePermissionChecker(permissionChecker) {
+                        Rinku {
+                            App(
+                                tipsEngine = tipsEngine,
+                            )
+                        }
                     }
                 }
             }

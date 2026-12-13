@@ -56,10 +56,12 @@ import com.flipcash.app.core.ui.NavigationBar
 import com.flipcash.app.core.verification.email.LocalEmailCodeChannel
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.LocalFeatureFlags
-import com.flipcash.app.featureflags.model.AppearanceOverride
 import com.flipcash.app.featureflags.model.BackgroundResetTimeout
 import androidx.core.net.toUri
 import com.flipcash.app.MainActivity
+import com.flipcash.app.appsettings.AppearanceOverride
+import com.flipcash.app.appsettings.AppearanceSettings
+import com.flipcash.app.appsettings.LocalAppearanceStore
 import com.flipcash.app.internal.ui.navigation.AppContent
 import com.flipcash.app.internal.ui.navigation.appEntryProvider
 import com.flipcash.app.internal.ui.navigation.decorators.rememberNavBlockingOverlayEntryDecorator
@@ -162,7 +164,7 @@ internal fun App(
         }
     }
 
-    AppTheme(darkTheme = appIsDark(), deviceColors = true) {
+    StoredAppTheme {
         rememberQrBitmapPainter(
             content = stringResource(
                 R.string.app_download_link,
@@ -415,23 +417,25 @@ internal fun App(
     }
 
 /**
- * Whether the app draws in the dark appearance: the system's in release builds, and in debug builds
- * as the Labs Appearance override says (the system's by default). A change of the system's
- * appearance recomposes the app in place; MainActivity handles `uiMode` itself.
+ * [AppTheme] in the appearance stored on this device, following a change as it is stored. The
+ * stored "Use device colors" choice is passed through unread. MainActivity composes the app only
+ * once the store has loaded, so the defaults here are never what a first frame draws.
  */
 @Composable
-private fun appIsDark(): Boolean {
-    val systemDark = isSystemInDarkTheme()
-    if (!BuildConfig.DEBUG) return systemDark
-    val featureFlags = LocalFeatureFlags.current
-    val option by remember(featureFlags) { featureFlags.getOption(FeatureFlag.Appearance) }
-        .collectAsStateWithLifecycle()
-    return resolveAppIsDark(AppearanceOverride.entries.firstOrNull { it.name == option }, systemDark)
+internal fun StoredAppTheme(content: @Composable () -> Unit) {
+    val stored by LocalAppearanceStore.current.settings.collectAsStateWithLifecycle()
+    val appearance = stored ?: AppearanceSettings()
+    AppTheme(
+        darkTheme = resolveAppIsDark(appearance.theme, isSystemInDarkTheme()),
+        deviceColors = appearance.deviceColors,
+        content = content,
+    )
 }
 
 /**
- * Whether the app draws dark under the Labs [override] when the system's appearance is dark when
- * [systemDark]; no override follows the system.
+ * Whether the app draws dark under the stored [override] when the system's appearance is dark when
+ * [systemDark]; no override follows the system. A change of the system's appearance recomposes the
+ * app in place; MainActivity handles `uiMode` itself.
  */
 internal fun resolveAppIsDark(override: AppearanceOverride?, systemDark: Boolean): Boolean = when (override) {
     AppearanceOverride.System, null -> systemDark

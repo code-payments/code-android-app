@@ -1,14 +1,7 @@
 package com.flipcash.app.appsettings
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.StateFlow
-
-/**
- * The app theme the user picks in Settings > Appearance: `System`, `Light` or `Dark`.
- *
- * An alias while the retired Labs flag still references the enum in `featureflags`; the enum
- * moves here, unchanged, when the flag is removed, so callers import it from this package now.
- */
-typealias AppearanceOverride = com.flipcash.app.featureflags.model.AppearanceOverride
 
 /**
  * The device-level appearance choices: not synced and not tied to the account, so they survive
@@ -44,3 +37,5 @@ interface AppearanceStore {
     /** Stores the "Use device colors" choice; returns once it is written. */
     suspend fun setDeviceColors(enabled: Boolean)
 }
+
+val LocalAppearanceStore = staticCompositionLocalOf<AppearanceStore> { error("No AppearanceStore provided") }
