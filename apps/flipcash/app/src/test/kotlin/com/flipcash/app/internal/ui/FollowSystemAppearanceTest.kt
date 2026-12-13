@@ -17,7 +17,9 @@ import com.flipcash.app.appsettings.LocalAppearanceStore
 import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.app.theme.internal.FlipcashDarkColors
 import com.flipcash.app.theme.internal.FlipcashLightColors
+import com.getcode.theme.AccentRoles
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalAccentRoles
 import com.getcode.theme.LocalSystemBarIcons
 import com.getcode.theme.SystemBarIconsState
 import org.junit.runner.RunWith
@@ -35,6 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -106,15 +109,20 @@ class FollowSystemAppearanceTest {
         val controller = launchLikeMainActivity()
         val store = FakeAppearanceStore(AppearanceSettings(AppearanceOverride.Light, deviceColors = false))
         var dark: Boolean? = null
+        var roles: AccentRoles? = null
         controller.get().setContent {
             CompositionLocalProvider(
                 LocalAppearanceStore provides store,
                 LocalSystemBarIcons provides remember { SystemBarIconsState(appIsDark = false) },
             ) {
-                StoredAppTheme { dark = CodeTheme.colors.isDark }
+                StoredAppTheme {
+                    dark = CodeTheme.colors.isDark
+                    roles = LocalAccentRoles.current
+                }
             }
         }
         settle()
+        assertEquals(AccentRoles.Blue, roles, "device colours stored off still drew the wallpaper's")
 
         controller.switchSystemToDark()
         assertEquals(false, dark, "a stored Light followed the dark system")
@@ -126,6 +134,7 @@ class FollowSystemAppearanceTest {
         store.settings.value = AppearanceSettings(AppearanceOverride.Dark)
         settle()
         assertEquals(true, dark)
+        assertNotEquals(AccentRoles.Blue, roles, "device colours stored on drew the fixed blue set")
     }
 
     @Test
