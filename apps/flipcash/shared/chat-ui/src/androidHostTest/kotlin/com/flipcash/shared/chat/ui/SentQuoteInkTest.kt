@@ -85,7 +85,7 @@ class SentQuoteInkTest {
 
                 if (case.dark) {
                     // The same bubble over a black page, the darker of the two the spec checks.
-                    val blackGround = r.roles.groundOver(Color.Black)
+                    val blackGround = r.roles.groundOver(Color.Black) // colour-literal: the spec's #000000 dark page, which no theme token names
                     assertReads("$label over black", r.inks, blackGround)
                     val onBlack = sentQuoteAuthorInk(middle, first, r.tertiary, blackGround, isDark = true)
                     assertReads("$label resolved on black", quoteInksOf(onBlack), blackGround)
@@ -109,7 +109,7 @@ class SentQuoteInkTest {
             val expectedName = if (case.dark) r.tertiary.readableOnDarkGround(r.ground) else r.tertiary.readableOnLightGround()
             assertEquals(expectedName, r.inks.name, "${case.label} name falls back to tertiary")
             assertReads(case.label, r.inks, r.ground)
-            if (case.dark) assertReads("${case.label} over black", r.inks, r.roles.groundOver(Color.Black))
+            if (case.dark) assertReads("${case.label} over black", r.inks, r.roles.groundOver(Color.Black)) // colour-literal: the spec's #000000 dark page
         }
     }
 
@@ -129,7 +129,8 @@ class SentQuoteInkTest {
     @Test
     fun `the rule's minimum stops a lift at 3 to 1, short of the name's 4_5`() {
         val first = assertNotNull(generateComplementaryColorPalette(AUTHORS[0])).first
-        val ground = AccentRoles.Blue.dark.groundOver(Color(0xFF121212))
+        // The fixed blue set on the dark theme's own page.
+        val ground = resolve(listOf(quoteBy(AUTHORS[0]))).getValue(cases.indexOfFirst { it.dark && it.roles == AccentRoles.Blue } to 0).ground
         assertTrue(contrastRatio(first, ground) < 3.0, "the raw stop needs lifting")
 
         val rule = first.readableOnDarkGround(ground, minimum = 3.0)

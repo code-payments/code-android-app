@@ -28,6 +28,7 @@ import com.getcode.theme.AccentRoles
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.LocalAccentRoles
 import com.getcode.theme.accentRoles
+import com.getcode.ui.utils.generateComplementaryColorPalette
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,7 +46,8 @@ import kotlin.time.Instant
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w402dp-h1200dp-xxhdpi")
+// SDK 32: the strip's glass builds a RuntimeShader on 33 and up, which Robolectric cannot construct.
+@Config(sdk = [32], qualifiers = "w402dp-h1200dp-xxhdpi")
 class AccentRolesChatSurfacesTest {
 
     @get:Rule
@@ -83,17 +85,31 @@ class AccentRolesChatSurfacesTest {
     private fun assertUnchanged(dark: Boolean) {
         composeRule.setContent {
             Column {
-                Themed(AccentRoles.Blue, dark, Modifier.testTag("blue")) { UnchangedScene() }
-                Themed(AmberRoles, dark, Modifier.testTag("amber")) { UnchangedScene() }
+                Themed(AccentRoles.Blue, dark) { UnchangedScene("blue") }
+                Themed(AccentRoles.Blue, dark) { UnchangedScene("control") }
+                Themed(AmberRoles, dark) { UnchangedScene("amber") }
             }
         }
         composeRule.waitForIdle()
 
-        val blue = capture("blue")
-        val amber = capture("amber")
-        assertEquals(blue.size, amber.size, "both panes have the same size")
-        val differing = blue.indices.count { blue[it] != amber[it] }
-        assertEquals(0, differing, "pixels that changed with the roles (dark=$dark)")
+        // Two identical blue renders at different heights already differ by a few antialiased text
+        // pixels, so amber is held to that control plus STRAY. A role leaking into a fill, ring or
+        // ink would change hundreds of pixels.
+        val results = SECTIONS.map { section ->
+            val blue = capture("blue-$section")
+            val control = blue.differingFrom(capture("control-$section"))
+            val amber = blue.differingFrom(capture("amber-$section"))
+            println("C7 dark=$dark $section: $amber pixels differ under amber, $control between two blue renders")
+            Triple(section, control, amber)
+        }
+        for ((section, control, amber) in results) {
+            assertTrue(amber <= control + STRAY, "dark=$dark $section: $amber pixels changed with the roles, $control in the control")
+        }
+    }
+
+    private fun List<Color>.differingFrom(other: List<Color>): Int {
+        assertEquals(size, other.size, "both panes have the same size")
+        return indices.count { this[it] != other[it] }
     }
 
     @Test
@@ -176,20 +192,26 @@ class AccentRolesChatSurfacesTest {
     }
 
     @Composable
-    private fun UnchangedScene() {
+    private fun UnchangedScene(pane: String) {
         Column {
-            ContentBubble(item = bubble(isFromSelf = false), position = BubblePosition.Solo)
-            PillRow(
-                listOf(
-                    ReactionPill(emoji = OTHER, count = 2, selfReacted = false, pending = false),
-                    ReactionPill(emoji = PAID, count = 1, selfReacted = false, pending = false, boost = ReactionBoost(500)),
-                ),
-            )
-            QuickReactionStrip(
-                entries = listOf(ReactionStrip.Entry(emoji = OWN, highlighted = false), ReactionStrip.Entry(emoji = OTHER, highlighted = false)),
-                onToggle = {},
-                onOpenPicker = {},
-            )
+            Box(Modifier.testTag("$pane-bubble")) {
+                ContentBubble(item = bubble(isFromSelf = false), position = BubblePosition.Solo)
+            }
+            Box(Modifier.testTag("$pane-pills")) {
+                PillRow(
+                    listOf(
+                        ReactionPill(emoji = OTHER, count = 2, selfReacted = false, pending = false),
+                        ReactionPill(emoji = PAID, count = 1, selfReacted = false, pending = false, boost = ReactionBoost(500)),
+                    ),
+                )
+            }
+            Box(Modifier.testTag("$pane-strip")) {
+                QuickReactionStrip(
+                    entries = listOf(ReactionStrip.Entry(emoji = OWN, highlighted = false), ReactionStrip.Entry(emoji = OTHER, highlighted = false)),
+                    onToggle = {},
+                    onOpenPicker = {},
+                )
+            }
         }
     }
 
@@ -230,13 +252,17 @@ class AccentRolesChatSurfacesTest {
             messageId = 1L,
             authorName = "Author",
             snippet = ChatQuoteSnippet.Text("the quoted message"),
-            accent = Color.hsv(245f, 0.75f, 0.85f), // colour-literal: a palette stop as the view model derives it
-            nameAccent = Color.hsv(265f, 0.75f * 0.95f, 0.85f), // colour-literal: a palette stop as the view model derives it
+            accent = AUTHOR_PALETTE.first,
+            nameAccent = AUTHOR_PALETTE.second,
         ),
     )
 
     private companion object {
         const val PANE = "pane"
+        val SECTIONS = listOf("bubble", "pills", "strip")
+
+        /** The quoted author's palette, derived as the view model derives it, from a sixteen-byte id. */
+        val AUTHOR_PALETTE = requireNotNull(generateComplementaryColorPalette(List(16) { 4.toByte() }))
         const val OWN = "👍"
         const val OTHER = "😂"
         const val PAID = "🔥"
