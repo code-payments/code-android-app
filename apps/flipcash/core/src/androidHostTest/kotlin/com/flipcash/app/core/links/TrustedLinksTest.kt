@@ -1,12 +1,34 @@
 package com.flipcash.app.core.links
 
+import android.content.Context
+import androidx.compose.ui.platform.UriHandler
+import com.flipcash.core.R
+import com.getcode.manager.BottomBarManager
 import com.getcode.manager.SelectedBottomBarAction
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TrustedLinksTest {
+
+    @Before
+    fun clearBottomBarBefore() {
+        BottomBarManager.clear()
+    }
+
+    @After
+    fun clearBottomBarAfter() {
+        BottomBarManager.clear()
+    }
 
     @Test
     fun `a trusted host opens without a warning`() {
@@ -96,6 +118,111 @@ class TrustedLinksTest {
         second.message.actions.single().onClick()
 
         assertEquals(emptyList(), second.trusted)
+    }
+
+    @Test
+    fun `external link confirmation is off by default`() {
+        assertFalse(EXTERNAL_LINK_CONFIRMATION_ENABLED)
+    }
+
+    @Test
+    fun `default handler opens untrusted link directly without warning or reading trusted hosts`() {
+        val url = "https://example.com/path"
+        val opened = mutableListOf<String>()
+        val unreadTrusted = object : TrustedWebsites {
+            override val websites: StateFlow<List<TrustedWebsite>>
+                get() = error("trusted websites should not be read when confirmation is disabled")
+
+            override fun trust(host: String) = Unit
+            override fun remove(host: String) = Unit
+        }
+        val handler = ExternalLinkUriHandler(
+            context = mockk<Context>(),
+            delegate = recordingUriHandler(opened),
+            trusted = unreadTrusted,
+        )
+
+        handler.openUri(url)
+
+        assertEquals(listOf(url), opened)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    @Test
+    fun `confirming handler warns before untrusted link and opens on confirmation`() {
+        val url = "https://example.com/path"
+        val opened = mutableListOf<String>()
+        val context = mockk<Context> {
+            every { getString(R.string.prompt_title_externalLink) } returns "You're Leaving Flipcash"
+            every { getString(R.string.prompt_description_externalLink, "example.com") } returns
+                "This will open example.com. Never share your Access Key with a website"
+            every { getString(R.string.action_openWebsite) } returns "Open Website"
+            every { getString(R.string.action_dontAskAgainForHost, "example.com") } returns
+                "Don't ask again for example.com"
+        }
+        val handler = ExternalLinkUriHandler(
+            context = context,
+            delegate = recordingUriHandler(opened),
+            trusted = NoTrustedWebsites,
+            confirmationEnabled = true,
+        )
+
+        handler.openUri(url)
+
+        assertEquals(emptyList(), opened)
+        val message = BottomBarManager.messages.value.single()
+        assertEquals("You're Leaving Flipcash", message.title)
+        assertEquals("This will open example.com. Never share your Access Key with a website", message.subtitle)
+        message.actions.single().onClick()
+        assertEquals(listOf(url), opened)
+    }
+
+    @Test
+    fun `confirming handler opens first-party link directly`() {
+        val host = FIRST_PARTY_HOSTS.sorted().first()
+        val url = "https://$host/somehandle"
+        val opened = mutableListOf<String>()
+        val handler = ExternalLinkUriHandler(
+            context = mockk<Context>(),
+            delegate = recordingUriHandler(opened),
+            trusted = NoTrustedWebsites,
+            confirmationEnabled = true,
+        )
+
+        handler.openUri(url)
+
+        assertEquals(listOf(url), opened)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    @Test
+    fun `confirming handler opens trusted host directly without warning`() {
+        val url = "https://example.com/path"
+        val opened = mutableListOf<String>()
+        val trusted = object : TrustedWebsites {
+            override val websites: StateFlow<List<TrustedWebsite>> =
+                MutableStateFlow(listOf(TrustedWebsite("example.com", 1_000L)))
+
+            override fun trust(host: String) = Unit
+            override fun remove(host: String) = Unit
+        }
+        val handler = ExternalLinkUriHandler(
+            context = mockk<Context>(),
+            delegate = recordingUriHandler(opened),
+            trusted = trusted,
+            confirmationEnabled = true,
+        )
+
+        handler.openUri(url)
+
+        assertEquals(listOf(url), opened)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    private fun recordingUriHandler(opened: MutableList<String>): UriHandler = object : UriHandler {
+        override fun openUri(uri: String) {
+            opened += uri
+        }
     }
 
     private class Warning(destination: LinkDestination.External) {

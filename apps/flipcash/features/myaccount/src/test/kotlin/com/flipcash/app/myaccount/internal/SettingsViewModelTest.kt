@@ -11,6 +11,7 @@ import com.flipcash.app.core.CurrencyShortcut
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.android.VersionInfo
 import com.flipcash.app.core.dispatchers.TestDispatchers
+import com.flipcash.app.core.links.EXTERNAL_LINK_CONFIRMATION_ENABLED
 import com.flipcash.app.featureflags.BetaFeature
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.FeatureFlagController
@@ -89,12 +90,13 @@ class SettingsViewModelTest {
         assertEquals(
             listOf(
                 AccessKey, RequireBiometrics,
-                Blocklist, TrustedWebsites,
+                Blocklist,
                 BetaFlags, DeviceLogs, NotificationStatus,
                 LogOut, DeleteAccount,
             ),
             state.items(),
         )
+        assertFalse(TrustedWebsites in state.items())
     }
 
     @Test
@@ -172,8 +174,21 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `trusted websites row always sits directly under blocked`() {
+    fun `privacy section shows only blocked while external-link confirmation is off`() {
+        assertFalse(EXTERNAL_LINK_CONFIRMATION_ENABLED)
         val privacy = SettingsViewModel.State().sections.single { it.title == R.string.title_settingsSectionPrivacy }
+        assertEquals(listOf(Blocklist), privacy.items)
+    }
+
+    @Test
+    fun `trusted websites row sits directly under blocked when external-link confirmation is on`() {
+        val sections = SettingsViewModel.buildSections(
+            biometricsSupported = true,
+            betaUnlocked = false,
+            flags = emptyList(),
+            externalLinkConfirmationEnabled = true,
+        )
+        val privacy = sections.single { it.title == R.string.title_settingsSectionPrivacy }
         assertEquals(listOf(Blocklist, TrustedWebsites), privacy.items)
     }
 
