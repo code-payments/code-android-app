@@ -14,6 +14,7 @@ import com.getcode.theme.CodeTheme
 import com.getcode.theme.LocalAccentRoles
 import com.getcode.theme.accentRoles
 import com.getcode.theme.fixtures.amber.AmberTones
+import com.getcode.theme.fixtures.washed.WashedTones
 import com.getcode.ui.utils.generateComplementaryColorPalette
 import com.getcode.ui.utils.readableOnDarkGround
 import com.getcode.ui.utils.readableOnLightGround
@@ -50,7 +51,47 @@ class SentQuoteInkTest {
         Case("switch off or flat palette, dark", dark = true, roles = AccentRoles.Blue),
         Case("switch on, amber through deriveAccentRoles, light", dark = false, roles = DerivedAmber),
         Case("switch on, amber through deriveAccentRoles, dark", dark = true, roles = DerivedAmber),
+        Case("switch on, washed (V12, repaired), dark", dark = true, roles = DerivedWashed),
     )
+
+    @Test
+    fun `V12's repaired dark column puts the quote on washed T20`() {
+        val dark = DerivedWashed.dark
+        assertEquals(Washed.tone(20), dark.sentInset, "sentInset")
+        assertEquals(Washed.tone(30), dark.sentFill, "sentFill")
+        assertEquals(Washed.tone(90), dark.sentText, "sentText")
+        assertEquals(Washed.tone(90), dark.sentMuted, "sentMuted, repaired to T90")
+        val r = resolve(listOf(quoteBy(AUTHORS[0]))).getValue(cases.indexOfFirst { it.roles == DerivedWashed } to 0)
+        assertEquals(Washed.tone(20), r.ground, "the quote ground is the opaque inset")
+    }
+
+    /**
+     * The review's V12 IDs: 1D92's name and 24AF's rule, lifted on unrounded channels, pass there and
+     * fall under once packed. Drawn, each holds its minimum on V12's ground and keeps its own hue.
+     */
+    @Test
+    fun `V12's reported name and rule hold their minimums as drawn`() {
+        val ground = Washed.tone(20)
+        val nameStop = assertNotNull(generateComplementaryColorPalette(idWithSuffix(0x1D92))).second
+        val ruleStop = assertNotNull(generateComplementaryColorPalette(idWithSuffix(0x24AF))).first
+
+        val onePassName = nameStop.readableOnDarkGround(ground)
+        val onePassRule = ruleStop.readableOnDarkGround(ground, minimum = 3.0)
+        val onePassNameRatio = contrastRatio(onePassName, ground)
+        val onePassRuleRatio = contrastRatio(onePassRule, ground)
+        println("V12 one pass, packed: name 1D92 %.5f, rule 24AF %.5f".format(onePassNameRatio, onePassRuleRatio))
+        assertTrue(onePassNameRatio in 4.45..4.5, "1D92's name sits just under 4.5 after packing: $onePassNameRatio")
+        assertTrue(onePassRuleRatio in 2.95..3.0, "24AF's rule sits just under 3 after packing: $onePassRuleRatio")
+
+        val tertiary = resolve(listOf(quoteBy(AUTHORS[0]))).getValue(cases.indexOfFirst { it.roles == DerivedWashed } to 0).tertiary
+        val name = sentQuoteAuthorInk(nameStop, null, tertiary, ground, isDark = true).name
+        val rule = sentQuoteAuthorInk(null, ruleStop, tertiary, ground, isDark = true).rule
+        println("V12 drawn: name 1D92 %.5f, rule 24AF %.5f".format(contrastRatio(name, ground), contrastRatio(rule, ground)))
+        assertTrue(contrastRatio(name, ground) >= 4.5, "1D92 name")
+        assertTrue(contrastRatio(rule, ground) >= 3.0, "24AF rule")
+        assertTrue(hueDistance(name.hueDegrees(), nameStop.hueDegrees()) < 1.5f, "1D92 keeps its hue")
+        assertTrue(hueDistance(rule.hueDegrees(), ruleStop.hueDegrees()) < 1.5f, "24AF keeps its hue")
+    }
 
     @Test
     fun `the derived amber roles are the V1 and V2 rows`() {
@@ -93,9 +134,18 @@ class SentQuoteInkTest {
                 var lowestName = Double.MAX_VALUE
                 var lowestRule = Double.MAX_VALUE
                 var short = 0
+                var noOpBroken = 0
                 for (suffix in 0 until 0x10000) {
                     val (stop0, stop1, _) = assertNotNull(generateComplementaryColorPalette(idWithSuffix(suffix)))
                     val ink = sentQuoteAuthorInk(stop1, stop0, r.tertiary, ground, isDark = case.dark)
+                    if (case.dark) {
+                        // A one-pass result that already holds as packed is drawn as it is.
+                        val onePassName = stop1.readableOnDarkGround(ground)
+                        val onePassRule = stop0.readableOnDarkGround(ground, minimum = 3.0)
+                        if (contrastRatio(onePassName, ground) >= 4.5 && ink.name != onePassName) noOpBroken++
+                        if (contrastRatio(onePassRule, ground) >= 3.0 && ink.rule != onePassRule) noOpBroken++
+                        if (contrastRatio(stop0, ground) >= 3.0 && ink.rule != stop0) noOpBroken++
+                    }
                     val name = contrastRatio(ink.name, ground)
                     val rule = contrastRatio(ink.rule, ground)
                     lowestName = minOf(lowestName, name)
@@ -107,6 +157,7 @@ class SentQuoteInkTest {
                 }
                 println("sweep ${case.label} on $where: lowest name %.5f, lowest rule %.5f, %d of 65536 short".format(lowestName, lowestRule, short))
                 if (case.dark) assertEquals(0, short, failures.joinToString("\n"))
+                assertEquals(0, noOpBroken, "${case.label} on $where: passing colours changed")
             }
         }
     }
@@ -266,5 +317,9 @@ class SentQuoteInkTest {
 
         /** Amber through the production derivation, from the spec's palette. */
         val DerivedAmber = AccentRoles.fromPalette(requireNotNull(AccentPalette.of(AmberTones.map { Color(it) })))
+
+        /** The spec's washed palette, and V12's roles through the production derivation and repair. */
+        val Washed = requireNotNull(AccentPalette.of(WashedTones.map { Color(it) }))
+        val DerivedWashed = AccentRoles.fromPalette(Washed)
     }
 }

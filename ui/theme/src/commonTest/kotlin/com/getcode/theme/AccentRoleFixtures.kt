@@ -5,6 +5,7 @@
 package com.getcode.theme
 
 import com.getcode.theme.fixtures.amber.AmberTones
+import com.getcode.theme.fixtures.washed.WashedTones
 
 internal object AccentRoleFixtures {
 
@@ -27,10 +28,7 @@ internal object AccentRoleFixtures {
             0xFF000000, 0xFF00201C, 0xFF003731, 0xFF005048, 0xFF006A60, 0xFF2C8479, 0xFF4A9E93,
             0xFF66B9AD, 0xFF82D5C8, 0xFF9EF2E4, 0xFFB4FFF2, 0xFFF2FFFB, 0xFFFFFFFF,
         ),
-        "washed" to listOf(
-            0xFF003258, 0xFF124470, 0xFF2B5784, 0xFF406B98, 0xFF557FAE, 0xFF6A94C4, 0xFF80A9DA,
-            0xFF95BFF1, 0xFFB3D4FF, 0xFFDBE9FF, 0xFFEEF4FF, 0xFFFEFCFF, 0xFFFFFFFF,
-        ),
+        "washed" to WashedTones,
         "flat" to listOf(
             0xFF808080, 0xFF808080, 0xFF808080, 0xFF808080, 0xFF808080, 0xFF808080, 0xFF808080,
             0xFF808080, 0xFF808080, 0xFF808080, 0xFF808080, 0xFF808080, 0xFF808080,
