@@ -2,6 +2,7 @@ package com.flipcash.app.myaccount.internal.settings
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.painter.Painter
@@ -122,6 +123,19 @@ internal data object NotificationStatus : FullMenuItem<SettingsViewModel.Event>(
         @Composable get() = stringResource(CoreR.string.title_notificationStatus)
     override val action: SettingsViewModel.Event =
         SettingsViewModel.Event.OpenScreen(AppRoute.Menu.NotificationStatus)
+}
+
+/**
+ * Opens the Appearance tray in place: the theme picker and, on API 31+, "Use device colors". Central
+ * has no half-filled circle to match iOS's `circle.lefthalf.filled`, so it takes Material's Contrast,
+ * the same glyph.
+ */
+internal data object Appearance : FullMenuItem<SettingsViewModel.Event>() {
+    override val icon: Painter
+        @Composable get() = rememberVectorPainter(Icons.Outlined.Contrast)
+    override val name: String
+        @Composable get() = stringResource(CoreR.string.title_appearance)
+    override val action: SettingsViewModel.Event = SettingsViewModel.Event.OpenAppearance
 }
 
 internal data object BetaFlags : FullMenuItem<SettingsViewModel.Event>() {

@@ -6,8 +6,6 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -23,7 +21,8 @@ import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.app.tipping.internal.CreateGroupViewModel
 import com.flipcash.features.tipping.R
-import com.getcode.theme.BadgeFocus
+import com.getcode.theme.AccentRoles
+import com.getcode.theme.LocalAccentRoles
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,7 +37,7 @@ import kotlin.test.assertTrue
 
 /**
  * Group Money phase 2, item 2: New Group (frames 1-04 node 13729:462, 1-05 node 13729:552). One card,
- * "Group Name" placeholder, no footnote; Create grey while the name is blank and blue once it has one.
+ * "Group Name" placeholder, no footnote; Create grey while the name is blank and in the accent text pair once it has one.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -50,18 +49,26 @@ class NewGroupFormGroupMoneyInviteSpec {
 
     private fun string(id: Int) = composeRule.activity.getString(id)
 
-    private fun show(shell: NavBarShell, state: CreateGroupViewModel.State, onCreate: () -> Unit = {}) {
+    private fun show(
+        shell: NavBarShell,
+        state: CreateGroupViewModel.State,
+        onCreate: () -> Unit = {},
+        roles: AccentRoles? = TestRoles,
+    ) {
         composeRule.setContent {
             CompositionLocalProvider(LocalNavBarShell provides shell) {
                 FlipcashPreview(showBackground = true) {
                     // FlipcashPreview is always dark; follow the `+night` qualifier instead.
                     FlipcashTheme(darkTheme = isSystemInDarkTheme()) {
-                        NewGroupFormContent(
-                            state = state,
-                            onBack = {},
-                            onCreate = onCreate,
-                            onPickPicture = {},
-                        )
+                        val provided = roles ?: LocalAccentRoles.current
+                        CompositionLocalProvider(LocalAccentRoles provides provided) {
+                            NewGroupFormContent(
+                                state = state,
+                                onBack = {},
+                                onCreate = onCreate,
+                                onPickPicture = {},
+                            )
+                        }
                     }
                 }
             }
@@ -99,29 +106,40 @@ class NewGroupFormGroupMoneyInviteSpec {
     }
 
     @Test
-    fun `group money Create takes the wallpaper accent when enabled`() = assertCreateWearsAccent(dark = false)
+    fun `group money Create takes the accent text pair when enabled`() = assertCreateWearsTextPair(dark = false)
 
     @Test
     @Config(qualifiers = "+night")
-    fun `group money Create takes the dark wallpaper accent in dark`() = assertCreateWearsAccent(dark = true)
+    fun `group money Create takes the dark accent text pair in dark`() = assertCreateWearsTextPair(dark = true)
 
-    /** The accent follows the appearance: the light dynamic scheme's primary in light, the dark one's in dark. */
-    private fun assertCreateWearsAccent(dark: Boolean) {
+    /**
+     * Create is a text label, so it reads the text pair, not the glyph pair the Groups + wears. The
+     * test roles give the two pairs different fills, so a wrong pick shows.
+     */
+    private fun assertCreateWearsTextPair(dark: Boolean) {
         show(NavBarShell.GroupMoney, named)
 
-        val accent = accent(dark)
-        assertTrue(close(accent, createFill()), "Create fill ${hex(createFill())}, wanted ${hex(accent.toArgb())}")
+        val roles = TestRoles.forAppearance(dark)
+        val fill = createFill()
+        assertTrue(close(roles.textContainer, fill), "Create fill ${hex(fill)}, wanted ${hex(roles.textContainer.toArgb())}")
+        assertFalse(close(roles.container, fill), "Create took the glyph fill ${hex(fill)}")
     }
 
-    private fun accent(dark: Boolean) =
-        (if (dark) dynamicDarkColorScheme(composeRule.activity) else dynamicLightColorScheme(composeRule.activity)).primary
+    @Test
+    fun `group money Create falls back to the blue text pair`() {
+        show(NavBarShell.GroupMoney, named, roles = null)
+
+        val blue = AccentRoles.Blue.light.textContainer
+        assertTrue(close(blue, createFill()), "Create fill ${hex(createFill())}, wanted ${hex(blue.toArgb())}")
+    }
 
     @Test
     fun `group money Create is not accented while disabled`() {
         show(NavBarShell.GroupMoney, blank)
 
-        val accent = accent(dark = false)
-        assertFalse(close(accent, createFill()), "disabled Create should stay grey, was ${hex(createFill())}")
+        val fill = createFill()
+        assertFalse(close(TestRoles.light.textContainer, fill), "disabled Create should stay grey, was ${hex(fill)}")
+        assertFalse(close(TestRoles.light.container, fill), "disabled Create should stay grey, was ${hex(fill)}")
     }
 
     /** The pill's fill, read just inside its leading edge, clear of the label. */
@@ -139,4 +157,19 @@ class NewGroupFormGroupMoneyInviteSpec {
     }
 
     private fun hex(argb: Int) = "#%08X".format(argb)
+
+    private companion object {
+        /** Distinct fills for the glyph and text pairs in each appearance, unlike any theme colour. */
+        val TestRoles = AccentRoles(
+            light = testRoleSet(glyph = Color(0xFFC0306A), text = Color(0xFF2E8B57)),
+            dark = testRoleSet(glyph = Color(0xFFE86A9A), text = Color(0xFF6FD39A)),
+        )
+
+        fun testRoleSet(glyph: Color, text: Color) = AccentRoles.Blue.light.copy(
+            container = glyph,
+            content = Color(0xFFFFF4E0),
+            textContainer = text,
+            textContent = Color(0xFF101820),
+        )
+    }
 }

@@ -52,7 +52,7 @@ import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.features.messenger.R
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.rememberDynamicAccent
+import com.getcode.theme.accentRoles
 import com.getcode.ui.core.addIf
 
 /**
@@ -79,12 +79,10 @@ internal fun RowScope.SendCashButton(
     val isGroupChat = state.chatType == ChatType.GROUP
     val isTyping = canType || isGroupChat
     // Beside a composer the "$" is filled exactly as the Groups tab's "+" (ChatsAddAction) is: the
-    // device's wallpaper accent, the theme's blue below API 31. Same call, same fallbacks, so the
-    // two always resolve to the same colours.
-    val (accent, onAccent) = rememberDynamicAccent(
-        fallbackAccent = CodeTheme.colors.badgeFocus,
-        fallbackOnAccent = CodeTheme.colors.onAction,
-    )
+    // accent glyph pair, so the two always resolve to the same colours.
+    val roles = CodeTheme.accentRoles
+    val accent = roles.container
+    val onAccent = roles.content
 
     // Colors ease slowly and independently of the width/label so the fill change reads as one calm
     // transition instead of snapping with the resize — but NOT on the first settle. A tip chat opens

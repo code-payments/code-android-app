@@ -1,0 +1,267 @@
+package com.flipcash.app.myaccount.internal.appearance
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButtonShapes
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flipcash.app.appsettings.AppearanceOverride
+import com.flipcash.app.appsettings.AppearanceSettings
+import com.flipcash.core.R
+import com.getcode.navigation.scenes.InWindowTraySheet
+import com.getcode.navigation.scenes.rememberInWindowSheetState
+import com.getcode.theme.CodeTheme
+import com.getcode.theme.DeviceColors
+import com.getcode.theme.accentRoles
+import com.getcode.ui.components.tray.TrayPage
+import com.getcode.ui.components.tray.TrayStack
+import com.getcode.ui.components.tray.rememberTrayFlow
+import com.getcode.ui.theme.CodeToggleSwitch
+import kotlinx.coroutines.launch
+
+internal const val AppearanceThemePickerTag = "appearance-theme-picker"
+internal const val AppearancePreviewTag = "appearance-preview"
+internal const val AppearanceDeviceColorsTag = "appearance-device-colors"
+
+/**
+ * The Appearance tray, presented in place over whatever opened it. It takes no navigation
+ * arguments, so any screen with a row for it can host it; [onDismiss] runs once the tray is down.
+ *
+ * A pick applies at once and the tray stays open, so the result shows behind it; the X, a scrim tap
+ * or a drag closes it.
+ */
+@Composable
+internal fun AppearanceTray(
+    onDismiss: () -> Unit,
+    viewModel: AppearanceTrayViewModel = hiltViewModel(),
+) {
+    val stored by viewModel.settings.collectAsStateWithLifecycle()
+    val settings = stored ?: AppearanceSettings()
+    val sheet = rememberInWindowSheetState()
+    val scope = rememberCoroutineScope()
+    InWindowTraySheet(state = sheet, onDismissRequest = onDismiss) {
+        AppearanceTrayCard(
+            theme = settings.theme,
+            deviceColors = settings.deviceColors,
+            deviceColorsSupported = DeviceColors.isSupported,
+            onThemeSelected = viewModel::selectTheme,
+            onDeviceColorsChanged = viewModel::setDeviceColors,
+            onClose = {
+                scope.launch {
+                    sheet.hide()
+                    onDismiss()
+                }
+            },
+        )
+    }
+}
+
+private enum class AppearanceStep { Only }
+
+/**
+ * The tray card: "Appearance" level with the X, the theme picker, and on API 31+ the preview and the
+ * "Use device colors" switch. No actions and no subtitle. [deviceColorsSupported] is
+ * [DeviceColors.isSupported] in the app; below it the preview and switch are not composed.
+ */
+@Composable
+internal fun AppearanceTrayCard(
+    theme: AppearanceOverride,
+    deviceColors: Boolean,
+    deviceColorsSupported: Boolean,
+    onThemeSelected: (AppearanceOverride) -> Unit,
+    onDeviceColorsChanged: (Boolean) -> Unit,
+    onClose: () -> Unit,
+) {
+    val title = stringResource(R.string.title_appearance)
+    val flow = rememberTrayFlow(AppearanceStep.Only)
+    TrayStack(
+        flow = flow,
+        onClose = onClose,
+        actions = { emptyList() },
+        headerTitle = { title },
+    ) {
+        TrayPage(title = null) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppearanceTrayGap)) {
+                AppearanceThemePicker(selected = theme, onSelected = onThemeSelected)
+                if (deviceColorsSupported) {
+                    AppearancePreview()
+                    DeviceColorsRow(checked = deviceColors, onCheckedChange = onDeviceColorsChanged)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * System, Light and Dark as a Material 3 Expressive connected button group: equal widths, one
+ * selected, each segment a radio button to accessibility. Neutral colours, the ones
+ * `CodeSegmentedControl` uses, not the accent. A press keeps the segment's resting shape, so the
+ * ripple is the only press feedback: no morph and no scale.
+ */
+@Composable
+internal fun AppearanceThemePicker(
+    selected: AppearanceOverride,
+    onSelected: (AppearanceOverride) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val options = AppearanceOverride.entries
+    val colors = ToggleButtonDefaults.colors(
+        containerColor = CodeTheme.colors.backgroundRow,
+        contentColor = CodeTheme.colors.textSecondary,
+        checkedContainerColor = CodeTheme.colors.fillControl,
+        checkedContentColor = CodeTheme.colors.textMain,
+    )
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .selectableGroup()
+            .testTag(AppearanceThemePickerTag),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        options.forEachIndexed { index, option ->
+            val checked = option == selected
+            val connected = when (index) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            val shapes = ToggleButtonShapes(
+                shape = connected.shape,
+                pressedShape = if (checked) connected.checkedShape else connected.shape,
+                checkedShape = connected.checkedShape,
+            )
+            ToggleButton(
+                checked = checked,
+                // Tapping the selected segment keeps it selected, as a radio button does.
+                onCheckedChange = { onSelected(option) },
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { role = Role.RadioButton },
+                shapes = shapes,
+                colors = colors,
+            ) {
+                Text(
+                    text = option.label(),
+                    style = CodeTheme.typography.textMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceOverride.label(): String = stringResource(
+    when (this) {
+        AppearanceOverride.System -> R.string.label_appearanceSystem
+        AppearanceOverride.Light -> R.string.label_appearanceLight
+        AppearanceOverride.Dark -> R.string.label_appearanceDark
+    }
+)
+
+/**
+ * A decorative sample of what the switch recolours: one sent bubble and the viewer's own reaction
+ * pill, in the accent roles the app draws now. It takes no input and TalkBack skips it.
+ */
+@Composable
+private fun AppearancePreview() {
+    val roles = CodeTheme.accentRoles
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CodeTheme.colors.backgroundRow, RoundedCornerShape(PreviewCardRadius))
+            .padding(PreviewCardPadding)
+            // Decorative: TalkBack skips it; the tag stays so tests can find it.
+            .clearAndSetSemantics { testTag = AppearancePreviewTag },
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(PreviewPillGap),
+    ) {
+        Text(
+            text = stringResource(R.string.label_appearancePreviewMessage),
+            style = CodeTheme.typography.textMedium,
+            color = roles.sentText,
+            modifier = Modifier
+                .background(roles.sentFill, RoundedCornerShape(PreviewBubbleRadius))
+                .padding(horizontal = PreviewBubbleHorizontal, vertical = PreviewBubbleVertical),
+        )
+        Text(
+            text = "❤️ 1",
+            style = CodeTheme.typography.textSmall,
+            color = roles.pillCount,
+            modifier = Modifier
+                .background(roles.pillFill, CircleShape)
+                .border(PreviewPillRing, roles.pillRing, CircleShape)
+                .padding(horizontal = PreviewPillHorizontal, vertical = PreviewPillVertical),
+        )
+    }
+}
+
+/** "Use device colors": the whole row toggles and reads as a switch; the switch only shows the state. */
+@Composable
+private fun DeviceColorsRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = DeviceColorsRowMinHeight)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .testTag(AppearanceDeviceColorsTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AppearanceTrayGap),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.title_useDeviceColors),
+                style = CodeTheme.typography.textMedium,
+                color = CodeTheme.colors.textMain,
+            )
+            Text(
+                text = stringResource(R.string.subtitle_useDeviceColors),
+                style = CodeTheme.typography.textSmall,
+                color = CodeTheme.colors.textSecondary,
+            )
+        }
+        CodeToggleSwitch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/** Between the picker, the preview and the switch row (design A3a). */
+private val AppearanceTrayGap = 16.dp
+private val DeviceColorsRowMinHeight = 48.dp
+private val PreviewCardRadius = 16.dp
+private val PreviewCardPadding = 16.dp
+private val PreviewBubbleRadius = 18.dp
+private val PreviewBubbleHorizontal = 14.dp
+private val PreviewBubbleVertical = 8.dp
+private val PreviewPillGap = 6.dp
+private val PreviewPillRing = 1.5.dp
+private val PreviewPillHorizontal = 8.dp
+private val PreviewPillVertical = 2.dp

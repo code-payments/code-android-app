@@ -1,0 +1,169 @@
+package com.flipcash.app.myaccount.internal.appearance
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.flipcash.app.appsettings.AppearanceOverride
+import com.flipcash.app.theme.FlipcashPreview
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.test.assertEquals
+
+/**
+ * The Appearance tray (spec T9, C2): System, Light and Dark as one single-select group that applies
+ * a pick at once and leaves the tray open; the preview and the "Use device colors" switch only
+ * where the device has wallpaper colours.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w400dp-h800dp-xhdpi")
+class AppearanceTrayTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val picks = mutableListOf<AppearanceOverride>()
+    private val switches = mutableListOf<Boolean>()
+    private var closes = 0
+
+    private fun show(
+        theme: AppearanceOverride = AppearanceOverride.System,
+        deviceColors: Boolean = true,
+        deviceColorsSupported: Boolean = true,
+    ) {
+        composeRule.setContent {
+            FlipcashPreview(showBackground = true) {
+                var selected by remember { mutableStateOf(theme) }
+                var colors by remember { mutableStateOf(deviceColors) }
+                AppearanceTrayCard(
+                    theme = selected,
+                    deviceColors = colors,
+                    deviceColorsSupported = deviceColorsSupported,
+                    onThemeSelected = { picks += it; selected = it },
+                    onDeviceColorsChanged = { switches += it; colors = it },
+                    onClose = { closes++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private val options = listOf("System", "Light", "Dark")
+
+    private fun segment(label: String) = composeRule.onNode(
+        hasAnyAncestor(hasTestTag(AppearanceThemePickerTag)) and isToggleable() and
+            hasText(label),
+    )
+
+    private val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+    private val on = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)
+    private val off = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off)
+
+    @Test
+    fun `the tray is titled Appearance with no save action`() {
+        show()
+
+        composeRule.onAllNodesWithText("Appearance").fetchSemanticsNodes().let { assertEquals(1, it.size) }
+        composeRule.onNodeWithText("Save").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the picker offers System, Light and Dark in order, each a radio button`() {
+        show()
+
+        val lefts = options.map { label ->
+            segment(label).assertIsDisplayed().assert(radio).fetchSemanticsNode().boundsInRoot.left
+        }
+        assertEquals(lefts.sorted(), lefts, "segments out of order: $lefts")
+    }
+
+    @Test
+    fun `the segments share the row's width equally`() {
+        show()
+
+        val widths = options.map { segment(it).fetchSemanticsNode().boundsInRoot.width }
+        widths.forEach { assertEquals(widths.first(), it, 1f, "unequal segments: $widths") }
+    }
+
+    @Test
+    fun `exactly the stored theme is selected`() {
+        show(theme = AppearanceOverride.Light)
+
+        segment("Light").assert(on)
+        segment("System").assert(off)
+        segment("Dark").assert(off)
+    }
+
+    @Test
+    fun `a pick applies at once and the tray stays open`() {
+        show()
+
+        segment("Dark").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(AppearanceOverride.Dark), picks)
+        assertEquals(0, closes)
+        segment("Dark").assert(on)
+        segment("System").assert(off)
+        composeRule.onNodeWithTag(AppearanceThemePickerTag).assertIsDisplayed()
+    }
+
+    @Test
+    fun `tapping the selected segment keeps it selected`() {
+        show(theme = AppearanceOverride.Dark)
+
+        segment("Dark").performClick()
+        composeRule.waitForIdle()
+
+        segment("Dark").assert(on)
+        assertEquals(0, closes)
+    }
+
+    @Test
+    fun `with wallpaper colours the preview and the switch show, and the row toggles`() {
+        show(deviceColors = true, deviceColorsSupported = true)
+
+        composeRule.onNodeWithTag(AppearancePreviewTag).assertExists()
+        composeRule.onNodeWithText("See you at 7").assertDoesNotExist() // decorative: no semantics
+        composeRule.onNodeWithTag(AppearanceDeviceColorsTag)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assert(on)
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(false), switches)
+        composeRule.onNodeWithTag(AppearanceDeviceColorsTag).assert(off)
+        assertEquals(0, closes)
+    }
+
+    @Test
+    fun `without wallpaper colours only the theme picker shows`() {
+        show(deviceColorsSupported = false)
+
+        composeRule.onNodeWithTag(AppearanceThemePickerTag).assertIsDisplayed()
+        composeRule.onNodeWithTag(AppearancePreviewTag).assertDoesNotExist()
+        composeRule.onNodeWithTag(AppearanceDeviceColorsTag).assertDoesNotExist()
+        composeRule.onNodeWithText("Use device colors").assertDoesNotExist()
+    }
+}

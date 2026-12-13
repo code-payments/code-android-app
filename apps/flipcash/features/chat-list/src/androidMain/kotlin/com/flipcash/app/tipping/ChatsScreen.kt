@@ -42,7 +42,7 @@ import com.flipcash.core.resources.action_undo
 import com.flipcash.core.resources.message_chatsArchived
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.rememberDynamicAccent
+import com.getcode.theme.accentRoles
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.TabTopAppBar
 import com.getcode.ui.components.toast.LocalFloatingToastHost
@@ -192,12 +192,9 @@ internal fun ChatsTitleBar() {
 internal fun ChatsAddAction() {
     val navigator = LocalCodeNavigator.current
     val analytics = rememberAnalytics()
-    // The circle is filled with the device's wallpaper accent, as New Group's Create and the
-    // composer's `$` do; the theme blue below API 31.
-    val (accent, onAccent) = rememberDynamicAccent(
-        fallbackAccent = CodeTheme.colors.badgeFocus,
-        fallbackOnAccent = CodeTheme.colors.onAction,
-    )
+    // The circle wears the accent glyph pair, as the composer's `$` does and the Money avatar's
+    // ring does; the theme resolves it from the wallpaper or the Flipcash blue.
+    val roles = CodeTheme.accentRoles
     // Match Money's 44dp avatar ring and iOS's 44pt Add circle, centred in M3's 48dp slot so both
     // tab bar actions share one footprint and centre point across tab crossfades.
     Box(
@@ -206,8 +203,8 @@ internal fun ChatsAddAction() {
     ) {
         AppBarDefaults.Add(
             modifier = Modifier.size(ChatsAddCircleSize),
-            containerColor = accent,
-            contentColor = onAccent,
+            containerColor = roles.container,
+            contentColor = roles.content,
         ) {
             analytics.track(GroupEvents.newOpened(GroupType.PRIVATE))
             navigator.push(AppRoute.Messaging.NewGroup(isPrivate = true))

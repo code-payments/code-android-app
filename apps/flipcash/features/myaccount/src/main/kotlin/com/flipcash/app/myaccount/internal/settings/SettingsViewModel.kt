@@ -103,6 +103,8 @@ internal class SettingsViewModel @Inject constructor(
 
         data class OpenScreen(val screen: AppRoute) : Event
         data object OpenBillPlayground : Event
+        /** Opens the Appearance tray over Settings; it pushes no screen. */
+        data object OpenAppearance : Event
         data object OnAccessKeyClicked : Event
         data object OnViewAccessKey : Event
         data object OnLogOutClicked : Event
@@ -304,9 +306,10 @@ internal class SettingsViewModel @Inject constructor(
                     listOf(CreateCurrency, CurrencyLeaderboard),
                 ),
                 // iOS's order, with Link a Desktop (Android only) kept directly under Application Logs.
+                // Appearance leads, as on iOS.
                 SettingsSection(
                     R.string.title_advancedFeatures,
-                    listOf(/* BillCustomizer, */ BetaFlags, DeviceLogs, LinkDesktop, NotificationStatus, SwitchAccount),
+                    listOf(Appearance, /* BillCustomizer, */ BetaFlags, DeviceLogs, LinkDesktop, NotificationStatus, SwitchAccount),
                 ),
                 SettingsSection(
                     R.string.title_settingsSectionAccount,
@@ -366,6 +369,7 @@ internal class SettingsViewModel @Inject constructor(
                 Event.OnBiometricsToggled,
                 is Event.OpenScreen,
                 Event.OpenBillPlayground,
+                Event.OpenAppearance,
                 Event.OnAccessKeyClicked,
                 Event.OnViewAccessKey,
                 Event.OnLogOutClicked,

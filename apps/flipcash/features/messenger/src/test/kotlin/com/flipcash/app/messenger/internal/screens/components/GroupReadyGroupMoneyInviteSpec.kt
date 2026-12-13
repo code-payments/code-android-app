@@ -6,9 +6,8 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -37,7 +36,8 @@ import com.flipcash.shared.chat.models.LinkCard
 import com.flipcash.shared.chat.models.LinkCardResolution
 import com.flipcash.shared.chat.models.SeparatorConfig
 import com.getcode.navigation.core.CodeNavigator
-import com.getcode.theme.BadgeFocus
+import com.getcode.theme.AccentRoles
+import com.getcode.theme.LocalAccentRoles
 import dev.chrisbanes.haze.HazeState
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -169,18 +169,21 @@ class GroupReadyGroupMoneyInviteSpec {
         composeRule.onNodeWithText("1 person").assertIsDisplayed()
     }
 
-    private fun showComposer(shell: NavBarShell) {
+    private fun showComposer(shell: NavBarShell, roles: AccentRoles? = null) {
         composeRule.setContent {
             CompositionLocalProvider(LocalNavBarShell provides shell) {
                 FlipcashPreview(showBackground = true) {
                     // FlipcashPreview is always dark; follow the `+night` qualifier instead.
                     FlipcashTheme(darkTheme = isSystemInDarkTheme()) {
-                        UserControlBottomBar(
-                            state = chatState(memberCount = 1L),
-                            hazeState = HazeState(),
-                            onAction = {},
-                            dispatch = {},
-                        )
+                        val provided = roles ?: LocalAccentRoles.current
+                        CompositionLocalProvider(LocalAccentRoles provides provided) {
+                            UserControlBottomBar(
+                                state = chatState(memberCount = 1L),
+                                hazeState = HazeState(),
+                                onAction = {},
+                                dispatch = {},
+                            )
+                        }
                     }
                 }
             }
@@ -205,15 +208,22 @@ class GroupReadyGroupMoneyInviteSpec {
     @Config(qualifiers = "+night")
     fun `group money $ button wears the Groups +'s accent in dark`() = assertDollarWearsAccent(dark = true)
 
-    private fun assertDollarWearsAccent(dark: Boolean) {
-        showComposer(NavBarShell.GroupMoney)
+    @Test
+    fun `group money $ button wears the blue glyph pair by default`() {
+        val blue = AccentRoles.Blue.light
+        assertDollarWears(roles = null, accent = blue.container.toArgb(), onAccent = blue.content.toArgb())
+    }
 
-        // The Groups tab's + (ChatsAddAction) fills with rememberDynamicAccent: the primary of the
-        // wallpaper scheme for the current appearance, with onPrimary on top. The $ must resolve to
-        // the same pair.
-        val scheme = if (dark) dynamicDarkColorScheme(composeRule.activity) else dynamicLightColorScheme(composeRule.activity)
-        val accent = scheme.primary.toArgb()
-        val onAccent = scheme.onPrimary.toArgb()
+    private fun assertDollarWearsAccent(dark: Boolean) {
+        // The Groups tab's + (ChatsAddAction) wears the glyph pair (container, content) of the
+        // current accent roles. The $ must resolve to the same pair, not the text pair, which the
+        // test roles give a different fill.
+        val set = TestRoles.forAppearance(dark)
+        assertDollarWears(roles = TestRoles, accent = set.container.toArgb(), onAccent = set.content.toArgb())
+    }
+
+    private fun assertDollarWears(roles: AccentRoles?, accent: Int, onAccent: Int) {
+        showComposer(NavBarShell.GroupMoney, roles)
 
         val root: View = composeRule.activity.findViewById(android.R.id.content)
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
@@ -244,5 +254,21 @@ class GroupReadyGroupMoneyInviteSpec {
 
     private companion object {
         const val SEND_CASH_TAG = "chat_send_cash_button"
+
+        /** Distinct fills for the glyph and text pairs in each appearance, unlike any theme colour. */
+        val TestRoles = AccentRoles(
+            light = AccentRoles.Blue.light.copy(
+                container = Color(0xFFC0306A),
+                content = Color(0xFFFFF4E0),
+                textContainer = Color(0xFF2E8B57),
+                textContent = Color(0xFF101820),
+            ),
+            dark = AccentRoles.Blue.dark.copy(
+                container = Color(0xFFE86A9A),
+                content = Color(0xFF3A0A1E),
+                textContainer = Color(0xFF6FD39A),
+                textContent = Color(0xFF101820),
+            ),
+        )
     }
 }

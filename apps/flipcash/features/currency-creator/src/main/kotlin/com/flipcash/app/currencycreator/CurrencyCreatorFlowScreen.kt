@@ -58,6 +58,7 @@ import com.getcode.navigation.results.NavResultStateRegistry
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.toFiat
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.accentRoles
 import com.getcode.ui.core.unboundedClickable
 
 @Composable
@@ -168,24 +169,32 @@ private fun currencyCreatorEndContent(
     is CurrencyCreatorStep.BillCustomization -> {
         {
             val stepBar = LocalFlowStepBar.current
-            Text(
-                text = stringResource(R.string.action_next),
-                style = CodeTheme.typography.textMedium,
-                color = CodeTheme.colors.textAction,
-                modifier = Modifier
-                    .background(CodeTheme.colors.action, shape = CircleShape)
-                    .unboundedClickable {
-                        stepBar.onEndAction?.invoke()
-                    }
-                    .padding(
-                        horizontal = CodeTheme.dimens.grid.x2,
-                        vertical = CodeTheme.dimens.grid.x1
-                    ),
-            )
+            BillCustomizationNextAction(onClick = { stepBar.onEndAction?.invoke() })
         }
     }
 
     else -> null
+}
+
+/**
+ * Bill Customization's "Next" capsule, in the accent text pair: the label is text, so it reads
+ * against the fill at text contrast, as New Group's Create does.
+ */
+@Composable
+internal fun BillCustomizationNextAction(onClick: () -> Unit) {
+    val roles = CodeTheme.accentRoles
+    Text(
+        text = stringResource(R.string.action_next),
+        style = CodeTheme.typography.textMedium,
+        color = roles.textContent,
+        modifier = Modifier
+            .background(roles.textContainer, shape = CircleShape)
+            .unboundedClickable(onClick = onClick)
+            .padding(
+                horizontal = CodeTheme.dimens.grid.x2,
+                vertical = CodeTheme.dimens.grid.x1
+            ),
+    )
 }
 
 private fun currencyCreatorEntryProvider(): (NavKey) -> NavEntry<NavKey> = entryProvider {
