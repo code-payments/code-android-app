@@ -59,9 +59,9 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.mockk)
         }
-        // The amber palette the accent-role surface tests draw with, kept once in :ui:theme.
+        // Amber's tones only, kept once in :ui:theme; the directory holds no other file.
         getByName("androidHostTest").kotlin.srcDir(
-            rootProject.file("ui/theme/src/commonTest/kotlin/com/getcode/theme/fixtures"),
+            rootProject.file("ui/theme/src/commonTest/kotlin/com/getcode/theme/fixtures/amber"),
         )
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))

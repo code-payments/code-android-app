@@ -7,11 +7,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.shared.chat.models.ChatQuote
 import com.flipcash.shared.chat.models.ChatQuoteSnippet
+import com.getcode.theme.AccentPalette
 import com.getcode.theme.AccentRoleSet
 import com.getcode.theme.AccentRoles
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.LocalAccentRoles
 import com.getcode.theme.accentRoles
+import com.getcode.theme.fixtures.amber.AmberTones
 import com.getcode.ui.utils.generateComplementaryColorPalette
 import com.getcode.ui.utils.readableOnDarkGround
 import com.getcode.ui.utils.readableOnLightGround
@@ -46,7 +48,68 @@ class SentQuoteInkTest {
         Case("switch on, dark", dark = true, roles = AmberRoles),
         Case("switch off or flat palette, light", dark = false, roles = AccentRoles.Blue),
         Case("switch off or flat palette, dark", dark = true, roles = AccentRoles.Blue),
+        Case("switch on, amber through deriveAccentRoles, light", dark = false, roles = DerivedAmber),
+        Case("switch on, amber through deriveAccentRoles, dark", dark = true, roles = DerivedAmber),
     )
+
+    @Test
+    fun `the derived amber roles are the V1 and V2 rows`() {
+        assertEquals(AmberRoles, DerivedAmber)
+    }
+
+    /**
+     * IDs from the A3 review whose dark name or rule fell just under its minimum once the lifted colour
+     * was packed to 8-bit sRGB: a lift that stops at 4.502 unrounded lands at 4.482 packed.
+     */
+    @Test
+    fun `reported ids read on the dark grounds after 8-bit packing`() {
+        val quotes = REPORTED.map { quoteBy(it) }
+        val resolved = resolve(quotes)
+        for ((caseIndex, case) in cases.withIndex()) {
+            if (!case.dark) continue
+            for ((i, quote) in quotes.withIndex()) {
+                val r = resolved.getValue(caseIndex to i)
+                val label = "${case.label}, id ${REPORTED_SUFFIXES[i]}"
+                assertReads(label, r.inks, r.ground)
+                assertTrue(hueDistance(r.inks.name.hueDegrees(), quote.nameAccent!!.hueDegrees()) < 1.5f, "$label name hue")
+                assertTrue(hueDistance(r.inks.rule.hueDegrees(), quote.accent!!.hueDegrees()) < 1.5f, "$label rule hue")
+            }
+        }
+    }
+
+    /**
+     * Every sixteen-byte ID with a two-byte suffix, on every case's ground (and, in dark, over a black
+     * page): the dark name and rule hold their minimums as drawn. The light row is printed, since
+     * `readableOnLightGround` aims at #CFCFCF rather than the ground.
+     */
+    @Test
+    fun `every two-byte id reads on each sent ground as drawn`() {
+        val first = resolve(listOf(quoteBy(AUTHORS[0])))
+        val failures = mutableListOf<String>()
+        for ((caseIndex, case) in cases.withIndex()) {
+            val r = first.getValue(caseIndex to 0)
+            val grounds = if (case.dark) listOf("page" to r.ground, "black" to r.roles.groundOver(Color.Black)) else listOf("page" to r.ground) // colour-literal: the spec's #000000 dark page
+            for ((where, ground) in grounds) {
+                var lowestName = Double.MAX_VALUE
+                var lowestRule = Double.MAX_VALUE
+                var short = 0
+                for (suffix in 0 until 0x10000) {
+                    val (stop0, stop1, _) = assertNotNull(generateComplementaryColorPalette(idWithSuffix(suffix)))
+                    val ink = sentQuoteAuthorInk(stop1, stop0, r.tertiary, ground, isDark = case.dark)
+                    val name = contrastRatio(ink.name, ground)
+                    val rule = contrastRatio(ink.rule, ground)
+                    lowestName = minOf(lowestName, name)
+                    lowestRule = minOf(lowestRule, rule)
+                    if (name < 4.5 || rule < 3.0) {
+                        short++
+                        if (case.dark && failures.size < 20) failures += "${case.label} on $where, id %04X: name %.5f rule %.5f".format(suffix, name, rule)
+                    }
+                }
+                println("sweep ${case.label} on $where: lowest name %.5f, lowest rule %.5f, %d of 65536 short".format(lowestName, lowestRule, short))
+                if (case.dark) assertEquals(0, short, failures.joinToString("\n"))
+            }
+        }
+    }
 
     @Test
     fun `the three authors have distinct source stops`() {
@@ -194,5 +257,14 @@ class SentQuoteInkTest {
 
         /** The yellow author: a first stop light enough to hold 3:1 raw on both dark grounds. */
         val YELLOW_AUTHOR: List<Byte> = AUTHORS[1]
+
+        /** The last two bytes of the review's IDs, each zero-padded to sixteen bytes. */
+        val REPORTED_SUFFIXES = listOf("02D4", "0666", "1D92", "24AF", "00C2")
+        val REPORTED: List<List<Byte>> = REPORTED_SUFFIXES.map { idWithSuffix(it.toInt(16)) }
+
+        fun idWithSuffix(suffix: Int): List<Byte> = List(14) { 0.toByte() } + listOf((suffix shr 8).toByte(), suffix.toByte())
+
+        /** Amber through the production derivation, from the spec's palette. */
+        val DerivedAmber = AccentRoles.fromPalette(requireNotNull(AccentPalette.of(AmberTones.map { Color(it) })))
     }
 }

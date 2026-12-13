@@ -4,7 +4,7 @@
 // tables and regenerate; don't edit the hexes here by hand.
 package com.getcode.theme
 
-import com.getcode.theme.fixtures.AmberTones
+import com.getcode.theme.fixtures.amber.AmberTones
 
 internal object AccentRoleFixtures {
 

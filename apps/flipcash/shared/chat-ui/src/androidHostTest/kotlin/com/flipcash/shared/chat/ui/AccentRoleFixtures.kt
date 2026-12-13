@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 import com.getcode.theme.AccentPalette
 import com.getcode.theme.AccentRoleSet
 import com.getcode.theme.AccentRoles
-import com.getcode.theme.fixtures.AmberTones
+import com.getcode.theme.fixtures.amber.AmberTones
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
