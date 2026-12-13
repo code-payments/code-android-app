@@ -22,7 +22,7 @@ import kotlin.test.assertSame
 
 /**
  * The one accent resolver, [rememberAccentRoles], and [CodeTheme.accentRoles] read under it
- * (docs/specs/appearance-tray-and-device-colors.md, cases C2, C6, C11 and C12). Robolectric here
+ * (docs/specs/appearance-tray-and-device-colors.md, cases C2, C5, C6, C11 and C12). Robolectric here
  * has no API 30 runtime, so an older device is the `supported = false` overload.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -156,6 +156,40 @@ class AccentRolesResolverTest {
         assertEquals(AccentRoles.Blue.dark, seen)
 
         assertEquals(1, markers.size, "the composition was not recreated")
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "night")
+    fun `C5 an app in light on a dark OS draws the light column, and a pinned-dark scope the dark one`() {
+        val source = CountingSource(Amber)
+        var useDeviceColors by mutableStateOf(false)
+        var osNight = false
+        lateinit var seen: AccentRoleSet
+        lateinit var pinned: AccentRoleSet
+
+        composeTestRule.setContent {
+            osNight = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            val roles = rememberAccentRoles(useDeviceColors = useDeviceColors, supported = true, source = source)
+            ProvideColorScheme(LightScheme) {
+                CompositionLocalProvider(LocalAccentRoles provides roles) {
+                    seen = CodeTheme.accentRoles
+                    ProvideColorScheme(DarkScheme) { pinned = CodeTheme.accentRoles }
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        check(osNight) { "the OS configuration is not night" }
+        assertEquals(AccentRoles.Blue.light, seen)
+        assertEquals(AccentRoles.Blue.dark, pinned)
+
+        useDeviceColors = true
+        composeTestRule.waitForIdle()
+        val amber = AccentRoles.fromPalette(AccentPalette.of(Amber)!!)
+        assertEquals(amber.light, seen, "the app's light theme wins over the OS's dark")
+        assertEquals(amber.dark, pinned, "pinned-dark scope in a light app on a dark OS")
+        assertEquals(1, source.reads)
     }
 
     private class CountingSource(var colors: List<Color>) : AccentPaletteSource {
