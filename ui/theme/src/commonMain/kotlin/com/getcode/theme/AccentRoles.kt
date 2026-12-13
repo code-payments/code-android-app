@@ -33,7 +33,7 @@ data class AccentRoleSet(
     val sentInset: Color,
     /** Body text, links and a quoted amount in a sent bubble. */
     val sentText: Color,
-    /** Muted text in a sent bubble: the Edited marker, the tombstone body, a quote's snippet. */
+    /** Muted text in a sent bubble: the Edited marker and the tombstone body. */
     val sentMuted: Color,
     /** The fill of a reaction pill the viewer added. */
     val pillFill: Color,
@@ -45,16 +45,13 @@ data class AccentRoleSet(
     val stripFill: Color,
     /** The ring of the quick-reaction strip's highlighted entry. */
     val stripRing: Color,
+    /** A quote panel's snippet and caption in a sent bubble, on [sentInset]. */
+    val quoteSnippet: Color = sentMuted,
+    /** A quoted cash amount in a sent bubble, on [sentInset]. */
+    val quoteAmount: Color = sentText,
+    /** A quoted token name in a sent bubble, on [sentInset]. */
+    val quoteToken: Color = sentMuted,
 )
-
-/** Where a resolved [AccentRoles] came from. */
-enum class AccentSource {
-    /** The wallpaper palette, through [deriveAccentRoles]. */
-    Device,
-
-    /** The fixed blue set: device colours off, before API 31, or a palette that couldn't be used. */
-    Blue,
-}
 
 /**
  * The resolved accent colours for both appearances. The theme resolver builds one immutable value
@@ -65,7 +62,6 @@ enum class AccentSource {
 data class AccentRoles(
     val light: AccentRoleSet,
     val dark: AccentRoleSet,
-    val source: AccentSource,
 ) {
     /** The column for the appearance [isDark] names. */
     fun forAppearance(isDark: Boolean): AccentRoleSet = if (isDark) dark else light
@@ -75,7 +71,6 @@ data class AccentRoles(
         val Blue: AccentRoles = AccentRoles(
             light = BlueLightRoles,
             dark = BlueDarkRoles,
-            source = AccentSource.Blue,
         )
 
         /**
@@ -86,7 +81,6 @@ data class AccentRoles(
         fun fromPalette(palette: AccentPalette): AccentRoles = AccentRoles(
             light = deriveAccentRoles(palette, isDark = false),
             dark = deriveAccentRoles(palette, isDark = true),
-            source = AccentSource.Device,
         )
     }
 }
@@ -149,6 +143,9 @@ private val BlueLightRoles = AccentRoleSet(
     pillCount = AccentBlueLightDeep,
     stripFill = AccentBlueLight.copy(alpha = 0.10f),
     stripRing = AccentBlueLight,
+    quoteSnippet = AccentBlueInk.copy(alpha = 0.70f),
+    quoteAmount = AccentBlueInk.copy(alpha = 0.85f),
+    quoteToken = AccentBlueInk.copy(alpha = 0.65f),
 )
 
 private val BlueDarkRoles = AccentRoleSet(
@@ -165,6 +162,10 @@ private val BlueDarkRoles = AccentRoleSet(
     pillCount = AccentBlueDarkPillCount,
     stripFill = AccentBlueDark.copy(alpha = 0.16f),
     stripRing = AccentBlueDark,
+    // D1: snippet and token at 80% (shipped 60% and 35%), amount at 100% (shipped 75%).
+    quoteSnippet = AccentBlueDarkSentText.copy(alpha = 0.80f),
+    quoteAmount = AccentBlueDarkSentText,
+    quoteToken = AccentBlueDarkSentText.copy(alpha = 0.80f),
 )
 
 /**
