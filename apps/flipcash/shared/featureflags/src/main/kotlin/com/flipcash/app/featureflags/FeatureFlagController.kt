@@ -27,7 +27,8 @@ interface FeatureFlagController {
     /**
      * The option the retired Labs Appearance entry stored (`appearance_override_option`), or null
      * when there is none. Waits for a restored install's flag reset to finish first, so a value
-     * restored from another device is never read. Only the appearance migration calls it.
+     * restored from another device is never read, and throws if that reset failed. Only the
+     * appearance migration calls it.
      */
     suspend fun readLegacyAppearanceOverride(): String?
 

@@ -75,7 +75,14 @@ internal class DataStoreAppearanceStore(
         load()
         mutex.withLock {
             if (state.value?.deviceColors == enabled) return
-            write { prefs -> prefs[DEVICE_COLORS] = enabled }
+            write { prefs ->
+                // On is the default, which is never written.
+                if (enabled) {
+                    prefs.remove(DEVICE_COLORS)
+                } else {
+                    prefs[DEVICE_COLORS] = false
+                }
+            }
         }
     }
 

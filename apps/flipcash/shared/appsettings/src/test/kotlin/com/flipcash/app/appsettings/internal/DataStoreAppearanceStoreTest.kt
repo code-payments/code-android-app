@@ -1,6 +1,7 @@
 package com.flipcash.app.appsettings.internal
 
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -37,6 +38,8 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -49,6 +52,7 @@ class DataStoreAppearanceStoreTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val file: File get() = File(context.noBackupFilesDir, DataStoreAppearanceStore.FILE_NAME)
     private val betaFlagsFile: File get() = context.preferencesDataStoreFile("beta-flags")
+    private val restoredFlagsMarker: File get() = File(context.noBackupFilesDir, "beta-flags-initialized")
     private val jobs = mutableListOf<Job>()
 
     @After
@@ -65,8 +69,24 @@ class DataStoreAppearanceStoreTest {
         return Launch(store, job)
     }
 
-    private fun controller(on: TestDispatcher = dispatcher): FeatureFlagController =
+    private fun controller(
+        on: TestDispatcher = dispatcher,
+        context: Context = this.context,
+    ): FeatureFlagController =
         FeatureFlagModule.provideFeatureFlagController(context, TestDispatcherProvider(on))
+
+    /**
+     * The same install as a new process sees it. A process can open a DataStore file only once, so
+     * the next controller gets a copy of the beta flags under another files directory.
+     */
+    private fun relaunchedContext(): Context {
+        val filesDir = File(context.cacheDir, "relaunch")
+        betaFlagsFile.copyTo(File(filesDir, "datastore/${betaFlagsFile.name}"))
+        return object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = filesDir
+        }
+    }
 
     private suspend fun preferences(at: File): Preferences {
         val job = Job()
@@ -84,7 +104,7 @@ class DataStoreAppearanceStoreTest {
     /** A device that has already launched once, with [legacy] stored by the Labs option. */
     private suspend fun seedLabsOption(legacy: String, initialized: Boolean = true) {
         seed(betaFlagsFile) { it[LEGACY] = legacy }
-        if (initialized) File(context.noBackupFilesDir, "beta-flags-initialized").createNewFile()
+        if (initialized) restoredFlagsMarker.createNewFile()
     }
 
     // region stored values
@@ -139,9 +159,13 @@ class DataStoreAppearanceStoreTest {
         val second = launchStore()
         assertEquals(false, second.store.load().deviceColors)
         second.store.setDeviceColors(true)
+        assertEquals(true, second.store.settings.value?.deviceColors)
         second.close()
+        assertNull(preferences(file)[DEVICE_COLORS], "the default was written")
 
-        assertEquals(true, preferences(file)[DEVICE_COLORS])
+        val third = launchStore()
+        assertEquals(true, third.store.load().deviceColors)
+        third.close()
     }
 
     @Test
@@ -323,12 +347,48 @@ class DataStoreAppearanceStoreTest {
             seedLabsOption("Dark", initialized = false)
             val flags = controller(queued)
             val launch = launchStore(flags)
+            assertFalse(restoredFlagsMarker.exists(), "the marker was written before the clear ran")
 
             assertEquals(AppearanceOverride.System, launch.store.load().theme)
             launch.close()
 
+            assertTrue(restoredFlagsMarker.exists())
             assertNull(preferences(file)[THEME])
         }
+    }
+
+    @Test
+    fun `a clear that fails imports nothing, leaves no marker and runs again next launch`() = runTest(dispatcher) {
+        seedLabsOption("Dark", initialized = false)
+        // DataStore writes through this file, so a directory in its place fails every write.
+        val blocker = File("${betaFlagsFile.path}.tmp").apply { mkdirs() }
+        val broken = controller()
+        val failing = launchStore(broken)
+
+        assertEquals(AppearanceOverride.System, failing.store.load().theme)
+        failing.close()
+
+        assertFalse(restoredFlagsMarker.exists(), "the marker was written for a clear that failed")
+        assertNull(preferences(file)[THEME])
+        assertNull(preferences(file)[MIGRATED])
+
+        // DataStore may already have removed it while cleaning up the failed write.
+        blocker.deleteRecursively()
+        // The failed clear stays this launch's answer, even once the file can be written again.
+        assertFailsWith<IOException> { broken.removeLegacyAppearanceOverride() }
+        val restarted = relaunchedContext()
+        val restored = preferences(restarted.preferencesDataStoreFile("beta-flags"))
+        assertEquals("Dark", restored[LEGACY], "the clear did not fail")
+        val flags = controller(context = restarted)
+        val relaunched = launchStore(flags)
+
+        assertEquals(AppearanceOverride.System, relaunched.store.load().theme)
+        assertNull(flags.readLegacyAppearanceOverride())
+        relaunched.close()
+
+        assertTrue(restoredFlagsMarker.exists())
+        assertNull(preferences(file)[THEME])
+        assertEquals(true, preferences(file)[MIGRATED])
     }
 
     // endregion

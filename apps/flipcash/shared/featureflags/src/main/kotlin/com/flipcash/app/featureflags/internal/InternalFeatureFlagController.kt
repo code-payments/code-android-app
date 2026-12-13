@@ -16,8 +16,9 @@ import com.flipcash.shared.flags.BuildConfig
 import com.flipcash.libs.coroutines.DispatcherProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.firstOrNull
@@ -69,7 +70,11 @@ internal class InternalFeatureFlagController(
     )
 
     /** The clear of flags restored from a backup, when this launch runs one. Set by [init]. */
-    private var restoredFlagsClear: Job? = null
+    private var restoredFlagsClear: Deferred<Unit>? = null
+
+    /** Present once restored flags are cleared. Auto Backup never includes noBackupFilesDir. */
+    private val restoredFlagsMarker: File
+        get() = File(context.noBackupFilesDir, "beta-flags-initialized")
 
     init {
         // reset launched flags
@@ -77,13 +82,10 @@ internal class InternalFeatureFlagController(
             .filter { it.launched }
             .onEach { reset(it) }
 
-        // Clear beta flags restored from backup on fresh install.
-        // noBackupFilesDir is never included in Auto Backup, so the marker
-        // file won't exist after a restore — triggering a full reset.
-        val marker = File(context.noBackupFilesDir, "beta-flags-initialized")
-        if (!marker.exists()) {
+        // Clear beta flags restored from backup on fresh install: the marker
+        // won't exist after a restore, which triggers a full reset.
+        if (!restoredFlagsMarker.exists()) {
             clearRestoredFlags()
-            marker.createNewFile()
         }
     }
 
@@ -92,8 +94,12 @@ internal class InternalFeatureFlagController(
      * where nothing set on the old device should carry over.
      */
     internal fun clearRestoredFlags() {
-        restoredFlagsClear = dataScope.launch {
+        // async, so a failed clear is held for the readers below instead of crashing the app.
+        restoredFlagsClear = dataScope.async {
             betaFlags.edit { it.clear() }
+            // Only after the clear is on disk, so a failed or killed clear runs again next launch.
+            restoredFlagsMarker.createNewFile()
+            Unit
         }
     }
 
@@ -225,12 +231,12 @@ internal class InternalFeatureFlagController(
 
     override suspend fun readLegacyAppearanceOverride(): String? {
         // A backup restore brings the old device's option back; it must be gone before anyone reads it.
-        restoredFlagsClear?.join()
+        restoredFlagsClear?.await()
         return betaFlags.data.map { prefs -> prefs[legacyAppearanceOverrideKey] }.firstOrNull()
     }
 
     override suspend fun removeLegacyAppearanceOverride() {
-        restoredFlagsClear?.join()
+        restoredFlagsClear?.await()
         betaFlags.edit { prefs -> prefs.remove(legacyAppearanceOverrideKey) }
     }
 }
