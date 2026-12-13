@@ -59,6 +59,10 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.mockk)
         }
+        // The amber palette the accent-role surface tests draw with, kept once in :ui:theme.
+        getByName("androidHostTest").kotlin.srcDir(
+            rootProject.file("ui/theme/src/commonTest/kotlin/com/getcode/theme/fixtures"),
+        )
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))
             implementation(libs.bundles.unit.testing)

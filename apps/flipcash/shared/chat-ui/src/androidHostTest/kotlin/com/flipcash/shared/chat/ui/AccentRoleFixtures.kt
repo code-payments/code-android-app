@@ -1,49 +1,57 @@
 package com.flipcash.shared.chat.ui
 
 import androidx.compose.ui.graphics.Color
+import com.getcode.theme.AccentPalette
 import com.getcode.theme.AccentRoleSet
 import com.getcode.theme.AccentRoles
+import com.getcode.theme.fixtures.AmberTones
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
+/** The spec's amber palette, T0 to T100. */
+private val Amber = requireNotNull(AccentPalette.of(AmberTones.map { Color(it) }))
+
 /**
- * The spec's amber vectors as an [AccentRoles]: V1 (light) and V2 (dark), every role as the design
- * boards C1, C2, S1 and S2 read them back. Built by hand rather than through `deriveAccentRoles`, so
- * these tests check the chat surfaces' wiring whatever the resolver does. Blue is not enough for that:
- * it equals the shipped tokens at most sites, so a site that ignores the roles still passes under it.
+ * The spec's amber vectors as an [AccentRoles]: V1 (light) and V2 (dark), each role read from the
+ * tone the spec's table names for it, as the design boards C1, C2, S1 and S2 read them back. Mapped
+ * by hand rather than through `deriveAccentRoles`, so these tests check the chat surfaces' wiring
+ * whatever the resolver does. Blue is not enough for that: it equals the shipped tokens at most
+ * sites, so a site that ignores the roles still passes under it.
  */
 internal val AmberRoles = AccentRoles(
+    // V1, light.
     light = AccentRoleSet(
-        container = Color(0xFF775A0B),
-        content = Color(0xFFFFFFFF),
-        textContainer = Color(0xFF775A0B),
-        textContent = Color(0xFFFFFFFF),
-        sentFill = Color(0xFFFFDF9E),
-        sentInset = Color(0xFFFFEFD4),
-        sentText = Color(0xFF261A00),
-        sentMuted = Color(0xFF5B4300),
-        pillFill = Color(0xFFFFDF9E),
-        pillRing = Color(0xFF775A0B),
-        pillCount = Color(0xFF5B4300),
-        stripFill = Color(0xFFFFDF9E),
-        stripRing = Color(0xFF775A0B),
+        container = Amber.tone(40),
+        content = Amber.tone(100),
+        textContainer = Amber.tone(40),
+        textContent = Amber.tone(100),
+        sentFill = Amber.tone(90),
+        sentInset = Amber.tone(95),
+        sentText = Amber.tone(10),
+        sentMuted = Amber.tone(30),
+        pillFill = Amber.tone(90),
+        pillRing = Amber.tone(40),
+        pillCount = Amber.tone(30),
+        stripFill = Amber.tone(90),
+        stripRing = Amber.tone(40),
     ),
+    // V2, dark.
     dark = AccentRoleSet(
-        container = Color(0xFFE9C16C),
-        content = Color(0xFF3F2E00),
-        textContainer = Color(0xFFE9C16C),
-        textContent = Color(0xFF3F2E00),
-        sentFill = Color(0xFF5B4300),
-        sentInset = Color(0xFF3F2E00),
-        sentText = Color(0xFFFFDF9E),
-        sentMuted = Color(0xFFE9C16C),
-        pillFill = Color(0xFF3F2E00),
-        pillRing = Color(0xFFE9C16C),
-        pillCount = Color(0xFFE9C16C),
-        stripFill = Color(0xFF5B4300),
-        stripRing = Color(0xFFE9C16C),
+        container = Amber.tone(80),
+        content = Amber.tone(20),
+        textContainer = Amber.tone(80),
+        textContent = Amber.tone(20),
+        sentFill = Amber.tone(30),
+        sentInset = Amber.tone(20),
+        sentText = Amber.tone(90),
+        sentMuted = Amber.tone(80),
+        pillFill = Amber.tone(20),
+        pillRing = Amber.tone(80),
+        pillCount = Amber.tone(80),
+        stripFill = Amber.tone(30),
+        stripRing = Amber.tone(80),
     ),
 )
 

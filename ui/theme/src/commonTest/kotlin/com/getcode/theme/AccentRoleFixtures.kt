@@ -4,14 +4,13 @@
 // tables and regenerate; don't edit the hexes here by hand.
 package com.getcode.theme
 
+import com.getcode.theme.fixtures.AmberTones
+
 internal object AccentRoleFixtures {
 
     /** Palettes, T0 to T100, keyed by the spec's palette id. */
     val palettes: Map<String, List<Long>> = mapOf(
-        "amber" to listOf(
-            0xFF000000, 0xFF261A00, 0xFF3F2E00, 0xFF5B4300, 0xFF775A0B, 0xFF937225, 0xFFAF8C3D,
-            0xFFCBA654, 0xFFE9C16C, 0xFFFFDF9E, 0xFFFFEFD4, 0xFFFFFBFF, 0xFFFFFFFF,
-        ),
+        "amber" to AmberTones,
         "olive" to listOf(
             0xFF000000, 0xFF1D1D00, 0xFF323200, 0xFF494900, 0xFF616118, 0xFF7B7A2F, 0xFF959446,
             0xFFB0AF5E, 0xFFCBCB76, 0xFFE8E78F, 0xFFF6F59C, 0xFFFFFBFF, 0xFFFFFFFF,
