@@ -24,7 +24,6 @@ import com.flipcash.shared.chat.models.ChatQuoteSnippet
 import com.flipcash.shared.chat.reactions.ReactionBoost
 import com.flipcash.shared.chat.reactions.ReactionPill
 import com.flipcash.shared.chat.reactions.ReactionStrip
-import com.getcode.theme.AccentRoleSet
 import com.getcode.theme.AccentRoles
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.LocalAccentRoles
@@ -36,7 +35,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -127,7 +125,8 @@ class AccentRolesChatSurfacesTest {
         val pill = capture("reaction_pill_$OWN")
         assertTrue(pill.mostCommon().near(roles.pillFill, 2), "dark=$dark fill ${pill.mostCommon()} vs ${roles.pillFill}")
         assertTrue(pill.count { it.near(roles.pillRing, 2) } > 50, "dark=$dark ring")
-        assertTrue(pill.any { it.near(roles.pillCount, 2) }, "dark=$dark count")
+        // Dark V2 gives pillCount and pillRing the same value, so only the light run tells the count apart.
+        if (roles.pillCount != roles.pillRing) assertTrue(pill.count { it.near(roles.pillCount, 2) } > 5, "dark=$dark count")
     }
 
     @Test
@@ -145,8 +144,9 @@ class AccentRolesChatSurfacesTest {
         }
 
         val pill = capture("reaction_pill_$OWN")
-        assertFalse(pill.any { it.near(roles.pillFill, 1) }, "dark=$dark no amber fill")
-        assertFalse(pill.any { it.near(roles.pillRing, 1) }, "dark=$dark no amber ring")
+        // A count, not `any`: an antialiased emoji edge can land on an amber value, while a real fill or ring covers hundreds of pixels.
+        assertTrue(pill.count { it.near(roles.pillFill, 1) } < STRAY, "dark=$dark no amber fill")
+        assertTrue(pill.count { it.near(roles.pillRing, 1) } < STRAY, "dark=$dark no amber ring")
         assertTrue(pill.count { it.near(gold, 2) } > 50, "dark=$dark gold ring")
     }
 
@@ -171,7 +171,7 @@ class AccentRolesChatSurfacesTest {
         assertTrue(highlighted.count { it.near(roles.stripRing, 2) } > 20, "dark=$dark strip ring")
         for (tag in listOf("quick_reaction_$OTHER", "quick_reaction_plus")) {
             val pixels = capture(tag)
-            assertFalse(pixels.any { it.near(roles.stripFill, 1) || it.near(roles.stripRing, 1) }, "dark=$dark $tag")
+            assertTrue(pixels.count { it.near(roles.stripFill, 1) || it.near(roles.stripRing, 1) } < STRAY, "dark=$dark $tag")
         }
     }
 
@@ -240,5 +240,8 @@ class AccentRolesChatSurfacesTest {
         const val OWN = "👍"
         const val OTHER = "😂"
         const val PAID = "🔥"
+
+        /** Fewer matching pixels than this is antialiasing, not a fill or a ring. */
+        const val STRAY = 20
     }
 }
