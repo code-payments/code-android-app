@@ -5,6 +5,7 @@ import com.flipcash.core.resources.action_addReaction
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.accentRoles
 import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -174,8 +176,11 @@ fun QuickReactionStrip(
     val stripWidth = remember { mutableFloatStateOf(0f) }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
-    // A highlighted entry and the "+": white at 18% in dark, the system grey at 20% in light.
+    // The "+": white at 18% in dark, the system grey at 20% in light.
     val highlight = ChatStyle.wash(dark = 0.18f, light = 0.2f)
+    // A highlighted entry: the accent roles' strip fill inside a ring, so the viewer's own reaction
+    // reads as theirs.
+    val roles = CodeTheme.accentRoles
     val surface = StripSurface
     val rim = StripRim
     val plusGlass = remember(surface) { plusGlass(surface) }
@@ -261,7 +266,14 @@ fun QuickReactionStrip(
                         .semantics { selected = entry.highlighted }
                         .size(ItemSize)
                         .clip(CircleShape)
-                        .background(if (entry.highlighted) highlight else Color.Transparent)
+                        .background(if (entry.highlighted) roles.stripFill else Color.Transparent)
+                        .then(
+                            if (entry.highlighted) {
+                                Modifier.border(ChatStyle.pillRingWidth, roles.stripRing, CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        )
                         // A long-press does nothing here, so it plays no haptic either.
                         .combinedClickable(
                             onClick = { onToggle(entry.emoji) },
