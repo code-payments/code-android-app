@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -12,6 +13,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
@@ -30,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.appsettings.AppearanceOverride
@@ -118,6 +121,10 @@ internal fun AppearanceTrayCard(
  * selected, each segment a radio button to accessibility. Neutral colours, the ones
  * `CodeSegmentedControl` uses, not the accent. A press keeps the segment's resting shape, so the
  * ripple is the only press feedback: no morph and no scale.
+ *
+ * At large text sizes a third of a narrow tray can't fit "System" at full size (verify saw "Syst…" at
+ * 200%), so each label sits on a slim inset and steps its size down only as far as it must to be
+ * drawn whole. At normal sizes it fits at full size and nothing changes.
  */
 @Composable
 internal fun AppearanceThemePicker(
@@ -126,6 +133,14 @@ internal fun AppearanceThemePicker(
     modifier: Modifier = Modifier,
 ) {
     val options = AppearanceOverride.entries
+    val defaultPadding = ToggleButtonDefaults.contentPaddingFor(ToggleButtonDefaults.MinHeight)
+    val contentPadding = PaddingValues(
+        start = SegmentLabelInset,
+        top = defaultPadding.calculateTopPadding(),
+        end = SegmentLabelInset,
+        bottom = defaultPadding.calculateBottomPadding(),
+    )
+    val labelStyle = CodeTheme.typography.textMedium
     val colors = ToggleButtonDefaults.colors(
         containerColor = CodeTheme.colors.backgroundRow,
         contentColor = CodeTheme.colors.textSecondary,
@@ -160,12 +175,17 @@ internal fun AppearanceThemePicker(
                     .semantics { role = Role.RadioButton },
                 shapes = shapes,
                 colors = colors,
+                contentPadding = contentPadding,
             ) {
                 Text(
                     text = option.label(),
-                    style = CodeTheme.typography.textMedium,
+                    style = labelStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    autoSize = TextAutoSize.StepBased(
+                        minFontSize = SegmentLabelMinFontSize,
+                        maxFontSize = labelStyle.fontSize,
+                    ),
                 )
             }
         }
@@ -248,6 +268,8 @@ private fun DeviceColorsRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit
 
 /** Between the picker, the preview and the switch row (design A3a). */
 private val AppearanceTrayGap = 16.dp
+private val SegmentLabelInset = 8.dp
+private val SegmentLabelMinFontSize = 12.sp
 private val DeviceColorsRowMinHeight = 48.dp
 private val PreviewCardRadius = 16.dp
 private val PreviewCardPadding = 16.dp

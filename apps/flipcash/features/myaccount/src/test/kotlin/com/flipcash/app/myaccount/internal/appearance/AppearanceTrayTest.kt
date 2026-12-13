@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import com.flipcash.app.appsettings.AppearanceOverride
 import com.flipcash.app.theme.FlipcashPreview
 import org.junit.Rule
@@ -30,6 +33,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * The Appearance tray (spec T9, C2): System, Light and Dark as one single-select group that applies
@@ -104,6 +109,39 @@ class AppearanceTrayTest {
     fun `the segments share the row's width equally`() {
         show()
 
+        val widths = options.map { segment(it).fetchSemanticsNode().boundsInRoot.width }
+        widths.forEach { assertEquals(widths.first(), it, 1f, "unequal segments: $widths") }
+    }
+
+    /**
+     * Verify found "System" drawn as "Syst…" at 200% text on API 30 and 36. Semantics still report
+     * the full string when the label is ellipsized, so this reads each label's laid-out text instead.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi", fontScale = 2f)
+    fun `at 200 percent text on a narrow phone every label is drawn whole`() {
+        show()
+
+        options.forEach { label ->
+            val text = composeRule.onNode(
+                hasText(label) and hasAnyAncestor(hasTestTag(AppearanceThemePickerTag)) and
+                    hasAnyAncestor(isToggleable()),
+                useUnmergedTree = true,
+            )
+            val layouts = mutableListOf<TextLayoutResult>()
+            text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals(1, layout.lineCount, "$label wrapped")
+            assertFalse(layout.isLineEllipsized(0), "$label is ellipsized")
+            assertFalse(layout.hasVisualOverflow, "$label overflows its box")
+
+            val drawn = text.fetchSemanticsNode().boundsInRoot
+            val segment = segment(label).fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                drawn.left >= segment.left && drawn.right <= segment.right,
+                "$label at $drawn spills out of its segment $segment",
+            )
+        }
         val widths = options.map { segment(it).fetchSemanticsNode().boundsInRoot.width }
         widths.forEach { assertEquals(widths.first(), it, 1f, "unequal segments: $widths") }
     }
