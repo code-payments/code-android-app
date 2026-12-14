@@ -42,7 +42,7 @@ compose-activities = "1.13.0"
 compose-view-models = "2.11.0"
 compose-paging = "3.5.3"
 compose-webview = "2.0.3"
-compose-coil = "3.6.3"
+compose-coil = "3.7.0"
 
 hilt = "2.59.2"
 hilt-jetpack = "1.4.0"
