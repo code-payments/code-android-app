@@ -19,6 +19,7 @@ import com.flipcash.services.models.chat.InviteId
 import com.flipcash.services.models.chat.InviteToken
 import com.flipcash.services.models.chat.InvitesPage
 import com.flipcash.services.models.chat.ViewerState
+import com.flipcash.services.user.AccountChanged
 import com.getcode.chatcipher.InviteCipher
 import com.getcode.chatcipher.InviteLink
 import com.getcode.ed25519kmp.KeyPair
@@ -57,13 +58,18 @@ class HostInvitesTest {
     private val chatId = ChatId(ByteArray(32) { 7 })
     private val self = List(32) { 1.toByte() }
     private val other = List(32) { 2.toByte() }
+    private var signedIn: List<Byte>? = self
+    private var keyGate: CompletableDeferred<Unit>? = null
     private val ownKeys = KeyPair(publicKey = ByteArray(32) { 11 }, privateKey = ByteArray(64) { 12 })
     private val keys = object : ChatKeySource {
         override fun ownKeyPair() = ownKeys
-        override fun ownUserId() = self
+        override fun ownUserId() = signedIn
         override suspend fun peerPublicKey(userId: List<Byte>) = Result.success(ByteArray(32))
     }
-    private val groupKeys = GroupKeySource { Result.success(ByteArray(32) { 9 }) }
+    private val groupKeys = GroupKeySource {
+        keyGate?.await()
+        Result.success(ByteArray(32) { 9 })
+    }
     private val cipher = RecordingInviteCipher()
     private val chatController = mockk<ChatController>()
     private val subject = HostInvites(chatController, groupKeys, keys, cipher, clock, CoroutineScope(UnconfinedTestDispatcher() + SupervisorJob()))
@@ -112,6 +118,23 @@ class HostInvitesTest {
 
         assertEquals(listOf(newer.id, older.id), list.map { it.invite.id })
         assertEquals(InviteLink.url(secret(2)), list.first().url)
+    }
+
+    @Test
+    fun `a page token that comes back a second time fails the load instead of asking forever`() = runTest {
+        var asks = 0
+        coEvery { chatController.getChatInvites(chatId, any()) } coAnswers {
+            // Stops a loop that would otherwise never end, so the test fails rather than hangs.
+            if (++asks > 20) throw AssertionError("asked for the same page $asks times")
+            Result.success(InvitesPage(listOf(invite(secret(asks))), pagingToken = listOf(1), hasMore = true))
+        }
+
+        val loaded = subject.load(chatId)
+
+        assertTrue(loaded.isFailure)
+        // The first page, the page its token names, and no third ask for that token.
+        assertEquals(2, asks)
+        assertNull(subject.current(chatId))
     }
 
     @Test
@@ -544,6 +567,144 @@ class HostInvitesTest {
 
         coVerify { chatController.createInvite(chatId, any(), any(), any(), 0, null) }
     }
+
+    // region a link is made only as the account that asked for it
+
+    private fun noCreate() = coVerify(exactly = 0) {
+        chatController.createInvite(any(), any(), any(), any(), any(), any(), any())
+    }
+
+    private fun createsAnswer() {
+        coEvery { chatController.createInvite(chatId, any(), any(), any(), any(), any(), any()) } answers {
+            Result.success(invite(cipher.last))
+        }
+    }
+
+    @Test
+    fun `a link asked for by an account that left while waiting its turn is not made`() = runTest {
+        val loading = CompletableDeferred<Unit>()
+        coEvery { chatController.getChatInvites(chatId, any()) } coAnswers {
+            loading.await()
+            Result.success(InvitesPage(emptyList(), null, false))
+        }
+        createsAnswer()
+        // The load holds the create lock, so the request for a link waits behind it.
+        val load = async { subject.load(chatId) }
+        runCurrent()
+        val link = async { subject.currentOrCreate(chatId, onlyAs = self) }
+        runCurrent()
+
+        signedIn = other
+        loading.complete(Unit)
+        load.await()
+
+        assertIs<AccountChanged>(assertIs<InviteCreation.Failed>(link.await()).cause)
+        noCreate()
+        assertEquals(emptyList(), subject.state.value[chatId].orEmpty())
+    }
+
+    @Test
+    fun `a link asked for by an account that left while the group key was read is not made`() = runTest {
+        createsAnswer()
+        keyGate = CompletableDeferred()
+        val link = async { subject.currentOrCreate(chatId, onlyAs = self) }
+        runCurrent()
+
+        signedIn = other
+        keyGate!!.complete(Unit)
+
+        assertIs<AccountChanged>(assertIs<InviteCreation.Failed>(link.await()).cause)
+        noCreate()
+        assertEquals(emptyList(), subject.state.value[chatId].orEmpty())
+    }
+
+    @Test
+    fun `a link asked for as an account is requested as that account`() = runTest {
+        val askedAs = mutableListOf<List<Byte>?>()
+        coEvery {
+            chatController.createInvite(chatId, any(), any(), any(), any(), any(), captureNullable(askedAs))
+        } answers { Result.success(invite(cipher.last)) }
+
+        assertIs<InviteCreation.Created>(subject.currentOrCreate(chatId, onlyAs = self))
+
+        assertEquals(listOf<List<Byte>?>(self), askedAs)
+    }
+
+    @Test
+    fun `a link refused for a changed account leaves no secret for the next one`() = runTest {
+        val tokens = mutableListOf<InviteToken>()
+        coEvery { chatController.createInvite(chatId, capture(tokens), any(), any(), any(), any(), any()) } returnsMany listOf(
+            Result.failure(AccountChanged()),
+            Result.success(invite(secret(0))),
+        )
+
+        assertIs<AccountChanged>(assertIs<InviteCreation.Failed>(subject.currentOrCreate(chatId, onlyAs = self)).cause)
+        subject.currentOrCreate(chatId)
+
+        assertNotEquals(tokens[0], tokens[1])
+    }
+
+    @Test
+    fun `a link held at the group key for the account still signed in is made once`() = runTest {
+        createsAnswer()
+        keyGate = CompletableDeferred()
+        val link = async { subject.currentOrCreate(chatId, onlyAs = self) }
+        runCurrent()
+
+        keyGate!!.complete(Unit)
+
+        assertIs<InviteCreation.Created>(link.await())
+        coVerify(exactly = 1) { chatController.createInvite(chatId, any(), any(), any(), any(), any(), self) }
+        assertEquals(1, subject.state.value[chatId]?.size)
+    }
+
+    @Test
+    fun `a load for an account that left between pages asks for no more and keeps nothing`() = runTest {
+        val first = CompletableDeferred<Unit>()
+        coEvery { chatController.getChatInvites(chatId, QueryOptions()) } coAnswers {
+            first.await()
+            Result.success(InvitesPage(listOf(invite(secret(1))), pagingToken = listOf(1), hasMore = true))
+        }
+        coEvery { chatController.getChatInvites(chatId, QueryOptions(token = listOf(1))) } returns
+            Result.success(InvitesPage(listOf(invite(secret(2))), pagingToken = null, hasMore = false))
+        val load = async { subject.load(chatId, onlyAs = self) }
+        runCurrent()
+
+        signedIn = other
+        first.complete(Unit)
+
+        assertIs<AccountChanged>(load.await().exceptionOrNull())
+        coVerify(exactly = 1) { chatController.getChatInvites(any(), any()) }
+        assertNull(subject.state.value[chatId])
+    }
+
+    @Test
+    fun `a load for an account that left as its last page arrived keeps nothing`() = runTest {
+        val only = CompletableDeferred<Unit>()
+        coEvery { chatController.getChatInvites(chatId, any()) } coAnswers {
+            only.await()
+            Result.success(InvitesPage(listOf(invite(secret(1))), pagingToken = null, hasMore = false))
+        }
+        val load = async { subject.load(chatId, onlyAs = self) }
+        runCurrent()
+
+        signedIn = other
+        only.complete(Unit)
+
+        assertIs<AccountChanged>(load.await().exceptionOrNull())
+        assertNull(subject.state.value[chatId])
+    }
+
+    @Test
+    fun `a load for an account that already left asks nothing`() = runTest {
+        signedIn = other
+
+        assertIs<AccountChanged>(subject.load(chatId, onlyAs = self).exceptionOrNull())
+
+        coVerify(exactly = 0) { chatController.getChatInvites(any(), any()) }
+    }
+
+    // endregion
 
     @Test
     fun `a host invite never prints its link`() {

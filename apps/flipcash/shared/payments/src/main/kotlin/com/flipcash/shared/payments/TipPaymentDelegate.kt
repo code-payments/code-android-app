@@ -195,6 +195,12 @@ class TipPaymentDelegate @Inject constructor(
     }
 
     /**
+     * A send refused because the account signed in is not the one whose money [send] was handed,
+     * or stopped being it before the payment left. Nothing was sent.
+     */
+    class PayerChanged : IllegalStateException("The paying account is no longer signed in")
+
+    /**
      * Sends [verifiedFiat] of [token] from [source] to the user identified by [userId] as a tip DM:
      * derives the canonical tip chat, resolves the recipient's on-chain owner, attaches tip-DM app
      * metadata, transfers, debits the local balance, and syncs the chat feed. [origin] records
@@ -244,6 +250,13 @@ class TipPaymentDelegate @Inject constructor(
         commit: () -> Unit,
         guarded: Boolean,
     ): Result<ChatId?> {
+        // Read before anything suspends: the account asked to pay, and the key its money is under.
+        // The id alone is not enough, since the same id can come back holding another key.
+        val payer = userManager.accountId
+        val funds = source.authorityPublicKey
+        fun stillPayer() = userManager.accountId == payer && userManager.accountCluster?.authorityPublicKey == funds
+        if (payer == null || !stillPayer()) return Result.failure(PayerChanged())
+
         val canonicalChatId = chatCoordinator.generateChatId(userId = userId).getOrNull()
         val appMetadataBytes = buildTipDmPaymentMetadata(
             chatId = canonicalChatId,
@@ -257,13 +270,14 @@ class TipPaymentDelegate @Inject constructor(
         } else {
             resolverController.resolve(userId = userId)
         }
-        var payer: ID? = null
         val sent = resolved.mapCatching { destination ->
             beforeSubmit()
             // Nothing suspends from here to the transfer: what commit accepts is what is paid, and
-            // this is the account that pays.
+            // the account still signed in is the one whose money it is. Checked before commit too,
+            // so a caller's commit never records a payment that is about to be refused.
+            if (!stillPayer()) throw PayerChanged()
             commit()
-            payer = userManager.accountId
+            if (!stillPayer()) throw PayerChanged()
             transactionController.directTransfer(
                 amount = verifiedFiat,
                 token = token,

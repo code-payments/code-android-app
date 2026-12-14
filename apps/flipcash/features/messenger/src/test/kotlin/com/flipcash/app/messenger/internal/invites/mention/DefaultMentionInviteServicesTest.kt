@@ -298,29 +298,51 @@ class DefaultMentionInviteServicesTest {
         val link = services.inviteLink(current, canInvite = false)
 
         assertEquals("https://app.flipcash.com/chat/01010101-0101-0101-0101-010101010101", link)
-        coVerify(exactly = 0) { hostInvites.load(any()) }
+        coVerify(exactly = 0) { hostInvites.load(any(), any()) }
     }
 
     @Test
     fun `a host loads the links before asking for the current one`() = runTest {
         val invite = mockk<HostInvite> { every { url } returns "https://app.flipcash.com/chat/invite#s=abc" }
-        coEvery { hostInvites.load(current) } returns Result.success(emptyList())
-        coEvery { hostInvites.currentOrCreate(current) } returns InviteCreation.Created(invite)
+        coEvery { hostInvites.load(current, me) } returns Result.success(emptyList())
+        coEvery { hostInvites.currentOrCreate(current, me) } returns InviteCreation.Created(invite)
 
         assertEquals("https://app.flipcash.com/chat/invite#s=abc", services.inviteLink(current, canInvite = true))
     }
 
     @Test
+    fun `a host's link is loaded and made as the account that asked`() = runTest {
+        val invite = mockk<HostInvite> { every { url } returns "https://app.flipcash.com/chat/invite#s=abc" }
+        coEvery { hostInvites.load(current, any()) } returns Result.success(emptyList())
+        coEvery { hostInvites.currentOrCreate(current, any()) } returns InviteCreation.Created(invite)
+
+        services.inviteLink(current, canInvite = true)
+
+        coVerify(exactly = 1) { hostInvites.load(current, me) }
+        coVerify(exactly = 1) { hostInvites.currentOrCreate(current, me) }
+    }
+
+    @Test
+    fun `nobody signed in gets no host link and asks for none`() = runTest {
+        account = null
+
+        assertNull(services.inviteLink(current, canInvite = true))
+
+        coVerify(exactly = 0) { hostInvites.load(any(), any()) }
+        coVerify(exactly = 0) { hostInvites.currentOrCreate(any(), any()) }
+    }
+
+    @Test
     fun `a host whose link can't be made sends nothing`() = runTest {
-        coEvery { hostInvites.load(current) } returns Result.success(emptyList())
-        coEvery { hostInvites.currentOrCreate(current) } returns InviteCreation.NotAvailable
+        coEvery { hostInvites.load(current, me) } returns Result.success(emptyList())
+        coEvery { hostInvites.currentOrCreate(current, me) } returns InviteCreation.NotAvailable
 
         assertNull(services.inviteLink(current, canInvite = true))
 
-        coEvery { hostInvites.load(current) } returns Result.failure(IllegalStateException("offline"))
+        coEvery { hostInvites.load(current, me) } returns Result.failure(IllegalStateException("offline"))
 
         assertNull(services.inviteLink(current, canInvite = true))
-        coVerify(exactly = 1) { hostInvites.currentOrCreate(current) }
+        coVerify(exactly = 1) { hostInvites.currentOrCreate(current, me) }
     }
 
     @Test
@@ -505,13 +527,13 @@ class DefaultMentionInviteServicesTest {
 
     @Test
     fun `no link is minted for an account that signed in during the load`() = runTest {
-        coEvery { hostInvites.load(current) } coAnswers {
+        coEvery { hostInvites.load(current, me) } coAnswers {
             account = id(2)
             Result.success(emptyList())
         }
 
         assertNull(services.inviteLink(current, canInvite = true))
-        coVerify(exactly = 0) { hostInvites.currentOrCreate(any()) }
+        coVerify(exactly = 0) { hostInvites.currentOrCreate(any(), any()) }
     }
 
     @Test
