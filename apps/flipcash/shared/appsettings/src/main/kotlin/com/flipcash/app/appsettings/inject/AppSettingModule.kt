@@ -6,6 +6,7 @@ import com.flipcash.app.appsettings.AppearanceStore
 import com.flipcash.app.appsettings.internal.DataStoreAppearanceStore
 import com.flipcash.app.appsettings.internal.InternalAppSettingsController
 import com.flipcash.app.appsettings.internal.InternalTrustedWebsites
+import com.flipcash.app.appsettings.internal.setApplicationNightMode
 import com.flipcash.app.core.links.TrustedWebsites
 import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.libs.coroutines.DispatcherProvider
@@ -39,6 +40,7 @@ object AppSettingModule {
     ): AppearanceStore = DataStoreAppearanceStore(
         featureFlags = featureFlags,
         scope = CoroutineScope(SupervisorJob() + dispatchers.IO),
+        syncNightMode = context::setApplicationNightMode,
         // Not preferencesDataStoreFile(): that directory is restored from cloud backup.
         produceFile = { File(context.noBackupFilesDir, DataStoreAppearanceStore.FILE_NAME) },
     )

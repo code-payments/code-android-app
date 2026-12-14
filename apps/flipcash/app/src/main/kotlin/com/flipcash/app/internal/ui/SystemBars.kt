@@ -35,7 +35,10 @@ internal fun ComponentActivity.applySystemBarsAppearance(
     window.isNavigationBarContrastEnforced = false
 }
 
-/** Whether the system is in its dark appearance, from the activity's configuration. */
+/**
+ * Whether the activity's configuration is dark. That is the system's appearance, except on API 31+
+ * under a stored Light or Dark, which is then the app's night mode.
+ */
 internal val ComponentActivity.systemIsDark: Boolean
     get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
@@ -61,9 +64,9 @@ internal fun AppTheme(darkTheme: Boolean, deviceColors: Boolean, content: @Compo
 
 /**
  * Paints the activity's window in the theme's backgroundMain once the app draws. The window starts
- * on the launch splash in the system's appearance, and a `uiMode` change doesn't recreate the
- * activity, so without this a frame the app leaves transparent (an IME resize, a transition) would
- * show the launch appearance's colour, and the splash mark before API 31.
+ * on the launch splash in the launch configuration's appearance, and a `uiMode` change doesn't
+ * recreate the activity, so without this a frame the app leaves transparent (an IME resize, a
+ * transition) would show the launch appearance's colour, and the splash mark before API 31.
  */
 @Composable
 private fun WindowBackground() {

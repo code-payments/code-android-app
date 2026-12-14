@@ -44,9 +44,10 @@ import kotlin.test.assertTrue
 
 /**
  * The app follows the system appearance (redesign PR 16): the launch window and splash take the
- * system's colours, a stored theme applies in every build, and a switch of the system's
- * appearance recomposes MainActivity in place instead of recreating it mid-scan or mid-send, with
- * the bars and the window background following it.
+ * colours of the system's appearance, or of the stored theme where that is the app's night mode, a
+ * stored theme applies in every build, and a switch of appearance recomposes MainActivity in place
+ * instead of recreating it mid-scan or mid-send, with the bars and the window background following
+ * it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE)
@@ -138,6 +139,44 @@ class FollowSystemAppearanceTest {
     }
 
     @Test
+    @Config(sdk = [34], qualifiers = "night")
+    fun `clearing a stored Dark under a light system turns light in place, then tracks the system`() {
+        // A stored Dark is the app's night mode, so the launch configuration is dark whatever the
+        // system is. Clearing it is what brings the system's configuration back.
+        val controller = launchLikeMainActivity()
+        val activity = controller.get()
+        val store = FakeAppearanceStore(AppearanceSettings(AppearanceOverride.Dark))
+        var composition: Any? = null
+        var dark: Boolean? = null
+        activity.setContent {
+            CompositionLocalProvider(
+                LocalAppearanceStore provides store,
+                LocalSystemBarIcons provides remember { SystemBarIconsState(appIsDark = true) },
+            ) {
+                StoredAppTheme {
+                    composition = remember { Any() }
+                    dark = CodeTheme.colors.isDark
+                }
+            }
+        }
+        settle()
+        val before = assertNotNull(composition)
+
+        store.settings.value = AppearanceSettings(AppearanceOverride.System)
+        settle()
+        assertEquals(true, dark, "System drew light before the system's configuration arrived")
+
+        controller.switchSystemTo(dark = false)
+        assertEquals(false, dark, "System stayed on the cleared Dark")
+
+        controller.switchSystemTo(dark = true)
+        assertEquals(true, dark, "System did not follow a later switch of the system's")
+
+        assertSame(activity, controller.get(), "the activity was recreated")
+        assertSame(before, composition, "the composition was rebuilt rather than recomposed")
+    }
+
+    @Test
     fun `a stored theme follows the system unless it names an appearance`() {
         for (systemDark in listOf(false, true)) {
             assertEquals(systemDark, resolveAppIsDark(null, systemDark))
@@ -185,11 +224,14 @@ class FollowSystemAppearanceTest {
         return Robolectric.buildActivity(ComponentActivity::class.java).setup()
     }
 
-    private fun ActivityController<ComponentActivity>.switchSystemToDark() {
-        val night = Configuration(get().resources.configuration).apply {
-            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+    private fun ActivityController<ComponentActivity>.switchSystemToDark() = switchSystemTo(dark = true)
+
+    private fun ActivityController<ComponentActivity>.switchSystemTo(dark: Boolean) {
+        val night = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        val configuration = Configuration(get().resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
         }
-        configurationChange(night)
+        configurationChange(configuration)
         settle()
     }
 

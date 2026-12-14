@@ -1,7 +1,9 @@
 package com.flipcash.app.appsettings.internal
 
+import android.app.UiModeManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -34,7 +36,9 @@ import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.io.IOException
 import kotlin.test.assertEquals
@@ -63,9 +67,12 @@ class DataStoreAppearanceStoreTest {
         suspend fun close() = job.cancelAndJoin()
     }
 
-    private fun launchStore(flags: FeatureFlagController = NoOpFeatureFlagController): Launch {
+    private fun launchStore(
+        flags: FeatureFlagController = NoOpFeatureFlagController,
+        syncNightMode: (AppearanceOverride) -> Unit = {},
+    ): Launch {
         val job = Job().also { jobs += it }
-        val store = DataStoreAppearanceStore(flags, CoroutineScope(dispatcher + job), { file })
+        val store = DataStoreAppearanceStore(flags, CoroutineScope(dispatcher + job), syncNightMode, { file })
         return Launch(store, job)
     }
 
@@ -282,6 +289,133 @@ class DataStoreAppearanceStoreTest {
         val relaunched = launchStore(flags)
         assertEquals(AppearanceOverride.Dark, relaunched.store.load().theme)
         relaunched.close()
+    }
+
+    // endregion
+
+    // region app night mode, which the launch splash is drawn in
+
+    @Test
+    fun `the first load records the stored theme, once`() = runTest(dispatcher) {
+        seed(file) { it[THEME] = "Dark" }
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(syncNightMode = { recorded += it })
+
+        launch.store.load()
+        launch.store.load()
+
+        assertEquals(listOf(AppearanceOverride.Dark), recorded)
+        launch.close()
+    }
+
+    @Test
+    fun `an upgrade records the theme migrated from the Labs option`() = runTest(dispatcher) {
+        seedLabsOption("Dark")
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(controller()) { recorded += it }
+
+        launch.store.load()
+
+        assertEquals(listOf(AppearanceOverride.Dark), recorded)
+        launch.close()
+    }
+
+    @Test
+    fun `each theme change is recorded, and nothing else is`() = runTest(dispatcher) {
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(syncNightMode = { recorded += it })
+
+        launch.store.load()
+        launch.store.setTheme(AppearanceOverride.Light)
+        launch.store.setTheme(AppearanceOverride.Light)
+        launch.store.setDeviceColors(false)
+        launch.store.setTheme(AppearanceOverride.Dark)
+        launch.store.setDeviceColors(true)
+        launch.store.setTheme(AppearanceOverride.System)
+
+        assertEquals(
+            listOf(
+                AppearanceOverride.System,
+                AppearanceOverride.Light,
+                AppearanceOverride.Dark,
+                AppearanceOverride.System,
+            ),
+            recorded,
+        )
+        launch.close()
+    }
+
+    @Test
+    fun `a theme that could not be written is not recorded`() = runTest(dispatcher) {
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(syncNightMode = { recorded += it })
+        launch.store.load()
+        // DataStore writes through this file, so a directory in its place fails the write.
+        File("${file.path}.tmp").mkdirs()
+
+        launch.store.setTheme(AppearanceOverride.Dark)
+
+        assertEquals(AppearanceOverride.System, launch.store.settings.value?.theme, "the write did not fail")
+        assertEquals(listOf(AppearanceOverride.System), recorded)
+        launch.close()
+    }
+
+    @Test
+    fun `a file that cannot be read leaves the recorded night mode alone`() = runTest(dispatcher) {
+        file.mkdirs()
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(syncNightMode = { recorded += it })
+
+        launch.store.load()
+
+        assertEquals(emptyList(), recorded)
+        launch.close()
+    }
+
+    @Test
+    fun `a night mode that cannot be recorded leaves the theme loaded and stored`() = runTest(dispatcher) {
+        var attempts = 0
+        val launch = launchStore(syncNightMode = {
+            attempts++
+            throw SecurityException("no uimode")
+        })
+
+        assertEquals(AppearanceSettings(), launch.store.load())
+        launch.store.setTheme(AppearanceOverride.Dark)
+
+        assertEquals(2, attempts)
+        assertEquals(AppearanceOverride.Dark, launch.store.settings.value?.theme)
+        launch.close()
+        assertEquals("Dark", preferences(file)[THEME])
+    }
+
+    @Test
+    fun `the module records the chosen theme as the app's night mode`() = runTest(dispatcher) {
+        val uiMode = shadowOf(context.getSystemService(UiModeManager::class.java))
+        val store = AppSettingModule
+            .providesAppearanceStore(context, TestDispatcherProvider(dispatcher), NoOpFeatureFlagController)
+
+        store.setTheme(AppearanceOverride.Light)
+        assertEquals(UiModeManager.MODE_NIGHT_NO, uiMode.applicationNightMode)
+        store.setTheme(AppearanceOverride.Dark)
+        assertEquals(UiModeManager.MODE_NIGHT_YES, uiMode.applicationNightMode)
+        store.setTheme(AppearanceOverride.System)
+        assertEquals(UiModeManager.MODE_NIGHT_AUTO, uiMode.applicationNightMode)
+    }
+
+    @Test
+    fun `below API 31 there is no night mode to record`() {
+        val uiMode = shadowOf(context.getSystemService(UiModeManager::class.java))
+        val release = Build.VERSION.SDK_INT
+        // Robolectric can't start this module below its minSdk, so only the version is faked.
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.R)
+        try {
+            context.setApplicationNightMode(AppearanceOverride.Dark)
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", release)
+        }
+
+        assertEquals(0, uiMode.applicationNightMode)
     }
 
     // endregion

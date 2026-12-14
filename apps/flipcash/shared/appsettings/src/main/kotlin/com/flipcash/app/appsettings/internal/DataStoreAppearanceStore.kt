@@ -29,10 +29,14 @@ import java.io.IOException
  *
  * [settings] is assigned on the dispatcher that called [load], so a caller on the main thread sees
  * the first value and [load] returning in the same main-thread step.
+ *
+ * [syncNightMode] is given the stored theme at the first load and after each change to it that was
+ * written. A file that could not be read says nothing about the stored theme, so it isn't called.
  */
 internal class DataStoreAppearanceStore(
     private val featureFlags: FeatureFlagController,
     scope: CoroutineScope,
+    private val syncNightMode: (AppearanceOverride) -> Unit,
     produceFile: () -> File,
 ) : AppearanceStore {
 
@@ -61,7 +65,7 @@ internal class DataStoreAppearanceStore(
         mutex.withLock {
             // Picking what is already shown changes nothing, so an unknown stored value is left alone.
             if (state.value?.theme == theme) return
-            write { prefs ->
+            val written = write { prefs ->
                 if (theme == AppearanceOverride.System) {
                     prefs.remove(THEME)
                 } else {
@@ -70,6 +74,7 @@ internal class DataStoreAppearanceStore(
                 // The user has now chosen, so a migration still pending must not replace it.
                 prefs[THEME_MIGRATED] = true
             }
+            if (written) recordNightMode(theme)
         }
     }
 
@@ -88,11 +93,21 @@ internal class DataStoreAppearanceStore(
         }
     }
 
-    private suspend fun write(change: (MutablePreferences) -> Unit) {
+    private suspend fun write(change: (MutablePreferences) -> Unit): Boolean =
         try {
             state.value = dataStore.edit(change).toSettings()
+            true
         } catch (error: IOException) {
             trace("Couldn't write the appearance preferences", error = error)
+            false
+        }
+
+    /** A failure costs the splash its theme, and must not cost the load or the write theirs. */
+    private fun recordNightMode(theme: AppearanceOverride) {
+        try {
+            syncNightMode(theme)
+        } catch (error: Exception) {
+            trace("Couldn't record the app's night mode", error = error)
         }
     }
 
@@ -110,6 +125,7 @@ internal class DataStoreAppearanceStore(
 
         return try {
             dataStore.data.first().toSettings().also {
+                recordNightMode(it.theme)
                 migrationError?.let { error ->
                     trace("Couldn't migrate the Labs appearance override", error = error)
                 }
