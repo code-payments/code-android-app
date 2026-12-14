@@ -21,6 +21,7 @@ import com.getcode.theme.AccentRoles
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.LocalAccentRoles
 import com.getcode.theme.LocalSystemBarIcons
+import com.getcode.theme.StayDarkSystemBars
 import com.getcode.theme.SystemBarIconsState
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -174,6 +175,44 @@ class FollowSystemAppearanceTest {
 
         assertSame(activity, controller.get(), "the activity was recreated")
         assertSame(before, composition, "the composition was rebuilt rather than recomposed")
+    }
+
+    @Test
+    @Config(sdk = [32, 36]) // The edge-to-edge implementations for API 30-34 and 35 up.
+    fun `a uiMode change keeps the bars as last applied, not as at launch`() {
+        for (launchLight in listOf(false, true)) {
+            val controller = launchLikeMainActivity()
+            val activity = controller.get()
+            // MainActivity.onCreate, then a stored theme naming the other appearance.
+            activity.applySystemBarsAppearance(lightStatusBarIcons = launchLight)
+            activity.applySystemBarsAppearance(lightStatusBarIcons = !launchLight)
+            settle()
+
+            controller.switchSystemToDark()
+            assertBarIcons(activity, light = !launchLight)
+            controller.switchSystemTo(dark = false)
+            assertBarIcons(activity, light = !launchLight)
+            assertFalse(activity.window.isNavigationBarContrastEnforced, "the navigation bar scrim came back")
+        }
+    }
+
+    @Test
+    @Config(sdk = [32, 36])
+    fun `a uiMode change keeps a dark surface's bar icons over a stored Light`() {
+        val controller = launchLikeMainActivity()
+        val activity = controller.get()
+        activity.applySystemBarsAppearance(lightStatusBarIcons = false)
+        activity.setContent {
+            CompositionLocalProvider(LocalSystemBarIcons provides remember { SystemBarIconsState(appIsDark = false) }) {
+                AppTheme(darkTheme = false, deviceColors = true) { StayDarkSystemBars() }
+            }
+        }
+        settle()
+        assertBarIcons(activity, light = true)
+
+        controller.switchSystemToDark()
+
+        assertBarIcons(activity, light = true)
     }
 
     @Test

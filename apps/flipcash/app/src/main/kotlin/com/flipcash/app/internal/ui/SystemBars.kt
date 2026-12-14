@@ -1,8 +1,11 @@
 package com.flipcash.app.internal.ui
 
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
@@ -12,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.children
 import com.flipcash.app.theme.FlipcashTheme
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.LocalAccentRoles
@@ -26,13 +30,36 @@ internal fun ComponentActivity.applySystemBarsAppearance(
     lightStatusBarIcons: Boolean,
     lightNavigationBarIcons: Boolean = lightStatusBarIcons,
 ) {
-    enableEdgeToEdge(
-        statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { lightStatusBarIcons },
-        navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { lightNavigationBarIcons },
-    )
-    // An auto style asks the system to keep the navigation bar legible, which in 3-button
-    // navigation draws a translucent scrim over the app; the icon appearance already carries it.
-    window.isNavigationBarContrastEnforced = false
+    val apply = {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { lightStatusBarIcons },
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { lightNavigationBarIcons },
+        )
+        // An auto style asks the system to keep the navigation bar legible, which in 3-button
+        // navigation draws a translucent scrim over the app; the icon appearance already carries it.
+        window.isNavigationBarContrastEnforced = false
+    }
+    apply()
+    val decor = window.decorView as ViewGroup
+    val keeper = decor.children.filterIsInstance<LastAppliedSystemBars>().firstOrNull()
+        ?: LastAppliedSystemBars(this).also(decor::addView)
+    keeper.reapply = apply
+}
+
+/**
+ * On a configuration change, `enableEdgeToEdge` runs the styles of its first call again, which are
+ * MainActivity's launch appearance, and turns navigation bar contrast back on. This view is added
+ * after the library's, so it hears the change after it and puts back what was applied last.
+ */
+private class LastAppliedSystemBars(context: Context) : View(context) {
+    var reapply: () -> Unit = {}
+
+    init {
+        visibility = GONE
+        setWillNotDraw(true)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration?) = reapply()
 }
 
 /**
