@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -123,6 +124,7 @@ internal fun isOsInDarkTheme(): Boolean {
  * replaces the night bits of every activity's and the application's resources; a window context
  * made from the application context keeps the system's.
  */
+@RequiresApi(Build.VERSION_CODES.R)
 private fun Context.systemAppearanceContext(): Context {
     val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         ?: return this
