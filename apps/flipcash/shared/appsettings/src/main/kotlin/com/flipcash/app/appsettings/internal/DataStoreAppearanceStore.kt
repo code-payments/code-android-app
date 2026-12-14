@@ -67,6 +67,8 @@ internal class DataStoreAppearanceStore(
                 } else {
                     prefs[THEME] = theme.name
                 }
+                // The user has now chosen, so a migration still pending must not replace it.
+                prefs[THEME_MIGRATED] = true
             }
         }
     }

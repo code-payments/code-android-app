@@ -245,6 +245,45 @@ class DataStoreAppearanceStoreTest {
         working.close()
     }
 
+    @Test
+    fun `a theme chosen back to System after a failed migration outlasts the old override`() = runTest(dispatcher) {
+        seedLabsOption("Dark")
+        val flags = controller()
+        val failing = launchStore(object : FeatureFlagController by flags {
+            override suspend fun readLegacyAppearanceOverride(): String? = throw IOException("disk")
+        })
+
+        failing.store.setTheme(AppearanceOverride.Light)
+        failing.store.setTheme(AppearanceOverride.System)
+        failing.close()
+        assertEquals("Dark", flags.readLegacyAppearanceOverride())
+
+        val relaunched = launchStore(flags)
+        assertEquals(AppearanceOverride.System, relaunched.store.load().theme)
+        assertNull(flags.readLegacyAppearanceOverride())
+        relaunched.close()
+
+        assertNull(preferences(file)[THEME])
+    }
+
+    @Test
+    fun `a failed migration still runs again after a no-op selection and a device colors change`() = runTest(dispatcher) {
+        seed(file) { it[DEVICE_COLORS] = false }
+        seedLabsOption("Dark")
+        val flags = controller()
+        val failing = launchStore(object : FeatureFlagController by flags {
+            override suspend fun readLegacyAppearanceOverride(): String? = throw IOException("disk")
+        })
+
+        failing.store.setTheme(AppearanceOverride.System)
+        failing.store.setDeviceColors(true)
+        failing.close()
+
+        val relaunched = launchStore(flags)
+        assertEquals(AppearanceOverride.Dark, relaunched.store.load().theme)
+        relaunched.close()
+    }
+
     // endregion
 
     // region migration of the Labs option
