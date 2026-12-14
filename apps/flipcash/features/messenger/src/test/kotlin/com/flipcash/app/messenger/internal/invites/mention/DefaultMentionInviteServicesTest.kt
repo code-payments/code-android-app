@@ -4,6 +4,7 @@ import com.flipcash.app.messenger.internal.payment.stubGuardedSend
 import com.flipcash.app.messenger.internal.payment.DefaultStartChattingPayer
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.persistence.sources.ChatMetadataDataSource
+import com.flipcash.app.tokens.TokenSyncState
 import com.flipcash.services.models.GetChatError
 import com.flipcash.services.models.GetRosterError
 import com.getcode.opencode.exchange.VerifiedFiat
@@ -489,6 +490,8 @@ class DefaultMentionInviteServicesTest {
                 every { tokenBalances } returns flowOf(listOf(mockk<TokenWithBalance>(relaxed = true) {
                     every { this@mockk.token } returns token
                 }))
+                every { syncState } returns MutableStateFlow(TokenSyncState.Synced)
+                every { hasUnreadFunds() } returns false
                 coEvery { hasBalance() } returns true
                 every { balanceForToken(any<Token>()) } returns Fiat(fiat = 10.0, currencyCode = CurrencyCode.USD)
             },

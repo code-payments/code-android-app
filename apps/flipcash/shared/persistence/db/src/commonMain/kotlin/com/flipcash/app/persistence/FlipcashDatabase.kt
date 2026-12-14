@@ -169,6 +169,16 @@ import kotlin.jvm.Synchronized
 @ConstructedBy(FlipcashDatabaseConstructor::class)
 abstract class FlipcashDatabase : RoomDatabase() {
 
+    /**
+     * Set just before this database is closed, by [init] for the database that follows it or by
+     * [closeDb]. [init] closes this one before it has built the next, and [getInstance] answers
+     * this one until then, so a holder that compares against [getInstance] alone takes a closed
+     * database for the open one.
+     */
+    @kotlin.concurrent.Volatile
+    var retired: Boolean = false
+        private set
+
     abstract fun messageDao(): MessageDao
     abstract fun tokenDao(): TokenDao
     abstract fun currencyCreatorDraftDao(): CurrencyCreatorDraftDao
@@ -515,6 +525,7 @@ abstract class FlipcashDatabase : RoomDatabase() {
             if (instance != null && dbName == targetName) return
 
             trace("database init start", type = TraceType.Process)
+            instance?.retired = true
             instance?.close()
             dbName = targetName
 
@@ -531,6 +542,7 @@ abstract class FlipcashDatabase : RoomDatabase() {
         @Synchronized
         fun closeDb() {
             if (instance != null) {
+                instance?.retired = true
                 instance?.close()
                 instance = null
             }
