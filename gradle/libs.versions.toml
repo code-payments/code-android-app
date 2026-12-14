@@ -119,7 +119,7 @@ robolectric-sdk34 = "14-robolectric-10818077-i7"
 robolectric-sdk35 = "15-robolectric-14663667-2-i7"
 robolectric-sdk36 = "16-robolectric-13921718-2-i7"
 slf4j-simple = "2.0.20"
-mixpanel = "8.13.0"
+mixpanel = "8.14.0"
 
 timber = "5.0.1"
 
