@@ -1,5 +1,9 @@
 package com.flipcash.app.messenger.internal
 
+import com.flipcash.app.messenger.internal.invites.mention.DefaultMentionInviteServices
+import com.flipcash.app.messenger.internal.invites.mention.MentionInviteChat
+import com.flipcash.app.messenger.internal.invites.mention.MentionInviteLedger
+import com.flipcash.app.messenger.internal.invites.mention.MentionInviteOffers
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
 import com.getcode.view.PaymentSuccessHoldDuration
 import com.getcode.view.holdPaymentSuccess
@@ -349,6 +353,9 @@ internal class ChatViewModel @AssistedInject constructor(
     chatMessagingController: ChatMessagingController? = null,
     // Defaulted likewise: only the live-cash bill reads it.
     liveCash: LiveCashArrivals? = null,
+    // Defaulted likewise: only the mention invite tests supply them.
+    mentionInviteServices: DefaultMentionInviteServices.Factory? = null,
+    mentionInviteLedger: MentionInviteLedger = MentionInviteLedger(),
 ) : BaseViewModel<ChatViewModel.State, ChatViewModel.Event>(
     initialState = State(
         openingAtMessage = openAtMessageId != null,
@@ -3992,6 +3999,35 @@ internal class ChatViewModel @AssistedInject constructor(
             .launchIn(viewModelScope)
     }
 
+    /** The invites offered to people this chat's messages @mention who aren't in the group. */
+    val mentionInvites: MentionInviteOffers? = mentionInviteServices?.let { factory ->
+        MentionInviteOffers(
+            services = factory.create(
+                lookUpUser = { linkCardResolver.lookUpUser(it) },
+                onAddMoney = {
+                    // The deposit takes the screen, so whatever was waiting to be offered goes.
+                    mentionInvites?.leave()
+                    dispatchEvent(Event.PresentDepositOptions)
+                },
+                worker = dispatchers.Default,
+            ),
+            ledger = mentionInviteLedger,
+            scope = viewModelScope,
+            worker = dispatchers.Default,
+        )
+    }
+
+    /** Null outside a group. */
+    private fun mentionInviteChat(state: State): MentionInviteChat? {
+        val group = state.subject as? ChatSubject.Group ?: return null
+        return MentionInviteChat(
+            id = group.chatId,
+            isGroup = true,
+            isPrivate = group.isPrivate,
+            canInvite = state.viewerState?.permissions?.canInvite == true,
+        )
+    }
+
     private fun initSendHandlers() {
         composerLinkPreview?.let { preview ->
             stateFlow.mapNotNull { it.chatId }
@@ -4040,23 +4076,39 @@ internal class ChatViewModel @AssistedInject constructor(
                 // transcript's own record of it. Restoring a draft as well would duplicate it.
                 chatDraftStore.saveInBackground(chatId, ChatDraftSnapshot.Empty)
 
+                // A text message only: a caption or a retried send offers nothing, as on iOS.
+                // Claimed here so rapid sends keep their order; it waits to hear the outcome.
+                val offerInvites = if (photos.isEmpty()) {
+                    mentionInviteChat(stateFlow.value)?.let { mentionInvites?.messageSending(textToSend, it) }
+                } else {
+                    null
+                }
+
                 viewModelScope.launch {
-                    val sent = if (photos.isEmpty()) {
-                        chatCoordinator.sendMessage(
-                            chatId,
-                            textToSend,
-                            replyToMessageId,
-                            linkPreview = linkPreview,
-                        )
-                    } else if (linkPreview == null) {
-                        chatCoordinator.sendMedia(chatId, photos.map { it.id }, textToSend.trim(), replyToMessageId)
-                            .onFailure { dispatchEvent(Event.PhotosRestored(photos)) }
-                    } else {
-                        // A caption carries no preview, so the text follows the photos as its own
-                        // message. The reply goes on the photos, and the text goes either way.
-                        chatCoordinator.sendMedia(chatId, photos.map { it.id }, "", replyToMessageId)
-                            .onFailure { dispatchEvent(Event.PhotosRestored(photos)) }
-                        chatCoordinator.sendMessage(chatId, textToSend, null, linkPreview = linkPreview)
+                    var delivered = false
+                    val sent = try {
+                        val outcome = if (photos.isEmpty()) {
+                            chatCoordinator.sendMessage(
+                                chatId,
+                                textToSend,
+                                replyToMessageId,
+                                linkPreview = linkPreview,
+                            )
+                        } else if (linkPreview == null) {
+                            chatCoordinator.sendMedia(chatId, photos.map { it.id }, textToSend.trim(), replyToMessageId)
+                                .onFailure { dispatchEvent(Event.PhotosRestored(photos)) }
+                        } else {
+                            // A caption carries no preview, so the text follows the photos as its own
+                            // message. The reply goes on the photos, and the text goes either way.
+                            chatCoordinator.sendMedia(chatId, photos.map { it.id }, "", replyToMessageId)
+                                .onFailure { dispatchEvent(Event.PhotosRestored(photos)) }
+                            chatCoordinator.sendMessage(chatId, textToSend, null, linkPreview = linkPreview)
+                        }
+                        delivered = outcome.isSuccess
+                        outcome
+                    } finally {
+                        // Answered however the send ends, or the offers would wait on it for good.
+                        offerInvites?.invoke(delivered)
                     }
                     sent
                         .onSuccess {
@@ -4347,6 +4399,7 @@ internal class ChatViewModel @AssistedInject constructor(
         // another one disposes this entry after the incoming one has claimed the chat, so an
         // unconditional clear would silence the chat the user just opened.
         chatCoordinator.clearActiveChat(stateFlow.value.chatId)
+        mentionInvites?.close()
         linkCardResolver.dispose()
         // Photos staged but never sent are not worth keeping upload state for. Sent ones have left
         // this list already and belong to the send.

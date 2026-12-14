@@ -7,6 +7,7 @@ import androidx.paging.PagingData
 import com.flipcash.app.core.contacts.DeviceContact
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.InviteParameters
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.ChatMessage
@@ -552,6 +553,16 @@ interface MessagingOperations {
     ): Result<ChatMessage>
 
     /**
+     * Sends [content] as one attempt, for a send whose caller reports the failure and offers the
+     * retry itself: one that doesn't go through leaves no row behind to retry from.
+     *
+     * A retry passes the same [clientMessageId], so a try whose answer was lost is not sent twice.
+     *
+     * @return whether the server took it.
+     */
+    suspend fun postOnce(chatId: ChatId, content: String, clientMessageId: ClientMessageId): Boolean
+
+    /**
      * Whether a DM payment request widget in [chatId] can be sealed right now: encryption policy is
      * on and the peer's public key can be resolved to build a seal.
      */
@@ -778,6 +789,9 @@ interface ChatCoordinator :
 }
 
 class NoDmChatInitializedException(e164: String) : Exception("No DM chat for $e164")
+
+/** The local chat store couldn't be asked, so whether a DM exists is unknown. */
+class DmLookupUnavailableException : Exception("The chat store is unavailable")
 class FailedToGenerateChatIdException(identifier: String?) : Exception("Failed to generate chat ID for $identifier")
 
 /**

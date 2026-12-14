@@ -3,6 +3,8 @@ package com.flipcash.app.core.backup
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -36,6 +38,9 @@ class FirstMessagePushAsk(
     /** True from [begin] until [decisionReturned]; no new ask is raised while a request is out. */
     private var inFlight = false
 
+    /** Whoever is asking for the screen to itself. The raised ask waits until there is nobody. */
+    private val holds = MutableStateFlow<Set<Any>>(emptySet())
+
     /** True from the moment an ask is due until the host takes it with [begin]. */
     val pending: StateFlow<Boolean> = _pending.asStateFlow()
 
@@ -52,14 +57,30 @@ class FirstMessagePushAsk(
     /**
      * Takes the raised ask and re-checks the live gate right before the OS request: false when none
      * was raised, or when the Access Key backup now wins, which drops the ask with the flag unset.
-     * A true result must be followed by [decisionReturned].
+     * A true result must be followed by [decisionReturned]. Suspends while anyone holds the ask.
      */
-    suspend fun begin(): Boolean = decision.withLock {
-        if (!_pending.compareAndSet(expect = true, update = false)) return@withLock false
-        if (inFlight || store.firstMessageAskDone() || !allowsPushAsk()) return@withLock false
-        inFlight = true
-        true
+    suspend fun begin(): Boolean {
+        while (true) {
+            holds.first { it.isEmpty() }
+            val taken = decision.withLock {
+                if (!_pending.value) return@withLock false
+                val due = !inFlight && !store.firstMessageAskDone() && allowsPushAsk()
+                // The store read suspends, so someone may have taken the screen meanwhile: the
+                // ask stays raised and waits for them, outside the lock.
+                if (due && holds.value.isNotEmpty()) return@withLock null
+                _pending.value = false
+                inFlight = inFlight || due
+                due
+            }
+            if (taken != null) return taken
+        }
     }
+
+    /**
+     * Keeps a raised ask from reaching the OS while [owner] is about to put something of its own in
+     * front of the sender, and lets it through once every owner has let go.
+     */
+    fun setHeld(owner: Any, held: Boolean) = holds.update { if (held) it + owner else it - owner }
 
     /** The permission decision returned (or none was needed): the ask is done for good. */
     suspend fun decisionReturned() = decision.withLock {

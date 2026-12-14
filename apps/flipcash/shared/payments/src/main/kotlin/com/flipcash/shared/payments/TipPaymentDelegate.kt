@@ -1,6 +1,7 @@
 package com.flipcash.shared.payments
 
 import com.flipcash.app.tokens.TokenCoordinator
+import com.flipcash.app.userflags.ResolvedUserFlags
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.controllers.ResolverController
 import com.flipcash.services.models.TipAction
@@ -8,6 +9,7 @@ import com.flipcash.services.models.TipOrigin
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.buildTipDmPaymentMetadata
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.getcode.opencode.controllers.TransactionController
 import com.getcode.opencode.exchange.Exchange
@@ -19,10 +21,13 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.SendLimit
 import com.getcode.opencode.model.financial.Token
+import com.getcode.utils.trace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,9 +37,12 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.min
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The tip-DM payment domain: sending cash to a user id and the tippable-amount bounds (min preset,
@@ -53,7 +61,8 @@ class TipPaymentDelegate @Inject constructor(
     private val tokenCoordinator: TokenCoordinator,
     private val chatCoordinator: ChatCoordinator,
     private val exchange: Exchange,
-    userFlags: UserFlagsCoordinator,
+    private val userManager: UserManager,
+    private val userFlags: UserFlagsCoordinator,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -74,7 +83,10 @@ class TipPaymentDelegate @Inject constructor(
         // observePreferredCurrency() — which can be an empty flow, and combine()'d with the hot
         // resolvedFlags that never completes would hang forever. Re-derives when the region changes.
         exchange.observePreferredRate(),
-    ) { flags, rate ->
+    ) { flags, rate -> presetsFor(flags, rate) }
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private fun presetsFor(flags: ResolvedUserFlags, rate: Rate): ResolvedPresets {
         val presets = flags.tipPresets.effectiveValue
         val preferred = rate.currency
         val (currency, matched) =
@@ -82,14 +94,14 @@ class TipPaymentDelegate @Inject constructor(
                 ?.let { preferred to it }
                 ?: presets.firstOrNull { it.region.equals(CurrencyCode.USD.name, ignoreCase = true) }
                     ?.let { CurrencyCode.USD to it }
-                ?: return@combine defaultPresets(preferred)
+                ?: return defaultPresets(preferred)
 
-        ResolvedPresets(
+        return ResolvedPresets(
             minimum = Fiat(fiat = matched.minimum, currencyCode = currency),
             tiers = listOf(matched.low, matched.medium, matched.high)
                 .map { amount -> Fiat(fiat = amount, currencyCode = currency) },
         )
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
+    }
 
     /**
      * The user's suggested tip amounts — the low / medium / high tiers in the preferred currency,
@@ -143,10 +155,24 @@ class TipPaymentDelegate @Inject constructor(
      */
     fun startChattingFee(recipient: UserProfile?): Flow<Fiat?> =
         combine(minTipAmount, exchange.observePreferredRate()) { preset, rate ->
-            val fee = recipient?.minDmChatInitFee
-            val stated = fee?.inCurrency(rate.currency) ?: return@combine preset
-            if (preset != null && fee.isBelow(preset, stated)) preset else stated
+            openingFee(recipient, preset, rate)
         }
+
+    /**
+     * [startChattingFee] as it stands at the call, worked out from the flags and rates as they are
+     * rather than as last collected. For the check made as a payment leaves, which cannot wait on a
+     * flow: a value a flow has already handed over can be a turn old.
+     */
+    fun startChattingFeeNow(recipient: UserProfile?): Fiat? {
+        val rate = exchange.preferredRate
+        return openingFee(recipient, presetsFor(userFlags.currentFlags(), rate).minimum, rate)
+    }
+
+    private fun openingFee(recipient: UserProfile?, preset: Fiat?, rate: Rate): Fiat? {
+        val fee = recipient?.minDmChatInitFee
+        val stated = fee?.inCurrency(rate.currency) ?: return preset
+        return if (preset != null && fee.isBelow(preset, stated)) preset else stated
+    }
 
     /**
      * The floor for a tip to [userId]. The fee buys the conversation, so only the tip that opens it
@@ -184,6 +210,39 @@ class TipPaymentDelegate @Inject constructor(
         source: AccountCluster,
         origin: TipOrigin,
         action: TipAction,
+    ): Result<ChatId?> =
+        transfer(userId, verifiedFiat, token, source, origin, action, beforeSubmit = {}, commit = {}, guarded = false)
+
+    /**
+     * [send] for a payment the caller must be able to call off and must not be kept waiting on.
+     * The recipient lookup is given [RESOLVE_TIMEOUT]. [beforeSubmit] runs after it and may itself
+     * suspend, so what it found can be stale by the time it returns: [commit] runs after it, with
+     * nothing suspending between [commit] and the transfer, and is where a caller confirms what it
+     * read. Throwing from either sends nothing. Success is reported as soon as the server takes the
+     * payment, with the balance and chat updates running behind it.
+     */
+    suspend fun sendGuarded(
+        userId: ID,
+        verifiedFiat: VerifiedFiat,
+        token: Token,
+        source: AccountCluster,
+        origin: TipOrigin,
+        action: TipAction,
+        commit: () -> Unit = {},
+        beforeSubmit: suspend () -> Unit,
+    ): Result<ChatId?> =
+        transfer(userId, verifiedFiat, token, source, origin, action, beforeSubmit, commit, guarded = true)
+
+    private suspend fun transfer(
+        userId: ID,
+        verifiedFiat: VerifiedFiat,
+        token: Token,
+        source: AccountCluster,
+        origin: TipOrigin,
+        action: TipAction,
+        beforeSubmit: suspend () -> Unit,
+        commit: () -> Unit,
+        guarded: Boolean,
     ): Result<ChatId?> {
         val canonicalChatId = chatCoordinator.generateChatId(userId = userId).getOrNull()
         val appMetadataBytes = buildTipDmPaymentMetadata(
@@ -192,25 +251,68 @@ class TipPaymentDelegate @Inject constructor(
             action = action,
         )
 
-        return resolverController.resolve(userId = userId)
-            .mapCatching { destination ->
-                transactionController.directTransfer(
-                    amount = verifiedFiat,
-                    token = token,
-                    source = source,
-                    destinationOwner = destination,
-                    appMetadata = appMetadataBytes,
-                ).getOrThrow()
-                tokenCoordinator.subtract(token, verifiedFiat.localFiat)
-                if (canonicalChatId != null) {
-                    chatCoordinator.loadMessages(canonicalChatId)
-                } else {
-                    // New conversation — server just created the DM chat.
-                    // Sync the feed so it appears in the contact list.
-                    chatCoordinator.refreshFeed()
-                }
-                canonicalChatId
-            }
+        val resolved = if (guarded) {
+            withTimeoutOrNull(RESOLVE_TIMEOUT) { resolverController.resolve(userId = userId) }
+                ?: return Result.failure(IllegalStateException("Recipient lookup timed out"))
+        } else {
+            resolverController.resolve(userId = userId)
+        }
+        var payer: ID? = null
+        val sent = resolved.mapCatching { destination ->
+            beforeSubmit()
+            // Nothing suspends from here to the transfer: what commit accepts is what is paid, and
+            // this is the account that pays.
+            commit()
+            payer = userManager.accountId
+            transactionController.directTransfer(
+                amount = verifiedFiat,
+                token = token,
+                source = source,
+                destinationOwner = destination,
+                appMetadata = appMetadataBytes,
+            ).getOrThrow()
+            canonicalChatId
+        }
+        if (sent.isFailure) return sent
+
+        // The money has moved: nothing from here may report the payment as failed.
+        if (guarded) {
+            scope.launch { settle(payer, token, verifiedFiat, canonicalChatId) }
+        } else {
+            settle(payer, token, verifiedFiat, canonicalChatId)
+        }
+        return sent
+    }
+
+    /**
+     * Debits the local balance and syncs the chat. Each only while [payer] is still signed in: the
+     * next account's balance and chats have nothing to do with this payment.
+     */
+    private suspend fun settle(payer: ID?, token: Token, verifiedFiat: VerifiedFiat, chatId: ChatId?) {
+        if (userManager.accountId == payer) {
+            bestEffort { tokenCoordinator.subtract(token, verifiedFiat.localFiat) }
+        }
+        if (userManager.accountId == payer) syncChat(chatId)
+    }
+
+    private suspend fun syncChat(chatId: ChatId?) = bestEffort {
+        if (chatId != null) {
+            chatCoordinator.loadMessages(chatId)
+        } else {
+            // New conversation — server just created the DM chat.
+            // Sync the feed so it appears in the contact list.
+            chatCoordinator.refreshFeed()
+        }
+    }
+
+    /** Runs a local update, throwing only when the caller itself has been cancelled. */
+    private suspend fun bestEffort(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            trace("local state after a payment failed to update - ${e.message}")
+        }
     }
 
     /**
@@ -268,6 +370,9 @@ class TipPaymentDelegate @Inject constructor(
     )
 
     companion object {
+        /** How long a payment that can be called off waits to find the recipient. */
+        private val RESOLVE_TIMEOUT = 10.seconds
+
         /** Fallback tip amounts (USD) used when the server provides no presets. */
         private val DEFAULT_USD_PRESETS = listOf(5.0, 10.0, 20.0)
 

@@ -1,5 +1,8 @@
 package com.flipcash.app.core.backup
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,7 +14,11 @@ class FirstMessagePushAskTest {
     private class MemoryPushPromptStore(var askDone: Boolean = false) : PushPromptStore {
         var denied: Long? = null
         var dismissed: Long? = null
-        override suspend fun firstMessageAskDone() = askDone
+        var readGate: CompletableDeferred<Unit>? = null
+        override suspend fun firstMessageAskDone(): Boolean {
+            readGate?.await()
+            return askDone
+        }
         override suspend fun markFirstMessageAskDone() { askDone = true }
         override suspend fun deniedAt() = denied
         override suspend fun setDeniedAt(time: Long) { denied = time }
@@ -105,6 +112,47 @@ class FirstMessagePushAskTest {
 
         assertFalse(ask.pending.value)
         assertFalse(ask.begin())
+    }
+
+    @Test
+    fun `B3 - a hold taken while the ask is being decided keeps it waiting`() = runTest {
+        val store = MemoryPushPromptStore()
+        val ask = FirstMessagePushAsk(store, allowsPushAsk = { true })
+        val screen = Any()
+        ask.messageAccepted()
+        val read = CompletableDeferred<Unit>()
+        store.readGate = read
+
+        val begun = async { ask.begin() }
+        runCurrent()
+        ask.setHeld(screen, true)
+        read.complete(Unit)
+        runCurrent()
+
+        assertFalse(begun.isCompleted)
+        assertTrue(ask.pending.value)
+        ask.setHeld(screen, false)
+        assertTrue(begun.await())
+    }
+
+    @Test
+    fun `B3 - a held ask reaches the OS only after every holder lets go`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+        val first = Any()
+        val second = Any()
+        ask.setHeld(first, true)
+        ask.setHeld(second, true)
+        ask.messageAccepted()
+
+        val begun = async { ask.begin() }
+        runCurrent()
+        ask.setHeld(first, false)
+        runCurrent()
+        assertFalse(begun.isCompleted)
+        assertTrue(ask.pending.value)
+
+        ask.setHeld(second, false)
+        assertTrue(begun.await())
     }
 
     @Test

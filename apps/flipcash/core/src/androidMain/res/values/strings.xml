@@ -2350,6 +2350,7 @@
     <string name="label_collectionFeeApprox">~%1$s</string>
     <!-- %1$s is the shortfall rounded up to the minor unit, e.g. "$2.04". -->
     <string name="title_collectionShortBy">You’re %1$s Short</string>
+    <string name="description_addMoreCashToSendInvite">Add more cash to send this invite</string>
     <!-- %1$s is the top-up, %2$s the collection's amount, e.g. "Add $5.00 and Pay $11.00". -->
     <string name="action_collectionAddAndPay">Add %1$s and Pay %2$s</string>
     <!-- Payment Details' last row, the sum of the amounts sold. -->
@@ -2435,4 +2436,20 @@
     <string name="label_publicGroupHostedBy">Hosted by</string>
     <string name="label_publicGroupHostedByName">Hosted by %1$s</string>
     <string name="action_publicGroupSeeChatters">See everyone chatting</string>
+    <string name="subtitle_mentionInviteNotInGroup">Not in this group yet</string>
+    <string name="subtitle_mentionInviteFee">%1$s to start a chat</string>
+    <string name="action_sendInvite">Send Invite</string>
+    <string name="action_viewInvite">View Invite</string>
+    <string name="error_mentionInviteNotSent">Couldn’t send invite. Try again.</string>
+    <string name="announce_mentionInviteSending">Sending invite.</string>
+    <string name="announce_mentionInviteSent">Invite sent.</string>
+    <string name="announce_mentionInvitePaymentUnknown">Payment status unknown. Check Activity for the result.</string>
+    <string name="announce_mentionInvitePaymentSent">Payment sent. Check the chat for the invite.</string>
+    <string name="title_mentionInvite">Send Invite to @%1$s?</string>
+    <string name="description_mentionInviteNotInGroup">They aren’t in this group yet</string>
+    <string name="action_swipeToInvite">Swipe to Invite</string>
+    <string name="title_mentionInvitePaymentUnknown">Payment Status Unknown</string>
+    <string name="description_mentionInvitePaymentUnknown">Check Activity for the result</string>
+    <string name="title_mentionInvitePaymentSent">Payment Sent</string>
+    <string name="description_mentionInvitePaymentSent">Check the chat for the invite</string>
 </resources>

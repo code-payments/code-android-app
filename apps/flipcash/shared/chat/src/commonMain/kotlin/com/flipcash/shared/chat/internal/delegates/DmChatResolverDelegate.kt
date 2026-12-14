@@ -8,6 +8,7 @@ import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.DmChatResolver
 import com.flipcash.shared.chat.FailedToGenerateChatIdException
+import com.flipcash.shared.chat.DmLookupUnavailableException
 import com.flipcash.shared.chat.NoDmChatInitializedException
 import com.flipcash.shared.chat.internal.ChatIdGenerator
 import com.getcode.opencode.model.core.ID
@@ -49,8 +50,16 @@ class DmChatResolverDelegate @Inject constructor(
     }
 
     override suspend fun getChatId(userId: ID): Result<ChatId> {
+        val available = memberDataSource.isAvailable
         val chatId = memberDataSource.getChatIdForUser(userId, ChatType.TIP_DM)
-            ?: return Result.failure(NoDmChatInitializedException(userId.hexEncodedString()))
-        return Result.success(chatId)
+        if (chatId != null) return Result.success(chatId)
+        // A missing store answers null too, and that is not the same as having no DM.
+        return Result.failure(
+            if (available && memberDataSource.isAvailable) {
+                NoDmChatInitializedException(userId.hexEncodedString())
+            } else {
+                DmLookupUnavailableException()
+            }
+        )
     }
 }
