@@ -37,6 +37,9 @@ interface AppearanceStore {
     /** Whether [save] has something to write: a draft differs from what is stored and none is running. */
     val canSave: StateFlow<Boolean>
 
+    /** Whether a [save] is writing, whoever asked for it. [preview] is ignored meanwhile. */
+    val saving: StateFlow<Boolean>
+
     /** Migrates, reads and publishes the stored settings, and returns them. Safe to call again. */
     suspend fun load(): AppearanceSettings
 

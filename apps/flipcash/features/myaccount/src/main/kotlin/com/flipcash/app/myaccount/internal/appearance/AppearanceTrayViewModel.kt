@@ -9,10 +9,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -36,13 +38,19 @@ internal class AppearanceTrayViewModel @Inject constructor(
     /** One event per successful [save], for the tray to close on. A tray already gone misses it. */
     val saved: SharedFlow<Unit> = _saved.asSharedFlow()
 
-    private val _controlsEnabled = MutableStateFlow(true)
+    /** Set from a [save] until it fails, or until the tray it closes has stopped collecting [saved]. */
+    private val closing = MutableStateFlow(false)
 
     /**
-     * Whether the tray takes picks. Off from a [save] until it fails, or until the tray it closes has
-     * stopped collecting [saved], so no pick can be made that the write would drop.
+     * Whether the tray takes picks. Off while this tray is on its way down after a [save], and while
+     * the store is writing for any tray, so no pick can be made that the write would drop.
      */
-    val controlsEnabled: StateFlow<Boolean> = _controlsEnabled.asStateFlow()
+    val controlsEnabled: StateFlow<Boolean> =
+        combine(closing, store.saving) { closing, saving -> !closing && !saving }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, takesPicks())
+
+    /** Read from the sources, so a tap can't get in before [controlsEnabled] catches up. */
+    private fun takesPicks() = !closing.value && !store.saving.value
 
     init {
         // Safe to call again; covers a tray opened before anything else has read the store.
@@ -54,21 +62,21 @@ internal class AppearanceTrayViewModel @Inject constructor(
     fun setDeviceColors(enabled: Boolean) = pick { it.copy(deviceColors = enabled) }
 
     private fun pick(change: (AppearanceSettings) -> AppearanceSettings) {
-        if (!_controlsEnabled.value) return
+        if (!takesPicks()) return
         store.settings.value?.let { store.preview(change(it)) }
     }
 
     fun discard() = store.discard()
 
     fun save() {
-        if (!_controlsEnabled.value) return
-        _controlsEnabled.value = false
+        if (!takesPicks()) return
+        closing.value = true
         viewModelScope.launch {
             if (store.save()) {
                 _saved.emit(Unit)
                 _saved.subscriptionCount.first { it == 0 }
             }
-            _controlsEnabled.value = true
+            closing.value = false
         }
     }
 }

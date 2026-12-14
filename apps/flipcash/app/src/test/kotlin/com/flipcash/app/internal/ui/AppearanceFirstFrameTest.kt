@@ -37,6 +37,7 @@ internal class FakeAppearanceStore(initial: AppearanceSettings? = null) : Appear
     }
 
     override val canSave = MutableStateFlow(false)
+    override val saving = MutableStateFlow(false)
 
     override fun preview(draft: AppearanceSettings) {
         settings.value = draft

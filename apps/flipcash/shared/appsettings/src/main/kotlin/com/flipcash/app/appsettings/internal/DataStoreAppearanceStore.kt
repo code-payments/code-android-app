@@ -65,17 +65,20 @@ internal class DataStoreAppearanceStore(
 
     /** Null when nothing differs from [stored], except while a save is running. */
     private var draft: AppearanceSettings? = null
-    private var saving = false
+    private var writing = false
 
     /** [discard] was called during a save, so the draft goes when the save finishes. */
     private var discarded = false
 
     private val shown = MutableStateFlow<AppearanceSettings?>(null)
     private val savable = MutableStateFlow(false)
+    private val inFlight = MutableStateFlow(false)
 
     override val settings: StateFlow<AppearanceSettings?> = shown.asStateFlow()
 
     override val canSave: StateFlow<Boolean> = savable.asStateFlow()
+
+    override val saving: StateFlow<Boolean> = inFlight.asStateFlow()
 
     override suspend fun load(): AppearanceSettings = mutex.withLock {
         shown.value ?: migrateAndRead().also {
@@ -90,7 +93,7 @@ internal class DataStoreAppearanceStore(
         synchronized(lock) {
             val current = stored ?: return
             // The write already has its target; a later pick would be neither saved nor kept.
-            if (saving) return
+            if (writing) return
             this.draft = draft.takeIf { it != current }
             discarded = false
             publish()
@@ -99,7 +102,7 @@ internal class DataStoreAppearanceStore(
 
     override fun discard() {
         synchronized(lock) {
-            if (saving) discarded = true else draft = null
+            if (writing) discarded = true else draft = null
             publish()
         }
     }
@@ -107,8 +110,8 @@ internal class DataStoreAppearanceStore(
     override suspend fun save(): Boolean {
         val target = synchronized(lock) {
             val pending = draft
-            if (saving || pending == null) return false
-            saving = true
+            if (writing || pending == null) return false
+            writing = true
             discarded = false
             publish()
             pending
@@ -147,7 +150,7 @@ internal class DataStoreAppearanceStore(
             // One step, so [shown] goes from the draft to the same stored value and never back.
             synchronized(lock) {
                 written?.let { stored = it }
-                saving = false
+                writing = false
                 draft = if (discarded) null else draft?.takeIf { it != stored }
                 discarded = false
                 publish()
@@ -160,7 +163,8 @@ internal class DataStoreAppearanceStore(
     /** Call holding [lock]. */
     private fun publish() {
         shown.value = draft ?: stored
-        savable.value = !saving && draft != null
+        savable.value = !writing && draft != null
+        inFlight.value = writing
     }
 
     /** A failure costs the splash its theme, and must not cost the load or the write theirs. */

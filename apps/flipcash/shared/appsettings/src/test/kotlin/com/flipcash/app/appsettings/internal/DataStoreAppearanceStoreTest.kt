@@ -509,8 +509,10 @@ class DataStoreAppearanceStoreTest {
             launch.store.discard()
             if (latePick) launch.store.preview(committed.copy(deviceColors = false))
             assertEquals(draft, launch.store.settings.value, "the draft was dropped mid-write")
+            assertTrue(launch.store.saving.value, "the write is not published")
 
             assertEquals(!writeFails, saving.await())
+            assertFalse(launch.store.saving.value)
             assertEquals(if (writeFails) committed else draft, launch.store.settings.value)
             assertFalse(launch.store.canSave.value)
             launch.close()

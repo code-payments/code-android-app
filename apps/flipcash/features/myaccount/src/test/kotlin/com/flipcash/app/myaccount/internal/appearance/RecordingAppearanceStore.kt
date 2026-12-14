@@ -12,13 +12,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 internal class RecordingAppearanceStore : AppearanceStore {
     override val settings = MutableStateFlow<AppearanceSettings?>(AppearanceSettings())
     override val canSave = MutableStateFlow(false)
+    override val saving = MutableStateFlow(false)
     var saveSucceeds = true
     var write: CompletableDeferred<Boolean>? = null
     val previews = mutableListOf<AppearanceSettings>()
     var saves = 0
     var discards = 0
     private var stored = AppearanceSettings()
-    private var saving = false
     private var discarded = false
 
     override suspend fun load(): AppearanceSettings = AppearanceSettings()
@@ -31,16 +31,16 @@ internal class RecordingAppearanceStore : AppearanceStore {
 
     override fun discard() {
         discards++
-        if (saving) discarded = true else revert()
+        if (saving.value) discarded = true else revert()
     }
 
     override suspend fun save(): Boolean {
         saves++
-        saving = true
+        saving.value = true
         discarded = false
         canSave.value = false
         val saved = write?.await() ?: saveSucceeds
-        saving = false
+        saving.value = false
         if (saved) stored = settings.value ?: stored
         canSave.value = !saved
         if (discarded) revert()

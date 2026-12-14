@@ -97,6 +97,41 @@ class AppearanceTrayViewModelTest {
     }
 
     @Test
+    fun `a tray from a new Settings entry takes no pick during a Save, and recovers when it lands`() =
+        assertNewEntryWaitsForTheWrite(writeSucceeds = true)
+
+    @Test
+    fun `a tray from a new Settings entry takes no pick during a Save, and recovers when it fails`() =
+        assertNewEntryWaitsForTheWrite(writeSucceeds = false)
+
+    private fun assertNewEntryWaitsForTheWrite(writeSucceeds: Boolean) = runTest(dispatcher) {
+        val write = CompletableDeferred<Boolean>().also { store.write = it }
+        val first = AppearanceTrayViewModel(store)
+        val tray = present(first)
+        first.selectTheme(AppearanceOverride.Dark)
+        first.save()
+        tray.cancel()
+        first.discard()
+
+        // Settings was popped, so the next entry builds its own view model over the same store.
+        val next = AppearanceTrayViewModel(store)
+        present(next)
+
+        assertFalse(next.controlsEnabled.value, "controls on while the store ignores picks")
+        next.selectTheme(AppearanceOverride.Light)
+        next.setDeviceColors(false)
+        next.save()
+        assertEquals(1, store.previews.size)
+        assertEquals(1, store.saves)
+
+        write.complete(writeSucceeds)
+
+        assertTrue(next.controlsEnabled.value, "controls stayed off after the write")
+        next.selectTheme(AppearanceOverride.Light)
+        assertEquals(2, store.previews.size)
+    }
+
+    @Test
     fun `a Save that finishes with no tray collecting leaves the controls on`() = runTest(dispatcher) {
         val viewModel = AppearanceTrayViewModel(store)
         viewModel.selectTheme(AppearanceOverride.Dark)
