@@ -420,8 +420,10 @@ internal class DefaultStartChattingPayer @Inject constructor(
     ): Result<Token> {
         var balances = withTimeoutOrNull(BALANCE_TIMEOUT) { tokenCoordinator.tokenBalances.first() }
             ?: return Result.failure(StartChattingPayer.NotSubmitted())
-        // Empty before the first sync is unknown, not zero: fetch it before calling it short.
-        if (!tokenCoordinator.hasBalance() && tokenCoordinator.syncState.value != TokenSyncState.Synced) {
+        // Empty before the first sync, or after one that could not read an account holding money,
+        // is unknown, not zero: fetch it before calling it short.
+        val unknown = tokenCoordinator.syncState.value != TokenSyncState.Synced || tokenCoordinator.hasUnreadFunds()
+        if (!tokenCoordinator.hasBalance() && unknown) {
             val synced = withTimeoutOrNull(PRICING_TIMEOUT) { tokenCoordinator.refresh() } == true
             if (!synced) return Result.failure(StartChattingPayer.NotSubmitted())
             balances = withTimeoutOrNull(BALANCE_TIMEOUT) { tokenCoordinator.tokenBalances.first() }
@@ -429,6 +431,8 @@ internal class DefaultStartChattingPayer @Inject constructor(
         }
         // An empty wallet has no token to select, so waiting for one would never end.
         if (!tokenCoordinator.hasBalance()) {
+            // Money the fetch still could not read is not a shortfall: nothing is known to be missing.
+            if (tokenCoordinator.hasUnreadFunds()) return Result.failure(StartChattingPayer.NotSubmitted())
             if (onShortfall != null) {
                 onShortfall(fee.pricedIn(exchange.preferredRate) ?: fee)
             } else {

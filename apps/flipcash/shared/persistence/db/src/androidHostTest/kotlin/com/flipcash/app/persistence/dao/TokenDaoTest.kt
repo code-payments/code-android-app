@@ -212,4 +212,35 @@ class TokenDaoTest {
         assertTrue(dao.getAll().isEmpty())
         assertTrue(dao.getAllBalances().isEmpty())
     }
+
+    @Test
+    fun `upsertTokensWithBalancesIf turned away leaves the token and its balance as they were`() = runTest {
+        dao.upsertTokens(makeToken(address = "mint_kept", name = "Kept"))
+        dao.upsertBalances(makeValuation(tokenAddress = "mint_kept", balanceQuarks = 7_000_000L))
+
+        // Replacing the token row on its own would delete the balance with it.
+        dao.upsertTokensWithBalancesIf(
+            tokens = listOf(makeToken(address = "mint_kept", name = "Late")),
+            balances = listOf(makeValuation(tokenAddress = "mint_kept", balanceQuarks = 0L)),
+            stillWanted = { false },
+        )
+
+        assertEquals("Kept", dao.getByMint("mint_kept")?.name)
+        assertEquals(7_000_000L, dao.getBalance("mint_kept")?.balanceQuarks)
+    }
+
+    @Test
+    fun `upsertTokensWithBalancesIf let through replaces the token and its balance`() = runTest {
+        dao.upsertTokens(makeToken(address = "mint_next", name = "Before"))
+        dao.upsertBalances(makeValuation(tokenAddress = "mint_next", balanceQuarks = 1L))
+
+        dao.upsertTokensWithBalancesIf(
+            tokens = listOf(makeToken(address = "mint_next", name = "After")),
+            balances = listOf(makeValuation(tokenAddress = "mint_next", balanceQuarks = 7_000_000L)),
+            stillWanted = { true },
+        )
+
+        assertEquals("After", dao.getByMint("mint_next")?.name)
+        assertEquals(7_000_000L, dao.getBalance("mint_next")?.balanceQuarks)
+    }
 }

@@ -83,6 +83,9 @@ kotlin {
             implementation(project(":apps:flipcash:shared:analytics:test-fixtures"))
             // CollectionFundingVectorsTest renders the vectors' English from the real string resources.
             implementation(libs.robolectric)
+            // TokenCoordinatorAccountSwitchTest reads the Room rows of two accounts' databases.
+            implementation(project(":apps:flipcash:shared:persistence:db"))
+            implementation(libs.androidx.room.runtime)
         }
     }
 }
