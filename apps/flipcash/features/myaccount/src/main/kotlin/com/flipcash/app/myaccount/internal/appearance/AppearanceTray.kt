@@ -1,5 +1,6 @@
 package com.flipcash.app.myaccount.internal.appearance
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -140,8 +141,9 @@ internal fun AppearanceTrayCard(
 /**
  * System, Light and Dark as a Material 3 Expressive connected button group: equal widths, one
  * selected, each segment a radio button to accessibility. Neutral colours, the ones
- * `CodeSegmentedControl` uses, not the accent. A press keeps the segment's resting shape, so the
- * ripple is the only press feedback: no morph and no scale.
+ * `CodeSegmentedControl` uses, not the accent. The selected segment also has an `action` outline,
+ * white in dark and black in light. A press keeps the segment's resting shape, so the ripple is the
+ * only press feedback: no morph and no scale.
  *
  * At large text sizes a third of a narrow tray can't fit "System" at full size (verify saw "Syst…" at
  * 200%), so each label sits on a slim inset and steps its size down only as far as it must to be
@@ -168,6 +170,7 @@ internal fun AppearanceThemePicker(
         checkedContainerColor = CodeTheme.colors.fillControl,
         checkedContentColor = CodeTheme.colors.textMain,
     )
+    val selectedBorder = BorderStroke(CodeTheme.dimens.border, CodeTheme.colors.action)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -196,6 +199,7 @@ internal fun AppearanceThemePicker(
                     .semantics { role = Role.RadioButton },
                 shapes = shapes,
                 colors = colors,
+                border = selectedBorder.takeIf { checked },
                 contentPadding = contentPadding,
             ) {
                 Text(
