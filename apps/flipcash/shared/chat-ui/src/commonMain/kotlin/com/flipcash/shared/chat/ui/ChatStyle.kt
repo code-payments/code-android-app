@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.accentRoles
 
 /**
  * The chat transcript's look, iOS chat v2's `ChatStyle`: bubble shape and type, sender colours, row
@@ -60,20 +61,31 @@ object ChatStyle {
     val mutedTextAlpha: Float
         @Composable get() = if (CodeTheme.colors.isDark) 0.6f else 0.7f
 
-    /** A bubble's fill for its sender. */
+    /** A bubble's fill for its sender: the accent role `sentFill` for the viewer's own. */
     @Composable
-    fun fill(isFromSelf: Boolean): Color = with(CodeTheme.colors.chat) {
-        if (isFromSelf) outgoingBubble.background else incomingBubble.background
-    }
+    fun fill(isFromSelf: Boolean): Color =
+        if (isFromSelf) CodeTheme.accentRoles.sentFill else CodeTheme.colors.chat.incomingBubble.background
 
-    /** Body text on a sender's bubble. */
+    /** Body text and links on a sender's bubble: the accent role `sentText` for the viewer's own. */
     @Composable
     fun text(isFromSelf: Boolean): Color =
-        if (isFromSelf) CodeTheme.colors.chat.sentText else CodeTheme.colors.textMain
+        if (isFromSelf) CodeTheme.accentRoles.sentText else CodeTheme.colors.textMain
 
-    /** Muted text on a sender's bubble: a tombstone, a quote's snippet, the "Edited" marker. */
+    /**
+     * Muted text on a sender's bubble: a tombstone and the "Edited" marker. The accent role
+     * `sentMuted` for the viewer's own, drawn as given.
+     */
     @Composable
-    fun mutedText(isFromSelf: Boolean): Color = text(isFromSelf).copy(alpha = mutedTextAlpha)
+    fun mutedText(isFromSelf: Boolean): Color =
+        if (isFromSelf) CodeTheme.accentRoles.sentMuted else text(false).copy(alpha = mutedTextAlpha)
+
+    /**
+     * The ground of a mention pill or a quote panel inside a sender's bubble: the accent role
+     * `sentInset` for the viewer's own, [MentionPill.fill] of the body ink otherwise.
+     */
+    @Composable
+    fun inset(isFromSelf: Boolean): Color =
+        if (isFromSelf) CodeTheme.accentRoles.sentInset else MentionPill.fill(ink = text(false))
 
     // endregion
 

@@ -17,7 +17,7 @@ import androidx.compose.ui.platform.testTag
 import com.flipcash.app.core.AppRoute
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.rememberDynamicAccent
+import com.getcode.theme.accentRoles
 import com.getcode.ui.components.CircularIconButtonDefaults
 import com.getcode.ui.components.TabTopAppBar
 
@@ -25,7 +25,7 @@ import com.getcode.ui.components.TabTopAppBar
  * The Money tab's pinned bar (node 13729:744): the viewer's avatar at the end, which opens You. The
  * large "Money" title is the list's first row (WalletScreenContent), so it scrolls away while the
  * avatar stays. The Groups tab's bar is the same row, so switching tabs leaves the avatar centred
- * where Add was: a 44dp ring in the wallpaper accent Add fills with, a gap, then the 36dp photo,
+ * where Add was: a 44dp ring in the accent Add fills with, a gap, then the 36dp photo,
  * matching Add's 44dp solid circle and iOS's 44pt bar slot.
  *
  * @param onProfileLongClick What a long press on the avatar does. The shell has no You tab, so the
@@ -38,11 +38,8 @@ internal fun MoneyTitleBar(
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     onProfileLongClick: (() -> Unit)? = null,
 ) {
-    // The Groups tab's + (ChatsAddAction) fills with this accent and fallback.
-    val (accent, _) = rememberDynamicAccent(
-        fallbackAccent = CodeTheme.colors.badgeFocus,
-        fallbackOnAccent = CodeTheme.colors.onAction,
-    )
+    // The Groups tab's + (ChatsAddAction) fills with this colour.
+    val accent = CodeTheme.accentRoles.container
     val ring = CodeTheme.dimens.thickBorder
     TabTopAppBar(
         actions = {

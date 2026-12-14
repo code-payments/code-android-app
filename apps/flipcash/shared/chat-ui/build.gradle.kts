@@ -59,6 +59,11 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.mockk)
         }
+        // Amber's and washed's tones only, kept once in :ui:theme; each directory holds one file.
+        getByName("androidHostTest").kotlin.srcDirs(
+            rootProject.file("ui/theme/src/commonTest/kotlin/com/getcode/theme/fixtures/amber"),
+            rootProject.file("ui/theme/src/commonTest/kotlin/com/getcode/theme/fixtures/washed"),
+        )
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))
             implementation(libs.bundles.unit.testing)

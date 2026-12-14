@@ -2,7 +2,10 @@ package com.flipcash.app.featureflags.internal
 
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.test.core.app.ApplicationProvider
 import com.flipcash.app.featureflags.FeatureFlag
@@ -10,8 +13,11 @@ import com.flipcash.app.featureflags.isShownInLabs
 import com.flipcash.libs.coroutines.TestDispatcherProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -21,6 +27,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -176,6 +183,47 @@ class InternalFeatureFlagControllerTest {
         debugOnlyFlags.forEach { flag ->
             assertTrue(controller.get(flag), "${flag.key} get")
             assertTrue(controller.observe(flag).value, "${flag.key} observe")
+        }
+    }
+
+    // The retired Labs Appearance option stays on disk until the appearance migration takes it.
+    private val legacyAppearanceKey = stringPreferencesKey("appearance_override_option")
+
+    private suspend fun seedBetaFlags(key: Preferences.Key<String>, value: String) {
+        val job = Job()
+        PreferenceDataStoreFactory.create(
+            scope = CoroutineScope(dispatcher + job),
+            produceFile = { context.preferencesDataStoreFile("beta-flags") },
+        ).edit { it[key] = value }
+        job.cancelAndJoin()
+    }
+
+    @Test
+    fun `launch, turning Beta off and logout leave an unmigrated appearance override in place`() =
+        runTest(dispatcher) {
+            seedBetaFlags(legacyAppearanceKey, "Dark")
+            File(context.noBackupFilesDir, "beta-flags-initialized").createNewFile()
+
+            val controller = controller()
+            controller.disableBetaFeatures()
+            controller.reset()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("Dark", controller.readLegacyAppearanceOverride())
+            controller.removeLegacyAppearanceOverride()
+            assertNull(controller.readLegacyAppearanceOverride())
+        }
+
+    @Test
+    fun `an override restored from a backup is never read`() {
+        // A queued dispatcher, so the clear has not run when the read is asked for.
+        val queued = StandardTestDispatcher()
+        runTest(queued) {
+            seedBetaFlags(legacyAppearanceKey, "Dark")
+
+            val controller = InternalFeatureFlagController(context, TestDispatcherProvider(queued), true)
+
+            assertNull(controller.readLegacyAppearanceOverride())
         }
     }
 }

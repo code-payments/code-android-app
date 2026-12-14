@@ -668,7 +668,7 @@ private fun TextBubble(
                         if (handles.isEmpty()) {
                             Modifier
                         } else {
-                            val pillFill = MentionPill.fill(ink = ChatStyle.text(isFromSelf))
+                            val pillFill = ChatStyle.inset(isFromSelf)
                             Modifier.drawBehind { bodyLayout?.let { drawMentionPills(it, handles, pillFill) } }
                         }
                     ),
@@ -692,11 +692,15 @@ private fun TextBubble(
                             ChatQuotePanel(
                                 quote = quote,
                                 ink = ChatStyle.text(isFromSelf),
-                                lightName = quote.lightNameColor(),
-                                darkName = quote.darkNameColor(
-                                    ink = ChatStyle.text(isFromSelf),
-                                    bubble = ChatStyle.fill(isFromSelf),
-                                ),
+                                // The viewer's own bubble takes every panel colour from the accent
+                                // roles and the author's palette; a received one keeps its own path.
+                                lightName = if (isFromSelf) null else quote.lightNameColor(),
+                                darkName = if (isFromSelf) {
+                                    null
+                                } else {
+                                    quote.darkNameColor(ink = ChatStyle.text(false), bubble = ChatStyle.fill(false))
+                                },
+                                inks = if (isFromSelf) quote.sentQuoteInks() else null,
                                 onClick = onQuoteClick,
                                 onLongClick = onQuoteLongClick,
                                 onDoubleClick = onQuoteDoubleClick,

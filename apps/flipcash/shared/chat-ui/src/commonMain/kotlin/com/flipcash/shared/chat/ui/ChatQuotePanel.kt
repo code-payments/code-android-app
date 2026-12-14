@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,11 +68,19 @@ fun ChatQuotePanel(
      * sink into a sent bubble's blue. Only the name takes it; the rule keeps the raw stop.
      */
     darkName: Color? = null,
+    /**
+     * Every colour of a panel inside the viewer's own sent bubble, drawn as given. Null for a panel
+     * anywhere else, which keeps [ink], [lightName] and [darkName].
+     */
+    inks: QuoteInks? = null,
 ) {
     val accent = quote.accent ?: CodeTheme.colors.tertiary
     val adapted = lightName?.takeIf { !CodeTheme.colors.isDark }
-    val name = adapted ?: darkName?.takeIf { CodeTheme.colors.isDark } ?: quote.nameAccent ?: accent
-    val rule = adapted ?: accent
+    val name = inks?.name ?: adapted ?: darkName?.takeIf { CodeTheme.colors.isDark } ?: quote.nameAccent ?: accent
+    val rule = inks?.rule ?: adapted ?: accent
+    val snippetColor = inks?.snippet ?: ink.copy(alpha = ChatStyle.mutedTextAlpha)
+    val amountColor = inks?.amount ?: ink.copy(alpha = QuotePanelDefaults.amountAlpha)
+    val tokenColor = inks?.token ?: ink.copy(alpha = QuotePanelDefaults.tokenAlpha)
     val photo = (quote.snippet as? ChatQuoteSnippet.Photo)?.takeIf { !it.redacted }
 
     Row(
@@ -82,7 +91,7 @@ fun ChatQuotePanel(
             .addIf(ground != null) { Modifier.background(ground!!) }
             // A tonal step from the bubble rather than the author's hue: the name carries who it is,
             // and the same inset under a mention keeps the bubble's insets one family.
-            .background(MentionPill.fill(ink))
+            .background(inks?.inset ?: MentionPill.fill(ink))
             // Long-press comes down with the tap: the panel sits inside the bubble, so a press
             // it takes for its own target is a press the row behind it never sees.
             .addIf(onClick != null || onLongClick != null) {
@@ -132,7 +141,7 @@ fun ChatQuotePanel(
                     // quote's snippet. The theme's secondary is a blue-grey, a second hue on a sent
                     // bubble's blue.
                     style = CodeTheme.typography.caption,
-                    color = ink.copy(alpha = ChatStyle.mutedTextAlpha),
+                    color = snippetColor,
                     maxLines = QuotePanelDefaults.snippetMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -143,7 +152,7 @@ fun ChatQuotePanel(
                         stringResource(Res.string.label_chat_media_photo),
                     ),
                     style = CodeTheme.typography.caption,
-                    color = ink.copy(alpha = ChatStyle.mutedTextAlpha),
+                    color = snippetColor,
                     maxLines = QuotePanelDefaults.snippetMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -157,13 +166,13 @@ fun ChatQuotePanel(
                         Text(
                             text = cashInDisplayCurrency(snippet.amount, snippet.settledUsd).formatted(),
                             style = CodeTheme.typography.caption,
-                            color = ink.copy(alpha = QuotePanelDefaults.amountAlpha),
+                            color = amountColor,
                             maxLines = 1,
                         )
                         Text(
                             text = snippet.tokenName,
                             style = CodeTheme.typography.caption,
-                            color = ink.copy(alpha = QuotePanelDefaults.tokenAlpha),
+                            color = tokenColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -179,6 +188,22 @@ fun ChatQuotePanel(
         }
     }
 }
+
+/**
+ * The colours of a [ChatQuotePanel] inside the viewer's own sent bubble. [inset], [snippet], [amount]
+ * and [token] are the accent roles `sentInset`, `quoteSnippet`, `quoteAmount` and `quoteToken`.
+ * [name] and [rule] are the author's own palette stops made readable on the panel's real ground, so
+ * each author keeps their colour whatever the bubble is.
+ */
+@Immutable
+data class QuoteInks(
+    val inset: Color,
+    val snippet: Color,
+    val amount: Color,
+    val token: Color,
+    val name: Color,
+    val rule: Color,
+)
 
 /**
  * The panel's measurements. Its typography and its accent come from iOS; its shape and its padding

@@ -65,7 +65,7 @@ import com.getcode.opencode.model.financial.Fiat
 import com.flipcash.shared.common.ui.amount.AmountChip
 import com.flipcash.shared.common.ui.amount.AmountChipDefaults
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.rememberDynamicAccent
+import com.getcode.theme.accentRoles
 import com.getcode.theme.extraSmall
 import com.getcode.ui.components.AppBarDefaults
 import com.getcode.ui.components.AppBarWithTitle
@@ -138,7 +138,7 @@ internal fun NewGroupFormContent(
 ) {
     val keyboard = rememberKeyboardController()
     // Group Money's form (frames 1-04, 1-05) asks only for a name: no "(Required)", no footnote, and
-    // a Create filled with the wallpaper accent once the name is in.
+    // a Create filled with the accent once the name is in.
     val groupMoney = LocalNavBarShell.current == NavBarShell.GroupMoney
 
     // A private group's form opens on its name with the keyboard up; the public form keeps its own.
@@ -165,7 +165,6 @@ internal fun NewGroupFormContent(
                     isLoading = state.processingState.loading,
                     isSuccess = state.processingState.success,
                     onClick = onCreate,
-                    blueFallback = groupMoney,
                 )
             },
         )
@@ -230,14 +229,14 @@ internal fun NewGroupFormContent(
 /**
  * The Create capsule in the nav bar — node 10127:118237.
  *
- * Painted with the filled primary, as the currency creator's bill step paints its Next capsule.
+ * Painted as the currency creator's bill step paints its Next capsule.
  *
  * Unlike Next, Create commits over the network, so the capsule reports progress and success in place
  * of its label. The label stays in the layout while that happens — the pill would otherwise shrink
  * to the width of a spinner and jump back.
  *
- * The enabled capsule takes the wallpaper accent. [blueFallback] (Group Money's Create, frame 1-05,
- * node 13729:552) swaps the below-API-31 fallback from the theme's secondary to its blue.
+ * The enabled capsule takes the accent text pair (Group Money's Create, frame 1-05, node 13729:552):
+ * the label is text, so it reads against the fill at text contrast. Disabled stays neutral.
  */
 @Composable
 private fun CreateAction(
@@ -245,23 +244,19 @@ private fun CreateAction(
     isLoading: Boolean,
     isSuccess: Boolean,
     onClick: () -> Unit,
-    blueFallback: Boolean = false,
 ) {
-    val (accent, onAccent) = rememberDynamicAccent(
-        fallbackAccent = if (blueFallback) CodeTheme.colors.badgeFocus else CodeTheme.colors.secondary,
-        fallbackOnAccent = CodeTheme.colors.onAction,
-    )
+    val roles = CodeTheme.accentRoles
 
     val clickable = enabled && !isLoading && !isSuccess
     // An incomplete draft dims the capsule rather than removing it: it is the only thing on screen
     // that says the form has an end, so it stays visible while it is inert.
     val container = when {
         !enabled -> CodeTheme.colors.fillControl
-        else -> accent
+        else -> roles.textContainer
     }
     val content = when {
         !enabled -> CodeTheme.colors.textMuted()
-        else -> onAccent
+        else -> roles.textContent
     }
 
     Box(

@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -12,6 +16,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.flipcash.app.bill.customization.Event
 import com.flipcash.app.bill.customization.LocalBillPlaygroundController
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.myaccount.internal.appearance.AppearanceTray
 import com.flipcash.app.myaccount.internal.settings.SettingsScreen
 import com.flipcash.app.myaccount.internal.settings.SettingsViewModel
 import com.flipcash.app.updates.LocalAppUpdater
@@ -40,33 +45,49 @@ fun SettingsScreen() {
 
     val listState = rememberLazyListState()
     val hazeState = rememberHazeState()
+    // The Appearance row opens a tray over Settings rather than pushing a screen, as on iOS.
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
 
-    // The list runs under the app bar and blurs into it (TopScrollEdge), as iOS's soft scroll edge
-    // does, rather than stopping at the bar's bottom edge.
-    CodeScaffold(
-        barPlacement = ScaffoldBarPlacement.Overlay,
-        topBar = {
-            AppBarWithTitle(
-                title = {
-                    AppBarDefaults.Title(
-                        text = stringResource(R.string.title_settings),
-                    )
-                },
-                titleAlignment = Alignment.CenterHorizontally,
-                leftIcon = { AppBarDefaults.UpNavigation { navigator.pop() } },
-            )
-        },
-    ) { barPadding ->
-        val topPadding = barPadding.calculateTopPadding()
-        Box(modifier = Modifier.fillMaxSize()) {
-            SettingsScreen(
-                viewModel = viewModel,
-                listState = listState,
-                topPadding = topPadding,
-                hazeState = hazeState,
-            )
-            TopScrollEdge(hazeState = hazeState, listState = listState, height = topPadding)
+    // The tray is a layer over the scaffold, so both share one full-size parent.
+    Box(modifier = Modifier.fillMaxSize()) {
+        // The list runs under the app bar and blurs into it (TopScrollEdge), as iOS's soft scroll edge
+        // does, rather than stopping at the bar's bottom edge.
+        CodeScaffold(
+            barPlacement = ScaffoldBarPlacement.Overlay,
+            topBar = {
+                AppBarWithTitle(
+                    title = {
+                        AppBarDefaults.Title(
+                            text = stringResource(R.string.title_settings),
+                        )
+                    },
+                    titleAlignment = Alignment.CenterHorizontally,
+                    leftIcon = { AppBarDefaults.UpNavigation { navigator.pop() } },
+                )
+            },
+        ) { barPadding ->
+            val topPadding = barPadding.calculateTopPadding()
+            Box(modifier = Modifier.fillMaxSize()) {
+                SettingsScreen(
+                    viewModel = viewModel,
+                    listState = listState,
+                    topPadding = topPadding,
+                    hazeState = hazeState,
+                )
+                TopScrollEdge(hazeState = hazeState, listState = listState, height = topPadding)
+            }
         }
+
+        if (showAppearance) {
+            AppearanceTray(onDismiss = { showAppearance = false })
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.eventFlow
+            .filterIsInstance<SettingsViewModel.Event.OpenAppearance>()
+            .onEach { showAppearance = true }
+            .launchIn(this)
     }
 
     LaunchedEffect(viewModel) {

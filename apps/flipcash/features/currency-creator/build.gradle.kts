@@ -25,6 +25,7 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(libs.bundles.unit.testing)
+    testImplementation(libs.bundles.compose.ui.testing)
     testImplementation(project(":apps:flipcash:shared:analytics:test-fixtures"))
     testImplementation(project(":ui:resources:test-fixtures"))
 }

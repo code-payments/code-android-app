@@ -78,6 +78,7 @@ import com.flipcash.core.resources.action_addReaction
 import com.flipcash.shared.chat.reactions.ReactionPill
 import com.flipcash.shared.chat.reactions.ReactionSettler
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.accentRoles
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.util.resources.icons.CentralIcon
 import kotlinx.coroutines.CoroutineScope
@@ -667,7 +668,7 @@ private fun ReactionPillChip(
     val fill by animateColorAsState(
         targetValue = when {
             paidAndReacted -> CodeTheme.colors.reactionBoost.copy(alpha = 0.10f)
-            pill.selfReacted -> CodeTheme.colors.chat.accentTint
+            pill.selfReacted -> CodeTheme.accentRoles.pillFill
             else -> CodeTheme.colors.chat.pillFill
         },
         animationSpec = ChatAnimations.reactionChangeColor,
@@ -679,7 +680,7 @@ private fun ReactionPillChip(
         label = "pill border",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (boost != null) CodeTheme.colors.reactionBoost else CodeTheme.colors.chat.accentRing,
+        targetValue = if (boost != null) CodeTheme.colors.reactionBoost else CodeTheme.accentRoles.pillRing,
         animationSpec = ChatAnimations.reactionChangeColor,
         label = "pill border color",
     )
@@ -765,7 +766,7 @@ private fun ReactionPillChip(
                     style = countStyle,
                     color = when {
                         paidAndReacted -> ChatStyle.boostCount
-                        pill.selfReacted -> CodeTheme.colors.chat.accent
+                        pill.selfReacted -> CodeTheme.accentRoles.pillCount
                         else -> CodeTheme.colors.chat.secondaryText
                     },
                 )

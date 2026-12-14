@@ -16,6 +16,22 @@ val BrandIndicator = Color(0xFF31BB00)
 // iOS unreadIndicator: the fill of a notification dot.
 val UnreadDot = Color(0xFF0A84FF)
 val BadgeFocus = Color(0xFF0A84FF)
+
+// The fixed blue accent set (AccentRoles.Blue): drawn with device colours off, before API 31 and
+// when a wallpaper palette can't be used. The corrected values sit beside the shipped `chat.*`
+// tokens instead of replacing them.
+/** The pinned light blue: glyph buttons, rings. */
+internal val AccentBlueLight = Color(0xFF007AFF)
+/** The pinned dark blue: glyph buttons, rings, the dark text button. */
+internal val AccentBlueDark = Color(0xFF0A84FF)
+/** The light text button's fill and the light own-pill count, deep enough for a white label. */
+internal val AccentBlueLightDeep = Color(0xFF0062CC)
+/** The dark own-pill count, lifted to read on its tint. */
+internal val AccentBlueDarkPillCount = Color(0xFF409CFF)
+/** The dark text button's label and the light sent-bubble ink. */
+internal val AccentBlueInk = Color(0xFF001A40)
+/** The dark sent-bubble ink. */
+internal val AccentBlueDarkSentText = Color(0xFFE0F0FF)
 val BrandSlideToConfirm = Color(0xFF11142A)
 val BrandToggleUncheckedTrackColor = Color(0xFF201D2F)
 

@@ -19,6 +19,7 @@ import com.flipcash.app.featureflags.FeatureTrack
 import com.flipcash.app.featureflags.title
 import com.flipcash.app.myaccount.internal.settings.AccessKey
 import com.flipcash.app.myaccount.internal.settings.AccountInfo
+import com.flipcash.app.myaccount.internal.settings.Appearance
 import com.flipcash.app.myaccount.internal.settings.BetaFlags
 import com.flipcash.app.myaccount.internal.settings.Blocklist
 import com.flipcash.app.myaccount.internal.settings.CreateCurrency
@@ -91,7 +92,7 @@ class SettingsViewModelTest {
             listOf(
                 AccessKey, RequireBiometrics,
                 Blocklist,
-                BetaFlags, DeviceLogs, NotificationStatus,
+                Appearance, BetaFlags, DeviceLogs, NotificationStatus,
                 LogOut, DeleteAccount,
             ),
             state.items(),
@@ -100,14 +101,14 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `advanced lists every row in the iOS order with link a desktop under application logs`() {
+    fun `advanced lists every row in the iOS order with appearance first and link a desktop under application logs`() {
         val state = SettingsViewModel.State().after(
             SettingsViewModel.Event.OnBetaFeaturesUnlocked(true, manual = true),
             SettingsViewModel.Event.OnFeatureFlagsUpdated(listOf(BetaFeature(FeatureFlag.LinkDesktop, enabled = true))),
         )
         val advanced = state.sections.single { it.title == R.string.title_advancedFeatures }
         assertEquals(
-            listOf(BetaFlags, DeviceLogs, LinkDesktop, NotificationStatus, SwitchAccount),
+            listOf(Appearance, BetaFlags, DeviceLogs, LinkDesktop, NotificationStatus, SwitchAccount),
             advanced.items,
         )
     }
@@ -200,6 +201,7 @@ class SettingsViewModelTest {
             SettingsViewModel.Event.OnAccessKeyClicked,
             SettingsViewModel.Event.OnLogOutClicked,
             SettingsViewModel.Event.OnDeleteAccountClicked,
+            SettingsViewModel.Event.OpenAppearance,
         ).forEach { assertEquals(state, reduce(it)(state)) }
     }
 
