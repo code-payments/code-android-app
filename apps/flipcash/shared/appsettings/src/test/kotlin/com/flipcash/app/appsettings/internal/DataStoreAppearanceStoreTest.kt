@@ -21,13 +21,16 @@ import com.flipcash.app.featureflags.NoOpFeatureFlagController
 import com.flipcash.app.featureflags.inject.FeatureFlagModule
 import com.flipcash.libs.coroutines.TestDispatcherProvider
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -69,11 +72,23 @@ class DataStoreAppearanceStoreTest {
 
     private fun launchStore(
         flags: FeatureFlagController = NoOpFeatureFlagController,
+        on: CoroutineDispatcher = dispatcher,
         syncNightMode: (AppearanceOverride) -> Unit = {},
     ): Launch {
         val job = Job().also { jobs += it }
-        val store = DataStoreAppearanceStore(flags, CoroutineScope(dispatcher + job), syncNightMode, { file })
+        val store = DataStoreAppearanceStore(flags, CoroutineScope(on + job), syncNightMode, { file })
         return Launch(store, job)
+    }
+
+    /** A pick in the tray followed by Save. */
+    private suspend fun AppearanceStore.setTheme(theme: AppearanceOverride) {
+        preview(load().copy(theme = theme))
+        save()
+    }
+
+    private suspend fun AppearanceStore.setDeviceColors(enabled: Boolean) {
+        preview(load().copy(deviceColors = enabled))
+        save()
     }
 
     private fun controller(
@@ -295,6 +310,210 @@ class DataStoreAppearanceStoreTest {
 
     // endregion
 
+    // region draft, Save and discard
+
+    @Test
+    fun `a preview is shown but neither written nor recorded, and discard drops it`() = runTest(dispatcher) {
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(syncNightMode = { recorded += it })
+        val committed = launch.store.load()
+
+        for (draft in listOf(
+            committed.copy(theme = AppearanceOverride.Light),
+            committed.copy(theme = AppearanceOverride.Dark),
+            committed.copy(theme = AppearanceOverride.Dark, deviceColors = false),
+        )) {
+            launch.store.preview(draft)
+            assertEquals(draft, launch.store.settings.value)
+        }
+        launch.store.discard()
+
+        assertEquals(committed, launch.store.settings.value)
+        assertFalse(launch.store.canSave.value)
+        assertEquals(listOf(AppearanceOverride.System), recorded)
+        launch.close()
+        assertTrue(preferences(file).asMap().keys.none { it == THEME || it == DEVICE_COLORS })
+    }
+
+    @Test
+    fun `Save is on only while the draft differs from what is stored`() = runTest(dispatcher) {
+        val launch = launchStore()
+        val committed = launch.store.load()
+        assertFalse(launch.store.canSave.value)
+
+        for (change in listOf(committed.copy(theme = AppearanceOverride.Dark), committed.copy(deviceColors = false))) {
+            launch.store.preview(change)
+            assertTrue(launch.store.canSave.value, "$change")
+            launch.store.preview(committed)
+            assertFalse(launch.store.canSave.value, "picked back from $change")
+        }
+        assertFalse(launch.store.save(), "there was nothing to write")
+        launch.close()
+    }
+
+    @Test
+    fun `a preview before the load is ignored`() = runTest(dispatcher) {
+        val launch = launchStore()
+
+        launch.store.preview(AppearanceSettings(AppearanceOverride.Dark))
+
+        assertNull(launch.store.settings.value)
+        assertFalse(launch.store.canSave.value)
+        launch.close()
+    }
+
+    @Test
+    fun `an unsaved draft is not there for the next process, and leaves the migration pending`() = runTest(dispatcher) {
+        seedLabsOption("Dark")
+        val flags = controller()
+        val failing = launchStore(object : FeatureFlagController by flags {
+            override suspend fun readLegacyAppearanceOverride(): String? = throw IOException("disk")
+        })
+        failing.store.preview(failing.store.load().copy(theme = AppearanceOverride.Light))
+        failing.close()
+
+        val relaunched = launchStore(flags)
+        assertEquals(AppearanceOverride.Dark, relaunched.store.load().theme)
+        relaunched.close()
+    }
+
+    @Test
+    fun `a Save writes only what changed`() = runTest(dispatcher) {
+        seed(file) { it[THEME] = "Sepia" }
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(syncNightMode = { recorded += it })
+
+        launch.store.setDeviceColors(false)
+        launch.close()
+
+        assertEquals("Sepia", preferences(file)[THEME])
+        assertEquals(listOf(AppearanceOverride.System), recorded)
+    }
+
+    @Test
+    fun `one Save of both settings records the theme once and never shows an older value`() = runTest(dispatcher) {
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(syncNightMode = { recorded += it })
+        val target = AppearanceSettings(AppearanceOverride.Dark, deviceColors = false)
+        launch.store.load()
+        launch.store.preview(target)
+        val shown = mutableListOf<AppearanceSettings?>()
+        backgroundScope.launch { launch.store.settings.collect { shown += it } }
+
+        assertTrue(launch.store.save())
+
+        assertEquals(listOf<AppearanceSettings?>(target), shown)
+        assertFalse(launch.store.canSave.value)
+        assertEquals(listOf(AppearanceOverride.System, AppearanceOverride.Dark), recorded)
+        launch.close()
+        val stored = preferences(file)
+        assertEquals("Dark", stored[THEME])
+        assertEquals(false, stored[DEVICE_COLORS])
+    }
+
+    @Test
+    fun `while a save runs Save is off and a second tap writes nothing more`() {
+        val queued = StandardTestDispatcher()
+        runTest(queued) {
+            val recorded = mutableListOf<AppearanceOverride>()
+            val launch = launchStore(on = queued, syncNightMode = { recorded += it })
+            launch.store.preview(launch.store.load().copy(theme = AppearanceOverride.Dark))
+
+            val first = async(start = CoroutineStart.UNDISPATCHED) { launch.store.save() }
+            assertFalse(launch.store.canSave.value)
+            assertFalse(launch.store.save(), "the second tap started a write")
+
+            assertTrue(first.await())
+            assertEquals(listOf(AppearanceOverride.System, AppearanceOverride.Dark), recorded)
+            launch.close()
+        }
+    }
+
+    @Test
+    fun `a pick made while a save runs is still a draft afterwards`() {
+        val queued = StandardTestDispatcher()
+        runTest(queued) {
+            val launch = launchStore(on = queued)
+            val committed = launch.store.load()
+            launch.store.preview(committed.copy(theme = AppearanceOverride.Dark))
+
+            val saving = async(start = CoroutineStart.UNDISPATCHED) { launch.store.save() }
+            launch.store.preview(committed)
+
+            assertTrue(saving.await())
+            assertEquals(committed, launch.store.settings.value)
+            assertTrue(launch.store.canSave.value)
+            launch.close()
+        }
+    }
+
+    @Test
+    fun `a failed write keeps the draft for a retry and records nothing`() = runTest(dispatcher) {
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(syncNightMode = { recorded += it })
+        val draft = launch.store.load().copy(theme = AppearanceOverride.Dark)
+        launch.store.preview(draft)
+        val blocker = File("${file.path}.tmp").apply { mkdirs() }
+
+        assertFalse(launch.store.save())
+
+        assertEquals(draft, launch.store.settings.value)
+        assertTrue(launch.store.canSave.value)
+        assertEquals(listOf(AppearanceOverride.System), recorded)
+
+        blocker.deleteRecursively()
+        assertTrue(launch.store.save())
+        assertEquals(listOf(AppearanceOverride.System, AppearanceOverride.Dark), recorded)
+        launch.close()
+        assertEquals("Dark", preferences(file)[THEME])
+    }
+
+    @Test
+    fun `a tray torn down during a write ends on the new values`() = discardDuringSave(writeFails = false)
+
+    @Test
+    fun `a tray torn down during a failing write ends on the old values`() = discardDuringSave(writeFails = true)
+
+    private fun discardDuringSave(writeFails: Boolean) {
+        val queued = StandardTestDispatcher()
+        runTest(queued) {
+            val launch = launchStore(on = queued)
+            val committed = launch.store.load()
+            val draft = committed.copy(theme = AppearanceOverride.Dark)
+            launch.store.preview(draft)
+            if (writeFails) File("${file.path}.tmp").mkdirs()
+
+            val saving = async(start = CoroutineStart.UNDISPATCHED) { launch.store.save() }
+            launch.store.discard()
+            assertEquals(draft, launch.store.settings.value, "the draft was dropped mid-write")
+
+            assertEquals(!writeFails, saving.await())
+            assertEquals(if (writeFails) committed else draft, launch.store.settings.value)
+            assertFalse(launch.store.canSave.value)
+            launch.close()
+        }
+    }
+
+    @Test
+    fun `a save outlives the caller that asked for it`() {
+        val queued = StandardTestDispatcher()
+        runTest(queued) {
+            val launch = launchStore(on = queued)
+            launch.store.preview(launch.store.load().copy(theme = AppearanceOverride.Dark))
+
+            val caller = async(start = CoroutineStart.UNDISPATCHED) { launch.store.save() }
+            caller.cancel()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(AppearanceOverride.Dark, launch.store.settings.value?.theme)
+            assertFalse(launch.store.canSave.value)
+            launch.close()
+            assertEquals("Dark", preferences(file)[THEME])
+        }
+    }
+
+    // endregion
+
     // region app night mode, which the launch splash is drawn in
 
     @Test
@@ -356,8 +575,10 @@ class DataStoreAppearanceStoreTest {
         File("${file.path}.tmp").mkdirs()
 
         launch.store.setTheme(AppearanceOverride.Dark)
+        assertTrue(launch.store.canSave.value, "the write did not fail")
+        launch.store.discard()
 
-        assertEquals(AppearanceOverride.System, launch.store.settings.value?.theme, "the write did not fail")
+        assertEquals(AppearanceOverride.System, launch.store.settings.value?.theme)
         assertEquals(listOf(AppearanceOverride.System), recorded)
         launch.close()
     }

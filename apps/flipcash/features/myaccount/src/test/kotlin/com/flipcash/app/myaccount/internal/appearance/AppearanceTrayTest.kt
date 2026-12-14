@@ -12,6 +12,8 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -37,9 +39,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The Appearance tray (spec T9, C2): System, Light and Dark as one single-select group that applies
- * a pick at once and leaves the tray open; the preview and the "Use device colors" switch only
- * where the device has wallpaper colours.
+ * The Appearance tray's card (spec T9, T13, C2): System, Light and Dark as one single-select group
+ * that reports a pick and leaves the tray open, the preview and the "Use device colors" switch only
+ * where the device has wallpaper colours, and Save below them.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -52,6 +54,8 @@ class AppearanceTrayTest {
     private val picks = mutableListOf<AppearanceOverride>()
     private val switches = mutableListOf<Boolean>()
     private var closes = 0
+    private var saves = 0
+    private var canSave by mutableStateOf(false)
 
     private fun show(
         theme: AppearanceOverride = AppearanceOverride.System,
@@ -68,6 +72,8 @@ class AppearanceTrayTest {
                     deviceColorsSupported = deviceColorsSupported,
                     onThemeSelected = { picks += it; selected = it },
                     onDeviceColorsChanged = { switches += it; colors = it },
+                    canSave = canSave,
+                    onSave = { saves++ },
                     onClose = { closes++ },
                 )
             }
@@ -87,12 +93,44 @@ class AppearanceTrayTest {
     private val off = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off)
 
     @Test
-    fun `the tray is titled Appearance with no save action`() {
+    fun `the tray is titled Appearance with a Save below the controls`() {
         show()
 
         // The header may cross-fade a copy of its title, so ask for at least one.
         composeRule.onAllNodesWithText("Appearance").onFirst().assertIsDisplayed()
-        composeRule.onNodeWithText("Save").assertDoesNotExist()
+        val save = composeRule.onNodeWithTag(AppearanceSaveTag).assertIsDisplayed().fetchSemanticsNode()
+        val lowest = composeRule.onNodeWithTag(AppearanceDeviceColorsTag).fetchSemanticsNode()
+        assertTrue(save.boundsInRoot.top >= lowest.boundsInRoot.bottom, "Save is not below the switch")
+        composeRule.onNodeWithText("Save").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Save is off until there is something to save`() {
+        show()
+
+        composeRule.onNodeWithTag(AppearanceSaveTag).assertIsNotEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, saves)
+
+        canSave = true
+        composeRule.onNodeWithTag(AppearanceSaveTag).assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, saves)
+        assertEquals(0, closes, "the card closes only when its host says so")
+    }
+
+    /** M8: at 200% text the card still ends in a whole, reachable Save. */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 2f)
+    fun `at 200 percent text on a short phone Save is still on screen`() {
+        canSave = true
+        show()
+
+        composeRule.onNodeWithTag(AppearanceSaveTag).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, saves)
     }
 
     @Test
@@ -156,7 +194,7 @@ class AppearanceTrayTest {
     }
 
     @Test
-    fun `a pick applies at once and the tray stays open`() {
+    fun `a pick is reported at once and the tray stays open`() {
         show()
 
         segment("Dark").performClick()
@@ -164,6 +202,7 @@ class AppearanceTrayTest {
 
         assertEquals(listOf(AppearanceOverride.Dark), picks)
         assertEquals(0, closes)
+        assertEquals(0, saves)
         segment("Dark").assert(on)
         segment("System").assert(off)
         composeRule.onNodeWithTag(AppearanceThemePickerTag).assertIsDisplayed()

@@ -14,7 +14,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -426,7 +425,7 @@ internal fun StoredAppTheme(content: @Composable () -> Unit) {
     val stored by LocalAppearanceStore.current.settings.collectAsStateWithLifecycle()
     val appearance = stored ?: AppearanceSettings()
     AppTheme(
-        darkTheme = resolveAppIsDark(appearance.theme, isSystemInDarkTheme()),
+        darkTheme = resolveAppIsDark(appearance.theme, isOsInDarkTheme()),
         deviceColors = appearance.deviceColors,
         content = content,
     )

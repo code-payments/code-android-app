@@ -14,12 +14,15 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.activity.compose.LocalActivity
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +45,7 @@ import com.getcode.navigation.scenes.rememberInWindowSheetState
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.DeviceColors
 import com.getcode.theme.accentRoles
+import com.getcode.ui.components.tray.TrayAction
 import com.getcode.ui.components.tray.TrayPage
 import com.getcode.ui.components.tray.TrayStack
 import com.getcode.ui.components.tray.rememberTrayFlow
@@ -50,13 +54,15 @@ import com.getcode.ui.theme.CodeToggleSwitch
 internal const val AppearanceThemePickerTag = "appearance-theme-picker"
 internal const val AppearancePreviewTag = "appearance-preview"
 internal const val AppearanceDeviceColorsTag = "appearance-device-colors"
+internal const val AppearanceSaveTag = "appearance-save"
 
 /**
  * The Appearance tray, presented in place over whatever opened it. It takes no navigation
  * arguments, so any screen with a row for it can host it; [onDismiss] runs once the tray is down.
  *
- * A pick applies at once and the tray stays open, so the result shows behind it; the X, a scrim tap
- * or a drag closes it.
+ * A pick previews at once across the app and the tray stays open, so the result shows behind it.
+ * Save stores it and closes the tray. Leaving any other way (the X, a scrim tap, a drag, Back, or
+ * the host taking the tray down) drops it.
  */
 @Composable
 internal fun AppearanceTray(
@@ -65,7 +71,17 @@ internal fun AppearanceTray(
 ) {
     val stored by viewModel.settings.collectAsStateWithLifecycle()
     val settings = stored ?: AppearanceSettings()
+    val canSave by viewModel.canSave.collectAsStateWithLifecycle()
     val sheet = rememberInWindowSheetState()
+    val activity = LocalActivity.current
+    // Leaving composition is every way the tray goes down. A recreated activity composes it again,
+    // and keeps the draft.
+    DisposableEffect(viewModel) {
+        onDispose { if (activity?.isChangingConfigurations != true) viewModel.discard() }
+    }
+    LaunchedEffect(viewModel, sheet) {
+        viewModel.saved.collect { sheet.dismiss() }
+    }
     InWindowTraySheet(state = sheet, onDismissRequest = onDismiss) {
         AppearanceTrayCard(
             theme = settings.theme,
@@ -73,6 +89,8 @@ internal fun AppearanceTray(
             deviceColorsSupported = DeviceColors.isSupported,
             onThemeSelected = viewModel::selectTheme,
             onDeviceColorsChanged = viewModel::setDeviceColors,
+            canSave = canSave,
+            onSave = viewModel::save,
             // The X closes the way a drag or the scrim does; onDismiss runs once it has settled.
             onClose = { sheet.dismiss() },
         )
@@ -83,8 +101,9 @@ private enum class AppearanceStep { Only }
 
 /**
  * The tray card: "Appearance" level with the X, the theme picker, and on API 31+ the preview and the
- * "Use device colors" switch. No actions and no subtitle. [deviceColorsSupported] is
- * [DeviceColors.isSupported] in the app; below it the preview and switch are not composed.
+ * "Use device colors" switch, over a full-width Save that is off until [canSave]. No subtitle.
+ * [deviceColorsSupported] is [DeviceColors.isSupported] in the app; below it the preview and switch
+ * are not composed.
  */
 @Composable
 internal fun AppearanceTrayCard(
@@ -93,14 +112,17 @@ internal fun AppearanceTrayCard(
     deviceColorsSupported: Boolean,
     onThemeSelected: (AppearanceOverride) -> Unit,
     onDeviceColorsChanged: (Boolean) -> Unit,
+    canSave: Boolean,
+    onSave: () -> Unit,
     onClose: () -> Unit,
 ) {
     val title = stringResource(R.string.title_appearance)
+    val save = stringResource(R.string.action_save)
     val flow = rememberTrayFlow(AppearanceStep.Only)
     TrayStack(
         flow = flow,
         onClose = onClose,
-        actions = { emptyList() },
+        actions = { listOf(TrayAction(title = save, enabled = canSave, testTag = AppearanceSaveTag, onClick = onSave)) },
         headerTitle = { title },
     ) {
         TrayPage(title = null) {

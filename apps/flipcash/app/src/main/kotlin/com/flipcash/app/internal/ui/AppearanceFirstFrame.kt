@@ -30,7 +30,7 @@ internal fun ComponentActivity.showInStoredAppearance(
         }
     })
     lifecycleScope.launch {
-        val isDark = resolveAppIsDark(store.load().theme, systemIsDark)
+        val isDark = resolveAppIsDark(store.load().theme, osIsDark)
         applySystemBarsAppearance(lightStatusBarIcons = isDark)
         systemBarIcons.appIsDark = isDark
         showContent()

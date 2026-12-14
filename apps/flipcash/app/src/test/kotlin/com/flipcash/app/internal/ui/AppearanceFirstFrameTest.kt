@@ -1,5 +1,6 @@
 package com.flipcash.app.internal.ui
 
+import android.content.res.Configuration
 import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -30,13 +31,15 @@ internal class FakeAppearanceStore(initial: AppearanceSettings? = null) : Appear
     override suspend fun load(): AppearanceSettings =
         settings.value ?: onDisk.await().also { settings.value = it }
 
-    override suspend fun setTheme(theme: AppearanceOverride) {
-        settings.value = load().copy(theme = theme)
+    override val canSave = MutableStateFlow(false)
+
+    override fun preview(draft: AppearanceSettings) {
+        settings.value = draft
     }
 
-    override suspend fun setDeviceColors(enabled: Boolean) {
-        settings.value = load().copy(deviceColors = enabled)
-    }
+    override fun discard() = Unit
+
+    override suspend fun save(): Boolean = false
 }
 
 /**
@@ -46,6 +49,25 @@ internal class FakeAppearanceStore(initial: AppearanceSettings? = null) : Appear
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34], qualifiers = "night")
 class AppearanceFirstFrameTest {
+
+    @Test
+    fun `under System the first frame takes the system's dark, not the activity's cleared override`() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val activity = controller.get()
+        // A stored Light that the system has not dropped yet: the activity is light, the system dark.
+        val light = Configuration(activity.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO
+        }
+        controller.configurationChange(light)
+        val store = FakeAppearanceStore(AppearanceSettings(AppearanceOverride.System))
+        val bars = SystemBarIconsState(appIsDark = false)
+
+        controller.get().showInStoredAppearance(store, bars) {}
+        controller.visible()
+        settle()
+
+        assertTrue(bars.appIsDark, "System drew the activity's light over a dark system")
+    }
 
     @Test
     fun `the first frame waits for the stored appearance, over a system in the other one`() {

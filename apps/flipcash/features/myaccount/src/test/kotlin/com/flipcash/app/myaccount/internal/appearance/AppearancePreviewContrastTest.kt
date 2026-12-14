@@ -56,6 +56,8 @@ class AppearancePreviewContrastTest {
                     deviceColorsSupported = true,
                     onThemeSelected = {},
                     onDeviceColorsChanged = {},
+                    canSave = false,
+                    onSave = {},
                     onClose = {},
                 )
             }

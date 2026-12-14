@@ -1,15 +1,24 @@
 package com.flipcash.app.internal.ui
 
+import android.content.ComponentCallbacks
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.os.Bundle
 import android.os.Looper
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import com.flipcash.app.appsettings.AppearanceOverride
 import com.flipcash.app.appsettings.AppearanceSettings
@@ -89,7 +98,7 @@ class FollowSystemAppearanceTest {
         activity.setContent {
             CompositionLocalProvider(LocalSystemBarIcons provides bars) {
                 // What App composes with no theme stored.
-                AppTheme(darkTheme = resolveAppIsDark(null, isSystemInDarkTheme()), deviceColors = true) {}
+                AppTheme(darkTheme = resolveAppIsDark(null, isOsInDarkTheme()), deviceColors = true) {}
             }
         }
         settle()
@@ -140,12 +149,12 @@ class FollowSystemAppearanceTest {
     }
 
     @Test
-    @Config(sdk = [34], qualifiers = "night")
-    fun `clearing a stored Dark under a light system turns light in place, then tracks the system`() {
-        // A stored Dark is the app's night mode, so the launch configuration is dark whatever the
-        // system is. Clearing it is what brings the system's configuration back.
+    @Config(sdk = [32, 36]) // APIs with an app night mode.
+    fun `under the app's Dark a System preview draws the light system at once`() {
         val controller = launchLikeMainActivity()
         val activity = controller.get()
+        // A stored Dark is the app's night mode: the activity is dark, the system is not.
+        controller.setActivityNight(dark = true)
         val store = FakeAppearanceStore(AppearanceSettings(AppearanceOverride.Dark))
         var composition: Any? = null
         var dark: Boolean? = null
@@ -163,18 +172,61 @@ class FollowSystemAppearanceTest {
         settle()
         val before = assertNotNull(composition)
 
-        store.settings.value = AppearanceSettings(AppearanceOverride.System)
+        store.preview(AppearanceSettings(AppearanceOverride.System))
         settle()
-        assertEquals(true, dark, "System drew light before the system's configuration arrived")
+        assertEquals(false, dark, "System drew the app's Dark, not the light system")
+        assertFalse(activity.osIsDark)
 
+        store.preview(AppearanceSettings(AppearanceOverride.Dark))
+        settle()
+        assertEquals(true, dark)
+
+        store.preview(AppearanceSettings(AppearanceOverride.System))
+        settle()
+        assertEquals(false, dark)
+
+        // The override cleared: the activity follows the system again.
         controller.switchSystemTo(dark = false)
-        assertEquals(false, dark, "System stayed on the cleared Dark")
-
+        assertEquals(false, dark)
         controller.switchSystemTo(dark = true)
         assertEquals(true, dark, "System did not follow a later switch of the system's")
 
         assertSame(activity, controller.get(), "the activity was recreated")
         assertSame(before, composition, "the composition was rebuilt rather than recomposed")
+    }
+
+    @Test
+    @Config(sdk = [32, 36])
+    fun `a change the window context reports is read again, and the listener goes with the reader`() {
+        // Robolectric updates a window context's resources but never calls its listeners, so the
+        // test keeps them and calls them itself.
+        val controller = launchLikeMainActivity()
+        val activity = controller.get()
+        val listeners = mutableListOf<ComponentCallbacks>()
+        val context = object : ContextWrapper(activity) {
+            override fun getApplicationContext(): Context = ListenerRecorder(activity.applicationContext, listeners)
+        }
+        var reading by mutableStateOf(true)
+        var dark: Boolean? = null
+        activity.setContent {
+            CompositionLocalProvider(LocalContext provides context) {
+                if (reading) dark = isOsInDarkTheme()
+            }
+        }
+        settle()
+        assertEquals(false, dark)
+
+        // The system alone: the activity's configuration stays as the app's night mode holds it.
+        for (night in listOf(true, false)) {
+            RuntimeEnvironment.setQualifiers(if (night) "+night" else "+notnight")
+            listeners.single().onConfigurationChanged(Configuration())
+            settle()
+            assertEquals(night, dark)
+        }
+
+        reading = false
+        settle()
+        assertTrue(listeners.isEmpty(), "the listener outlived its reader")
     }
 
     @Test
@@ -250,6 +302,27 @@ class FollowSystemAppearanceTest {
 
     private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 
+    private class ListenerRecorder(
+        base: Context,
+        private val listeners: MutableList<ComponentCallbacks>,
+    ) : ContextWrapper(base) {
+        override fun getApplicationContext(): Context = this
+
+        override fun createDisplayContext(display: Display): Context =
+            ListenerRecorder(super.createDisplayContext(display), listeners)
+
+        override fun createWindowContext(type: Int, options: Bundle?): Context =
+            ListenerRecorder(super.createWindowContext(type, options), listeners)
+
+        override fun registerComponentCallbacks(callback: ComponentCallbacks) {
+            listeners += callback
+        }
+
+        override fun unregisterComponentCallbacks(callback: ComponentCallbacks) {
+            listeners -= callback
+        }
+    }
+
     /** A started activity that handles exactly the configuration changes MainActivity declares. */
     private fun launchLikeMainActivity(): ActivityController<ComponentActivity> {
         val app = RuntimeEnvironment.getApplication()
@@ -266,6 +339,12 @@ class FollowSystemAppearanceTest {
     private fun ActivityController<ComponentActivity>.switchSystemToDark() = switchSystemTo(dark = true)
 
     private fun ActivityController<ComponentActivity>.switchSystemTo(dark: Boolean) {
+        RuntimeEnvironment.setQualifiers(if (dark) "+night" else "+notnight")
+        setActivityNight(dark)
+    }
+
+    /** Changes the activity's configuration alone, as the app's night mode does. */
+    private fun ActivityController<ComponentActivity>.setActivityNight(dark: Boolean) {
         val night = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
         val configuration = Configuration(get().resources.configuration).apply {
             uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night

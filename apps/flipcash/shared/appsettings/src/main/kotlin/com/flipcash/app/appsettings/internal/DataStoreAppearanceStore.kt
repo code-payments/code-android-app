@@ -1,7 +1,6 @@
 package com.flipcash.app.appsettings.internal
 
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
-import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -15,6 +14,7 @@ import com.flipcash.app.featureflags.FeatureFlagController
 import com.getcode.utils.trace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,16 +27,17 @@ import java.io.IOException
 /**
  * [AppearanceStore] over its own preferences file. [produceFile] must point outside cloud backup.
  *
- * [settings] is assigned on the dispatcher that called [load], so a caller on the main thread sees
- * the first value and [load] returning in the same main-thread step.
+ * [settings] is first assigned on the dispatcher that called [load], so a caller on the main thread
+ * sees the first value and [load] returning in the same main-thread step. A save runs in [scope].
  *
  * [syncNightMode] is given the stored theme at the first load and after each change to it that was
- * written. A file that could not be read says nothing about the stored theme, so it isn't called.
- * The same goes for the first load over a corrupt file that was replaced with an empty one.
+ * written, never a draft. A file that could not be read says nothing about the stored theme, so it
+ * isn't called. The same goes for the first load over a corrupt file that was replaced with an empty
+ * one.
  */
 internal class DataStoreAppearanceStore(
     private val featureFlags: FeatureFlagController,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val syncNightMode: (AppearanceOverride) -> Unit,
     produceFile: () -> File,
 ) : AppearanceStore {
@@ -55,58 +56,110 @@ internal class DataStoreAppearanceStore(
         produceFile = produceFile,
     )
 
-    /** Orders the load and the writes, so [settings] always ends on the last write. */
+    /** Orders the load, the writes and the night-mode records. */
     private val mutex = Mutex()
 
-    private val state = MutableStateFlow<AppearanceSettings?>(null)
+    /** Guards the fields below, which [preview] and [discard] change from outside the mutex. */
+    private val lock = Any()
+    private var stored: AppearanceSettings? = null
 
-    override val settings: StateFlow<AppearanceSettings?> = state.asStateFlow()
+    /** Null when nothing differs from [stored], except while a save is running. */
+    private var draft: AppearanceSettings? = null
+    private var saving = false
+
+    /** [discard] was called during a save, so the draft goes when the save finishes. */
+    private var discarded = false
+
+    private val shown = MutableStateFlow<AppearanceSettings?>(null)
+    private val savable = MutableStateFlow(false)
+
+    override val settings: StateFlow<AppearanceSettings?> = shown.asStateFlow()
+
+    override val canSave: StateFlow<Boolean> = savable.asStateFlow()
 
     override suspend fun load(): AppearanceSettings = mutex.withLock {
-        state.value ?: migrateAndRead().also { state.value = it }
-    }
-
-    override suspend fun setTheme(theme: AppearanceOverride) {
-        load()
-        mutex.withLock {
-            // Picking what is already shown changes nothing, so an unknown stored value is left alone.
-            if (state.value?.theme == theme) return
-            val written = write { prefs ->
-                if (theme == AppearanceOverride.System) {
-                    prefs.remove(THEME)
-                } else {
-                    prefs[THEME] = theme.name
-                }
-                // The user has now chosen, so a migration still pending must not replace it.
-                prefs[THEME_MIGRATED] = true
-            }
-            if (written) recordNightMode(theme)
-        }
-    }
-
-    override suspend fun setDeviceColors(enabled: Boolean) {
-        load()
-        mutex.withLock {
-            if (state.value?.deviceColors == enabled) return
-            write { prefs ->
-                // On is the default, which is never written.
-                if (enabled) {
-                    prefs.remove(DEVICE_COLORS)
-                } else {
-                    prefs[DEVICE_COLORS] = false
-                }
+        shown.value ?: migrateAndRead().also {
+            synchronized(lock) {
+                stored = it
+                publish()
             }
         }
     }
 
-    private suspend fun write(change: (MutablePreferences) -> Unit): Boolean =
+    override fun preview(draft: AppearanceSettings) {
+        synchronized(lock) {
+            val current = stored ?: return
+            this.draft = draft.takeIf { saving || it != current }
+            discarded = false
+            publish()
+        }
+    }
+
+    override fun discard() {
+        synchronized(lock) {
+            if (saving) discarded = true else draft = null
+            publish()
+        }
+    }
+
+    override suspend fun save(): Boolean {
+        val target = synchronized(lock) {
+            val pending = draft
+            if (saving || pending == null) return false
+            saving = true
+            discarded = false
+            publish()
+            pending
+        }
+        // In the store's scope, so whoever asked going away doesn't cancel the write.
+        return scope.async { commit(target) }.await()
+    }
+
+    private suspend fun commit(target: AppearanceSettings): Boolean = mutex.withLock {
+        val before = checkNotNull(synchronized(lock) { stored })
+        val themeChanged = target.theme != before.theme
+        var written: AppearanceSettings? = null
         try {
-            state.value = dataStore.edit(change).toSettings()
-            true
+            written = dataStore.edit { prefs ->
+                if (themeChanged) {
+                    if (target.theme == AppearanceOverride.System) {
+                        prefs.remove(THEME)
+                    } else {
+                        prefs[THEME] = target.theme.name
+                    }
+                    // The user has now chosen, so a migration still pending must not replace it.
+                    prefs[THEME_MIGRATED] = true
+                }
+                if (target.deviceColors != before.deviceColors) {
+                    // On is the default, which is never written.
+                    if (target.deviceColors) {
+                        prefs.remove(DEVICE_COLORS)
+                    } else {
+                        prefs[DEVICE_COLORS] = false
+                    }
+                }
+            }.toSettings()
         } catch (error: IOException) {
             trace("Couldn't write the appearance preferences", error = error)
-            false
+        } finally {
+            // One step, so [shown] goes from the draft to the same stored value and never back.
+            synchronized(lock) {
+                written?.let { stored = it }
+                saving = false
+                draft = if (discarded) null else draft?.takeIf { it != stored }
+                discarded = false
+                publish()
+            }
         }
+        if (written != null && themeChanged) recordNightMode(target.theme)
+        written != null
+    }
+
+    /** Call holding [lock]. */
+    private fun publish() {
+        shown.value = draft ?: stored
+        savable.value = !saving && draft != null
+    }
 
     /** A failure costs the splash its theme, and must not cost the load or the write theirs. */
     private fun recordNightMode(theme: AppearanceOverride) {

@@ -20,22 +20,40 @@ data class AppearanceSettings(
 /**
  * Stores [AppearanceSettings] in the app's `appearance` preferences, outside cloud backup.
  *
+ * A change is made as a draft: [preview] shows it everywhere without storing it, and then [save]
+ * writes it or [discard] drops it. The draft is held in memory only.
+ *
  * [load] migrates the retired Labs override once, reads the file, then publishes the first value
  * to [settings]; the first frame waits for it. A failed read publishes the defaults, so the wait
  * always ends.
  */
 interface AppearanceStore {
-    /** The stored settings: null until [load] has returned, then never null again. */
+    /**
+     * The settings to draw: the draft while there is one, else the stored ones. Null until [load]
+     * has returned, then never null again.
+     */
     val settings: StateFlow<AppearanceSettings?>
+
+    /** Whether [save] has something to write: a draft differs from what is stored and none is running. */
+    val canSave: StateFlow<Boolean>
 
     /** Migrates, reads and publishes the stored settings, and returns them. Safe to call again. */
     suspend fun load(): AppearanceSettings
 
-    /** Stores [theme]; returns once it is written. */
-    suspend fun setTheme(theme: AppearanceOverride)
+    /** Shows [draft] without storing it. Ignored before [load] has returned. */
+    fun preview(draft: AppearanceSettings)
 
-    /** Stores the "Use device colors" choice; returns once it is written. */
-    suspend fun setDeviceColors(enabled: Boolean)
+    /**
+     * Drops the draft. A save already running is not cancelled, and the draft stays shown until it
+     * finishes; it is dropped then, whether or not the write succeeded.
+     */
+    fun discard()
+
+    /**
+     * Writes the draft in one edit. True once it is stored. False if the write failed, which keeps
+     * the draft, or if there was nothing to write.
+     */
+    suspend fun save(): Boolean
 }
 
 val LocalAppearanceStore = staticCompositionLocalOf<AppearanceStore> { error("No AppearanceStore provided") }
