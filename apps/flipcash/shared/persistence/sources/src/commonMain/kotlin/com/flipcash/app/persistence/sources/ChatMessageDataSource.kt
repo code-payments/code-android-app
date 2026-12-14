@@ -20,8 +20,11 @@ import com.flipcash.services.persistence.PagingDataSource
 import com.flipcash.services.user.UserManager
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.core.RandomId
+import com.getcode.utils.TraceType
 import com.getcode.utils.base58
 import com.getcode.utils.hexEncodedString
+import com.getcode.utils.trace
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ensureActive
@@ -36,6 +39,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -65,6 +70,22 @@ class ChatMessageDataSource @Inject constructor(
 
     /** Client ids of pending rows that only a copy echoing the id may settle. */
     private val pairedByEchoOnly = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * What a send's answer does to its pending row, kept because [owner]'s database had been
+     * replaced when the answer arrived. Applied once [owner] is signed in again.
+     */
+    private class HeldSettlement(
+        val owner: ID,
+        val clientIdHex: String,
+        val write: suspend (FlipcashDatabase) -> Unit,
+    )
+
+    /** Oldest first. Written under [settlements]. */
+    private val heldSettlements = MutableStateFlow<List<HeldSettlement>>(emptyList())
+
+    /** Orders held settlements against the login sweep that would otherwise fail their rows. */
+    private val settlements = Mutex()
 
     fun setActiveChatId(chatId: ChatId) {
         activeChatId = chatId
@@ -132,10 +153,17 @@ class ChatMessageDataSource @Inject constructor(
      * The row of [clientMessageId], whatever its status. A confirmed or echoed send keeps its
      * client id, so this returns it as `SENT`; null once the row was dropped.
      */
-    suspend fun getPending(chatId: ChatId, clientMessageId: ClientMessageId): ChatMessage? =
-        db?.chatMessageDao()
-            ?.getByClientId(mapper.chatIdHex(chatId), mapper.clientMessageIdHex(clientMessageId))
-            ?.let { toChatMessage(it) }
+    suspend fun getPending(
+        chatId: ChatId,
+        clientMessageId: ClientMessageId,
+        store: AccountStore? = null,
+    ): ChatMessage? {
+        // A send's row is read to learn whether it was sent; an answer held for it says so.
+        store?.let { applyHeldSettlements(it) }
+        return store.orOpen {
+            it.chatMessageDao().getByClientId(mapper.chatIdHex(chatId), mapper.clientMessageIdHex(clientMessageId))
+        }?.let { toChatMessage(it) }
+    }
 
     suspend fun getLatest(chatIdHex: String): ChatMessage? =
         db?.chatMessageDao()?.getLatest(chatIdHex)?.let { toChatMessage(it) }
@@ -239,21 +267,28 @@ class ChatMessageDataSource @Inject constructor(
     // region history gap
 
     /** The hole recorded under [chatId]'s newest page, or `null` when its stored history is unbroken. */
-    suspend fun historyGap(chatId: ChatId): ChatHistoryGapEntity? =
-        db?.chatHistoryGapDao()?.get(mapper.chatIdHex(chatId))
+    suspend fun historyGap(chatId: ChatId, store: AccountStore? = null): ChatHistoryGapEntity? =
+        store.orOpen { it.chatHistoryGapDao().get(mapper.chatIdHex(chatId)) }
 
     /**
      * The stored rows below [pageOldest] that decide where a newest page's hole starts: the newest
      * one [heldCursor] vouches for and the newest of any kind. Those two are all the lower bound
      * reads, so the rest of the transcript stays on disk.
      */
-    suspend fun storedRowsBelow(chatId: ChatId, pageOldest: Long, heldCursor: Long): List<StoredMessageRow> {
-        val dao = db?.chatMessageDao() ?: return emptyList()
+    suspend fun storedRowsBelow(
+        chatId: ChatId,
+        pageOldest: Long,
+        heldCursor: Long,
+        store: AccountStore? = null,
+    ): List<StoredMessageRow> {
         val hex = mapper.chatIdHex(chatId)
-        return listOfNotNull(
-            dao.getNewestVouchedBelow(hex, pageOldest, heldCursor),
-            dao.getNewestBelow(hex, pageOldest),
-        ).distinct()
+        return store.orOpen { database ->
+            val dao = database.chatMessageDao()
+            listOfNotNull(
+                dao.getNewestVouchedBelow(hex, pageOldest, heldCursor),
+                dao.getNewestBelow(hex, pageOldest),
+            ).distinct()
+        }.orEmpty()
     }
 
     /**
@@ -262,20 +297,21 @@ class ChatMessageDataSource @Inject constructor(
      * [before] are dropped: they now sit inside one hole, which is all a chat tracks. Joins a
      * transaction the caller already holds.
      */
-    suspend fun openHistoryGap(chatId: ChatId, after: Long, before: Long) {
-        val database = db ?: return
+    suspend fun openHistoryGap(chatId: ChatId, after: Long, before: Long, store: AccountStore? = null) {
         val hex = mapper.chatIdHex(chatId)
-        database.inTransaction {
-            val gaps = database.chatHistoryGapDao()
-            val open = gaps.get(hex)
-            if (open != null) database.chatMessageDao().deleteIdRange(hex, open.beforeId, before)
-            gaps.upsert(ChatHistoryGapEntity(hex, afterId = open?.afterId ?: after, beforeId = before))
+        store.orOpen { database ->
+            database.inTransaction {
+                val gaps = database.chatHistoryGapDao()
+                val open = gaps.get(hex)
+                if (open != null) database.chatMessageDao().deleteIdRange(hex, open.beforeId, before)
+                gaps.upsert(ChatHistoryGapEntity(hex, afterId = open?.afterId ?: after, beforeId = before))
+            }
         }
     }
 
     /** Closes [chatId]'s hole, for a newest page that reaches the stored rows under it. */
-    suspend fun closeHistoryGap(chatId: ChatId) {
-        db?.chatHistoryGapDao()?.delete(mapper.chatIdHex(chatId))
+    suspend fun closeHistoryGap(chatId: ChatId, store: AccountStore? = null) {
+        store.orOpen { it.chatHistoryGapDao().delete(mapper.chatIdHex(chatId)) }
     }
 
     /**
@@ -409,14 +445,17 @@ class ChatMessageDataSource @Inject constructor(
      * Stores [messages] and returns the ids of those that had no row before this write: what a
      * caller means by "not stored earlier". The read and the write share one transaction, so a
      * concurrent writer cannot land between them and take a message's first-write credit.
+     *
+     * With a [store], the messages are stored in that account's database or not at all; see
+     * [openAccountStore].
      */
-    suspend fun upsert(chatId: ChatId, messages: List<ChatMessage>): Set<Long> {
+    suspend fun upsert(chatId: ChatId, messages: List<ChatMessage>, store: AccountStore? = null): Set<Long> {
         val hex = mapper.chatIdHex(chatId)
-        val opened = openEncrypted(chatId, hex, messages)
-        val inserted = writeReportingInserts(hex, opened)
+        val opened = openEncrypted(chatId, hex, messages, store)
+        val inserted = writeReportingInserts(hex, opened, store)
         // A write that got a key is the next chance to open what an earlier one couldn't.
         if (opened.none { it.encryption == MessageEncryption.KeyPending }) {
-            reopenKeyPending(chatId)
+            reopenKeyPending(chatId, store)
         }
         return inserted
     }
@@ -427,17 +466,22 @@ class ChatMessageDataSource @Inject constructor(
             ?.map { toChatMessage(it) }
             .orEmpty()
 
-    private suspend fun writeReportingInserts(hex: String, messages: List<ChatMessage>): Set<Long> {
-        val database = db ?: return emptySet()
-        val dao = database.chatMessageDao()
+    private suspend fun writeReportingInserts(
+        hex: String,
+        messages: List<ChatMessage>,
+        store: AccountStore?,
+    ): Set<Long> {
         if (messages.isEmpty()) return emptySet()
-        return database.inTransaction {
-            val ids = messages.map { it.messageId }.distinct()
-            val existing = HashSet<Long>()
-            for (chunk in ids.chunked(EXISTING_IDS_CHUNK)) existing += dao.existingIds(hex, chunk)
-            write(hex, messages)
-            ids.filterTo(HashSet()) { it !in existing }
-        }
+        return store.orOpen { database ->
+            val dao = database.chatMessageDao()
+            database.inTransaction {
+                val ids = messages.map { it.messageId }.distinct()
+                val existing = HashSet<Long>()
+                for (chunk in ids.chunked(EXISTING_IDS_CHUNK)) existing += dao.existingIds(hex, chunk)
+                write(hex, messages, dao)
+                ids.filterTo(HashSet()) { it !in existing }
+            }
+        }.orEmpty()
     }
 
     /**
@@ -445,17 +489,19 @@ class ChatMessageDataSource @Inject constructor(
      * failed, or that arrived before the other member of the DM was stored. Cheap when there are
      * none. Called on each write to the chat, when the chat is opened, and on a push for it.
      */
-    suspend fun reopenKeyPending(chatId: ChatId) {
-        val dao = db?.chatMessageDao() ?: return
+    suspend fun reopenKeyPending(chatId: ChatId, store: AccountStore? = null) {
         val hex = mapper.chatIdHex(chatId)
-        if (!dao.hasKeyPending(hex)) return
-        val selfId = userManager.accountId
-        val peerId = peerOf(hex, selfId)
-        val reopened = dao.getKeyPending(hex).map { entity ->
-            opener.reopen(chatId, selfId, peerId, mapper.toMessage(entity))
+        store.orOpen { database ->
+            val dao = database.chatMessageDao()
+            if (!dao.hasKeyPending(hex)) return@orOpen
+            val selfId = userManager.accountId
+            val peerId = peerOf(database, hex, selfId)
+            val reopened = dao.getKeyPending(hex).map { entity ->
+                opener.reopen(chatId, selfId, peerId, mapper.toMessage(entity))
+            }
+            if (reopened.all { it.encryption == MessageEncryption.KeyPending }) return@orOpen
+            dao.upsert(reopened.map { mapper.toEntity(hex, it) })
         }
-        if (reopened.all { it.encryption == MessageEncryption.KeyPending }) return
-        dao.upsert(reopened.map { mapper.toEntity(hex, it) })
     }
 
     /** [reopenKeyPending] for every chat that has a message waiting. */
@@ -471,34 +517,41 @@ class ChatMessageDataSource @Inject constructor(
     fun observeOldestEncryptedMessageId(chatId: ChatId): Flow<Long?> =
         db?.chatMessageDao()?.observeOldestEncrypted(mapper.chatIdHex(chatId)) ?: flowOf(null)
 
-    private suspend fun openEncrypted(chatId: ChatId, hex: String, messages: List<ChatMessage>): List<ChatMessage> {
+    private suspend fun openEncrypted(
+        chatId: ChatId,
+        hex: String,
+        messages: List<ChatMessage>,
+        store: AccountStore? = null,
+    ): List<ChatMessage> {
         if (messages.none { it.encryption == null && it.content.singleOrNull() is MessageContent.Encrypted }) {
             return messages
         }
-        val dao = db?.chatMessageDao() ?: return messages
-        val selfId = userManager.accountId
-        return opener.open(
-            chatId = chatId,
-            selfId = selfId,
-            peerId = peerOf(hex, selfId),
-            messages = messages,
-            stored = { messageId -> dao.getMessage(hex, messageId)?.let(mapper::toMessage) },
-        )
+        return store.orOpen { database ->
+            val dao = database.chatMessageDao()
+            val selfId = userManager.accountId
+            opener.open(
+                chatId = chatId,
+                selfId = selfId,
+                peerId = peerOf(database, hex, selfId),
+                messages = messages,
+                stored = { messageId -> dao.getMessage(hex, messageId)?.let(mapper::toMessage) },
+            )
+        } ?: messages
     }
 
-    /** The DM member who isn't the viewer, when the chat's members are stored. */
-    private suspend fun peerOf(chatIdHex: String, selfId: ID?): ID? {
+    /** The DM member who isn't the viewer, when the chat's members are stored in [database]. */
+    private suspend fun peerOf(database: FlipcashDatabase, chatIdHex: String, selfId: ID?): ID? {
         val selfHex = selfId?.hexEncodedString() ?: return null
-        return db?.chatMemberDao()?.getMembersForChat(chatIdHex)
-            ?.map { it.member.userIdHex }
-            ?.singleOrNull { it != selfHex }
+        return database.chatMemberDao().getMembersForChat(chatIdHex)
+            .map { it.member.userIdHex }
+            .singleOrNull { it != selfHex }
             ?.let(mapper::userIdFromHex)
     }
 
-    private suspend fun write(hex: String, messages: List<ChatMessage>) {
+    /** Writes through [dao], the database its caller's transaction is on. */
+    private suspend fun write(hex: String, messages: List<ChatMessage>, dao: ChatMessageDao) {
         val entities = messages.map { mapper.toEntity(hex, it) }
         val selfHex = userManager.accountId?.hexEncodedString()
-        val dao = db?.chatMessageDao() ?: return
         if (selfHex != null && entities.any { it.senderIdHex == selfHex }) {
             // Carries pending ids onto their server copies, see ChatMessageDao.upsertRescuingPending.
             val echoedClientIds = messages
@@ -527,27 +580,47 @@ class ChatMessageDataSource @Inject constructor(
      * The network half of [upsertAll]: opens what can be opened. Split out so a caller can run it
      * before it takes a transaction, since opening can fetch a key.
      */
-    suspend fun prepare(messagesByChat: Map<ChatId, List<ChatMessage>>): PreparedMessages =
+    suspend fun prepare(
+        messagesByChat: Map<ChatId, List<ChatMessage>>,
+        store: AccountStore? = null,
+    ): PreparedMessages =
         PreparedMessages(
             messagesByChat.mapValues { (chatId, messages) ->
-                openEncrypted(chatId, mapper.chatIdHex(chatId), messages)
+                openEncrypted(chatId, mapper.chatIdHex(chatId), messages, store)
             },
         )
 
     /** The write half of [upsertAll]. Joins a transaction the caller already holds. */
-    suspend fun writePrepared(prepared: PreparedMessages) {
-        val database = db ?: return
+    suspend fun writePrepared(prepared: PreparedMessages, store: AccountStore? = null) {
         if (prepared.byChat.isEmpty()) return
-        database.inTransaction {
-            for ((chatId, messages) in prepared.byChat) write(mapper.chatIdHex(chatId), messages)
+        store.orOpen { database ->
+            val dao = database.chatMessageDao()
+            database.inTransaction {
+                for ((chatId, messages) in prepared.byChat) write(mapper.chatIdHex(chatId), messages, dao)
+            }
         }
     }
 
     /** Runs once the transaction that carried [prepared] has committed. */
-    suspend fun afterWrite(prepared: PreparedMessages) {
+    suspend fun afterWrite(prepared: PreparedMessages, store: AccountStore? = null) {
         for ((chatId, messages) in prepared.byChat) {
-            if (messages.none { it.encryption == MessageEncryption.KeyPending }) reopenKeyPending(chatId)
+            if (messages.none { it.encryption == MessageEncryption.KeyPending }) reopenKeyPending(chatId, store)
         }
+    }
+
+    /**
+     * [account]'s database, for a send that has to keep writing to it while it waits on the server,
+     * or null when [account] is not the one signed in. The pending-row calls that take a store write
+     * there and nowhere else, whoever is signed in by then.
+     *
+     * The id is read on both sides of the database. Signing out clears the id and signing in opens
+     * the next database before it sets the next id, so a database read while the id was [account]'s
+     * both times is that account's.
+     */
+    fun storeOf(account: ID): AccountStore? {
+        if (userManager.accountId != account) return null
+        val open = db
+        return if (userManager.accountId == account) AccountStore(open, account) else null
     }
 
     suspend fun insertPending(
@@ -568,13 +641,21 @@ class ChatMessageDataSource @Inject constructor(
         pairedByEchoOnly.update { it - mapper.clientMessageIdHex(clientMessageId) }
     }
 
-    /** [insertPending] under a client id the caller already made, at [ordinal] among rows sent together. */
+    /**
+     * [insertPending] under a client id the caller already made, at [ordinal] among rows sent together.
+     *
+     * [oneShot] is for a send its caller posts once and offers no retry for. Its row is written
+     * [MessageStatus.SENDING_ONCE], which nothing fails: [failPending] leaves it as it is, and
+     * [failInterruptedSends] deletes it where it would fail any other row.
+     */
     suspend fun insertPending(
         chatId: ChatId,
         content: List<MessageContent>,
         senderId: ID,
         clientMessageId: ClientMessageId,
         ordinal: Int,
+        store: AccountStore? = null,
+        oneShot: Boolean = false,
     ): PendingMessage {
         val tapped = mapper.toPendingEntity(
             chatIdHex = mapper.chatIdHex(chatId),
@@ -582,9 +663,11 @@ class ChatMessageDataSource @Inject constructor(
             senderId = senderId,
             clientMessageId = clientMessageId,
             ordinal = ordinal,
-        )
+        ).let { if (oneShot) it.copy(status = MessageStatus.SENDING_ONCE) else it }
+        // An answer held for an earlier try of this send lands before its row is written again.
+        store?.let { applyHeldSettlements(it) }
         // Placed below the sender's latest row, see ChatMessageDao.insertPending.
-        val entity = db?.chatMessageDao()?.insertPending(tapped) ?: tapped
+        val entity = store.orOpen { it.chatMessageDao().insertPending(tapped) } ?: tapped
         return PendingMessage(
             message = mapper.toMessage(entity).copy(isFromSelf = true),
             clientMessageId = clientMessageId,
@@ -604,47 +687,141 @@ class ChatMessageDataSource @Inject constructor(
         serverMessage: ChatMessage,
         replaceContent: Boolean = false,
         followingClientIdHexes: List<String> = emptyList(),
+        store: AccountStore? = null,
     ) {
         val hex = mapper.chatIdHex(chatId)
-        db?.chatMessageDao()?.confirmPendingMessage(
-            hex,
-            mapper.clientMessageIdHex(clientMessageId),
-            mapper.toEntity(hex, serverMessage),
-            replaceContent,
-            followingClientIdHexes,
-        )
+        val clientIdHex = mapper.clientMessageIdHex(clientMessageId)
+        val entity = mapper.toEntity(hex, serverMessage)
+        settlePending(store, clientIdHex) {
+            it.chatMessageDao().confirmPendingMessage(hex, clientIdHex, entity, replaceContent, followingClientIdHexes)
+        }
     }
 
-    suspend fun failPending(chatId: ChatId, clientMessageId: ClientMessageId) {
-        db?.chatMessageDao()?.updatePendingStatus(
-            mapper.chatIdHex(chatId),
-            mapper.clientMessageIdHex(clientMessageId),
-            MessageStatus.FAILED,
-        )
+    /** Offers a retry for the row. A one-shot row is left as it is, see [insertPending]. */
+    suspend fun failPending(chatId: ChatId, clientMessageId: ClientMessageId, store: AccountStore? = null) {
+        val hex = mapper.chatIdHex(chatId)
+        val clientIdHex = mapper.clientMessageIdHex(clientMessageId)
+        settlePending(store, clientIdHex) {
+            it.chatMessageDao().updatePendingStatus(hex, clientIdHex, MessageStatus.FAILED)
+        }
     }
 
     /** Removes the row of a send that will not be retried from the transcript, unless it was sent. */
-    suspend fun discardPending(chatId: ChatId, clientMessageId: ClientMessageId) {
-        db?.chatMessageDao()?.deletePending(
-            mapper.chatIdHex(chatId),
-            mapper.clientMessageIdHex(clientMessageId),
-        )
+    suspend fun discardPending(chatId: ChatId, clientMessageId: ClientMessageId, store: AccountStore? = null) {
+        val hex = mapper.chatIdHex(chatId)
+        val clientIdHex = mapper.clientMessageIdHex(clientMessageId)
+        settlePending(store, clientIdHex) { it.chatMessageDao().deletePending(hex, clientIdHex) }
     }
 
     /** Settles a send the server refused. Unlike [failPending], the row offers no retry. */
-    suspend fun denyPending(chatId: ChatId, clientMessageId: ClientMessageId) {
-        db?.chatMessageDao()?.updatePendingStatus(
-            mapper.chatIdHex(chatId),
-            mapper.clientMessageIdHex(clientMessageId),
-            MessageStatus.DENIED,
-        )
+    suspend fun denyPending(chatId: ChatId, clientMessageId: ClientMessageId, store: AccountStore? = null) {
+        val hex = mapper.chatIdHex(chatId)
+        val clientIdHex = mapper.clientMessageIdHex(clientMessageId)
+        settlePending(store, clientIdHex) {
+            it.chatMessageDao().updatePendingStatus(hex, clientIdHex, MessageStatus.DENIED)
+        }
+    }
+
+    /**
+     * Writes what a send's answer does to its pending row.
+     *
+     * Without a [store] that is the database open now. With one it is that account's database and
+     * no other. When another account has signed in since, or is signing in and has closed that
+     * database without having opened its own yet, the write cannot land, but the row is still on
+     * disk in flight, and the sweep at the account's next login would settle it without the
+     * server's answer. So the write is kept instead: applied now if the account is signed in
+     * again under a database opened since, and otherwise at its next [failInterruptedSends], ahead
+     * of the sweep.
+     *
+     * Held in memory only. A process that dies holding one leaves the row to that sweep, like any
+     * send killed mid-flight: failed if it offers a retry, deleted if it is a one-shot.
+     */
+    private suspend fun settlePending(
+        store: AccountStore?,
+        clientIdHex: String,
+        write: suspend (FlipcashDatabase) -> Unit,
+    ) {
+        if (store == null) {
+            db?.let { write(it) }
+            return
+        }
+        if (store.wrote(write)) return
+        // A store that never had a database has no row to settle.
+        val owner = store.owner?.takeIf { store.replaced } ?: return
+        settlements.withLock {
+            val current = storeOf(owner)
+            if (current != null) {
+                // Earlier answers for this account first: a refusal is denied, then discarded.
+                applyHeld(owner, current)
+                if (heldSettlements.value.none { it.owner == owner } && current.wrote(write)) return
+            }
+            heldSettlements.update { it + HeldSettlement(owner, clientIdHex, write) }
+        }
+    }
+
+    /** Whether [write] ran against this store's database. */
+    private suspend fun AccountStore.wrote(write: suspend (FlipcashDatabase) -> Unit): Boolean =
+        use { write(it); true } == true
+
+    /** Applies the answers held for [store]'s account, if it is the one signed in. */
+    private suspend fun applyHeldSettlements(store: AccountStore) {
+        val owner = store.owner ?: return
+        if (heldSettlements.value.none { it.owner == owner }) return
+        settlements.withLock { applyHeld(owner, store) }
+    }
+
+    /**
+     * Applies [owner]'s held settlements to [store] in the order they were held. Once [store] has
+     * been replaced, the rest stay held. Called under [settlements].
+     */
+    private suspend fun applyHeld(owner: ID, store: AccountStore) {
+        for (held in heldSettlements.value.filter { it.owner == owner }) {
+            val settled = try {
+                store.wrote(held.write)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refused: Exception) {
+                // The account's own database refused the write. Kept, it would be refused again
+                // at every login and stop the sweep behind it, so it is given up: its row is no
+                // longer spared, and the sweep fails it like any other interrupted send.
+                trace(
+                    tag = "ChatMessageDataSource",
+                    message = "A held settlement was refused by its account's database",
+                    type = TraceType.Error,
+                    error = refused,
+                )
+                true
+            }
+            if (!settled) return
+            heldSettlements.update { all -> all.filter { it !== held } }
+        }
     }
 
     /**
      * Fails the sends a previous process left in flight. See [ChatMessageDao.failInterruptedSends].
+     *
+     * Answers held for the signed-in account are applied first, so a send the server took or
+     * refused while another account was signed in ends as the server left it. A one-shot send
+     * whose request is still out is spared: its own coroutine settles it. Any other one-shot row
+     * was left by a process that is gone and is deleted, not failed: nothing retries it, and the
+     * server's copy returns with the next sync if the send was taken.
      */
     suspend fun failInterruptedSends() {
-        db?.chatMessageDao()?.failInterruptedSends()
+        settlements.withLock {
+            val account = userManager.accountId
+            if (account != null && heldSettlements.value.any { it.owner == account }) {
+                storeOf(account)?.let { applyHeld(account, it) }
+            }
+            val dao = db?.chatMessageDao() ?: return
+            val answering = pairedByEchoOnly.value + heldSettlements.value.map { it.clientIdHex }
+            if (answering.isEmpty()) {
+                dao.failInterruptedSends()
+                dao.deleteInterruptedOneShots()
+            } else {
+                dao.failInterruptedSendsExcept(answering.toList())
+                dao.deleteInterruptedOneShotsExcept(answering.toList())
+            }
+        }
     }
 
     /** Leaves one row per client id per chat. See [ChatMessageDao.clearDuplicateClientIds]. */

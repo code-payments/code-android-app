@@ -238,12 +238,14 @@ internal class DefaultMentionInviteServices(
 
     override suspend fun inviteLink(group: ChatId, canInvite: Boolean): String? {
         if (!canInvite) return Linkify.groupChatInvite(group)
-        val session = userManager.accountId
+        val session = userManager.accountId ?: return null
         // Loaded first, so a link that already exists is reused instead of a second one minted.
-        hostInvites.load(group).onFailure { return null }
+        // Both calls wait on a lock and the network, and the link is signed by whoever is signed in
+        // as the request is built, so each is held to the account that asked.
+        hostInvites.load(group, onlyAs = session).onFailure { return null }
         // The load suspended: an invite is not minted for whoever signed in meanwhile.
         if (userManager.accountId != session) return null
-        return (hostInvites.currentOrCreate(group) as? InviteCreation.Created)?.invite?.url
+        return (hostInvites.currentOrCreate(group, onlyAs = session) as? InviteCreation.Created)?.invite?.url
     }
 
     override suspend fun startDm(recipient: ID, rosterProof: ChatId, idempotencyKey: IdempotencyKey): ChatId? =

@@ -19,11 +19,13 @@ import androidx.paging.map
 import com.flipcash.analytics.events.ChatEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.persistence.sources.AccountStore
 import com.flipcash.app.persistence.sources.ChatMemberDataSource
 import com.flipcash.app.persistence.sources.ChatMessageDataSource
 import com.flipcash.app.persistence.sources.ChatMetadataDataSource
 import com.flipcash.app.persistence.sources.IncomingMessageOpener
 import com.flipcash.app.persistence.sources.inChatTransaction
+import com.flipcash.app.persistence.sources.openAccountStore
 import com.flipcash.services.chat.MessageEncryption
 import com.flipcash.app.persistence.sources.mediator.ChatMessageRemoteMediator
 import com.flipcash.services.controllers.ChatController
@@ -66,6 +68,7 @@ import com.flipcash.shared.chat.internal.seatNewestPage
 import com.flipcash.shared.chat.internal.storedNewestBelowPage
 import com.flipcash.shared.chat.media.ChatMediaText
 import com.flipcash.shared.chat.replacingText
+import com.flipcash.services.user.AccountChanged
 import com.flipcash.services.user.UserManager
 import com.getcode.opencode.model.core.ID
 import com.getcode.utils.TraceType
@@ -407,46 +410,54 @@ class MessagingDelegate @Inject constructor(
      * delta the server answered with `ResetRequired`; every other load goes through the cursor rule
      * in [com.flipcash.shared.chat.ChatCoordinator.loadMessages].
      *
+     * The page belongs to the account whose database is open as the request leaves, and is stored
+     * there or not at all. A payment's settlement asks for it from a scope that outlives the
+     * login, so the answer can arrive after another account has signed in; the page is dropped
+     * then, and the account that asked loads it again at its next sync.
+     *
      * @param beforeStore gets the page's message ids before they are stored, so whatever the
-     *   store's change notification wakes up already sees them.
+     *   store's change notification wakes up already sees them. Not called for a page whose
+     *   database was already replaced when the answer arrived.
      * @return whether the page was stored.
      */
-    internal suspend fun loadNewestPage(chatId: ChatId, beforeStore: (List<Long>) -> Unit = {}): Boolean =
-        messagingController.getMessages(chatId)
-            .onSuccess { messages ->
-                beforeStore(messages.map { it.messageId })
-                val prepared = messageDataSource.prepare(mapOf(chatId to messages))
-                val head = messages.maxOfOrNull { it.eventSequence } ?: 0L
-                inChatTransaction {
-                    // Read before the cursor moves and in the same transaction as the writes: the
-                    // cursor held before this page is what vouches for the rows under it.
-                    val heldCursor = metadataDataSource.getLatestEventSequence(chatId)
-                    val pageOldest = messages.filter { it.messageId >= 1 }.minOfOrNull { it.messageId }
-                    val gap = pageOldest?.let { oldest ->
-                        val rows = messageDataSource.storedRowsBelow(chatId, oldest, heldCursor)
-                            .map { StoredRow(it.messageId, it.eventSequence) }
-                        seatNewestPage(storedNewestBelowPage(rows, heldCursor, oldest), oldest, head, heldCursor).gap
-                    }
-                    messageDataSource.writePrepared(prepared)
-                    if (gap != null) {
-                        messageDataSource.openHistoryGap(chatId, gap.after, gap.before)
-                    } else if (pageOldest != null) {
-                        // A page reaching the rows under an open gap fills it.
-                        val open = messageDataSource.historyGap(chatId)
-                        if (open != null && pageOldest <= open.afterId + 1) messageDataSource.closeHistoryGap(chatId)
-                    }
-
-                    // Seat the event-log cursor at the newest page's frontier. It is what marks this
-                    // transcript as fetched, and it lets a following catch-up resume from head and
-                    // append genuinely newer messages instead of re-pulling the whole history from
-                    // sequence 0. Only ever advanced — a page older than the cursor must not rewind it.
-                    // One write, and one that changes nothing when this page has nothing newer than
-                    // what the feed already stored: the list rebuilds only for a real change.
-                    metadataDataSource.applyCatchUp(chatId, head, messages.maxByOrNull { it.messageId })
-                }
-                messageDataSource.afterWrite(prepared)
+    internal suspend fun loadNewestPage(chatId: ChatId, beforeStore: (List<Long>) -> Unit = {}): Boolean {
+        val store = openAccountStore()
+        val messages = messagingController.getMessages(chatId).getOrElse { return false }
+        if (store?.replaced == true) return false
+        beforeStore(messages.map { it.messageId })
+        val prepared = messageDataSource.prepare(mapOf(chatId to messages), store)
+        val head = messages.maxOfOrNull { it.eventSequence } ?: 0L
+        val stored = inChatTransaction(store) {
+            // Read before the cursor moves and in the same transaction as the writes: the
+            // cursor held before this page is what vouches for the rows under it.
+            val heldCursor = metadataDataSource.getLatestEventSequence(chatId, store)
+            val pageOldest = messages.filter { it.messageId >= 1 }.minOfOrNull { it.messageId }
+            val gap = pageOldest?.let { oldest ->
+                val rows = messageDataSource.storedRowsBelow(chatId, oldest, heldCursor, store)
+                    .map { StoredRow(it.messageId, it.eventSequence) }
+                seatNewestPage(storedNewestBelowPage(rows, heldCursor, oldest), oldest, head, heldCursor).gap
             }
-            .isSuccess
+            messageDataSource.writePrepared(prepared, store)
+            if (gap != null) {
+                messageDataSource.openHistoryGap(chatId, gap.after, gap.before, store)
+            } else if (pageOldest != null) {
+                // A page reaching the rows under an open gap fills it.
+                val open = messageDataSource.historyGap(chatId, store)
+                if (open != null && pageOldest <= open.afterId + 1) messageDataSource.closeHistoryGap(chatId, store)
+            }
+
+            // Seat the event-log cursor at the newest page's frontier. It is what marks this
+            // transcript as fetched, and it lets a following catch-up resume from head and
+            // append genuinely newer messages instead of re-pulling the whole history from
+            // sequence 0. Only ever advanced — a page older than the cursor must not rewind it.
+            // One write, and one that changes nothing when this page has nothing newer than
+            // what the feed already stored: the list rebuilds only for a real change.
+            metadataDataSource.applyCatchUp(chatId, head, messages.maxByOrNull { it.messageId }, store)
+        }
+        if (!stored) return false
+        messageDataSource.afterWrite(prepared, store)
+        return true
+    }
 
     override suspend fun applyPushedMessage(chatId: ChatId, message: ChatMessage) {
         // A push can start the process, and its chat sync runs before soft login opens the per-user
@@ -615,16 +626,24 @@ class MessagingDelegate @Inject constructor(
 
     override suspend fun postOnce(chatId: ChatId, content: String, clientMessageId: ClientMessageId): Boolean {
         val senderId = userManager.accountId ?: return false
+        // The sender's own database: its row is read, written and settled there even if another
+        // account signs in while the request is out.
+        val store = messageDataSource.storeOf(senderId) ?: return false
         // An earlier try may have settled since its caller gave up on it.
-        if (isSent(chatId, clientMessageId)) return true
+        if (isSent(chatId, clientMessageId, store)) return true
+        // The sender may have left while that was read.
+        if (userManager.accountId != senderId) return false
         val payload = listOf(MessageContent.Text(text = content))
         var sent = false
         // Another of this account's messages arriving meanwhile must not pass for this one.
         messageDataSource.pairByEchoOnly(clientMessageId)
         try {
             // Inside the try: a cancellation can land after the row is committed.
-            messageDataSource.insertPending(chatId, payload, senderId, clientMessageId, ordinal = 0)
-            sent = send(chatId, payload, clientMessageId, onlyAs = senderId).isSuccess
+            // One-shot: nothing offers this row a retry, whatever ends the send or the process.
+            messageDataSource.insertPending(
+                chatId, payload, senderId, clientMessageId, ordinal = 0, store = store, oneShot = true,
+            )
+            sent = send(chatId, payload, clientMessageId, onlyAs = senderId, store = store, oneShot = true).isSuccess
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -633,8 +652,8 @@ class MessagingDelegate @Inject constructor(
             try {
                 if (!sent) withContext(NonCancellable) {
                     // Spares a row the echo or the answer already confirmed, which then counts as sent.
-                    messageDataSource.discardPending(chatId, clientMessageId)
-                    sent = isSent(chatId, clientMessageId)
+                    messageDataSource.discardPending(chatId, clientMessageId, store)
+                    sent = isSent(chatId, clientMessageId, store)
                 }
             } finally {
                 messageDataSource.pairByContentAgain(clientMessageId)
@@ -643,8 +662,8 @@ class MessagingDelegate @Inject constructor(
         return sent
     }
 
-    private suspend fun isSent(chatId: ChatId, clientMessageId: ClientMessageId): Boolean =
-        messageDataSource.getPending(chatId, clientMessageId)?.deliveryStatus == DeliveryStatus.SENT
+    private suspend fun isSent(chatId: ChatId, clientMessageId: ClientMessageId, store: AccountStore): Boolean =
+        messageDataSource.getPending(chatId, clientMessageId, store)?.deliveryStatus == DeliveryStatus.SENT
 
     override suspend fun canSealDm(chatId: ChatId): Boolean = outgoing.canSealDm(chatId)
 
@@ -685,8 +704,16 @@ class MessagingDelegate @Inject constructor(
      * request is covered: once [confirmPending][ChatMessageDataSource.confirmPending] has run, the
      * row is sent and a later cancellation must not fail it.
      *
-     * With [onlyAs], nothing is sent unless that account is still signed in as the request leaves,
-     * and nothing is recorded if it has gone by the time the answer arrives.
+     * With [onlyAs], the send belongs to that account for as long as it runs. The request is signed
+     * only while it is signed in. The row is settled in [store], that account's database, whoever
+     * is signed in when the answer arrives, so a message the server took is never left looking
+     * unsent. Once the account has gone, the read pointer and the chat's summary are left for its
+     * next sync, and nothing is asked or written as the account that followed.
+     *
+     * With [oneShot], the row is [postOnce]'s, which shows nothing of a send the server refused.
+     * A `Denied` removes it here, before the chat is read again. That read can outlast the
+     * account's sign-in and the process; a row left denied until it returned would then stay in
+     * the transcript, since the sweep at the next login removes only a one-shot still sending.
      */
     private suspend fun send(
         chatId: ChatId,
@@ -694,46 +721,49 @@ class MessagingDelegate @Inject constructor(
         clientMessageId: ClientMessageId,
         retryableIfDenied: Boolean = false,
         onlyAs: ID? = null,
+        store: AccountStore? = null,
+        oneShot: Boolean = false,
     ): Result<ChatMessage> {
         fun accountGone() = onlyAs != null && userManager.accountId != onlyAs
         val response = try {
             val prepared = outgoing.prepare(chatId, payload, blobSealedFor = payload.previewImageSealedFor(chatId))
                 .getOrElse { cause ->
                     trace(tag = TAG, message = "Couldn't prepare send in $chatId", type = TraceType.Error, error = cause)
-                    messageDataSource.failPending(chatId, clientMessageId)
+                    messageDataSource.failPending(chatId, clientMessageId, store)
                     return Result.failure(cause)
                 }
-            // The request is signed by whoever is signed in now, and nothing suspends until it is.
-            if (accountGone()) return Result.failure(IllegalStateException("The account changed"))
-            messagingController.sendMessage(chatId, prepared.wire, clientMessageId).map(prepared::echo)
+            // The controller signs only as [onlyAs] too; this spares it a request it would refuse.
+            if (accountGone()) return Result.failure(AccountChanged())
+            messagingController.sendMessage(chatId, prepared.wire, clientMessageId, onlyAs).map(prepared::echo)
         } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) { messageDataSource.failPending(chatId, clientMessageId) }
+            withContext(NonCancellable) { messageDataSource.failPending(chatId, clientMessageId, store) }
             throw cancelled
         }
 
-        // The next account's store and requests are not this message's.
-        if (accountGone()) return response
-
         return response
             .onSuccess { serverMessage ->
-                messageDataSource.confirmPending(chatId, clientMessageId, serverMessage)
-                advanceReadPointer(chatId, serverMessage.messageId)
+                messageDataSource.confirmPending(chatId, clientMessageId, serverMessage, store = store)
+                // The account may have left while the request was out or the row was written.
+                if (accountGone()) return@onSuccess
+                advanceReadPointer(chatId, serverMessage.messageId, onlyAs, store)
 
-                metadataDataSource.updateLastMessageId(chatId, serverMessage.messageId)
-                metadataDataSource.updateLastActivity(chatId, serverMessage.timestamp.toEpochMilliseconds())
+                metadataDataSource.updateLastMessageId(chatId, serverMessage.messageId, store)
+                metadataDataSource.updateLastActivity(chatId, serverMessage.timestamp.toEpochMilliseconds(), store)
                 messageAccepted()
             }
             .onFailure { cause ->
                 // The server won't take this from this user in this chat; a retry gets the same answer.
                 if (cause is SendMessageError.Denied) {
-                    if (retryableIfDenied) {
-                        messageDataSource.failPending(chatId, clientMessageId)
+                    if (oneShot) {
+                        messageDataSource.discardPending(chatId, clientMessageId, store)
+                    } else if (retryableIfDenied) {
+                        messageDataSource.failPending(chatId, clientMessageId, store)
                     } else {
-                        messageDataSource.denyPending(chatId, clientMessageId)
+                        messageDataSource.denyPending(chatId, clientMessageId, store)
                     }
-                    rereadAfterDenied(chatId)
+                    rereadAfterDenied(chatId, onlyAs)
                 } else {
-                    messageDataSource.failPending(chatId, clientMessageId)
+                    messageDataSource.failPending(chatId, clientMessageId, store)
                 }
             }
     }
@@ -800,23 +830,42 @@ class MessagingDelegate @Inject constructor(
             .reconcile(chatId, messageId) { it is DeleteMessageError.Conflict }
     }
 
-    override suspend fun advanceReadPointer(chatId: ChatId, messageId: Long): Result<Unit> {
+    override suspend fun advanceReadPointer(chatId: ChatId, messageId: Long): Result<Unit> =
+        advanceReadPointer(chatId, messageId, onlyAs = null, store = null)
+
+    /**
+     * With [onlyAs], the read is that account's alone: its pointer is stored in [store], and the
+     * request is signed only while it is still signed in.
+     */
+    private suspend fun advanceReadPointer(
+        chatId: ChatId,
+        messageId: Long,
+        onlyAs: ID?,
+        store: AccountStore?,
+    ): Result<Unit> {
         val selfId = userManager.accountId ?: return Result.failure(
             IllegalStateException("No account")
         )
-        recordReadLocally(chatId, selfId, messageId)
-        return messagingController.advancePointer(chatId, PointerType.READ, messageId)
+        if (onlyAs != null && selfId != onlyAs) return Result.failure(AccountChanged())
+        recordReadLocally(chatId, selfId, messageId, onlyAs, store)
+        return messagingController.advancePointer(chatId, PointerType.READ, messageId, onlyAs)
     }
 
     /**
      * The local half of a read: the received analytics for the messages the pointer crosses, then
      * the stored READ pointer. The remote half is the AdvancePointer call, single or batched.
      */
-    private suspend fun recordReadLocally(chatId: ChatId, selfId: ID, messageId: Long) {
+    private suspend fun recordReadLocally(
+        chatId: ChatId,
+        selfId: ID,
+        messageId: Long,
+        onlyAs: ID? = null,
+        store: AccountStore? = null,
+    ) {
         // Report before the write, while the previous pointer is still readable.
         // Crossing the pointer is the only moment a message is unambiguously
         // "received" by the user rather than merely delivered to the device.
-        reportCrossedMessages(chatId, selfId, messageId)
+        reportCrossedMessages(chatId, selfId, messageId, onlyAs)
 
         // The pointer carries the stamp of the message it names, as the server's copy does, so
         // the unread count needs no lookup. A group echoes no pointer back, so this is the only
@@ -828,7 +877,7 @@ class MessagingDelegate @Inject constructor(
             timestamp = Clock.System.now(),
             unreadSeq = messageDataSource.getUnreadSeq(metadataDataSource.chatIdHex(chatId), messageId),
         )
-        memberDataSource.updatePointers(chatId, pointer)
+        memberDataSource.updatePointers(chatId, pointer, store)
     }
 
     /**
@@ -921,7 +970,7 @@ class MessagingDelegate @Inject constructor(
      * cross. A non-advancing pointer (a re-read, or a backwards jump from an
      * out-of-order caller) crosses nothing and emits nothing.
      */
-    private suspend fun reportCrossedMessages(chatId: ChatId, selfId: ID, messageId: Long) {
+    private suspend fun reportCrossedMessages(chatId: ChatId, selfId: ID, messageId: Long, onlyAs: ID? = null) {
         val previous = memberDataSource.getSelfReadPointer(chatId, selfId)
         if (messageId <= previous) return
 
@@ -934,6 +983,8 @@ class MessagingDelegate @Inject constructor(
         if (crossed.isEmpty()) return
 
         val chatType = metadataDataSource.getChatType(chatId)
+        // Those reads follow whoever is signed in; nothing is reported from another account's rows.
+        if (onlyAs != null && userManager.accountId != onlyAs) return
 
         for (msg in crossed) {
             val tip = msg.content
@@ -1046,14 +1097,21 @@ class MessagingDelegate @Inject constructor(
      * The server refused a send without saying why. If a speaker rule changed, the stored rules are
      * stale and the composer is still up; re-reading the chat lets `speakerBlock` see the new rules.
      * A removal from the group is not visible here: GetChat does not return the caller's membership.
+     *
+     * With [onlyAs], the chat is asked for and stored only while that account is signed in: the
+     * answer is one account's view of the chat, and is not written over another's.
      */
-    internal suspend fun rereadAfterDenied(chatId: ChatId) {
+    internal suspend fun rereadAfterDenied(chatId: ChatId, onlyAs: ID? = null) {
+        fun accountGone() = onlyAs != null && userManager.accountId != onlyAs
+        if (accountGone()) return
         val metadata = chatController.getChat(chatId).getOrElse {
             trace(tag = TAG, message = "Couldn't re-read $chatId after a denied send", type = TraceType.Silent)
             return
         }
+        if (accountGone()) return
         // A removal may already have landed from the stream; don't write the caller back in.
         metadataDataSource.upsertKeepingMembership(metadata)
+        if (accountGone()) return
         memberDataSource.upsert(chatId, metadata.members)
     }
 

@@ -15,6 +15,7 @@ import com.flipcash.services.models.chat.Invite
 import com.flipcash.services.models.chat.InviteId
 import com.flipcash.services.models.chat.InviteToken
 import com.flipcash.services.models.chat.ViewMode
+import com.flipcash.services.user.AccountChanged
 import com.getcode.chatcipher.InviteCipher
 import com.getcode.chatcipher.InviteLink
 import com.getcode.opencode.model.core.ID
@@ -92,6 +93,9 @@ class HostInvite(val invite: Invite, val url: String?) {
     override fun toString(): String = "HostInvite(status=${invite.status}, canShare=$canShare)"
 }
 
+/** `GetChatInvites` handed out a page token it had already given, so its pages would never end. */
+class RepeatedInvitePage : IllegalStateException("An invite page token came back a second time")
+
 /** How a create attempt ended. */
 sealed interface InviteCreation {
     class Created(val invite: HostInvite) : InviteCreation
@@ -168,24 +172,41 @@ class HostInvites internal constructor(
         access.update { it + (chatId to false) }
     }
 
-    /** Fetches every page of [chatId]'s invites and replaces what was held for it. */
-    suspend fun load(chatId: ChatId): Result<List<HostInvite>> = createLock.withLock {
+    /**
+     * Fetches every page of [chatId]'s invites and replaces what was held for it.
+     *
+     * With [onlyAs], only while that account is the one signed in: each page is asked for, and the
+     * list kept, only then, and a change fails the load with [AccountChanged]. The wait for the
+     * lock and every page are places the account can change under a caller.
+     */
+    suspend fun load(chatId: ChatId, onlyAs: ID? = null): Result<List<HostInvite>> = createLock.withLock {
         // Under the create lock, so a load that opens while a create is in flight waits for it and
         // reads the invite it made, rather than writing a list without it over the new entry.
         val started = epoch
-        catching { loadAll(chatId) }.onSuccess { list ->
+        catching { loadAll(chatId, onlyAs) }.onSuccess { list ->
             if (started == epoch) invites.update { it + (chatId to list) }
         }
     }
 
-    private suspend fun loadAll(chatId: ChatId): List<HostInvite> {
+    /** Whether [onlyAs] names an account that is no longer the one signed in. */
+    private fun gone(onlyAs: ID?) = onlyAs != null && keys.ownUserId() != onlyAs
+
+    private suspend fun loadAll(chatId: ChatId, onlyAs: ID?): List<HostInvite> {
         val all = mutableListOf<Invite>()
         var options = QueryOptions()
+        val asked = mutableSetOf<List<Byte>>()
         do {
+            if (gone(onlyAs)) throw AccountChanged()
             val page = chatController.getChatInvites(chatId, options).getOrThrow()
+            // Nothing suspends from this check to the caller's write of the list.
+            if (gone(onlyAs)) throw AccountChanged()
             all += page.invites
-            options = options.copy(token = page.pagingToken)
-        } while (page.hasMore && page.pagingToken != null)
+            val next = page.pagingToken
+            // A token handed out twice would be asked for forever. The list is not known to be
+            // whole, so the load fails rather than pass a part of it off as every invite.
+            if (page.hasMore && next != null && !asked.add(next)) throw RepeatedInvitePage()
+            options = options.copy(token = next)
+        } while (page.hasMore && next != null)
         return all.distinctBy { it.id }
             .sortedByDescending { it.createdAt }
             .map { HostInvite(it, linkFor(it)) }
@@ -203,9 +224,15 @@ class HostInvites internal constructor(
      * ([InviteSettings.CurrentLink]). [load] has to have run first,
      * or a link that exists but was never fetched is not seen and a second one is made. The check
      * runs again under the create lock, so two callers waiting on it make one link between them.
+     *
+     * With [onlyAs], the link is read or made only while that account is the one signed in, and
+     * the result is [InviteCreation.Failed] with [AccountChanged] otherwise. The check runs after
+     * the wait for the lock, after the group key is read, and again in [ChatController.createInvite]
+     * as the request is signed.
      */
-    suspend fun currentOrCreate(chatId: ChatId): InviteCreation = createLock.withLock {
-        current(chatId)?.let { InviteCreation.Created(it) } ?: createLocked(chatId, InviteSettings.CurrentLink)
+    suspend fun currentOrCreate(chatId: ChatId, onlyAs: ID? = null): InviteCreation = createLock.withLock {
+        if (gone(onlyAs)) return@withLock InviteCreation.Failed(AccountChanged())
+        current(chatId)?.let { InviteCreation.Created(it) } ?: createLocked(chatId, InviteSettings.CurrentLink, onlyAs)
     }
 
     private val firstInviteStarted = ConcurrentHashMap.newKeySet<ChatId>()
@@ -234,16 +261,17 @@ class HostInvites internal constructor(
     suspend fun create(chatId: ChatId, settings: InviteSettings): InviteCreation =
         createLock.withLock { createLocked(chatId, settings) }
 
-    private suspend fun createLocked(chatId: ChatId, settings: InviteSettings): InviteCreation {
+    private suspend fun createLocked(chatId: ChatId, settings: InviteSettings, onlyAs: ID? = null): InviteCreation {
         val started = epoch
         var attempt = settings
         var clamped = false
         var renewed = false
         while (true) {
-            when (val result = attemptCreate(chatId, attempt)) {
+            when (val result = attemptCreate(chatId, attempt, onlyAs)) {
                 is AttemptResult.Created -> {
                     val created = HostInvite(result.invite, result.url)
-                    if (started != epoch) return InviteCreation.Created(created)
+                    // Made, so reported, but the list held now is another account's.
+                    if (started != epoch || gone(onlyAs)) return InviteCreation.Created(created)
                     invites.update { all ->
                         val others = all[chatId].orEmpty().filterNot { it.invite.id == created.invite.id }
                         all + (chatId to listOf(created) + others)
@@ -298,13 +326,18 @@ class HostInvites internal constructor(
         class Done(val creation: InviteCreation) : AttemptResult
     }
 
-    private suspend fun attemptCreate(chatId: ChatId, settings: InviteSettings): AttemptResult {
+    private suspend fun attemptCreate(chatId: ChatId, settings: InviteSettings, onlyAs: ID?): AttemptResult {
+        val changed = AttemptResult.Done(InviteCreation.Failed(AccountChanged()))
+        if (gone(onlyAs)) return changed
         val own = keys.ownKeyPair()
             ?: return AttemptResult.Done(InviteCreation.Failed(IllegalStateException("No account key pair")))
         val chatKey = groupKeys.key(chatId).getOrElse {
             if (it is CancellationException) throw it
             return AttemptResult.Done(InviteCreation.Failed(it))
         }
+        // The key pair above was read while onlyAs was signed in, and still is: the envelopes are
+        // sealed with that account's keys or not at all.
+        if (gone(onlyAs)) return changed
 
         val slot = chatId to settings
         val secret = pending.getOrPut(slot) { cipher.newSecret() }
@@ -328,10 +361,12 @@ class HostInvites internal constructor(
             secretEnvelope = secretEnvelope,
             maxUses = settings.uses.maxUses,
             expiresAt = settings.expiry.duration?.let { clock.now() + it },
+            onlyAs = onlyAs,
         )
         val invite = result.getOrElse { error ->
             if (error is CancellationException) throw error
-            if (error.isAnswered()) pending.remove(slot)
+            // A request never sent leaves its secret to nobody: the slot is the next account's now.
+            if (error.isAnswered() || error is AccountChanged) pending.remove(slot, secret)
             return when (error) {
                 is CreateInviteError.TooManyInvites -> AttemptResult.Done(InviteCreation.TooMany)
                 is CreateInviteError.Denied -> AttemptResult.Done(InviteCreation.NotAvailable)

@@ -15,6 +15,13 @@ enum class MessageStatus {
      * so no migration; a build that predates it reads the row as SENT.
      */
     DENIED,
+    /**
+     * In flight like [SENDING], for a send posted once whose caller offers no retry (`postOnce`).
+     * It never becomes [FAILED] or [SENDING], so the transcript never offers to send it again: the
+     * request's answer settles it, and a row left by a process that died is deleted at the next
+     * login instead of failed. Stored by name like [DENIED].
+     */
+    SENDING_ONCE,
 }
 
 /** How an end-to-end encrypted row stands on this device. Null on a row sent in plaintext. */

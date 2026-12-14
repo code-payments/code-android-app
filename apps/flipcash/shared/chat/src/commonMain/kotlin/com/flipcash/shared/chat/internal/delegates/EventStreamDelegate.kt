@@ -6,6 +6,7 @@ import com.flipcash.app.persistence.sources.ChatMemberDataSource
 import com.flipcash.app.persistence.sources.ChatMessageDataSource
 import com.flipcash.app.persistence.sources.ChatMetadataDataSource
 import com.flipcash.app.persistence.sources.ChatMetadataDataSource.ViewerStateWrite
+import com.flipcash.app.persistence.sources.openAccountStore
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.services.controllers.ChatMessagingController
 import com.flipcash.services.controllers.EventStreamingController
@@ -479,7 +480,11 @@ class EventStreamDelegate @Inject constructor(
     private suspend fun deltaSync(chatId: ChatId): DeltaSyncOutcome {
         // Before the read: a clear that lands while this runs makes the head it reaches unheld.
         val headGeneration = stateHolder.heads.currentGeneration
-        val afterSequence = metadataDataSource.getLatestEventSequence(chatId)
+        // The account's database as the request leaves. Every read and write below goes there or
+        // nowhere: a sync shared from a payment's settlement can outlive the login, and its
+        // answer must not be stored for the account that signed in next.
+        val store = openAccountStore()
+        val afterSequence = metadataDataSource.getLatestEventSequence(chatId, store)
         trace(tag = TAG, message = "Delta sync for $chatId from sequence $afterSequence", type = TraceType.Process)
 
         val buffered = mutableListOf<ChatMessage>()
@@ -491,11 +496,12 @@ class EventStreamDelegate @Inject constructor(
         // One write that only moves forward: the cursor, and the newest message only when it is
         // newer than the stored one. See ChatMetadataDao.applyCatchUp.
         suspend fun flush(cursor: Long) {
-            if (buffered.isNotEmpty()) messageDataSource.upsert(chatId, buffered.toList())
+            if (buffered.isNotEmpty()) messageDataSource.upsert(chatId, buffered.toList(), store)
             metadataDataSource.applyCatchUp(
                 chatId,
                 if (cursor > afterSequence) cursor else 0L,
                 buffered.maxByOrNull { it.messageId },
+                store,
             )
             applied += buffered.size
             buffered.clear()
@@ -527,6 +533,7 @@ class EventStreamDelegate @Inject constructor(
         if (completed && failure == null && latest != null) {
             val reached = maxOf(latest, checkpoint)
             flush(reached)
+            if (store?.replaced == true) return droppedDeltaSync(chatId, afterSequence)
             sequenceTracker.resetTo(chatId, latest)
             stateHolder.heads.record(chatId, latest, headGeneration)
             trace(tag = TAG, message = "Delta sync complete: $applied messages, sequence $latest", type = TraceType.Process)
@@ -536,6 +543,7 @@ class EventStreamDelegate @Inject constructor(
         // Every batch received before the stream stopped was whole; keep them, and resume from
         // their checkpoint rather than the head they never reached.
         flush(checkpoint)
+        if (store?.replaced == true) return droppedDeltaSync(chatId, afterSequence)
         val error = failure
         when {
             error is GetDeltaError.ResetRequired -> {
@@ -551,6 +559,16 @@ class EventStreamDelegate @Inject constructor(
                 trace(tag = TAG, message = "Delta sync for $chatId stopped at sequence $checkpoint after $applied messages", type = TraceType.Error)
         }
         return DeltaSyncOutcome(reachedHead = false, cursor = checkpoint)
+    }
+
+    /**
+     * A sync whose database was replaced while it ran. What it could not store is dropped, and the
+     * head it reached is not recorded: the trackers belong to the account signed in now. The
+     * account that asked still holds [afterSequence] and asks from it again.
+     */
+    private fun droppedDeltaSync(chatId: ChatId, afterSequence: Long): DeltaSyncOutcome {
+        trace(tag = TAG, message = "Delta sync for $chatId dropped: its account's database was replaced", type = TraceType.Process)
+        return DeltaSyncOutcome(reachedHead = false, cursor = afterSequence)
     }
 
     internal fun clearAll() {

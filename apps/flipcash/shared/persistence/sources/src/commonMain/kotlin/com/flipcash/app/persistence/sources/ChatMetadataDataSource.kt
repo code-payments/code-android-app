@@ -309,15 +309,15 @@ class ChatMetadataDataSource @Inject constructor(
     suspend fun getLastActivity(chatId: ChatId): Long? =
         db?.chatMetadataDao()?.getLastActivity(mapper.chatIdHex(chatId))
 
-    suspend fun updateLastActivity(chatId: ChatId, epochMs: Long) {
-        db?.chatMetadataDao()?.updateLastActivity(mapper.chatIdHex(chatId), epochMs)
+    suspend fun updateLastActivity(chatId: ChatId, epochMs: Long, store: AccountStore? = null) {
+        store.orOpen { it.chatMetadataDao().updateLastActivity(mapper.chatIdHex(chatId), epochMs) }
     }
 
     suspend fun getLastMessageId(chatId: ChatId): Long? =
         db?.chatMetadataDao()?.getLastMessageId(mapper.chatIdHex(chatId))
 
-    suspend fun updateLastMessageId(chatId: ChatId, messageId: Long) {
-        db?.chatMetadataDao()?.updateLastMessageId(mapper.chatIdHex(chatId), messageId)
+    suspend fun updateLastMessageId(chatId: ChatId, messageId: Long, store: AccountStore? = null) {
+        store.orOpen { it.chatMetadataDao().updateLastMessageId(mapper.chatIdHex(chatId), messageId) }
     }
 
     /**
@@ -325,22 +325,29 @@ class ChatMetadataDataSource @Inject constructor(
      * (0 for none) and the [newest] message it carried (null for none). Only advances; see
      * [ChatMetadataDao.applyCatchUp][com.flipcash.app.persistence.dao.ChatMetadataDao.applyCatchUp].
      */
-    suspend fun applyCatchUp(chatId: ChatId, latestEventSequence: Long, newest: ChatMessage?) {
+    suspend fun applyCatchUp(
+        chatId: ChatId,
+        latestEventSequence: Long,
+        newest: ChatMessage?,
+        store: AccountStore? = null,
+    ) {
         if (latestEventSequence <= 0L && newest == null) return
-        db?.chatMetadataDao()?.applyCatchUp(
-            chatIdHex = mapper.chatIdHex(chatId),
-            latestEventSequence = latestEventSequence,
-            messageId = newest?.messageId ?: 0L,
-            timestampEpochMs = newest?.timestamp?.toEpochMilliseconds() ?: 0L,
-        )
+        store.orOpen {
+            it.chatMetadataDao().applyCatchUp(
+                chatIdHex = mapper.chatIdHex(chatId),
+                latestEventSequence = latestEventSequence,
+                messageId = newest?.messageId ?: 0L,
+                timestampEpochMs = newest?.timestamp?.toEpochMilliseconds() ?: 0L,
+            )
+        }
     }
 
     suspend fun updateLatestEventSequence(chatId: ChatId, sequence: Long) {
         db?.chatMetadataDao()?.updateLatestEventSequence(mapper.chatIdHex(chatId), sequence)
     }
 
-    suspend fun getLatestEventSequence(chatId: ChatId): Long =
-        db?.chatMetadataDao()?.getLatestEventSequence(mapper.chatIdHex(chatId)) ?: 0L
+    suspend fun getLatestEventSequence(chatId: ChatId, store: AccountStore? = null): Long =
+        store.orOpen { it.chatMetadataDao().getLatestEventSequence(mapper.chatIdHex(chatId)) } ?: 0L
 
     suspend fun getChatType(chatId: ChatId): ChatType {
         val stored = db?.chatMetadataDao()?.getChatType(mapper.chatIdHex(chatId))
