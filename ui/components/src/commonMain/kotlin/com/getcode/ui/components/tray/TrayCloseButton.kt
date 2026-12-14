@@ -2,6 +2,7 @@ package com.getcode.ui.components.tray
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
@@ -9,15 +10,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.core.expandedTouchTarget
-import com.getcode.ui.core.pressable
 
 /**
  * The tray's X: a [TrayMetrics.CloseSize] circle in a faint wash with a drawn cross, a bounded
@@ -49,7 +51,9 @@ fun TrayCloseButton(
             )
             // iOS's 5% white wash: the row fill slot.
             .background(CodeTheme.colors.backgroundRow, CircleShape)
-            .pressable(shape = CircleShape, enabled = enabled, onClick = onClick)
+            // Not pressable: its own disabled dim would stack on CloseSendingAlpha.
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 this.contentDescription = contentDescription
                 if (!enabled) disabled()

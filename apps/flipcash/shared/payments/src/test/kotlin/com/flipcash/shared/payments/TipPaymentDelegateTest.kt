@@ -14,6 +14,7 @@ import com.flipcash.services.models.chat.ChatType
 import com.flipcash.shared.chat.internal.ChatIdGenerator
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.flipcash.services.models.UserProfile
+import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.getcode.opencode.controllers.TransactionController
 import com.getcode.opencode.exchange.Exchange
@@ -25,23 +26,31 @@ import com.getcode.opencode.model.financial.SendLimit
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import io.mockk.coEvery
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import io.mockk.coVerify
+import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.model.accounts.AccountCluster
 import io.mockk.every
 import io.mockk.mockk
 import com.flipcash.services.models.chat.ChatMember
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TipPaymentDelegateTest {
 
     private val resolverController = mockk<ResolverController>(relaxed = true)
@@ -50,6 +59,10 @@ class TipPaymentDelegateTest {
     private val chatCoordinator = mockk<ChatCoordinator>(relaxed = true)
     private val exchange = mockk<Exchange>(relaxed = true)
     private val userFlags = mockk<UserFlagsCoordinator>(relaxed = true)
+    private var signedIn = listOf<Byte>(9)
+    private val userManager = mockk<UserManager>(relaxed = true) {
+        every { accountId } answers { signedIn }
+    }
 
     // Per-transaction send limit of $100 for USD; no limit for any other currency.
     private val limits = mockk<Limits> {
@@ -84,6 +97,7 @@ class TipPaymentDelegateTest {
         tokenCoordinator,
         chatCoordinator,
         exchange,
+        userManager,
         userFlags,
     )
 
@@ -491,5 +505,166 @@ class TipPaymentDelegateTest {
         withContext(Dispatchers.Default) {
             withTimeout(5_000) { delegate.startChatHolds(alice).first { it.isEmpty() } }
         }
+    }
+
+    // region a transfer that has been accepted
+
+    private suspend fun sendTip() =
+        buildDelegate().send(listOf(1), verifiedFiat, token, source, TipOrigin.TIPCARD, TipAction.SEND)
+
+    private suspend fun guarded(commit: () -> Unit = {}, guard: suspend () -> Unit = {}) =
+        buildDelegate().sendGuarded(listOf(1), verifiedFiat, token, source, TipOrigin.TIPCARD, TipAction.SEND,
+            commit = commit, beforeSubmit = guard)
+
+    private fun verifyNoTransfer() = coVerify(exactly = 0) {
+        transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any())
+    }
+
+    private fun transferSucceeds() {
+        coEvery { chatCoordinator.generateChatId(any<List<Byte>>()) } returns Result.success(CHAT)
+        coEvery { resolverController.resolve(any<List<Byte>>()) } returns Result.success(mockk())
+        coEvery {
+            transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns Result.success(mockk())
+    }
+
+    private val verifiedFiat = mockk<VerifiedFiat>(relaxed = true) { every { verifiedState } returns mockk(relaxed = true) }
+    private val token = mockk<Token>(relaxed = true)
+    private val source = mockk<AccountCluster>(relaxed = true)
+
+    @Test fun `local updates that fail after the transfer do not fail the payment`() = runTest {
+        transferSucceeds()
+        coEvery { tokenCoordinator.subtract(any<Token>(), any()) } throws IllegalStateException("db")
+        coEvery { chatCoordinator.loadMessages(CHAT) } throws IllegalStateException("offline")
+        assertEquals(CHAT, sendTip().getOrNull())
+    }
+
+    @Test fun `a guarded send does not wait for the chat sync`() = runTest {
+        transferSucceeds()
+        coEvery { chatCoordinator.loadMessages(CHAT) } coAnswers { awaitCancellation() }
+        val result = guarded()
+        assertEquals(CHAT, result.getOrNull())
+    }
+
+    @Test fun `a guarded send called off before submission moves no money`() = runTest {
+        transferSucceeds()
+        val result = guarded { error("changed") }
+        assertTrue(result.isFailure)
+        verifyNoTransfer()
+    }
+
+    @Test fun `a guarded send whose recipient lookup never answers moves no money`() = runTest {
+        transferSucceeds()
+        coEvery { resolverController.resolve(any<List<Byte>>()) } coAnswers { awaitCancellation() }
+        val result = guarded()
+        assertTrue(result.isFailure)
+        assertEquals(10_000, currentTime)
+        verifyNoTransfer()
+    }
+
+    @Test fun `a guarded send does not wait for the balance update`() = runTest {
+        transferSucceeds()
+        coEvery { tokenCoordinator.subtract(any<Token>(), any()) } coAnswers { awaitCancellation() }
+        val result = withTimeout(1_000) { guarded() }
+        assertEquals(CHAT, result.getOrNull())
+    }
+
+    @Test fun `a local cancellation after the transfer does not undo the payment`() = runTest {
+        transferSucceeds()
+        coEvery { tokenCoordinator.subtract(any<Token>(), any()) } throws CancellationException("write superseded")
+        coEvery { chatCoordinator.loadMessages(CHAT) } throws CancellationException("sync superseded")
+        assertEquals(CHAT, sendTip().getOrNull())
+    }
+
+    @Test fun `an account switched while paying gets neither the debit nor the chat`() = runTest {
+        transferSucceeds()
+        coEvery {
+            transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            signedIn = listOf(8)
+            Result.success(mockk())
+        }
+        assertEquals(CHAT, sendTip().getOrNull())
+        coVerify(exactly = 0) { tokenCoordinator.subtract(any<Token>(), any()) }
+        coVerify(exactly = 0) { chatCoordinator.loadMessages(any()) }
+        coVerify(exactly = 0) { chatCoordinator.refreshFeed() }
+    }
+
+    @Test fun `a guarded send runs its commit after the guard that suspends, straight before the transfer`() = runTest {
+        transferSucceeds()
+        val order = mutableListOf<String>()
+        coEvery {
+            transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            order += "transfer"
+            Result.success(mockk())
+        }
+        guarded(commit = { order += "commit" }) {
+            yield()
+            order += "guard"
+        }
+        assertEquals(listOf("guard", "commit", "transfer"), order)
+    }
+
+    @Test fun `a guarded send whose commit refuses moves no money`() = runTest {
+        transferSucceeds()
+        val result = guarded(commit = { error("changed as the guard returned") })
+        assertTrue(result.isFailure)
+        verifyNoTransfer()
+        coVerify(exactly = 0) { tokenCoordinator.subtract(any<Token>(), any()) }
+    }
+
+    /** The flags and the rate behind both the fee flow and the fee read at once. */
+    private fun feeSources(presets: List<TipPresets>, rate: Rate): Pair<MutableStateFlow<ResolvedUserFlags>, MutableStateFlow<Rate>> {
+        val flags = MutableStateFlow(resolvedFlagsWith(presets))
+        val rates = MutableStateFlow(rate)
+        every { userFlags.resolvedFlags } returns flags
+        every { userFlags.currentFlags() } answers { flags.value }
+        every { exchange.observePreferredRate() } returns rates
+        every { exchange.preferredRate } answers { rates.value }
+        return flags to rates
+    }
+
+    @Test fun `the fee read at once is the fee the flow states`() = runTest {
+        val usd = listOf(TipPresets(region = "usd", minimum = 1.0, low = 2.0, medium = 5.0, high = 10.0))
+        feeSources(usd, Rate(fx = 2.0, currency = CurrencyCode.EUR))
+        every { exchange.rateToUsd(CurrencyCode.CAD) } returns Rate(fx = 0.5, currency = CurrencyCode.USD)
+        every { exchange.rateFor(CurrencyCode.EUR) } returns Rate(fx = 2.0, currency = CurrencyCode.EUR)
+        val delegate = buildDelegate()
+        delegate.minTipAmount.first { it != null }
+        listOf(recipient(Fiat(10.0, CurrencyCode.CAD)), recipient(fee = null), null).forEach { recipient ->
+            assertEquals(
+                delegate.startChattingFee(recipient).first { it != null },
+                delegate.startChattingFeeNow(recipient),
+            )
+        }
+    }
+
+    @Test fun `the fee read at once follows a change no collector has seen yet`() = runTest {
+        val (flags, rates) = feeSources(
+            listOf(TipPresets(region = "usd", minimum = 1.0, low = 2.0, medium = 5.0, high = 10.0)),
+            Rate(fx = 1.0, currency = CurrencyCode.USD),
+        )
+        val delegate = buildDelegate()
+        assertEquals(Fiat(1.0, CurrencyCode.USD), delegate.startChattingFeeNow(null))
+        // No coroutine runs between the change and the read.
+        flags.value = resolvedFlagsWith(
+            listOf(TipPresets(region = "usd", minimum = 3.0, low = 4.0, medium = 5.0, high = 10.0)),
+        )
+        assertEquals(Fiat(3.0, CurrencyCode.USD), delegate.startChattingFeeNow(null))
+        every { exchange.rateToUsd(CurrencyCode.CAD) } returns Rate(fx = 0.5, currency = CurrencyCode.USD)
+        every { exchange.rateFor(CurrencyCode.EUR) } returns Rate(fx = 2.0, currency = CurrencyCode.EUR)
+        rates.value = Rate(fx = 2.0, currency = CurrencyCode.EUR)
+        // CAD 10 → USD 5 → EUR 10.
+        assertEquals(
+            Fiat(10.0, CurrencyCode.EUR),
+            delegate.startChattingFeeNow(recipient(Fiat(10.0, CurrencyCode.CAD))),
+        )
+    }
+
+    // endregion
+
+    private companion object {
+        val CHAT = ChatId(List(32) { 5 })
     }
 }

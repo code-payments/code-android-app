@@ -142,6 +142,10 @@ class ChatProfileUncertainPaymentTest {
 
     // The profile watches members too. Signal only the delegate's subscription.
     private val settlementDm = CompletableDeferred<ChatId>()
+    private val userManager = mockk<UserManager>(relaxed = true) {
+        every { accountCluster } returns mockk(relaxed = true)
+        every { accountId } answers { liveAccount }
+    }
     private val tips = TipPaymentDelegate(
         resolverController,
         transactionController,
@@ -152,6 +156,7 @@ class ChatProfileUncertainPaymentTest {
             }
         },
         exchange,
+        userManager,
         mockk<UserFlagsCoordinator>(relaxed = true),
     )
 
@@ -159,10 +164,7 @@ class ChatProfileUncertainPaymentTest {
     private fun payer() = DefaultStartChattingPayer(
         tokenCoordinator = tokenCoordinator,
         exchange = exchange,
-        userManager = mockk<UserManager>(relaxed = true) {
-            every { accountCluster } returns mockk(relaxed = true)
-            every { accountId } answers { liveAccount }
-        },
+        userManager = userManager,
         verifiedFiatCalculator = calculator,
         tipPaymentDelegate = tips,
         purchaseMethodController = mockk<PurchaseMethodController>(relaxed = true),

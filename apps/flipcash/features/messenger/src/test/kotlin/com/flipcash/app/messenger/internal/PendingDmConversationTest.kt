@@ -208,7 +208,7 @@ class PendingDmConversationTest {
             tokenCoordinator = tokens,
             transactionController = transactions,
             tipPaymentDelegate = TipPaymentDelegate(
-                resolver, transactions, tokens, chatCoordinator, exchange, mockk(relaxed = true),
+                resolver, transactions, tokens, chatCoordinator, exchange, userManager, mockk(relaxed = true),
             ),
         )
     }

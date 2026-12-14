@@ -147,6 +147,14 @@ class UserFlagsCoordinator @Inject constructor(
      */
     suspend fun withdrawalFeeFor(server: UserFlags): Fiat? = resolveWithdrawalFee(server, storedOverrides.first())
 
+    /**
+     * [resolvedFlags] worked out from the server flags as they are at the call. [resolvedFlags] is
+     * fed by a collector, so its value trails a change by a dispatch; a caller that acts on a flag
+     * at once reads this.
+     */
+    fun currentFlags(): ResolvedUserFlags =
+        (userManager.userFlags ?: UserFlags.Default).resolve(overrides.value)
+
     fun <Stored, Domain> set(field: Field<Stored, Domain>, value: Domain) {
         scope.launch {
             dataStore.edit { it[field.preferenceKey] = field.encode(value) }

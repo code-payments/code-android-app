@@ -28,6 +28,9 @@ class ChatMemberDataSource @Inject constructor(
     private val db: FlipcashDatabase?
         get() = FlipcashDatabase.getInstance()
 
+    /** False while there is no store to read, when a null answer from it means nothing. */
+    val isAvailable: Boolean get() = db != null
+
     fun observeMembers(chatId: ChatId): Flow<List<ChatMember>> =
         db?.chatMemberDao()?.observeMembersForChat(mapper.chatIdHex(chatId))?.map { entities ->
             entities.map { mapper.toMember(it) }
