@@ -32,7 +32,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.appsettings.AppearanceOverride
@@ -183,7 +182,7 @@ internal fun AppearanceThemePicker(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     autoSize = TextAutoSize.StepBased(
-                        minFontSize = SegmentLabelMinFontSize,
+                        minFontSize = CodeTheme.typography.textHeading.fontSize,
                         maxFontSize = labelStyle.fontSize,
                     ),
                 )
@@ -211,7 +210,9 @@ private fun AppearancePreview() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CodeTheme.colors.backgroundRow, RoundedCornerShape(PreviewCardRadius))
+            // The page ground, as in chat: the pill's fill is translucent and its count and ring
+            // only meet their contrast minimums over it.
+            .background(CodeTheme.colors.backgroundMain, RoundedCornerShape(PreviewCardRadius))
             .padding(PreviewCardPadding)
             // Decorative: TalkBack skips it; the tag stays so tests can find it.
             .clearAndSetSemantics { testTag = AppearancePreviewTag },
@@ -269,7 +270,6 @@ private fun DeviceColorsRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit
 /** Between the picker, the preview and the switch row (design A3a). */
 private val AppearanceTrayGap = 16.dp
 private val SegmentLabelInset = 8.dp
-private val SegmentLabelMinFontSize = 12.sp
 private val DeviceColorsRowMinHeight = 48.dp
 private val PreviewCardRadius = 16.dp
 private val PreviewCardPadding = 16.dp
