@@ -5,15 +5,21 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.flipcash.app.appsettings.AppearanceOverride
 import com.flipcash.app.appsettings.AppearanceSettings
-import com.flipcash.app.appsettings.AppearanceStore
 import com.flipcash.app.theme.FlipcashPreview
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,37 +42,14 @@ class AppearanceTrayHostTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    private class RecordingStore : AppearanceStore {
-        override val settings = MutableStateFlow<AppearanceSettings?>(AppearanceSettings())
-        override val canSave = MutableStateFlow(false)
-        var saveSucceeds = true
-        var saves = 0
-        var discards = 0
-
-        override suspend fun load(): AppearanceSettings = AppearanceSettings()
-
-        override fun preview(draft: AppearanceSettings) {
-            settings.value = draft
-            canSave.value = draft != AppearanceSettings()
-        }
-
-        override fun discard() {
-            discards++
-        }
-
-        override suspend fun save(): Boolean {
-            saves++
-            return saveSucceeds
-        }
-    }
-
-    private val store = RecordingStore()
+    private val store = RecordingAppearanceStore()
     private var open by mutableStateOf(true)
     private var dismissals = 0
     private var disposals = 0
 
+    private val viewModel = AppearanceTrayViewModel(store)
+
     private fun show() {
-        val viewModel = AppearanceTrayViewModel(store)
         composeRule.setContent {
             FlipcashPreview(showBackground = true) {
                 if (open) {
@@ -103,6 +86,63 @@ class AppearanceTrayHostTest {
         save()
         assertEquals(2, store.saves)
         assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun `the controls are off while a Save writes, and come back when it fails`() {
+        val write = CompletableDeferred<Boolean>().also { store.write = it }
+        show()
+        click("Dark")
+        save()
+
+        assertControlsEnabled(false)
+        click("Light")
+        composeRule.onNodeWithTag(AppearanceDeviceColorsTag).performClick()
+        save()
+        assertEquals(1, store.previews.size, "a pick got through during the write")
+        assertEquals(1, store.saves)
+
+        write.complete(false)
+        composeRule.waitForIdle()
+
+        assertControlsEnabled(true)
+        assertEquals(AppearanceOverride.Dark, store.settings.value?.theme, "the draft a retry needs changed")
+        store.write = null
+        save()
+        assertEquals(2, store.saves)
+        assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun `the controls stay off from a successful write until the tray is down`() {
+        val write = CompletableDeferred<Boolean>().also { store.write = it }
+        show()
+        click("Dark")
+        save()
+
+        composeRule.mainClock.autoAdvance = false
+        write.complete(true)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+
+        assertEquals(0, dismissals, "the tray is already down, so this proves nothing")
+        assertControlsEnabled(false)
+        viewModel.selectTheme(AppearanceOverride.Light)
+        viewModel.setDeviceColors(false)
+        assertEquals(1, store.previews.size)
+
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        assertEquals(1, dismissals)
+    }
+
+    private fun assertControlsEnabled(enabled: Boolean) {
+        val nodes = listOf("System", "Light", "Dark").map { label ->
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag(AppearanceThemePickerTag)) and isToggleable() and hasText(label),
+            )
+        } + composeRule.onNodeWithTag(AppearanceDeviceColorsTag)
+        nodes.forEach { if (enabled) it.assertIsEnabled() else it.assertIsNotEnabled() }
     }
 
     @Test

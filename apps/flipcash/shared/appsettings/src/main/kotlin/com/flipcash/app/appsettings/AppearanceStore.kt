@@ -40,7 +40,7 @@ interface AppearanceStore {
     /** Migrates, reads and publishes the stored settings, and returns them. Safe to call again. */
     suspend fun load(): AppearanceSettings
 
-    /** Shows [draft] without storing it. Ignored before [load] has returned. */
+    /** Shows [draft] without storing it. Ignored before [load] has returned and while [save] runs. */
     fun preview(draft: AppearanceSettings)
 
     /**

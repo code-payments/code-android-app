@@ -89,7 +89,9 @@ internal class DataStoreAppearanceStore(
     override fun preview(draft: AppearanceSettings) {
         synchronized(lock) {
             val current = stored ?: return
-            this.draft = draft.takeIf { saving || it != current }
+            // The write already has its target; a later pick would be neither saved nor kept.
+            if (saving) return
+            this.draft = draft.takeIf { it != current }
             discarded = false
             publish()
         }

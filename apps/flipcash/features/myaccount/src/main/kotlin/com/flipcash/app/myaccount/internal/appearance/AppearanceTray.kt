@@ -73,6 +73,7 @@ internal fun AppearanceTray(
     val stored by viewModel.settings.collectAsStateWithLifecycle()
     val settings = stored ?: AppearanceSettings()
     val canSave by viewModel.canSave.collectAsStateWithLifecycle()
+    val controlsEnabled by viewModel.controlsEnabled.collectAsStateWithLifecycle()
     val sheet = rememberInWindowSheetState()
     val activity = LocalActivity.current
     // Leaving composition is every way the tray goes down. A recreated activity composes it again,
@@ -92,6 +93,7 @@ internal fun AppearanceTray(
             onDeviceColorsChanged = viewModel::setDeviceColors,
             canSave = canSave,
             onSave = viewModel::save,
+            controlsEnabled = controlsEnabled,
             // The X closes the way a drag or the scrim does; onDismiss runs once it has settled.
             onClose = { sheet.dismiss() },
         )
@@ -104,7 +106,7 @@ private enum class AppearanceStep { Only }
  * The tray card: "Appearance" level with the X, the theme picker, and on API 31+ the preview and the
  * "Use device colors" switch, over a full-width Save that is off until [canSave]. No subtitle.
  * [deviceColorsSupported] is [DeviceColors.isSupported] in the app; below it the preview and switch
- * are not composed.
+ * are not composed. The picker and the switch take no input while [controlsEnabled] is false.
  */
 @Composable
 internal fun AppearanceTrayCard(
@@ -116,6 +118,7 @@ internal fun AppearanceTrayCard(
     canSave: Boolean,
     onSave: () -> Unit,
     onClose: () -> Unit,
+    controlsEnabled: Boolean = true,
 ) {
     val title = stringResource(R.string.title_appearance)
     val save = stringResource(R.string.action_save)
@@ -128,10 +131,18 @@ internal fun AppearanceTrayCard(
     ) {
         TrayPage(title = null) {
             Column(verticalArrangement = Arrangement.spacedBy(AppearanceTrayGap)) {
-                AppearanceThemePicker(selected = theme, onSelected = onThemeSelected)
+                AppearanceThemePicker(
+                    selected = theme,
+                    onSelected = onThemeSelected,
+                    enabled = controlsEnabled,
+                )
                 if (deviceColorsSupported) {
                     AppearancePreview()
-                    DeviceColorsRow(checked = deviceColors, onCheckedChange = onDeviceColorsChanged)
+                    DeviceColorsRow(
+                        checked = deviceColors,
+                        onCheckedChange = onDeviceColorsChanged,
+                        enabled = controlsEnabled,
+                    )
                 }
             }
         }
@@ -143,7 +154,8 @@ internal fun AppearanceTrayCard(
  * selected, each segment a radio button to accessibility. Neutral colours, the ones
  * `CodeSegmentedControl` uses, not the accent. The selected segment also has an `action` outline,
  * white in dark and black in light. A press keeps the segment's resting shape, so the ripple is the
- * only press feedback: no morph and no scale.
+ * only press feedback: no morph and no scale. Disabled, it looks the same: it is only off for the
+ * length of a save.
  *
  * At large text sizes a third of a narrow tray can't fit "System" at full size (verify saw "Syst…" at
  * 200%), so each label sits on a slim inset and steps its size down only as far as it must to be
@@ -154,6 +166,7 @@ internal fun AppearanceThemePicker(
     selected: AppearanceOverride,
     onSelected: (AppearanceOverride) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val options = AppearanceOverride.entries
     val defaultPadding = ToggleButtonDefaults.contentPaddingFor(ToggleButtonDefaults.MinHeight)
@@ -164,12 +177,6 @@ internal fun AppearanceThemePicker(
         bottom = defaultPadding.calculateBottomPadding(),
     )
     val labelStyle = CodeTheme.typography.textMedium
-    val colors = ToggleButtonDefaults.colors(
-        containerColor = CodeTheme.colors.backgroundRow,
-        contentColor = CodeTheme.colors.textSecondary,
-        checkedContainerColor = CodeTheme.colors.fillControl,
-        checkedContentColor = CodeTheme.colors.textMain,
-    )
     val selectedBorder = BorderStroke(CodeTheme.dimens.border, CodeTheme.colors.action)
     Row(
         modifier = modifier
@@ -190,6 +197,10 @@ internal fun AppearanceThemePicker(
                 pressedShape = if (checked) connected.checkedShape else connected.shape,
                 checkedShape = connected.checkedShape,
             )
+            val container = CodeTheme.colors.backgroundRow
+            val content = CodeTheme.colors.textSecondary
+            val checkedContainer = CodeTheme.colors.fillControl
+            val checkedContent = CodeTheme.colors.textMain
             ToggleButton(
                 checked = checked,
                 // Tapping the selected segment keeps it selected, as a radio button does.
@@ -197,8 +208,17 @@ internal fun AppearanceThemePicker(
                 modifier = Modifier
                     .weight(1f)
                     .semantics { role = Role.RadioButton },
+                enabled = enabled,
                 shapes = shapes,
-                colors = colors,
+                // Material has one disabled pair for both states, so it follows `checked` here.
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = container,
+                    contentColor = content,
+                    disabledContainerColor = if (checked) checkedContainer else container,
+                    disabledContentColor = if (checked) checkedContent else content,
+                    checkedContainerColor = checkedContainer,
+                    checkedContentColor = checkedContent,
+                ),
                 border = selectedBorder.takeIf { checked },
                 contentPadding = contentPadding,
             ) {
@@ -267,12 +287,12 @@ private fun AppearancePreview() {
 
 /** "Use device colors": the whole row toggles and reads as a switch; the switch only shows the state. */
 @Composable
-private fun DeviceColorsRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun DeviceColorsRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = DeviceColorsRowMinHeight)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
             .testTag(AppearanceDeviceColorsTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AppearanceTrayGap),

@@ -430,20 +430,34 @@ class DataStoreAppearanceStoreTest {
     }
 
     @Test
-    fun `a pick made while a save runs is still a draft afterwards`() {
+    fun `a pick made while a save runs is ignored`() = pickDuringSave(writeFails = false)
+
+    @Test
+    fun `a pick made while a failing save runs does not replace the draft`() = pickDuringSave(writeFails = true)
+
+    private fun pickDuringSave(writeFails: Boolean) {
         val queued = StandardTestDispatcher()
         runTest(queued) {
             val launch = launchStore(on = queued)
             val committed = launch.store.load()
-            launch.store.preview(committed.copy(theme = AppearanceOverride.Dark))
+            val draft = committed.copy(theme = AppearanceOverride.Dark)
+            launch.store.preview(draft)
+            val blocker = File("${file.path}.tmp")
+            if (writeFails) blocker.mkdirs()
 
             val saving = async(start = CoroutineStart.UNDISPATCHED) { launch.store.save() }
             launch.store.preview(committed)
+            launch.store.preview(draft.copy(deviceColors = false))
+            assertEquals(draft, launch.store.settings.value)
 
-            assertTrue(saving.await())
-            assertEquals(committed, launch.store.settings.value)
-            assertTrue(launch.store.canSave.value)
+            assertEquals(!writeFails, saving.await())
+            assertEquals(draft, launch.store.settings.value)
+            assertEquals(writeFails, launch.store.canSave.value)
+            blocker.deleteRecursively()
             launch.close()
+            val stored = preferences(file)
+            assertEquals(if (writeFails) null else "Dark", stored[THEME])
+            assertNull(stored[DEVICE_COLORS])
         }
     }
 
@@ -474,7 +488,15 @@ class DataStoreAppearanceStoreTest {
     @Test
     fun `a tray torn down during a failing write ends on the old values`() = discardDuringSave(writeFails = true)
 
-    private fun discardDuringSave(writeFails: Boolean) {
+    @Test
+    fun `a late pick after a teardown mid-write does not bring a draft back`() =
+        discardDuringSave(writeFails = false, latePick = true)
+
+    @Test
+    fun `a late pick after a teardown mid-failing-write does not bring a draft back`() =
+        discardDuringSave(writeFails = true, latePick = true)
+
+    private fun discardDuringSave(writeFails: Boolean, latePick: Boolean = false) {
         val queued = StandardTestDispatcher()
         runTest(queued) {
             val launch = launchStore(on = queued)
@@ -485,6 +507,7 @@ class DataStoreAppearanceStoreTest {
 
             val saving = async(start = CoroutineStart.UNDISPATCHED) { launch.store.save() }
             launch.store.discard()
+            if (latePick) launch.store.preview(committed.copy(deviceColors = false))
             assertEquals(draft, launch.store.settings.value, "the draft was dropped mid-write")
 
             assertEquals(!writeFails, saving.await())
