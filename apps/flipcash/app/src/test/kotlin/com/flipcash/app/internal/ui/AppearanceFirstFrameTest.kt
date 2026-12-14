@@ -28,8 +28,13 @@ internal class FakeAppearanceStore(initial: AppearanceSettings? = null) : Appear
     override val settings = MutableStateFlow(initial)
     val onDisk = CompletableDeferred<AppearanceSettings>()
 
-    override suspend fun load(): AppearanceSettings =
-        settings.value ?: onDisk.await().also { settings.value = it }
+    /** Set to hold [load] even once a value is published, as the real store does during a save. */
+    var writeHoldingLoad: CompletableDeferred<Unit>? = null
+
+    override suspend fun load(): AppearanceSettings {
+        writeHoldingLoad?.await()
+        return settings.value ?: onDisk.await().also { settings.value = it }
+    }
 
     override val canSave = MutableStateFlow(false)
 
@@ -109,6 +114,25 @@ class AppearanceFirstFrameTest {
         assertTrue(shown)
         controller.show()
         assertTrue(controller.get().drawAllowed())
+    }
+
+    @Test
+    fun `a recreated activity draws a published draft without waiting for the save that holds load`() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val activity = controller.get()
+        val store = FakeAppearanceStore(AppearanceSettings()).apply {
+            preview(AppearanceSettings(AppearanceOverride.Light))
+            writeHoldingLoad = CompletableDeferred()
+        }
+        val bars = SystemBarIconsState(appIsDark = true)
+        var shown = false
+
+        activity.showInStoredAppearance(store, bars) { shown = true }
+        controller.show()
+
+        assertTrue(shown || !activity.drawAllowed(), "an empty frame could be drawn")
+        assertTrue(shown, "content waited for the save")
+        assertFalse(bars.appIsDark, "the bars are not in the draft's appearance")
     }
 
     private fun ActivityController<ComponentActivity>.show() {

@@ -13,8 +13,11 @@ import kotlinx.coroutines.launch
  * appearance, and holds the activity's first draw until then, so no frame is drawn in the other
  * appearance. The launch splash stays up meanwhile.
  *
- * The draw is released by the stored value itself. That value is published on the main thread as
- * [AppearanceStore.load] returns, so no frame falls between it and [showContent].
+ * The draw is released by the published value itself. A value published already, as in a recreated
+ * activity, is taken as it is: [AppearanceStore.load] would wait behind a running save and leave the
+ * released window empty. That value may be the save's draft; the app follows the store from then on.
+ * The first value is published on the main thread as [AppearanceStore.load] returns, so no frame
+ * falls between it and [showContent].
  */
 internal fun ComponentActivity.showInStoredAppearance(
     store: AppearanceStore,
@@ -30,7 +33,8 @@ internal fun ComponentActivity.showInStoredAppearance(
         }
     })
     lifecycleScope.launch {
-        val isDark = resolveAppIsDark(store.load().theme, osIsDark)
+        val appearance = store.settings.value ?: store.load()
+        val isDark = resolveAppIsDark(appearance.theme, osIsDark)
         applySystemBarsAppearance(lightStatusBarIcons = isDark)
         systemBarIcons.appIsDark = isDark
         showContent()
