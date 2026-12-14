@@ -1,6 +1,8 @@
 package com.flipcash.app.myaccount.internal.appearance
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -34,8 +37,8 @@ import kotlin.test.assertTrue
 
 /**
  * The presented tray's draft lifecycle (spec T13, T14, T16): it closes itself only after a
- * successful Save, and drops the draft however it is taken down, except by the activity being
- * recreated. What the store does with a preview, a discard and a save is its own test.
+ * successful Save, and drops the draft however it is taken down, the activity being recreated
+ * included. What the store does with a preview, a discard and a save is its own test.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -53,20 +56,45 @@ class AppearanceTrayHostTest {
 
     private val viewModel = AppearanceTrayViewModel(store)
 
-    private fun show() {
-        composeRule.setContent {
-            FlipcashPreview(showBackground = true) {
-                if (open) {
-                    AppearanceTray(
-                        onDismiss = { dismissals++; if (removesOnDismiss) open = false },
-                        viewModel = viewModel,
-                    )
-                    DisposableEffect(Unit) { onDispose { disposals++ } }
-                }
+    private val content: @Composable () -> Unit = {
+        FlipcashPreview(showBackground = true) {
+            if (open) {
+                AppearanceTray(
+                    onDismiss = { dismissals++; if (removesOnDismiss) open = false },
+                    viewModel = viewModel,
+                )
+                DisposableEffect(Unit) { onDispose { disposals++ } }
             }
         }
+    }
+
+    private fun show() {
+        composeRule.setContent(content)
         composeRule.waitForIdle()
     }
+
+    /** As in production, where the app rebuilds from its loading screen and the tray is not in it. */
+    private fun recreateActivity() {
+        composeRule.activityRule.scenario.recreate()
+        composeRule.waitForIdle()
+        assertTrue(disposals > 0, "the tray was never taken down, so this proves nothing")
+        composeRule.onNodeWithTag(AppearanceSaveTag).assertDoesNotExist()
+    }
+
+    private fun reopenTray() {
+        composeRule.activityRule.scenario.onActivity { it.setContent(content = content) }
+        composeRule.waitForIdle()
+    }
+
+    private fun assertTrayShowsStoredChoices() {
+        themeSegment("System").assertIsOn()
+        composeRule.onNodeWithTag(AppearanceDeviceColorsTag).assertIsOn()
+        composeRule.onNodeWithTag(AppearanceSaveTag).assertIsNotEnabled()
+    }
+
+    private fun themeSegment(label: String) = composeRule.onNode(
+        hasAnyAncestor(hasTestTag(AppearanceThemePickerTag)) and isToggleable() and hasText(label),
+    )
 
     private fun click(text: String) {
         composeRule.onNodeWithText(text).performClick()
@@ -144,11 +172,8 @@ class AppearanceTrayHostTest {
     }
 
     private fun assertControlsEnabled(enabled: Boolean) {
-        val nodes = listOf("System", "Light", "Dark").map { label ->
-            composeRule.onNode(
-                hasAnyAncestor(hasTestTag(AppearanceThemePickerTag)) and isToggleable() and hasText(label),
-            )
-        } + composeRule.onNodeWithTag(AppearanceDeviceColorsTag)
+        val nodes = listOf("System", "Light", "Dark").map { themeSegment(it) } +
+            composeRule.onNodeWithTag(AppearanceDeviceColorsTag)
         nodes.forEach { if (enabled) it.assertIsEnabled() else it.assertIsNotEnabled() }
     }
 
@@ -247,14 +272,60 @@ class AppearanceTrayHostTest {
     }
 
     @Test
-    fun `a recreated activity keeps the draft`() {
+    fun `a recreated activity drops the draft, and a reopened tray starts clean`() {
+        show()
+        click("Dark")
+        composeRule.onNodeWithTag(AppearanceDeviceColorsTag).performClick()
+        composeRule.waitForIdle()
+        assertEquals(AppearanceSettings(AppearanceOverride.Dark, deviceColors = false), store.settings.value)
+
+        recreateActivity()
+
+        assertEquals(1, store.discards)
+        assertEquals(AppearanceSettings(), store.settings.value)
+        reopenTray()
+        assertTrayShowsStoredChoices()
+    }
+
+    @Test
+    fun `a recreated activity leaves a running Save to finish`() {
+        val write = CompletableDeferred<Boolean>().also { store.write = it }
+        show()
+        click("Dark")
+        save()
+
+        recreateActivity()
+        assertEquals(1, store.discards)
+        write.complete(false)
+        composeRule.waitForIdle()
+
+        assertEquals(1, store.saves)
+        assertEquals(0, dismissals)
+        assertTrue(viewModel.controlsEnabled.value)
+        assertEquals(AppearanceSettings(), store.settings.value)
+        reopenTray()
+        assertTrayShowsStoredChoices()
+    }
+
+    @Test
+    fun `a swipe that springs back keeps the draft`() {
         show()
         click("Dark")
 
-        composeRule.activityRule.scenario.recreate()
+        composeRule.onNodeWithText("Appearance").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 60f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onRoot().performTouchInput {
+            moveBy(Offset(0f, -60f))
+            up()
+        }
         composeRule.waitForIdle()
 
-        assertTrue(disposals > 0, "the tray was never taken down, so this proves nothing")
+        assertEquals(0, dismissals)
+        assertEquals(0, disposals)
         assertEquals(0, store.discards)
+        assertEquals(AppearanceOverride.Dark, store.settings.value?.theme)
     }
 }

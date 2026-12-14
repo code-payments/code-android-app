@@ -1,6 +1,5 @@
 package com.flipcash.app.myaccount.internal.appearance
 
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,8 +66,8 @@ internal const val AppearanceSaveTag = "appearance-save"
  * arguments, so any screen with a row for it can host it; [onDismiss] runs once the tray is down.
  *
  * A pick previews at once across the app and the tray stays open, so the result shows behind it.
- * Save stores it and closes the tray. Leaving any other way (the X, a scrim tap, a drag, Back, or
- * the host taking the tray down) drops it.
+ * Save stores it and closes the tray. Leaving any other way (the X, a scrim tap, a drag, Back, the
+ * host taking the tray down, or the activity being recreated) drops it.
  */
 @Composable
 internal fun AppearanceTray(
@@ -80,11 +79,10 @@ internal fun AppearanceTray(
     val canSave by viewModel.canSave.collectAsStateWithLifecycle()
     val controlsEnabled by viewModel.controlsEnabled.collectAsStateWithLifecycle()
     val sheet = rememberInWindowSheetState()
-    val activity = LocalActivity.current
-    // Leaving composition is every way the tray goes down. A recreated activity composes it again,
-    // and keeps the draft.
+    // Leaving composition is every way the tray goes down, a recreated activity included: the app
+    // rebuilds from its loading screen, without the tray.
     DisposableEffect(viewModel) {
-        onDispose { if (activity?.isChangingConfigurations != true) viewModel.discard() }
+        onDispose { viewModel.discard() }
     }
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     // The sheet and a Save can both finish a close; the host hears of one.

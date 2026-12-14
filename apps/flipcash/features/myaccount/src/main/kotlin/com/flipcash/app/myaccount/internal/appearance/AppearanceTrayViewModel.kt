@@ -18,7 +18,8 @@ import javax.inject.Inject
 
 /**
  * Backs the Appearance tray: a pick is a draft the whole app previews, [save] stores it and
- * [discard] drops it. The draft lives in the store, so it survives the activity being recreated.
+ * [discard] drops it. The draft lives in the store, above any screen, so the tray has to discard it
+ * however it goes down.
  */
 @HiltViewModel
 internal class AppearanceTrayViewModel @Inject constructor(
