@@ -104,7 +104,7 @@ echo "Uploaded bundle versionCode=$VERSION_CODE"
 if [ -n "${MAPPING_PATH:-}" ] && [ -f "$MAPPING_PATH" ]; then
   echo "Uploading ProGuard mapping: $MAPPING_PATH ($(du -h "$MAPPING_PATH" | cut -f1))"
   api_call "upload mapping" \
-    -X POST "$UPLOAD_BASE/edits/$EDIT_ID/apks/$VERSION_CODE/deobfuscationfiles/proguard?uploadType=media" \
+    -X POST "$UPLOAD_BASE/edits/$EDIT_ID/apks/$VERSION_CODE/deobfuscationFiles/proguard?uploadType=media" \
     -H "$AUTH" \
     -H "Content-Type: application/octet-stream" \
     --data-binary "@$MAPPING_PATH" >/dev/null
