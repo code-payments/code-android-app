@@ -108,6 +108,8 @@ class DataStoreAppearanceStoreTest {
         job.cancelAndJoin()
     }
 
+    private fun writeCorruptFile() = file.writeBytes(byteArrayOf(0x7f, 0x13, 0x00, 0x42, 0x7f))
+
     /** A device that has already launched once, with [legacy] stored by the Labs option. */
     private suspend fun seedLabsOption(legacy: String, initialized: Boolean = true) {
         seed(betaFlagsFile) { it[LEGACY] = legacy }
@@ -228,7 +230,7 @@ class DataStoreAppearanceStoreTest {
 
     @Test
     fun `a corrupt file publishes the defaults`() = runTest(dispatcher) {
-        file.writeBytes(byteArrayOf(0x7f, 0x13, 0x00, 0x42, 0x7f))
+        writeCorruptFile()
         val launch = launchStore()
 
         assertEquals(AppearanceSettings(), launch.store.load())
@@ -370,6 +372,56 @@ class DataStoreAppearanceStoreTest {
 
         assertEquals(emptyList(), recorded)
         launch.close()
+    }
+
+    @Test
+    fun `a corrupt file leaves the recorded night mode alone until the next launch`() = runTest(dispatcher) {
+        writeCorruptFile()
+        val recorded = mutableListOf<AppearanceOverride>()
+        val corrupt = launchStore(syncNightMode = { recorded += it })
+
+        assertEquals(AppearanceSettings(), corrupt.store.load())
+        assertEquals(AppearanceSettings(), corrupt.store.settings.value)
+        assertEquals(emptyList(), recorded)
+        corrupt.close()
+
+        val next = launchStore(syncNightMode = { recorded += it })
+        next.store.load()
+
+        assertEquals(listOf(AppearanceOverride.System), recorded)
+        next.close()
+    }
+
+    @Test
+    fun `a theme chosen after a corrupt launch is recorded`() = runTest(dispatcher) {
+        writeCorruptFile()
+        val recorded = mutableListOf<AppearanceOverride>()
+        val launch = launchStore(syncNightMode = { recorded += it })
+
+        launch.store.setTheme(AppearanceOverride.Dark)
+
+        assertEquals(listOf(AppearanceOverride.Dark), recorded)
+        launch.close()
+        assertEquals("Dark", preferences(file)[THEME])
+    }
+
+    @Test
+    fun `a Labs theme carried into a replaced corrupt file is recorded at the next launch`() = runTest(dispatcher) {
+        writeCorruptFile()
+        seedLabsOption("Dark")
+        val flags = controller()
+        val recorded = mutableListOf<AppearanceOverride>()
+        val corrupt = launchStore(flags) { recorded += it }
+
+        assertEquals(AppearanceOverride.Dark, corrupt.store.load().theme)
+        assertEquals(emptyList(), recorded)
+        corrupt.close()
+
+        val next = launchStore(flags) { recorded += it }
+        next.store.load()
+
+        assertEquals(listOf(AppearanceOverride.Dark), recorded)
+        next.close()
     }
 
     @Test

@@ -32,6 +32,7 @@ import java.io.IOException
  *
  * [syncNightMode] is given the stored theme at the first load and after each change to it that was
  * written. A file that could not be read says nothing about the stored theme, so it isn't called.
+ * The same goes for the first load over a corrupt file that was replaced with an empty one.
  */
 internal class DataStoreAppearanceStore(
     private val featureFlags: FeatureFlagController,
@@ -40,8 +41,13 @@ internal class DataStoreAppearanceStore(
     produceFile: () -> File,
 ) : AppearanceStore {
 
+    /** Set on the DataStore's scope, read by the load on its caller's dispatcher. */
+    @Volatile
+    private var replacedCorruptFile = false
+
     private val dataStore = PreferenceDataStoreFactory.create(
         corruptionHandler = ReplaceFileCorruptionHandler { error ->
+            replacedCorruptFile = true
             trace("Appearance preferences corrupt; using the defaults", error = error)
             emptyPreferences()
         },
@@ -125,7 +131,8 @@ internal class DataStoreAppearanceStore(
 
         return try {
             dataStore.data.first().toSettings().also {
-                recordNightMode(it.theme)
+                // What replaced a corrupt file says nothing about the theme the user had.
+                if (!replacedCorruptFile) recordNightMode(it.theme)
                 migrationError?.let { error ->
                     trace("Couldn't migrate the Labs appearance override", error = error)
                 }
