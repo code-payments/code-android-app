@@ -31,7 +31,6 @@ class KmpAppleConventionPlugin : Plugin<Project> {
                     iosSimulatorArm64()
                     iosX64()
                     macosArm64()
-                    macosX64()
                 }
             }
             // As in the JS convention: a module whose commonTest holds only helpers (e.g.

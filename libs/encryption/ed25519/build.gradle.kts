@@ -42,7 +42,6 @@ val appleTargetDefs = listOf(
     AppleTarget("iosSimulatorArm64", "iphonesimulator", "arm64",  "-mios-simulator-version-min=14.0"),
     AppleTarget("iosX64",            "iphonesimulator", "x86_64", "-mios-simulator-version-min=14.0"),
     AppleTarget("macosArm64",        "macosx",          "arm64",  "-mmacosx-version-min=11.0"),
-    AppleTarget("macosX64",          "macosx",          "x86_64", "-mmacosx-version-min=11.0"),
 )
 
 appleTargetDefs.forEach { target ->

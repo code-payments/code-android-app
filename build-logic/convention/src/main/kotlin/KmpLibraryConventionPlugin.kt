@@ -19,7 +19,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
  *
  * and declares the targets every shared library builds for:
  *   - `android` -- compileSdk and minSdk from the version catalog
- *   - `iosArm64`, `iosSimulatorArm64`, `iosX64`, `macosArm64`, `macosX64` -- the Kotlin/Native
+ *   - `iosArm64`, `iosSimulatorArm64`, `iosX64`, `macosArm64` -- the Kotlin/Native
  *     slices of the `SharedCore` framework iOS consumes
  *   - `jvm` -- the desktop client
  *
@@ -76,7 +76,6 @@ class KmpLibraryConventionPlugin : Plugin<Project> {
                 iosSimulatorArm64()
                 iosX64()
                 macosArm64()
-                macosX64()
 
                 jvm {
                     compilerOptions {
