@@ -111,6 +111,9 @@ import kotlin.math.roundToInt
  *
  * TalkBack names the card by the step's title (the header's, else the page's), and moves to that
  * title when the tray appears and on each change of step.
+ *
+ * [sendInFlight] holds the tray as a swipe's send does, for a send no swipe control here is running,
+ * such as one still out when the tray is composed again.
  */
 @Composable
 fun <Step : Any> TrayStack(
@@ -121,6 +124,7 @@ fun <Step : Any> TrayStack(
     icon: (Step) -> TrayIcon? = { null },
     headerTitle: (Step) -> String? = { null },
     style: TrayStyle = TrayStyle.Standard,
+    sendInFlight: Boolean = false,
     page: @Composable (Step) -> Unit,
 ) {
     val cycle = rememberTraySheetCycle()
@@ -132,6 +136,7 @@ fun <Step : Any> TrayStack(
             close = { flow.close(it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
             style = style, page = page, onSendHoldsTrayChanged = {},
+            sendInFlight = sendInFlight,
         )
         return
     }
@@ -185,6 +190,7 @@ fun <Step : Any> TrayStack(
             close = { handOff.close(flow, it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
             style = style, page = page, onSendHoldsTrayChanged = { handOff.isHeldBySend = it },
+            sendInFlight = sendInFlight,
         )
     }
 }
@@ -208,13 +214,15 @@ private fun <Step : Any> TrayStackContent(
     style: TrayStyle,
     page: @Composable (Step) -> Unit,
     onSendHoldsTrayChanged: (Boolean) -> Unit,
+    sendInFlight: Boolean,
 ) {
     val reducesMotion = rememberTrayReducesMotion()
     val stepIdentity = TrayStepIdentity(generation = generation, step = step)
     val stepActions = actions(step)
     val header = HeaderContent(generation = generation, icon = icon(step), title = headerTitle(step))
 
-    var isSending by remember { mutableStateOf(false) }
+    var isSwipeSending by remember { mutableStateOf(false) }
+    val isSending = isSwipeSending || sendInFlight
     // Set while a tray that just took the old one's place resizes, so a tap meant for the old one
     // can't land on the new one. Remember the initial generation so restoring mid-queue doesn't
     // block taps with no resize happening.
@@ -375,7 +383,7 @@ private fun <Step : Any> TrayStackContent(
                     actions = stepActions,
                     stepIdentity = stepIdentity,
                     enabled = interactive,
-                    onSendInFlightChanged = { isSending = it },
+                    onSendInFlightChanged = { isSwipeSending = it },
                     onSendHoldsTrayChanged = onSendHoldsTrayChanged,
                 )
             }

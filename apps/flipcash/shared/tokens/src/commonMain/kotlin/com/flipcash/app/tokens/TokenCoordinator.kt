@@ -152,6 +152,8 @@ class TokenCoordinator @Inject constructor(
     private val cluster = MutableStateFlow<AccountCluster?>(null)
     private val fetchingMints = ConcurrentHashMap<Mint, CompletableDeferred<Result<Unit>>>()
 
+    private val selection = SelectionClock()
+
     /**
      * What this account holds in one mint: its USD [value], and the on-chain [tokenQuarks] behind
      * it where they are known. A launchpad holding's value is those quarks sold down from the
@@ -525,8 +527,20 @@ class TokenCoordinator @Inject constructor(
     suspend fun selectToken(mint: Mint) {
         val token = _state.value.tokens[mint]
         trace(tag = TAG, message = "Token selected: ${token?.symbol ?: mint.base58()}", type = TraceType.User)
-        selectedToken.edit { it[mintPreferenceKey] = mint.base58() }
+        selection.writing { selectedToken.edit { it[mintPreferenceKey] = mint.base58() } }
     }
+
+    /**
+     * A mark for "the selected token has not changed since". Two equal marks, neither null, mean no
+     * write to the selection began or was in flight between the two reads, so a mint read from
+     * [observeSelectedTokenMint] between them is still the selection at the second. Null while a
+     * write is in flight: what the store holds is then about to change.
+     *
+     * Reads nothing that suspends, which [observeSelectedTokenMint] cannot offer: a caller that has
+     * to know the selection at the instant it acts takes a mark, reads the mint, and compares the
+     * mark again as it acts.
+     */
+    fun selectionStamp(): Long? = selection.stamp()
 
     /**
      * Waits out a login that is still landing, up to [CLUSTER_WAIT].
@@ -591,7 +605,7 @@ class TokenCoordinator @Inject constructor(
         _syncState.value = TokenSyncState.Unknown
         _serverLoads.value = 0
         cluster.value = null
-        selectedToken.edit { it.clear() }
+        selection.writing { selectedToken.edit { it.clear() } }
         dataSource.clear()
 
         trace(tag = TAG, message = "Token coordinator reset complete, cleared $previousTokenCount tokens", type = TraceType.Process)

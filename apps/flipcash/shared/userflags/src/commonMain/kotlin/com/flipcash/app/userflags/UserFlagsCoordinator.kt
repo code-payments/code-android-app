@@ -126,6 +126,14 @@ class UserFlagsCoordinator @Inject constructor(
         server?.resolve(overrides) ?: UserFlags.Default.resolve(overrides)
     }.stateIn(scope, SharingStarted.Eagerly, UserFlags.Default.resolve(Overrides.None))
 
+    /**
+     * [resolvedFlags] worked out from the server flags as they are at the call. [resolvedFlags] is
+     * fed by a collector, so its value trails a change by a dispatch; a caller that acts on a flag
+     * at once reads this.
+     */
+    fun currentFlags(): ResolvedUserFlags =
+        (userManager.userFlags ?: UserFlags.Default).resolve(overrides.value)
+
     fun <Stored, Domain> set(field: Field<Stored, Domain>, value: Domain) {
         scope.launch {
             dataStore.edit { it[field.preferenceKey] = field.encode(value) }

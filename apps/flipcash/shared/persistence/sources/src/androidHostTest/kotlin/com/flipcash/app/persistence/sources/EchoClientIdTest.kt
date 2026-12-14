@@ -152,4 +152,60 @@ class EchoClientIdTest {
 
         assertEquals(MessageStatus.FAILED, dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))?.status)
     }
+
+    /** A one-shot post: the person's own same words from elsewhere must not stand in for it. */
+    @Test
+    fun `a send paired by echo only is not confirmed by another message without the id`() = runTest {
+        val mine = send("link", ordinal = 0)
+        messages.pairByEchoOnly(mine)
+
+        messages.upsert(chatId, listOf(echo(5, "link", clientMessageId = null)))
+        assertEquals(MessageStatus.SENDING, dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))?.status)
+
+        messages.upsert(chatId, listOf(echo(6, "link", mine)))
+        val row = dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))
+        assertEquals(6L, row?.messageId)
+        assertEquals(MessageStatus.SENT, row?.status)
+    }
+
+    @Test
+    fun `a send paired by content again takes a copy without the id`() = runTest {
+        val mine = send("link", ordinal = 0)
+        messages.pairByEchoOnly(mine)
+        messages.pairByContentAgain(mine)
+
+        messages.upsert(chatId, listOf(echo(5, "link", clientMessageId = null)))
+
+        assertEquals(5L, dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))?.messageId)
+    }
+
+    @Test
+    fun `discarding a post leaves the row its echo confirmed`() = runTest {
+        val mine = send("one", ordinal = 0)
+        messages.upsert(chatId, listOf(echo(5, "one", mine)))
+
+        messages.discardPending(chatId, mine)
+
+        assertEquals(MessageStatus.SENT, dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))?.status)
+    }
+
+    @Test
+    fun `discarding a post leaves the row its answer confirmed`() = runTest {
+        val mine = send("one", ordinal = 0)
+        messages.confirmPending(chatId, mine, echo(5, "one", mine))
+
+        messages.discardPending(chatId, mine)
+
+        assertEquals(5L, dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine))?.messageId)
+    }
+
+    @Test
+    fun `discarding a post removes a row that failed`() = runTest {
+        val mine = send("one", ordinal = 0)
+        messages.failPending(chatId, mine)
+
+        messages.discardPending(chatId, mine)
+
+        assertEquals(null, dao.getByClientId(chatHex, mapper.clientMessageIdHex(mine)))
+    }
 }

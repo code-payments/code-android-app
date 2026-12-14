@@ -3,6 +3,7 @@ package com.flipcash.app.messenger.internal.screens
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandVertically
+import com.flipcash.app.messenger.internal.screens.components.MentionInviteTrayHost
 import com.flipcash.shared.chat.models.ChatQuote
 import com.flipcash.services.models.paymentrequest.unpaidShareOf
 import com.flipcash.app.messenger.internal.request.RequestDeckStrip
@@ -756,6 +757,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                         dispatch = viewModel::dispatchEvent,
                         topBarHeight = barHeight,
                         insets = composerInsets,
+                        mentionInvites = viewModel.mentionInvites,
                     )
                 }
                 if (behindBackdrop) {
@@ -901,6 +903,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // chat or this flow step, a dialog, the in-screen sheets and viewer, or a chat that is itself
     // inside a sheet (its entry is then not the root's top).
     val dialogsShowing by BottomBarManager.messages.collectAsStateWithLifecycle()
+    val mentionInviteTray = viewModel.mentionInvites?.tray?.collectAsStateWithLifecycle()?.value
     val nothingOnTop = chatNothingOnTop(
         rootTopKey = navigator.rootNavigator.currentRouteKey,
         flowTopKey = navigator.currentRouteKey,
@@ -908,7 +911,8 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             openPhoto != null ||
             sendBackSheet != null ||
             requestPayState.open ||
-            deckExpanded,
+            deckExpanded ||
+            mentionInviteTray != null,
     )
     ChatCashBillEffect(viewModel = viewModel, nothingOnTop = nothingOnTop, keyboardUp = { keyboard.visible })
 
@@ -923,6 +927,14 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             viewModel.setConversationCovered(watchedChat, conversationCovered)
             onDispose { viewModel.setConversationCovered(watchedChat, true) }
         }
+    }
+
+    viewModel.mentionInvites?.let { offers ->
+        MentionInviteTrayHost(
+            offers = offers,
+            navigator = navigator,
+            onRestoreKeyboard = { viewModel.dispatchEvent(ChatViewModel.Event.OnStartMessageInput) },
+        )
     }
 
     openPhoto?.let { opened ->

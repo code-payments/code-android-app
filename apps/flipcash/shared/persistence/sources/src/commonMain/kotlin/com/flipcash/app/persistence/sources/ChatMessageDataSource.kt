@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -60,6 +62,9 @@ class ChatMessageDataSource @Inject constructor(
         get() = FlipcashDatabase.getInstance()
 
     private var activeChatId: ChatId? = null
+
+    /** Client ids of pending rows that only a copy echoing the id may settle. */
+    private val pairedByEchoOnly = MutableStateFlow<Set<String>>(emptySet())
 
     fun setActiveChatId(chatId: ChatId) {
         activeChatId = chatId
@@ -500,7 +505,7 @@ class ChatMessageDataSource @Inject constructor(
                 .filter { it.senderId?.hexEncodedString() == selfHex }
                 .mapNotNull { message -> message.clientMessageId?.let { message.messageId to mapper.clientMessageIdHex(it) } }
                 .toMap()
-            dao.upsertRescuingPending(hex, selfHex, entities, echoedClientIds)
+            dao.upsertRescuingPending(hex, selfHex, entities, echoedClientIds) { pairedByEchoOnly.value }
         } else {
             dao.upsert(entities)
         }
@@ -550,6 +555,18 @@ class ChatMessageDataSource @Inject constructor(
         content: List<MessageContent>,
         senderId: ID,
     ): PendingMessage = insertPending(chatId, content, senderId, ClientMessageId(RandomId.toByteArray()), ordinal = 0)
+
+    /**
+     * Until [pairByContentAgain], a server copy settles [clientMessageId]'s row only by echoing the
+     * id, so another of the sender's messages with the same content cannot pass for it.
+     */
+    fun pairByEchoOnly(clientMessageId: ClientMessageId) {
+        pairedByEchoOnly.update { it + mapper.clientMessageIdHex(clientMessageId) }
+    }
+
+    fun pairByContentAgain(clientMessageId: ClientMessageId) {
+        pairedByEchoOnly.update { it - mapper.clientMessageIdHex(clientMessageId) }
+    }
 
     /** [insertPending] under a client id the caller already made, at [ordinal] among rows sent together. */
     suspend fun insertPending(
@@ -603,6 +620,14 @@ class ChatMessageDataSource @Inject constructor(
             mapper.chatIdHex(chatId),
             mapper.clientMessageIdHex(clientMessageId),
             MessageStatus.FAILED,
+        )
+    }
+
+    /** Removes the row of a send that will not be retried from the transcript, unless it was sent. */
+    suspend fun discardPending(chatId: ChatId, clientMessageId: ClientMessageId) {
+        db?.chatMessageDao()?.deletePending(
+            mapper.chatIdHex(chatId),
+            mapper.clientMessageIdHex(clientMessageId),
         )
     }
 

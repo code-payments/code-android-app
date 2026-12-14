@@ -86,6 +86,7 @@ import com.flipcash.shared.chat.ui.ChatAnimations
 import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
+import com.flipcash.app.messenger.internal.invites.mention.MentionInviteOffers
 import com.flipcash.app.messenger.internal.balanceRequirement
 import com.flipcash.app.messenger.internal.mention.mentionListHeight
 import com.flipcash.app.messenger.internal.mention.mentionRowCap
@@ -133,6 +134,7 @@ internal fun UserControlBottomBar(
     dispatch: (ChatViewModel.Event) -> Unit,
     topBarHeight: Dp = 0.dp,
     insets: ComposerInsets = rememberComposerInsets(),
+    mentionInvites: MentionInviteOffers? = null,
 ) {
     if (state.isAnonymous) {
         DeactivatedChatBottomBar()
@@ -415,6 +417,17 @@ internal fun UserControlBottomBar(
                             dispatch = dispatch,
                             mentionListModifier = Modifier.measured { mentionListHeight = it.height },
                         )
+                        if (mentionInvites != null && canType) {
+                            MentionInviteStripSlot(
+                                offers = mentionInvites,
+                                yields = { trayOpen ->
+                                    mentionInviteStripYields(state, attachPhase != AttachPhase.Collapsed, trayOpen)
+                                },
+                                modifier = Modifier
+                                    .composerSidePadding(insets, hasComposer)
+                                    .padding(bottom = CodeTheme.dimens.grid.x2),
+                            )
+                        }
                         // Editing swaps the send-cash button for a cancel control on the other side of
                         // the field rather than adding a banner above the bar: send-cash is not
                         // reachable mid-edit anyway, and cancel is what the leading slot is for while
