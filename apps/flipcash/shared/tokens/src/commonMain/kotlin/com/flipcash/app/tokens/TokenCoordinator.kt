@@ -136,7 +136,18 @@ class TokenCoordinator @Inject constructor(
          */
         private val syncedPreferenceKey = booleanPreferencesKey("hasSyncedTokens")
 
-        /** How long a refresh waits for a login that is still landing. See [awaitCluster]. */
+        /**
+         * Whether the account's last full refresh read every account that holds money. Kept on
+         * disk with [syncedPreferenceKey] because a process that starts again has only the disk to
+         * go by: without it, a restart whose first refresh fails or hangs would take a wallet
+         * with an unread funded account for one known to hold only what Room does.
+         *
+         * Present only when true. An account that synced under a build that did not record this
+         * has no answer, which reads as not known to be complete until a refresh says so.
+         */
+        private val readEveryFundedAccountPreferenceKey = booleanPreferencesKey("hasReadEveryFundedAccount")
+
+        /** How long a refresh waits for a login that is still landing. See [awaitSession]. */
         private val CLUSTER_WAIT = 5.seconds
     }
 
@@ -149,8 +160,65 @@ class TokenCoordinator @Inject constructor(
         produceFile = { preferencesFiles.file("selected-token") }
     )
 
-    private val cluster = MutableStateFlow<AccountCluster?>(null)
-    private val fetchingMints = ConcurrentHashMap<Mint, CompletableDeferred<Result<Unit>>>()
+    /**
+     * One sign-in of one account. A fetch takes the session it started under and carries it to
+     * every write it makes, in memory and on disk: by the time the server answers, that account
+     * may have signed out and another signed in, and the answer is not the new account's.
+     *
+     * Also the metadata source handed to [TokenController] for that fetch, so the lookups a
+     * balance build makes are held to the same sign-in as the build.
+     */
+    private inner class Session(val owner: AccountCluster, fundsUnread: Boolean) : TokenMetadataProvider {
+        /** Account fetches in flight for this sign-in. Another sign-in's never stand in for them. */
+        val fetching = ConcurrentHashMap<Mint, CompletableDeferred<Result<Unit>>>()
+
+        /**
+         * Whether the account's last full refresh found money in an account whose token it could
+         * not read. It starts as the account's stored answer, so it holds until a refresh under
+         * this sign-in succeeds, however long that takes.
+         */
+        @kotlin.concurrent.Volatile
+        var fundsUnread = fundsUnread
+
+        /**
+         * Counts the refreshes applied under this sign-in, the latest being the one the wallet
+         * shows. Raised under [sessionLock] with the balances it counts. A refresh records what
+         * it found on disk only while it is still the latest, see [markSynced].
+         */
+        @kotlin.concurrent.Volatile
+        var refreshRevision = 0L
+
+        override suspend fun getTokenMetadata(mint: Mint): Result<TokenResult> = lookUp(mint, this)
+
+        override fun observeTokenCache(): Flow<Map<Mint, Token>> = this@TokenCoordinator.observeTokenCache()
+    }
+
+    private val session = MutableStateFlow<Session?>(null)
+    private val sessionLock = Any()
+
+    /**
+     * Counts the sign-ins and sign-outs that have started. Guarded by [sessionLock].
+     *
+     * [onUserLoggedIn] takes its number before it reads the account's preferences, which suspends,
+     * and comes into force only if the number is still the latest when the read returns. A
+     * sign-out or another sign-in that started meanwhile has taken a later one, so a sign-in that
+     * was overtaken puts nothing of its account in the wallet.
+     */
+    private var loginGeneration = 0L
+
+    /**
+     * Runs [write] only while [of] is still the sign-in in force, null being nobody signed in, and
+     * says whether it ran. [reset] and [onUserLoggedIn] change the sign-in under the same lock, so
+     * nothing written here can land in a wallet that has already been handed to the next account.
+     */
+    private inline fun whileCurrent(of: Session?, write: () -> Unit): Boolean = synchronized(sessionLock) {
+        if (session.value !== of) {
+            false
+        } else {
+            write()
+            true
+        }
+    }
 
     private val selection = SelectionClock()
 
@@ -294,14 +362,31 @@ class TokenCoordinator @Inject constructor(
 
     override suspend fun onUserLoggedIn(cluster: AccountCluster) {
         trace(tag = TAG, message = "User logged in, hydrating from persistence", type = TraceType.User)
-        this.cluster.value = cluster
+        // Taken before the read below suspends, see [loginGeneration].
+        val login = synchronized(sessionLock) { ++loginGeneration }
+        // Read before the sign-in is in force, so no refresh under it can answer first and then
+        // be overwritten by what the disk said.
+        val stored = selectedToken.data.firstOrNull()
+        val synced = stored?.get(syncedPreferenceKey) == true
+        // A synced account whose last full refresh is not on record as reading every funded account
+        // may hold money Room does not: the process that found it unread can have ended since.
+        val of = Session(cluster, fundsUnread = synced && stored?.get(readEveryFundedAccountPreferenceKey) != true)
+        val inForce = synchronized(sessionLock) {
+            if (loginGeneration == login) session.value = of
+            loginGeneration == login
+        }
+        if (!inForce) {
+            trace(tag = TAG, message = "Dropped a sign-in overtaken by a later sign-in or sign-out", type = TraceType.Process)
+            return
+        }
         // A new session hasn't looked at the server yet, but a previous one may have, and an empty
         // token map is only ambiguous until the first fetch succeeds. Resetting to Unknown here made
         // every launch of a zero-balance account wait out a network round trip before the wallet tab
         // could draw -- the fetch still runs, it just no longer gates the tab.
-        _syncState.value =
-            if (hasEverSynced()) TokenSyncState.Synced else TokenSyncState.Unknown
-        hydrateFromPersistence()
+        whileCurrent(of) {
+            _syncState.value = if (synced) TokenSyncState.Synced else TokenSyncState.Unknown
+        }
+        hydrateFromPersistence(of)
     }
 
     override suspend fun onBalanceUpdateRequested() {
@@ -318,7 +403,7 @@ class TokenCoordinator @Inject constructor(
         // off the main thread so its construction stays off the startup path.
         AppProcessLifecycle.addObserver(this)
 
-        cluster.filterNotNull()
+        session.filterNotNull()
             .flatMapLatest { networkObserver.state.map { it.connected } }
             .distinctUntilChanged()
             .filter { it }
@@ -369,6 +454,15 @@ class TokenCoordinator @Inject constructor(
     /** Do I have any balance at all, including reserves? */
     suspend fun hasBalance(): Boolean =
         _state.value.balances.values.any { it.hasDisplayableValue }
+
+    /**
+     * Whether the account's last full refresh found an account holding money whose token it could
+     * not read. The balances held are then less than the wallet's, so a wallet that reads as empty,
+     * or as short of an amount, is not known to be. Cleared by the next refresh that reads every
+     * funded account, and by nothing else: it outlasts a restart of the app, since the refresh
+     * that follows one can fail or still be out. Never carried to another account.
+     */
+    fun hasUnreadFunds(): Boolean = session.value?.fundsUnread == true
 
     /**
      * Observable "is there money in this account right now?", across every token including reserves.
@@ -443,32 +537,44 @@ class TokenCoordinator @Inject constructor(
     fun holdsDisplayableBalance(mint: Mint): Boolean =
         _state.value.balances[mint]?.hasDisplayableValue == true
 
-    suspend fun add(token: Token, fiat: LocalFiat) {
+    /*
+     * add and subtract change the balance of whoever is signed in when they are called. Each takes
+     * that sign-in before it does anything that waits, and everything it goes on to write, the
+     * balance fetch it may start included, is written for that sign-in or dropped.
+     */
+
+    suspend fun add(token: Token, fiat: LocalFiat) = add(token, fiat, session.value)
+
+    suspend fun add(mint: Mint, nativeAmount: Fiat) {
+        val of = session.value
+        val token = lookUp(mint, of).getOrNull()?.token ?: return
+        add(token, nativeAmount.toLocalFiat(mint), of)
+    }
+
+    private suspend fun add(token: Token, fiat: LocalFiat, of: Session?) {
         val rate = exchange.rateToUsd(fiat.rate.currency)
         val amount = rate?.let { fiat.nativeAmount.convertingTo(it) }
         if (amount != null) {
             trace(tag = TAG, message = "Adding ${amount.formatted()} to ${token.symbol}", type = TraceType.Process)
         }
-        modifyBalance(token, amount) { current, delta -> current + delta }
+        modifyBalance(token, amount, of) { current, delta -> current + delta }
     }
 
-    suspend fun add(mint: Mint, nativeAmount: Fiat) {
-        val token = getTokenMetadata(mint).getOrNull()?.token ?: return
-        add(token, nativeAmount.toLocalFiat(mint))
+    suspend fun subtract(token: Token, fiat: LocalFiat) = subtract(token, fiat, session.value)
+
+    suspend fun subtract(mint: Mint, nativeAmount: Fiat) {
+        val of = session.value
+        val token = lookUp(mint, of).getOrNull()?.token ?: return
+        subtract(token, nativeAmount.toLocalFiat(mint), of)
     }
 
-    suspend fun subtract(token: Token, fiat: LocalFiat) {
+    private suspend fun subtract(token: Token, fiat: LocalFiat, of: Session?) {
         val rate = exchange.rateToUsd(fiat.rate.currency)
         val amount = rate?.let { fiat.nativeAmount.convertingTo(it) }
         if (amount != null) {
             trace(tag = TAG, message = "Subtracting ${amount.formatted()} from ${token.symbol}", type = TraceType.Process)
         }
-        modifyBalance(token, amount) { current, delta -> current - delta }
-    }
-
-    suspend fun subtract(mint: Mint, nativeAmount: Fiat) {
-        val token = getTokenMetadata(mint).getOrNull()?.token ?: return
-        subtract(token, nativeAmount.toLocalFiat(mint))
+        modifyBalance(token, amount, of) { current, delta -> current - delta }
     }
 
     private fun Fiat.toLocalFiat(mint: Mint): LocalFiat {
@@ -488,7 +594,13 @@ class TokenCoordinator @Inject constructor(
      * network refresh so that stale metadata (icon, description, etc.) is
      * eventually replaced with fresh data.
      */
-    override suspend fun getTokenMetadata(mint: Mint): Result<TokenResult> {
+    override suspend fun getTokenMetadata(mint: Mint): Result<TokenResult> = lookUp(mint, session.value)
+
+    /**
+     * [getTokenMetadata] for the sign-in [of]. The caller gets what was found either way; the
+     * memory and Room tiers are filled only while [of] is still signed in.
+     */
+    private suspend fun lookUp(mint: Mint, of: Session?): Result<TokenResult> {
         if (!mint.isValid) return invalidMint("getTokenMetadata", mint)
 
         // 1. In-memory cache
@@ -498,8 +610,10 @@ class TokenCoordinator @Inject constructor(
 
         // 2. Room persistence
         dataSource.getById(mint)?.let { persisted ->
-            _state.update { state ->
-                state.copy(tokens = state.tokens + (persisted.address to persisted))
+            whileCurrent(of) {
+                _state.update { state ->
+                    state.copy(tokens = state.tokens + (persisted.address to persisted))
+                }
             }
             return Result.success(TokenResult(persisted, DataSource.Cache))
         }
@@ -511,10 +625,12 @@ class TokenCoordinator @Inject constructor(
                 // if we have an account for this mint, persist and hydrate
                 if (hasAccount) {
                     // Persist to Room
-                    dataSource.upsert(listOf(result.token))
+                    persist(of) { store -> store.upsert(listOf(result.token)) }
                     // Hydrate in-memory
-                    _state.update { state ->
-                        state.copy(tokens = state.tokens + (result.token.address to result.token))
+                    whileCurrent(of) {
+                        _state.update { state ->
+                            state.copy(tokens = state.tokens + (result.token.address to result.token))
+                        }
                     }
                 }
             }
@@ -549,21 +665,54 @@ class TokenCoordinator @Inject constructor(
      * this coordinator: the cluster travels by event bus, on another dispatcher, via
      * [onUserLoggedIn]. The balance poller starts on the `Ready` edge with no initial delay, so its
      * first tick can arrive here before the cluster does and drop the first fetch of the session --
-     * which is the one the wallet tab is waiting for. A null cluster on that edge means "not yet",
+     * which is the one the wallet tab is waiting for. No sign-in on that edge means "not yet",
      * not "nobody is signed in", so wait for it rather than returning.
      *
      * Bounded, so a caller that really is logged out costs one timeout instead of hanging, and
      * still reaches the trace below. Returns null only in that case.
      */
-    private suspend fun awaitCluster(): AccountCluster? =
-        withTimeoutOrNull(CLUSTER_WAIT) { cluster.filterNotNull().first() }
+    private suspend fun awaitSession(): Session? =
+        withTimeoutOrNull(CLUSTER_WAIT) { session.filterNotNull().first() }
 
-    private suspend fun hasEverSynced(): Boolean =
-        selectedToken.data.firstOrNull()?.get(syncedPreferenceKey) == true
+    /**
+     * Records that [of]'s account has synced, and whether that refresh read every account holding
+     * money. The store is one file that [reset] empties for the next account, so the sign-in is
+     * checked inside the write, which the store runs in turn with [reset]'s: a write that comes
+     * after it finds [of] gone and records nothing.
+     *
+     * [revision] is the refresh's [Session.refreshRevision], checked inside the write for the same
+     * reason. Two refreshes of one sign-in can reach here in either order, and the record has to
+     * be the later one's: a complete refresh recorded over a later incomplete one would say every
+     * funded account was read when the wallet showing knows one was not. The store runs its
+     * writes one at a time, so a refresh that is still the latest inside its write is recorded,
+     * and any later refresh writes after it.
+     *
+     * Nothing is read ahead of the write to skip it: that read can predate a write still in the
+     * store's queue. A write that changes nothing costs no disk write.
+     */
+    private suspend fun markSynced(of: Session, revision: Long, readEveryFundedAccount: Boolean) {
+        if (session.value !== of || of.refreshRevision != revision) return
+        selectedToken.edit {
+            if (session.value === of && of.refreshRevision == revision) {
+                it[syncedPreferenceKey] = true
+                if (readEveryFundedAccount) {
+                    it[readEveryFundedAccountPreferenceKey] = true
+                } else {
+                    it.remove(readEveryFundedAccountPreferenceKey)
+                }
+            }
+        }
+    }
 
-    private suspend fun markSynced() {
-        if (hasEverSynced()) return
-        selectedToken.edit { it[syncedPreferenceKey] = true }
+    /**
+     * Takes back the record that [of]'s account had every funded account read. Fenced to the
+     * sign-in and to the refresh's [revision] the way [markSynced] is.
+     */
+    private suspend fun forgetEveryFundedAccountRead(of: Session, revision: Long) {
+        if (session.value !== of || of.refreshRevision != revision) return
+        selectedToken.edit {
+            if (session.value === of && of.refreshRevision == revision) it.remove(readEveryFundedAccountPreferenceKey)
+        }
     }
 
     fun observeSelectedTokenMint(): Flow<Mint> = selectedToken.data.mapNotNull { prefs ->
@@ -599,14 +748,23 @@ class TokenCoordinator @Inject constructor(
     }
 
     suspend fun reset() {
-        val previousTokenCount = _state.value.tokens.size
-        _state.value = TokenState()
-        _hydrated.value = false
-        _syncState.value = TokenSyncState.Unknown
-        _serverLoads.value = 0
-        cluster.value = null
+        // The database open now is the one to empty, whatever is open by the time this gets there.
+        val store = dataSource.pin()
+        // The sign-in goes first, under the lock every fenced write takes: from here on an answer
+        // for the account signing out has nowhere to land.
+        val previousTokenCount = synchronized(sessionLock) {
+            val count = _state.value.tokens.size
+            // A sign-in still reading its preferences is overtaken, see [loginGeneration].
+            loginGeneration++
+            session.value = null
+            _state.value = TokenState()
+            _hydrated.value = false
+            _syncState.value = TokenSyncState.Unknown
+            _serverLoads.value = 0
+            count
+        }
         selection.writing { selectedToken.edit { it.clear() } }
-        dataSource.clear()
+        store?.clear()
 
         trace(tag = TAG, message = "Token coordinator reset complete, cleared $previousTokenCount tokens", type = TraceType.Process)
     }
@@ -623,18 +781,18 @@ class TokenCoordinator @Inject constructor(
      * Uses the same [applyTokenUpdates] path as network updates,
      * ensuring a single codepath for state hydration.
      */
-    private suspend fun hydrateFromPersistence() {
+    private suspend fun hydrateFromPersistence(of: Session) {
         val persisted = dataSource.getTokensWithBalances()
 
         if (persisted.isEmpty()) {
             trace(tag = TAG, message = "No persisted tokens found", type = TraceType.Process)
-            _hydrated.value = true
+            whileCurrent(of) { _hydrated.value = true }
             return
         }
 
-        applyTokenUpdates(persisted)
-        ensureValidTokenSelection()
-        _hydrated.value = true
+        if (!applyTokenUpdates(of, persisted)) return
+        ensureValidTokenSelection(of)
+        whileCurrent(of) { _hydrated.value = true }
 
         trace(tag = TAG, message = "Hydrated ${persisted.size} tokens from persistence", type = TraceType.Process)
     }
@@ -645,7 +803,7 @@ class TokenCoordinator @Inject constructor(
 
     /** Fetches every token account and applies the balances; false when the fetch failed. */
     private suspend fun updateTokens(): Boolean {
-        val owner = cluster.value ?: awaitCluster() ?: run {
+        val of = session.value ?: awaitSession() ?: run {
             trace(tag = TAG, message = "Cannot update tokens: no authenticated user", type = TraceType.Error)
             return false
         }
@@ -656,38 +814,76 @@ class TokenCoordinator @Inject constructor(
         // Room so the build below hits warm caches. It needs nothing from the accounts fetch, so
         // the two round trips overlap; the build waits for both.
         return coroutineScope {
-            val metadataRefresh = launch { refreshAllMetadata() }
-            tokenController.fetchPrimaryAccounts(owner).map { accounts ->
+            val metadataRefresh = launch { refreshAllMetadata(of) }
+            tokenController.fetchPrimaryAccounts(of.owner).map { accounts ->
                 metadataRefresh.join()
-                // Pass the coordinator as metadataProvider so the build uses the now-warm cache
-                tokenController.buildTokenBalances(accounts, metadataProvider = this@TokenCoordinator)
+                // The session is the metadataProvider, so the build uses the now-warm cache
+                val built = tokenController.buildTokenBalances(accounts, metadataProvider = of)
+                // The build drops an account whose token it can't read. One holding money makes
+                // what it returns less than the wallet.
+                // The balance is the server's unsigned quarks in a Long, so one above
+                // Long.MAX_VALUE arrives negative: funded is any bit set, not a positive number.
+                val fundsUnread = accounts.any { account ->
+                    account.balance != 0L && built.none { it.token.address == account.mint }
+                }
+                built to fundsUnread
             }
         }
-            .onSuccess { updates ->
-                trace(tag = TAG, message = "Successfully built ${updates.size} token balances", type = TraceType.Process)
-                applyTokenUpdates(updates)
-                _serverLoads.update { it + 1 }
-                persistTokenState(updates)
-                ensureValidTokenSelection()
-                _syncState.value = TokenSyncState.Synced
-                markSynced()
-            }
-            .onFailure { error ->
-                trace(tag = TAG, message = "Failed to update tokens: ${error.message}", type = TraceType.Error)
-                // Don't downgrade a sync that already succeeded — a later failure means this refresh
-                // missed, not that the cache is unknown again.
-                _syncState.update { current ->
-                    if (current == TokenSyncState.Unknown) TokenSyncState.Unavailable else current
-                }
-            }
-            .isSuccess
+            .fold(
+                onSuccess = { (updates, fundsUnread) ->
+                    trace(tag = TAG, message = "Successfully built ${updates.size} token balances", type = TraceType.Process)
+                    applyRefresh(of, updates, fundsUnread)
+                },
+                onFailure = { error ->
+                    trace(tag = TAG, message = "Failed to update tokens: ${error.message}", type = TraceType.Error)
+                    // Don't downgrade a sync that already succeeded — a later failure means this refresh
+                    // missed, not that the cache is unknown again.
+                    whileCurrent(of) {
+                        _syncState.update { current ->
+                            if (current == TokenSyncState.Unknown) TokenSyncState.Unavailable else current
+                        }
+                    }
+                    false
+                },
+            )
+    }
+
+    /**
+     * Applies a refresh's balances for [of]; false when [of] signed out before they could be, in
+     * which case the wallet now showing is another account's and has not been refreshed.
+     */
+    private suspend fun applyRefresh(
+        of: Session,
+        updates: List<TokenWithBalance>,
+        fundsUnread: Boolean,
+    ): Boolean {
+        var revision = 0L
+        val applied = whileCurrent(of) {
+            revision = ++of.refreshRevision
+            of.fundsUnread = fundsUnread
+            if (updates.isNotEmpty()) _state.update { it.withAccounts(updates) }
+            _serverLoads.update { it + 1 }
+        }
+        if (!applied) {
+            trace(tag = TAG, message = "Dropped a refresh answered after its account signed out", type = TraceType.Process)
+            return false
+        }
+        trace(tag = TAG, message = "Applied ${updates.size} token update(s), total tokens: ${_state.value.tokens.size}", type = TraceType.Process)
+        // First, and the record that every funded account was read last: a process that ends
+        // partway through must not start again holding a claim that this refresh disproved.
+        if (fundsUnread) forgetEveryFundedAccountRead(of, revision)
+        persistTokenState(of, updates, revision)
+        ensureValidTokenSelection(of)
+        if (!whileCurrent(of) { _syncState.value = TokenSyncState.Synced }) return false
+        markSynced(of, revision, readEveryFundedAccount = !fundsUnread)
+        return true
     }
 
     /**
      * Batch-fetches fresh metadata for all known mints in a single RPC call
      * and updates both in-memory state and Room persistence for any changes.
      */
-    private suspend fun refreshAllMetadata() {
+    private suspend fun refreshAllMetadata(of: Session) {
         val mints = _state.value.tokens.keys.toList()
         if (mints.isEmpty()) return
 
@@ -696,16 +892,18 @@ class TokenCoordinator @Inject constructor(
 
         trace(tag = TAG, message = "Batch-refreshed metadata for ${freshMetadata.size} mint(s)", type = TraceType.Process)
 
-        val changed = freshMetadata.filter { fresh ->
-            _state.value.tokens[fresh.address] != fresh
-        }
-
-        if (changed.isNotEmpty()) {
-            _state.update { state ->
-                state.copy(tokens = state.tokens + changed.associateBy { it.address })
+        var changed = emptyList<Token>()
+        whileCurrent(of) {
+            changed = freshMetadata.filter { fresh ->
+                _state.value.tokens[fresh.address] != fresh
             }
-            dataSource.upsert(changed)
+            if (changed.isNotEmpty()) {
+                _state.update { state ->
+                    state.copy(tokens = state.tokens + changed.associateBy { it.address })
+                }
+            }
         }
+        if (changed.isNotEmpty()) persist(of) { store -> store.upsert(changed) }
     }
 
     /**
@@ -714,7 +912,7 @@ class TokenCoordinator @Inject constructor(
      * needs to know the balance is fresh uses [refreshTokenAccountOrThrow].
      */
     suspend fun updateTokenAccount(mint: Mint) {
-        fetchTokenAccount(mint, awaitInFlight = false)
+        fetchTokenAccount(mint, awaitInFlight = false, of = session.value)
     }
 
     /**
@@ -722,20 +920,27 @@ class TokenCoordinator @Inject constructor(
      * succeeded, so the balance read after it is the server's. Throws the fetch's failure
      * otherwise, and when nobody is signed in. A fetch already in flight for the mint is waited for
      * and its own outcome is used, never skipped. A server that answers with no account for the mint
-     * is a success: the account holds nothing there.
+     * is a success: the account holds nothing there. An account that signed out while the fetch
+     * was open is a failure: the balance read next would be the next account's.
      */
     suspend fun refreshTokenAccountOrThrow(mint: Mint) {
-        fetchTokenAccount(mint, awaitInFlight = true).getOrThrow()
+        fetchTokenAccount(mint, awaitInFlight = true, of = session.value).getOrThrow()
     }
 
-    private suspend fun fetchTokenAccount(mint: Mint, awaitInFlight: Boolean): Result<Unit> {
-        val owner = cluster.value ?: run {
+    /**
+     * Fetches [mint]'s account for the sign-in [of] and applies it to that sign-in only. A fetch
+     * whose account has signed out, before it started or while it was open, fails and writes
+     * nothing, however the server answered.
+     */
+    private suspend fun fetchTokenAccount(mint: Mint, awaitInFlight: Boolean, of: Session?): Result<Unit> {
+        if (of == null) {
             trace(tag = TAG, message = "Cannot update token account: no authenticated user", type = TraceType.Error)
             return Result.failure(IllegalStateException("Cannot update token account: no authenticated user"))
         }
+        if (session.value !== of) return Result.failure(signedOut(mint))
 
         val outcome = CompletableDeferred<Result<Unit>>()
-        val inFlight = fetchingMints.putIfAbsent(mint, outcome)
+        val inFlight = of.fetching.putIfAbsent(mint, outcome)
         if (inFlight != null) {
             trace(tag = TAG, message = "Skipping duplicate fetch for ${mint.base58()}", type = TraceType.Process)
             return if (awaitInFlight) inFlight.await() else Result.success(Unit)
@@ -744,12 +949,13 @@ class TokenCoordinator @Inject constructor(
         // Stays a failure if the fetch is cancelled, so a read waiting on this one doesn't hang.
         var result: Result<Unit> = Result.failure(IllegalStateException("Token account fetch for ${mint.base58()} did not finish"))
         try {
-            result = tokenController.fetchTokenAccount(owner, mint, metadataProvider = this)
+            result = tokenController.fetchTokenAccount(of.owner, mint, metadataProvider = of)
                 .fold(
                     onSuccess = { tokenWithBalance ->
-                        applyTokenUpdates(listOf(tokenWithBalance))
-                        persistTokenState(listOf(tokenWithBalance))
-                        ensureValidTokenSelection()
+                        if (applyTokenUpdates(of, listOf(tokenWithBalance))) {
+                            persistTokenState(of, listOf(tokenWithBalance))
+                            ensureValidTokenSelection(of)
+                        }
                         Result.success(Unit)
                     },
                     onFailure = { error ->
@@ -757,51 +963,104 @@ class TokenCoordinator @Inject constructor(
                         if (error is PrimaryAccountNotFoundException) Result.success(Unit) else Result.failure(error)
                     },
                 )
+            if (result.isSuccess && session.value !== of) result = Result.failure(signedOut(mint))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             trace(tag = TAG, message = "Exception updating token account ${mint.base58()}", error = e, type = TraceType.Error)
             result = Result.failure(e)
         } finally {
-            fetchingMints.remove(mint)
+            of.fetching.remove(mint)
             outcome.complete(result)
         }
         return result
     }
 
+    private fun signedOut(mint: Mint) =
+        IllegalStateException("Token account fetch for ${mint.base58()} outlived its sign-in")
+
     // endregion
 
     // region Internal — State management
 
-    private fun applyTokenUpdates(updates: List<TokenWithBalance>) {
-        if (updates.isEmpty()) return
-
-        _state.update { it.withAccounts(updates) }
-
-        trace(tag = TAG, message = "Applied ${updates.size} token update(s), total tokens: ${_state.value.tokens.size}", type = TraceType.Process)
+    /** Applies [updates] to memory for [of]; false, with nothing applied, once [of] has signed out. */
+    private fun applyTokenUpdates(of: Session, updates: List<TokenWithBalance>): Boolean {
+        val applied = whileCurrent(of) {
+            if (updates.isNotEmpty()) _state.update { it.withAccounts(updates) }
+        }
+        if (applied && updates.isNotEmpty()) {
+            trace(tag = TAG, message = "Applied ${updates.size} token update(s), total tokens: ${_state.value.tokens.size}", type = TraceType.Process)
+        }
+        return applied
     }
 
-    private suspend fun persistTokenState(updates: List<TokenWithBalance>) {
-        dataSource.upsertWithBalances(updates)
-        trace(tag = TAG, message = "Persisted ${updates.size} token(s) to Room", type = TraceType.Process)
+    /**
+     * Writes [updates] to Room for [of].
+     *
+     * With [revision], a refresh's [Session.refreshRevision], the tokens and their balances are
+     * written only while that refresh is still the latest, checked inside Room's write the way
+     * [markSynced] checks inside the store's. Two refreshes of one sign-in can reach Room in
+     * either order, and the balances left there have to be the later one's, the ones [markSynced]
+     * records as complete or not: an earlier refresh's written over them would start the next
+     * launch on balances the wallet had already replaced, under the later refresh's record. Room
+     * runs its writes one at a time, so a refresh that is still the latest inside its write has
+     * its rows in before any later refresh writes.
+     *
+     * The check comes before the token rows as well as the balances. Writing a token again
+     * replaces its row, and Room deletes the old row's balance with it, so an earlier refresh
+     * that wrote its tokens and was then turned away at the balances would leave the later
+     * refresh's tokens with no balance, and the next launch on an empty wallet.
+     */
+    private suspend fun persistTokenState(of: Session, updates: List<TokenWithBalance>, revision: Long? = null) {
+        persist(of) { store ->
+            store.upsertWithBalances(updates) {
+                revision == null || (session.value === of && of.refreshRevision == revision)
+            }
+            trace(tag = TAG, message = "Persisted ${updates.size} token(s) to Room", type = TraceType.Process)
+        }
     }
 
-    private suspend fun modifyBalance(token: Token, amount: Fiat?, operation: (Fiat, Fiat) -> Fiat) {
+    /**
+     * Writes to Room for the sign-in [of], or not at all.
+     *
+     * The database is taken first and the sign-in checked second. Another account's database is
+     * opened only after [reset] has ended this sign-in, so a sign-in still in force at the check
+     * means the database taken before it is this account's. [write] then goes to that database
+     * and no other: if the account signs out under it, the write fails against a closed database
+     * instead of landing in the next account's, and that failure is dropped.
+     */
+    private suspend fun persist(of: Session?, write: suspend (TokenDataSource.Pinned) -> Unit) {
+        val store = dataSource.pin() ?: return
+        if (session.value !== of) return
+        try {
+            write(store)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (session.value === of) throw e
+            trace(tag = TAG, message = "Dropped a Room write for an account that signed out", type = TraceType.Process)
+        }
+    }
+
+    private suspend fun modifyBalance(token: Token, amount: Fiat?, of: Session?, operation: (Fiat, Fiat) -> Fiat) {
         val currentBalance = _state.value.balances[token.address]
 
         if (currentBalance == null || currentBalance.decimalValue == 0.0 || amount == null) {
             trace(tag = TAG, message = "No existing balance for ${token.symbol}, fetching from network before modification", type = TraceType.Process)
-            updateTokenAccount(token.address)
+            fetchTokenAccount(token.address, awaitInFlight = false, of = of)
         } else {
             val newBalance = operation(currentBalance, amount)
-            trace(tag = TAG, message = "Modified ${token.symbol} balance: ${currentBalance.formatted()} -> ${newBalance.formatted()}", type = TraceType.Process)
             // No quarks: they no longer describe this value, so the reserve stream must not
             // re-price it from them. The fetch launched below restores both.
-            _state.update { it.copy(holdings = it.holdings + (token.address to Holding(newBalance))) }
-            ensureValidTokenSelection()
+            val modified = whileCurrent(of) {
+                _state.update { it.copy(holdings = it.holdings + (token.address to Holding(newBalance))) }
+            }
+            if (!modified) return
+            trace(tag = TAG, message = "Modified ${token.symbol} balance: ${currentBalance.formatted()} -> ${newBalance.formatted()}", type = TraceType.Process)
+            ensureValidTokenSelection(of)
 
             scope.launch {
-                updateTokenAccount(token.address)
+                fetchTokenAccount(token.address, awaitInFlight = false, of = of)
             }
         }
     }
@@ -825,7 +1084,8 @@ class TokenCoordinator @Inject constructor(
         }
     }
 
-    private suspend fun ensureValidTokenSelection() {
+    private suspend fun ensureValidTokenSelection(of: Session?) {
+        if (session.value !== of) return
         val currentSelection = selectedToken.data.firstOrNull()
             ?.get(mintPreferenceKey)
             ?.let { Mint(it) }
@@ -837,8 +1097,19 @@ class TokenCoordinator @Inject constructor(
         )
 
         if (resolved != null && resolved != currentSelection) {
-            selectToken(resolved)
+            selectFor(of, resolved)
         }
+    }
+
+    /**
+     * [selectToken] on behalf of a fetch: only while [of] is signed in, checked again inside the
+     * write for the reason [markSynced] gives.
+     */
+    private suspend fun selectFor(of: Session?, mint: Mint) {
+        if (session.value !== of) return
+        val token = _state.value.tokens[mint]
+        trace(tag = TAG, message = "Token selected: ${token?.symbol ?: mint.base58()}", type = TraceType.Process)
+        selection.writing { selectedToken.edit { if (session.value === of) it[mintPreferenceKey] = mint.base58() } }
     }
 
     // endregion

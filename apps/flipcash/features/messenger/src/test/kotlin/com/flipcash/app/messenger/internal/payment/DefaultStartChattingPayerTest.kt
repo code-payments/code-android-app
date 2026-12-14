@@ -396,6 +396,50 @@ class DefaultStartChattingPayerTest {
     }
 
     @Test
+    fun `money the last fetch could not read is fetched again rather than called short`() = runTest {
+        guardedSendRunsItsGuard()
+        var held = false
+        coEvery { tokenCoordinator.hasBalance() } answers { held }
+        // Synced, as a refresh that dropped a funded account still reports.
+        every { tokenCoordinator.hasUnreadFunds() } answers { !held }
+        coEvery { tokenCoordinator.refresh() } answers { held = true; true }
+        var short: Fiat? = null
+
+        assertTrue(confirmedPay(consent()) { short = it }.isSuccess)
+        assertNull(short)
+        coVerify(exactly = 1) { tokenCoordinator.refresh() }
+    }
+
+    @Test
+    fun `money that still can't be read pays nothing and reports no shortfall`() = runTest {
+        guardedSendRunsItsGuard()
+        coEvery { tokenCoordinator.hasBalance() } returns false
+        every { tokenCoordinator.hasUnreadFunds() } returns true
+        coEvery { tokenCoordinator.refresh() } returns true
+        var short: Fiat? = null
+
+        val result = confirmedPay(consent()) { short = it }
+
+        assertIs<StartChattingPayer.NotSubmitted>(result.exceptionOrNull())
+        assertNull(short)
+        coVerify(exactly = 1) { tokenCoordinator.refresh() }
+        coVerify(exactly = 0) { tips.sendGuarded(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `money that still can't be read raises no add money sheet either`() = runTest {
+        guardedSendRunsItsGuard()
+        coEvery { tokenCoordinator.hasBalance() } returns false
+        every { tokenCoordinator.hasUnreadFunds() } returns true
+        coEvery { tokenCoordinator.refresh() } returns true
+
+        val result = confirmedPay(consent(), onShortfall = null)
+
+        assertIs<StartChattingPayer.NotSubmitted>(result.exceptionOrNull())
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    @Test
     fun `a wallet that can't be fetched pays nothing and reports no shortfall`() = runTest {
         guardedSendRunsItsGuard()
         coEvery { tokenCoordinator.hasBalance() } returns false
