@@ -1,5 +1,6 @@
 package com.flipcash.app.myaccount.internal.appearance
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +16,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.activity.compose.LocalActivity
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
@@ -25,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -51,6 +53,9 @@ import com.getcode.ui.components.tray.TrayPage
 import com.getcode.ui.components.tray.TrayStack
 import com.getcode.ui.components.tray.rememberTrayFlow
 import com.getcode.ui.theme.CodeToggleSwitch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.cancellation.CancellationException
 
 internal const val AppearanceThemePickerTag = "appearance-theme-picker"
 internal const val AppearancePreviewTag = "appearance-preview"
@@ -81,10 +86,31 @@ internal fun AppearanceTray(
     DisposableEffect(viewModel) {
         onDispose { if (activity?.isChangingConfigurations != true) viewModel.discard() }
     }
-    LaunchedEffect(viewModel, sheet) {
-        viewModel.saved.collect { sheet.dismiss() }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    // The sheet and a Save can both finish a close; the host hears of one.
+    val dismissOnce = remember {
+        var dismissed = false
+        {
+            if (!dismissed) {
+                dismissed = true
+                currentOnDismiss()
+            }
+        }
     }
-    InWindowTraySheet(state = sheet, onDismissRequest = onDismiss) {
+    LaunchedEffect(viewModel, sheet) {
+        viewModel.saved.collect {
+            // Not dismiss(): a finger on the sheet can refuse it or pull its slide back, and the tray
+            // would stay up with its controls held. hide() leaves the host to be told, so tell it.
+            try {
+                sheet.hide()
+            } catch (_: CancellationException) {
+                // A drag took the slide over. A teardown of this effect still ends it here.
+                currentCoroutineContext().ensureActive()
+            }
+            dismissOnce()
+        }
+    }
+    InWindowTraySheet(state = sheet, onDismissRequest = dismissOnce) {
         AppearanceTrayCard(
             theme = settings.theme,
             deviceColors = settings.deviceColors,

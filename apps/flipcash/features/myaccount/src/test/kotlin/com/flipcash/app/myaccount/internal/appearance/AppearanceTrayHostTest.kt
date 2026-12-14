@@ -5,6 +5,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -15,7 +16,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.flipcash.app.appsettings.AppearanceOverride
 import com.flipcash.app.appsettings.AppearanceSettings
 import com.flipcash.app.theme.FlipcashPreview
@@ -46,6 +49,7 @@ class AppearanceTrayHostTest {
     private var open by mutableStateOf(true)
     private var dismissals = 0
     private var disposals = 0
+    private var removesOnDismiss = true
 
     private val viewModel = AppearanceTrayViewModel(store)
 
@@ -53,7 +57,10 @@ class AppearanceTrayHostTest {
         composeRule.setContent {
             FlipcashPreview(showBackground = true) {
                 if (open) {
-                    AppearanceTray(onDismiss = { dismissals++; open = false }, viewModel = viewModel)
+                    AppearanceTray(
+                        onDismiss = { dismissals++; if (removesOnDismiss) open = false },
+                        viewModel = viewModel,
+                    )
                     DisposableEffect(Unit) { onDispose { disposals++ } }
                 }
             }
@@ -143,6 +150,76 @@ class AppearanceTrayHostTest {
             )
         } + composeRule.onNodeWithTag(AppearanceDeviceColorsTag)
         nodes.forEach { if (enabled) it.assertIsEnabled() else it.assertIsNotEnabled() }
+    }
+
+    @Test
+    fun `a Save that lands with the tray dragged most of the way down still closes it, once`() =
+        assertSaveClosesDuringDrag(dragged = 700f)
+
+    @Test
+    fun `a Save that lands with the tray barely dragged still closes it, once`() =
+        assertSaveClosesDuringDrag(dragged = 60f)
+
+    /** The write finishes while a finger holds the tray [dragged] px down, then springs it back. */
+    private fun assertSaveClosesDuringDrag(dragged: Float) {
+        val write = CompletableDeferred<Boolean>().also { store.write = it }
+        show()
+        click("Dark")
+        save()
+
+        composeRule.onNodeWithText("Appearance").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, dragged))
+        }
+        composeRule.waitForIdle()
+        write.complete(true)
+        composeRule.waitForIdle()
+        composeRule.onRoot().performTouchInput {
+            moveBy(Offset(0f, -dragged))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, dismissals)
+        assertTrue(viewModel.controlsEnabled.value, "the controls are still held for a tray that is gone")
+    }
+
+    @Test
+    fun `a Save that finishes after the sheet has closed does not tell the host again`() {
+        val write = CompletableDeferred<Boolean>().also { store.write = it }
+        removesOnDismiss = false
+        show()
+        click("Dark")
+        save()
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, dismissals)
+
+        write.complete(true)
+        composeRule.waitForIdle()
+
+        assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun `the host taking the tray down as a Save closes it is not told the tray closed`() {
+        val write = CompletableDeferred<Boolean>().also { store.write = it }
+        show()
+        click("Dark")
+        save()
+
+        composeRule.mainClock.autoAdvance = false
+        write.complete(true)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(0, dismissals, "the tray is already down, so this proves nothing")
+
+        open = false
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertTrue(disposals > 0)
+        assertEquals(0, dismissals)
     }
 
     @Test
