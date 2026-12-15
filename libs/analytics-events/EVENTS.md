@@ -80,7 +80,7 @@ The viewer confirmed Read All on the chat list.
 
 ## Group
 
-Group chats. `Member Count` is the member count before the action, from what the screen already holds. `Gate Mint` is left out when the group has no token gate. `Error` is the RPC's result name as the proto spells it, such as RulesNotSatisfied, or Network for a transport failure.
+Group chats. `Chat ID` is the group's chat ID as lowercase hex. Every ID property (`Chat ID`, `Request ID`, `Group Send ID`, and the user IDs `Inviter ID`, `Approved By`, `Requester ID`, `Recipient ID`) is lowercase hex, the same encoding as the Mixpanel distinct ID, so a user ID matches that user's profile. `Member Count` is the member count before the action, from what the screen already holds. `Gate Mint` is left out when the group has no token gate. `Error` is the RPC's result name as the proto spells it, such as RulesNotSatisfied, or Network for a transport failure.
 
 ### Group: New Opened
 
@@ -92,7 +92,7 @@ The New Group form opened. Type says whether the user tapped Create a New Group 
 
 ### Group: Created
 
-StartChat returned, on success or failure.
+StartChat returned, on success or failure. `Chat ID` is the new group's, so it is left out on failure. `Chat` is Private Group or Community.
 
 | Property | Type | Optional | Values |
 |---|---|---|---|
@@ -100,6 +100,8 @@ StartChat returned, on success or failure.
 | Error | text | yes | |
 | Gate Mint | text | yes | |
 | Has Picture | yes/no | no | |
+| Chat ID | text | yes | |
+| Chat | list | yes | [ChatKind](#chatkind) |
 
 ### Group: Edited
 
@@ -120,11 +122,12 @@ EditChat returned after a rename or a picture change.
 
 ### Group: Invite Shared
 
-Share was tapped in the invite sheet, the invite link was copied, or the group card's QR was exported.
+Share was tapped in the invite sheet, the invite link was copied, or the group card's QR was exported. The app can't see what happens after the phone's Share menu opens.
 
 | Property | Type | Optional | Values |
 |---|---|---|---|
 | Method | list | no | [GroupInviteMethod](#groupinvitemethod) |
+| Chat ID | text | yes | |
 
 ### Group: Card Shown
 
@@ -161,7 +164,7 @@ The gate first appeared for a chat. Sent once per visit to the chat.
 
 ### Group: Joined
 
-Someone joined a private Group: they tapped Join on a Group invite and the join call returned, on success or failure. A Group with join requests turned on doesn't send this when the host approves. `Gated` is false on every private Group join. Before Community Chat: Joined existed, this event recorded Community Chat joins with `Gated` true, and older app versions still send it that way, so filter on `Gated` is false to count private Group joins only.
+Someone joined a private Group, sent from the joining person's app. With `Join Method` Invite, they tapped Join on a Group invite and the join call returned, on success or failure; `Source` says where the invite was opened from, and `Inviter ID` is the user who made the invite. With `Join Method` Approved, they had asked to join (Group: Join Requested) and a host let them in; it is sent once, on success, the first time their app sees them as a member, which can be long after the host tapped Approve, or never if they don't open the app again. `Approved By` is that host. The app reads `Inviter ID` and `Approved By` from the group's "joined" message, so either can be missing if that message hasn't loaded. Older app versions don't send approved joins at all. `Gated` is false on every private Group join. Before Community Chat: Joined existed, this event recorded Community Chat joins with `Gated` true, and older app versions still send it that way, so filter on `Gated` is false to count private Group joins only.
 
 | Property | Type | Optional | Values |
 |---|---|---|---|
@@ -169,6 +172,11 @@ Someone joined a private Group: they tapped Join on a Group invite and the join 
 | Error | text | yes | |
 | Member Count | count | no | |
 | Gated | yes/no | no | |
+| Chat ID | text | yes | |
+| Join Method | list | yes | [JoinMethod](#joinmethod) |
+| Source | list | yes | [GroupInviteSource](#groupinvitesource) |
+| Inviter ID | text | yes | |
+| Approved By | text | yes | |
 
 ### Group: Left
 
@@ -197,6 +205,7 @@ CreateInvite returned for a private group's invite link, from New Link in Manage
 |---|---|---|---|
 | State | list | no | [State](#state) |
 | Error | text | yes | |
+| Chat ID | text | yes | |
 
 ### Group: Invite Link Revoked
 
@@ -206,6 +215,16 @@ RevokeInvite returned after the host confirmed Revoke Link.
 |---|---|---|---|
 | State | list | no | [State](#state) |
 | Error | text | yes | |
+
+### Group: Join Requested
+
+Someone tapped Request to Join on a private Group that needs a host's approval, and the request call returned, on success or failure. If a host approves, the requester's app later sends Group: Joined with `Join Method` Approved.
+
+| Property | Type | Optional | Values |
+|---|---|---|---|
+| State | list | no | [State](#state) |
+| Error | text | yes | |
+| Chat ID | text | no | |
 
 ### Group: Join Request Approved
 
@@ -258,6 +277,7 @@ Someone tapped Join on a Community Chat's balance gate and JoinChat returned, on
 | Error | text | yes | |
 | Member Count | count | no | |
 | Gate Mint | text | yes | |
+| Chat ID | text | yes | |
 
 ## Search
 
@@ -342,7 +362,7 @@ No properties.
 
 ### Sent Cash
 
-Cash was sent to a person or to several people, or a share of a payment request was paid. `Context` says which: Direct for a send to one person, Group Send for a send to several members of a group, Payment Request for paying a share, Send Back for returning a DM's opening payment. `Recipient Count` is the number of members paid and is sent for a Group Send only.
+Cash was sent to a person or to several people, or a share of a payment request was paid. `Context` says which: Direct for a send to one person, Group Send for a send to several members of a group, Payment Request for paying a share, Send Back for returning a DM's opening payment. `Recipient Count` is the number of members paid and is sent for a Group Send only. Each of these now also has its own event, which is the one to use for new reports: Payment Request: Paid, Group Send: Sent and DM Send: Sent. Sent Cash keeps firing alongside them so existing charts carry on; don't add it to those events when totalling payments, or each payment counts twice.
 
 | Property | Type | Optional | Values |
 |---|---|---|---|
@@ -385,15 +405,32 @@ A paid reaction (boost) was confirmed, on success or failure. The amount is the 
 
 ## Payment Request
 
-Group payment requests: one amount asked of several members of a group chat. Paying a share is Sent Cash with `Context` set to Payment Request.
+Payment requests in a group chat or a DM. Today every request is an open collection: anyone asked chips in a fixed amount. Paying into one is Payment Request: Paid (Sent Cash with `Context` set to Payment Request also still fires, for older charts).
 
 ### Payment Request: Created
 
-A payment request was created, on success or failure. The amount is the request's total, split between everyone in it, the creator included when they are. `Payer Count` is the number of people asked, not counting the creator: 0 for a group collection, which asks nobody in advance, and 1 for a request in a DM.
+A payment request was created, on success or failure. The amount is the request's total, split between everyone in it, the creator included when they are. `Payer Count` is the number of people asked, not counting the creator: 0 for a group collection, which asks nobody in advance, and 1 for a request in a DM. `Request ID` is left out on failure.
 
 | Property | Type | Optional | Values |
 |---|---|---|---|
 | Payer Count | count | no | |
+| State | list | no | [State](#state) |
+| amount | group | yes | [amount](#amount) |
+| Error | text | yes | |
+| Request ID | text | yes | |
+| Chat ID | text | yes | |
+| Chat | list | yes | [ChatKind](#chatkind) |
+
+### Payment Request: Paid
+
+Someone paid into a payment request (their contribution to a collection), on success or failure. Sent from the payer's app, so the payer is the event's user. `Requester ID` is the user who made the request, the one who is paid. The amount is what this payer paid.
+
+| Property | Type | Optional | Values |
+|---|---|---|---|
+| Request ID | text | no | |
+| Requester ID | text | no | |
+| Chat ID | text | no | |
+| Chat | list | no | [ChatKind](#chatkind) |
 | State | list | no | [State](#state) |
 | amount | group | yes | [amount](#amount) |
 | Error | text | yes | |
@@ -405,6 +442,52 @@ The creator closed a payment request before its deadline, on success or failure.
 | Property | Type | Optional | Values |
 |---|---|---|---|
 | State | list | no | [State](#state) |
+| Error | text | yes | |
+
+## Group Send
+
+Sending money to one or more members of a group from the group's Send screen. Group Send: Sent counts the send once; Group Send: Recipient Paid gives one row per person paid.
+
+### Group Send: Sent
+
+Someone confirmed a Group Send to one or more members of a group, on success or failure. Sent once per send from the sender's app. The amount is the total across everyone paid; `Recipient Count` is how many were paid. `Group Send ID` is the payment's intent ID, left out when the send failed before one existed, and links this event to its Group Send: Recipient Paid rows.
+
+| Property | Type | Optional | Values |
+|---|---|---|---|
+| Recipient Count | count | no | |
+| Group Send ID | text | yes | |
+| Chat ID | text | no | |
+| Chat | list | no | [ChatKind](#chatkind) |
+| State | list | no | [State](#state) |
+| amount | group | yes | [amount](#amount) |
+| Error | text | yes | |
+
+### Group Send: Recipient Paid
+
+One row for each person a successful Group Send paid, sent from the sender's app right after Group Send: Sent succeeds. `Recipient ID` is the person paid, and the amount is their part. Never sent for a failed send.
+
+| Property | Type | Optional | Values |
+|---|---|---|---|
+| Recipient ID | text | no | |
+| Group Send ID | text | no | |
+| Chat ID | text | no | |
+| amount | group | no | [amount](#amount) |
+
+## DM Send
+
+Sending money to the other person in a DM.
+
+### DM Send: Sent
+
+Someone sent money to the other person in a DM, on success or failure. Sent from the sender's app. `Send Back` is true when they were returning a payment that was offered back to them (Send Back: Tapped). Paying into a request in a DM is Payment Request: Paid, not this.
+
+| Property | Type | Optional | Values |
+|---|---|---|---|
+| Recipient ID | text | no | |
+| Chat ID | text | no | |
+| Send Back | yes/no | no | |
+| State | list | no | [State](#state) |
+| amount | group | yes | [amount](#amount) |
 | Error | text | yes | |
 
 ## Add Money
@@ -1056,6 +1139,25 @@ The `Source` property on Group: Invite Followed: what the group was opened from.
 | Link | `LINK` | |
 | QR | `QR` | |
 | Chat Card | `CHAT_CARD` | iOS sends this when a group card in a chat is tapped and its link names a chat other than the one on screen; a card whose link carries no chat id opens through the link path and sends Link. |
+
+### ChatKind
+
+The `Chat` property: the kind of chat an action happened in. Replaces Chat Type for new events, whose values predate the current app.
+
+| Value sent | Name in code | Drift |
+|---|---|---|
+| DM | `DM` | |
+| Private Group | `PRIVATE_GROUP` | |
+| Community | `COMMUNITY` | |
+
+### JoinMethod
+
+The `Join Method` property on Group: Joined: how the person got into the group.
+
+| Value sent | Name in code | Drift |
+|---|---|---|
+| Invite | `INVITE` | |
+| Approved | `APPROVED` | |
 
 ### GroupAccess
 

@@ -204,6 +204,19 @@ LINK = "Link"
 QR = "QR"
 CHAT_CARD = { value = "Chat Card", drift = "iOS sends this when a group card in a chat is tapped and its link names a chat other than the one on screen; a card whose link carries no chat id opens through the link path and sends Link." }
 
+[lists.ChatKind]
+description = "The `Chat` property: the kind of chat an action happened in. Replaces Chat Type for new events, whose values predate the current app."
+[lists.ChatKind.values]
+DM = "DM"
+PRIVATE_GROUP = "Private Group"
+COMMUNITY = "Community"
+
+[lists.JoinMethod]
+description = "The `Join Method` property on Group: Joined: how the person got into the group."
+[lists.JoinMethod.values]
+INVITE = "Invite"
+APPROVED = "Approved"
+
 [lists.GroupAccess]
 description = "The `Access` property on Group: Gate Shown: whether the viewer can join as they are."
 [lists.GroupAccess.values]
@@ -337,9 +350,11 @@ Wallet = "The Phantom deeplink flow."
 Search = "The Chats search screen."
 Swap = "Buying and selling a token."
 Scan = "The gallery scan path, and the tip card."
-Group = "Group chats. `Member Count` is the member count before the action, from what the screen already holds. `Gate Mint` is left out when the group has no token gate. `Error` is the RPC's result name as the proto spells it, such as RulesNotSatisfied, or Network for a transport failure."
+Group = "Group chats. `Chat ID` is the group's chat ID as lowercase hex. Every ID property (`Chat ID`, `Request ID`, `Group Send ID`, and the user IDs `Inviter ID`, `Approved By`, `Requester ID`, `Recipient ID`) is lowercase hex, the same encoding as the Mixpanel distinct ID, so a user ID matches that user's profile. `Member Count` is the member count before the action, from what the screen already holds. `Gate Mint` is left out when the group has no token gate. `Error` is the RPC's result name as the proto spells it, such as RulesNotSatisfied, or Network for a transport failure."
 "Community Chat" = "Group chats gated by a token balance: anyone who holds enough of the gate's currency can join. `Member Count` is the member count before the join. `Gate Mint` is the currency that gates the chat. `Error` follows the Group domain's convention."
-"Payment Request" = "Group payment requests: one amount asked of several members of a group chat. Paying a share is Sent Cash with `Context` set to Payment Request."
+"Payment Request" = "Payment requests in a group chat or a DM. Today every request is an open collection: anyone asked chips in a fixed amount. Paying into one is Payment Request: Paid (Sent Cash with `Context` set to Payment Request also still fires, for older charts)."
+"Group Send" = "Sending money to one or more members of a group from the group's Send screen. Group Send: Sent counts the send once; Group Send: Recipient Paid gives one row per person paid."
+"DM Send" = "Sending money to the other person in a DM."
 Deeplink = "[url] arrives with its query and fragment already stripped. `type` is a string because the two apps' deeplink vocabularies differ."
 
 # ---------------------------------------------------------------------------------------
@@ -436,8 +451,10 @@ properties = [
   { name = "Error", type = "text", optional = true },
   { name = "Gate Mint", type = "text", optional = true },
   { name = "Has Picture", type = "yes/no" },
+  { name = "Chat ID", type = "text", optional = true },
+  { name = "Chat", type = "ChatKind", optional = true },
 ]
-description = "StartChat returned, on success or failure."
+description = "StartChat returned, on success or failure. `Chat ID` is the new group's, so it is left out on failure. `Chat` is Private Group or Community."
 
 [[event]]
 domain = "Group"
@@ -460,8 +477,11 @@ properties = [
 [[event]]
 domain = "Group"
 name = "Group: Invite Shared"
-properties = [{ name = "Method", type = "GroupInviteMethod" }]
-description = "Share was tapped in the invite sheet, the invite link was copied, or the group card's QR was exported."
+properties = [
+  { name = "Method", type = "GroupInviteMethod" },
+  { name = "Chat ID", type = "text", optional = true },
+]
+description = "Share was tapped in the invite sheet, the invite link was copied, or the group card's QR was exported. The app can't see what happens after the phone's Share menu opens."
 
 [[event]]
 domain = "Group"
@@ -501,8 +521,13 @@ properties = [
   { name = "Error", type = "text", optional = true },
   { name = "Member Count", type = "count" },
   { name = "Gated", type = "yes/no" },
+  { name = "Chat ID", type = "text", optional = true },
+  { name = "Join Method", type = "JoinMethod", optional = true },
+  { name = "Source", type = "GroupInviteSource", optional = true },
+  { name = "Inviter ID", type = "text", optional = true },
+  { name = "Approved By", type = "text", optional = true },
 ]
-description = "Someone joined a private Group: they tapped Join on a Group invite and the join call returned, on success or failure. A Group with join requests turned on doesn't send this when the host approves. `Gated` is false on every private Group join. Before Community Chat: Joined existed, this event recorded Community Chat joins with `Gated` true, and older app versions still send it that way, so filter on `Gated` is false to count private Group joins only."
+description = "Someone joined a private Group, sent from the joining person's app. With `Join Method` Invite, they tapped Join on a Group invite and the join call returned, on success or failure; `Source` says where the invite was opened from, and `Inviter ID` is the user who made the invite. With `Join Method` Approved, they had asked to join (Group: Join Requested) and a host let them in; it is sent once, on success, the first time their app sees them as a member, which can be long after the host tapped Approve, or never if they don't open the app again. `Approved By` is that host. The app reads `Inviter ID` and `Approved By` from the group's \"joined\" message, so either can be missing if that message hasn't loaded. Older app versions don't send approved joins at all. `Gated` is false on every private Group join. Before Community Chat: Joined existed, this event recorded Community Chat joins with `Gated` true, and older app versions still send it that way, so filter on `Gated` is false to count private Group joins only."
 
 [[event]]
 domain = "Group"
@@ -529,6 +554,7 @@ name = "Group: Invite Link Created"
 properties = [
   { name = "State", type = "State" },
   { name = "Error", type = "text", optional = true },
+  { name = "Chat ID", type = "text", optional = true },
 ]
 description = "CreateInvite returned for a private group's invite link, from New Link in Manage Invites or when Share Invite Link makes one because none exists."
 
@@ -540,6 +566,16 @@ properties = [
   { name = "Error", type = "text", optional = true },
 ]
 description = "RevokeInvite returned after the host confirmed Revoke Link."
+
+[[event]]
+domain = "Group"
+name = "Group: Join Requested"
+properties = [
+  { name = "State", type = "State" },
+  { name = "Error", type = "text", optional = true },
+  { name = "Chat ID", type = "text" },
+]
+description = "Someone tapped Request to Join on a private Group that needs a host's approval, and the request call returned, on success or failure. If a host approves, the requester's app later sends Group: Joined with `Join Method` Approved."
 
 [[event]]
 domain = "Group"
@@ -588,6 +624,7 @@ properties = [
   { name = "Error", type = "text", optional = true },
   { name = "Member Count", type = "count" },
   { name = "Gate Mint", type = "text", optional = true },
+  { name = "Chat ID", type = "text", optional = true },
 ]
 description = "Someone tapped Join on a Community Chat's balance gate and JoinChat returned, on success or failure. Replaces Group: Joined with `Gated` true, which older app versions still send for these joins."
 
@@ -661,7 +698,7 @@ properties = [
   { name = "Context", type = "SendContext", optional = true },
   { name = "Recipient Count", type = "count", optional = true },
 ]
-description = "Cash was sent to a person or to several people, or a share of a payment request was paid. `Context` says which: Direct for a send to one person, Group Send for a send to several members of a group, Payment Request for paying a share, Send Back for returning a DM's opening payment. `Recipient Count` is the number of members paid and is sent for a Group Send only."
+description = "Cash was sent to a person or to several people, or a share of a payment request was paid. `Context` says which: Direct for a send to one person, Group Send for a send to several members of a group, Payment Request for paying a share, Send Back for returning a DM's opening payment. `Recipient Count` is the number of members paid and is sent for a Group Send only. Each of these now also has its own event, which is the one to use for new reports: Payment Request: Paid, Group Send: Sent and DM Send: Sent. Sent Cash keeps firing alongside them so existing charts carry on; don't add it to those events when totalling payments, or each payment counts twice."
 drift = "iOS sends Exchange Rate and no USDC (see Amount)."
 
 [[event]]
@@ -696,8 +733,23 @@ name = "Payment Request: Created"
 properties = [
   { name = "Payer Count", type = "count" },
   { group = "outcome" },
+  { name = "Request ID", type = "text", optional = true },
+  { name = "Chat ID", type = "text", optional = true },
+  { name = "Chat", type = "ChatKind", optional = true },
 ]
-description = "A payment request was created, on success or failure. The amount is the request's total, split between everyone in it, the creator included when they are. `Payer Count` is the number of people asked, not counting the creator: 0 for a group collection, which asks nobody in advance, and 1 for a request in a DM."
+description = "A payment request was created, on success or failure. The amount is the request's total, split between everyone in it, the creator included when they are. `Payer Count` is the number of people asked, not counting the creator: 0 for a group collection, which asks nobody in advance, and 1 for a request in a DM. `Request ID` is left out on failure."
+
+[[event]]
+domain = "Payment Request"
+name = "Payment Request: Paid"
+properties = [
+  { name = "Request ID", type = "text" },
+  { name = "Requester ID", type = "text" },
+  { name = "Chat ID", type = "text" },
+  { name = "Chat", type = "ChatKind" },
+  { group = "outcome" },
+]
+description = "Someone paid into a payment request (their contribution to a collection), on success or failure. Sent from the payer's app, so the payer is the event's user. `Requester ID` is the user who made the request, the one who is paid. The amount is what this payer paid."
 
 [[event]]
 domain = "Payment Request"
@@ -707,6 +759,44 @@ properties = [
   { name = "Error", type = "text", optional = true },
 ]
 description = "The creator closed a payment request before its deadline, on success or failure. A request that reaches its deadline on its own doesn't fire this."
+
+# Group sends
+
+[[event]]
+domain = "Group Send"
+name = "Group Send: Sent"
+properties = [
+  { name = "Recipient Count", type = "count" },
+  { name = "Group Send ID", type = "text", optional = true },
+  { name = "Chat ID", type = "text" },
+  { name = "Chat", type = "ChatKind" },
+  { group = "outcome" },
+]
+description = "Someone confirmed a Group Send to one or more members of a group, on success or failure. Sent once per send from the sender's app. The amount is the total across everyone paid; `Recipient Count` is how many were paid. `Group Send ID` is the payment's intent ID, left out when the send failed before one existed, and links this event to its Group Send: Recipient Paid rows."
+
+[[event]]
+domain = "Group Send"
+name = "Group Send: Recipient Paid"
+properties = [
+  { name = "Recipient ID", type = "text" },
+  { name = "Group Send ID", type = "text" },
+  { name = "Chat ID", type = "text" },
+  { group = "amount" },
+]
+description = "One row for each person a successful Group Send paid, sent from the sender's app right after Group Send: Sent succeeds. `Recipient ID` is the person paid, and the amount is their part. Never sent for a failed send."
+
+# DM sends
+
+[[event]]
+domain = "DM Send"
+name = "DM Send: Sent"
+properties = [
+  { name = "Recipient ID", type = "text" },
+  { name = "Chat ID", type = "text" },
+  { name = "Send Back", type = "yes/no" },
+  { group = "outcome" },
+]
+description = "Someone sent money to the other person in a DM, on success or failure. Sent from the sender's app. `Send Back` is true when they were returning a payment that was offered back to them (Send Back: Tapped). Paying into a request in a DM is Payment Request: Paid, not this."
 
 # Add money
 

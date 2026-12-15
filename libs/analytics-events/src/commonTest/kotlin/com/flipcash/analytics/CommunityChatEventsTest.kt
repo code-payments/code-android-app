@@ -35,4 +35,19 @@ class CommunityChatEventsTest {
             CommunityChatEvents.joined(State.FAILURE, "RulesNotSatisfied", 3, null),
         )
     }
+
+    @Test
+    fun joinedCarriesTheChat() {
+        assertEquals(
+            AnalyticsEvent(
+                "Community Chat: Joined",
+                mapOf(
+                    "State" to PropertyValue.Text("Success"),
+                    "Member Count" to PropertyValue.Number(12.0),
+                    "Chat ID" to PropertyValue.Text("0a0b"),
+                ),
+            ),
+            CommunityChatEvents.joined(State.SUCCESS, null, 12, null, chatId = "0a0b"),
+        )
+    }
 }
