@@ -58,7 +58,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -880,7 +879,7 @@ internal fun GroupProfileMenu(
     onItem: (GroupProfileMenuAction) -> Unit,
     onSilenced: () -> Unit,
     onRemoved: () -> Unit,
-    /** How many people are waiting to join, drawn at the end of the Join Requests row. */
+    /** How many people are waiting to join, drawn under the Join Requests title. */
     waiting: Int = 0,
 ) {
     SubmenuDropdownMenu(
@@ -909,25 +908,21 @@ internal fun GroupProfileMenu(
             Item {
                 DropdownMenuItem(
                     leadingIcon = { Icon(imageVector = item.icon(isPrivate), contentDescription = null, tint = tint) },
-                    trailingIcon = if (item == GroupProfileMenuAction.JoinRequests) {
-                        {
-                            val description = pluralStringResource(R.plurals.subtitle_joinRequestsWaiting, waiting, waiting)
-                            Text(
-                                modifier = Modifier.clearAndSetSemantics { contentDescription = description },
-                                text = waiting.toString(),
-                                style = CodeTheme.typography.textSmall,
-                                color = CodeTheme.colors.textSecondary,
-                            )
-                        }
-                    } else {
-                        null
-                    },
                     text = {
-                        Text(
-                            text = stringResource(item.labelRes()),
-                            style = CodeTheme.typography.textSmall,
-                            color = tint,
-                        )
+                        Column {
+                            Text(
+                                text = stringResource(item.labelRes()),
+                                style = CodeTheme.typography.textSmall,
+                                color = tint,
+                            )
+                            if (item == GroupProfileMenuAction.JoinRequests) {
+                                Text(
+                                    text = pluralStringResource(R.plurals.subtitle_joinRequestsWaiting, waiting, waiting),
+                                    style = CodeTheme.typography.caption,
+                                    color = CodeTheme.colors.textSecondary,
+                                )
+                            }
+                        }
                     },
                     onClick = {
                         onDismiss()

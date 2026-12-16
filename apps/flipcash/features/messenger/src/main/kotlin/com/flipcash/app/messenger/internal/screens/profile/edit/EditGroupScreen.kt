@@ -1,6 +1,7 @@
 package com.flipcash.app.messenger.internal.screens.profile.edit
 
 import android.os.Parcelable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
@@ -192,7 +193,8 @@ private fun JoinedPrivateGroupFields(
                 access = BlobAccessContext.Owned,
                 modifier = Modifier
                     .size(88.dp)
-                    .clip(CircleShape),
+                    .clip(CircleShape)
+                    .border(3.dp, CodeTheme.colors.backgroundRow, CircleShape),
             )
             Text(
                 text = stringResource(R.string.action_changePhotoTitle),

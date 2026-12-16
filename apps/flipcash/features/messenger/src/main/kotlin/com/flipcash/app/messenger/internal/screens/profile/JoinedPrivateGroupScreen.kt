@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.AppRoute
@@ -351,7 +353,13 @@ internal fun JoinedGroupHeader(group: ChatSubject.Group) {
             .padding(horizontal = CodeTheme.dimens.inset),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ChatSubjectAvatar(subject = group, modifier = Modifier.size(88.dp).clip(CircleShape))
+        ChatSubjectAvatar(
+            subject = group,
+            modifier = Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .border(3.dp, CodeTheme.colors.backgroundRow, CircleShape),
+        )
         Spacer(Modifier.height(14.dp))
         Text(
             text = group.title,
@@ -368,7 +376,7 @@ internal fun JoinedGroupHeader(group: ChatSubject.Group) {
                 group.memberCount.toInt(),
                 group.memberCount.toString(),
             ),
-            style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.Medium),
+            style = CodeTheme.typography.textSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
             color = CodeTheme.colors.textSecondary,
             textAlign = TextAlign.Center,
         )
@@ -401,16 +409,20 @@ internal fun JoinedGroupActions(
             .padding(top = 36.dp),
         horizontalArrangement = Arrangement.spacedBy(ActionColumnGap, Alignment.CenterHorizontally),
     ) {
-        JoinedActionColumn(
-            icon = CentralIcon.bell2Off,
-            label = label,
-            amber = muted,
-            // Holds its place until the viewer's state answers, so Edit doesn't move when it does.
-            visible = viewerState != null,
-            enabled = !muteWorking,
-            tag = "group-info-mute",
-            onClick = if (muted) onUnmute else onMute,
-        )
+        // Keyed on whether the viewer's state has answered, so the first answer is drawn as it is.
+        // Without it a muted group fades in from Mute; a later mute or unmute still crossfades.
+        key(viewerState != null) {
+            JoinedActionColumn(
+                icon = CentralIcon.bell2Off,
+                label = label,
+                amber = muted,
+                // Holds its place until then, so Edit doesn't move when it does.
+                visible = viewerState != null,
+                enabled = !muteWorking,
+                tag = "group-info-mute",
+                onClick = if (muted) onUnmute else onMute,
+            )
+        }
         if (canEdit) {
             JoinedActionColumn(
                 icon = CentralIcon.pencil2,
@@ -505,7 +517,7 @@ private fun JoinedMembersHeading(onClick: (() -> Unit)?) {
                 }
             )
             .padding(horizontal = 20.dp)
-            .padding(top = 14.dp, bottom = 6.dp),
+            .padding(top = 30.dp),
         text = stringResource(R.string.title_members),
         style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
         color = CodeTheme.colors.textSecondary,
@@ -539,7 +551,7 @@ private fun JoinedListRow(
             // Opaque, so a swipe's actions show only where the row has moved off them.
             .background(CodeTheme.colors.backgroundMain)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .heightIn(min = 60.dp)
+            .heightIn(min = 62.dp)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
