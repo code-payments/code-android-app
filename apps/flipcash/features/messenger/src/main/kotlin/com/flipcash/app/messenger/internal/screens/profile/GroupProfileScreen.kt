@@ -2,8 +2,6 @@ package com.flipcash.app.messenger.internal.screens.profile
 
 import android.os.Parcelable
 import androidx.activity.compose.BackHandler
-import com.flipcash.app.messenger.internal.PrivateLeave
-import com.getcode.navigation.scenes.LocalSheetNavigator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -76,6 +74,7 @@ import com.flipcash.app.core.chat.ReportSubject
 import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
+import com.flipcash.app.messenger.internal.invites.InviteAccessKey
 import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
 import com.flipcash.app.messenger.internal.rememberMutedLabel
 import com.flipcash.app.messenger.internal.screens.components.ChatSubjectAvatar
@@ -156,10 +155,15 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
     val isMember = group?.isMember == true
     val inviteHost = hiltViewModel<InviteHostViewModel>()
     val canInviteByChat by inviteHost.canInvite.collectAsStateWithLifecycle()
-    val canInvite = state.chatId?.let { canInviteByChat[it] } == true
-    LaunchedEffect(state.chatId, group?.isPrivate, isMember) {
-        // Only a private group has invite links, and the answer is the server's, not the cached chat's.
-        if (group?.isPrivate == true && isMember) state.chatId?.let(inviteHost::refresh)
+    val inviteAnswer by inviteHost.answeredFor.collectAsStateWithLifecycle()
+    // The answer is the server's, not the cached chat's, and it is asked for again when the
+    // viewer's own grant moves under an open page.
+    val accessKey = inviteAccessKey(state)
+    val canInvite = accessKey != null && inviteAnswer == accessKey && canInviteByChat[accessKey.chatId] == true
+    LaunchedEffect(accessKey) { inviteHost.resolveAccess(accessKey) }
+    // While a private leave is out this page goes nowhere: its answer replaces the whole stack.
+    val unlessLeaving: (() -> Unit) -> Unit = { action ->
+        if (viewModel.stateFlow.value.privateLeave == null) action()
     }
     val moderation = state.viewerState?.permissions?.moderation
     val canModerate = isMember && (moderation?.canSilence == true || moderation?.canBan == true)
@@ -180,12 +184,8 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
             .collect { flowNavigator.exitCanceled() }
     }
 
-    // A private leave lands on the chat list from wherever this page was opened, once the server
-    // has confirmed it. Back is held while the request is out, so the answer finds this page.
-    val sheetNavigator = LocalSheetNavigator.current
-    LaunchedEffect(state.privateLeave) {
-        if (state.privateLeave == PrivateLeave.Succeeded) landAfterPrivateLeave(navigator, sheetNavigator)
-    }
+    // Back is held while a private leave is out. The landing itself is the flow's
+    // (PrivateLeaveLandingEffect).
     BackHandler(enabled = state.privateLeave != null) {}
 
     // The chat is usually the screen underneath. A flow opened on the profile
@@ -206,7 +206,7 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
         viewModel.dispatchEvent(ChatViewModel.Event.InviteSheetOpened(GroupInviteSheetSource.PROFILE))
         // A host sees the link card sheet (frame 1m); a member without can_invite keeps the single
         // join link.
-        navigator.openGroupInfoInvite(canInvite) {
+        navigator.openGroupInfoInvite(inviteHost.isAuthorized(inviteAccessKey(viewModel.stateFlow.value))) {
             flowNavigator.navigateTo(ChatStep.ManageInvites)
         }
     }
@@ -230,13 +230,16 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
             },
             waiting = state.joinRequests.size,
             hazeState = hazeState,
-            onSilenced = { flowNavigator.navigateTo(ChatStep.SilencedMembers) },
-            onRemoved = { flowNavigator.navigateTo(ChatStep.RemovedMembers) },
+            onSilenced = { unlessLeaving { flowNavigator.navigateTo(ChatStep.SilencedMembers) } },
+            onRemoved = { unlessLeaving { flowNavigator.navigateTo(ChatStep.RemovedMembers) } },
             onItem = { item ->
-                when (item) {
+                unlessLeaving { when (item) {
                     GroupProfileMenuAction.Moderation -> Unit
                     GroupProfileMenuAction.JoinRequests -> flowNavigator.navigateTo(ChatStep.JoinRequests)
-                    GroupProfileMenuAction.InviteLinks -> flowNavigator.navigateTo(ChatStep.ManageInvites)
+                    GroupProfileMenuAction.InviteLinks ->
+                        if (inviteHost.isAuthorized(inviteAccessKey(viewModel.stateFlow.value))) {
+                            flowNavigator.navigateTo(ChatStep.ManageInvites)
+                        }
                     GroupProfileMenuAction.Encryption -> navigator.push(
                         if (group?.isPrivate == true) {
                             AppRoute.Messaging.E2eePrivateGroupInfo
@@ -253,7 +256,7 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
                     GroupProfileMenuAction.ReportGroup -> state.chatId?.let { chatId ->
                         navigator.push(AppRoute.Messaging.Report(ReportSubject.Chat(chatId)))
                     }
-                }
+                } }
             },
         )
     }
@@ -303,11 +306,11 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
             foot = GroupProfileFoot.resolve(isMember = true, openedFromChat = openedFromChat, privateJoin = null),
             viewerId = viewerId,
             onBack = { if (state.privateLeave == null) flowNavigator.back() },
-            onOpenChat = openChat,
-            onInvite = share,
-            onEdit = { flowNavigator.navigateTo(ChatStep.EditGroup) },
-            onMembers = { flowNavigator.navigateTo(ChatStep.Members) },
-            onOpenMember = openMemberStep,
+            onOpenChat = { unlessLeaving(openChat) },
+            onInvite = { unlessLeaving(share) },
+            onEdit = { unlessLeaving { flowNavigator.navigateTo(ChatStep.EditGroup) } },
+            onMembers = { unlessLeaving { flowNavigator.navigateTo(ChatStep.Members) } },
+            onOpenMember = { step -> unlessLeaving { openMemberStep(step) } },
             menu = { menu(it) },
         )
 
@@ -1131,4 +1134,12 @@ private fun JoinRequestsCard(count: Int, onClick: () -> Unit, modifier: Modifier
             tint = CodeTheme.colors.textSecondary,
         )
     }
+}
+
+/** What an invite answer for this page has to be about; null where invite links don't apply. */
+private fun inviteAccessKey(state: ChatViewModel.State): InviteAccessKey? {
+    val group = state.subject as? ChatSubject.Group ?: return null
+    if (!group.isPrivate || group.isMember != true) return null
+    val chatId = state.chatId ?: return null
+    return InviteAccessKey(chatId, localGrant = state.viewerState?.permissions?.canInvite == true)
 }

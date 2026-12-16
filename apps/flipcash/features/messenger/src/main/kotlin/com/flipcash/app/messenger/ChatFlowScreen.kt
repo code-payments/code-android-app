@@ -11,6 +11,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.map
+import com.flipcash.app.messenger.internal.screens.profile.PrivateLeaveLandingEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -160,6 +162,9 @@ fun ChatFlowScreen(
             keyboard.hideIfVisible { navigator.pop() }
         }
     }
+
+    // Here and not on Group Info: the request can outlast that step.
+    PrivateLeaveLandingEffect(remember(viewModel) { viewModel.stateFlow.map { it.privateLeave } })
 
     FlowHost<ChatStep, Parcelable>(
         initialStack = route.rememberInitialStack(),

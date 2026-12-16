@@ -475,6 +475,27 @@ class HostInvitesTest {
     }
 
     @Test
+    fun `a failed refreshAccess drops a grant it could not confirm`() = runTest {
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(
+            ChatMetadata(
+                chatId = chatId,
+                type = ChatType.GROUP,
+                members = emptyList(),
+                lastMessage = null,
+                lastActivity = now,
+                viewerState = ViewerState(permissions = ViewerState.Permissions(canInvite = true)),
+            ),
+        )
+        subject.refreshAccess(chatId)
+        assertEquals(true, subject.canInvite.value[chatId])
+
+        coEvery { chatController.getChat(chatId, any()) } returns Result.failure(IOException("offline"))
+
+        assertTrue(subject.refreshAccess(chatId).isFailure)
+        assertNull(subject.canInvite.value[chatId])
+    }
+
+    @Test
     fun `the first invite never expires and has no use limit`() = runTest {
         coEvery { chatController.createInvite(chatId, any(), any(), any(), any(), any()) } coAnswers {
             Result.success(invite(cipher.last))

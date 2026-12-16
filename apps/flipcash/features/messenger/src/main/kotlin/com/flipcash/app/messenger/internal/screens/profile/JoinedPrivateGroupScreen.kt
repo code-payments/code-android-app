@@ -1,6 +1,11 @@
 package com.flipcash.app.messenger.internal.screens.profile
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -47,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +78,7 @@ import com.flipcash.app.messenger.internal.rememberSilenceDeadline
 import com.flipcash.app.messenger.internal.screens.components.ChatSubjectAvatar
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.UserProfile
+import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.ChatMember
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.MuteState
@@ -91,6 +98,7 @@ import com.getcode.ui.components.BottomScrollEdge
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.ui.components.rememberSwipeRevealGroup
 import com.getcode.ui.core.drawnMarker
+import com.getcode.ui.theme.CodeCircularProgressIndicator
 import com.getcode.ui.theme.CodeScaffold
 import com.getcode.util.resources.icons.CentralIcon
 import dev.chrisbanes.haze.HazeState
@@ -177,6 +185,10 @@ internal fun JoinedPrivateGroupScreen(
     val hazeState = rememberHazeState()
     val roster = joinedRoster(state.members, state.knownMembers, group.memberCount)
     val unknownName = stringResource(R.string.title_unnamedUser)
+    // Read when the tap lands: Leave Group and another row can be pressed in the same frame.
+    val unlessLeaving: (() -> Unit) -> Unit = { action ->
+        if (viewModel.stateFlow.value.privateLeave == null) action()
+    }
 
     CodeScaffold { padding ->
         BoxWithConstraints(
@@ -199,18 +211,24 @@ internal fun JoinedPrivateGroupScreen(
 
                 JoinedGroupActions(
                     viewerState = state.viewerState,
+                    resolved = state.viewer.viewerStateResolved,
                     muteWorking = muteWorking,
                     canEdit = canEdit,
                     onMute = {
-                        state.chatId?.let { navigator.push(AppRoute.Messaging.MuteChat(it, ChatType.GROUP)) }
+                        unlessLeaving {
+                            state.chatId?.let { navigator.push(AppRoute.Messaging.MuteChat(it, ChatType.GROUP)) }
+                        }
                     },
                     onUnmute = {
-                        state.chatId?.let { muteViewModel.unmute(it, ChatType.GROUP) }
+                        unlessLeaving { state.chatId?.let { muteViewModel.unmute(it, ChatType.GROUP) } }
                     },
                     onEdit = onEdit,
                 )
 
-                JoinedMembersHeading(onClick = onMembers.takeIf { roster.opensFullList })
+                JoinedMembersHeading(
+                    count = group.memberCount,
+                    onClick = onMembers.takeIf { roster.opensFullList },
+                )
 
                 JoinedListRow(
                     modifier = Modifier.testTag("group-info-invite"),
@@ -251,15 +269,17 @@ internal fun JoinedPrivateGroupScreen(
                             revealGroup = revealGroup,
                             onRestrict = {
                                 chatId ?: return@MemberSwipeRow
-                                navigator.push(AppRoute.Messaging.SilenceUser(chatId, member.userId, firstName, group.title))
+                                unlessLeaving {
+                                    navigator.push(AppRoute.Messaging.SilenceUser(chatId, member.userId, firstName, group.title))
+                                }
                             },
                             onLift = {
                                 chatId ?: return@MemberSwipeRow
-                                moderation.lift(chatId, member.userId, name)
+                                unlessLeaving { moderation.lift(chatId, member.userId, name) }
                             },
                             onRemove = {
                                 chatId ?: return@MemberSwipeRow
-                                moderation.confirmRemove(chatId, member.userId, firstName, group.title)
+                                unlessLeaving { moderation.confirmRemove(chatId, member.userId, firstName, group.title) }
                             },
                         ) {
                             JoinedListRow(
@@ -267,12 +287,14 @@ internal fun JoinedPrivateGroupScreen(
                                 trailing = badge,
                                 onClick = {
                                     if (badge == GroupMemberBadge.AddPhoto) {
-                                        navigator.push(
-                                            AppRoute.UpdateUserProfile(
-                                                origin = AppRoute.Tabs.Chats,
-                                                steps = listOf(UpdateProfileStep.Photo),
+                                        unlessLeaving {
+                                            navigator.push(
+                                                AppRoute.UpdateUserProfile(
+                                                    origin = AppRoute.Tabs.Chats,
+                                                    steps = listOf(UpdateProfileStep.Photo),
+                                                )
                                             )
-                                        )
+                                        }
                                     } else {
                                         onOpenMember(
                                             memberTapStep(
@@ -283,29 +305,16 @@ internal fun JoinedPrivateGroupScreen(
                                         )
                                     }
                                 },
-                                leading = {
-                                    ContactAvatar(
-                                        userProfile = member.userProfile,
-                                        modifier = Modifier.size(RowLeadingSize).clip(CircleShape),
-                                    )
-                                },
+                                leading = { JoinedMemberAvatar(member = member, name = name) },
                             )
                         }
                     }
                 }
 
                 Spacer(Modifier.height(20.dp))
-                JoinedListRow(
-                    modifier = Modifier.testTag("chat-profile-leave"),
-                    title = stringResource(R.string.action_leaveGroup),
-                    titleColor = CodeTheme.colors.textError,
-                    enabled = state.privateLeave == null,
+                JoinedLeaveRow(
+                    leaving = state.privateLeave != null,
                     onClick = { viewModel.dispatchEvent(ChatViewModel.Event.LeavePrivateGroup) },
-                    leading = {
-                        Box(Modifier.size(RowLeadingSize), contentAlignment = Alignment.Center) {
-                            FlipcashIcon(CentralIcon.arrowBoxLeft, size = 20.dp, tint = CodeTheme.colors.textError)
-                        }
-                    },
                 )
 
                 Box(
@@ -385,6 +394,8 @@ internal fun JoinedGroupHeader(group: ChatSubject.Group) {
 
 private val ActionColumnWidth = 88.dp
 private val ActionColumnGap = 24.dp
+// Wider than its column, so a deadline stays on one line; short of where Edit's label begins.
+private val ActionLabelWidth = 176.dp
 private const val MuteFadeMillis = 200
 
 @Composable
@@ -395,14 +406,17 @@ internal fun JoinedGroupActions(
     onMute: () -> Unit,
     onUnmute: () -> Unit,
     onEdit: () -> Unit,
+    resolved: Boolean = viewerState != null,
 ) {
     val muted = rememberIsMuted(viewerState)
     val until = (viewerState?.mute as? MuteState.Until)?.until
+    val deadline = until?.takeIf { muted }?.let { rememberSilenceDeadline(it) }
     val label = when {
         !muted -> stringResource(R.string.action_mute)
-        until != null -> stringResource(R.string.label_muteUntilShort, rememberSilenceDeadline(until))
+        deadline != null -> stringResource(R.string.label_muteUntilShort, deadline)
         else -> stringResource(R.string.label_muted)
     }
+    val description = deadline?.let { stringResource(R.string.label_mutedUntil, it) } ?: label
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -411,13 +425,16 @@ internal fun JoinedGroupActions(
     ) {
         // Keyed on whether the viewer's state has answered, so the first answer is drawn as it is.
         // Without it a muted group fades in from Mute; a later mute or unmute still crossfades.
-        key(viewerState != null) {
+        key(resolved) {
             JoinedActionColumn(
                 icon = CentralIcon.bell2Off,
                 label = label,
+                description = description,
+                selected = muted,
+                onClickLabel = if (muted) stringResource(R.string.action_unmute) else null,
                 amber = muted,
                 // Holds its place until then, so Edit doesn't move when it does.
-                visible = viewerState != null,
+                visible = resolved,
                 enabled = !muteWorking,
                 tag = "group-info-mute",
                 onClick = if (muted) onUnmute else onMute,
@@ -440,11 +457,15 @@ private fun JoinedActionColumn(
     label: String,
     tag: String,
     onClick: () -> Unit,
+    description: String = label,
+    selected: Boolean? = null,
+    onClickLabel: String? = null,
     amber: Boolean = false,
     visible: Boolean = true,
     enabled: Boolean = true,
 ) {
     val reduced = rememberReducedMotion()
+    val interactions = remember { MutableInteractionSource() }
     val fill by animateColorAsState(
         targetValue = if (amber) CodeTheme.colors.warningSecondary else CodeTheme.colors.backgroundRow,
         animationSpec = if (reduced) snap() else tween(MuteFadeMillis),
@@ -463,9 +484,20 @@ private fun JoinedActionColumn(
                 if (visible) {
                     Modifier
                         .testTag(tag)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                        .semantics(mergeDescendants = true) { contentDescription = label }
+                        // The press is drawn on the button below: clipping the column to it would
+                        // cut off a label wider than the column.
+                        .clickable(
+                            interactionSource = interactions,
+                            indication = null,
+                            enabled = enabled,
+                            onClickLabel = onClickLabel,
+                            role = Role.Button,
+                            onClick = onClick,
+                        )
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = description
+                            if (selected != null) this.selected = selected
+                        }
                 } else {
                     Modifier.clearAndSetSemantics { }
                 }
@@ -475,14 +507,17 @@ private fun JoinedActionColumn(
         Box(
             modifier = Modifier
                 .size(width = 80.dp, height = 56.dp)
-                .background(fill, RoundedCornerShape(16.dp)),
+                .clip(RoundedCornerShape(16.dp))
+                .background(fill)
+                .indication(interactions, LocalIndication.current),
             contentAlignment = Alignment.Center,
         ) {
             FlipcashIcon(icon, size = 24.dp, tint = tint)
         }
         Spacer(Modifier.height(8.dp))
-        // Opacity only. Both labels are measured into the same two-line box, so the swap changes
-        // nothing's size or place.
+        val labelStyle = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.Medium)
+        // Opacity only. Both labels are one line, centred on the column in the same fixed width, so
+        // the swap moves nothing.
         Crossfade(
             targetState = label to amber,
             animationSpec = if (reduced) snap() else tween(MuteFadeMillis),
@@ -490,14 +525,18 @@ private fun JoinedActionColumn(
         ) { (text, warm) ->
             Text(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .requiredWidth(ActionLabelWidth)
                     .clearAndSetSemantics { },
                 text = text,
-                style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.Medium),
+                style = labelStyle,
                 color = if (warm) CodeTheme.colors.warning else CodeTheme.colors.textMain,
                 textAlign = TextAlign.Center,
-                minLines = 2,
-                maxLines = 2,
+                maxLines = 1,
+                softWrap = false,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = labelStyle.fontSize * 0.7f,
+                    maxFontSize = labelStyle.fontSize,
+                ),
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -505,26 +544,87 @@ private fun JoinedActionColumn(
 }
 
 @Composable
-private fun JoinedMembersHeading(onClick: (() -> Unit)?) {
-    Text(
+internal fun JoinedMembersHeading(count: Long, onClick: (() -> Unit)?) {
+    val seeAll = pluralStringResource(R.plurals.action_seeAllMembers, count.toInt(), count.toString())
+    val style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold)
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(role = Role.Button, onClick = onClick).testTag("group-info-members")
+                    Modifier
+                        .clickable(role = Role.Button, onClick = onClick)
+                        .testTag("group-info-members")
+                        .semantics { contentDescription = seeAll }
                 } else {
                     Modifier
                 }
             )
             .padding(horizontal = 20.dp)
             .padding(top = 30.dp),
-        text = stringResource(R.string.title_members),
-        style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
-        color = CodeTheme.colors.textSecondary,
-    )
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            modifier = Modifier.weight(1f),
+            text = stringResource(R.string.title_members),
+            style = style,
+            color = CodeTheme.colors.textSecondary,
+        )
+        if (onClick != null) {
+            Text(text = count.toString(), style = style, color = CodeTheme.colors.textSecondary)
+            Spacer(Modifier.width(4.dp))
+            FlipcashIcon(CentralIcon.chevronRightMedium, size = 16.dp, tint = CodeTheme.colors.textSecondary)
+        }
+    }
 }
 
 private val RowLeadingSize = 30.dp
+
+@Composable
+internal fun JoinedMemberAvatar(member: ChatMember, name: String) {
+    val modifier = Modifier.size(RowLeadingSize).clip(CircleShape)
+    val profile = member.userProfile
+    if (profile.displayName.isBlank() && profile.username.isNullOrBlank()) {
+        // No name to take initials from.
+        ContactAvatar(userProfile = profile, modifier = modifier)
+    } else {
+        ContactAvatar(
+            image = profile.profilePicture,
+            displayName = name,
+            access = BlobAccessContext.profile(member.userId),
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+internal fun JoinedLeaveRow(leaving: Boolean, onClick: () -> Unit) {
+    JoinedListRow(
+        modifier = Modifier.testTag("chat-profile-leave"),
+        title = stringResource(R.string.action_leaveGroup),
+        titleColor = CodeTheme.colors.textError,
+        enabled = !leaving,
+        onClick = onClick,
+        end = if (leaving) {
+            {
+                CodeCircularProgressIndicator(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .testTag("chat-profile-leave-progress"),
+                    color = CodeTheme.colors.textSecondary,
+                    strokeWidth = 2.dp,
+                )
+            }
+        } else {
+            null
+        },
+        leading = {
+            Box(Modifier.size(RowLeadingSize), contentAlignment = Alignment.Center) {
+                FlipcashIcon(CentralIcon.arrowBoxLeft, size = 20.dp, tint = CodeTheme.colors.textError)
+            }
+        },
+    )
+}
 
 @Composable
 private fun JoinedRowDivider() {
@@ -544,6 +644,7 @@ private fun JoinedListRow(
     trailing: GroupMemberBadge? = null,
     titleColor: Color = CodeTheme.colors.textMain,
     enabled: Boolean = true,
+    end: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -582,6 +683,10 @@ private fun JoinedListRow(
                     CodeTheme.colors.textSecondary
                 },
             )
+        }
+        if (end != null) {
+            Spacer(Modifier.width(12.dp))
+            end()
         }
     }
 }

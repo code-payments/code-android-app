@@ -157,11 +157,15 @@ class HostInvites internal constructor(
     @Volatile
     private var epoch = 0
 
-    /** Reads [chatId]'s `can_invite` from the server into [canInvite]. A failure leaves it as it was. */
+    /**
+     * Reads [chatId]'s `can_invite` from the server into [canInvite]. A failure drops a grant it could
+     * not confirm and leaves a denial as it was.
+     */
     suspend fun refreshAccess(chatId: ChatId): Result<Boolean> =
         chatController.getChat(chatId, ViewMode.FULL_OR_REDACTED)
             .map { it.viewerState?.permissions?.canInvite == true }
             .onSuccess { allowed -> access.update { it + (chatId to allowed) } }
+            .onFailure { access.update { if (it[chatId] == true) it - chatId else it } }
 
     /** Records that the viewer can no longer invite to [chatId], after a `DENIED`. */
     fun revokeAccess(chatId: ChatId) {
