@@ -2,6 +2,12 @@ package com.flipcash.app.messenger.internal.screens.profile.edit
 
 import android.os.Parcelable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +25,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.flipcash.services.models.chat.MediaItem
 import com.flipcash.shared.common.ui.ContactAvatar
-import com.flipcash.shared.common.ui.profile.CameraBadge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,7 +100,7 @@ internal fun EditGroupScreen(chatViewModel: ChatViewModel) {
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = CodeTheme.dimens.inset)
-                .padding(vertical = grid.x5),
+                .padding(vertical = if (joinedPrivate) grid.x3 else grid.x5),
         ) {
             if (joinedPrivate) {
                 JoinedPrivateGroupFields(
@@ -179,33 +184,55 @@ private fun JoinedPrivateGroupFields(
                 .clickable(role = Role.Button, onClick = onChangePhoto)
                 .testTag("edit-group-picture"),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(grid.x2),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Box {
-                ContactAvatar(
-                    image = picture,
-                    displayName = name,
-                    access = BlobAccessContext.Owned,
-                    modifier = Modifier
-                        .size(88.dp)
-                        .clip(CircleShape),
-                )
-                CameraBadge(modifier = Modifier.align(Alignment.BottomEnd))
-            }
+            ContactAvatar(
+                image = picture,
+                displayName = name,
+                access = BlobAccessContext.Owned,
+                modifier = Modifier
+                    .size(88.dp)
+                    .clip(CircleShape),
+            )
             Text(
                 text = stringResource(R.string.action_changePhotoTitle),
-                style = CodeTheme.typography.textSmall,
-                color = CodeTheme.colors.textSecondary,
+                style = CodeTheme.typography.textMedium.copy(fontWeight = FontWeight.Medium),
+                color = CodeTheme.colors.textMain,
             )
         }
-        FieldCard(
+        Text(
             modifier = Modifier
-                .padding(top = grid.x6)
-                .testTag("edit-group-name"),
-            title = stringResource(R.string.label_editGroupName),
-            value = name.takeIf { it.isNotEmpty() },
-            placeholder = stringResource(R.string.placeholder_editGroupName),
-            onClick = onName,
+                .fillMaxWidth()
+                .padding(top = 48.dp),
+            text = stringResource(R.string.label_editJoinedGroupName),
+            style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = CodeTheme.colors.textSecondary,
         )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 61.dp)
+                .clickable(role = Role.Button, onClick = onName)
+                .testTag("edit-group-name"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(grid.x2),
+        ) {
+            Text(
+                modifier = Modifier.weight(1f),
+                text = name.ifEmpty { stringResource(R.string.placeholder_editGroupName) },
+                style = CodeTheme.typography.textMedium.copy(fontWeight = FontWeight.Medium),
+                color = if (name.isEmpty()) CodeTheme.colors.textSecondary else CodeTheme.colors.textMain,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                modifier = Modifier
+                    .size(16.dp)
+                    .padding(3.dp),
+                painter = painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = CodeTheme.colors.textSecondary.copy(alpha = 0.6f),
+            )
+        }
     }
 }

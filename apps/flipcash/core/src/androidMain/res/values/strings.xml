@@ -1619,6 +1619,7 @@
          calls the same thing a Group everywhere else (see hint_groupName). -->
     <string name="title_editGroup">Edit Group</string>
     <string name="label_editGroupName">Group name</string>
+    <string name="label_editJoinedGroupName">Name</string>
     <string name="placeholder_editGroupName">Add a name</string>
     <string name="label_editGroupDescription">Description</string>
     <string name="placeholder_editGroupDescription">Add a description</string>
