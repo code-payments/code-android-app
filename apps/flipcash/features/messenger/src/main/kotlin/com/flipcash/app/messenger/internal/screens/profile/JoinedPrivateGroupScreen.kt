@@ -439,7 +439,7 @@ private fun JoinedActionColumn(
         label = "actionFill",
     )
     val tint by animateColorAsState(
-        targetValue = if (amber) CodeTheme.colors.textWarning else CodeTheme.colors.textMain,
+        targetValue = if (amber) CodeTheme.colors.warning else CodeTheme.colors.textMain,
         animationSpec = if (reduced) snap() else tween(MuteFadeMillis),
         label = "actionTint",
     )
@@ -482,7 +482,7 @@ private fun JoinedActionColumn(
                     .clearAndSetSemantics { },
                 text = text,
                 style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.Medium),
-                color = if (warm) CodeTheme.colors.textWarning else CodeTheme.colors.textMain,
+                color = if (warm) CodeTheme.colors.warning else CodeTheme.colors.textMain,
                 textAlign = TextAlign.Center,
                 minLines = 2,
                 maxLines = 2,
