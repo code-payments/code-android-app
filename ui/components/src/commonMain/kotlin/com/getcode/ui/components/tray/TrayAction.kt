@@ -6,6 +6,8 @@ import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -30,8 +32,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.getcode.theme.ButtonMetrics
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalDarkColorScheme
+import com.getcode.theme.ProvideColorScheme
 import com.getcode.theme.SwipeMetrics
 import com.getcode.ui.components.SwipeRetry
 import com.getcode.ui.components.button.ButtonLabel
@@ -61,6 +66,8 @@ class TrayAction private constructor(
     val isSuccess: Boolean,
     val failure: Failure?,
     val testTag: String?,
+    /** Draw this button in the dark scheme whatever the page's is: a white primary in light too. */
+    val onDark: Boolean,
     internal val perform: Perform,
 ) {
     /**
@@ -76,6 +83,7 @@ class TrayAction private constructor(
         isSuccess: Boolean = false,
         failure: Failure? = null,
         testTag: String? = null,
+        onDark: Boolean = false,
         onClick: () -> Unit,
     ) : this(
         title = title,
@@ -85,6 +93,7 @@ class TrayAction private constructor(
         isSuccess = isSuccess,
         failure = failure,
         testTag = testTag,
+        onDark = onDark,
         perform = Perform.Tap(onClick),
     )
 
@@ -167,6 +176,7 @@ class TrayAction private constructor(
             isSuccess = false,
             failure = null,
             testTag = testTag,
+                onDark = false,
             perform = Perform.Swipe(retry = retry, action = action, completion = completion),
         )
 
@@ -227,7 +237,19 @@ fun TrayActionBar(
     TrayActionLayout(spacing = TrayMetrics.ActionGap, idealWidths = idealWidths, modifier = modifier) {
         ordered.forEach { action ->
             key(action.slot) {
-                TrayActionButton(action = action, enabled = action.enabled && enabled)
+                if (action.onDark) {
+                    // On a light tray the white capsule needs the tray's own outline to show.
+                    val edge = if (CodeTheme.colors.isDark) {
+                        Modifier
+                    } else {
+                        Modifier.border(1.dp, CodeTheme.colors.border, CircleShape)
+                    }
+                    ProvideColorScheme(LocalDarkColorScheme.current) {
+                        TrayActionButton(action = action, enabled = action.enabled && enabled, modifier = edge)
+                    }
+                } else {
+                    TrayActionButton(action = action, enabled = action.enabled && enabled)
+                }
             }
         }
     }
@@ -235,7 +257,7 @@ fun TrayActionBar(
 
 /** One capsule button of the bar, with the shake, red wash and announcement of its failure. */
 @Composable
-private fun TrayActionButton(action: TrayAction, enabled: Boolean) {
+private fun TrayActionButton(action: TrayAction, enabled: Boolean, modifier: Modifier = Modifier) {
     val reducesMotion = rememberTrayReducesMotion()
     val haptics = LocalHapticFeedback.current
     val announcer = rememberTrayAnnouncer()
@@ -296,7 +318,7 @@ private fun TrayActionButton(action: TrayAction, enabled: Boolean) {
                 action.perform.onClick()
             }
         },
-        modifier = Modifier
+        modifier = modifier
             .graphicsLayer {
                 val p = shake.value
                 translationX = SwipeMetrics.ShakeDistance.toPx() *
