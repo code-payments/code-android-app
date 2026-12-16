@@ -51,6 +51,8 @@ import com.getcode.solana.keys.base58
 import com.getcode.solana.keys.PublicKey
 import com.getcode.util.resources.ResourceHelper
 import io.mockk.coEvery
+import io.mockk.coVerify
+import kotlinx.coroutines.CompletableDeferred
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -169,9 +171,15 @@ class ChatGroupAnalyticsTest {
         hostLobbies = hostLobbies,
     )
 
-    private fun membership(isMember: Boolean, rules: ChatRules? = gatedRules, memberCount: Long = 4L) =
+    private fun membership(
+        isMember: Boolean,
+        rules: ChatRules? = gatedRules,
+        memberCount: Long = 4L,
+        isPrivate: Boolean = false,
+    ) =
         ChatMembership(
             metadata = mockk<ChatMetadata>(relaxed = true) {
+                every { this@mockk.isPrivate } returns isPrivate
                 every { this@mockk.chatId } returns this@ChatGroupAnalyticsTest.chatId
                 every { this@mockk.rules } returns rules
                 every { rosterSummary.memberCount } returns memberCount
@@ -179,10 +187,115 @@ class ChatGroupAnalyticsTest {
             isMember = isMember,
         )
 
-    private fun ChatViewModel.openGroup(isMember: Boolean, rules: ChatRules? = gatedRules) {
+    private fun ChatViewModel.openGroup(
+        isMember: Boolean,
+        rules: ChatRules? = gatedRules,
+        isPrivate: Boolean = false,
+    ) {
         dispatchEvent(ChatViewModel.Event.ChatFound(chatId))
-        dispatchEvent(ChatViewModel.Event.OnGroupResolved(membership(isMember, rules)))
+        dispatchEvent(ChatViewModel.Event.OnGroupResolved(membership(isMember, rules, isPrivate = isPrivate)))
     }
+
+    private fun privateLeavePrompts() =
+        BottomBarManager.messages.value.filter { message -> message.actions.any { it.onDark } }
+
+    @Test
+    fun `a private Group Info leave asks once, and cancelling sends nothing`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            val vm = createViewModel()
+            vm.openGroup(isMember = true, isPrivate = true)
+            advanceUntilIdle()
+            vm.dispatchEvent(ChatViewModel.Event.LeavePrivateGroup)
+            advanceUntilIdle()
+            vm.dispatchEvent(ChatViewModel.Event.LeavePrivateGroup)
+            advanceUntilIdle()
+
+            assertEquals(1, privateLeavePrompts().size)
+            BottomBarManager.clear()
+            advanceUntilIdle()
+            coVerify(exactly = 0) { chatCoordinator.leave(any()) }
+            assertNull(vm.stateFlow.value.privateLeave)
+
+            // Once the first is gone, the row asks again.
+            vm.dispatchEvent(ChatViewModel.Event.LeavePrivateGroup)
+            advanceUntilIdle()
+            assertEquals(1, privateLeavePrompts().size)
+        }
+
+    @Test
+    fun `the private leave prompt is not for a public group or an outsider`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            val vm = createViewModel()
+            vm.openGroup(isMember = true)
+            advanceUntilIdle()
+            vm.dispatchEvent(ChatViewModel.Event.LeavePrivateGroup)
+            advanceUntilIdle()
+            vm.openGroup(isMember = false, isPrivate = true)
+            advanceUntilIdle()
+            vm.dispatchEvent(ChatViewModel.Event.LeavePrivateGroup)
+            advanceUntilIdle()
+
+            assertTrue(privateLeavePrompts().isEmpty())
+        }
+
+    @Test
+    fun `the shipped leave prompt keeps its ordinary button`() = runTest(mainCoroutineRule.dispatcher) {
+        val vm = createViewModel()
+        vm.openGroup(isMember = true)
+        advanceUntilIdle()
+        vm.dispatchEvent(ChatViewModel.Event.LeaveChat)
+        advanceUntilIdle()
+
+        assertEquals(1, BottomBarManager.messages.value.size)
+        assertTrue(privateLeavePrompts().isEmpty())
+    }
+
+    @Test
+    fun `two confirmations of a private leave make one call, pending until it answers`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            val answer = CompletableDeferred<Result<Unit>>()
+            coEvery { chatCoordinator.leave(any()) } coAnswers { answer.await() }
+
+            val vm = createViewModel()
+            vm.openGroup(isMember = true, isPrivate = true)
+            advanceUntilIdle()
+            vm.dispatchEvent(ChatViewModel.Event.PrivateLeaveConfirmed)
+            vm.dispatchEvent(ChatViewModel.Event.PrivateLeaveConfirmed)
+            advanceUntilIdle()
+
+            assertEquals(PrivateLeave.Pending, vm.stateFlow.value.privateLeave)
+            coVerify(exactly = 1) { chatCoordinator.leave(chatId) }
+
+            answer.complete(Result.success(Unit))
+            advanceUntilIdle()
+
+            assertEquals(PrivateLeave.Succeeded, vm.stateFlow.value.privateLeave)
+            coVerify(exactly = 1) { chatCoordinator.leave(chatId) }
+        }
+
+    @Test
+    fun `a private leave that fails puts the joined page back and can be tried again`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            coEvery { chatCoordinator.leave(any()) } returns
+                Result.failure(LeaveChatError.Other(RuntimeException("UNAVAILABLE")))
+
+            val vm = createViewModel()
+            vm.openGroup(isMember = true, isPrivate = true)
+            advanceUntilIdle()
+            vm.dispatchEvent(ChatViewModel.Event.PrivateLeaveConfirmed)
+            advanceUntilIdle()
+
+            assertNull(vm.stateFlow.value.privateLeave)
+            val event = analytics.events.single { it.name == "Group: Left" }
+            assertEquals(text(AnalyticsState.FAILURE.value), event.properties["State"])
+
+            coEvery { chatCoordinator.leave(any()) } returns Result.success(Unit)
+            vm.dispatchEvent(ChatViewModel.Event.PrivateLeaveConfirmed)
+            advanceUntilIdle()
+
+            assertEquals(PrivateLeave.Succeeded, vm.stateFlow.value.privateLeave)
+            coVerify(exactly = 2) { chatCoordinator.leave(chatId) }
+        }
 
     private fun text(value: String) = PropertyValue.Text(value)
 

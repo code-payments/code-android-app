@@ -33,8 +33,63 @@ class GroupProfileOverflowTest {
     }
 
     @Test
-    fun `only report is destructive`() {
-        assertTrue(GroupProfileMenuAction.Report.isDestructive)
-        assertTrue(GroupProfileMenuAction.entries.filter { it.isDestructive } == listOf(GroupProfileMenuAction.Report))
+    fun `only the two reports are destructive`() {
+        assertEquals(
+            listOf(GroupProfileMenuAction.Report, GroupProfileMenuAction.ReportGroup),
+            GroupProfileMenuAction.entries.filter { it.isDestructive },
+        )
+    }
+
+    @Test
+    fun `a lobby host with requests waiting leads with join requests, then invite links`() {
+        assertEquals(
+            listOf(
+                GroupProfileMenuAction.JoinRequests,
+                GroupProfileMenuAction.InviteLinks,
+                GroupProfileMenuAction.Encryption,
+                GroupProfileMenuAction.Moderation,
+                GroupProfileMenuAction.ReportGroup,
+            ),
+            joinedPrivateMenuActions(isLobbyHost = true, waiting = 3, canInvite = true, canModerate = true),
+        )
+    }
+
+    @Test
+    fun `invite links leads when nobody is waiting`() {
+        assertEquals(
+            listOf(
+                GroupProfileMenuAction.InviteLinks,
+                GroupProfileMenuAction.Encryption,
+                GroupProfileMenuAction.ReportGroup,
+            ),
+            joinedPrivateMenuActions(isLobbyHost = true, waiting = 0, canInvite = true, canModerate = false),
+        )
+    }
+
+    @Test
+    fun `waiting requests are not offered to a viewer who is not the lobby host`() {
+        assertEquals(
+            listOf(GroupProfileMenuAction.Encryption, GroupProfileMenuAction.ReportGroup),
+            joinedPrivateMenuActions(isLobbyHost = false, waiting = 3, canInvite = false, canModerate = false),
+        )
+    }
+
+    @Test
+    fun `invite links needs can_invite`() {
+        assertEquals(
+            listOf(
+                GroupProfileMenuAction.JoinRequests,
+                GroupProfileMenuAction.Encryption,
+                GroupProfileMenuAction.ReportGroup,
+            ),
+            joinedPrivateMenuActions(isLobbyHost = true, waiting = 1, canInvite = false, canModerate = false),
+        )
+    }
+
+    @Test
+    fun `no private variant offers mute`() {
+        for (host in listOf(true, false)) for (invite in listOf(true, false)) for (moderate in listOf(true, false)) {
+            assertTrue(GroupProfileMenuAction.Mute !in joinedPrivateMenuActions(host, 2, invite, moderate))
+        }
     }
 }

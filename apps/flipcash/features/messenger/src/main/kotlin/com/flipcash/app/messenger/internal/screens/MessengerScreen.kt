@@ -191,7 +191,10 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // to decrypt. A share link or deep link only knows the chat id and lands here first, so once the
     // group resolves as private, swap to its profile, where the viewer can ask in.
     val flowNavigator = rememberFlowNavigator<ChatStep, Parcelable>()
-    val privateOutsider = (state.subject as? ChatSubject.Group)?.let { it.isPrivate && it.isMember != true } == true
+    // Not while Group Info's own leave is out: that clears the membership before the server
+    // answers, and lands on the chat list itself once it has.
+    val privateOutsider = state.privateLeave == null &&
+        (state.subject as? ChatSubject.Group)?.let { it.isPrivate && it.isMember != true } == true
     LaunchedEffect(privateOutsider) {
         if (privateOutsider) flowNavigator.replaceStack(listOf(ChatStep.GroupProfile))
     }

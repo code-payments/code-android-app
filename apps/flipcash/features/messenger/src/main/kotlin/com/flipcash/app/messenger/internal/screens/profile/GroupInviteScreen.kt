@@ -306,8 +306,12 @@ private fun InvitePreview(
                                     GroupProfileMenuAction.Moderation -> Unit
                                     GroupProfileMenuAction.Encryption -> onEncryption()
                                     GroupProfileMenuAction.Report -> group?.chatId?.let(onReport)
-                                    // A non-member has no notification setting to change.
-                                    GroupProfileMenuAction.Mute -> Unit
+                                    // A non-member has no notification setting to change, and the
+                                    // rest belong to a member's Group Info.
+                                    GroupProfileMenuAction.Mute,
+                                    GroupProfileMenuAction.JoinRequests,
+                                    GroupProfileMenuAction.InviteLinks,
+                                    GroupProfileMenuAction.ReportGroup -> Unit
                                 }
                             },
                         )

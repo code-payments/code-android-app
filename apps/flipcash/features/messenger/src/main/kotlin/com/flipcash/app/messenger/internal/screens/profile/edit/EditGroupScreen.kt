@@ -1,12 +1,25 @@
 package com.flipcash.app.messenger.internal.screens.profile.edit
 
 import android.os.Parcelable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.flipcash.services.models.chat.MediaItem
+import com.flipcash.shared.common.ui.ContactAvatar
+import com.flipcash.shared.common.ui.profile.CameraBadge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +58,10 @@ import com.getcode.ui.theme.CodeScaffold
  * the door to those editors and leaves the moment the viewer stops being allowed through it: if
  * `canEdit` goes false while it is open (a role change arriving on the stream), it pops. The
  * server re-checks on every write regardless.
+ *
+ * A private group the viewer has joined edits only its photo and name: the cover, description and
+ * rules stay as the server holds them, since each field saves on its own and nothing here sends
+ * them.
  */
 @Composable
 internal fun EditGroupScreen(chatViewModel: ChatViewModel) {
@@ -60,6 +77,7 @@ internal fun EditGroupScreen(chatViewModel: ChatViewModel) {
     val requirements = remember(group?.rules) { GroupBalanceRequirements.from(group?.rules) }
     val tokens = state.ruleTokens
     val balanceEditable = group != null && isBalanceEditable(group.rules, group.isPrivate)
+    val joinedPrivate = isJoinedPrivateEditor(group, wrongKey = state.wrongKey)
     val grid = CodeTheme.dimens.staticGrid
 
     CodeScaffold(
@@ -79,6 +97,16 @@ internal fun EditGroupScreen(chatViewModel: ChatViewModel) {
                 .padding(horizontal = CodeTheme.dimens.inset)
                 .padding(vertical = grid.x5),
         ) {
+            if (joinedPrivate) {
+                JoinedPrivateGroupFields(
+                    name = group?.groupTitle.orEmpty(),
+                    picture = group?.picture,
+                    onChangePhoto = { flowNavigator.navigateTo(ChatStep.EditGroupPicture) },
+                    onName = { flowNavigator.navigateTo(ChatStep.EditGroupName) },
+                )
+                return@Column
+            }
+
             CoverAndPhoto(
                 cover = group?.coverPicture,
                 avatar = group?.picture,
@@ -126,5 +154,58 @@ internal fun EditGroupScreen(chatViewModel: ChatViewModel) {
                 )
             }
         }
+    }
+}
+
+/** Whether the editor trims to photo and name: a private group the viewer is in, with its key. */
+internal fun isJoinedPrivateEditor(group: ChatSubject.Group?, wrongKey: Boolean): Boolean =
+    group?.isPrivate == true && group.isMember == true && !wrongKey
+
+@Composable
+private fun JoinedPrivateGroupFields(
+    name: String,
+    picture: MediaItem?,
+    onChangePhoto: () -> Unit,
+    onName: () -> Unit,
+) {
+    val grid = CodeTheme.dimens.staticGrid
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            modifier = Modifier
+                .clip(CodeTheme.shapes.medium)
+                .clickable(role = Role.Button, onClick = onChangePhoto)
+                .testTag("edit-group-picture"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(grid.x2),
+        ) {
+            Box {
+                ContactAvatar(
+                    image = picture,
+                    displayName = name,
+                    access = BlobAccessContext.Owned,
+                    modifier = Modifier
+                        .size(88.dp)
+                        .clip(CircleShape),
+                )
+                CameraBadge(modifier = Modifier.align(Alignment.BottomEnd))
+            }
+            Text(
+                text = stringResource(R.string.action_changePhotoTitle),
+                style = CodeTheme.typography.textSmall,
+                color = CodeTheme.colors.textSecondary,
+            )
+        }
+        FieldCard(
+            modifier = Modifier
+                .padding(top = grid.x6)
+                .testTag("edit-group-name"),
+            title = stringResource(R.string.label_editGroupName),
+            value = name.takeIf { it.isNotEmpty() },
+            placeholder = stringResource(R.string.placeholder_editGroupName),
+            onClick = onName,
+        )
     }
 }

@@ -1,6 +1,9 @@
 package com.flipcash.app.messenger.internal.screens.profile
 
 import android.os.Parcelable
+import androidx.activity.compose.BackHandler
+import com.flipcash.app.messenger.internal.PrivateLeave
+import com.getcode.navigation.scenes.LocalSheetNavigator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -55,6 +58,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -154,7 +158,7 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
     val inviteHost = hiltViewModel<InviteHostViewModel>()
     val canInviteByChat by inviteHost.canInvite.collectAsStateWithLifecycle()
     val canInvite = state.chatId?.let { canInviteByChat[it] } == true
-    LaunchedEffect(state.chatId, group?.isPrivate) {
+    LaunchedEffect(state.chatId, group?.isPrivate, isMember) {
         // Only a private group has invite links, and the answer is the server's, not the cached chat's.
         if (group?.isPrivate == true && isMember) state.chatId?.let(inviteHost::refresh)
     }
@@ -176,6 +180,14 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
             .filterIsInstance<ChatViewModel.Event.LeftChat>()
             .collect { flowNavigator.exitCanceled() }
     }
+
+    // A private leave lands on the chat list from wherever this page was opened, once the server
+    // has confirmed it. Back is held while the request is out, so the answer finds this page.
+    val sheetNavigator = LocalSheetNavigator.current
+    LaunchedEffect(state.privateLeave) {
+        if (state.privateLeave == PrivateLeave.Succeeded) landAfterPrivateLeave(navigator, sheetNavigator)
+    }
+    BackHandler(enabled = state.privateLeave != null) {}
 
     // The chat is usually the screen underneath. A flow opened on the profile
     // (AppRoute.Messaging.Chat.openOnProfile) has nothing underneath, so the transcript is pushed on
@@ -202,17 +214,30 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
     // Server-computed, and absent for a non-member, so an unresolved viewer state reads as "may
     // not edit" rather than a permission re-derived here.
     val canEdit = state.viewerState?.permissions?.canEdit == true
+    // A wrong key keeps the page it had; a member on the way out keeps this one until they land.
+    val joinedPrivate = group?.isPrivate == true && !state.wrongKey && (isMember || state.privateLeave != null)
     val menu: @Composable (hazeState: HazeState?) -> Unit = { hazeState ->
         GroupProfileOverflow(
             group = group,
-            isMember = isMember,
-            canModerate = canModerate,
+            items = if (joinedPrivate) {
+                joinedPrivateMenuActions(
+                    isLobbyHost = state.isLobbyHost,
+                    waiting = state.joinRequests.size,
+                    canInvite = canInvite,
+                    canModerate = canModerate,
+                )
+            } else {
+                groupProfileMenuActions(isMember, canModerate = canModerate)
+            },
+            waiting = state.joinRequests.size,
             hazeState = hazeState,
             onSilenced = { flowNavigator.navigateTo(ChatStep.SilencedMembers) },
             onRemoved = { flowNavigator.navigateTo(ChatStep.RemovedMembers) },
             onItem = { item ->
                 when (item) {
                     GroupProfileMenuAction.Moderation -> Unit
+                    GroupProfileMenuAction.JoinRequests -> flowNavigator.navigateTo(ChatStep.JoinRequests)
+                    GroupProfileMenuAction.InviteLinks -> flowNavigator.navigateTo(ChatStep.ManageInvites)
                     GroupProfileMenuAction.Encryption -> navigator.push(
                         if (group?.isPrivate == true) {
                             AppRoute.Messaging.E2eePrivateGroupInfo
@@ -225,7 +250,8 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
                     GroupProfileMenuAction.Mute -> state.chatId?.let { chatId ->
                         navigator.push(AppRoute.Messaging.MuteChat(chatId, ChatType.GROUP))
                     }
-                    GroupProfileMenuAction.Report -> state.chatId?.let { chatId ->
+                    GroupProfileMenuAction.Report,
+                    GroupProfileMenuAction.ReportGroup -> state.chatId?.let { chatId ->
                         navigator.push(AppRoute.Messaging.Report(ReportSubject.Chat(chatId)))
                     }
                 }
@@ -268,6 +294,22 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
             onToken = { token -> navigator.push(AppRoute.Token.Info(token.mint, TokenInfoEntry.Chat)) },
             onOpenChatter = openChatter,
             menu = { menu(null) },
+        )
+
+        joinedPrivate -> JoinedPrivateGroupScreen(
+            viewModel = viewModel,
+            state = state,
+            group = group,
+            canEdit = canEdit,
+            foot = GroupProfileFoot.resolve(isMember = true, openedFromChat = openedFromChat, privateJoin = null),
+            viewerId = viewerId,
+            onBack = { if (state.privateLeave == null) flowNavigator.back() },
+            onOpenChat = openChat,
+            onInvite = share,
+            onEdit = { flowNavigator.navigateTo(ChatStep.EditGroup) },
+            onMembers = { flowNavigator.navigateTo(ChatStep.Members) },
+            onOpenMember = openMemberStep,
+            menu = { menu(it) },
         )
 
         else -> PrivateGroupScreen(
@@ -782,8 +824,8 @@ private fun PrivateGroupScreen(
 @Composable
 private fun GroupProfileOverflow(
     group: ChatSubject.Group?,
-    isMember: Boolean,
-    canModerate: Boolean,
+    items: List<GroupProfileMenuAction>,
+    waiting: Int,
     hazeState: HazeState?,
     onSilenced: () -> Unit,
     onRemoved: () -> Unit,
@@ -811,7 +853,8 @@ private fun GroupProfileOverflow(
         ProvidePageColorScheme {
             GroupProfileMenu(
                 expanded = menuOpen,
-                items = groupProfileMenuActions(isMember, canModerate = canModerate),
+                items = items,
+                waiting = waiting,
                 isPrivate = group?.isPrivate == true,
                 anchorHeight = anchorHeight,
                 onDismiss = { menuOpen = false },
@@ -837,6 +880,8 @@ internal fun GroupProfileMenu(
     onItem: (GroupProfileMenuAction) -> Unit,
     onSilenced: () -> Unit,
     onRemoved: () -> Unit,
+    /** How many people are waiting to join, drawn at the end of the Join Requests row. */
+    waiting: Int = 0,
 ) {
     SubmenuDropdownMenu(
         expanded = expanded,
@@ -864,6 +909,19 @@ internal fun GroupProfileMenu(
             Item {
                 DropdownMenuItem(
                     leadingIcon = { Icon(imageVector = item.icon(isPrivate), contentDescription = null, tint = tint) },
+                    trailingIcon = if (item == GroupProfileMenuAction.JoinRequests) {
+                        {
+                            val description = pluralStringResource(R.plurals.subtitle_joinRequestsWaiting, waiting, waiting)
+                            Text(
+                                modifier = Modifier.clearAndSetSemantics { contentDescription = description },
+                                text = waiting.toString(),
+                                style = CodeTheme.typography.textSmall,
+                                color = CodeTheme.colors.textSecondary,
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     text = {
                         Text(
                             text = stringResource(item.labelRes()),

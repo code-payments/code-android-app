@@ -627,6 +627,12 @@ internal class ChatViewModel @AssistedInject constructor(
         /** A leave is out, so the profile's Leave Chat shows a spinner and cannot be tapped again. */
         val leaving: Boolean = false,
         /**
+         * A leave confirmed from a private group's Group Info, from the confirmation until the flow
+         * closes. The membership is cleared locally before the call, so this is what keeps the
+         * joined page up (and the outsider redirect off) until the answer is in.
+         */
+        val privateLeave: PrivateLeave? = null,
+        /**
          * When this account asked to join this private group, while the request is waiting on the
          * host. Null when there is no request, or none this device knows of.
          */
@@ -1047,6 +1053,18 @@ internal class ChatViewModel @AssistedInject constructor(
         /** The leave went through, so whatever is showing the group's profile should close. */
         data object LeftChat : Event
 
+        /** A private group's Group Info "Leave Group" row, which puts its own confirmation up. */
+        data object LeavePrivateGroup : Event
+
+        /** The user confirmed the leave from a private group's Group Info. */
+        data object PrivateLeaveConfirmed : Event
+
+        /**
+         * That leave was answered: [succeeded] sends the screen to the chat list, a failure puts
+         * the joined page back.
+         */
+        data class PrivateLeaveResolved(val succeeded: Boolean) : Event
+
         /** The server has no record of the opened chat. Only a group link treats this as an error. */
         data object ChatNotFound : Event
 
@@ -1360,6 +1378,12 @@ internal class ChatViewModel @AssistedInject constructor(
      * opened by id is in state from the moment the open is dispatched, before that work has run.
      */
     private var openedChatId: ChatId? = null
+
+    /** The Group Info leave confirmation on screen, so a second tap doesn't stack another. */
+    private var privateLeavePrompt: Long? = null
+
+    /** A Group Info leave is at the server. */
+    private var privateLeaveInFlight = false
 
     /**
      * Whether the opening newest-window reaction ask should reach the coordinator, answered by
@@ -3527,6 +3551,35 @@ internal class ChatViewModel @AssistedInject constructor(
             }
             .launchIn(viewModelScope)
 
+        // Group Info's own leave for a joined private group: a different body and button, and a
+        // landing on the chat list, so it shares nothing with LeaveChat above (which a public
+        // profile and the wrong-key banner keep using).
+        eventFlow.filterIsInstance<Event.LeavePrivateGroup>()
+            .mapNotNull {
+                (stateFlow.value.subject as? ChatSubject.Group)
+                    ?.takeIf { it.isPrivate && it.isMember == true }
+            }
+            .onEach { group ->
+                if (stateFlow.value.privateLeave != null) return@onEach
+                val shown = privateLeavePrompt
+                if (shown != null && BottomBarManager.messages.value.any { it.id == shown }) return@onEach
+                val prompt = BottomBarManager.BottomBarMessage(
+                    title = resources.getString(R.string.prompt_title_leaveChat, group.title),
+                    subtitle = resources.getString(R.string.prompt_description_leavePrivateGroup),
+                    actions = listOf(
+                        BottomBarAction(
+                            text = resources.getString(R.string.action_leaveGroup),
+                            onDark = true,
+                        ) { dispatchEvent(Event.PrivateLeaveConfirmed) }
+                    ),
+                    showCancel = true,
+                    type = BottomBarManager.BottomBarMessageType.INFO,
+                )
+                privateLeavePrompt = prompt.id
+                BottomBarManager.showMessage(prompt)
+            }
+            .launchIn(viewModelScope)
+
         // A private group's request, as LobbyRequests keeps it. Observed so a cancel elsewhere, or a
         // refresh that finds the request answered, puts Request to Join back.
         stateFlow.mapNotNull { it.chatId }
@@ -3744,6 +3797,35 @@ internal class ChatViewModel @AssistedInject constructor(
                             message = resources.getString(R.string.error_description_failedToLeave),
                         )
                     }
+            }
+            .launchIn(viewModelScope)
+
+        eventFlow.filterIsInstance<Event.PrivateLeaveConfirmed>()
+            .onEach {
+                if (privateLeaveInFlight) return@onEach
+                val chatId = stateFlow.value.chatId
+                if (chatId == null) {
+                    dispatchEvent(Event.PrivateLeaveResolved(succeeded = false))
+                    return@onEach
+                }
+                privateLeaveInFlight = true
+                val memberCount = (stateFlow.value.subject as? ChatSubject.Group)?.memberCount?.toInt() ?: 0
+                // Off the collector, so a second confirmation is dropped by the flag now rather than
+                // queued behind the call and sent again once it fails.
+                viewModelScope.launch {
+                    val result = chatCoordinator.leave(chatId).also { analytics.trackLeft(memberCount, it) }
+                    privateLeaveInFlight = false
+                    result
+                        .onSuccess { dispatchEvent(Event.PrivateLeaveResolved(succeeded = true)) }
+                        .onFailure {
+                            trace("failed to leave chat - ${it.localizedMessage}")
+                            dispatchEvent(Event.PrivateLeaveResolved(succeeded = false))
+                            BottomBarManager.showError(
+                                title = resources.getString(R.string.error_title_failedToLeave),
+                                message = resources.getString(R.string.error_description_failedToLeave),
+                            )
+                        }
+                }
             }
             .launchIn(viewModelScope)
 
@@ -4975,6 +5057,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 Event.GroupInfoOpened,
                 Event.InviteCardFollowed,
                 Event.LeaveChat,
+                Event.LeavePrivateGroup,
                 Event.GroupProfileOpened,
                 Event.RequestToJoin,
                 Event.CancelJoinRequest,
@@ -4993,6 +5076,8 @@ internal class ChatViewModel @AssistedInject constructor(
                 is Event.OnProfileStandingResolved,
                 is Event.OnRuleTokensResolved,
                 Event.LeaveConfirmed,
+                Event.PrivateLeaveConfirmed,
+                is Event.PrivateLeaveResolved,
                 Event.LeftChat,
                 Event.LeaveFailed,
                 Event.ChatNotFound,
