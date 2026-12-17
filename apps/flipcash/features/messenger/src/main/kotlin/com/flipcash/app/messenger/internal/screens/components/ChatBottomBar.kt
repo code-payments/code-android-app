@@ -475,6 +475,9 @@ internal fun UserControlBottomBar(
                                     outside = if (state.editing != null) cancelEdit else null,
                                     trailingOutside = if (state.editing == null) sendCash else null,
                                     focusRequester = focusRequester,
+                                    // A first send in flight (or done) locks the field, so text typed while the
+                                    // chat starts is not cleared by the send; a failed start stays editable.
+                                    enabled = state.pending?.locked != true,
                                     hint = stringResource(
                                         if (state.replyingTo != null) R.string.hint_chatReply
                                         else R.string.hint_chatMessage

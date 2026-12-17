@@ -32,11 +32,13 @@ internal fun resolvePinnedAction(
     dmExists: Boolean,
     fee: Fiat?,
     paid: Boolean = false,
+    allowStartChatting: Boolean = true,
 ): ProfilePinnedAction? = when {
     isSelf -> null
     isBlocked -> ProfilePinnedAction.Unblock
     dmExists -> ProfilePinnedAction.OpenChat
     paid -> ProfilePinnedAction.OpeningChat
+    !allowStartChatting -> null
     else -> fee?.let(ProfilePinnedAction::StartChatting)
 }
 

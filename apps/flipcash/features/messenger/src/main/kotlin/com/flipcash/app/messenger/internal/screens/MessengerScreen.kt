@@ -70,6 +70,7 @@ import com.flipcash.app.core.chat.PinnedMessageJump
 import com.getcode.navigation.flow.flowSharedViewModel
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.flipcash.app.core.chat.ProfileAddress
+import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.core.links.ExternalLinkUriHandler
 import com.flipcash.app.core.links.LocalTrustedWebsites
 import com.flipcash.app.core.tokens.TokenInfoEntry
@@ -467,7 +468,10 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                         // this entry with the draft still in the field.
                         pending != null -> viewModel.dispatchEvent(
                             ChatViewModel.Event.OpenScreen(
-                                AppRoute.Messaging.Profile(ProfileAddress.ById(pending.recipient)),
+                                AppRoute.Messaging.Profile(
+                                    ProfileAddress.ById(pending.recipient),
+                                    ProfileOrigin.PendingDm,
+                                ),
                             ),
                         )
                         state.subject is ChatSubject.Group -> {

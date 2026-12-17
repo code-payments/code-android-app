@@ -474,7 +474,13 @@ enum class ProfileOrigin {
     Transaction,
 
     /** The Community Leader row on Currency Info. Blocking pops back to the currency, like [Link]. */
-    CommunityLeader;
+    CommunityLeader,
+
+    /**
+     * The top bar of a DM that has not started yet. That chat's own composer starts it for free, so
+     * the profile leaves off the paid Start Chatting. Blocking pops back to the pending chat.
+     */
+    PendingDm;
 
     /** Whether blocking from here leaves the stack to the chat list rather than popping one entry. */
     val resetsToChatsAfterBlock: Boolean

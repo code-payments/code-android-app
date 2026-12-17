@@ -143,6 +143,9 @@ internal class ChatProfileViewModel @Inject constructor(
                     dmExists = dmExists,
                     fee = fee,
                     paid = person.userId in paidRecipients,
+                    // Opened from a pending free chat: its own composer starts the chat, so the
+                    // profile does not offer the paid Start Chatting beside it.
+                    allowStartChatting = origin != ProfileOrigin.PendingDm,
                 )
             }
 
