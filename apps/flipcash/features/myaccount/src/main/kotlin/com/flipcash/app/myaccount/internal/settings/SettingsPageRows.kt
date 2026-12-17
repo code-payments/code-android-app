@@ -41,7 +41,8 @@ internal data class SettingsPageGroup(
 
 /**
  * Who may see the gated rows. On Android every beta gate is staff or the Beta Override, except
- * Contracts, which Labs shows only to staff with the override on.
+ * Contracts, which Labs shows only to staff with the override on, and Developer Flags, which is
+ * tied to the override alone: staff and debug builds do not qualify without it (R10, D46).
  */
 internal data class SettingsGates(
     val isStaff: Boolean = false,
@@ -49,6 +50,7 @@ internal data class SettingsGates(
 ) {
     val betaUnlocked: Boolean get() = isStaff || betaOverride
     val contractsVisible: Boolean get() = isStaff && betaOverride
+    val developerFlagsVisible: Boolean get() = betaOverride
 }
 
 internal object SettingsPageRows {
@@ -85,8 +87,8 @@ internal object SettingsPageRows {
 
     /**
      * Chat Cash Bill and the other toggles Labs shows this account without the override, then
-     * Appearance, Application Logs and the flag-gated rows; the Developer group needs the beta
-     * gate, and Contracts needs staff with the override.
+     * Appearance, Application Logs and the flag-gated rows. In the Developer group, Developer Flags
+     * needs the override, Contracts staff with the override, and the unlink rows the beta gate.
      */
     fun advanced(
         gates: SettingsGates,
@@ -117,7 +119,7 @@ internal object SettingsPageRows {
         val developer = SettingsPageGroup(
             title = com.flipcash.core.R.string.title_settingsSectionDeveloper,
             rows = buildList {
-                if (gates.betaUnlocked) add(SettingsPageRow.DeveloperFlags)
+                if (gates.developerFlagsVisible) add(SettingsPageRow.DeveloperFlags)
                 if (gates.contractsVisible) add(SettingsPageRow.Contracts)
                 if (gates.betaUnlocked) {
                     add(SettingsPageRow.UnlinkEmail)

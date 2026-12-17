@@ -79,6 +79,9 @@ internal class SettingsPagesViewModel @Inject constructor(
         val canUnlinkEmail: Boolean get() = email != null
         val canUnlinkPhone: Boolean get() = phone?.verified == true
 
+        fun shows(row: SettingsPageRow): Boolean =
+            (accountGroups + privacyGroups + advancedGroups).any { row in it.rows }
+
         fun isEnabled(flag: FeatureFlag<*>): Boolean =
             flags.find { it.flag.key == flag.key }?.enabled == true
     }
@@ -106,6 +109,8 @@ internal class SettingsPagesViewModel @Inject constructor(
         data object OnBiometricsToggled : Event
         data class OnFlagToggled(val flag: FeatureFlag<*>, val enabled: Boolean) : Event
 
+        /** A row that opens a screen was tapped; the screen opens only if the row is still shown. */
+        data class OnRowOpened(val row: SettingsPageRow) : Event
         data class OpenScreen(val screen: AppRoute) : Event
         /** Opens the Appearance tray over the page; it pushes no screen. */
         data object OpenAppearance : Event
@@ -192,6 +197,11 @@ internal class SettingsPagesViewModel @Inject constructor(
             .launchIn(viewModelScope)
 
         eventFlow
+            .filterIsInstance<Event.OnRowOpened>()
+            .onEach { event -> routeFor(event.row, stateFlow.value)?.let { dispatchEvent(Event.OpenScreen(it)) } }
+            .launchIn(viewModelScope)
+
+        eventFlow
             .filterIsInstance<Event.OnAccessKeyClicked>()
             .onEach {
                 BottomBarManager.showAlert(
@@ -230,6 +240,13 @@ internal class SettingsPagesViewModel @Inject constructor(
     }
 
     internal companion object {
+        /**
+         * The screen a row tap opens, or null when [state] no longer shows the row: a tap queued
+         * before a relock must not open a screen the gates now hide.
+         */
+        fun routeFor(row: SettingsPageRow, state: State): AppRoute? =
+            destination(row)?.takeIf { state.shows(row) }
+
         /** Where a row tap goes when the row opens a screen; null for toggles and trays. */
         fun destination(row: SettingsPageRow): AppRoute? = when (row) {
             SettingsPageRow.AccountInfo -> AppRoute.Menu.UserProfile
@@ -263,6 +280,7 @@ internal class SettingsPagesViewModel @Inject constructor(
                 Event.OnPrivacyResumed,
                 Event.OnBiometricsToggled,
                 is Event.OnFlagToggled,
+                is Event.OnRowOpened,
                 is Event.OpenScreen,
                 Event.OpenAppearance,
                 Event.OnAccessKeyClicked,

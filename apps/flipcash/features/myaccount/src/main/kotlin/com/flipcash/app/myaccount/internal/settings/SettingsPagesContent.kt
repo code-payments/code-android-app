@@ -200,7 +200,7 @@ private fun SettingsPageRowItem(
     dispatch: (SettingsPagesViewModel.Event) -> Unit,
 ) {
     val open: () -> Unit = {
-        SettingsPagesViewModel.destination(row)?.let { dispatch(SettingsPagesViewModel.Event.OpenScreen(it)) }
+        if (SettingsPagesViewModel.destination(row) != null) dispatch(SettingsPagesViewModel.Event.OnRowOpened(row))
     }
     when (row) {
         SettingsPageRow.AccessKey -> NavRow(
