@@ -12,6 +12,7 @@ import com.flipcash.services.models.isUsernameShaped
 import com.flipcash.app.core.navigation.Key
 import com.flipcash.app.core.navigation.NavBarButton
 import com.flipcash.app.core.navigation.destinationRoute
+import com.flipcash.app.core.navigation.homeRoute
 import com.flipcash.app.core.navigation.fragments
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.core.verification.email.EmailDeeplinkOrigin
@@ -60,7 +61,10 @@ internal class AppRouter(
         val tip = listOf("tip")
         val tab = listOf("tab")
 
-        /** The `{name}` in `/tab/{name}`, matched case-insensitively. "You" is the Menu tab. */
+        /**
+         * The `{name}` in `/tab/{name}`, matched case-insensitively. "you" maps to the TipCard
+         * button, but the link lands on [ownProfile], not on that button's Menu tab.
+         */
         internal val tabNames: Map<String, NavBarButton> = mapOf(
             "scan" to NavBarButton.Scanner,
             "chats" to NavBarButton.Chats,
@@ -187,9 +191,24 @@ internal class AppRouter(
 
             is DeeplinkType.Profile -> profile(type.address)
 
-            is DeeplinkType.Tab -> DeeplinkAction.Navigate(listOf(type.button.destinationRoute()))
+            is DeeplinkType.Tab -> when (type.button) {
+                NavBarButton.TipCard -> ownProfile()
+                else -> DeeplinkAction.Navigate(listOf(type.button.destinationRoute()))
+            }
         }
     }
+
+    /**
+     * You, pushed over Money's root, for every link that shows the signed-in account: `/tab/you`,
+     * your own profile link and your own tip card. As on iOS (`AppRouter.showOwnProfileOverMoney`).
+     *
+     * Leading with the home tab makes the list a tab switch, so an open sheet animates out first
+     * and Back from You lands on Money. On a cold launch the stack is the same, since a list that
+     * leads with a tab replaces the launch base. Without it, a cold-started You would be the whole
+     * stack and its Back would depend on OffBarTabs swapping in a tab.
+     */
+    private fun ownProfile(): DeeplinkAction =
+        DeeplinkAction.Navigate(listOf(homeRoute, AppRoute.Menu.OwnProfile))
 
     /**
      * Where a person's `flipcash.com` link goes: their profile, over the Chats tab, so its
@@ -197,14 +216,14 @@ internal class AppRouter(
      * lands on.
      *
      * Your own goes where your own tip card link does, and for the same reason: there's no DM
-     * with yourself, and the You tab is the surface that shows you. A handle can only be matched
+     * with yourself, and You ([ownProfile]) is the page that shows you. A handle can only be matched
      * once this account's profile has arrived, so a cold-started self-link by handle gets past
      * this check and is caught by the screen instead, against the id the lookup returns.
      */
     private fun profile(address: ProfileAddress): DeeplinkAction {
         val self = currentUserProvider()
         return if (address.isSelf(self.id, self.username)) {
-            DeeplinkAction.Navigate(listOf(AppRoute.Tabs.Menu))
+            ownProfile()
         } else {
             DeeplinkAction.Navigate(
                 listOf(AppRoute.Tabs.Chats, AppRoute.Messaging.Profile(address))
@@ -214,8 +233,7 @@ internal class AppRouter(
 
     /**
      * Where a tip card link goes. Your own leads nowhere payable, so instead of presenting a card
-     * that can't be acted on it lands on the You tab — the surface that owns your tip card (see
-     * NavBarRoutes: NavBarButton.TipCard -> Tabs.Menu).
+     * that can't be acted on it lands on You ([ownProfile]), the page that owns your tip card.
      *
      * The self-check belongs here and not after resolution: the session announces a self-tip
      * through a replay-less event that only the scanner collects, so a link opened onto any other
@@ -224,7 +242,7 @@ internal class AppRouter(
     private fun tipCard(owner: TipCardOwner): DeeplinkAction {
         val self = currentUserProvider()
         return if (owner.isSelf(self.id, self.username)) {
-            DeeplinkAction.Navigate(listOf(AppRoute.Tabs.Menu))
+            ownProfile()
         } else {
             DeeplinkAction.PresentTipCard(owner)
         }
@@ -324,12 +342,18 @@ internal class AppRouter(
                 else -> emptyList()
             }
 
+            // Back through the page the email row lives on: the Account category under You, over
+            // Money. The origin must stay one that EmailDeeplinkOrigin.fromRoute maps back to
+            // MyAccount, so a code resent from this screen sends the same client_data.
+            // "myaccount" doesn't say which category the send started from; Account is where
+            // Account Info is.
             EmailDeeplinkOrigin.MyAccount ->
                 listOf(
-                    AppRoute.Tabs.Menu,
-                    AppRoute.Menu.Settings
+                    homeRoute,
+                    AppRoute.Menu.OwnProfile,
+                    AppRoute.Menu.SettingsAccount,
                 ) + AppRoute.Verification(
-                    origin = AppRoute.Menu.Settings,
+                    origin = AppRoute.Menu.SettingsAccount,
                     includePhone = false,
                     email = type.email,
                     emailVerificationCode = type.code
