@@ -186,6 +186,11 @@ class HostInvites internal constructor(
     private val accessMarks = HashMap<ChatId, AccessMark>()
     private var accessTick = 0L
 
+    // When each chat's last `DENIED` was recorded. Kept apart from accessMarks, whose entry the
+    // next answer replaces: a yes asked for before the refusal stays out whatever landed since.
+    // Guarded by accessLock.
+    private val refusedAt = HashMap<ChatId, Long>()
+
     /** Each loaded chat's invites, newest first. A chat never loaded is absent. */
     val state: StateFlow<Map<ChatId, List<HostInvite>>> = invites.asStateFlow()
 
@@ -225,13 +230,15 @@ class HostInvites internal constructor(
     private fun record(chatId: ChatId, answer: InviteAccess, asked: Long, started: Int): Boolean {
         synchronized(accessLock) {
             if (started != epoch) return false
+            // A `DENIED` is the server refusing the action itself: it wins over any yes asked for
+            // before it, whatever version that yes carries and whatever answer has landed since.
+            val refused = answer.allowed && refusedAt[chatId]?.let { asked < it } == true
             val mark = accessMarks[chatId]
             // Put there after this request went out, and newer than what it brought back. A
-            // `DENIED` is the server refusing the action itself: it also wins at its own version,
-            // and over any yes asked for before it, whatever version that yes carries.
+            // `DENIED` also wins at its own version.
             val overtaken = mark != null && asked < mark.appliedAt &&
-                (answer.version < mark.version || (mark.local && (answer.allowed || answer.version == mark.version)))
-            if (overtaken) return answers.value[chatId]?.allowed == true
+                (answer.version < mark.version || (mark.local && answer.version == mark.version))
+            if (refused || overtaken) return answers.value[chatId]?.allowed == true
             accessMarks[chatId] = AccessMark(answer.version, ++accessTick, local = false)
             answers.update { it + (chatId to answer) }
             return answer.allowed
@@ -260,7 +267,9 @@ class HostInvites internal constructor(
     fun revokeAccess(chatId: ChatId, viewerVersion: Long) {
         synchronized(accessLock) {
             val version = maxOf(answers.value[chatId]?.version ?: 0, viewerVersion)
-            accessMarks[chatId] = AccessMark(version, ++accessTick, local = true)
+            val at = ++accessTick
+            accessMarks[chatId] = AccessMark(version, at, local = true)
+            refusedAt[chatId] = at
             answers.update { it + (chatId to InviteAccess(allowed = false, version = version)) }
         }
     }
@@ -385,6 +394,7 @@ class HostInvites internal constructor(
         invites.value = emptyMap()
         synchronized(accessLock) {
             accessMarks.clear()
+            refusedAt.clear()
             answers.value = emptyMap()
         }
         pending.clear()

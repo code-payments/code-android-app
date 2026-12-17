@@ -32,6 +32,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 import kotlin.time.Instant
 
 /**
@@ -289,5 +290,136 @@ class InviteRevisionTest {
         assertTrue("the open sheet", watch.denied)
         assertEquals(1, lost)
         assertFalse("Join Requests", subject.grantsNow(after))
+    }
+
+    private fun getChatFails() {
+        coEvery { chatController.getChat(chatId, any()) } returns Result.failure(IOException("offline"))
+    }
+
+    @Test
+    fun `a grant the state takes away ends an open screen whose GetChat failed`() = runTest(UnconfinedTestDispatcher()) {
+        getChatFails()
+        val watch = InviteAccessWatch(hostInvites, backgroundScope)
+        var lost = 0
+        backgroundScope.launch { watch.lost.collect { lost++ } }
+
+        // A manager at 5: the watch asks, the call fails, and no answer is held.
+        watch.bind(chatState(version = 5, canInvite = true).inviteAccessKey())
+        coVerify(exactly = 1) { chatController.getChat(chatId, any()) }
+        assertNull(hostInvites.access.value[chatId])
+        assertFalse(watch.denied)
+        assertEquals(0, lost)
+
+        // The stored state moves to 6 without the grant.
+        watch.bind(chatState(version = 6, canInvite = false).inviteAccessKey())
+
+        assertNull("no answer was ever held", hostInvites.access.value[chatId])
+        assertTrue("the grant at 5 is gone at 6", watch.denied)
+        assertEquals(1, lost)
+    }
+
+    @Test
+    fun `a grant the state takes away ends an open screen whose GetChat has not answered`() = runTest(UnconfinedTestDispatcher()) {
+        val calls = heldGetChats()
+        val watch = InviteAccessWatch(hostInvites, backgroundScope)
+        var lost = 0
+        backgroundScope.launch { watch.lost.collect { lost++ } }
+
+        // A manager at 5: the watch asks, and the call stays out.
+        watch.bind(chatState(version = 5, canInvite = true).inviteAccessKey())
+        assertEquals(1, calls.size)
+        assertFalse(watch.denied)
+
+        // The stored state moves to 6 without the grant, with that call still out.
+        watch.bind(chatState(version = 6, canInvite = false).inviteAccessKey())
+
+        assertNull("no answer was ever held", hostInvites.access.value[chatId])
+        assertTrue("the grant at 5 is gone at 6", watch.denied)
+        assertEquals(1, lost)
+    }
+
+    @Test
+    fun `a grant with no version taken away with no version ends an open screen nobody answered for`() =
+        runTest(UnconfinedTestDispatcher()) {
+            getChatFails()
+            val watch = InviteAccessWatch(hostInvites, backgroundScope)
+            var lost = 0
+            backgroundScope.launch { watch.lost.collect { lost++ } }
+            watch.bind(chatState(version = 0, canInvite = true).inviteAccessKey())
+            assertFalse(watch.denied)
+
+            // Neither state has a version: the one the screen was given last is the newer.
+            watch.bind(chatState(version = 0, canInvite = false).inviteAccessKey())
+
+            assertTrue(watch.denied)
+            assertEquals(1, lost)
+        }
+
+    @Test
+    fun `a viewer first seen without the grant and never answered for stays unresolved`() = runTest(UnconfinedTestDispatcher()) {
+        getChatFails()
+        val watch = InviteAccessWatch(hostInvites, backgroundScope)
+        var lost = 0
+        backgroundScope.launch { watch.lost.collect { lost++ } }
+
+        // No grant was ever seen here: the stored no may be a stale one the server has granted over.
+        watch.bind(chatState(version = 6, canInvite = false).inviteAccessKey())
+        assertFalse(watch.denied)
+        // The state moves on for another reason, still without the grant.
+        watch.bind(chatState(version = 7, canInvite = false).inviteAccessKey())
+
+        assertNull(hostInvites.access.value[chatId])
+        assertFalse(watch.denied)
+        assertEquals(0, lost)
+        // Each unresolved state is asked about.
+        coVerify(exactly = 2) { chatController.getChat(chatId, any()) }
+    }
+
+    @Test
+    fun `a manager nobody answered for keeps the screen as their state moves on`() = runTest(UnconfinedTestDispatcher()) {
+        getChatFails()
+        val watch = InviteAccessWatch(hostInvites, backgroundScope)
+        var lost = 0
+        backgroundScope.launch { watch.lost.collect { lost++ } }
+
+        watch.bind(chatState(version = 5, canInvite = true).inviteAccessKey())
+        // A mute moves the version and nothing about inviting.
+        watch.bind(chatState(version = 7, canInvite = true).inviteAccessKey())
+        // An older state without the grant turns up late: the grant at 7 is the newer of the two.
+        watch.bind(chatState(version = 3, canInvite = false).inviteAccessKey())
+
+        assertFalse(watch.denied)
+        assertEquals(0, lost)
+    }
+
+    @Test
+    fun `a grant seen in one chat says nothing about another`() = runTest(UnconfinedTestDispatcher()) {
+        val other = ChatId(ByteArray(32) { 6 })
+        getChatFails()
+        coEvery { chatController.getChat(other, any()) } returns Result.failure(IOException("offline"))
+        val watch = InviteAccessWatch(hostInvites, backgroundScope)
+        var lost = 0
+        backgroundScope.launch { watch.lost.collect { lost++ } }
+
+        watch.bind(InviteAccessKey(chatId, localGrant = true, revision = 5))
+        watch.bind(InviteAccessKey(other, localGrant = false, revision = 6))
+
+        assertFalse(watch.denied)
+        assertEquals(0, lost)
+    }
+
+    @Test
+    fun `a grant that comes back after it was taken away is asked about again`() = runTest(UnconfinedTestDispatcher()) {
+        getChatFails()
+        val watch = InviteAccessWatch(hostInvites, backgroundScope)
+        watch.bind(chatState(version = 5, canInvite = true).inviteAccessKey())
+        watch.bind(chatState(version = 6, canInvite = false).inviteAccessKey())
+
+        // The stored state grants again at 7: nothing is known until the server answers.
+        serverSays(version = 7, canInvite = true)
+        watch.bind(chatState(version = 7, canInvite = true).inviteAccessKey())
+
+        assertFalse(watch.denied)
+        assertEquals(InviteAccess(allowed = true, version = 7), hostInvites.access.value[chatId])
     }
 }

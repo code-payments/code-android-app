@@ -286,6 +286,131 @@ class InviteLinkViewModelTest {
         assertEquals(emptyList<InviteLinkViewModel.Effect>(), effects.drain())
     }
 
+    /** The list loads, and the invite picked in Manage Invites comes back with its link. */
+    private fun listedOnline(): HostInvite {
+        val picked = hostInvite("https://x/chat/invite#s=picked")
+        listed.value = mapOf(chatId to listOf(picked))
+        coEvery { hostInvites.load(chatId) } returns Result.success(listOf(picked))
+        return picked
+    }
+
+    /** No `can_invite` answer is held, and [getChat] is how every ask for one ends. */
+    private fun nothingHeld(getChat: suspend () -> Result<Boolean>) {
+        access.value = emptyMap()
+        coEvery { hostInvites.refreshAccess(chatId) } coAnswers { getChat() }
+    }
+
+    /** What the sheet lets out from here: its link, what it sent on the way, and each action tried after. */
+    private fun TestScope.letOut(
+        model: InviteLinkViewModel,
+        cards: GroupCardLinks,
+        effects: Channel<InviteLinkViewModel.Effect>,
+    ): List<String> {
+        runCurrent()
+        val before = effects.drain().map { it.toString() }
+        model.onShare()
+        model.onCopy()
+        model.onSend()
+        runCurrent()
+        val actions = effects.drain().map { it.toString() }
+        val handed = model.handOverCard()
+        return listOf(
+            "link=${model.state.value.link::class.simpleName}",
+            "before=$before",
+            "actions=$actions",
+            "clipboard=${clipboard.hasPrimaryClip()}",
+            "card=$handed/${cards.take(chatId) != null}",
+        )
+    }
+
+    private val nothingOut = listOf("link=None", "before=[Close]", "actions=[]", "clipboard=false", "card=false/false")
+    private val everythingOut =
+        listOf("link=Ready", "before=[]", "actions=[Share, Copied, Send]", "clipboard=true", "card=true/true")
+
+    @Test
+    fun `a listed link is not shared, copied or put on the card once the grant goes and GetChat failed`() = runTest {
+        nothingHeld { Result.failure(IOException("offline")) }
+        val picked = listedOnline()
+        val cards = GroupCardLinks()
+        val model = InviteLinkViewModel(hostInvites, resources, clipboard, analytics, cards)
+        model.onViewer(manager)
+        model.open(chatId, picked.invite.id.toHex())
+        assertTrue(model.state.value.link is InviteLinkState.Ready)
+        val effects = effectsOf(model)
+        coVerify(exactly = 1) { hostInvites.refreshAccess(chatId) }
+        assertEquals("no answer was ever held", emptyMap<ChatId, InviteAccess>(), access.value)
+
+        // The stored viewer state moves from the grant at 5 to none at 6, with the sheet up.
+        model.onViewer(demoted)
+
+        assertEquals(nothingOut, letOut(model, cards, effects))
+    }
+
+    @Test
+    fun `a listed link is not shared, copied or put on the card once the grant goes and GetChat has not answered`() = runTest {
+        nothingHeld { kotlinx.coroutines.awaitCancellation() }
+        val picked = listedOnline()
+        val cards = GroupCardLinks()
+        val model = InviteLinkViewModel(hostInvites, resources, clipboard, analytics, cards)
+        model.onViewer(manager)
+        model.open(chatId, picked.invite.id.toHex())
+        assertTrue(model.state.value.link is InviteLinkState.Ready)
+        val effects = effectsOf(model)
+        assertEquals("no answer was ever held", emptyMap<ChatId, InviteAccess>(), access.value)
+
+        // The stored viewer state moves from the grant at 5 to none at 6, with that call still out.
+        model.onViewer(demoted)
+
+        assertEquals(nothingOut, letOut(model, cards, effects))
+    }
+
+    @Test
+    fun `Manage Invites is not opened from a sheet whose grant went with no answer held`() = runTest {
+        nothingHeld { Result.failure(IOException("offline")) }
+        val picked = listedOnline()
+        val model = viewModel()
+        model.onViewer(manager)
+        model.open(chatId, picked.invite.id.toHex())
+        assertFalse(model.isDenied(manager))
+
+        // The screen reads the chat's newest state at the tap, which the sheet may not have been given yet.
+        assertTrue(model.isDenied(demoted))
+        model.onViewer(demoted)
+        assertTrue(model.isDenied(demoted))
+    }
+
+    @Test
+    fun `a sheet opened by a viewer first seen without the grant and never answered for keeps its link`() = runTest {
+        nothingHeld { Result.failure(IOException("offline")) }
+        val picked = listedOnline()
+        val cards = GroupCardLinks()
+        val model = InviteLinkViewModel(hostInvites, resources, clipboard, analytics, cards)
+        // No grant was ever seen here: the stored no may be one the server has granted over.
+        model.onViewer(demoted)
+        model.open(chatId, picked.invite.id.toHex())
+        val effects = effectsOf(model)
+        // The state moves on for another reason, still without the grant.
+        model.onViewer(InviteAccessKey(chatId, localGrant = false, revision = 7))
+
+        assertEquals(everythingOut, letOut(model, cards, effects))
+        assertFalse(model.isDenied(demoted))
+    }
+
+    @Test
+    fun `a manager nobody answered for still shares, copies and opens the card as their state moves on`() = runTest {
+        nothingHeld { Result.failure(IOException("offline")) }
+        val picked = listedOnline()
+        val cards = GroupCardLinks()
+        val model = InviteLinkViewModel(hostInvites, resources, clipboard, analytics, cards)
+        model.onViewer(manager)
+        model.open(chatId, picked.invite.id.toHex())
+        val effects = effectsOf(model)
+        // A mute moves the version and nothing about inviting.
+        model.onViewer(InviteAccessKey(chatId, localGrant = true, revision = 7))
+
+        assertEquals(everythingOut, letOut(model, cards, effects))
+    }
+
     @Test
     fun `a sheet opened by a viewer already refused shows no cached link`() = runTest {
         val picked = cachedOffline()

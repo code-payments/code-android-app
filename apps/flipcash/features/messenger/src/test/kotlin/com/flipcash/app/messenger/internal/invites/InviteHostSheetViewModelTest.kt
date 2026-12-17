@@ -186,6 +186,27 @@ class InviteHostSheetViewModelTest {
     }
 
     @Test
+    fun `the plain link is still shared once the grant goes with no answer held`() = runTest {
+        // Nothing is held for the chat, and GetChat never answers.
+        coEvery { hostInvites.refreshAccess(chatId) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        stored.value = true
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        val effects = effectsOf(model)
+
+        model.onViewer(demoted)
+        runCurrent()
+        model.onShare()
+        runCurrent()
+
+        assertEquals(
+            listOf(InviteHostSheetViewModel.Effect.Close, InviteHostSheetViewModel.Effect.ShareJoin),
+            effects.drain(),
+        )
+    }
+
+    @Test
     fun `a manager's picks go through as their state moves on`() = runTest {
         serverGranted()
         every { hostInvites.current(chatId) } returns readyInvite("https://x/chat/invite#s=old")

@@ -13,7 +13,6 @@ import com.flipcash.shared.chat.HostInvite
 import com.flipcash.shared.chat.HostInvites
 import com.flipcash.shared.chat.HostInvites.Companion.isLostInviteAccess
 import com.flipcash.shared.chat.InviteCreation
-import com.flipcash.shared.chat.InviteVerdict
 import com.getcode.util.resources.ResourceHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -133,7 +132,7 @@ internal class InviteLinkViewModel @Inject constructor(
     fun onViewer(key: InviteAccessKey?) = watch.bind(key)
 
     /** Whether the viewer at [key] is known to have lost `can_invite`, read as this sheet hands on to Manage Invites. */
-    fun isDenied(key: InviteAccessKey?): Boolean = key.verdict(hostInvites.access.value) == InviteVerdict.Denied
+    fun isDenied(key: InviteAccessKey?): Boolean = watch.denies(key)
 
     /**
      * Starts on [chatId]'s current link, or on the invite [inviteIdHex] when Manage Invites picked

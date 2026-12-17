@@ -621,6 +621,47 @@ class HostInvitesTest {
     }
 
     @Test
+    fun `a yes asked for before a refused call stays out once a no asked for before it has landed`() = runTest {
+        val calls = heldGetChats()
+        val first = async { subject.refreshAccess(chatId) }
+        val second = async { subject.refreshAccess(chatId) }
+        runCurrent()
+        assertEquals(2, calls.size)
+
+        // `DENIED` at viewer state 5, with both requests already on their way.
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        calls[0].complete(Result.success(chat(canInvite = false, version = 6)))
+        assertFalse(first.await().getOrThrow())
+        assertEquals(InviteAccess(allowed = false, version = 6), subject.access.value[chatId])
+
+        // The other request was read before the refusal and says yes at 7.
+        calls[1].complete(Result.success(chat(canInvite = true, version = 7)))
+        val late = second.await().getOrThrow()
+
+        assertEquals(InviteAccess(allowed = false, version = 6), subject.access.value[chatId])
+        assertFalse(late)
+    }
+
+    @Test
+    fun `a request made after a refused call and its late answers can grant again`() = runTest {
+        val calls = heldGetChats()
+        val first = async { subject.refreshAccess(chatId) }
+        val second = async { subject.refreshAccess(chatId) }
+        runCurrent()
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        calls[0].complete(Result.success(chat(canInvite = false, version = 6)))
+        calls[1].complete(Result.success(chat(canInvite = true, version = 7)))
+        first.await()
+        second.await()
+
+        // Asked after the refusal, so this yes at the same 7 is the server's answer to it.
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(chat(canInvite = true, version = 7))
+
+        assertTrue(subject.refreshAccess(chatId).getOrThrow())
+        assertEquals(InviteAccess(allowed = true, version = 7), subject.access.value[chatId])
+    }
+
+    @Test
     fun `a failure from a request an answer overtook leaves that answer`() = runTest {
         val calls = heldGetChats()
         val first = async { subject.refreshAccess(chatId) }
