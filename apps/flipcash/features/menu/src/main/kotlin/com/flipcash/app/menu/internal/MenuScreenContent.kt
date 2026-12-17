@@ -3,19 +3,24 @@ package com.flipcash.app.menu.internal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -35,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.onSizeChanged
@@ -71,7 +77,6 @@ import com.flipcash.core.R as CoreR
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.common.ui.ContactAvatar
-import com.flipcash.shared.common.ui.profile.ProfileActionButton
 import com.flipcash.shared.common.ui.settings.SettingsCategorySection
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.ProvideColorScheme
@@ -273,11 +278,11 @@ private fun OwnProfileIdentity(
             Text(
                 modifier = Modifier.padding(top = NameGap),
                 text = name,
-                style = CodeTheme.typography.displaySmall,
+                // s3 1.2 sets the name at 28; displayCompact (30) is the nearest step. It wraps
+                // rather than truncating, so a long name stays whole at large text sizes.
+                style = CodeTheme.typography.displayCompact,
                 color = CodeTheme.colors.textMain,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         if (handle != null) {
@@ -294,7 +299,10 @@ private fun OwnProfileIdentity(
     }
 }
 
-/** Edit Profile and Share Profile, equal width; a no-name account has only Edit Profile. */
+/**
+ * Edit Profile and Share Profile, equal width and equal height; a no-name account has only Edit
+ * Profile. The pair shares one height, so when large text wraps one label both capsules grow.
+ */
 @Composable
 private fun OwnProfileActions(
     editTitle: String,
@@ -304,24 +312,67 @@ private fun OwnProfileActions(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
             .padding(horizontal = CodeTheme.dimens.inset)
             .padding(top = CodeTheme.dimens.staticGrid.x9),
         horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.staticGrid.x3),
     ) {
-        ProfileActionButton(
+        OwnProfileActionButton(
             text = editTitle,
             onClick = onEdit,
-            modifier = Modifier.weight(1f).testTag("you-edit-profile"),
+            modifier = Modifier.weight(1f).fillMaxHeight().testTag("you-edit-profile"),
         )
         if (onShare != null) {
-            ProfileActionButton(
+            OwnProfileActionButton(
                 text = stringResource(CoreR.string.action_youShareProfile),
                 onClick = onShare,
-                modifier = Modifier.weight(1f).testTag("you-share"),
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("you-share"),
             )
         }
     }
 }
+
+/**
+ * You's action capsule (s3 1.2: 40 high, 20 side padding, 16/20 SemiBold label). The shared
+ * ProfileActionButton is a 38dp capsule with a one-line 14sp label for the row beside a
+ * profile's avatar; here the label may wrap, so large text grows the capsule instead of
+ * clipping the label.
+ */
+@Composable
+private fun OwnProfileActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    Box(
+        modifier = modifier
+            .heightIn(min = ActionHeight)
+            .alpha(if (pressed) ActionPressedAlpha else 1f)
+            .clip(CircleShape)
+            .background(CodeTheme.colors.fillControl)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = CodeTheme.dimens.staticGrid.x5, vertical = CodeTheme.dimens.grid.x2),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = CodeTheme.typography.textMedium,
+            color = CodeTheme.colors.textMain,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** The action capsules' floor (s3 1.2: 40) and their pressed fade, matching ProfileActionButton. */
+private val ActionHeight = 40.dp
+private const val ActionPressedAlpha = 0.7f
 
 /** You's avatar (s3 1.2: 112). */
 private val AvatarSize = 112.dp
