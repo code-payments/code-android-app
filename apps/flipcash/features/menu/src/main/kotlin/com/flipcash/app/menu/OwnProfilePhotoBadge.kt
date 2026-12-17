@@ -17,14 +17,13 @@ import androidx.compose.ui.unit.dp
 import com.flipcash.features.menu.R
 import com.getcode.theme.CodeTheme
 
-/** The camera badge's sizes: on You's 112dp avatar, and on the Money avatar's 44dp ring. */
+/** Camera badge dimensions for the 112dp avatar on You. */
 enum class OwnProfilePhotoBadgeSize(val disc: Dp, val icon: Dp, val border: Dp) {
     You(disc = 36.dp, icon = 20.dp, border = 3.dp),
-    Money(disc = 20.dp, icon = 12.dp, border = 2.dp),
 }
 
 /**
- * The camera badge on an avatar with no photo (D38, D76): the glyph in the page colour on a
+ * The You screen shows this badge when the account has no photo (D76). The page-coloured glyph sits on a
  * main-text disc, ringed in the page colour so it reads as cut out of the avatar. Mirrors iOS
  * `ProfilePhotoBadge`. It draws only; the caller decides whether it takes a tap.
  */

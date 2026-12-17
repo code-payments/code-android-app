@@ -4,7 +4,6 @@ package com.flipcash.app.balance.internal
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
@@ -29,8 +28,6 @@ import com.getcode.ui.components.TabTopAppBar
  * where Add was: a 44dp ring in the accent Add fills with, a gap, then the 36dp photo,
  * matching Add's 44dp solid circle and iOS's 44pt bar slot.
  *
- * @param profileBadge Drawn over the ring's bottom-end, outside its clip so it can overhang the
- * ring (node 13729:744 no-photo variant). It takes no taps: tap and hold stay on the avatar.
  * @param onProfileLongClick What a long press on the avatar does. The shell has no You tab, so the
  * avatar takes the You tab's long press, the account switcher. Null, which the app passes while the
  * switcher's gate is closed, makes a hold do nothing: no haptic, and it does not open You.
@@ -40,14 +37,12 @@ internal fun MoneyTitleBar(
     profileAvatar: @Composable () -> Unit,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     onProfileLongClick: (() -> Unit)? = null,
-    profileBadge: @Composable () -> Unit = {},
 ) {
     // The Groups tab's + (ChatsAddAction) fills with this colour.
     val accent = CodeTheme.accentRoles.container
     val ring = CodeTheme.dimens.thickBorder
     TabTopAppBar(
         actions = {
-            Box(contentAlignment = Alignment.Center) {
             Box(
                 modifier = Modifier
                     // Add's 48dp target, so the avatar takes the place Add has on the Groups tab
@@ -74,16 +69,6 @@ internal fun MoneyTitleBar(
             ) {
                 profileAvatar()
             }
-            // The badge's 20dp disc sits 28dp into the 44dp ring from its top-start, so it
-            // overhangs the ring by 4dp at the end and bottom (iOS ProfilePhotoBadge.money).
-            Box(
-                modifier = Modifier
-                    .size(CircularIconButtonDefaults.ButtonSize + ring + MoneyAvatarGap),
-                contentAlignment = Alignment.TopStart,
-            ) {
-                Box(Modifier.offset(x = MoneyBadgeInset, y = MoneyBadgeInset)) { profileBadge() }
-            }
-            }
         },
     )
 }
@@ -92,6 +77,3 @@ internal fun MoneyTitleBar(
 // (2 + 2 + 36 + 2 + 2), optically matching Add's 40dp solid fill.
 // The theme has no 2dp spacing step, so this stays a literal.
 private val MoneyAvatarGap = 2.dp
-
-// Offset of the Money badge's top-start from the ring's top-start: 44 - 20 + 4 overhang.
-private val MoneyBadgeInset = 28.dp

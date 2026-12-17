@@ -30,7 +30,6 @@ import com.flipcash.app.cash.CashScreen
 import com.flipcash.app.contact.verification.VerificationFlowScreen
 import com.flipcash.app.currencycreator.CurrencyCreatorFlowScreen
 import com.flipcash.app.internal.ui.MoneyProfileAvatar
-import com.flipcash.app.internal.ui.MoneyProfileBadge
 import com.flipcash.app.internal.ui.SearchMorph
 import com.flipcash.app.internal.ui.SearchOriginTabButton
 import com.flipcash.app.internal.ui.youTabLongClick
@@ -155,7 +154,6 @@ internal fun appEntryProvider(
             WalletScreen(
                 money = true,
                 profileAvatar = { MoneyProfileAvatar(Modifier.fillMaxSize()) },
-                profileBadge = { MoneyProfileBadge() },
                 // The shell has no You tab, so the avatar that opens You takes its long press too.
                 onProfileLongClick = youTabLongClick(canSwitchAccounts(), navigator),
             )
