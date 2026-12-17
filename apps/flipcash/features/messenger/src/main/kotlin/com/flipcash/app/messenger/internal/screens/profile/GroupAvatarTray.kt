@@ -70,6 +70,7 @@ import com.flipcash.services.models.chat.SilenceState
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.opencode.model.core.ID
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.ColorScheme
 import com.getcode.theme.extraLarge
 import com.getcode.ui.components.button.FlipcashButton
 import kotlin.time.Clock
@@ -289,7 +290,7 @@ private fun TrayMenu(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = CodeTheme.colors.brandLight,
+            containerColor = trayMenuContainer(CodeTheme.colors),
             shape = CodeTheme.shapes.extraLarge,
         ) {
             if (TrayMenuRow.Report !in rows) {
@@ -309,11 +310,7 @@ private fun TrayMenu(
                 HorizontalDivider(color = CodeTheme.colors.rowSeparator)
             }
             rows.forEach { row ->
-                val tint = when (row) {
-                    TrayMenuRow.Restrict -> CodeTheme.colors.textWarning
-                    TrayMenuRow.Remove -> CodeTheme.colors.textError
-                    else -> CodeTheme.colors.textMain
-                }
+                val tint = trayMenuTint(row, CodeTheme.colors)
                 // The host rows wait for the roster, as the member sheet's do; Report never does.
                 val enabled = row == TrayMenuRow.Report || actions.groupEnabled
                 DropdownMenuItem(
@@ -340,6 +337,20 @@ private fun TrayMenu(
             }
         }
     }
+}
+
+/**
+ * The ⋯ popup's surface. `brandLight` is #303031 in both appearances, so it put black rows on a
+ * near-black popup over the light tray; the elevated surface follows the appearance, and
+ * `textMain` and the warning and error tints are read against it.
+ */
+internal fun trayMenuContainer(colors: ColorScheme): Color = colors.surfaceContainerHigh
+
+/** A row's icon and label colour: amber for Restrict, red for Remove, the main text otherwise. */
+internal fun trayMenuTint(row: TrayMenuRow, colors: ColorScheme): Color = when (row) {
+    TrayMenuRow.Restrict -> colors.textWarning
+    TrayMenuRow.Remove -> colors.textError
+    else -> colors.textMain
 }
 
 private fun TrayMenuRow.icon(): ImageVector = when (this) {
