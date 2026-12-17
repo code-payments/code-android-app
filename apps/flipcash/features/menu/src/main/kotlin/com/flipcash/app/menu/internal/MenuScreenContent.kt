@@ -3,45 +3,54 @@ package com.flipcash.app.menu.internal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.bills.ScannableRenderer
 import com.flipcash.app.bills.components.cards.LocalTipCardBaseAlpha
@@ -49,31 +58,29 @@ import com.flipcash.app.bills.components.cards.LocalTipCardColor
 import com.flipcash.app.bills.components.cards.TipCardFlattened
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.bill.Scannable
-import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.navigation.LocalTabBarPadding
+import com.flipcash.app.menu.OwnProfilePhotoBadge
+import com.flipcash.app.menu.OwnProfileVersionCardSlot
+import com.flipcash.app.menu.OwnProfilePhotoBadgeSize
 import com.flipcash.app.menu.internal.MenuScreenViewModel.Event
 import com.flipcash.app.menu.internal.MenuScreenViewModel.ProfileState
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.app.theme.hairline
 import com.flipcash.app.theme.internal.FlipcashDarkColors
-import com.flipcash.app.updates.LocalAppUpdater
 import com.flipcash.core.R as CoreR
-import com.flipcash.features.menu.R
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.common.ui.ContactAvatar
-import com.flipcash.shared.common.ui.profile.FeaturedGroupsSection
 import com.flipcash.shared.common.ui.profile.ProfileActionButton
-import com.flipcash.shared.common.ui.profile.ProfileHeader
-import com.flipcash.shared.common.ui.profile.ProfileTopScrollEdge
-import com.flipcash.shared.common.ui.profile.ProfileStatsCard
-import com.flipcash.shared.common.ui.profile.isCoverUnderBar
-import com.flipcash.shared.common.ui.profile.rememberFeaturedGroupItems
+import com.flipcash.shared.common.ui.settings.SettingsCategorySection
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.ProvideColorScheme
 import com.getcode.theme.SystemBarIcons
+import com.getcode.ui.components.AppBarWithTitle
+import com.getcode.ui.components.TopScrollEdge
 import com.getcode.ui.core.verticalScrollStateGradient
 import com.getcode.ui.theme.CodeScaffold
+import com.getcode.ui.theme.ScaffoldBarPlacement
 import com.getcode.ui.utils.sheetResignmentBehavior
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -85,219 +92,249 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
 /**
- * The "You" tab: the viewer's own profile, in the same layout other people's profiles use. The
- * settings gear floats over the cover's top trailing corner and scrolls away with the page.
+ * You (s3 1.2, 1.4): the viewer's photo, name and handle, Edit Profile and Share Profile, the photo
+ * card, the five Settings categories and the version card. A pushed page with Back, opened from the
+ * Money avatar, a link to your own profile, or the classic shell's You tab.
+ *
+ * @param onBack Back's action; null draws no Back, as the classic shell's You tab does.
  */
 @Composable
-internal fun MenuScreenContent(viewModel: MenuScreenViewModel, onClose: (() -> Unit)? = null) {
+internal fun MenuScreenContent(
+    viewModel: MenuScreenViewModel,
+    onBack: (() -> Unit)?,
+    versionCard: OwnProfileVersionCardSlot,
+) {
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
-    // v2's tab bar is a hoisted overlay drawn ABOVE this content, so reserve its height as bottom
-    // content padding — the list then scrolls clear of the bar instead of running under it. Per-entry
-    // via LocalTabBarPadding, which is only non-zero for tab homes. v1 has no such bar.
-    val bottomInset = LocalTabBarPadding.current.calculateBottomPadding()
+    OwnProfilePage(
+        state = state,
+        dispatch = viewModel::dispatchEvent,
+        onBack = onBack,
+        versionCard = versionCard,
+    )
+}
 
-    // No app bar: the cover is the first thing on the page, and reaches the top of the display. It
-    // is not padded for the status bar, so the gear takes that clearance for itself.
-    // The whole list is the blur source, so the top edge frosts whatever scrolls under it.
+@Composable
+private fun OwnProfilePage(
+    state: MenuScreenViewModel.State,
+    dispatch: (Event) -> Unit,
+    onBack: (() -> Unit)?,
+    versionCard: OwnProfileVersionCardSlot,
+) {
+    val listState = rememberLazyListState()
     val hazeState = rememberHazeState()
-    // Light status bar icons while a cover photo is under them, the page's own past it.
-    val cover = when (val profileState = state.profileState) {
-        ProfileState.Unknown -> null
-        is ProfileState.Unclaimed -> profileState.profile?.coverPicture
-        is ProfileState.Named -> profileState.profile.coverPicture
-    }
-    val overCoverPhoto = cover != null && isCoverUnderBar(listState)
-    SystemBarIcons(lightStatusBarIcons = overCoverPhoto || CodeTheme.colors.isDark, lightNavigationBarIcons = null)
-    CodeScaffold { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+    val density = LocalDensity.current
+    // The classic shell's tab bar is an overlay over its tab homes; a pushed You has none and keeps
+    // clear of the gesture bar instead.
+    val tabBar = LocalTabBarPadding.current.calculateBottomPadding()
+    val navBars = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var pinnedHeight by remember { mutableStateOf(0.dp) }
+    val bottomInset = max(tabBar, navBars) + PageBottomGap + pinnedHeight
+    SystemBarIcons(lightStatusBarIcons = CodeTheme.colors.isDark, lightNavigationBarIcons = null)
+
+    CodeScaffold(
+        barPlacement = ScaffoldBarPlacement.Overlay,
+        topBar = {
+            AppBarWithTitle(
+                onBackIconClicked = onBack,
+                hazeState = hazeState,
+                glassNavigation = true,
+            )
+        },
+    ) { barPadding ->
+        val topPadding = barPadding.calculateTopPadding()
+        Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .hazeSource(hazeState)
-                    // The top edge blurs rather than fades (ProfileTopScrollEdge below); the bottom
-                    // still fades into the tab bar.
                     .verticalScrollStateGradient(scrollState = listState, isLongGradient = true, showAtStart = false)
-                    .sheetResignmentBehavior(listState),
+                    .sheetResignmentBehavior(listState)
+                    .testTag("you-page"),
                 state = listState,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomInset),
+                contentPadding = PaddingValues(top = topPadding, bottom = bottomInset),
             ) {
-                when (val profileState = state.profileState) {
-                    // A named account resolves in a frame or two, and a prompt that flashed at it would
-                    // be a lie. The gear is still there, so Settings is never out of reach.
-                    ProfileState.Unknown -> item(key = "settings_gear") {
-                        SettingsGear(
-                            onClick = { viewModel.dispatchEvent(Event.OpenScreen(AppRoute.Menu.Settings)) },
-                            onClose = onClose,
+                val display = state.display
+                val profile = when (val profileState = state.profileState) {
+                    ProfileState.Unknown -> null
+                    is ProfileState.Unclaimed -> profileState.profile
+                    is ProfileState.Named -> profileState.profile
+                }
+                // Unresolved (D57 proposal): no header yet, so nothing flashes a wrong name; the
+                // Settings rows and version card are there from the first frame.
+                if (display != null) {
+                    item(key = "identity") {
+                        OwnProfileIdentity(
+                            profile = profile,
+                            showsBadge = display.showsBadge,
+                            onAddPhoto = { dispatch(Event.AddPhoto) },
                         )
                     }
-
-                    is ProfileState.Unclaimed -> {
-                        // As on iOS: the header keeps its cover, avatar and Edit Profile, with no Share
-                        // (there is nothing to share yet), and the claim prompt takes the stats' place.
-                        item(key = "profile_header") {
-                            OwnProfileHeader(
-                                profile = profileState.profile,
-                                onEdit = { viewModel.dispatchEvent(Event.OpenScreen(AppRoute.Menu.EditProfile)) },
-                                onShare = null,
-                                onSettings = { viewModel.dispatchEvent(Event.OpenScreen(AppRoute.Menu.Settings)) },
-                                onClose = onClose,
-                            )
-                        }
-                        item(key = "claim_prompt") {
-                            Spacer(Modifier.height(UnclaimedTopSpacing))
-                            UnclaimedTipCardPrompt(
-                                placeholder = profileState.placeholder,
-                                cardWidth = YouCardWidth,
-                                onClaim = { viewModel.dispatchEvent(Event.ClaimTipCard) },
+                    item(key = "actions") {
+                        OwnProfileActions(
+                            editTitle = stringResource(display.editProfileTitle),
+                            onEdit = { dispatch(Event.OpenScreen(AppRoute.Menu.EditProfile)) },
+                            onShare = if (display.showsShare) ({ dispatch(Event.ShareProfile) }) else null,
+                        )
+                    }
+                    if (display.showsPhotoCard) {
+                        item(key = "photo_card") {
+                            OwnProfilePhotoCard(
+                                onAddPhoto = { dispatch(Event.AddPhoto) },
+                                onDismiss = { dispatch(Event.DismissPhotoCard) },
+                                modifier = Modifier
+                                    .padding(horizontal = CodeTheme.dimens.inset)
+                                    .padding(top = CodeTheme.dimens.staticGrid.x3),
                             )
                         }
                     }
-
-                    is ProfileState.Named -> {
-                        item(key = "profile_header") {
-                            OwnProfileHeader(
-                                profile = profileState.profile,
-                                onEdit = { viewModel.dispatchEvent(Event.OpenScreen(AppRoute.Menu.EditProfile)) },
-                                onShare = { viewModel.dispatchEvent(Event.ShareProfile) },
-                                onSettings = { viewModel.dispatchEvent(Event.OpenScreen(AppRoute.Menu.Settings)) },
-                                onClose = onClose,
+                    val unclaimed = state.profileState as? ProfileState.Unclaimed
+                    if (display.showsNamePrompt && unclaimed != null) {
+                        item(key = "claim_prompt") {
+                            Spacer(Modifier.height(CodeTheme.dimens.staticGrid.x6))
+                            UnclaimedTipCardPrompt(
+                                placeholder = unclaimed.placeholder,
+                                cardWidth = YouCardWidth,
+                                onClaim = { dispatch(Event.ClaimTipCard) },
                             )
                         }
-                        item(key = "stats") {
-                            ProfileStatsCard(
-                                modifier = Modifier
-                                    .padding(horizontal = CodeTheme.dimens.inset)
-                                    .padding(top = CodeTheme.dimens.staticGrid.x4),
-                                minimumToChat = state.minimumToChat,
-                                joined = profileState.joined,
-                            )
-                        }
-                        item(key = "featured_groups") {
-                            FeaturedGroupsSection(
-                                modifier = Modifier
-                                    .padding(horizontal = CodeTheme.dimens.inset)
-                                    .padding(top = CodeTheme.dimens.staticGrid.x4),
-                                groups = rememberFeaturedGroupItems(state.featuredGroups),
-                                showWhenEmpty = showFavoritesEmptyState(
-                                    profileState.profile.username,
-                                    state.favoritesReadFor,
-                                ),
-                                showDivider = false,
-                                onOpen = { chatId ->
-                                    viewModel.dispatchEvent(
-                                        Event.OpenScreen(
-                                            AppRoute.Messaging.Chat(
-                                                identifier = ChatIdentifier.ByChatId(chatId),
-                                                openOnProfile = true,
-                                            )
-                                        )
-                                    )
-                                },
-                            )
-                        }
-                        item(key = "bottom_spacer") { Spacer(Modifier.height(CodeTheme.dimens.grid.x4)) }
                     }
                 }
+                item(key = "settings") {
+                    SettingsCategorySection(
+                        onOpen = { dispatch(Event.OpenScreen(it.route)) },
+                        modifier = Modifier.padding(
+                            top = if (display == null) CodeTheme.dimens.staticGrid.x3 else CodeTheme.dimens.staticGrid.x6,
+                        ),
+                    )
+                }
+                item(key = "version_card") {
+                    versionCard(false, hazeState)
+                }
             }
-            ProfileTopScrollEdge(hazeState = hazeState, listState = listState)
+            TopScrollEdge(hazeState = hazeState, listState = listState, height = topPadding)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { pinnedHeight = with(density) { it.height.toDp() } },
+            ) {
+                versionCard(true, hazeState)
+            }
         }
     }
 }
 
-/** The viewer's profile header with the settings gear over the cover's top trailing corner. */
+/** The avatar with its camera badge, then the name and handle, centred (s3 1.2, 1.4). */
 @Composable
-private fun OwnProfileHeader(
+private fun OwnProfileIdentity(
     profile: UserProfile?,
-    onEdit: () -> Unit,
-    onShare: (() -> Unit)?,
-    onSettings: () -> Unit,
-    onClose: (() -> Unit)? = null,
+    showsBadge: Boolean,
+    onAddPhoto: () -> Unit,
 ) {
-    // The header is what scrolls under the gear, so it is the gear's frosting source.
-    val hazeState = rememberHazeState()
-    Box {
-        ProfileHeader(
-            modifier = Modifier.hazeSource(hazeState),
-            cover = profile?.coverPicture,
-            // The viewer's own blobs, so no profile id is needed to authorize re-minting them.
-            access = BlobAccessContext.Owned,
-            avatar = { modifier ->
-                ContactAvatar(
-                    image = profile?.profilePicture,
-                    displayName = profile?.displayName.orEmpty(),
-                    access = BlobAccessContext.Owned,
-                    modifier = modifier,
-                )
-            },
-            title = profile?.displayName?.ifEmpty { null },
-            subtitle = profile?.username?.takeIf { it.isNotEmpty() }?.let { "@$it" },
-            body = profile?.bio?.ifEmpty { null },
-            actions = {
-                if (isProfileComplete(profile)) {
-                    ProfileActionButton(
-                        text = stringResource(R.string.action_editProfile),
-                        onClick = onEdit,
-                    )
-                } else {
-                    ProfileActionButton(
-                        text = stringResource(R.string.action_completeYourProfile),
-                        onClick = onEdit,
-                        contentColor = CodeTheme.colors.textAction,
-                        containerColor = CodeTheme.colors.action,
-                    )
+    val name = profile?.displayName?.takeIf { it.isNotEmpty() }
+    val handle = profile?.username?.takeIf { it.isNotEmpty() }?.let { "@$it" }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = CodeTheme.dimens.inset),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(modifier = Modifier.size(AvatarSize)) {
+            // A photo avatar takes no tap (D51); with no photo the badge is the way in.
+            ContactAvatar(
+                image = profile?.profilePicture,
+                displayName = profile?.displayName.orEmpty(),
+                access = BlobAccessContext.Owned,
+                modifier = Modifier
+                    .size(AvatarSize)
+                    .clip(CircleShape),
+            )
+            if (showsBadge) {
+                val description = stringResource(CoreR.string.action_addProfilePhoto)
+                // A 44dp target round the 36dp badge, which sits 2dp past the avatar's edge.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = BadgeOverhang + BadgeTargetSlack, y = BadgeOverhang + BadgeTargetSlack)
+                        .size(BadgeTarget)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onAddPhoto)
+                        .semantics { contentDescription = description },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    OwnProfilePhotoBadge(OwnProfilePhotoBadgeSize.You)
                 }
-                // Only a named profile has something to share.
-                if (onShare != null) {
-                    ProfileActionButton(
-                        icon = ImageVector.vectorResource(R.drawable.ic_central_share_os),
-                        contentDescription = stringResource(R.string.action_share),
-                        onClick = onShare,
-                    )
-                }
-            },
-        )
-        // Over a cover photo the gear draws light-on-dark in either appearance; over the grey
-        // placeholder it keeps the page's.
-        val gearScheme = if (profile?.coverPicture != null) FlipcashDarkColors else CodeTheme.colors
-        ProvideColorScheme(gearScheme) {
-            SettingsGear(
-                modifier = Modifier.align(Alignment.TopEnd),
-                onClick = onSettings,
-                hazeState = hazeState,
-                onClose = onClose,
+            }
+        }
+        if (name != null) {
+            Text(
+                modifier = Modifier.padding(top = NameGap),
+                text = name,
+                style = CodeTheme.typography.displaySmall,
+                color = CodeTheme.colors.textMain,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (handle != null) {
+            Text(
+                modifier = Modifier.padding(top = if (name != null) HandleGap else NameGap),
+                text = handle,
+                style = CodeTheme.typography.textMedium,
+                color = CodeTheme.colors.textSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
-/**
- * The settings gear, clear of the status bar. Over the cover it frosts the picture behind it
- * ([hazeState]); with no cover to frost (an account still loading or unnamed) it falls back to the
- * flat translucent fill.
- */
+/** Edit Profile and Share Profile, equal width; a no-name account has only Edit Profile. */
 @Composable
-private fun SettingsGear(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    hazeState: HazeState? = null,
-    onClose: (() -> Unit)? = null,
+private fun OwnProfileActions(
+    editTitle: String,
+    onEdit: () -> Unit,
+    onShare: (() -> Unit)?,
 ) {
-    // Any confirmed newer store build, whatever its priority; gone once the user is on it. The
-    // controller never offers one on debug or internal builds, so those never get the dot.
-    val updateAvailable by LocalAppUpdater.current.optionalUpdate.collectAsStateWithLifecycle()
-    ProfileBarButton(
-        showDot = updateAvailable != null,
-        icon = R.drawable.ic_central_settings_gear_2,
-        iconSize = 24.dp,
-        contentDescription = stringResource(CoreR.string.title_settings),
-        onClick = onClick,
-        modifier = modifier,
-        hazeState = hazeState,
-        testTag = "you-settings",
-        onClose = onClose,
-    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = CodeTheme.dimens.inset)
+            .padding(top = CodeTheme.dimens.staticGrid.x9),
+        horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.staticGrid.x3),
+    ) {
+        ProfileActionButton(
+            text = editTitle,
+            onClick = onEdit,
+            modifier = Modifier.weight(1f).testTag("you-edit-profile"),
+        )
+        if (onShare != null) {
+            ProfileActionButton(
+                text = stringResource(CoreR.string.action_youShareProfile),
+                onClick = onShare,
+                modifier = Modifier.weight(1f).testTag("you-share"),
+            )
+        }
+    }
 }
+
+/** You's avatar (s3 1.2: 112). */
+private val AvatarSize = 112.dp
+
+/** The badge's touch target, and how far its 36dp disc reaches past the avatar's edge (iOS 2). */
+private val BadgeTarget = 44.dp
+private val BadgeOverhang = 2.dp
+private val BadgeTargetSlack = (BadgeTarget - OwnProfilePhotoBadgeSize.You.disc) / 2
+
+/** Avatar to name (iOS 14), and name to handle (iOS 2). The theme has neither step. */
+private val NameGap = 14.dp
+private val HandleGap = 2.dp
+
+/** Below the version card, over the gesture bar (iOS 24). */
+private val PageBottomGap: Dp
+    @Composable get() = CodeTheme.dimens.staticGrid.x6
 
 /**
  * The resting card's width (node 9278:7301: 241.636), kept as the fraction of a 402-wide display it

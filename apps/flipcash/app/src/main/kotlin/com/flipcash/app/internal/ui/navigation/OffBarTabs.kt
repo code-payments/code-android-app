@@ -34,10 +34,10 @@ internal class OffBarTabs(private val navigator: CodeNavigator) {
     /**
      * Notes [backStack]'s Group Money bar tab, whatever shell is drawn, so turning the shell on from
      * You closes back to the tab the person was on. Leaving the tabs altogether (signing out)
-     * forgets it.
+     * forgets it; You opened as the whole stack by a link to your own profile has not left them.
      */
     fun track(backStack: List<NavKey>) {
-        if (backStack.none { it is AppRoute.Tabs }) {
+        if (backStack.none { it is AppRoute.Tabs || it is AppRoute.Menu.OwnProfile }) {
             lastBarTab = NavBarButton.Chats
             return
         }
@@ -72,6 +72,17 @@ internal class OffBarTabs(private val navigator: CodeNavigator) {
     @Composable
     fun closeFor(route: AppRoute.Tabs): (() -> Unit)? {
         if (LocalNavBarShell.current.isTabHome(route)) return null
+        BackHandler(enabled = takesSystemBack) { close() }
+        return ::close
+    }
+
+    /**
+     * The Back for a page pushed over the tabs, such as You ([AppRoute.Menu.OwnProfile]), under any
+     * shell. Pushed from the Money avatar it pops; when a link made it the whole stack it swaps in
+     * [lastBarTab], and system back does the same instead of leaving the app.
+     */
+    @Composable
+    fun closeForPushed(): () -> Unit {
         BackHandler(enabled = takesSystemBack) { close() }
         return ::close
     }

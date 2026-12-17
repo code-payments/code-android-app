@@ -12,12 +12,9 @@ import com.flipcash.app.core.bill.Scannable
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.services.user.AuthState
 import com.flipcash.services.models.UserProfile
-import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.user.UserManager
-import com.flipcash.shared.payments.TipPaymentDelegate
 import com.flipcash.shared.tipping.TippingCoordinator
 import com.flipcash.libs.coroutines.DispatcherProvider
-import com.flipcash.shared.chat.FeaturedGroupsStore
 import com.flipcash.shared.common.ui.profile.joinedLabel
 import com.getcode.opencode.model.core.ID
 import com.getcode.view.BaseViewModel
@@ -25,8 +22,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -42,8 +38,7 @@ internal class MenuScreenViewModel @Inject constructor(
     analytics: FlipcashAnalytics,
     private val tippingCoordinator: TippingCoordinator,
     private val tipCodePreviewCache: TipCodePreviewCache,
-    private val featuredGroupsStore: FeaturedGroupsStore,
-    tipPayments: TipPaymentDelegate,
+    private val photoCardStore: OwnProfilePhotoCardStore,
 ) :
     BaseViewModel<MenuScreenViewModel.State, MenuScreenViewModel.Event>(
         initialState = State(),
@@ -53,15 +48,25 @@ internal class MenuScreenViewModel @Inject constructor(
     data class State(
         // What the header draws: nothing yet, the claim prompt, or the viewer's own profile.
         val profileState: ProfileState = ProfileState.Unknown,
-        // What another user must send to open a chat with the viewer, formatted. Null until it
-        // resolves, which the stats card draws as a dash.
-        val minimumToChat: String? = null,
-        // The viewer's own featured groups, in profile order. Empty until the first read lands.
-        val featuredGroups: List<ChatMetadata> = emptyList(),
-        // The username the featured-groups read last succeeded for. Compared with the live username
-        // by [showFavoritesEmptyState], so a changed handle is unread until its own read lands.
-        val favoritesReadFor: String? = null,
-    )
+        // Whether the signed-in account dismissed the "Add a Profile Photo" card on this device.
+        val photoCardDismissed: Boolean = false,
+    ) {
+        /** What You draws, once the profile has resolved; null while it is [ProfileState.Unknown]. */
+        val display: OwnProfileDisplay?
+            get() = when (profileState) {
+                ProfileState.Unknown -> null
+                is ProfileState.Unclaimed -> OwnProfileDisplay(
+                    hasDisplayName = false,
+                    hasPhoto = profileState.profile?.profilePicture != null,
+                    photoCardDismissed = photoCardDismissed,
+                )
+                is ProfileState.Named -> OwnProfileDisplay(
+                    hasDisplayName = true,
+                    hasPhoto = profileState.profile.profilePicture != null,
+                    photoCardDismissed = photoCardDismissed,
+                )
+            }
+    }
 
     /**
      * What the "You" tab has to draw at the top of the page.
@@ -100,9 +105,13 @@ internal class MenuScreenViewModel @Inject constructor(
         data class OpenScreen(val screen: AppRoute) : Event
 
         data class OnProfileStateChanged(val profileState: ProfileState) : Event
-        data class OnMinimumToChatChanged(val minimumToChat: String?) : Event
-        data class OnFeaturedGroupsChanged(val groups: List<ChatMetadata>) : Event
-        data class OnFavoritesRead(val username: String, val groups: List<ChatMetadata>) : Event
+        data class OnPhotoCardDismissedChanged(val dismissed: Boolean) : Event
+
+        /** The camera badge or the photo card: opens the photo step of the profile editor. */
+        data object AddPhoto : Event
+
+        /** The photo card's close: hides it for this account on this device. */
+        data object DismissPhotoCard : Event
 
         /** The claim prompt's CTA — collect a display name so the account gets a real card. */
         data object ClaimTipCard : Event
@@ -153,32 +162,35 @@ internal class MenuScreenViewModel @Inject constructor(
             }
             .launchIn(viewModelScope)
 
-        // The fee is a Flow because it moves with the exchange rate and the region minimum, and it
-        // follows the profile because the viewer's own fee setting is part of the answer.
-        userManager.state
-            .filter { it.authState is AuthState.Ready }
-            .map { it.userProfile }
+        // The card's dismissal is per account, so it follows the signed-in account as well as the store.
+        combine(
+            userManager.state.map { it.accountId?.takeIf { id -> id.isNotEmpty() } }.distinctUntilChanged(),
+            photoCardStore.dismissedAccounts,
+        ) { accountId, dismissed ->
+            accountId != null && OwnProfilePhotoCardStore.accountKey(accountId) in dismissed
+        }
             .distinctUntilChanged()
-            .flatMapLatest { tipPayments.startChattingFee(it) }
-            .map { it?.formatted() }
-            .distinctUntilChanged()
-            .onEach { dispatchEvent(Event.OnMinimumToChatChanged(it)) }
+            .onEach { dispatchEvent(Event.OnPhotoCardDismissedChanged(it)) }
             .launchIn(viewModelScope)
 
-        // The featured groups are held for the session, so a save in the picker reaches this tab
-        // without a read. The read here is for the first look and for a handle that changes.
-        featuredGroupsStore.groups
-            .onEach { dispatchEvent(Event.OnFeaturedGroupsChanged(it)) }
+        eventFlow
+            .filterIsInstance<Event.DismissPhotoCard>()
+            .onEach {
+                userManager.accountId?.let { photoCardStore.dismiss(OwnProfilePhotoCardStore.accountKey(it)) }
+            }
             .launchIn(viewModelScope)
 
-        userManager.state
-            .filter { it.authState is AuthState.Ready }
-            .map { it.userProfile?.username }
-            .filterNotNull()
-            .filter { it.isNotEmpty() }
-            .distinctUntilChanged()
-            .onEach { username ->
-                if (featuredGroupsStore.load(username)) dispatchEvent(Event.OnFavoritesRead(username, featuredGroupsStore.groups.value))
+        eventFlow
+            .filterIsInstance<Event.AddPhoto>()
+            .onEach {
+                dispatchEvent(
+                    Event.OpenScreen(
+                        AppRoute.UpdateUserProfile(
+                            origin = AppRoute.Menu.OwnProfile,
+                            steps = listOf(UpdateProfileStep.Photo),
+                        )
+                    )
+                )
             }
             .launchIn(viewModelScope)
 
@@ -211,19 +223,13 @@ internal class MenuScreenViewModel @Inject constructor(
                     state.copy(profileState = event.profileState)
                 }
 
-                is Event.OnMinimumToChatChanged -> { state ->
-                    state.copy(minimumToChat = event.minimumToChat)
-                }
-
-                is Event.OnFeaturedGroupsChanged -> { state ->
-                    state.copy(featuredGroups = event.groups)
-                }
-
-                is Event.OnFavoritesRead -> { state ->
-                    state.copy(favoritesReadFor = event.username, featuredGroups = event.groups)
+                is Event.OnPhotoCardDismissedChanged -> { state ->
+                    state.copy(photoCardDismissed = event.dismissed)
                 }
 
                 is Event.PresentDepositOptions,
+                Event.AddPhoto,
+                Event.DismissPhotoCard,
                 Event.ClaimTipCard,
                 Event.ShareProfile,
                 is Event.OpenScreen -> { state -> state }
@@ -250,22 +256,3 @@ internal fun shareProfileRoute(
         directChatId = null,
     )
 }
-
-/**
- * Whether the own profile's featured-groups section may draw its "None yet" empty state. With no
- * username there is nothing to read, so it may at once; otherwise only once a read for that
- * username has succeeded, so an account that has favorites never flashes the empty state while the
- * read is in flight or after it fails.
- */
-internal fun showFavoritesEmptyState(username: String?, favoritesReadFor: String?): Boolean =
-    username.isNullOrEmpty() || favoritesReadFor == username
-
-/**
- * Whether the profile is complete: a profile photo, a cover photo and a non-blank bio. Username,
- * minimum-to-chat and favorite chats do not count.
- */
-internal fun isProfileComplete(profile: UserProfile?): Boolean =
-    profile != null &&
-        profile.profilePicture != null &&
-        profile.coverPicture != null &&
-        profile.bio.isNotBlank()

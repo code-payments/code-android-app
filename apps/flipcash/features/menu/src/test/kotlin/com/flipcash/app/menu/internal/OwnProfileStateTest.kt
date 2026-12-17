@@ -1,6 +1,7 @@
 package com.flipcash.app.menu.internal
 
 import com.flipcash.app.core.AppRoute
+import com.flipcash.features.menu.R
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.MediaItem
 import kotlin.test.Test
@@ -12,15 +13,6 @@ import kotlin.test.assertTrue
 class OwnProfileStateTest {
 
     private val reduce = MenuScreenViewModel.updateStateForEvent
-
-    @Test
-    fun `the resolved fee lands in state and clears when it goes away`() {
-        val withFee = reduce(MenuScreenViewModel.Event.OnMinimumToChatChanged("$1.25"))(MenuScreenViewModel.State())
-        assertEquals("$1.25", withFee.minimumToChat)
-
-        val cleared = reduce(MenuScreenViewModel.Event.OnMinimumToChatChanged(null))(withFee)
-        assertNull(cleared.minimumToChat)
-    }
 
     @Test
     fun `a named profile carries its joined label`() {
@@ -52,44 +44,61 @@ class OwnProfileStateTest {
 
     private val photo = MediaItem(renditions = emptyList())
 
-    private fun profile(
-        profilePicture: MediaItem? = null,
-        coverPicture: MediaItem? = null,
-        bio: String = "",
-    ) = UserProfile.Empty.copy(profilePicture = profilePicture, coverPicture = coverPicture, bio = bio)
+    private fun named(picture: MediaItem? = null) = MenuScreenViewModel.ProfileState.Named(
+        UserProfile.Empty.copy(displayName = "Ada", username = "ada", profilePicture = picture),
+        joined = null,
+    )
+
+    private fun stateFor(
+        profileState: MenuScreenViewModel.ProfileState,
+        dismissed: Boolean = false,
+    ) = MenuScreenViewModel.State(profileState = profileState, photoCardDismissed = dismissed)
 
     @Test
-    fun `a profile missing any of photo, cover or bio is incomplete`() {
-        assertFalse(isProfileComplete(profile()))
-        assertFalse(isProfileComplete(profile(photo, photo, bio = "")))
-        assertFalse(isProfileComplete(profile(photo, photo, bio = "   ")))
-        assertFalse(isProfileComplete(profile(photo, null, bio = "hi")))
-        assertFalse(isProfileComplete(profile(null, photo, bio = "hi")))
-        assertFalse(isProfileComplete(null))
+    fun `nothing resolves into a display until the profile does`() {
+        assertNull(stateFor(MenuScreenViewModel.ProfileState.Unknown).display)
     }
 
     @Test
-    fun `photo, cover and bio complete the profile without a username`() {
-        assertTrue(isProfileComplete(profile(photo, photo, bio = "hi").copy(username = "")))
+    fun `Edit Profile keeps its title whether or not the profile is complete`() {
+        assertEquals(R.string.action_editProfile, stateFor(named()).display!!.editProfileTitle)
+        assertEquals(R.string.action_editProfile, stateFor(named(photo)).display!!.editProfileTitle)
     }
 
     @Test
-    fun `the empty state waits for a successful read when a username is set`() {
-        assertFalse(showFavoritesEmptyState("ada", favoritesReadFor = null))
-        assertFalse(showFavoritesEmptyState("ada", favoritesReadFor = "old_handle"))
-        assertTrue(showFavoritesEmptyState("ada", favoritesReadFor = "ada"))
+    fun `a no-name account gets the claim prompt and no Share`() {
+        val display = stateFor(MenuScreenViewModel.ProfileState.Unclaimed(placeholder = null)).display!!
+        assertTrue(display.showsNamePrompt)
+        assertFalse(display.showsShare)
+        assertFalse(display.showsPhotoCard)
+        assertTrue(display.showsBadge)
     }
 
     @Test
-    fun `the empty state draws at once when there is no username to read`() {
-        assertTrue(showFavoritesEmptyState(null, favoritesReadFor = null))
-        assertTrue(showFavoritesEmptyState("", favoritesReadFor = null))
+    fun `the badge marks an account without a photo and goes once it has one`() {
+        assertTrue(stateFor(named()).display!!.showsBadge)
+        assertFalse(stateFor(named(photo)).display!!.showsBadge)
     }
 
     @Test
-    fun `a successful favorites read lands in state`() {
-        val state = reduce(MenuScreenViewModel.Event.OnFavoritesRead("ada", emptyList()))(MenuScreenViewModel.State())
-        assertEquals("ada", state.favoritesReadFor)
-        assertEquals(emptyList(), state.featuredGroups)
+    fun `the photo card asks a named account without a photo until dismissed`() {
+        assertTrue(stateFor(named()).display!!.showsPhotoCard)
+        assertFalse(stateFor(named(), dismissed = true).display!!.showsPhotoCard)
+        assertFalse(stateFor(named(photo)).display!!.showsPhotoCard)
+    }
+
+    @Test
+    fun `a named account gets Share and no claim prompt`() {
+        val display = stateFor(named()).display!!
+        assertTrue(display.showsShare)
+        assertFalse(display.showsNamePrompt)
+    }
+
+    @Test
+    fun `the dismissal lands in state`() {
+        val state = reduce(MenuScreenViewModel.Event.OnPhotoCardDismissedChanged(true))(MenuScreenViewModel.State())
+        assertTrue(state.photoCardDismissed)
+        val back = reduce(MenuScreenViewModel.Event.OnPhotoCardDismissedChanged(false))(state)
+        assertFalse(back.photoCardDismissed)
     }
 }

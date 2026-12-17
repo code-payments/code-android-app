@@ -30,6 +30,7 @@ import com.flipcash.app.cash.CashScreen
 import com.flipcash.app.contact.verification.VerificationFlowScreen
 import com.flipcash.app.currencycreator.CurrencyCreatorFlowScreen
 import com.flipcash.app.internal.ui.MoneyProfileAvatar
+import com.flipcash.app.internal.ui.MoneyProfileBadge
 import com.flipcash.app.internal.ui.SearchMorph
 import com.flipcash.app.internal.ui.SearchOriginTabButton
 import com.flipcash.app.internal.ui.youTabLongClick
@@ -77,6 +78,11 @@ import com.flipcash.app.myaccount.BlocklistScreen
 import com.flipcash.app.myaccount.UserProfileScreen
 import com.flipcash.app.myaccount.EditProfileScreen
 import com.flipcash.app.myaccount.SettingsScreen
+import com.flipcash.app.myaccount.OwnProfileVersionCard
+import com.flipcash.app.myaccount.SettingsAccountScreen
+import com.flipcash.app.myaccount.SettingsAdvancedScreen
+import com.flipcash.app.myaccount.SettingsHelpScreen
+import com.flipcash.app.myaccount.SettingsPrivacyScreen
 import com.flipcash.app.myaccount.TrustedWebsitesScreen
 import com.flipcash.app.scanner.ScannerScreen
 import com.flipcash.app.shareapp.ShareAppScreen
@@ -149,6 +155,7 @@ internal fun appEntryProvider(
             WalletScreen(
                 money = true,
                 profileAvatar = { MoneyProfileAvatar(Modifier.fillMaxSize()) },
+                profileBadge = { MoneyProfileBadge() },
                 // The shell has no You tab, so the avatar that opens You takes its long press too.
                 onProfileLongClick = youTabLongClick(canSwitchAccounts(), navigator),
             )
@@ -156,7 +163,19 @@ internal fun appEntryProvider(
     }
     annotatedEntry<AppRoute.Tabs.Chats> { ChatsScreen() }
     annotatedEntry<AppRoute.Tabs.Menu> {
-        MenuScreen(onClose = offBarTabs?.closeFor(AppRoute.Tabs.Menu))
+        MenuScreen(
+            onClose = offBarTabs?.closeFor(AppRoute.Tabs.Menu),
+            versionCard = { pinned, haze -> OwnProfileVersionCard(pinnedSlot = pinned, hazeState = haze) },
+        )
+    }
+    // You pushed over Money (the Money avatar, or a link to your own profile). Back pops to what
+    // opened it; opened as the whole stack, it closes to the last bar tab.
+    annotatedEntry<AppRoute.Menu.OwnProfile> {
+        val navigator = LocalCodeNavigator.current
+        MenuScreen(
+            onClose = offBarTabs?.closeForPushed() ?: { navigator.pop() },
+            versionCard = { pinned, haze -> OwnProfileVersionCard(pinnedSlot = pinned, hazeState = haze) },
+        )
     }
 
     // Sheets (inner content — wrapped in Main.Sheet by navigateTo())
@@ -257,6 +276,12 @@ internal fun appEntryProvider(
     annotatedEntry<AppRoute.Menu.DesignPlayground> { DesignPlaygroundScreen() }
     annotatedEntry<AppRoute.Menu.UserProfile> { UserProfileScreen() }
     annotatedEntry<AppRoute.Menu.Settings> { SettingsScreen() }
+    // You's five Settings categories.
+    annotatedEntry<AppRoute.Menu.SettingsAccount> { SettingsAccountScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsPrivacy> { SettingsPrivacyScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsNotifications> { NotificationStatusScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsHelp> { SettingsHelpScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsAdvanced> { SettingsAdvancedScreen() }
     annotatedEntry<AppRoute.Menu.EditProfile> { EditProfileScreen() }
     annotatedEntry<AppRoute.Menu.ProfileCard> { key -> ProfileCardScreen(key) }
     annotatedEntry<AppRoute.Menu.GroupCard> { key -> GroupCardScreen(key) }

@@ -68,6 +68,8 @@ import com.flipcash.app.core.ui.rememberNavigationBarState
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.featureflags.LocalFeatureFlags
 import com.flipcash.app.session.LocalSessionController
+import com.flipcash.app.menu.OwnProfilePhotoBadge
+import com.flipcash.app.menu.OwnProfilePhotoBadgeSize
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.user.AuthState
@@ -494,6 +496,19 @@ internal fun MoneyProfileAvatar(modifier: Modifier = Modifier) {
         )
     } else {
         ContactAvatar(photoUri = null, displayName = displayName, modifier = modifier)
+    }
+}
+
+/**
+ * The camera badge on the Money avatar while the signed-in profile has no photo. Nothing before
+ * auth is Ready, so it never flashes on an account that has one.
+ */
+@Composable
+internal fun MoneyProfileBadge() {
+    val profile by rememberReadyProfile()
+    val ready = profile ?: return
+    if (ready.profilePicture == null) {
+        OwnProfilePhotoBadge(OwnProfilePhotoBadgeSize.Money)
     }
 }
 
