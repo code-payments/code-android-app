@@ -426,6 +426,9 @@ internal fun UserControlBottomBar(
                             Row {
                                 SendCashButton(
                                     state = state,
+                                    // Same button as an ordinary DM, held disabled until the chat (and
+                                    // so a payer) exists, so a pending DM composer lays out identically.
+                                    enabled = state.pending == null,
                                     onClick = {
                                         keyboard.hideIfVisible {
                                             dispatch(ChatViewModel.Event.OnSendCash)
@@ -470,8 +473,7 @@ internal fun UserControlBottomBar(
                                     rim = null,
                                     textStyle = ChatStyle.body,
                                     outside = if (state.editing != null) cancelEdit else null,
-                                    // No payer exists until the chat does, so a pending DM has no cash button.
-                                    trailingOutside = if (state.editing == null && state.pending == null) sendCash else null,
+                                    trailingOutside = if (state.editing == null) sendCash else null,
                                     focusRequester = focusRequester,
                                     hint = stringResource(
                                         if (state.replyingTo != null) R.string.hint_chatReply
@@ -480,7 +482,9 @@ internal fun UserControlBottomBar(
                                     state = state.chatInputState,
                                     hasAttachments = chips.isNotEmpty(),
                                     sendEnabled = !state.hasFailedPhoto,
-                                    leading = if (state.editing == null && state.chatId != null) {
+                                    // A pending DM draws the same "+" so the composer matches an ordinary
+                                    // DM, but it stays disabled: attachments need a chat to land in.
+                                    leading = if (state.editing == null && (state.chatId != null || state.pending != null)) {
                                         {
                                             Box {
                                                 Box(
@@ -492,14 +496,14 @@ internal fun UserControlBottomBar(
                                                         .onGloballyPositioned { plusCoordinates = it }
                                                         .graphicsLayer {
                                                             val p = plusPresence.value
-                                                            alpha = p.coerceIn(0f, 1f)
+                                                            alpha = p.coerceIn(0f, 1f) * if (state.pending == null) 1f else PendingAccessoryAlpha
                                                             val scale = lerp(ChatAnimations.reactionEnterScale, 1f, p)
                                                             scaleX = scale
                                                             scaleY = scale
                                                         }
                                                         .clip(CircleShape)
                                                         .background(CodeTheme.colors.fillSubtle, CircleShape)
-                                                        .clickable {
+                                                        .clickable(enabled = state.pending == null) {
                                                             attachPhase = if (attachPhase == AttachPhase.Menu) {
                                                                 AttachPhase.Collapsed
                                                             } else {
