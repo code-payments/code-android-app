@@ -10,6 +10,7 @@ import androidx.navigation3.runtime.NavKey
 import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
+import com.flipcash.services.models.chat.ChatId
 import com.getcode.navigation.NavMetadataKeys
 import org.junit.Rule
 import org.junit.Test
@@ -19,7 +20,7 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 
 /**
- * Invite People wraps its content in both shells, as the sheet did before Group Money: its two chat
+ * Invite People wraps its content in both shells, as the sheet did before Group Money: its chat
  * steps are wrap-content sheets by type, and the chat flow's entries keep that under Group Money.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -30,6 +31,8 @@ class ChatFlowInvitePeopleSheetTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private val invitePeopleSteps = listOf(
+        ChatStep.GroupInfoInvite(ChatId(ByteArray(16)), isCreator = true),
+        ChatStep.GroupInfoInvite(ChatId(ByteArray(16)), isCreator = false),
         ChatStep.InviteToGroup,
         ChatStep.ShareInviteLink(),
         ChatStep.ShareInviteLink("0a0b"),
@@ -51,7 +54,7 @@ class ChatFlowInvitePeopleSheetTest {
     }
 
     @Test
-    fun `group money presents both invite people steps as wrap-content sheets`() {
+    fun `group money presents all invite people steps as wrap-content sheets`() {
         val entries = entriesUnder(NavBarShell.GroupMoney)
         invitePeopleSteps.forEach { step ->
             val metadata = entries(step).metadata

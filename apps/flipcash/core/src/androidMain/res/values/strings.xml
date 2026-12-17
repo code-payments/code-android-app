@@ -1619,6 +1619,7 @@
          calls the same thing a Group everywhere else (see hint_groupName). -->
     <string name="title_editGroup">Edit Group</string>
     <string name="label_editGroupName">Group name</string>
+    <string name="label_editJoinedGroupName">Name</string>
     <string name="placeholder_editGroupName">Add a name</string>
     <string name="label_editGroupDescription">Description</string>
     <string name="placeholder_editGroupDescription">Add a description</string>
@@ -1953,6 +1954,12 @@
     <string name="action_editProfile">Edit Profile</string>
     <string name="action_completeYourProfile">Complete Your Profile</string>
     <string name="action_changePhoto">Change photo</string>
+    <string name="action_changePhotoTitle">Change Photo</string>
+    <string name="action_addPhoto">Add Photo</string>
+    <string name="label_you">You</string>
+    <string name="label_muteUntilShort">Until %1$s</string>
+    <string name="title_reportGroup">Report Group</string>
+    <string name="prompt_description_leavePrivateGroup">You’ll lose access to the conversation. To rejoin, you’ll need to request again and wait for the host to approve</string>
     <string name="action_addProfilePhoto">Add profile photo</string>
     <string name="label_editProfileName">Name</string>
     <string name="placeholder_editProfileName">Add a name</string>

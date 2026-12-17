@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
@@ -31,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -123,6 +124,8 @@ private val LinkCardPadding = 20.dp
 private val LinkCardSpacing = 12.dp
 private val LinkPillHeight = 48.dp
 private val LinkPillInset = 16.dp
+private val LinkPillVerticalPadding = 5.dp
+private val LinkCaptionGap = 2.dp
 
 private const val LinkPlaceholderFraction = 0.7f
 private val LinkPlaceholderHeight = 12.dp
@@ -167,7 +170,11 @@ private fun ApproveCrossfade(
     ) { content(it) }
 }
 
-/** The pill, Share Link, and the caption: how many joined and when it ends, or that people ask. */
+/**
+ * The pill, then Share Link. The pill holds the link and its caption (how many joined and when it
+ * ends, or that people ask): the caption arrives with the link, and inside the pill's minimum height
+ * it doesn't grow the sheet. A caption that wraps, or larger text, still grows the pill.
+ */
 @Composable
 private fun LinkCard(
     state: InviteHostSheetViewModel.State,
@@ -183,26 +190,40 @@ private fun LinkCard(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         LinkPillFrame(
-            modifier = Modifier.height(LinkPillHeight),
+            modifier = Modifier.heightIn(min = LinkPillHeight),
             color = LinkPillColor,
-            shape = CircleShape,
+            shape = RoundedCornerShape(LinkPillHeight / 2),
             horizontalPadding = LinkPillInset,
-            verticalPadding = 0.dp,
+            verticalPadding = LinkPillVerticalPadding,
         ) {
             ApproveCrossfade(
                 approve = state.approve,
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart,
             ) { approve ->
-                when {
-                    approve -> state.plainUrl?.let { PillText(plainLinkText(it)) }
-                    // The whole link, left to PillText to cut in the middle so the token's end shows.
-                    invite is InviteLinkState.Ready -> PillText(plainLinkText(invite.url))
-                    invite == InviteLinkState.Loading ->
-                        CodeCircularProgressIndicator(modifier = Modifier.size(CodeTheme.dimens.staticGrid.x6 / 2))
-                    // No link yet, or the last one revoked: a placeholder the next tap fills. It
-                    // shimmers while that tap makes the link.
-                    else -> LinkPlaceholder(shimmering = invite == InviteLinkState.Creating)
+                Column(verticalArrangement = Arrangement.spacedBy(LinkCaptionGap)) {
+                    when {
+                        approve -> state.plainUrl?.let { PillText(plainLinkText(it)) }
+                        // The whole link, left to PillText to cut in the middle so the token's end shows.
+                        invite is InviteLinkState.Ready -> PillText(plainLinkText(invite.url))
+                        invite == InviteLinkState.Loading ->
+                            CodeCircularProgressIndicator(modifier = Modifier.size(CodeTheme.dimens.staticGrid.x6 / 2))
+                        // No link yet, or the last one revoked: a placeholder the next tap fills. It
+                        // shimmers while that tap makes the link.
+                        else -> LinkPlaceholder(shimmering = invite == InviteLinkState.Creating)
+                    }
+                    val caption = when {
+                        approve -> stringResource(R.string.label_joinLinkAsksToJoin)
+                        invite is InviteLinkState.Ready -> stringResource(
+                            R.string.label_inviteJoinedThenEnds,
+                            JoinedCount(invite.useCount, invite.maxUses).label(),
+                            (invite.expiresAt?.let(LinkStatus::Expires) ?: LinkStatus.NeverExpires).label(),
+                        )
+                        else -> null
+                    }
+                    if (caption != null) {
+                        Text(text = caption, style = cardNoteStyle(), color = CardNoteColor)
+                    }
                 }
             }
         }
@@ -215,27 +236,6 @@ private fun LinkCard(
             enabled = !state.creating && !state.success,
             onClick = onShare,
         )
-        // The spacing above the caption goes with it, so a card with no caption ends at the button.
-        ApproveCrossfade(approve = state.approve, modifier = Modifier.fillMaxWidth()) { approve ->
-            val caption = when {
-                approve -> stringResource(R.string.label_joinLinkAsksToJoin)
-                invite is InviteLinkState.Ready -> stringResource(
-                    R.string.label_inviteJoinedThenEnds,
-                    JoinedCount(invite.useCount, invite.maxUses).label(),
-                    (invite.expiresAt?.let(LinkStatus::Expires) ?: LinkStatus.NeverExpires).label(),
-                )
-                else -> null
-            }
-            if (caption != null) {
-                Text(
-                    modifier = Modifier.fillMaxWidth().padding(top = LinkCardSpacing),
-                    text = caption,
-                    style = cardNoteStyle(),
-                    color = CardNoteColor,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
     }
 }
 

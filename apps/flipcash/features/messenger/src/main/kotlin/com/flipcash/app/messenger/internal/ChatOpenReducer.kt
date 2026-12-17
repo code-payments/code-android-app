@@ -95,7 +95,7 @@ internal fun reduceChatOpen(event: Event): (State) -> State =
         is Event.GateFundingTapped,
         Event.GroupInfoOpened,
         Event.InviteCardFollowed,
-        Event.LeaveChat, Event.GroupProfileOpened,
+        Event.LeaveChat, Event.LeavePrivateGroup, Event.GroupProfileOpened,
         Event.RequestToJoin, Event.CancelJoinRequest,
         Event.JoinRequestsOpened, is Event.ApproveJoinRequest, is Event.DenyJoinRequest -> { state -> state }
         is Event.OnJoinRequestsResolved -> { state ->
@@ -118,6 +118,12 @@ internal fun reduceChatOpen(event: Event): (State) -> State =
         is Event.OnRuleTokensResolved -> { state -> state.copy(ruleTokens = event.tokens) }
         Event.LeaveConfirmed -> { state -> state.copy(leaving = true) }
         Event.LeftChat, Event.LeaveFailed -> { state -> state.copy(leaving = false) }
+        Event.PrivateLeaveConfirmed -> { state ->
+            state.copy(privateLeave = state.privateLeave ?: PrivateLeave.Pending)
+        }
+        is Event.PrivateLeaveResolved -> { state ->
+            state.copy(privateLeave = if (event.succeeded) PrivateLeave.Succeeded else null)
+        }
         Event.ChatNotFound -> { state -> state.copy(chatNotFound = true) }
         is Event.OnTipUserResolved -> { state ->
             // A device contact, once matched, wins over the server profile (it carries the

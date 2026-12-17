@@ -1,5 +1,8 @@
 package com.flipcash.app.menu.internal
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flipcash.analytics.GroupInviteMethod
@@ -21,13 +24,14 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
  * A group's scan card: a link as a QR, exportable as an image. The link is the one the Invite
  * People sheet beneath was opened for, handed over in memory through [GroupCardLinks] because the
- * route is saved and an invite link is a key. With nothing handed over (a card restored after
- * process death) it is the plain link [Linkify.groupChatInvite] builds.
+ * route is saved and an invite link is a key. A Group Info card must have its live handoff,
+ * even after process death. Other entry points keep their plain-link fallback.
  */
 @HiltViewModel(assistedFactory = GroupCardViewModel.Factory::class)
 internal class GroupCardViewModel @AssistedInject constructor(
@@ -39,18 +43,29 @@ internal class GroupCardViewModel @AssistedInject constructor(
     links: GroupCardLinks,
 ) : ViewModel() {
 
-    private val link: GroupCardLinks.Link? = links.cardLink(group.chatId, Linkify.groupChatInvite(group.chatId))
+    private var link by mutableStateOf(
+        if (group.fromGroupInfo) {
+            links.take(group.chatId)?.takeIf { it.access?.canUse?.invoke() == true }
+        } else {
+            links.cardLink(group.chatId, Linkify.groupChatInvite(group.chatId))
+        }
+    )
 
-    /** The invite link this card encodes, for the lines under the QR; null for the plain link. */
-    val inviteLink: GroupCardLinks.Link? = link?.takeIf { it.isInvite }
+    private val encoded = link?.let { runCatching { QrMatrix.encodeGroupCard(it.url) }.getOrNull() }
 
-    /** Null only for a plain link from an id with no UUID form, which no group has. */
-    val inviteUrl: String? = link?.url
+    // The observer clears the visible QR. A tap or a completed export can beat that observer.
+    private fun canUse(): Boolean = viewModelScope.isActive && link?.let { it.access?.canUse?.invoke() != false } == true
 
-    /** Null when [inviteUrl] is, or if the link cannot be encoded. */
-    val matrix: QrMatrix? = inviteUrl?.let { runCatching { QrMatrix.encodeGroupCard(it) }.getOrNull() }
+    val inviteLink: GroupCardLinks.Link? get() = link?.takeIf { it.isInvite && canUse() }
+    val matrix: QrMatrix? get() = encoded?.takeIf { canUse() }
 
     init {
+        link?.access?.let { access ->
+            viewModelScope.launch {
+                access.awaitLoss()
+                link = null
+            }
+        }
         analytics.track(GroupEvents.cardShown(group.memberCount.toInt()))
     }
 
@@ -71,14 +86,15 @@ internal class GroupCardViewModel @AssistedInject constructor(
     }
 
     private fun export(format: TipCodeExportFormat) {
-        val matrix = matrix ?: return
         viewModelScope.launch {
+            val matrix = matrix ?: return@launch
             val baseName = groupCardBaseName(
                 title = group.title,
                 joinFormat = { resources.getString(R.string.label_groupCardFileName, it) },
                 fallback = resources.getString(R.string.label_groupCardFileNameFallback),
             )
             val export = exporter.export(matrix, format, baseName)
+            if (!canUse()) return@launch
             if (export == null) {
                 BottomBarManager.showMessage(
                     title = resources.getString(R.string.error_title_tipCardExportFailed),
@@ -87,7 +103,11 @@ internal class GroupCardViewModel @AssistedInject constructor(
                 return@launch
             }
             analytics.track(GroupEvents.inviteShared(GroupInviteMethod.DOWNLOAD))
-            shareable.present(Shareable.TipCodeImage(export = export, title = baseName))
+            shareable.present(Shareable.TipCodeImage(
+                export = export,
+                title = baseName,
+                canShare = if (group.fromGroupInfo) ::canUse else null,
+            ))
         }
     }
 }

@@ -459,19 +459,249 @@ class HostInvitesTest {
         )
 
         assertTrue(subject.refreshAccess(chatId).getOrThrow())
-        assertEquals(true, subject.canInvite.value[chatId])
+        assertEquals(true, subject.access.value[chatId]?.allowed)
 
-        subject.revokeAccess(chatId)
-        assertEquals(false, subject.canInvite.value[chatId])
+        subject.revokeAccess(chatId, viewerVersion = 0)
+        assertEquals(false, subject.access.value[chatId]?.allowed)
     }
 
     @Test
     fun `a failed refreshAccess leaves what was known`() = runTest {
-        subject.revokeAccess(chatId)
+        subject.revokeAccess(chatId, viewerVersion = 0)
         coEvery { chatController.getChat(chatId, any()) } returns Result.failure(IOException("offline"))
 
         assertTrue(subject.refreshAccess(chatId).isFailure)
-        assertEquals(false, subject.canInvite.value[chatId])
+        assertEquals(false, subject.access.value[chatId]?.allowed)
+    }
+
+    @Test
+    fun `a failed refreshAccess drops a grant it could not confirm`() = runTest {
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(
+            ChatMetadata(
+                chatId = chatId,
+                type = ChatType.GROUP,
+                members = emptyList(),
+                lastMessage = null,
+                lastActivity = now,
+                viewerState = ViewerState(permissions = ViewerState.Permissions(canInvite = true)),
+            ),
+        )
+        subject.refreshAccess(chatId)
+        assertEquals(true, subject.access.value[chatId]?.allowed)
+
+        coEvery { chatController.getChat(chatId, any()) } returns Result.failure(IOException("offline"))
+
+        assertTrue(subject.refreshAccess(chatId).isFailure)
+        assertNull(subject.access.value[chatId])
+    }
+
+    private fun chat(canInvite: Boolean, version: Long) = ChatMetadata(
+        chatId = chatId,
+        type = ChatType.GROUP,
+        members = emptyList(),
+        lastMessage = null,
+        lastActivity = now,
+        viewerState = ViewerState(version = version, permissions = ViewerState.Permissions(canInvite = canInvite)),
+    )
+
+    /** GetChat calls that answer only when the test says, in the order they were made. */
+    private fun heldGetChats(): ArrayDeque<CompletableDeferred<Result<ChatMetadata>>> {
+        val calls = ArrayDeque<CompletableDeferred<Result<ChatMetadata>>>()
+        coEvery { chatController.getChat(chatId, any()) } coAnswers {
+            CompletableDeferred<Result<ChatMetadata>>().also { calls += it }.await()
+        }
+        return calls
+    }
+
+    @Test
+    fun `refreshAccess keeps the viewer state version the answer was read at`() = runTest {
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(chat(canInvite = true, version = 5))
+
+        subject.refreshAccess(chatId)
+
+        assertEquals(InviteAccess(allowed = true, version = 5), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `an older answer that lands after a newer one is dropped`() = runTest {
+        val calls = heldGetChats()
+        val first = async { subject.refreshAccess(chatId) }
+        runCurrent()
+        val second = async { subject.refreshAccess(chatId) }
+        runCurrent()
+
+        calls[1].complete(Result.success(chat(canInvite = false, version = 6)))
+        runCurrent()
+        calls[0].complete(Result.success(chat(canInvite = true, version = 5)))
+
+        assertFalse(second.await().getOrThrow())
+        assertFalse(first.await().getOrThrow(), "the caller gets what is held, not the stale yes")
+        assertEquals(InviteAccess(allowed = false, version = 6), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a request made after an answer is taken at a lower version`() = runTest {
+        // A leave clears the viewer's row, and a rejoin can start its versions again.
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(chat(canInvite = true, version = 9))
+        subject.refreshAccess(chatId)
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(chat(canInvite = false, version = 1))
+
+        assertFalse(subject.refreshAccess(chatId).getOrThrow())
+        assertEquals(InviteAccess(allowed = false, version = 1), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a refused call outlasts an answer asked for before it at the same version`() = runTest {
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(chat(canInvite = true, version = 5))
+        subject.refreshAccess(chatId)
+        val calls = heldGetChats()
+        val inFlight = async { subject.refreshAccess(chatId) }
+        runCurrent()
+
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        calls[0].complete(Result.success(chat(canInvite = true, version = 5)))
+
+        assertFalse(inFlight.await().getOrThrow())
+        assertEquals(InviteAccess(allowed = false, version = 5), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a refused call with no answer held stands at the viewer state it was refused under`() = runTest {
+        // Nothing was asked before the refusal; the chat's stored viewer state grants at 5.
+        subject.revokeAccess(chatId, viewerVersion = 5)
+
+        assertEquals(InviteAccess(allowed = false, version = 5), subject.access.value[chatId])
+        assertEquals(
+            InviteVerdict.Denied,
+            subject.access.value[chatId].verdict(viewerVersion = 5, viewerCanInvite = true),
+        )
+    }
+
+    @Test
+    fun `a refused call outlasts every yes asked for before it`() = runTest {
+        val calls = heldGetChats()
+        val sameState = async { subject.refreshAccess(chatId) }
+        val newerState = async { subject.refreshAccess(chatId) }
+        runCurrent()
+
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        calls[0].complete(Result.success(chat(canInvite = true, version = 5)))
+        calls[1].complete(Result.success(chat(canInvite = true, version = 6)))
+
+        assertFalse(sameState.await().getOrThrow())
+        assertFalse(newerState.await().getOrThrow())
+        assertEquals(InviteAccess(allowed = false, version = 5), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a newer no asked for before a refused call still lands`() = runTest {
+        val calls = heldGetChats()
+        val inFlight = async { subject.refreshAccess(chatId) }
+        runCurrent()
+
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        calls[0].complete(Result.success(chat(canInvite = false, version = 6)))
+
+        assertFalse(inFlight.await().getOrThrow())
+        assertEquals(InviteAccess(allowed = false, version = 6), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a request made after a refused call can grant again`() = runTest {
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        // The chat's state moved on and grants: nothing is known until the server is asked.
+        assertEquals(
+            InviteVerdict.Unknown,
+            subject.access.value[chatId].verdict(viewerVersion = 7, viewerCanInvite = true),
+        )
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(chat(canInvite = true, version = 7))
+
+        assertTrue(subject.refreshAccess(chatId).getOrThrow())
+        assertEquals(InviteAccess(allowed = true, version = 7), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a yes asked for before a refused call stays out once a no asked for before it has landed`() = runTest {
+        val calls = heldGetChats()
+        val first = async { subject.refreshAccess(chatId) }
+        val second = async { subject.refreshAccess(chatId) }
+        runCurrent()
+        assertEquals(2, calls.size)
+
+        // `DENIED` at viewer state 5, with both requests already on their way.
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        calls[0].complete(Result.success(chat(canInvite = false, version = 6)))
+        assertFalse(first.await().getOrThrow())
+        assertEquals(InviteAccess(allowed = false, version = 6), subject.access.value[chatId])
+
+        // The other request was read before the refusal and says yes at 7.
+        calls[1].complete(Result.success(chat(canInvite = true, version = 7)))
+        val late = second.await().getOrThrow()
+
+        assertEquals(InviteAccess(allowed = false, version = 6), subject.access.value[chatId])
+        assertFalse(late)
+    }
+
+    @Test
+    fun `a request made after a refused call and its late answers can grant again`() = runTest {
+        val calls = heldGetChats()
+        val first = async { subject.refreshAccess(chatId) }
+        val second = async { subject.refreshAccess(chatId) }
+        runCurrent()
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        calls[0].complete(Result.success(chat(canInvite = false, version = 6)))
+        calls[1].complete(Result.success(chat(canInvite = true, version = 7)))
+        first.await()
+        second.await()
+
+        // Asked after the refusal, so this yes at the same 7 is the server's answer to it.
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(chat(canInvite = true, version = 7))
+
+        assertTrue(subject.refreshAccess(chatId).getOrThrow())
+        assertEquals(InviteAccess(allowed = true, version = 7), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a failure from a request an answer overtook leaves that answer`() = runTest {
+        val calls = heldGetChats()
+        val first = async { subject.refreshAccess(chatId) }
+        runCurrent()
+        val second = async { subject.refreshAccess(chatId) }
+        runCurrent()
+
+        calls[1].complete(Result.success(chat(canInvite = true, version = 5)))
+        runCurrent()
+        calls[0].complete(Result.failure(IOException("offline")))
+
+        assertTrue(second.await().getOrThrow())
+        assertTrue(first.await().isFailure)
+        assertEquals(InviteAccess(allowed = true, version = 5), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `an answer is weighed against the viewer state the screen holds`() {
+        val none: InviteAccess? = null
+        val yes = InviteAccess(allowed = true, version = 5)
+        val no = InviteAccess(allowed = false, version = 5)
+
+        assertEquals(InviteVerdict.Unknown, none.verdict(viewerVersion = 5, viewerCanInvite = true))
+        // As new as the state, or newer: the answer stands.
+        assertEquals(InviteVerdict.Granted, yes.verdict(viewerVersion = 3, viewerCanInvite = false))
+        assertEquals(InviteVerdict.Granted, yes.verdict(viewerVersion = 5, viewerCanInvite = false))
+        assertEquals(InviteVerdict.Denied, no.verdict(viewerVersion = 5, viewerCanInvite = true))
+        // A newer state that agrees keeps the answer.
+        assertEquals(InviteVerdict.Granted, yes.verdict(viewerVersion = 6, viewerCanInvite = true))
+        assertEquals(InviteVerdict.Denied, no.verdict(viewerVersion = 6, viewerCanInvite = false))
+        // A newer state that took the permission away ends the grant with no new answer.
+        assertEquals(InviteVerdict.Denied, yes.verdict(viewerVersion = 6, viewerCanInvite = false))
+        // A newer state that grants over an old no is a reason to ask, not a yes.
+        assertEquals(InviteVerdict.Unknown, no.verdict(viewerVersion = 6, viewerCanInvite = true))
+        // A yes with no version is older than any state that has one, so that state's no ends it too.
+        assertEquals(InviteVerdict.Denied, InviteAccess(allowed = true).verdict(viewerVersion = 6, viewerCanInvite = false))
+        assertEquals(InviteVerdict.Denied, InviteAccess(allowed = true).verdict(viewerVersion = 1, viewerCanInvite = false))
+        // It still stands for a state with no version of its own, and where the newer state agrees.
+        assertEquals(InviteVerdict.Granted, InviteAccess(allowed = true).verdict(viewerVersion = 0, viewerCanInvite = false))
+        assertEquals(InviteVerdict.Granted, InviteAccess(allowed = true).verdict(viewerVersion = 6, viewerCanInvite = true))
     }
 
     @Test

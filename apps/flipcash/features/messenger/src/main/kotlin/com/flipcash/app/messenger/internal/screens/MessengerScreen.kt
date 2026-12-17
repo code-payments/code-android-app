@@ -191,7 +191,10 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // to decrypt. A share link or deep link only knows the chat id and lands here first, so once the
     // group resolves as private, swap to its profile, where the viewer can ask in.
     val flowNavigator = rememberFlowNavigator<ChatStep, Parcelable>()
-    val privateOutsider = (state.subject as? ChatSubject.Group)?.let { it.isPrivate && it.isMember != true } == true
+    // Not while Group Info's own leave is out: that clears the membership before the server
+    // answers, and lands on the chat list itself once it has.
+    val privateOutsider = state.privateLeave == null &&
+        (state.subject as? ChatSubject.Group)?.let { it.isPrivate && it.isMember != true } == true
     LaunchedEffect(privateOutsider) {
         if (privateOutsider) flowNavigator.replaceStack(listOf(ChatStep.GroupProfile))
     }
@@ -834,7 +837,11 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                                 // the profile's Share button still opens that one.
                                 val approve = state.chatId?.let { inviteHost.approveOn(it) } == true
                                 keyboard.hideIfVisible {
-                                    navigator.openInvitePeople(invitePeopleTarget(viewerCanInvite, approve))
+                                    // Read as the sheet opens, not as this row was drawn: the
+                                    // waits above can outlast a change to the permission.
+                                    val current = viewModel.stateFlow.value
+                                    val canInvite = inviteHost.mayShareInviteLink(current.chatId, current.viewerState)
+                                    navigator.openInvitePeople(invitePeopleTarget(canInvite, approve))
                                 }
                             }
                         },

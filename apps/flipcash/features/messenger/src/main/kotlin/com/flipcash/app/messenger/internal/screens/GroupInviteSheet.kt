@@ -167,12 +167,13 @@ internal fun CodeNavigator.openInvitePeople(target: InvitePeopleTarget) = when (
 
 /**
  * Opens the host's Invite sheet (frame 1m). It returns what to open next and closes, and the next
- * sheet opens from here, once it is gone ([onInviteHostPick]).
+ * sheet opens from here, once it is gone ([onInviteHostPick]). [canInvite] is read when the pick
+ * arrives, not when the sheet opened: the permission can go while it is up.
  */
-internal fun CodeNavigator.openInviteHost(onManageInvites: () -> Unit) {
+internal fun CodeNavigator.openInviteHost(canInvite: () -> Boolean, onManageInvites: () -> Unit) {
     navigateForResult<InviteHostAction>(ChatStep.InviteHost) { result ->
         if (result !is NavResultOrCanceled.ReturnValue) return@navigateForResult
-        onInviteHostPick(result.value, onManageInvites)
+        onInviteHostPick(result.value, canInvite(), onManageInvites)
     }
 }
 
@@ -180,9 +181,9 @@ internal fun CodeNavigator.openInviteHost(onManageInvites: () -> Unit) {
  * Group Info's share button: the host's Invite sheet for a viewer who can invite, the join link
  * otherwise.
  */
-internal fun CodeNavigator.openGroupInfoInvite(canInvite: Boolean, onManageInvites: () -> Unit) {
-    if (canInvite) {
-        openInviteHost(onManageInvites)
+internal fun CodeNavigator.openGroupInfoInvite(canInvite: () -> Boolean, onManageInvites: () -> Unit) {
+    if (canInvite()) {
+        openInviteHost(canInvite, onManageInvites)
     } else {
         openGroupInvite()
     }
@@ -190,13 +191,14 @@ internal fun CodeNavigator.openGroupInfoInvite(canInvite: Boolean, onManageInvit
 
 /**
  * Opens what the host picked on their Invite sheet; [onManageInvites] opens Manage Invites in the
- * chat flow.
+ * chat flow. A viewer who can no longer invite ([canInvite] false) still shares the plain link, and
+ * gets no invite link and no Manage Invites.
  */
-internal fun CodeNavigator.onInviteHostPick(action: InviteHostAction, onManageInvites: () -> Unit) {
+internal fun CodeNavigator.onInviteHostPick(action: InviteHostAction, canInvite: Boolean, onManageInvites: () -> Unit) {
     when (action) {
-        InviteHostAction.ShareInvite -> openInviteLinkShare()
+        InviteHostAction.ShareInvite -> if (canInvite) openInviteLinkShare() else openGroupInvite()
         InviteHostAction.ShareJoin -> openGroupInvite()
-        InviteHostAction.ManageInvites -> onManageInvites()
+        InviteHostAction.ManageInvites -> if (canInvite) onManageInvites()
     }
 }
 
@@ -319,6 +321,8 @@ internal fun GroupInviteSheet(
     /** The invite variant's Share, Copy and Send answers; see [InviteLinkViewModel.Effect]. */
     inviteEffects: Flow<InviteLinkViewModel.Effect>? = null,
     onInviteEffect: (InviteLinkViewModel.Effect) -> Unit = {},
+    /** Group Info checks the exact URL being displayed against the live viewer at each handoff. */
+    canUseLink: (() -> Boolean)? = null,
 ) {
     val shareController = LocalShareController.current
     val scope = rememberCoroutineScope()
@@ -346,7 +350,7 @@ internal fun GroupInviteSheet(
     val scrimColor = CodeTheme.colors.surface
     var headerHeight by remember { mutableStateOf(0.dp) }
     var fieldHeight by remember { mutableStateOf(0.dp) }
-    var copied by remember { mutableStateOf(false) }
+    var copied by remember(if (canUseLink != null) inviteUrl else null) { mutableStateOf(false) }
 
     if (inviteEffects != null) {
         val groupTitle = group?.groupTitle
@@ -371,17 +375,20 @@ internal fun GroupInviteSheet(
         }
     }
 
-    val share: () -> Unit = {
+    val share: () -> Unit = share@{
+        if (canUseLink?.invoke() == false) return@share
         onShare()
         // The invite variant shares what the view model answers with, once
         // there is a link to share.
         if (inviteUrl != null) scope.launch {
+            if (canUseLink?.invoke() == false) return@launch
             shareController.present(
                 when (subject) {
-                    is ShareToChatsSubject.Group -> Shareable.GroupInvite(
+                    is ShareToChatsSubject.Group, is ShareToChatsSubject.GroupInviteLink -> Shareable.GroupInvite(
                         url = inviteUrl,
                         title = group?.groupTitle,
                         imageUrl = pictureUrl.url,
+                        canShare = canUseLink,
                         imageCacheKey = picture
                             ?.cacheKeyForSize(SharePreviewImage.TARGET_PX),
                     )
@@ -393,15 +400,14 @@ internal fun GroupInviteSheet(
                     )
                     ShareToChatsSubject.Message -> Shareable.MessageLink(inviteUrl)
                     is ShareToChatsSubject.Currency -> Shareable.MessageLink(inviteUrl)
-                    is ShareToChatsSubject.GroupInviteLink -> error("shared by effect")
                 }
             )
         }
     }
-    val copy: () -> Unit = {
+    val copy: () -> Unit = copy@{
+        if (canUseLink?.invoke() == false) return@copy
         onCopy()
-        // The invite variant has nothing to copy until the link exists.
-        if (inviteLink == null) copied = true
+        if (inviteLink == null || inviteUrl != null) copied = true
     }
 
     if (isGroupSubject(subject)) {
@@ -409,10 +415,11 @@ internal fun GroupInviteSheet(
             inviteUrl = inviteUrl,
             inviteLink = inviteLink,
             creating = creating,
+            groupInfo = canUseLink != null,
             copied = copied,
             onCopy = copy,
             onShare = share,
-            onShowCard = onShowCard,
+            onShowCard = onShowCard?.let { show -> { if (canUseLink?.invoke() != false) show() } },
             onDismiss = onDismiss,
         )
         return
@@ -627,6 +634,7 @@ private fun GroupInviteSheetContent(
     inviteUrl: String?,
     inviteLink: ShareToChatsSubject.GroupInviteLink?,
     creating: Boolean,
+    groupInfo: Boolean,
     copied: Boolean,
     onCopy: () -> Unit,
     onShare: () -> Unit,
@@ -646,7 +654,9 @@ private fun GroupInviteSheetContent(
                 .padding(horizontal = ListInset)
                 .padding(top = GroupPillTop, bottom = GroupSheetBottom),
         ) {
-            if (inviteLink != null) {
+            if (inviteLink?.link == InviteLinkState.None && groupInfo) {
+                LinkPillFrame { LinkPillText(stringResource(R.string.label_inviteUnavailable)) }
+            } else if (inviteLink != null) {
                 InviteLinkPill(link = inviteLink.link, showsMeta = false)
             } else if (inviteUrl != null) {
                 PlainLinkPill(url = inviteUrl)
