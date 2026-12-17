@@ -76,8 +76,7 @@ import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.screens.cash.SendBackSheetHost
 import com.flipcash.app.messenger.internal.MemberModerationViewModel
-import com.flipcash.app.core.chat.ProfileOrigin
-import com.flipcash.app.messenger.internal.screens.profile.memberTapStep
+import com.flipcash.app.messenger.internal.screens.profile.avatarTapStep
 import com.flipcash.app.messenger.internal.screens.profile.mentionStep
 import com.flipcash.app.messenger.internal.screens.profile.rememberMemberStepOpener
 import com.flipcash.app.messenger.internal.ownReactionEmoji
@@ -454,10 +453,10 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             is ChatAction.ViewMemberProfile -> {
                 // Resolved in the view model: the profile that drew the picture in the gutter is
                 // the one to open, and the transcript already holds it.
-                // A group's sender opens their sheet; a DM's keeps the full profile.
+                // A group's sender opens their tray; a DM's keeps the full profile.
                 viewModel.memberParticipant(action.userId)?.let {
                     val step = if (state.subject is ChatSubject.Group) {
-                        memberTapStep(it, ProfileOrigin.Chat, userManager?.accountId)
+                        avatarTapStep(it, userManager?.accountId)
                     } else {
                         ChatStep.Profile(it)
                     }

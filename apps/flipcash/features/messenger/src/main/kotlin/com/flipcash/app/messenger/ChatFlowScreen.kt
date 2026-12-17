@@ -94,6 +94,7 @@ import com.flipcash.app.messenger.internal.screens.cash.ChatAmountEntryContent
 import com.flipcash.app.messenger.internal.screens.cash.GroupSelectPeopleContent
 import com.flipcash.app.messenger.internal.screens.cash.GroupSendDetailsSheet
 import com.flipcash.app.messenger.internal.screens.cash.GroupSendConfirmSheet
+import com.flipcash.app.messenger.internal.screens.profile.GroupAvatarTrayScreen
 import com.flipcash.app.messenger.internal.screens.profile.MemberSheetScreen
 import com.flipcash.app.messenger.internal.screens.profile.ChatProfileScreen
 import com.flipcash.app.messenger.internal.screens.profile.ChatProfileViewModel
@@ -251,6 +252,9 @@ internal fun chatEntryProvider(
     }
     annotatedEntry<ChatStep.MemberSheet> { step ->
         MemberSheetScreen(step.contact, step.origin)
+    }
+    annotatedEntry<ChatStep.GroupAvatarTray> { step ->
+        GroupAvatarTrayScreen(step.contact, step.origin)
     }
     annotatedEntry<ChatStep.GroupProfile> {
         FlowGroupProfileScreen()

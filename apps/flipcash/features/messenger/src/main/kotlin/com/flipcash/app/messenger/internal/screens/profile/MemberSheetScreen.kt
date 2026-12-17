@@ -83,7 +83,7 @@ internal fun rememberMemberStepOpener(
             val state = viewModel.stateFlow.value
             val group = state.subject as? ChatSubject.Group
             val chatId = state.chatId
-            if (step is ChatStep.MemberSheet && group?.isPrivate == true && chatId != null &&
+            if (step.readsMemberRoster() && group?.isPrivate == true && chatId != null &&
                 moderation.cachedRoster(chatId) == null
             ) {
                 scope.launch { moderation.ensureRoster(chatId) }
