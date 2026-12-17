@@ -303,7 +303,6 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
             onOpenChat = { unlessLeaving(openChat) },
             onInvite = { unlessLeaving(share) },
             onEdit = { unlessLeaving { flowNavigator.navigateTo(ChatStep.EditGroup) } },
-            onMembers = { unlessLeaving { flowNavigator.navigateTo(ChatStep.Members) } },
             onOpenMember = { step -> unlessLeaving { openMemberStep(step) } },
             menu = { menu(it) },
         )

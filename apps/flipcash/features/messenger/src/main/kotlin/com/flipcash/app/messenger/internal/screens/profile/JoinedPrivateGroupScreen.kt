@@ -124,21 +124,11 @@ internal fun groupMemberBadge(
     else -> GroupMemberBadge.You
 }
 
-/** The people a joined private group's page lists, and whether there are more to open. */
-internal data class JoinedRoster(val rows: List<ChatMember>, val opensFullList: Boolean)
-
-/**
- * The server's roster when it has answered, otherwise who this device knows. The full list stays
- * reachable for as long as the page shows fewer people than the group counts.
- */
+/** Show the people this device knows until the server returns the roster. */
 internal fun joinedRoster(
     members: List<ChatMember>,
     knownMembers: List<ChatMember>,
-    memberCount: Long,
-): JoinedRoster {
-    val rows = members.ifEmpty { knownMembers }
-    return JoinedRoster(rows = rows, opensFullList = rows.size < memberCount)
-}
+): List<ChatMember> = members.ifEmpty { knownMembers }
 
 /**
  * A private group's Group Info for someone in it: who the group is, Mute and Edit, everyone in it
@@ -157,7 +147,6 @@ internal fun JoinedPrivateGroupScreen(
     onOpenChat: () -> Unit,
     onInvite: () -> Unit,
     onEdit: () -> Unit,
-    onMembers: () -> Unit,
     onOpenMember: (ChatStep) -> Unit,
     menu: @Composable (HazeState) -> Unit,
 ) {
@@ -183,7 +172,7 @@ internal fun JoinedPrivateGroupScreen(
     var pinnedHeight by remember { mutableStateOf(0.dp) }
     val clearance = if (foot.pinsOpenChat) pinnedHeight else 0.dp
     val hazeState = rememberHazeState()
-    val roster = joinedRoster(state.members, state.knownMembers, group.memberCount)
+    val roster = joinedRoster(state.members, state.knownMembers)
     val unknownName = stringResource(R.string.title_unnamedUser)
     // Read when the tap lands: Leave Group and another row can be pressed in the same frame.
     val unlessLeaving: (() -> Unit) -> Unit = { action ->
@@ -225,10 +214,7 @@ internal fun JoinedPrivateGroupScreen(
                     onEdit = onEdit,
                 )
 
-                JoinedMembersHeading(
-                    count = group.memberCount,
-                    onClick = onMembers.takeIf { roster.opensFullList },
-                )
+                JoinedMembersHeading()
 
                 JoinedListRow(
                     modifier = Modifier.testTag("group-info-invite"),
@@ -246,7 +232,7 @@ internal fun JoinedPrivateGroupScreen(
                     },
                 )
 
-                roster.rows.forEach { member ->
+                roster.forEach { member ->
                     key(member.userId) {
                         JoinedRowDivider()
                         val name = chatterName(member.userProfile.displayName, member.userProfile.username, unknownName)
@@ -544,38 +530,16 @@ private fun JoinedActionColumn(
 }
 
 @Composable
-internal fun JoinedMembersHeading(count: Long, onClick: (() -> Unit)?) {
-    val seeAll = pluralStringResource(R.plurals.action_seeAllMembers, count.toInt(), count.toString())
-    val style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold)
-    Row(
+internal fun JoinedMembersHeading() {
+    Text(
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .clickable(role = Role.Button, onClick = onClick)
-                        .testTag("group-info-members")
-                        .semantics { contentDescription = seeAll }
-                } else {
-                    Modifier
-                }
-            )
             .padding(horizontal = 20.dp)
             .padding(top = 30.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            modifier = Modifier.weight(1f),
-            text = stringResource(R.string.title_members),
-            style = style,
-            color = CodeTheme.colors.textSecondary,
-        )
-        if (onClick != null) {
-            Text(text = count.toString(), style = style, color = CodeTheme.colors.textSecondary)
-            Spacer(Modifier.width(4.dp))
-            FlipcashIcon(CentralIcon.chevronRightMedium, size = 16.dp, tint = CodeTheme.colors.textSecondary)
-        }
-    }
+        text = stringResource(R.string.title_members),
+        style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = CodeTheme.colors.textSecondary,
+    )
 }
 
 private val RowLeadingSize = 30.dp

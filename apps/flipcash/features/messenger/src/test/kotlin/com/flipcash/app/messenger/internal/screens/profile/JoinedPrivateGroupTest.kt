@@ -56,16 +56,14 @@ class JoinedPrivateGroupTest {
 
     @Test
     fun `fetched members are listed over the known ones`() {
-        val roster = joinedRoster(listOf(member(host), member(other)), listOf(member(viewer)), 2)
-        assertEquals(listOf(host, other), roster.rows.map { it.userId })
-        assertFalse(roster.opensFullList)
+        val roster = joinedRoster(listOf(member(host), member(other)), listOf(member(viewer)))
+        assertEquals(listOf(host, other), roster.map { it.userId })
     }
 
     @Test
-    fun `the known members stand in until a fetch answers, and the full list stays reachable`() {
-        val roster = joinedRoster(emptyList(), listOf(member(viewer)), 12)
-        assertEquals(listOf(viewer), roster.rows.map { it.userId })
-        assertTrue(roster.opensFullList)
+    fun `the known members stand in until a fetch answers`() {
+        val roster = joinedRoster(emptyList(), listOf(member(viewer)))
+        assertEquals(listOf(viewer), roster.map { it.userId })
     }
 
     private fun group(isMember: Boolean?, isPrivate: Boolean) = ChatSubject.Group(

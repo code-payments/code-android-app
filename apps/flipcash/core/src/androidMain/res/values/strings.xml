@@ -262,10 +262,6 @@
     <string name="error_title_paymentFailedDueToInsufficientFunds">Insufficient Balance</string>
     <string name="error_description_paymentFailedDueToInsufficientFunds">You don\'t have enough funds to complete this payment</string>
 
-    <plurals name="action_seeAllMembers">
-        <item quantity="one">See all %1$s member</item>
-        <item quantity="other">See all %1$s members</item>
-    </plurals>
     <plurals name="subtitle_memberCount">
         <item quantity="zero">0 members</item>
         <item quantity="one">1 member</item>

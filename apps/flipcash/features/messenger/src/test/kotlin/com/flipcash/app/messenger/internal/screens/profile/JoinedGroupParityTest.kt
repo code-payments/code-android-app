@@ -8,12 +8,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -157,22 +157,11 @@ class JoinedGroupParityTest {
     }
 
     @Test
-    fun `a partial roster's heading says how many members it opens`() {
-        var opened = 0
-        composeRule.setContent { FlipcashPreview { JoinedMembersHeading(count = 12, onClick = { opened++ }) } }
+    fun `the Members heading is a static label without a roster shortcut`() {
+        composeRule.setContent { FlipcashPreview { JoinedMembersHeading() } }
 
-        composeRule.onNodeWithText("12", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithContentDescription("See all 12 members").performClick()
-
-        assertEquals(1, opened)
-    }
-
-    @Test
-    fun `a whole roster's heading has no count`() {
-        composeRule.setContent { FlipcashPreview { JoinedMembersHeading(count = 3, onClick = null) } }
-
-        composeRule.onNodeWithText("Members").assertExists()
-        composeRule.onNodeWithText("3", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Members").assertHasNoClickAction()
+        composeRule.onNodeWithTag("group-info-members").assertDoesNotExist()
     }
 
     @Test
