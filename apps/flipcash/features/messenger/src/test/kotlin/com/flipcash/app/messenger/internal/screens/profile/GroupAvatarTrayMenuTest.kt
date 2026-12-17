@@ -104,8 +104,8 @@ class GroupAvatarTrayMenuTest {
                 GroupAvatarTrayContent(
                     profile = profile, name = profile.displayName, handle = "@grace",
                     groupTitle = "Book Club", actions = actions, silence = null,
-                    now = Instant.fromEpochSeconds(1_800_000_000), message = TrayMessage.Enabled,
-                    onMessage = {}, onReport = {}, onRestrict = {}, onLift = {}, onRemove = {},
+                    now = Instant.fromEpochSeconds(1_800_000_000), cta = TrayCta.ViewProfile,
+                    onCta = {}, onReport = {}, onRestrict = {}, onLift = {}, onRemove = {},
                     onDismiss = {},
                 )
             }

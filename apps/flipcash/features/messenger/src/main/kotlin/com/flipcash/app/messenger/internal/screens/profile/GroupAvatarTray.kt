@@ -54,6 +54,9 @@ import com.flipcash.app.messenger.internal.MemberModerationViewModel
 import com.flipcash.app.messenger.internal.memberActions
 import com.flipcash.app.messenger.internal.membershipCheck
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.chat.ChatMember
+import com.flipcash.app.core.chat.ChatIdentifier
+import androidx.navigation3.runtime.NavKey
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.navigation.flow.flowSharedViewModel
 import com.getcode.navigation.scenes.LocalBottomSheetDismissDispatcher
@@ -91,29 +94,59 @@ internal fun avatarTapStep(
 internal fun ChatStep.readsMemberRoster(): Boolean =
     this is ChatStep.MemberSheet || this is ChatStep.GroupAvatarTray
 
-/** What the tray's Message capsule does. */
-internal enum class TrayMessage {
-    /** Not drawn: a blocked member's tray has no Message, Unblock being on the profile. */
-    Hidden,
+/**
+ * What the tray's one capsule does (revision 1276). Message opens a DM that exists, or the shipped
+ * pending-DM composer for a confirmed common private group; everything else is View Profile. The
+ * tray never starts a payment, a gate, a fee confirmation or a wait, and never unblocks.
+ */
+internal sealed interface TrayCta {
+    /** The capsule's label is Message. */
+    val isMessage: Boolean get() = this !is ViewProfile
 
-    /** Drawn, not tappable: the resolver has no action yet, or the DM is being opened. */
-    Disabled,
+    /** The shipped full profile, by the route the member sheet's View Profile uses. */
+    data object ViewProfile : TrayCta
 
-    Enabled,
+    /** The DM with the member that already exists. */
+    data class OpenDm(val chatId: ChatId) : TrayCta
+
+    /** The shipped pending-DM composer, empty, with the group as the membership proof. */
+    data class StartDm(val groupChatId: ChatId) : TrayCta
 }
 
+/** The inputs [resolveTrayCta] reads, taken from live state at draw time and again at tap time. */
+internal data class TrayCtaInputs(
+    val viewerId: ID?,
+    val memberId: ID,
+    /** The shared profile view model holds this member, so its block and DM answers are theirs. */
+    val profileBound: Boolean,
+    val isBlocked: Boolean,
+    val dmExists: Boolean,
+    val dmChatId: ChatId?,
+    val groupChatId: ChatId?,
+    val isPrivate: Boolean,
+    /** Explicit: the group says the viewer is still a member. */
+    val viewerIsMember: Boolean,
+    val roster: List<ChatMember>?,
+    val rosterFailed: Boolean,
+)
+
 /**
- * The shipped pinned-action resolver's answer as the tray's one primary capsule. Open Chat and
- * Start Chatting are both "Message" (the fee is shown by the shipped confirmation, not here).
+ * The capsule, in the spec's order. Blocked, or anything not confirmed, is View Profile; never
+ * Unblock and never a payment. An existing unblocked DM is Message even in a public group. With no
+ * DM, Message needs an explicitly private group, a viewer still in it, and a roster that holds both
+ * the viewer and the member.
  */
-internal fun trayMessage(pinned: ProfilePinnedAction?, bound: Boolean): TrayMessage = when {
-    // The flow's profile view model is shared, so its pinned action can still be the last
-    // person's: Message waits until it is about the member the tray shows.
-    !bound -> TrayMessage.Disabled
-    else -> when (pinned) {
-        ProfilePinnedAction.Unblock -> TrayMessage.Hidden
-        ProfilePinnedAction.OpenChat, is ProfilePinnedAction.StartChatting -> TrayMessage.Enabled
-        ProfilePinnedAction.OpeningChat, null -> TrayMessage.Disabled
+internal fun resolveTrayCta(inputs: TrayCtaInputs): TrayCta = with(inputs) {
+    when {
+        // Unknown until the profile view model holds this member: not Message.
+        !profileBound -> TrayCta.ViewProfile
+        viewerId == null || viewerId == memberId -> TrayCta.ViewProfile
+        isBlocked -> TrayCta.ViewProfile
+        dmExists && dmChatId != null -> TrayCta.OpenDm(dmChatId)
+        isPrivate && viewerIsMember && groupChatId != null &&
+            membershipCheck(isPrivate, roster, rosterFailed, memberId) == MembershipCheck.Confirmed &&
+            roster?.any { it.userId == viewerId } == true -> TrayCta.StartDm(groupChatId)
+        else -> TrayCta.ViewProfile
     }
 }
 
@@ -122,14 +155,46 @@ internal fun profileBoundTo(participant: ChatParticipant?, member: ID): Boolean 
     (participant as? ChatParticipant.TipUser)?.userId == member
 
 /**
- * Message, the way the tray runs it: [afterDismiss] is the sheet's after-dismiss hook, so the tray
- * has animated out before the recipient-bound event is dispatched, and dispatched once.
+ * The route [cta] opens for [participant]. The pending-DM composer is built here, not through
+ * `PayAnotherWay.destination`: that writes a draft into an existing DM. Its draft is empty, and
+ * nothing is created or sent until the viewer sends from that screen.
  */
-internal fun runMessage(
-    recipient: ID,
+internal fun trayCtaRoute(
+    cta: TrayCta,
+    participant: ChatParticipant.TipUser,
+    origin: ProfileOrigin,
+    recipientName: String,
+): NavKey = when (cta) {
+    is TrayCta.OpenDm -> AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(cta.chatId))
+    is TrayCta.StartDm -> AppRoute.Messaging.PendingDm(
+        recipient = participant.userId,
+        recipientName = recipientName,
+        rosterProof = cta.groupChatId,
+        draft = "",
+    )
+    TrayCta.ViewProfile -> ChatStep.Profile(contact = participant, origin = origin)
+}
+
+/**
+ * The capsule, run the way the tray runs it: [live] is read again now, for the member the tray was
+ * opened for. If it no longer carries the label that was tapped nothing opens (the tray stays and
+ * redraws with the new label); otherwise [afterDismiss] holds the push until the tray is gone.
+ * One follow-up is held at a time: once [held], a second tap does nothing. Returns whether a
+ * follow-up is held now.
+ */
+internal fun runTrayCta(
+    held: Boolean,
+    tapped: TrayCta,
+    live: TrayCta,
+    route: (TrayCta) -> NavKey,
     afterDismiss: (() -> Unit) -> Unit,
-    dispatch: (ChatProfileViewModel.Event) -> Unit,
-) = afterDismiss { dispatch(ChatProfileViewModel.Event.MessageTapped(recipient)) }
+    push: (NavKey) -> Unit,
+): Boolean {
+    if (held) return true
+    if (live.isMessage != tapped.isMessage) return false
+    afterDismiss { push(route(live)) }
+    return true
+}
 
 /** The route Report opens for [userId]. */
 internal fun trayReportRoute(userId: ID): AppRoute =
@@ -176,7 +241,7 @@ private val AvatarSize = 88.dp
 
 /**
  * Node 16177:2162 — the member's face, name and handle, then Message, with Close
- * trailing and ⋯ leading. [message] is the resolver's answer mapped by [trayMessage].
+ * trailing and ⋯ leading. [cta] is the one capsule, resolved by [resolveTrayCta].
  */
 @Composable
 internal fun GroupAvatarTrayContent(
@@ -187,8 +252,8 @@ internal fun GroupAvatarTrayContent(
     actions: MemberActions,
     silence: SilenceState?,
     now: Instant,
-    message: TrayMessage,
-    onMessage: () -> Unit,
+    cta: TrayCta,
+    onCta: () -> Unit,
     onReport: () -> Unit,
     onRestrict: () -> Unit,
     onLift: () -> Unit,
@@ -281,25 +346,14 @@ internal fun GroupAvatarTrayContent(
             }
         }
 
-        if (message != TrayMessage.Hidden) {
-            // One tap: the tray is on its way out once Message is chosen, and a second would
-            // queue the same follow-up again.
-            var sent by remember { mutableStateOf(false) }
-            FlipcashButton(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = CodeTheme.dimens.grid.x6)
-                    .testTag("tray_message"),
-                text = stringResource(R.string.action_message),
-                enabled = message == TrayMessage.Enabled && !sent,
-                onClick = {
-                    if (!sent) {
-                        sent = true
-                        onMessage()
-                    }
-                },
-            )
-        }
+        FlipcashButton(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = CodeTheme.dimens.grid.x6)
+                .testTag(if (cta.isMessage) "tray_message" else "tray_view_profile"),
+            text = stringResource(if (cta.isMessage) R.string.action_message else R.string.action_viewProfile),
+            onClick = onCta,
+        )
     }
 }
 
@@ -445,12 +499,11 @@ private fun TrayControl(
 /**
  * [ChatStep.GroupAvatarTray] on the chat flow's sheet scene.
  *
- * Message closes the tray first, then hands the flow's [ChatProfileViewModel] a [ChatProfileViewModel.Event.MessageTapped]
- * bound to this member: an existing DM opens, and none runs the give-cash gate and then the fee
- * confirmation. Those follow-ups are hosted by the group conversation ([GroupMessageHost]), so
- * declining or cancelling either returns to the transcript. The other follow-ups also run from the
- * scene's after-dismiss hook, as [MemberSheetScreen]'s do; [MemberModerationViewModel] is the flow's, so a Remove confirm made
- * after the tray has gone still has a live scope.
+ * The one capsule is [TrayCta]: Message opens an existing DM or the empty pending-DM composer,
+ * anything else opens the full profile. Every follow-up runs from the scene's after-dismiss hook, as
+ * [MemberSheetScreen]'s do, and the capsule is resolved again on the tap, from live state, for this
+ * member. The tray starts no payment, gate, fee confirmation or wait. [MemberModerationViewModel] is
+ * the flow's, so a Remove confirm made after the tray has gone still has a live scope.
  */
 @Composable
 internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrigin) {
@@ -520,6 +573,46 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
         )
     }
     val name = participant.name ?: stringResource(R.string.title_unnamedUser)
+    // The capsule from the state now, for this member: drawn from the last composition, and read
+    // again by a tap so a stale label never takes the wrong route.
+    fun ctaNow(): TrayCta {
+        val current = chatViewModel.stateFlow.value
+        val currentGroup = current.subject as? ChatSubject.Group
+        val currentChatId = current.chatId
+        val profile = profileViewModel.stateFlow.value
+        return resolveTrayCta(
+            TrayCtaInputs(
+                viewerId = viewerId,
+                memberId = participant.userId,
+                profileBound = profileBoundTo(profile.participant, participant.userId),
+                isBlocked = profile.isBlocked,
+                dmExists = profile.dmExists,
+                dmChatId = profile.dmChatId,
+                groupChatId = currentChatId,
+                isPrivate = currentGroup?.isPrivate == true,
+                viewerIsMember = currentGroup?.isMember == true,
+                roster = currentChatId?.let { moderation.rosters.value[it] },
+                rosterFailed = currentChatId in moderation.rosterFailed.value,
+            ),
+        )
+    }
+    val cta = resolveTrayCta(
+        TrayCtaInputs(
+            viewerId = viewerId,
+            memberId = participant.userId,
+            profileBound = profileBoundTo(profileState.participant, participant.userId),
+            isBlocked = profileState.isBlocked,
+            dmExists = profileState.dmExists,
+            dmChatId = profileState.dmChatId,
+            groupChatId = chatId,
+            isPrivate = group?.isPrivate == true,
+            viewerIsMember = group?.isMember == true,
+            roster = chatId?.let { rosters[it] },
+            rosterFailed = chatId in rosterFailed,
+        ),
+    )
+    // One follow-up is held at a time; a tap that finds the label changed holds none.
+    var ctaHeld by remember { mutableStateOf(false) }
     val firstName = name.substringBefore(' ').ifEmpty { name }
     val groupTitle = group?.title.orEmpty()
 
@@ -531,15 +624,15 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
         actions = actions,
         silence = silence,
         now = now,
-        message = trayMessage(
-            pinned = profileState.pinnedAction,
-            bound = profileBoundTo(profileState.participant, participant.userId),
-        ),
-        onMessage = {
-            runMessage(
-                recipient = participant.userId,
+        cta = cta,
+        onCta = {
+            ctaHeld = runTrayCta(
+                held = ctaHeld,
+                tapped = cta,
+                live = ctaNow(),
+                route = { trayCtaRoute(it, participant, origin, name) },
                 afterDismiss = { navigator.pendingSheetDismiss = it },
-                dispatch = profileViewModel::dispatchEvent,
+                push = navigator::push,
             )
         },
         onReport = {

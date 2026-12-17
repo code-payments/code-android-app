@@ -17,6 +17,7 @@ import com.flipcash.app.messenger.internal.appearanceName
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.SilenceState
 import com.getcode.theme.CodeTheme
+import com.flipcash.services.models.chat.ChatId
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,7 +31,7 @@ import kotlin.time.Instant
 
 /**
  * Renders the group avatar tray's states (member, host, host on a restricted member, a person no
- * longer in the group, blocked) to PNGs under `build/screenshots/`, to set beside the design
+ * longer in the group, View Profile) to PNGs under `build/screenshots/`, to set beside the design
  * frames. Not an assertion test.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -53,7 +54,7 @@ class GroupAvatarTrayScreenshotTest {
     private fun render(
         actions: MemberActions,
         silence: SilenceState? = null,
-        message: TrayMessage = TrayMessage.Enabled,
+        cta: TrayCta = TrayCta.OpenDm(ChatId(ByteArray(32) { 6 })),
         file: String,
     ) {
         composeRule.mainClock.autoAdvance = false
@@ -68,8 +69,8 @@ class GroupAvatarTrayScreenshotTest {
                         actions = actions,
                         silence = silence,
                         now = now,
-                        message = message,
-                        onMessage = {},
+                        cta = cta,
+                        onCta = {},
                         onReport = {},
                         onRestrict = {},
                         onLift = {},
@@ -104,8 +105,8 @@ class GroupAvatarTrayScreenshotTest {
     )
 
     @Test
-    fun rendersBlockedTray() =
-        render(MemberActions.None, message = TrayMessage.Hidden, file = "group_avatar_tray_blocked.png")
+    fun rendersViewProfileTray() =
+        render(MemberActions.None, cta = TrayCta.ViewProfile, file = "group_avatar_tray_view_profile.png")
 
     @Test
     fun rendersMemberTrayLight() {
@@ -132,9 +133,9 @@ class GroupAvatarTrayScreenshotTest {
     }
 
     @Test
-    fun rendersBlockedTrayLight() {
+    fun rendersViewProfileTrayLight() {
         dark = false
-        rendersBlockedTray()
+        rendersViewProfileTray()
     }
 
     private fun capture(name: String) {
