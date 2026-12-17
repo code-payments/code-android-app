@@ -15,13 +15,21 @@ import javax.inject.Singleton
 
 /** Where the event stream hands a group's roster changes, beside the list-level handling. */
 fun interface RosterUpdateSink {
-    suspend fun apply(chatId: ChatId, changes: List<RosterChange>)
+    /**
+     * Takes the changes in before it returns, without waiting on anything: what they make wrong is
+     * wrong for the next reader. True when the roster held for [chatId] must be read again, which
+     * the caller starts with [refresh] on its own scope, off the stream that delivered the changes.
+     */
+    fun apply(chatId: ChatId, changes: List<RosterChange>): Boolean
+
+    /** The read [apply] asked for. Slow, and cancelled with the scope that runs it. */
+    suspend fun refresh(chatId: ChatId) = Unit
 
     /** Drops everything held. For logout: the rosters belong to the account. */
     fun clear() = Unit
 
     object None : RosterUpdateSink {
-        override suspend fun apply(chatId: ChatId, changes: List<RosterChange>) = Unit
+        override fun apply(chatId: ChatId, changes: List<RosterChange>): Boolean = false
     }
 }
 
@@ -32,6 +40,11 @@ fun interface RosterUpdateSink {
  * [load] reads a roster to the end; the event stream's RosterUpdates are applied on top through
  * [apply]. A join is kept per member by [ChatMember.version], the greater wins, as [RosterPage]
  * documents for merging pages.
+ *
+ * Each chat also holds the highest [RosterSummary.version] it has seen, from a read or from a
+ * change, and a change whose version is not above it is dropped before it touches the roster or its
+ * confirmation: delivery order is not guaranteed, so a join from before a removal's refresh would
+ * otherwise put the removed member back. Versions are per chat and never compared across chats.
  *
  * Two views of what is held. [state] is for drawing: it keeps the last list through a reread, so a
  * screen does not blank. [confirmed] is for deciding: it holds a roster only while it is known to
@@ -52,12 +65,17 @@ class GroupRosters @Inject constructor(
     private data class Slot(
         val members: List<ChatMember>? = null,
         val confirmed: Boolean = false,
+        /** The highest roster version seen for this chat; null until a read or a change names one. */
+        val version: Long? = null,
         val epoch: Int = 0,
         val issued: Int = 0,
         val applied: Int = 0,
     )
 
     private val slots = MutableStateFlow<Map<ChatId, Slot>>(emptyMap())
+
+    /** Moves on [clear]. A read begun under an earlier value stops instead of retrying into the next account. */
+    private val generation = MutableStateFlow(0)
     private val held = MutableStateFlow<Map<ChatId, List<ChatMember>>>(emptyMap())
     private val proven = MutableStateFlow<Map<ChatId, List<ChatMember>>>(emptyMap())
 
@@ -79,40 +97,61 @@ class GroupRosters @Inject constructor(
      * change overtook while it ran is made again, a few times, rather than stored or returned.
      */
     suspend fun load(chatId: ChatId): Result<List<ChatMember>> {
+        val account = generation.value
         repeat(MAX_READS) {
+            if (generation.value != account) return Result.failure(RosterChangedWhileLoading())
             val before = slots.getAndUpdateAndPublish { all ->
                 val slot = all[chatId] ?: Slot()
                 all + (chatId to slot.copy(issued = slot.issued + 1))
             }[chatId] ?: Slot()
             val ticket = before.issued + 1
-            val members = readRoster(chatId).getOrElse { return Result.failure(it) }
-            if (commit(chatId, before.epoch, ticket, members)) return Result.success(members)
+            val read = readRoster(chatId).getOrElse { return Result.failure(it) }
+            if (commit(chatId, before.epoch, ticket, read, account)) return Result.success(read.members)
         }
         return Result.failure(RosterChangedWhileLoading())
     }
 
-    private suspend fun readRoster(chatId: ChatId): Result<List<ChatMember>> = runCatching {
+    /** A finished read: [version] is the one every page agreed on, or null when the pages disagreed. */
+    private class Read(val members: List<ChatMember>, val version: Long?)
+
+    private suspend fun readRoster(chatId: ChatId): Result<Read> = runCatching {
         val members = mutableListOf<ChatMember>()
+        val versions = mutableSetOf<Long>()
         var options = QueryOptions()
         do {
             val page = chatController.getRoster(chatId, options).getOrThrow()
             members += page.members
+            versions += page.rosterSummary.version
             options = options.copy(token = page.pagingToken)
         } while (page.hasMore && page.pagingToken != null)
-        newestFirst(members.fold(emptyList(), ::merge))
+        // Pages read at different versions do not describe one roster, so none of it is proof.
+        Read(newestFirst(members.fold(emptyList(), ::merge)), versions.singleOrNull())
     }
 
-    /** Stores a finished read unless a change overtook it. Returns false when it was overtaken. */
-    private fun commit(chatId: ChatId, epoch: Int, ticket: Int, members: List<ChatMember>): Boolean {
+    /**
+     * Stores a finished read unless a change overtook it, or it describes a roster older than one
+     * already seen. Returns false when it was overtaken.
+     */
+    private fun commit(chatId: ChatId, epoch: Int, ticket: Int, read: Read, account: Int): Boolean {
         var overtaken = false
+        val readVersion = read.version
         update { all ->
             val slot = all[chatId] ?: Slot()
-            overtaken = slot.epoch != epoch
+            val seen = slot.version
+            overtaken = slot.epoch != epoch || generation.value != account || readVersion == null ||
+                (seen != null && readVersion < seen)
             when {
-                overtaken -> all
+                overtaken || readVersion == null -> all
                 // A read begun after this one has already landed: keep it.
                 ticket < slot.applied -> all
-                else -> all + (chatId to slot.copy(members = members, confirmed = true, applied = ticket))
+                else -> all + (
+                    chatId to slot.copy(
+                        members = read.members,
+                        confirmed = true,
+                        applied = ticket,
+                        version = maxOf(seen ?: readVersion, readVersion),
+                    )
+                )
             }
         }
         return !overtaken
@@ -123,30 +162,57 @@ class GroupRosters @Inject constructor(
      * no slot is ignored. One whose first read is in flight is not edited (it holds no list), but
      * the read is overtaken so its pages, which may predate the change, are never stored.
      *
-     * A removal reaches the members who stay as [RosterChange.MembershipChanged], which names no one
-     * (see its contract), so it moves the count and cannot say who to drop. The chat leaves
-     * [confirmed] at once and the held list is read again, which is what keeps it matching the
-     * count; the list stays in [state] meanwhile. A failed read leaves it out of [confirmed].
+     * Changes are taken oldest version first, and one whose version is not above the highest seen
+     * for the chat is dropped whole: it changes no member, does not unconfirm the chat and does not
+     * overtake a read. A removal reaches the members who stay as [RosterChange.MembershipChanged],
+     * which names no one (see its contract), and a join or leave that skips a version has missed
+     * something between; neither can say who to drop. Either leaves the chat out of [confirmed] in
+     * this same step, and the returned true asks for a read to put it back; the list stays in
+     * [state] meanwhile. A failed read leaves it out of [confirmed].
+     *
+     * Never suspends: the caller runs [refresh] elsewhere, so a slow read for one chat does not hold
+     * the next chat's change behind it.
      */
-    override suspend fun apply(chatId: ChatId, changes: List<RosterChange>) {
-        if (changes.isEmpty()) return
-        val countOnly = changes.any { it is RosterChange.MembershipChanged }
+    override fun apply(chatId: ChatId, changes: List<RosterChange>): Boolean {
+        if (changes.isEmpty()) return false
+        var reread = false
         update { all ->
+            reread = false
             // A chat nobody asked for has no slot: nothing to keep right, and none is made. A chat
             // whose first read is still running has one, so the change overtakes that read too.
             val slot = all[chatId] ?: return@update all
-            val next = slot.members?.let { members ->
-                newestFirst(changes.fold(members) { acc, change -> edit(acc, change) })
+            var members = slot.members
+            var version = slot.version
+            var confirmed = slot.confirmed
+            var accepted = false
+            for (change in changes.sortedBy { it.rosterSummary.version }) {
+                val incoming = change.rosterSummary.version
+                if (version != null && incoming <= version) continue
+                accepted = true
+                val skipped = version != null && incoming > version + 1
+                if (change is RosterChange.MembershipChanged || skipped) {
+                    confirmed = false
+                    reread = true
+                }
+                members = members?.let { edit(it, change) }
+                version = incoming
             }
+            if (!accepted) return@update all
             all + (
                 chatId to slot.copy(
-                    members = next,
-                    confirmed = slot.confirmed && !countOnly,
+                    members = members?.let(::newestFirst),
+                    confirmed = confirmed,
+                    version = version,
                     epoch = slot.epoch + 1,
                 )
             )
         }
-        if (countOnly && slots.value[chatId]?.members != null) load(chatId)
+        return reread && slots.value[chatId]?.members != null
+    }
+
+    /** Reads [chatId]'s roster again if one is held, for the change [apply] flagged. */
+    override suspend fun refresh(chatId: ChatId) {
+        if (slots.value[chatId]?.members != null) load(chatId)
     }
 
     /**
@@ -177,6 +243,7 @@ class GroupRosters @Inject constructor(
      * does not land in the next one's.
      */
     override fun clear() {
+        generation.value += 1
         update { all -> all.mapValues { (_, slot) -> Slot(epoch = slot.epoch + 1, issued = slot.issued) } }
     }
 

@@ -4,9 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatIdentifier
-import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
-import com.flipcash.shared.chat.GroupRosters
 import com.getcode.utils.trace
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -33,11 +31,7 @@ import kotlinx.coroutines.withContext
 internal class PendingDmViewModel @AssistedInject constructor(
     @Assisted dm: AppRoute.Messaging.PendingDm,
     private val chatCoordinator: ChatCoordinator,
-    groupRosters: GroupRosters,
-    private val userManager: UserManager,
 ) : ViewModel() {
-
-    private val proof = ConfirmedRosterProof(groupRosters) { userManager.accountId }
 
     private val start = PendingDmStart(dm)
     private val starter = CoordinatorDmStarting(chatCoordinator)
@@ -69,7 +63,7 @@ internal class PendingDmViewModel @AssistedInject constructor(
             // The payer can leave while the chat is being made. Dropping the answer then would
             // orphan a chat the server already has, and the typed message with it.
             withContext(NonCancellable) {
-                val chatId = start.start(starter, proof, userManager.accountId) ?: return@withContext
+                val chatId = start.start(starter) ?: return@withContext
                 // A refusal here settles the row as failed, not denied: the chat opens on the text
                 // with "Not Delivered. Tap to retry", and a tap asks the server again.
                 chatCoordinator.sendMessage(chatId, message, retryableIfDenied = true).onFailure {

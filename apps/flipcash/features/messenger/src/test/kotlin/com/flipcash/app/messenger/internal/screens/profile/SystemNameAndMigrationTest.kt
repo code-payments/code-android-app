@@ -145,13 +145,6 @@ class SystemNameAndMigrationTest {
     private fun source(path: String) = File("src/main/kotlin/com/flipcash/app/messenger/$path").readText()
 
     @Test
-    fun `the pending DM composer hands its roster proof and the viewer to the start`() {
-        val vm = source("internal/request/PendingDmViewModel.kt")
-        assertTrue("ConfirmedRosterProof(groupRosters)" in vm)
-        assertTrue("start.start(starter, proof, userManager.accountId)" in vm)
-    }
-
-    @Test
     fun `a tapped system name goes through the tray step and a mention reads the live counterpart`() {
         val screen = source("internal/screens/MessengerScreen.kt")
         assertTrue("systemUserStep(" in screen)

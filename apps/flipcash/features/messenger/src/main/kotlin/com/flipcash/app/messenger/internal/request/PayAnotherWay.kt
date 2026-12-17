@@ -11,7 +11,6 @@ import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatDraftSnapshot
 import com.flipcash.shared.chat.ChatDraftStore
 import com.flipcash.shared.chat.DmChatResolver
-import com.flipcash.shared.chat.GroupRosters
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Fiat.FormattingRule
@@ -100,28 +99,6 @@ internal class CoordinatorDmStarting(private val coordinator: ChatCoordinator) :
 }
 
 /**
- * Whether the group named as a pending DM's proof still lists the viewer and the recipient, judged
- * when the first message is sent: a removal after the composer opened must not start the DM.
- */
-internal fun interface RosterProof {
-    suspend fun holds(chatId: ChatId, viewer: ID, recipient: ID): Boolean
-}
-
-/** [RosterProof] read from [GroupRosters]: the confirmed roster, read again first when it is in doubt. */
-internal class ConfirmedRosterProof(
-    private val rosters: GroupRosters,
-    private val viewer: () -> ID?,
-) : RosterProof {
-    override suspend fun holds(chatId: ChatId, viewer: ID, recipient: ID): Boolean {
-        if (this.viewer() != viewer) return false
-        val roster = rosters.confirmedRoster(chatId)
-            ?: rosters.load(chatId).getOrNull()?.let { rosters.confirmedRoster(chatId) }
-            ?: return false
-        return roster.any { it.userId == viewer } && roster.any { it.userId == recipient }
-    }
-}
-
-/**
  * Starting the pending DM: the one call that creates the chat. The idempotency key is minted once
  * and reused by every retry, so a retry after a lost response returns the chat the first attempt
  * made instead of a second one.
@@ -138,19 +115,11 @@ internal class PendingDmStart(private val dm: AppRoute.Messaging.PendingDm) {
     private val _state = MutableStateFlow(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
-    /**
-     * The started chat, or null when a start is already running or this one failed. With a [proof],
-     * nothing is created unless the group still lists both people; a refusal reads as a failed start.
-     */
-    suspend fun start(using: DmStarting, proof: RosterProof? = null, viewer: ID? = null): ChatId? {
+    /** The started chat, or null when a start is already running or this one failed. */
+    suspend fun start(using: DmStarting): ChatId? {
         if (!_state.compareAndSet(State.Idle, State.Starting) &&
             !_state.compareAndSet(State.Failed, State.Starting)
         ) {
-            return null
-        }
-        if (proof != null && (viewer == null || !proof.holds(dm.rosterProof, viewer, dm.recipient))) {
-            trace("not starting a DM - the roster no longer lists both people")
-            _state.value = State.Failed
             return null
         }
         return using.startDm(dm.recipient, dm.rosterProof, key).fold(

@@ -195,6 +195,27 @@ internal fun trayCtaRoute(
 }
 
 /**
+ * The origin View Profile pushes with, judged when it is pushed. The tray's own origin was chosen
+ * when it opened, and a DM's participant can hydrate after that: a tray opened before the
+ * counterpart was known says [ProfileOrigin.Mention] for the DM's own person. The profile is the
+ * chat's own when the member is the live DM's [counterpart], or when the DM held for them is the
+ * chat now open ([heldDm] against [currentChatId]); that origin is what gives the profile its chat
+ * underneath. Anything else keeps the [captured] origin.
+ */
+internal fun trayProfileOrigin(
+    captured: ProfileOrigin,
+    memberId: ID,
+    counterpart: ID?,
+    currentChatId: ChatId?,
+    heldDm: TrayDm,
+): ProfileOrigin = when {
+    captured == ProfileOrigin.Chat -> ProfileOrigin.Chat
+    counterpart != null && counterpart == memberId -> ProfileOrigin.Chat
+    currentChatId != null && heldDm is TrayDm.Exists && heldDm.chatId == currentChatId -> ProfileOrigin.Chat
+    else -> captured
+}
+
+/**
  * The capsule, run the way the tray runs it. [live] reads the capsule from the state at that
  * moment, for the member the tray was opened for, and is read twice: on the tap, and again when
  * [afterDismiss] runs, after the tray's dismiss animation, because a block or a DM can land in
@@ -739,7 +760,19 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
                     live = ::ctaNow,
                     presentedTo = presentedTo,
                     viewer = ::viewerNow,
-                    route = { trayCtaRoute(it, participant, origin, name) },
+                    route = {
+                        // Read at the push, inside the dismissal's follow-up: the DM's participant
+                        // can hydrate while the tray is open or between the tap and the dismissal.
+                        val current = chatViewModel.stateFlow.value
+                        val profileOrigin = trayProfileOrigin(
+                            captured = origin,
+                            memberId = participant.userId,
+                            counterpart = (current.participant as? ChatParticipant.TipUser)?.userId,
+                            currentChatId = current.chatId,
+                            heldDm = lookupHolder.value.dm,
+                        )
+                        trayCtaRoute(it, participant, profileOrigin, name)
+                    },
                     afterDismiss = { navigator.pendingSheetDismiss = it },
                     push = navigator::push,
                 )
