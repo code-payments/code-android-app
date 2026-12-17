@@ -147,8 +147,8 @@ class InviteLinkViewModelTest {
         val model = viewModel()
         model.open(chatId, null)
 
-        model.onShare()
-        model.onCopy()
+        model.onShare(null)
+        model.onCopy(null)
         model.onSend()
 
         assertEquals(InviteLinkState.Creating, model.state.value.link)
@@ -164,7 +164,7 @@ class InviteLinkViewModelTest {
 
         val ready = model.state.value.link as InviteLinkState.Ready
         assertEquals(2L, ready.useCount)
-        model.onShare()
+        model.onShare(null)
 
         assertEquals("https://x/chat/invite#s=a", (model.effects.first() as InviteLinkViewModel.Effect.Share).url)
         coVerify(exactly = 0) { hostInvites.currentOrCreate(any()) }
@@ -176,7 +176,7 @@ class InviteLinkViewModelTest {
         val model = viewModel()
         model.open(chatId, null)
 
-        model.onCopy()
+        model.onCopy(null)
 
         val clip = clipboard.primaryClip!!
         assertEquals("https://x/chat/invite#s=a", clip.getItemAt(0).text.toString())
@@ -275,12 +275,12 @@ class InviteLinkViewModelTest {
         assertEquals(InviteLinkState.None, model.state.value.link)
         assertEquals(listOf<InviteLinkViewModel.Effect>(InviteLinkViewModel.Effect.Close), effects.drain())
 
-        model.onShare()
-        model.onCopy()
+        model.onShare(demoted)
+        model.onCopy(demoted)
         model.onSend()
         runCurrent()
 
-        assertFalse(model.handOverCard())
+        assertFalse(model.handOverCard(demoted))
         assertEquals(null, cards.take(chatId))
         assertFalse(clipboard.hasPrimaryClip())
         assertEquals(emptyList<InviteLinkViewModel.Effect>(), effects.drain())
@@ -300,20 +300,24 @@ class InviteLinkViewModelTest {
         coEvery { hostInvites.refreshAccess(chatId) } coAnswers { getChat() }
     }
 
-    /** What the sheet lets out from here: its link, what it sent on the way, and each action tried after. */
+    /**
+     * What the sheet lets out from here: its link, what it sent on the way, and each action tried
+     * after, at taps that read [viewer] as the chat's state.
+     */
     private fun TestScope.letOut(
         model: InviteLinkViewModel,
         cards: GroupCardLinks,
         effects: Channel<InviteLinkViewModel.Effect>,
+        viewer: InviteAccessKey?,
     ): List<String> {
         runCurrent()
         val before = effects.drain().map { it.toString() }
-        model.onShare()
-        model.onCopy()
+        model.onShare(viewer)
+        model.onCopy(viewer)
         model.onSend()
         runCurrent()
         val actions = effects.drain().map { it.toString() }
-        val handed = model.handOverCard()
+        val handed = model.handOverCard(viewer)
         return listOf(
             "link=${model.state.value.link::class.simpleName}",
             "before=$before",
@@ -343,7 +347,7 @@ class InviteLinkViewModelTest {
         // The stored viewer state moves from the grant at 5 to none at 6, with the sheet up.
         model.onViewer(demoted)
 
-        assertEquals(nothingOut, letOut(model, cards, effects))
+        assertEquals(nothingOut, letOut(model, cards, effects, demoted))
     }
 
     @Test
@@ -361,7 +365,7 @@ class InviteLinkViewModelTest {
         // The stored viewer state moves from the grant at 5 to none at 6, with that call still out.
         model.onViewer(demoted)
 
-        assertEquals(nothingOut, letOut(model, cards, effects))
+        assertEquals(nothingOut, letOut(model, cards, effects, demoted))
     }
 
     @Test
@@ -379,6 +383,106 @@ class InviteLinkViewModelTest {
         assertTrue(model.isDenied(demoted))
     }
 
+    /**
+     * One tap on a sheet showing a listed link with no `can_invite` answer held. The sheet was last
+     * given [bound]. The chat's state is [live] by the time of the tap, which reads it there, and
+     * the sheet is given it only afterwards.
+     */
+    private fun TestScope.tapAhead(
+        bound: InviteAccessKey,
+        live: InviteAccessKey,
+        getChat: suspend () -> Result<Boolean>,
+        tap: InviteLinkViewModel.(InviteAccessKey?) -> Any?,
+    ): List<String> {
+        var asked = 0
+        nothingHeld {
+            asked++
+            getChat()
+        }
+        val picked = listedOnline()
+        val cards = GroupCardLinks()
+        val model = InviteLinkViewModel(hostInvites, resources, clipboard, analytics, cards)
+        model.onViewer(bound)
+        model.open(chatId, picked.invite.id.toHex())
+        assertTrue(model.state.value.link is InviteLinkState.Ready)
+        val effects = effectsOf(model)
+        assertEquals("no answer was ever held", emptyMap<ChatId, InviteAccess>(), access.value)
+
+        val handed = model.tap(live) == true
+        runCurrent()
+        val atTap = listOf(
+            "link=${model.state.value.link::class.simpleName}",
+            "effects=${effects.drain().map { it.toString() }}",
+            "clipboard=${clipboard.hasPrimaryClip()}",
+            "card=$handed/${cards.take(chatId) != null}",
+            "asked=$asked",
+        )
+        // The sheet is given the same state a frame later.
+        model.onViewer(live)
+        runCurrent()
+        return atTap + "later=${effects.drain().map { it.toString() }}"
+    }
+
+    /** Each tile tapped once on its own sheet, the copy last because the clipboard outlives a sheet. */
+    private fun TestScope.tilesAhead(
+        bound: InviteAccessKey,
+        live: InviteAccessKey,
+        getChat: suspend () -> Result<Boolean> = { Result.failure(IOException("offline")) },
+    ): Map<String, List<String>> = mapOf(
+        "share" to tapAhead(bound, live, getChat) { onShare(it) },
+        "card" to tapAhead(bound, live, getChat) { handOverCard(it) },
+        "copy" to tapAhead(bound, live, getChat) { onCopy(it) },
+    )
+
+    /** The tap closed the sheet and let nothing out, and being given the state later added nothing. */
+    private val shutAtTheTap =
+        listOf("link=None", "effects=[Close]", "clipboard=false", "card=false/false", "asked=1", "later=[]")
+
+    @Test
+    fun `a tap that reads the grant gone before the sheet is given it lets nothing out, GetChat failed`() = runTest {
+        // The stored viewer state has moved from the grant at 5 to none at 6. The sheet still holds 5.
+        val out = tilesAhead(bound = manager, live = demoted)
+
+        assertEquals(mapOf("share" to shutAtTheTap, "card" to shutAtTheTap, "copy" to shutAtTheTap), out)
+    }
+
+    @Test
+    fun `a tap that reads the grant gone before the sheet is given it lets nothing out, GetChat not answered`() = runTest {
+        val out = tilesAhead(bound = manager, live = demoted) { kotlinx.coroutines.awaitCancellation() }
+
+        assertEquals(mapOf("share" to shutAtTheTap, "card" to shutAtTheTap, "copy" to shutAtTheTap), out)
+    }
+
+    @Test
+    fun `a manager whose state moved on before the sheet was given it still shares, copies and opens the card`() = runTest {
+        // A mute moves the version and nothing about inviting. The second ask is the sheet being given 7.
+        val out = tilesAhead(bound = manager, live = InviteAccessKey(chatId, localGrant = true, revision = 7))
+
+        assertEquals(
+            mapOf(
+                "share" to listOf("link=Ready", "effects=[Share]", "clipboard=false", "card=false/false", "asked=1", "later=[]"),
+                "card" to listOf("link=Ready", "effects=[]", "clipboard=false", "card=true/true", "asked=1", "later=[]"),
+                "copy" to listOf("link=Ready", "effects=[Copied]", "clipboard=true", "card=false/false", "asked=1", "later=[]"),
+            ),
+            out,
+        )
+    }
+
+    @Test
+    fun `a viewer first seen without the grant whose state moved on before the sheet was given it keeps the tiles`() = runTest {
+        // No grant was ever seen here: the stored no may be one the server has granted over.
+        val out = tilesAhead(bound = demoted, live = InviteAccessKey(chatId, localGrant = false, revision = 7))
+
+        assertEquals(
+            mapOf(
+                "share" to listOf("link=Ready", "effects=[Share]", "clipboard=false", "card=false/false", "asked=1", "later=[]"),
+                "card" to listOf("link=Ready", "effects=[]", "clipboard=false", "card=true/true", "asked=1", "later=[]"),
+                "copy" to listOf("link=Ready", "effects=[Copied]", "clipboard=true", "card=false/false", "asked=1", "later=[]"),
+            ),
+            out,
+        )
+    }
+
     @Test
     fun `a sheet opened by a viewer first seen without the grant and never answered for keeps its link`() = runTest {
         nothingHeld { Result.failure(IOException("offline")) }
@@ -390,9 +494,10 @@ class InviteLinkViewModelTest {
         model.open(chatId, picked.invite.id.toHex())
         val effects = effectsOf(model)
         // The state moves on for another reason, still without the grant.
-        model.onViewer(InviteAccessKey(chatId, localGrant = false, revision = 7))
+        val moved = InviteAccessKey(chatId, localGrant = false, revision = 7)
+        model.onViewer(moved)
 
-        assertEquals(everythingOut, letOut(model, cards, effects))
+        assertEquals(everythingOut, letOut(model, cards, effects, moved))
         assertFalse(model.isDenied(demoted))
     }
 
@@ -406,9 +511,10 @@ class InviteLinkViewModelTest {
         model.open(chatId, picked.invite.id.toHex())
         val effects = effectsOf(model)
         // A mute moves the version and nothing about inviting.
-        model.onViewer(InviteAccessKey(chatId, localGrant = true, revision = 7))
+        val muted = InviteAccessKey(chatId, localGrant = true, revision = 7)
+        model.onViewer(muted)
 
-        assertEquals(everythingOut, letOut(model, cards, effects))
+        assertEquals(everythingOut, letOut(model, cards, effects, muted))
     }
 
     @Test
@@ -420,14 +526,14 @@ class InviteLinkViewModelTest {
         model.open(chatId, picked.invite.id.toHex())
         val effects = effectsOf(model)
 
-        model.onShare()
-        model.onCopy()
+        model.onShare(demoted)
+        model.onCopy(demoted)
         runCurrent()
 
         assertEquals(InviteLinkState.None, model.state.value.link)
         assertEquals(listOf<InviteLinkViewModel.Effect>(InviteLinkViewModel.Effect.Close), effects.drain())
         assertFalse(clipboard.hasPrimaryClip())
-        assertFalse(model.handOverCard())
+        assertFalse(model.handOverCard(demoted))
     }
 
     @Test
@@ -437,16 +543,17 @@ class InviteLinkViewModelTest {
         model.onViewer(manager)
         model.open(chatId, picked.invite.id.toHex())
         // A mute moves the version and nothing about inviting.
-        model.onViewer(InviteAccessKey(chatId, localGrant = true, revision = 7))
+        val muted = InviteAccessKey(chatId, localGrant = true, revision = 7)
+        model.onViewer(muted)
         val effects = effectsOf(model)
 
-        model.onShare()
-        model.onCopy()
+        model.onShare(muted)
+        model.onCopy(muted)
         runCurrent()
 
         assertEquals(listOf("Share", "Copied"), effects.drain().map { it.toString() })
         assertEquals("https://x/chat/invite#s=picked", clipboard.primaryClip!!.getItemAt(0).text.toString())
-        assertTrue(model.handOverCard())
+        assertTrue(model.handOverCard(muted))
     }
 
     @Test
@@ -478,7 +585,7 @@ class InviteLinkViewModelTest {
         val model = viewModel()
         model.open(chatId, picked.invite.id.toHex())
 
-        model.onShare()
+        model.onShare(null)
 
         assertEquals("https://x/chat/invite#s=picked", (model.effects.first() as InviteLinkViewModel.Effect.Share).url)
         coVerify(exactly = 0) { hostInvites.currentOrCreate(any()) }

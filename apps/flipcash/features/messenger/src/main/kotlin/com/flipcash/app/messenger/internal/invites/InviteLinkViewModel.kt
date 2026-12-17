@@ -118,10 +118,10 @@ internal class InviteLinkViewModel @Inject constructor(
 
     /**
      * Hands the link showing to the group card about to open, in memory (the card's route is
-     * saved). False while there is no link yet, so the sheet opens no card.
+     * saved). False while there is no link yet, so the sheet opens no card. [viewer] as in [onShare].
      */
-    fun handOverCard(): Boolean {
-        if (revoked()) return false
+    fun handOverCard(viewer: InviteAccessKey?): Boolean {
+        if (revoked(viewer)) return false
         val chatId = chatId ?: return false
         val link = _state.value.link as? InviteLinkState.Ready ?: return false
         cardLinks.put(chatId, GroupCardLinks.Link(link.url, isInvite = true, expiresAt = link.expiresAt))
@@ -227,17 +227,22 @@ internal class InviteLinkViewModel @Inject constructor(
         showInviteLinkNotCreated(resources) { _effects.trySend(Effect.Close) }
     }
 
-    fun onShare() = act(Action.Share)
+    /**
+     * A tap on Share. [viewer] is the chat's viewer state read at the tap: the sheet is given a
+     * change through [onViewer] a frame after the chat has it, and a tap can land in between.
+     */
+    fun onShare(viewer: InviteAccessKey?) = act(Action.Share, revoked(viewer))
 
-    fun onCopy() = act(Action.Copy)
+    /** A tap on Copy, with [viewer] as in [onShare]. */
+    fun onCopy(viewer: InviteAccessKey?) = act(Action.Copy, revoked(viewer))
 
-    fun onSend() = act(Action.Send)
+    fun onSend() = act(Action.Send, revoked())
 
     // The tiles are disabled until the link is ready, so a tap that gets here without one is a
     // stale gesture; it has nothing to act on.
-    private fun act(action: Action) {
+    private fun act(action: Action, revoked: Boolean) {
         // Asked again at the tap: the link may be one held from before the permission went.
-        if (revoked()) return
+        if (revoked) return
         val link = _state.value.link as? InviteLinkState.Ready ?: return
         perform(action, link.url)
     }
@@ -257,6 +262,13 @@ internal class InviteLinkViewModel @Inject constructor(
      */
     private fun revoked(): Boolean {
         if (!lost && !watch.denied) return false
+        lose()
+        return true
+    }
+
+    /** As [revoked], and also true when [viewer], which the sheet may not have been given yet, has lost it. */
+    private fun revoked(viewer: InviteAccessKey?): Boolean {
+        if (!watch.denies(viewer)) return revoked()
         lose()
         return true
     }

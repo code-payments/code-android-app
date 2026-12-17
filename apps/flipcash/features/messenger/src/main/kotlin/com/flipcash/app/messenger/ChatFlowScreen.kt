@@ -620,17 +620,19 @@ private fun FlowInviteLinkSheet(inviteIdHex: String?) {
     LaunchedEffect(linkViewModel, state.chatId, inviteIdHex) {
         state.chatId?.let { linkViewModel.open(it, inviteIdHex) }
     }
+    // Read at each tap: the effect above gives the sheet a change a frame after the chat has it.
+    val viewerNow = { viewModel.stateFlow.value.inviteAccessKey() }
 
     GroupInviteSheet(
         inviteUrl = null,
         subject = ShareToChatsSubject.GroupInviteLink(state.subject as? ChatSubject.Group, link.link),
-        onShare = linkViewModel::onShare,
-        onCopy = linkViewModel::onCopy,
+        onShare = { linkViewModel.onShare(viewerNow()) },
+        onCopy = { linkViewModel.onCopy(viewerNow()) },
         onDismiss = dismissSheet,
         // The card is drawn over this sheet and encodes its invite link, handed over in memory.
         onShowCard = (state.subject as? ChatSubject.Group)?.let { group ->
             {
-                if (linkViewModel.handOverCard()) keyboard.hideIfVisible {
+                if (linkViewModel.handOverCard(viewerNow())) keyboard.hideIfVisible {
                     navigator.push(group.cardRoute())
                 }
             }
