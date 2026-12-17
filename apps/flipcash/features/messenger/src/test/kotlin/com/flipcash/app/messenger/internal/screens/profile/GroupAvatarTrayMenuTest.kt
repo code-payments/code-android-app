@@ -1,6 +1,8 @@
 package com.flipcash.app.messenger.internal.screens.profile
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertIsDisplayed
@@ -12,6 +14,7 @@ import com.flipcash.app.messenger.internal.ScreenshotTheme
 import com.flipcash.services.models.UserProfile
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.ColorScheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -66,6 +69,23 @@ class GroupAvatarTrayMenuTest {
 
     @Test
     fun `every row reads on the popup surface in the dark appearance`() = assertRowsReadable(dark = true)
+
+    private fun assertReportIsError(dark: Boolean) {
+        val colors = schemeFor(dark)
+        assertEquals(colors.textError, trayMenuTint(TrayMenuRow.Report, colors))
+        assertEquals(colors.textError, trayMenuTint(TrayMenuRow.Remove, colors))
+    }
+
+    @Test
+    fun `Report is the error text colour in the light appearance`() = assertReportIsError(dark = false)
+
+    @Test
+    fun `Report is the error text colour in the dark appearance`() = assertReportIsError(dark = true)
+
+    @Test
+    fun `Report carries the flag icon`() {
+        assertEquals(Icons.Outlined.Flag, TrayMenuRow.Report.icon())
+    }
 
     private fun assertNotBrandLight(dark: Boolean) {
         val colors = schemeFor(dark)

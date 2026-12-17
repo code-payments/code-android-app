@@ -7,11 +7,17 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ChatParticipant
+import com.flipcash.app.core.chat.ReportSubject
 import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.messenger.internal.MemberActions
 import com.flipcash.app.messenger.internal.MembershipCheck
+import com.flipcash.app.messenger.internal.memberActions
+import com.flipcash.features.messenger.R
+import com.flipcash.services.models.chat.ChatId
 import com.flipcash.app.messenger.internal.ScreenshotTheme
 import com.flipcash.app.messenger.internal.MentionDestination
 import com.flipcash.services.models.UserProfile
@@ -27,6 +33,7 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -94,19 +101,103 @@ class GroupAvatarTrayTest {
 
     @Test
     fun `an existing DM or a fee to pay is Message`() {
-        assertEquals(TrayMessage.Enabled, trayMessage(ProfilePinnedAction.OpenChat))
-        assertEquals(TrayMessage.Enabled, trayMessage(ProfilePinnedAction.StartChatting(Fiat(1.0))))
+        assertEquals(TrayMessage.Enabled, trayMessage(ProfilePinnedAction.OpenChat, bound = true))
+        assertEquals(TrayMessage.Enabled, trayMessage(ProfilePinnedAction.StartChatting(Fiat(1.0)), bound = true))
     }
 
     @Test
     fun `a blocked member has no Message`() {
-        assertEquals(TrayMessage.Hidden, trayMessage(ProfilePinnedAction.Unblock))
+        assertEquals(TrayMessage.Hidden, trayMessage(ProfilePinnedAction.Unblock, bound = true))
     }
 
     @Test
     fun `Message waits while the resolver has no action or the DM is opening`() {
-        assertEquals(TrayMessage.Disabled, trayMessage(null))
-        assertEquals(TrayMessage.Disabled, trayMessage(ProfilePinnedAction.OpeningChat))
+        assertEquals(TrayMessage.Disabled, trayMessage(null, bound = true))
+        assertEquals(TrayMessage.Disabled, trayMessage(ProfilePinnedAction.OpeningChat, bound = true))
+    }
+
+    @Test
+    fun `Message waits until the profile view model holds this member`() {
+        for (pinned in listOf(
+            ProfilePinnedAction.OpenChat,
+            ProfilePinnedAction.StartChatting(Fiat(1.0)),
+            ProfilePinnedAction.Unblock,
+            ProfilePinnedAction.OpeningChat,
+            null,
+        )) {
+            assertEquals(TrayMessage.Disabled, trayMessage(pinned, bound = false), "$pinned")
+        }
+    }
+
+    @Test
+    fun `the profile is bound only to the member it holds`() {
+        assertTrue(profileBoundTo(sam, member))
+        assertFalse(profileBoundTo(sam, listOf(4)))
+        assertFalse(profileBoundTo(null, member))
+    }
+
+    // -- Message and Report run after the tray has gone --
+
+    @Test
+    fun `Message dispatches only after the dismissal, once, for this member`() {
+        var afterDismiss: (() -> Unit)? = null
+        val dispatched = mutableListOf<ChatProfileViewModel.Event>()
+
+        runMessage(member, afterDismiss = { afterDismiss = it }, dispatch = { dispatched += it })
+
+        assertEquals(emptyList<ChatProfileViewModel.Event>(), dispatched)
+        afterDismiss!!.invoke()
+        assertEquals(listOf<ChatProfileViewModel.Event>(ChatProfileViewModel.Event.MessageTapped(member)), dispatched)
+        assertTrue(dispatched.none { it is ChatProfileViewModel.Event.PinnedActionTapped || it is ChatProfileViewModel.Event.Unblock })
+    }
+
+    @Test
+    fun `Report pushes the user report only after the dismissal`() {
+        var afterDismiss: (() -> Unit)? = null
+        val pushed = mutableListOf<AppRoute>()
+
+        runReport(member, afterDismiss = { afterDismiss = it }, push = { pushed += it })
+
+        assertEquals(emptyList<AppRoute>(), pushed)
+        afterDismiss!!.invoke()
+        assertEquals(listOf<AppRoute>(AppRoute.Messaging.Report(ReportSubject.User(member))), pushed)
+    }
+
+    // -- where the group conversation sends a tray Message's follow-ups --
+
+    private val chatId = ChatId(ByteArray(32) { 5 })
+    private val working = ChatProfileViewModel.State(participant = sam, messageRecipient = member)
+    private val idle = ChatProfileViewModel.State(participant = sam)
+
+    @Test
+    fun `an open chat opens as a push only while a tray Message is being worked`() {
+        val event = ChatProfileViewModel.Event.OpenChat(chatId)
+        assertEquals(
+            AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(chatId)),
+            groupMessageRoute(event, working),
+        )
+        assertNull(groupMessageRoute(event, idle))
+    }
+
+    @Test
+    fun `the gate's routes push only while a tray Message is being worked`() {
+        val event = ChatProfileViewModel.Event.OpenScreen(AppRoute.Token.Discovery, asSheet = true)
+        assertEquals(AppRoute.Token.Discovery, groupMessageRoute(event, working))
+        assertNull(groupMessageRoute(event, idle))
+    }
+
+    @Test
+    fun `other events are not the group conversation's`() {
+        assertNull(groupMessageRoute(ChatProfileViewModel.Event.ShowPaymentSheet, working))
+        assertNull(groupMessageRoute(ChatProfileViewModel.Event.DismissPaymentSheet, working))
+        assertNull(groupMessageRoute(ChatProfileViewModel.Event.MessageHandled, working))
+    }
+
+    @Test
+    fun `the fee sheet is the group conversation's only while a tray Message asked for it`() {
+        val sheet = working.copy(paymentSheetVisible = true)
+        assertTrue(groupMessageSheetState(sheet).paymentSheetVisible)
+        assertFalse(groupMessageSheetState(sheet.copy(messageRecipient = null)).paymentSheetVisible)
     }
 
     // -- the ⋯ menu --
@@ -319,6 +410,71 @@ class GroupAvatarTrayTest {
     }
 
     @Test
+    fun `Message taps once however fast the taps come`() {
+        val taps = render()
+        repeat(4) { composeRule.onNodeWithTag("tray_message").performClick() }
+        assertEquals(1, taps.message)
+    }
+
+    @Test
+    fun `a creator's tray offers Report and no note`() {
+        val actions = memberActions(
+            viewerId = viewer, memberId = member, creatorId = member, isMember = true,
+            canSilence = true, canBan = true, silence = null, now = now,
+        )
+        assertEquals(MemberActions.None, actions)
+        render(actions)
+        composeRule.onNodeWithTag("tray_more").performClick()
+        composeRule.onNodeWithTag("tray_menu_report").assertIsEnabled()
+        composeRule.onNodeWithTag("tray_menu_restrict").assertDoesNotExist()
+        composeRule.onNodeWithTag("tray_menu_remove").assertDoesNotExist()
+    }
+
+    private fun noteText(id: Int) = composeRule.activity.getString(id, "Sam")
+
+    @Test
+    fun `a host sees the not-in-group note and no live rows`() {
+        val host = MemberActions(restrict = true, remove = true, check = MembershipCheck.NotMember)
+        render(host)
+        composeRule.onNodeWithText(noteText(R.string.subtitle_notInGroup)).assertExists()
+        composeRule.onNodeWithTag("tray_more").performClick()
+        composeRule.onNodeWithTag("tray_menu_restrict").assertIsNotEnabled()
+        composeRule.onNodeWithTag("tray_menu_remove").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a host sees the check-failed note and no live rows`() {
+        val host = MemberActions(restrict = true, remove = true, check = MembershipCheck.Failed)
+        render(host)
+        composeRule.onNodeWithText(noteText(R.string.subtitle_membershipCheckFailed)).assertExists()
+        composeRule.onNodeWithTag("tray_more").performClick()
+        composeRule.onNodeWithTag("tray_menu_restrict").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a regular member gets no membership note whatever the check says`() {
+        render(MemberActions(check = MembershipCheck.NotMember))
+        composeRule.onNodeWithText(noteText(R.string.subtitle_notInGroup)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `each roster state decides whether a host's rows are live`() {
+        val live = mapOf(
+            MembershipCheck.Confirmed to true,
+            MembershipCheck.Pending to false,
+            MembershipCheck.NotMember to false,
+            MembershipCheck.Failed to false,
+        )
+        for ((check, enabled) in live) {
+            assertEquals(
+                enabled,
+                hostRowAllowed(TrayMenuRow.Remove, MemberActions(remove = true, check = check)),
+                "$check",
+            )
+        }
+    }
+
+    @Test
     fun `a host's rows are in the menu and tappable once the roster confirms`() {
         val taps = render(MemberActions(restrict = true, remove = true))
         composeRule.onNodeWithTag("tray_more").performClick()
@@ -356,15 +512,6 @@ class GroupAvatarTrayTest {
         assertTrue(
             "annotatedEntry<ChatStep.GroupAvatarTray>" in source("ChatFlowScreen.kt"),
         )
-    }
-
-    @Test
-    fun `the tray's Message goes through the profile view model's pinned action`() {
-        val tray = source("internal/screens/profile/GroupAvatarTray.kt")
-        assertTrue("ChatProfileViewModel.Event.PinnedActionTapped" in tray)
-        assertTrue("ChatProfileViewModel.Event.ConfirmStartChatting" in tray)
-        assertTrue("ChatProfileViewModel.Event.OpenChat ->" in tray)
-        assertTrue("BackHandler(enabled = profileState.paymentInProgress)" in tray)
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.flipcash.app.messenger.internal.screens.profile
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Feedback
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PersonRemove
@@ -29,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.LocalUserManager
-import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ChatParticipant
 import com.flipcash.app.core.chat.ReportSubject
 import com.flipcash.app.messenger.internal.ChatSubject
@@ -109,11 +106,41 @@ internal enum class TrayMessage {
  * The shipped pinned-action resolver's answer as the tray's one primary capsule. Open Chat and
  * Start Chatting are both "Message" (the fee is shown by the shipped confirmation, not here).
  */
-internal fun trayMessage(pinned: ProfilePinnedAction?): TrayMessage = when (pinned) {
-    ProfilePinnedAction.Unblock -> TrayMessage.Hidden
-    ProfilePinnedAction.OpenChat, is ProfilePinnedAction.StartChatting -> TrayMessage.Enabled
-    ProfilePinnedAction.OpeningChat, null -> TrayMessage.Disabled
+internal fun trayMessage(pinned: ProfilePinnedAction?, bound: Boolean): TrayMessage = when {
+    // The flow's profile view model is shared, so its pinned action can still be the last
+    // person's: Message waits until it is about the member the tray shows.
+    !bound -> TrayMessage.Disabled
+    else -> when (pinned) {
+        ProfilePinnedAction.Unblock -> TrayMessage.Hidden
+        ProfilePinnedAction.OpenChat, is ProfilePinnedAction.StartChatting -> TrayMessage.Enabled
+        ProfilePinnedAction.OpeningChat, null -> TrayMessage.Disabled
+    }
 }
+
+/** Whether the shared profile view model holds [member], the tray's person, rather than another. */
+internal fun profileBoundTo(participant: ChatParticipant?, member: ID): Boolean =
+    (participant as? ChatParticipant.TipUser)?.userId == member
+
+/**
+ * Message, the way the tray runs it: [afterDismiss] is the sheet's after-dismiss hook, so the tray
+ * has animated out before the recipient-bound event is dispatched, and dispatched once.
+ */
+internal fun runMessage(
+    recipient: ID,
+    afterDismiss: (() -> Unit) -> Unit,
+    dispatch: (ChatProfileViewModel.Event) -> Unit,
+) = afterDismiss { dispatch(ChatProfileViewModel.Event.MessageTapped(recipient)) }
+
+/** The route Report opens for [userId]. */
+internal fun trayReportRoute(userId: ID): AppRoute =
+    AppRoute.Messaging.Report(ReportSubject.User(userId))
+
+/** Report, the way the tray runs it: dismiss first, then push the report for [userId]. */
+internal fun runReport(
+    userId: ID,
+    afterDismiss: (() -> Unit) -> Unit,
+    push: (AppRoute) -> Unit,
+) = afterDismiss { push(trayReportRoute(userId)) }
 
 /** A row of the tray's ⋯ menu. */
 internal enum class TrayMenuRow { Report, Restrict, Lift, Remove }
@@ -255,14 +282,22 @@ internal fun GroupAvatarTrayContent(
         }
 
         if (message != TrayMessage.Hidden) {
+            // One tap: the tray is on its way out once Message is chosen, and a second would
+            // queue the same follow-up again.
+            var sent by remember { mutableStateOf(false) }
             FlipcashButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = CodeTheme.dimens.grid.x6)
                     .testTag("tray_message"),
                 text = stringResource(R.string.action_message),
-                enabled = message == TrayMessage.Enabled,
-                onClick = onMessage,
+                enabled = message == TrayMessage.Enabled && !sent,
+                onClick = {
+                    if (!sent) {
+                        sent = true
+                        onMessage()
+                    }
+                },
             )
         }
     }
@@ -346,15 +381,18 @@ private fun TrayMenu(
  */
 internal fun trayMenuContainer(colors: ColorScheme): Color = colors.surfaceContainerHigh
 
-/** A row's icon and label colour: amber for Restrict, red for Remove, the main text otherwise. */
+/**
+ * A row's icon and label colour: amber for Restrict, red (the readable error text colour) for
+ * Report and Remove, the main text otherwise.
+ */
 internal fun trayMenuTint(row: TrayMenuRow, colors: ColorScheme): Color = when (row) {
     TrayMenuRow.Restrict -> colors.textWarning
-    TrayMenuRow.Remove -> colors.textError
-    else -> colors.textMain
+    TrayMenuRow.Report, TrayMenuRow.Remove -> colors.textError
+    TrayMenuRow.Lift -> colors.textMain
 }
 
-private fun TrayMenuRow.icon(): ImageVector = when (this) {
-    TrayMenuRow.Report -> Icons.Outlined.Feedback
+internal fun TrayMenuRow.icon(): ImageVector = when (this) {
+    TrayMenuRow.Report -> Icons.Outlined.Flag
     TrayMenuRow.Restrict -> Icons.Outlined.MicOff
     TrayMenuRow.Lift -> Icons.Outlined.LockOpen
     TrayMenuRow.Remove -> Icons.Outlined.PersonRemove
@@ -407,11 +445,11 @@ private fun TrayControl(
 /**
  * [ChatStep.GroupAvatarTray] on the chat flow's sheet scene.
  *
- * Message goes through the flow's [ChatProfileViewModel], the one the full profile uses: an
- * existing DM opens, and none runs the give-cash gate and then the fee confirmation, which this
- * screen hosts ([StartChattingSheet]) because the tray stays up under it until the chat opens. The
- * other follow-ups close the tray first and run from the scene's after-dismiss hook, as
- * [MemberSheetScreen]'s do; [MemberModerationViewModel] is the flow's, so a Remove confirm made
+ * Message closes the tray first, then hands the flow's [ChatProfileViewModel] a [ChatProfileViewModel.Event.MessageTapped]
+ * bound to this member: an existing DM opens, and none runs the give-cash gate and then the fee
+ * confirmation. Those follow-ups are hosted by the group conversation ([GroupMessageHost]), so
+ * declining or cancelling either returns to the transcript. The other follow-ups also run from the
+ * scene's after-dismiss hook, as [MemberSheetScreen]'s do; [MemberModerationViewModel] is the flow's, so a Remove confirm made
  * after the tray has gone still has a live scope.
  */
 @Composable
@@ -439,30 +477,6 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
     LaunchedEffect(profileViewModel, participant, origin) {
         profileViewModel.dispatchEvent(ChatProfileViewModel.Event.OnParticipantSet(participant, origin = origin))
     }
-
-    // What Message does once the DM is known or the fee paid. The transcript is the group, so the
-    // DM is never the chat underneath: it is always a push on the root navigator.
-    val currentNavigator by rememberUpdatedState(navigator)
-    LaunchedEffect(profileViewModel) {
-        profileViewModel.eventFlow.collect { event ->
-            when (event) {
-                is ChatProfileViewModel.Event.OpenChat -> currentNavigator.pendingSheetDismiss = {
-                    currentNavigator.push(AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(event.chatId)))
-                }
-                is ChatProfileViewModel.Event.OpenScreen -> currentNavigator.pendingSheetDismiss = {
-                    currentNavigator.push(event.route)
-                }
-                else -> Unit
-            }
-        }
-    }
-    // Paying and waiting for the chat to open: there is no leaving until it has.
-    BackHandler(enabled = profileState.paymentInProgress) {}
-    StartChattingSheet(
-        state = profileState,
-        onConfirm = { profileViewModel.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting) },
-        onDismiss = { profileViewModel.dispatchEvent(ChatProfileViewModel.Event.DismissPaymentSheet) },
-    )
 
     val grants = state.viewerState?.permissions?.moderation
     val silence = restrictions[participant.userId]
@@ -517,12 +531,23 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
         actions = actions,
         silence = silence,
         now = now,
-        message = trayMessage(profileState.pinnedAction),
-        onMessage = { profileViewModel.dispatchEvent(ChatProfileViewModel.Event.PinnedActionTapped) },
+        message = trayMessage(
+            pinned = profileState.pinnedAction,
+            bound = profileBoundTo(profileState.participant, participant.userId),
+        ),
+        onMessage = {
+            runMessage(
+                recipient = participant.userId,
+                afterDismiss = { navigator.pendingSheetDismiss = it },
+                dispatch = profileViewModel::dispatchEvent,
+            )
+        },
         onReport = {
-            navigator.pendingSheetDismiss = {
-                navigator.push(AppRoute.Messaging.Report(ReportSubject.User(participant.userId)))
-            }
+            runReport(
+                userId = participant.userId,
+                afterDismiss = { navigator.pendingSheetDismiss = it },
+                push = navigator::push,
+            )
         },
         onRestrict = {
             chatId ?: return@GroupAvatarTrayContent

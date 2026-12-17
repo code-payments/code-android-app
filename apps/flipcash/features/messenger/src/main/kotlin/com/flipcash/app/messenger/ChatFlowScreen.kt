@@ -11,7 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import com.flipcash.app.messenger.internal.screens.profile.GroupMessageHost
 import com.flipcash.app.messenger.internal.screens.profile.PrivateLeaveLandingEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -478,6 +480,13 @@ private fun FlowConversationScreen(
                 }
             }
     }
+
+    // A group's tray Message hands its give-cash gate and fee confirmation to this screen, which is
+    // still here once the tray has dismissed, so cancelling either lands on the transcript.
+    val isGroup by remember(viewModel) {
+        viewModel.stateFlow.map { it.subject is ChatSubject.Group }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+    if (isGroup) GroupMessageHost()
 
     MessengerScreen(viewModel)
 }

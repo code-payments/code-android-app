@@ -127,6 +127,11 @@ internal class ChatProfileViewModel @Inject constructor(
          */
         val paymentInProgress: Boolean = false,
         /**
+         * A group tray's Message is being worked for this person. The group conversation, which
+         * outlives the tray, hosts the gate's follow-ups and the fee sheet while it is set.
+         */
+        val messageRecipient: ID? = null,
+        /**
          * The public groups this person features. Empty until the read lands, and after one that
          * fails: the section hides rather than say the read went wrong.
          */
@@ -186,6 +191,19 @@ internal class ChatProfileViewModel @Inject constructor(
 
         /** The pinned button was tapped; what it does is [State.pinnedAction]'s. */
         data object PinnedActionTapped : Event
+
+        /**
+         * Message was tapped on the group tray for [recipient]. Unlike [PinnedActionTapped] it is
+         * bound to that person and judged when it is handled (see [messageIntent]): it opens a DM
+         * or starts chatting, and never unblocks, whoever the screen holds by then.
+         */
+        data class MessageTapped(val recipient: ID) : Event
+
+        /** [recipient]'s Message was accepted; the group screen hosts the gate and fee sheet for it. */
+        data class MessageAccepted(val recipient: ID) : Event
+
+        /** The Message flow has ended (it opened a chat, was declined or was cancelled). */
+        data object MessageHandled : Event
 
         /** A row of the profile menu was tapped; the screen routes it separately. */
         data class MenuActionPicked(val action: ChatProfileAction) : Event
@@ -405,6 +423,30 @@ internal class ChatProfileViewModel @Inject constructor(
             }
             .launchIn(viewModelScope)
 
+        // The tray's Message: judged on the state at handling time, never an unblock.
+        eventFlow
+            .filterIsInstance<Event.MessageTapped>()
+            .onEach { tapped ->
+                val state = stateFlow.value
+                when (messageIntent(tapped.recipient, state)) {
+                    MessageIntent.OpenChat -> {
+                        val chatId = state.dmChatId ?: return@onEach
+                        analytics.track(ProfileEvents.pinnedButtonTapped(PinnedButton.OPEN_CHAT))
+                        dispatchEvent(Event.MessageAccepted(tapped.recipient))
+                        dispatchEvent(Event.OpenChat(chatId))
+                    }
+                    MessageIntent.StartChatting -> {
+                        analytics.track(ProfileEvents.pinnedButtonTapped(PinnedButton.START_CHATTING))
+                        dispatchEvent(Event.MessageAccepted(tapped.recipient))
+                        // A declined gate may still route (Add Money, Discover); the host clears
+                        // [State.messageRecipient] when it takes that route, or the next tap resets it.
+                        startChatting()
+                    }
+                    null -> Unit
+                }
+            }
+            .launchIn(viewModelScope)
+
         // Silence and Remove are group moderation, not in the Profile menu list, so they send nothing.
         eventFlow
             .filterIsInstance<Event.MenuActionPicked>()
@@ -485,6 +527,7 @@ internal class ChatProfileViewModel @Inject constructor(
                 if (chatId == null) {
                     dispatchEvent(Event.PaymentFinished)
                     dispatchEvent(Event.DismissPaymentSheet)
+                    dispatchEvent(Event.MessageHandled)
                     return@onSuccess
                 }
                 // The server creates the DM from the payment, so its members arrive a moment
@@ -499,7 +542,11 @@ internal class ChatProfileViewModel @Inject constructor(
                 dispatchEvent(Event.DismissPaymentSheet)
                 // Not if the screen has moved on to someone else in the meantime.
                 val stillHere = (stateFlow.value.participant as? ChatParticipant.TipUser)?.userId == person.userId
-                if (arrived != null && stillHere) dispatchEvent(Event.OpenChat(chatId))
+                if (arrived != null && stillHere) {
+                    dispatchEvent(Event.OpenChat(chatId))
+                } else {
+                    dispatchEvent(Event.MessageHandled)
+                }
             }.onFailure { cause ->
                 dispatchEvent(Event.PaymentFailed(person.userId))
                 dispatchEvent(Event.PaymentProgress())
@@ -581,10 +628,18 @@ internal class ChatProfileViewModel @Inject constructor(
                         )
                     )
                 }
+                is Event.MessageAccepted -> { state ->
+                    // Only for the person the screen still holds.
+                    if ((state.participant as? ChatParticipant.TipUser)?.userId == event.recipient) {
+                        state.copy(messageRecipient = event.recipient)
+                    } else state
+                }
+                Event.MessageHandled -> { state -> state.copy(messageRecipient = null) }
                 is Event.BlockUser,
                 is Event.BlockConfirmed,
                 is Event.BlockSuccessful,
                 Event.PinnedActionTapped,
+                is Event.MessageTapped,
                 is Event.MenuActionPicked,
                 Event.Unblock,
                 Event.ConfirmStartChatting,
@@ -629,4 +684,27 @@ private fun ChatProfileViewModel.State.withParticipantSet(
 
 private fun <T> Flow<T>.collectLatestIn(scope: CoroutineScope, block: suspend (T) -> Unit) {
     scope.launch { collectLatest(block) }
+}
+
+/** What a tray Message does once handled. Unblock is never one of them. */
+internal enum class MessageIntent { OpenChat, StartChatting }
+
+/**
+ * What [ChatProfileViewModel.Event.MessageTapped] for [recipient] may do on [state], judged when the
+ * event is handled rather than when it was sent. Null (ignore) unless the screen still holds that
+ * person, nothing is mid-flight, and the pinned action is Open Chat or Start Chatting: a block that
+ * landed in between turns the action into Unblock, which Message must never run.
+ */
+internal fun messageIntent(
+    recipient: ID,
+    state: ChatProfileViewModel.State,
+): MessageIntent? {
+    val person = state.participant as? ChatParticipant.TipUser ?: return null
+    if (person.userId != recipient) return null
+    if (state.paymentSheetVisible || state.paymentInProgress) return null
+    return when (state.pinnedAction) {
+        ProfilePinnedAction.OpenChat -> MessageIntent.OpenChat
+        is ProfilePinnedAction.StartChatting -> MessageIntent.StartChatting
+        ProfilePinnedAction.Unblock, ProfilePinnedAction.OpeningChat, null -> null
+    }
 }

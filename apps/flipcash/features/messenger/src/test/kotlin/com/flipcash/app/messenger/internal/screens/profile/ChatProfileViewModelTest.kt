@@ -28,7 +28,9 @@ import app.cash.turbine.test
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
@@ -95,13 +97,15 @@ class ChatProfileViewModelTest {
 
     private val analytics = RecordingAnalytics()
 
-    private fun viewModel() = ChatProfileViewModel(
+    private fun viewModel(
+        dispatcher: kotlinx.coroutines.test.TestDispatcher = mainCoroutineRule.dispatcher,
+    ) = ChatProfileViewModel(
         contactCoordinator = mockk<ContactCoordinator>(relaxed = true),
         userManager = userManager,
         featureFlags = mockk<FeatureFlagController>(relaxed = true),
         blocklist = blocklist,
         profiles = profiles,
-        dispatchers = TestDispatcherProvider(mainCoroutineRule.dispatcher),
+        dispatchers = TestDispatcherProvider(dispatcher),
         resources = mockk<ResourceHelper>(relaxed = true),
         chatCoordinator = chatCoordinator,
         tipPaymentDelegate = tipPaymentDelegate,
@@ -735,4 +739,227 @@ class ChatProfileViewModelTest {
     }
 
     // endregion
+
+    // -- Message from the group tray: bound to the member it was tapped for --
+
+    private val other: List<Byte> = List(16) { 9 }
+
+    private fun tray(model: ChatProfileViewModel, recipient: List<Byte> = theirId) =
+        model.dispatchEvent(ChatProfileViewModel.Event.MessageTapped(recipient))
+
+    @Test
+    fun `a block that lands before the tap is handled does not unblock`() = runTest {
+        members.value = listOf(mockk<ChatMember>())
+        // Events reach their handlers only when the scheduler runs, as on a device; state moves at once.
+        val model = viewModel(StandardTestDispatcher(testScheduler))
+        openFull(model)
+        advanceUntilIdle()
+        assertEquals(ProfilePinnedAction.OpenChat, model.stateFlow.value.pinnedAction)
+
+        tray(model)
+        blocked.value = true
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { blocklist.unblock(any()) }
+        assertEquals(ProfilePinnedAction.Unblock, model.stateFlow.value.pinnedAction)
+        assertNull(model.stateFlow.value.messageRecipient)
+    }
+
+    @Test
+    fun `a blocked person is never unblocked by the tray`() = runTest {
+        blocked.value = true
+        val model = viewModel()
+        openFull(model)
+        assertEquals(ProfilePinnedAction.Unblock, model.stateFlow.value.pinnedAction)
+
+        tray(model)
+
+        coVerify(exactly = 0) { blocklist.unblock(any()) }
+        assertEquals(emptyList<AnalyticsEvent>(), analytics.events)
+        assertNull(model.stateFlow.value.messageRecipient)
+    }
+
+    @Test
+    fun `a tap for someone else is ignored`() = runTest {
+        members.value = listOf(mockk<ChatMember>())
+        val model = viewModel()
+        openFull(model)
+
+        tray(model, recipient = other)
+
+        assertEquals(emptyList<AnalyticsEvent>(), analytics.events)
+        assertNull(model.stateFlow.value.messageRecipient)
+        coVerify(exactly = 0) { payer.mayProceed(any(), any()) }
+    }
+
+    @Test
+    fun `a tap handled after the participant changed is ignored`() = runTest {
+        members.value = listOf(mockk<ChatMember>())
+        val model = viewModel(StandardTestDispatcher(testScheduler))
+        openFull(model)
+        advanceUntilIdle()
+
+        tray(model)
+        model.dispatchEvent(
+            ChatProfileViewModel.Event.OnParticipantSet(participant(serverJoin, id = other), isFullProfile = true),
+        )
+        advanceUntilIdle()
+
+        assertEquals(emptyList<AnalyticsEvent>(), analytics.events)
+        assertNull(model.stateFlow.value.messageRecipient)
+        coVerify(exactly = 0) { blocklist.unblock(any()) }
+    }
+
+    @Test
+    fun `an accept for another participant does not bind`() = runTest {
+        val model = viewModel()
+        openFull(model)
+
+        model.dispatchEvent(ChatProfileViewModel.Event.MessageAccepted(other))
+
+        assertNull(model.stateFlow.value.messageRecipient)
+    }
+
+    @Test
+    fun `an existing chat opens for the recipient and sends Pinned Button Tapped`() = runTest {
+        members.value = listOf(mockk<ChatMember>())
+        val model = viewModel()
+        openFull(model)
+        val opened = mutableListOf<ChatProfileViewModel.Event>()
+        val job = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            model.eventFlow.collect { opened += it }
+        }
+
+        tray(model)
+
+        pinnedTapSends(PinnedButton.OPEN_CHAT)
+        assertEquals(theirId, (model.stateFlow.value.participant as ChatParticipant.TipUser).userId)
+        assertTrue(opened.any { it is ChatProfileViewModel.Event.OpenChat && it.chatId == dmChatId })
+        job.cancel()
+        coVerify(exactly = 0) { payer.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a new chat shows the fee sheet once and binds the recipient`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        val model = viewModel()
+        openFull(model)
+
+        tray(model)
+
+        pinnedTapSends(PinnedButton.START_CHATTING)
+        assertTrue(model.stateFlow.value.paymentSheetVisible)
+        assertEquals(theirId, model.stateFlow.value.messageRecipient)
+        coVerify(exactly = 0) { payer.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a declined gate shows no sheet and takes no payment`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        coEvery { payer.mayProceed(any(), any()) } returns false
+        val model = viewModel()
+        openFull(model)
+
+        tray(model)
+
+        assertFalse(model.stateFlow.value.paymentSheetVisible)
+        coVerify(exactly = 0) { payer.pay(any(), any(), any(), any()) }
+        assertTrue(model.stateFlow.value.paidRecipients.isEmpty())
+    }
+
+    @Test
+    fun `rapid repeated taps open one fee sheet and pay nothing`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        val model = viewModel(StandardTestDispatcher(testScheduler))
+        openFull(model)
+        advanceUntilIdle()
+
+        repeat(5) { tray(model) }
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { payer.mayProceed(any(), any()) }
+        assertEquals(1, analytics.events.size)
+        coVerify(exactly = 0) { payer.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `cancelling the fee sheet pays nothing and leaves the paid set alone`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        val model = viewModel()
+        openFull(model)
+        tray(model)
+        assertTrue(model.stateFlow.value.paymentSheetVisible)
+
+        model.dispatchEvent(ChatProfileViewModel.Event.DismissPaymentSheet)
+        model.dispatchEvent(ChatProfileViewModel.Event.MessageHandled)
+
+        assertFalse(model.stateFlow.value.paymentSheetVisible)
+        assertNull(model.stateFlow.value.messageRecipient)
+        assertTrue(model.stateFlow.value.paidRecipients.isEmpty())
+        coVerify(exactly = 0) { payer.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a tap while a payment is running is ignored and the paid set is kept`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        coEvery { payer.pay(any(), any(), any(), any()) } coAnswers {
+            kotlinx.coroutines.awaitCancellation()
+        }
+        val model = viewModel()
+        openFull(model)
+        tray(model)
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting)
+        assertTrue(model.stateFlow.value.paymentInProgress)
+        val paid = model.stateFlow.value.paidRecipients
+        val before = analytics.events.size
+
+        tray(model)
+
+        assertEquals(before, analytics.events.size)
+        assertEquals(paid, model.stateFlow.value.paidRecipients)
+        coVerify(exactly = 1) { payer.pay(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { payer.mayProceed(any(), any()) }
+    }
+
+    @Test
+    fun `a paid chat that never shows members releases the recipient after the wait`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        coEvery { payer.pay(any(), any(), any(), any()) } returns Result.success(dmChatId)
+        val model = viewModel()
+        openFull(model)
+        tray(model)
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting)
+        advanceTimeBy(5_000)
+        assertTrue(model.stateFlow.value.paymentInProgress)
+        assertEquals(theirId, model.stateFlow.value.messageRecipient)
+
+        advanceTimeBy(6_000)
+
+        assertFalse(model.stateFlow.value.paymentInProgress)
+        assertFalse(model.stateFlow.value.paymentSheetVisible)
+        assertNull(model.stateFlow.value.messageRecipient)
+        assertTrue(theirId in model.stateFlow.value.paidRecipients)
+    }
+
+    @Test
+    fun `message intent follows the pinned action and nothing else`() {
+        val base = ChatProfileViewModel.State(participant = participant(serverJoin), profileSettled = true)
+        val open = base.copy(dmExists = true)
+        val start = base.copy(fee = Fiat(1, CurrencyCode.USD))
+        assertEquals(ProfilePinnedAction.OpenChat, open.pinnedAction)
+        assertIs<ProfilePinnedAction.StartChatting>(start.pinnedAction)
+
+        assertEquals(MessageIntent.OpenChat, messageIntent(theirId, open))
+        assertEquals(MessageIntent.StartChatting, messageIntent(theirId, start))
+        // Not the person the tap was for.
+        assertNull(messageIntent(other, open))
+        // Blocked: the pinned action is Unblock, which Message never runs.
+        assertNull(messageIntent(theirId, open.copy(isBlocked = true)))
+        // Unresolved, or the chat is opening.
+        assertNull(messageIntent(theirId, base))
+        assertNull(messageIntent(theirId, base.copy(paidRecipients = setOf(theirId))))
+        // Something already in flight.
+        assertNull(messageIntent(theirId, start.copy(paymentSheetVisible = true)))
+        assertNull(messageIntent(theirId, start.copy(paymentInProgress = true)))
+    }
 }
