@@ -127,8 +127,10 @@ private fun OwnProfilePage(
     // clear of the gesture bar instead.
     val tabBar = LocalTabBarPadding.current.calculateBottomPadding()
     val navBars = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // The pinned version card sits above the tab bar, when there is one, and keeps its own gap below
+    // it; while it shows, the list scrolls clear of the card rather than of the bar alone.
     var pinnedHeight by remember { mutableStateOf(0.dp) }
-    val bottomInset = max(tabBar, navBars) + PageBottomGap + pinnedHeight
+    val bottomInset = if (pinnedHeight > 0.dp) tabBar + pinnedHeight else max(tabBar, navBars) + PageBottomGap
     SystemBarIcons(lightStatusBarIcons = CodeTheme.colors.isDark, lightNavigationBarIcons = null)
 
     CodeScaffold(
@@ -216,6 +218,7 @@ private fun OwnProfilePage(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .padding(bottom = tabBar)
                     .onSizeChanged { pinnedHeight = with(density) { it.height.toDp() } },
             ) {
                 versionCard(true, hazeState)
