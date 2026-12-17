@@ -490,6 +490,9 @@ sealed interface AppRoute : NavKey, Parcelable {
          * nothing is created on the server until they send. The first send starts the DM through
          * `StartChat` ([rosterProof] is the request's chat, the private group both belong to, which
          * keeps the start free of the tip fee) and then sends [draft]'s text.
+         *
+         * It is drawn by the ordinary conversation, with this route seeding it instead of a chat
+         * id, so it is a flow whose only step is [ChatStep.Conversation].
          */
         @Serializable
         @Parcelize
@@ -498,7 +501,10 @@ sealed interface AppRoute : NavKey, Parcelable {
             val recipientName: String,
             val rosterProof: ChatId,
             val draft: String,
-        ) : Messaging
+        ) : Messaging, FlowRoute {
+            override val initialStack: List<NavKey>
+                get() = listOf(ChatStep.Conversation)
+        }
 
         /**
          * A group invite link opened by the joiner (nodes 12846:59 to 12846:259). [secret] is the

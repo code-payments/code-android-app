@@ -470,7 +470,8 @@ internal fun UserControlBottomBar(
                                     rim = null,
                                     textStyle = ChatStyle.body,
                                     outside = if (state.editing != null) cancelEdit else null,
-                                    trailingOutside = if (state.editing == null) sendCash else null,
+                                    // No payer exists until the chat does, so a pending DM has no cash button.
+                                    trailingOutside = if (state.editing == null && state.pending == null) sendCash else null,
                                     focusRequester = focusRequester,
                                     hint = stringResource(
                                         if (state.replyingTo != null) R.string.hint_chatReply

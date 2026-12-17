@@ -56,7 +56,7 @@ import com.flipcash.app.messenger.CurrencySendScreen
 import com.flipcash.app.messenger.internal.screens.profile.GroupInviteScreen
 import com.flipcash.app.messenger.E2eeLearnMoreScreen
 import com.flipcash.app.messenger.MuteChatScreen
-import com.flipcash.app.messenger.PendingDmScreen
+import com.flipcash.app.messenger.PendingDmFlowScreen
 import com.flipcash.app.messenger.MuteChatsScreen
 import com.flipcash.app.messenger.SilenceUserScreen
 import com.flipcash.app.messenger.ProfileScreen
@@ -199,7 +199,9 @@ internal fun appEntryProvider(
     annotatedEntry<AppRoute.Messaging.GroupInvite> { key -> GroupInviteScreen(key.secret) }
     annotatedEntry<AppRoute.Messaging.Profile> { key -> ProfileScreen(key.address, key.origin) }
     annotatedEntry<AppRoute.Messaging.NewChat> { NewChatScreen() }
-    annotatedEntry<AppRoute.Messaging.PendingDm> { key -> PendingDmScreen(key) }
+    annotatedEntry<AppRoute.Messaging.PendingDm> { key ->
+        PendingDmFlowScreen(route = key, resultStateRegistry = resultStateRegistry)
+    }
     annotatedEntry<AppRoute.Messaging.ArchivedChats> { ArchivedChatsScreen() }
     annotatedEntry<AppRoute.Messaging.Search> {
         // The field grows out of the nav bar's search button as the keyboard rises; see SearchMorph.

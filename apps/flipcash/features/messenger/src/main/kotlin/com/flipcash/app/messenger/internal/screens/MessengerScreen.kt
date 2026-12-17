@@ -58,6 +58,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.flipcash.analytics.GroupGateFunding
 import com.flipcash.analytics.GroupInviteSheetSource
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.messenger.internal.screens.components.PendingDmNotDelivered
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.core.tokens.SwapResult
 import com.flipcash.app.core.chat.ChatIdentifier
@@ -459,8 +460,17 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                 // Which profile depends on the subject: a DM's is its counterparty's, and a group
                 // is its own — it has no participant to open one on.
                 keyboard.hideIfVisible {
-                    when (state.subject) {
-                        is ChatSubject.Group -> {
+                    val pending = state.pending
+                    when {
+                        // No chat exists yet, so the profile is the recipient's full one, pushed on
+                        // the root stack as the Profile route (not a step in this flow): Back lands on
+                        // this entry with the draft still in the field.
+                        pending != null -> viewModel.dispatchEvent(
+                            ChatViewModel.Event.OpenScreen(
+                                AppRoute.Messaging.Profile(ProfileAddress.ById(pending.recipient)),
+                            ),
+                        )
+                        state.subject is ChatSubject.Group -> {
                             viewModel.dispatchEvent(ChatViewModel.Event.GroupInfoOpened)
                             navigator.push(ChatStep.GroupProfile)
                         }
@@ -765,14 +775,20 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             val behindBackdrop = state.selection != null && state.editing == null
             Box(modifier = Modifier.liftedWithKeyboard(composerInsets)) {
                 Box(modifier = Modifier.chatBackdrop(behind = behindBackdrop)) {
-                    UserControlBottomBar(
-                        state = state,
-                        hazeState = hazeState,
-                        onAction = chatActionHandler,
-                        dispatch = viewModel::dispatchEvent,
-                        topBarHeight = barHeight,
-                        insets = composerInsets,
-                    )
+                    Column {
+                        PendingDmNotDelivered(
+                            visible = state.pending?.failed == true,
+                            onRetry = { viewModel.dispatchEvent(ChatViewModel.Event.SendMessage) },
+                        )
+                        UserControlBottomBar(
+                            state = state,
+                            hazeState = hazeState,
+                            onAction = chatActionHandler,
+                            dispatch = viewModel::dispatchEvent,
+                            topBarHeight = barHeight,
+                            insets = composerInsets,
+                        )
+                    }
                 }
                 if (behindBackdrop) {
                     Box(

@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.contacts.ContactCoordinator
+import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.toast.SystemToastController
 import com.flipcash.app.messenger.internal.link.ComposerLinkPreview
@@ -92,6 +93,7 @@ internal fun chatViewModel(
     viewer: DefaultViewerScope = DefaultViewerScope(chatCoordinator),
     linkCardMemory: LinkCardMemory? = null,
     composerLinkPreview: ComposerLinkPreview? = null,
+    pendingDm: AppRoute.Messaging.PendingDm? = null,
 ): ChatViewModel = ChatViewModel(
     identifier = identifier,
     chatCoordinator = chatCoordinator,
@@ -131,4 +133,5 @@ internal fun chatViewModel(
     viewer = viewer,
     linkCardMemory = linkCardMemory,
     composerLinkPreview = composerLinkPreview,
+    pendingDm = pendingDm,
 )
