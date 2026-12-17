@@ -60,7 +60,7 @@ internal class NotificationStatusViewModel @Inject constructor(
         val sendingTest: Boolean = false,
         /** "Check again" is waiting on the phone's settings; the last read shows as Checking. */
         val rechecking: Boolean = false,
-        /** The page was folded when the re-run started; it stays folded while the run lasts. */
+        /** Keep the previous disclosure while the phone settings are being read again. */
         val foldedAtRecheck: Boolean = false,
         /** The first run has finished, so the summary can say when it last checked. */
         val checked: Boolean = false,
@@ -68,6 +68,8 @@ internal class NotificationStatusViewModel @Inject constructor(
         val settledSummary: Summary? = null,
         /** The first run has found a result or a problem; once set, it stays. */
         val firstResultIn: Boolean = false,
+        /** Registration was still pending when the actions appeared. Keep its retry in the same slot. */
+        val registrationBelowActions: Boolean = false,
     ) {
         val status: NotificationStatus
             get() = evaluateNotificationStatus(device, registration, rechecking, lastFinished)
@@ -94,7 +96,8 @@ internal class NotificationStatusViewModel @Inject constructor(
 
         /** The checks sit folded under the card, which opens them. */
         val folded: Boolean
-            get() = !revealed || status.allPassing || (running && foldedAtRecheck) || awaitingFirstResult
+            get() = !revealed || status.allPassing || (rechecking && foldedAtRecheck) || awaitingFirstResult ||
+                (registrationBelowActions && checked && status.phoneRows.all { it.status == CheckStatus.Pass })
 
         /** The card opens and closes the checks; not before they can be shown. */
         val foldable: Boolean get() = revealed && folded
@@ -106,7 +109,7 @@ internal class NotificationStatusViewModel @Inject constructor(
 
         /** The card's "N checks passed": only once a run has passed, never while the first one runs. */
         val passedCount: Int?
-            get() = if (revealed && folded && !awaitingFirstResult) status.rows.size else null
+            get() = if (revealed && folded && summary == Summary.Working) status.rows.size else null
 
         /**
          * "Checking…" until the phone's settings are read and the first run finishes; after that,
@@ -272,18 +275,30 @@ internal class NotificationStatusViewModel @Inject constructor(
         private val updateStateForEvent: (Event) -> (State.() -> State) = { event ->
             val update: State.() -> State = when (event) {
                 is Event.DeviceRead -> { {
-                    copy(device = event.device, rechecking = false)
+                    copy(
+                        device = event.device,
+                        rechecking = false,
+                        registrationBelowActions = registrationBelowActions ||
+                            (!revealed && registration == RegistrationState.Checking),
+                    )
                 } }
                 is Event.RecheckStarted -> { {
-                    copy(rechecking = true, foldedAtRecheck = status.allPassing)
+                    copy(rechecking = true, foldedAtRecheck = folded)
                 } }
-                is Event.RegistrationStarted -> { { copy(registration = RegistrationState.Checking) } }
+                is Event.RegistrationStarted -> { {
+                    copy(
+                        registration = RegistrationState.Checking,
+                        registrationBelowActions = registrationBelowActions ||
+                            lastFinished?.outcome == PushRegistrationOutcome.Ok,
+                    )
+                } }
                 is Event.RegistrationFinished -> { {
                     val attempt = event.attempt
                     // The record from before the attempt, not the one it just wrote.
                     val finished = RegistrationState.Finished(attempt.outcome, attempt.previous?.lastOkAt)
                     copy(
                         registration = finished,
+                        registrationBelowActions = registrationBelowActions && attempt.outcome != PushRegistrationOutcome.Ok,
                         lastFinished = finished,
                         lastRegistration = event.saved,
                         // The token this attempt sent; none when it couldn't fetch one.

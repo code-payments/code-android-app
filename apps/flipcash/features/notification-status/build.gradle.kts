@@ -17,6 +17,7 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(libs.bundles.unit.testing)
+    testImplementation(libs.bundles.compose.ui.testing)
     testImplementation(libs.grpc.stub)
     testImplementation(project(":libs:coroutines:test-fixtures"))
     testImplementation(project(":apps:flipcash:shared:push"))

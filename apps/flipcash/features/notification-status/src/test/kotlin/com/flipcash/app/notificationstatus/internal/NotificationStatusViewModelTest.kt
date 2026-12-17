@@ -324,6 +324,7 @@ class NotificationStatusViewModelTest {
         assertTrue(revealed.revealed)
         assertEquals(Summary.ThingsToFix(1), revealed.summary)
         assertTrue(revealed.checksVisible)
+        assertFalse(revealed.registrationBelowActions)
         assertFalse(revealed.expanded)
         assertEquals(Fix.TryAgain, revealed.status.flipcashRows.single().fix)
         assertTrue(revealed.sendTestEnabled)
@@ -396,7 +397,7 @@ class NotificationStatusViewModelTest {
     }
 
     @Test
-    fun `notifications on with a slow registration that fails opens the checks with its fix`() = runTest(dispatcher) {
+    fun `a slow failure updates the summary without opening the phone checks`() = runTest(dispatcher) {
         coEvery { pushController.addToken(any()) } coAnswers {
             delay(5_000)
             Result.failure(StatusException(Status.INTERNAL))
@@ -410,9 +411,56 @@ class NotificationStatusViewModelTest {
 
         val settled = viewModel.stateFlow.value
         assertTrue(settled.revealed)
-        assertTrue(settled.checksVisible)
+        assertFalse(settled.checksVisible)
+        assertTrue(settled.registrationBelowActions)
+        assertTrue(settled.foldable)
+        assertEquals(null, settled.passedCount)
+        assertEquals(Summary.ThingsToFix(1), settled.summary)
         assertEquals(Fix.TryAgain, settled.status.flipcashRows.single().fix)
         assertTrue(settled.sendTestEnabled)
+    }
+
+    @Test
+    fun `late retries stay below until recovery and a later failure returns there`() = runTest(dispatcher) {
+        var succeed = false
+        coEvery { pushController.addToken(any()) } coAnswers {
+            delay(1_000)
+            if (succeed) Result.success(Unit) else Result.failure(StatusException(Status.INTERNAL))
+        }
+        val viewModel = viewModel()
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.ToggleExpanded)
+        advanceUntilIdle()
+
+        fun assertLateFailure() {
+            val state = viewModel.stateFlow.value
+            assertTrue(state.registrationBelowActions)
+            assertTrue(state.foldable && state.expanded && state.checksVisible)
+            assertEquals(Fix.TryAgain, state.status.flipcashRows.single().fix)
+            assertEquals(null, state.passedCount)
+        }
+        assertLateFailure()
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.TryAgain)
+        assertLateFailure()
+        assertTrue(viewModel.stateFlow.value.running)
+        advanceUntilIdle()
+        assertLateFailure()
+        coVerify(exactly = 2) { pushController.addToken(any()) }
+
+        succeed = true
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.CheckAgain)
+        assertLateFailure()
+        advanceUntilIdle()
+        val recovered = viewModel.stateFlow.value
+        assertFalse(recovered.registrationBelowActions)
+        assertEquals(null, recovered.status.flipcashRows.single().fix)
+        assertEquals(recovered.status.rows.size, recovered.passedCount)
+        coVerify(exactly = 3) { pushController.addToken(any()) }
+
+        succeed = false
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.CheckAgain)
+        advanceUntilIdle()
+        assertLateFailure()
+        coVerify(exactly = 4) { pushController.addToken(any()) }
     }
 
     // Test case 11b, end to end: the saved ok softens a real timeout.

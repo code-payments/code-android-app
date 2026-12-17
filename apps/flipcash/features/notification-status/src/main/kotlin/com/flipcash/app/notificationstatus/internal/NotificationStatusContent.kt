@@ -45,12 +45,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,7 +100,8 @@ internal fun NotificationStatusContent(
             SummaryCard(
                 summary = state.summary,
                 checked = state.checked,
-                passedCount = state.passedCount,
+                showCount = state.passedCount != null,
+                checkCount = status.rows.size,
                 foldable = state.foldable,
                 expanded = state.checksVisible,
                 onToggle = onToggleExpanded,
@@ -116,16 +120,9 @@ internal fun NotificationStatusContent(
                             title = stringResource(R.string.header_notificationStatusPhone),
                             keys = PhoneRowKeys,
                             rows = status.phoneRows,
-                            state = state,
                             onFix = onFix,
                         )
-                        Group(
-                            title = stringResource(R.string.header_notificationStatusFlipcash),
-                            keys = listOf(RegistrationKey),
-                            rows = status.flipcashRows,
-                            state = state,
-                            onFix = onFix,
-                        )
+                        if (!state.registrationBelowActions) RegistrationGroup(status, onFix)
                     }
                 }
             }
@@ -138,8 +135,25 @@ internal fun NotificationStatusContent(
                 onSendTest = onSendTest,
                 onShareReport = onShareReport,
             )
+            // An expanded pending check already lives here. A failure stays visible even when
+            // the phone checks are folded, without inserting or removing anything above Actions.
+            if (state.registrationBelowActions && (state.checksVisible || status.flipcashRows.single().fix != null)) {
+                Column(Modifier.padding(horizontal = ListRowMetrics.margin)) {
+                    RegistrationGroup(status, onFix)
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun RegistrationGroup(status: NotificationStatus, onFix: (Fix) -> Unit) {
+    Group(
+        title = stringResource(R.string.header_notificationStatusFlipcash),
+        keys = listOf(RegistrationKey),
+        rows = status.flipcashRows,
+        onFix = onFix,
+    )
 }
 
 /** Manage, Send Test and Share Report as list rows, with the footer under Share Report. */
@@ -199,8 +213,8 @@ private fun Actions(
 private fun SummaryCard(
     summary: Summary,
     checked: Boolean,
-    // Non-null once a run has passed: "N checks passed".
-    passedCount: Int?,
+    showCount: Boolean,
+    checkCount: Int,
     // The checks are folded under the card, so it opens and closes them.
     foldable: Boolean,
     expanded: Boolean,
@@ -221,11 +235,23 @@ private fun SummaryCard(
         is Summary.ThingsToCheck -> CheckStatus.Warning
         Summary.NotificationsOff, is Summary.ThingsToFix -> CheckStatus.Fail
     }
-    // "Checked just now · 4 checks passed", as the frame joins them.
-    val detail = listOfNotNull(
-        if (checked) stringResource(R.string.subtitle_notificationStatusCheckedJustNow) else null,
-        passedCount?.let { pluralStringResource(R.plurals.title_notificationStatusChecksPassed, it, it) },
-    ).joinToString(" · ").ifEmpty { null }
+    val detailStyle = CodeTheme.typography.textSmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Normal)
+    val checkedText = stringResource(R.string.subtitle_notificationStatusCheckedJustNow)
+    val countText = pluralStringResource(R.plurals.title_notificationStatusChecksPassed, checkCount, checkCount)
+    val withCount = "$checkedText · $countText"
+    val detail = when {
+        !checked -> ""
+        showCount -> withCount
+        else -> checkedText
+    }
+    val titles = listOf(
+        stringResource(R.string.title_notificationStatusWorking),
+        stringResource(R.string.title_notificationStatusChecking),
+        pluralStringResource(R.plurals.title_notificationStatusThingsToCheck, 1, 1),
+        pluralStringResource(R.plurals.title_notificationStatusThingsToFix, 1, 1),
+        pluralStringResource(R.plurals.title_notificationStatusThingsToCheck, 2, 2),
+        pluralStringResource(R.plurals.title_notificationStatusThingsToFix, 2, 2),
+    )
 
     Card(
         modifier = if (foldable) {
@@ -252,19 +278,23 @@ private fun SummaryCard(
             Crossfade(targetState = mark, label = "summary mark") { StatusDot(it) }
             Spacer(Modifier.width(ListRowMetrics.gap))
             Column(modifier = Modifier.weight(1f)) {
-                Crossfade(targetState = title, label = "summary title") {
+                Crossfade(
+                    targetState = title,
+                    modifier = reserveTextHeight(ListRowDefaults.titleStyle, titles),
+                    label = "summary title",
+                ) {
                     Text(it, style = ListRowDefaults.titleStyle, color = CodeTheme.colors.textMain)
                 }
-                // Blank until the first run finishes, but its line is held from the start so the
-                // card doesn't grow, and push the rows below it, when the result lands.
-                Crossfade(targetState = detail.orEmpty(), label = "summary detail") {
+                Crossfade(
+                    targetState = detail,
+                    modifier = Modifier.padding(top = ListRowMetrics.subtitleGap).then(
+                        reserveTextHeight(detailStyle, listOf(if (foldable) withCount else checkedText)),
+                    ),
+                    label = "summary detail",
+                ) {
                     Text(
                         it,
-                        modifier = Modifier.padding(top = ListRowMetrics.subtitleGap),
-                        style = CodeTheme.typography.textSmall.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Normal,
-                        ),
+                        style = detailStyle,
                         color = CodeTheme.colors.textSecondary,
                     )
                 }
@@ -276,6 +306,18 @@ private fun SummaryCard(
                 ListRowDefaults.Chevron(Modifier.graphicsLayer { rotationZ = rotation })
             }
         }
+    }
+}
+
+// Measure with the actual text width (after the dot and chevron) and font scale. A fixed
+// line count would either waste space or move the actions when a result wraps.
+@Composable
+private fun reserveTextHeight(style: TextStyle, variants: List<String>): Modifier {
+    val measurer = rememberTextMeasurer()
+    return Modifier.layout { measurable, constraints ->
+        val content = measurable.measure(constraints)
+        val height = variants.maxOf { measurer.measure(it, style, constraints = constraints).size.height }
+        layout(content.width, maxOf(content.height, height)) { content.placeRelative(0, 0) }
     }
 }
 
@@ -307,7 +349,6 @@ private fun Group(
     title: String,
     keys: List<String>,
     rows: List<CheckRow>,
-    state: NotificationStatusViewModel.State,
     onFix: (Fix) -> Unit,
 ) {
     SectionHeader(title = title)
