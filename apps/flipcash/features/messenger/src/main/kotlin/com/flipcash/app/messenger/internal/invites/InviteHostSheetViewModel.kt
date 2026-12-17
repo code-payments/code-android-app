@@ -83,6 +83,17 @@ internal class InviteHostSheetViewModel @Inject constructor(
     private var chatId: ChatId? = null
     private var pending: Job? = null
 
+    private val watch = InviteAccessWatch(hostInvites, viewModelScope)
+    private var closed = false
+
+    init {
+        // The permission was taken away with the sheet up: nothing on the card applies any more.
+        viewModelScope.launch { watch.lost.collect { close() } }
+    }
+
+    /** The viewer's permission state as the chat holds it now, so a change under the sheet is seen. */
+    fun onViewer(key: InviteAccessKey?) = watch.bind(key)
+
     fun open(chatId: ChatId) {
         if (this.chatId == chatId) return
         this.chatId = chatId
@@ -104,7 +115,7 @@ internal class InviteHostSheetViewModel @Inject constructor(
         val loaded = hostInvites.load(chatId)
         if (loaded.exceptionOrNull()?.isLostInviteAccess() == true) {
             hostInvites.revokeAccess(chatId)
-            _effects.send(Effect.Close)
+            close()
             return
         }
         // A pending tap owns the card until it lands.
@@ -119,6 +130,7 @@ internal class InviteHostSheetViewModel @Inject constructor(
     }
 
     fun onManageInvites() {
+        if (revoked()) return
         _effects.trySend(Effect.OpenManageInvites)
     }
 
@@ -126,9 +138,11 @@ internal class InviteHostSheetViewModel @Inject constructor(
         val chatId = chatId ?: return
         if (pending?.isActive == true) return
         if (_state.value.approve) {
+            // The plain link is every member's to share, whatever became of the permission.
             _effects.trySend(Effect.ShareJoin)
             return
         }
+        if (revoked()) return
         pending = viewModelScope.launch {
             val ensured = ensureInvite(chatId) ?: return@launch
             if (ensured.created) {
@@ -138,6 +152,8 @@ internal class InviteHostSheetViewModel @Inject constructor(
                 vibrator.vibrate()
                 delay(PaymentSuccessHoldDuration)
             }
+            // The load and the hold both wait; the permission can go in that time.
+            if (revoked()) return@launch
             _effects.send(Effect.ShareInvite)
         }
     }
@@ -156,7 +172,7 @@ internal class InviteHostSheetViewModel @Inject constructor(
             _state.update { it.copy(invite = InviteLinkState.None) }
             if (error.isLostInviteAccess()) {
                 hostInvites.revokeAccess(chatId)
-                _effects.send(Effect.Close)
+                close()
             } else {
                 showInviteLinksNotLoaded(resources)
             }
@@ -169,7 +185,7 @@ internal class InviteHostSheetViewModel @Inject constructor(
                 _state.update { it.copy(invite = InviteLinkState.None) }
                 showTooManyInviteLinks(
                     resources,
-                    onManageInvites = { _effects.trySend(Effect.OpenManageInvites) },
+                    onManageInvites = { onManageInvites() },
                 )
                 null
             }
@@ -188,6 +204,20 @@ internal class InviteHostSheetViewModel @Inject constructor(
                 null
             }
         }
+    }
+
+    /** Closes the sheet once, whether a call was refused or the viewer's state changed under it. */
+    private fun close() {
+        if (closed) return
+        closed = true
+        _effects.trySend(Effect.Close)
+    }
+
+    /** True, with the sheet closing, when the viewer is known to have lost `can_invite`. */
+    private fun revoked(): Boolean {
+        if (!watch.denied) return false
+        close()
+        return true
     }
 
     /** [created] is true when this tap made the link, rather than finding one. */

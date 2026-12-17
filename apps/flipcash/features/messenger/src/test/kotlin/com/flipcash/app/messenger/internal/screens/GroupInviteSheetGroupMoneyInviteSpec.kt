@@ -27,6 +27,9 @@ import com.flipcash.app.messenger.internal.invites.InviteLinkState
 import com.flipcash.app.theme.FlipcashPreview
 import com.flipcash.services.models.chat.ChatId
 import com.getcode.navigation.core.CodeNavigator
+import com.getcode.navigation.results.NavResultOrCanceled
+import com.getcode.navigation.results.NavResultStore
+import com.getcode.navigation.results.NavigationRetVal
 import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
@@ -187,9 +190,9 @@ class GroupInviteSheetGroupMoneyInviteSpec {
     @Test
     fun `every invite entry opens the steps group info's share opens`() {
         // Group Info's Share: the host sheet's two share picks, and the join link for a member.
-        val inviteLink = stepsFrom { onInviteHostPick(InviteHostAction.ShareInvite) {} }
-        val joinLink = stepsFrom { onInviteHostPick(InviteHostAction.ShareJoin) {} }
-        assertEquals(joinLink, stepsFrom { openGroupInfoInvite(canInvite = false) {} }, "member")
+        val inviteLink = stepsFrom { onInviteHostPick(InviteHostAction.ShareInvite, canInvite = true) {} }
+        val joinLink = stepsFrom { onInviteHostPick(InviteHostAction.ShareJoin, canInvite = true) {} }
+        assertEquals(joinLink, stepsFrom { openGroupInfoInvite(canInvite = { false }) {} }, "member")
 
         // Each entry's call, with the arguments its call site passes. The transcript is
         // MessengerScreen's Invite People; Join Requests is its empty state, which opens the share
@@ -222,23 +225,60 @@ class GroupInviteSheetGroupMoneyInviteSpec {
 
     @Test
     fun `host sheet picks open the invite link, the join link and manage invites`() {
-        val invite = assertIs<ChatStep.ShareInviteLink>(stepsFrom { onInviteHostPick(InviteHostAction.ShareInvite) {} }.single())
+        val invite = assertIs<ChatStep.ShareInviteLink>(stepsFrom { onInviteHostPick(InviteHostAction.ShareInvite, canInvite = true) {} }.single())
         assertEquals(null, invite.inviteIdHex)
-        assertIs<ChatStep.InviteToGroup>(stepsFrom { onInviteHostPick(InviteHostAction.ShareJoin) {} }.single())
+        assertIs<ChatStep.InviteToGroup>(stepsFrom { onInviteHostPick(InviteHostAction.ShareJoin, canInvite = true) {} }.single())
 
         var managed = 0
-        assertEquals(emptyList(), stepsFrom { onInviteHostPick(InviteHostAction.ManageInvites) { managed++ } })
+        assertEquals(emptyList(), stepsFrom { onInviteHostPick(InviteHostAction.ManageInvites, canInvite = true) { managed++ } })
         assertEquals(1, managed)
     }
 
     @Test
     fun `group info opens the host sheet for a host and the join link otherwise, `() {
         val host = recordingNavigator()
-        host.openGroupInfoInvite(canInvite = true) {}
+        host.openGroupInfoInvite(canInvite = { true }) {}
         verify { host.navigate(ChatStep.InviteHost, any()) }
 
-        val member = stepsFrom { openGroupInfoInvite(canInvite = false) {} }
+        val member = stepsFrom { openGroupInfoInvite(canInvite = { false }) {} }
         assertIs<ChatStep.InviteToGroup>(member.single())
+    }
+
+    @Test
+    fun `a viewer who can no longer invite gets the join link from either share pick and no manage invites`() {
+        val joinLink = stepsFrom { openGroupInvite() }
+        assertEquals(joinLink, stepsFrom { onInviteHostPick(InviteHostAction.ShareInvite, canInvite = false) {} })
+        assertEquals(joinLink, stepsFrom { onInviteHostPick(InviteHostAction.ShareJoin, canInvite = false) {} })
+
+        var managed = 0
+        assertEquals(emptyList(), stepsFrom { onInviteHostPick(InviteHostAction.ManageInvites, canInvite = false) { managed++ } })
+        assertEquals(0, managed)
+    }
+
+    @Test
+    fun `a host sheet pick is checked against the permission held when it arrives`() {
+        val navigator = recordingNavigator()
+        val routes = mutableListOf<NavKey>()
+        every { navigator.navigate(capture(routes), any()) } just Runs
+        // What the host sheet's pick is delivered to; the first one registered is the host sheet's.
+        val registered = mutableListOf<(NavResultOrCanceled<InviteHostAction>) -> Unit>()
+        val store = mockk<NavResultStore>(relaxed = true)
+        every {
+            store.registerCallback<NavigationRetVal<InviteHostAction>, InviteHostAction>(any(), any(), capture(registered))
+        } just Runs
+        every { navigator.resultStore } returns store
+        var canInvite = true
+        var managed = 0
+        navigator.openGroupInfoInvite(canInvite = { canInvite }) { managed++ }
+        val pick = registered.first()
+
+        // The permission goes while the host sheet is up.
+        canInvite = false
+        pick(NavResultOrCanceled.ReturnValue(InviteHostAction.ManageInvites))
+        pick(NavResultOrCanceled.ReturnValue(InviteHostAction.ShareInvite))
+
+        assertEquals(0, managed)
+        assertEquals(listOf<ChatStep>(ChatStep.InviteHost, ChatStep.InviteToGroup), routes.filterIsInstance<ChatStep>())
     }
 
     private companion object {

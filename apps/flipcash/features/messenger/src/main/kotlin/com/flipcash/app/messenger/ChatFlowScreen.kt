@@ -63,6 +63,7 @@ import com.flipcash.app.messenger.internal.invites.InviteLinkViewModel
 import com.flipcash.app.messenger.internal.invites.InviteHostSheetContent
 import com.flipcash.app.messenger.internal.invites.InviteHostSheetViewModel
 import com.flipcash.app.messenger.internal.invites.ManageInvitesScreen
+import com.flipcash.app.messenger.internal.invites.inviteAccessKey
 import com.flipcash.app.messenger.internal.screens.EmojiPickerViewModel
 import com.flipcash.app.messenger.internal.screens.GroupInviteSheet
 import com.flipcash.app.messenger.internal.screens.MessengerScreen
@@ -218,7 +219,8 @@ internal fun chatEntryProvider(
         FlowInviteLinkActionsSheet(step.inviteIdHex)
     }
     annotatedEntry<ChatStep.ManageInvites> {
-        ManageInvitesScreen(flowSharedViewModel<ChatViewModel>().stateFlow.collectAsStateWithLifecycle().value.chatId)
+        val chat by flowSharedViewModel<ChatViewModel>().stateFlow.collectAsStateWithLifecycle()
+        ManageInvitesScreen(chat.chatId, chat.inviteAccessKey())
     }
     annotatedEntry<ChatStep.ShareMessage> { step ->
         FlowShareMessageSheet(step.messageId)
@@ -641,7 +643,10 @@ private fun FlowInviteLinkSheet(inviteIdHex: String?) {
                 // 1c's offer: revoke a link there to make room for another.
                 InviteLinkViewModel.Effect.OpenManageInvites -> {
                     dismissSheet()
-                    flowNavigator.navigateTo(ChatStep.ManageInvites)
+                    // Offered to a viewer who could invite; opened only if that is not known to have changed.
+                    if (!linkViewModel.isDenied(viewModel.stateFlow.value.inviteAccessKey())) {
+                        flowNavigator.navigateTo(ChatStep.ManageInvites)
+                    }
                 }
                 InviteLinkViewModel.Effect.Close -> dismissSheet()
                 else -> Unit
@@ -667,6 +672,8 @@ private fun FlowInviteHostSheet() {
     LaunchedEffect(hostViewModel, state.chatId) {
         state.chatId?.let(hostViewModel::open)
     }
+    val accessKey = state.inviteAccessKey()
+    LaunchedEffect(hostViewModel, accessKey) { hostViewModel.onViewer(accessKey) }
     LaunchedEffect(hostViewModel) {
         hostViewModel.effects.collect { effect ->
             when (effect) {

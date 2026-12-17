@@ -73,13 +73,14 @@ import kotlinx.coroutines.launch
  * A pushed step of the chat flow, reached from the invite sheet and the profile's overflow menu.
  */
 @Composable
-internal fun ManageInvitesScreen(chatId: ChatId?) {
+internal fun ManageInvitesScreen(chatId: ChatId?, viewer: InviteAccessKey?) {
     val viewModel = hiltViewModel<ManageInvitesViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val flowNavigator = rememberFlowNavigator<ChatStep, Parcelable>()
     val navigator = LocalCodeNavigator.current
 
     LaunchedEffect(chatId) { chatId?.let(viewModel::open) }
+    LaunchedEffect(viewModel, viewer) { viewModel.onViewer(viewer) }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->

@@ -11,6 +11,7 @@ import com.flipcash.services.models.RevokeInviteError
 import com.flipcash.services.models.chat.InviteId
 import com.flipcash.shared.chat.HostInvite
 import com.flipcash.shared.chat.HostInvites
+import com.flipcash.shared.chat.InviteAccess
 import com.flipcash.shared.chat.InviteCreation
 import com.flipcash.shared.chat.InviteExpiry
 import com.flipcash.shared.chat.InviteSettings
@@ -25,9 +26,13 @@ import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -57,6 +62,7 @@ class ManageInvitesViewModelTest {
         every { hostInvites.state } returns listed
         every { hostInvites.current(chatId) } returns null
         every { hostInvites.revokeAccess(chatId) } returns Unit
+        every { hostInvites.access } returns access
     }
 
     @After
@@ -80,6 +86,79 @@ class ManageInvitesViewModelTest {
             every { expiresAt } returns null
         }
         return HostInvite(invite, url)
+    }
+
+    /** The server's `can_invite` answers, as [HostInvites] holds them: a yes at viewer state 5. */
+    private val access = MutableStateFlow(mapOf(chatId to InviteAccess(allowed = true, version = 5)))
+
+    /** A manager at viewer state 5, and the same viewer once the grant is taken away at 6. */
+    private val manager = InviteAccessKey(chatId, localGrant = true, revision = 5)
+    private val demoted = InviteAccessKey(chatId, localGrant = false, revision = 6)
+
+    private fun TestScope.effectsOf(model: ManageInvitesViewModel): Channel<ManageInvitesViewModel.Effect> {
+        val effects = Channel<ManageInvitesViewModel.Effect>(Channel.UNLIMITED)
+        backgroundScope.launch { model.effects.collect { effects.send(it) } }
+        runCurrent()
+        return effects
+    }
+
+    private fun Channel<ManageInvitesViewModel.Effect>.drain(): List<ManageInvitesViewModel.Effect> =
+        generateSequence { tryReceive().getOrNull() }.toList()
+
+    @Test
+    fun `a permission taken away under the open list leaves the screen once`() = runTest {
+        coEvery { hostInvites.load(chatId) } returns Result.success(emptyList())
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        val effects = effectsOf(model)
+        assertEquals(emptyList<ManageInvitesViewModel.Effect>(), effects.drain())
+
+        // The chat's viewer state moves to 6 without the grant; the held answer is still the yes at 5.
+        model.onViewer(demoted)
+        runCurrent()
+
+        assertEquals(listOf(ManageInvitesViewModel.Effect.LostAccess), effects.drain())
+    }
+
+    @Test
+    fun `nothing is created or revoked once the permission is known to be gone`() = runTest {
+        val active = hostInvite()
+        listed.value = mapOf(chatId to listOf(active))
+        coEvery { hostInvites.load(chatId) } returns Result.success(listOf(active))
+        coEvery { hostInvites.revoke(chatId, active.invite.id) } returns Result.failure(java.io.IOException("not reached"))
+        coEvery { hostInvites.create(chatId, InviteSettings.Default) } returns InviteCreation.TooMany
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        // The confirmation is already up when the permission goes.
+        model.confirmRevoke(active)
+        val confirm = BottomBarManager.messages.value.single()
+        model.onViewer(demoted)
+
+        confirm.actions.single().onClick()
+        model.create(InviteSettings.Default)
+
+        coVerify(exactly = 0) { hostInvites.revoke(any(), any()) }
+        coVerify(exactly = 0) { hostInvites.create(any(), any()) }
+        assertFalse(model.state.value.creating)
+    }
+
+    @Test
+    fun `a manager whose state moved on still creates`() = runTest {
+        coEvery { hostInvites.load(chatId) } returns Result.success(emptyList())
+        coEvery { hostInvites.create(chatId, InviteSettings.Default) } returns InviteCreation.Created(hostInvite())
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        // A mute moves the version and nothing about inviting.
+        model.onViewer(InviteAccessKey(chatId, localGrant = true, revision = 7))
+        val effects = effectsOf(model)
+
+        model.create(InviteSettings.Default)
+
+        coVerify(exactly = 1) { hostInvites.create(chatId, InviteSettings.Default) }
+        assertEquals(emptyList<ManageInvitesViewModel.Effect>(), effects.drain())
     }
 
     @Test

@@ -167,12 +167,13 @@ internal fun CodeNavigator.openInvitePeople(target: InvitePeopleTarget) = when (
 
 /**
  * Opens the host's Invite sheet (frame 1m). It returns what to open next and closes, and the next
- * sheet opens from here, once it is gone ([onInviteHostPick]).
+ * sheet opens from here, once it is gone ([onInviteHostPick]). [canInvite] is read when the pick
+ * arrives, not when the sheet opened: the permission can go while it is up.
  */
-internal fun CodeNavigator.openInviteHost(onManageInvites: () -> Unit) {
+internal fun CodeNavigator.openInviteHost(canInvite: () -> Boolean, onManageInvites: () -> Unit) {
     navigateForResult<InviteHostAction>(ChatStep.InviteHost) { result ->
         if (result !is NavResultOrCanceled.ReturnValue) return@navigateForResult
-        onInviteHostPick(result.value, onManageInvites)
+        onInviteHostPick(result.value, canInvite(), onManageInvites)
     }
 }
 
@@ -180,9 +181,9 @@ internal fun CodeNavigator.openInviteHost(onManageInvites: () -> Unit) {
  * Group Info's share button: the host's Invite sheet for a viewer who can invite, the join link
  * otherwise.
  */
-internal fun CodeNavigator.openGroupInfoInvite(canInvite: Boolean, onManageInvites: () -> Unit) {
-    if (canInvite) {
-        openInviteHost(onManageInvites)
+internal fun CodeNavigator.openGroupInfoInvite(canInvite: () -> Boolean, onManageInvites: () -> Unit) {
+    if (canInvite()) {
+        openInviteHost(canInvite, onManageInvites)
     } else {
         openGroupInvite()
     }
@@ -190,13 +191,14 @@ internal fun CodeNavigator.openGroupInfoInvite(canInvite: Boolean, onManageInvit
 
 /**
  * Opens what the host picked on their Invite sheet; [onManageInvites] opens Manage Invites in the
- * chat flow.
+ * chat flow. A viewer who can no longer invite ([canInvite] false) still shares the plain link, and
+ * gets no invite link and no Manage Invites.
  */
-internal fun CodeNavigator.onInviteHostPick(action: InviteHostAction, onManageInvites: () -> Unit) {
+internal fun CodeNavigator.onInviteHostPick(action: InviteHostAction, canInvite: Boolean, onManageInvites: () -> Unit) {
     when (action) {
-        InviteHostAction.ShareInvite -> openInviteLinkShare()
+        InviteHostAction.ShareInvite -> if (canInvite) openInviteLinkShare() else openGroupInvite()
         InviteHostAction.ShareJoin -> openGroupInvite()
-        InviteHostAction.ManageInvites -> onManageInvites()
+        InviteHostAction.ManageInvites -> if (canInvite) onManageInvites()
     }
 }
 

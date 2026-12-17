@@ -110,6 +110,41 @@ sealed interface InviteCreation {
 }
 
 /**
+ * A chat's `can_invite` as `GetChat` answered it. [version] is the viewer state's version in that
+ * answer, which orders it against the viewer state the chat store holds.
+ */
+data class InviteAccess(val allowed: Boolean, val version: Long = 0)
+
+/** What a held [InviteAccess] and the store's viewer state say together. */
+enum class InviteVerdict {
+    /** The viewer may use the invite links. */
+    Granted,
+
+    /** The viewer may not: the newest word on it is a no. */
+    Denied,
+
+    /** Nothing held, or the store has moved to a grant the server has not been asked about. */
+    Unknown,
+}
+
+/**
+ * Weighs this answer against the viewer state the store holds, at [viewerVersion] with
+ * [viewerCanInvite]. An answer at least as new as the store stands alone. Behind the store, it
+ * stands where the two agree, a grant gives way to the store's newer no, and a no the store has
+ * since granted over is [InviteVerdict.Unknown] until the server is asked again.
+ *
+ * A grant with no version cannot be ordered against the store and stands, as it did before answers
+ * carried one.
+ */
+fun InviteAccess?.verdict(viewerVersion: Long, viewerCanInvite: Boolean): InviteVerdict = when {
+    this == null -> InviteVerdict.Unknown
+    version >= viewerVersion -> if (allowed) InviteVerdict.Granted else InviteVerdict.Denied
+    allowed == viewerCanInvite -> if (allowed) InviteVerdict.Granted else InviteVerdict.Denied
+    allowed -> if (version == 0L) InviteVerdict.Granted else InviteVerdict.Denied
+    else -> InviteVerdict.Unknown
+}
+
+/**
  * The invite links of the private groups this account hosts: listing them with their rebuilt
  * links, making a new one, and revoking. One copy for the invite sheet and Manage Invites, so the
  * link the sheet shares is the one Manage Invites marks Current.
@@ -134,13 +169,22 @@ class HostInvites internal constructor(
     ) : this(chatController, groupKeys, keys, cipher, Clock.System, CoroutineScope(SupervisorJob() + Dispatchers.Default))
 
     private val invites = MutableStateFlow<Map<ChatId, List<HostInvite>>>(emptyMap())
-    private val access = MutableStateFlow<Map<ChatId, Boolean>>(emptyMap())
+    private val answers = MutableStateFlow<Map<ChatId, InviteAccess>>(emptyMap())
 
     /**
-     * Each checked chat's `can_invite`, as `GetChat` last returned it. Kept here because the local
-     * store does not carry the permission yet, so a chat read from disk always says false.
+     * Each checked chat's `can_invite`, as `GetChat` last returned it, with the viewer state's
+     * version in that answer. Kept here because the answer is not written to the chat store; read
+     * it against the store's viewer state with [verdict].
      */
-    val canInvite: StateFlow<Map<ChatId, Boolean>> = access.asStateFlow()
+    val access: StateFlow<Map<ChatId, InviteAccess>> = answers.asStateFlow()
+
+    // Which answer each chat holds and when it was put there, so a request that a later one
+    // overtook does not put its older answer back. Guarded by accessLock.
+    private class AccessMark(val version: Long, val appliedAt: Long, val local: Boolean)
+
+    private val accessLock = Any()
+    private val accessMarks = HashMap<ChatId, AccessMark>()
+    private var accessTick = 0L
 
     /** Each loaded chat's invites, newest first. A chat never loaded is absent. */
     val state: StateFlow<Map<ChatId, List<HostInvite>>> = invites.asStateFlow()
@@ -158,18 +202,63 @@ class HostInvites internal constructor(
     private var epoch = 0
 
     /**
-     * Reads [chatId]'s `can_invite` from the server into [canInvite]. A failure drops a grant it could
-     * not confirm and leaves a denial as it was.
+     * Reads [chatId]'s `can_invite` from the server into [access] and returns what is held after.
+     * An answer older than one a later request already put there is dropped. A failure drops a
+     * grant it could not confirm and leaves a denial as it was.
      */
-    suspend fun refreshAccess(chatId: ChatId): Result<Boolean> =
-        chatController.getChat(chatId, ViewMode.FULL_OR_REDACTED)
-            .map { it.viewerState?.permissions?.canInvite == true }
-            .onSuccess { allowed -> access.update { it + (chatId to allowed) } }
-            .onFailure { access.update { if (it[chatId] == true) it - chatId else it } }
+    suspend fun refreshAccess(chatId: ChatId): Result<Boolean> {
+        val started = epoch
+        val asked = synchronized(accessLock) { ++accessTick }
+        return chatController.getChat(chatId, ViewMode.FULL_OR_REDACTED)
+            .map { chat ->
+                val viewer = chat.viewerState
+                record(
+                    chatId = chatId,
+                    answer = InviteAccess(viewer?.permissions?.canInvite == true, viewer?.version ?: 0),
+                    asked = asked,
+                    started = started,
+                )
+            }
+            .onFailure { unconfirmed(chatId, asked, started) }
+    }
 
-    /** Records that the viewer can no longer invite to [chatId], after a `DENIED`. */
+    private fun record(chatId: ChatId, answer: InviteAccess, asked: Long, started: Int): Boolean {
+        synchronized(accessLock) {
+            if (started != epoch) return false
+            val mark = accessMarks[chatId]
+            // Put there after this request went out, and newer than what it brought back. At the
+            // same version only a `DENIED` wins: it is the server refusing the action itself.
+            val overtaken = mark != null && asked < mark.appliedAt &&
+                (answer.version < mark.version || (answer.version == mark.version && mark.local))
+            if (overtaken) return answers.value[chatId]?.allowed == true
+            accessMarks[chatId] = AccessMark(answer.version, ++accessTick, local = false)
+            answers.update { it + (chatId to answer) }
+            return answer.allowed
+        }
+    }
+
+    private fun unconfirmed(chatId: ChatId, asked: Long, started: Int) {
+        synchronized(accessLock) {
+            if (started != epoch) return
+            // An answer that landed after this request went out is newer than its failure.
+            if (accessMarks[chatId]?.let { it.appliedAt > asked } == true) return
+            if (answers.value[chatId]?.allowed == true) {
+                accessMarks.remove(chatId)
+                answers.update { it - chatId }
+            }
+        }
+    }
+
+    /**
+     * Records that the viewer can no longer invite to [chatId], after a `DENIED`. It stands at the
+     * held answer's version, so a later viewer state can still grant again.
+     */
     fun revokeAccess(chatId: ChatId) {
-        access.update { it + (chatId to false) }
+        synchronized(accessLock) {
+            val version = answers.value[chatId]?.version ?: 0
+            accessMarks[chatId] = AccessMark(version, ++accessTick, local = true)
+            answers.update { it + (chatId to InviteAccess(allowed = false, version = version)) }
+        }
     }
 
     /** Fetches every page of [chatId]'s invites and replaces what was held for it. */
@@ -290,7 +379,10 @@ class HostInvites internal constructor(
     fun clear() {
         epoch++
         invites.value = emptyMap()
-        access.value = emptyMap()
+        synchronized(accessLock) {
+            accessMarks.clear()
+            answers.value = emptyMap()
+        }
         pending.clear()
         firstInviteStarted.clear()
     }

@@ -840,7 +840,11 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                                 // the profile's Share button still opens that one.
                                 val approve = state.chatId?.let { inviteHost.approveOn(it) } == true
                                 keyboard.hideIfVisible {
-                                    navigator.openInvitePeople(invitePeopleTarget(viewerCanInvite, approve))
+                                    // Read as the sheet opens, not as this row was drawn: the
+                                    // waits above can outlast a change to the permission.
+                                    val current = viewModel.stateFlow.value
+                                    val canInvite = inviteHost.mayShareInviteLink(current.chatId, current.viewerState)
+                                    navigator.openInvitePeople(invitePeopleTarget(canInvite, approve))
                                 }
                             }
                         },

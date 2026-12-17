@@ -36,6 +36,7 @@ import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
+import com.flipcash.app.messenger.internal.invites.invitesGrantedBy
 import com.flipcash.app.messenger.internal.screens.invitePeopleTarget
 import com.flipcash.app.messenger.internal.screens.openInvitePeople
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,10 +72,12 @@ internal fun JoinRequestsScreen(viewModel: ChatViewModel) {
     val navigator = LocalCodeNavigator.current
     val group = state.subject as? ChatSubject.Group
     val inviteHost = hiltViewModel<InviteHostViewModel>()
-    val canInviteByChat by inviteHost.canInvite.collectAsStateWithLifecycle()
-    val canInvite = state.chatId?.let { canInviteByChat[it] } == true
+    val accessByChat by inviteHost.access.collectAsStateWithLifecycle()
+    val canInvite = state.invitesGrantedBy(accessByChat)
     val inviteScope = rememberCoroutineScope()
-    LaunchedEffect(state.chatId) { state.chatId?.let(inviteHost::refresh) }
+    // Asked again when the viewer's state moves, so a change under the open page gets a new answer.
+    val viewerVersion = state.viewerState?.version
+    LaunchedEffect(state.chatId, viewerVersion) { state.chatId?.let(inviteHost::refresh) }
 
     // LobbyUpdate is best-effort, so the list refetches whenever it comes on screen.
     LaunchedEffect(Unit) { viewModel.dispatchEvent(ChatViewModel.Event.JoinRequestsOpened) }
@@ -109,7 +112,9 @@ internal fun JoinRequestsScreen(viewModel: ChatViewModel) {
                     // does, on the same link.
                     inviteScope.launch {
                         val approve = state.chatId?.let { inviteHost.approveOn(it) } == true
-                        navigator.openInvitePeople(invitePeopleTarget(canInvite, approve))
+                        // Read after the wait, from the chat as it is now.
+                        val allowed = inviteHost.grantsNow(viewModel.stateFlow.value)
+                        navigator.openInvitePeople(invitePeopleTarget(allowed, approve))
                     }
                 },
             )

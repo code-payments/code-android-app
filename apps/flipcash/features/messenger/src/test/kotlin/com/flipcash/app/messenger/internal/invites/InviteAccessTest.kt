@@ -2,6 +2,7 @@ package com.flipcash.app.messenger.internal.invites
 
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.HostInvites
+import com.flipcash.shared.chat.InviteAccess
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -28,15 +29,15 @@ class InviteAccessTest {
     private val granted = InviteAccessKey(chatId, localGrant = true)
     private val notGranted = InviteAccessKey(chatId, localGrant = false)
 
-    private val access = MutableStateFlow<Map<ChatId, Boolean>>(emptyMap())
+    private val held = MutableStateFlow<Map<ChatId, InviteAccess>>(emptyMap())
 
     /** The server's next answers, one per refresh, in order. */
     private val answers = ArrayDeque<CompletableDeferred<Result<Boolean>>>()
     private val hostInvites = mockk<HostInvites>(relaxed = true) {
-        every { canInvite } returns access
+        every { access } returns held
         coEvery { refreshAccess(chatId) } coAnswers {
             answers.removeFirst().await()
-                .onSuccess { allowed -> access.update { it + (chatId to allowed) } }
+                .onSuccess { allowed -> held.update { it + (chatId to InviteAccess(allowed)) } }
         }
     }
     private val subject by lazy { InviteHostViewModel(hostInvites, mockk(relaxed = true)) }
@@ -53,7 +54,7 @@ class InviteAccessTest {
 
     @Test
     fun `direct invites wait for the server's answer`() {
-        access.value = mapOf(chatId to true)
+        held.value = mapOf(chatId to InviteAccess(allowed = true))
         val pending = CompletableDeferred<Result<Boolean>>().also { answers += it }
 
         subject.resolveAccess(granted)

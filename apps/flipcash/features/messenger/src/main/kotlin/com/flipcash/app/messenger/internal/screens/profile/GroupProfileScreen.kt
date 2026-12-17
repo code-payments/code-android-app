@@ -74,8 +74,9 @@ import com.flipcash.app.core.chat.ReportSubject
 import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
-import com.flipcash.app.messenger.internal.invites.InviteAccessKey
 import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
+import com.flipcash.app.messenger.internal.invites.inviteAccessKey
+import com.flipcash.app.messenger.internal.invites.inviteAuthorized
 import com.flipcash.app.messenger.internal.rememberMutedLabel
 import com.flipcash.app.messenger.internal.screens.components.ChatSubjectAvatar
 import com.flipcash.app.messenger.internal.screens.openGroupInfoInvite
@@ -154,12 +155,13 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
     val viewerId = LocalUserManager.current?.accountId
     val isMember = group?.isMember == true
     val inviteHost = hiltViewModel<InviteHostViewModel>()
-    val canInviteByChat by inviteHost.canInvite.collectAsStateWithLifecycle()
+    val accessByChat by inviteHost.access.collectAsStateWithLifecycle()
     val inviteAnswer by inviteHost.answeredFor.collectAsStateWithLifecycle()
-    // The answer is the server's, not the cached chat's, and it is asked for again when the
-    // viewer's own grant moves under an open page.
-    val accessKey = inviteAccessKey(state)
-    val canInvite = accessKey != null && inviteAnswer == accessKey && canInviteByChat[accessKey.chatId] == true
+    // The answer is the server's, not the cached chat's. The key carries the viewer state's
+    // version, so the server is asked again on every change under an open page, and a state newer
+    // than the held answer that says no takes the grant away at once.
+    val accessKey = state.inviteAccessKey()
+    val canInvite = inviteAuthorized(accessKey, inviteAnswer, accessByChat)
     LaunchedEffect(accessKey) { inviteHost.resolveAccess(accessKey) }
     // While a private leave is out this page goes nowhere: its answer replaces the whole stack.
     val unlessLeaving: (() -> Unit) -> Unit = { action ->
@@ -206,7 +208,8 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
         viewModel.dispatchEvent(ChatViewModel.Event.InviteSheetOpened(GroupInviteSheetSource.PROFILE))
         // A host sees the link card sheet (frame 1m); a member without can_invite keeps the single
         // join link.
-        navigator.openGroupInfoInvite(inviteHost.isAuthorized(inviteAccessKey(viewModel.stateFlow.value))) {
+        // Read now, and again when the host's sheet returns its pick.
+        navigator.openGroupInfoInvite(canInvite = { inviteHost.isAuthorized(viewModel.stateFlow.value.inviteAccessKey()) }) {
             flowNavigator.navigateTo(ChatStep.ManageInvites)
         }
     }
@@ -237,7 +240,7 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
                     GroupProfileMenuAction.Moderation -> Unit
                     GroupProfileMenuAction.JoinRequests -> flowNavigator.navigateTo(ChatStep.JoinRequests)
                     GroupProfileMenuAction.InviteLinks ->
-                        if (inviteHost.isAuthorized(inviteAccessKey(viewModel.stateFlow.value))) {
+                        if (inviteHost.isAuthorized(viewModel.stateFlow.value.inviteAccessKey())) {
                             flowNavigator.navigateTo(ChatStep.ManageInvites)
                         }
                     GroupProfileMenuAction.Encryption -> navigator.push(
@@ -1134,12 +1137,4 @@ private fun JoinRequestsCard(count: Int, onClick: () -> Unit, modifier: Modifier
             tint = CodeTheme.colors.textSecondary,
         )
     }
-}
-
-/** What an invite answer for this page has to be about; null where invite links don't apply. */
-private fun inviteAccessKey(state: ChatViewModel.State): InviteAccessKey? {
-    val group = state.subject as? ChatSubject.Group ?: return null
-    if (!group.isPrivate || group.isMember != true) return null
-    val chatId = state.chatId ?: return null
-    return InviteAccessKey(chatId, localGrant = state.viewerState?.permissions?.canInvite == true)
 }
