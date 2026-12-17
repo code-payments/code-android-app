@@ -210,6 +210,8 @@ internal class ChatProfileViewModel @Inject constructor(
         data object Unblock : Event
         /** The slide on the fee sheet was confirmed. */
         data object ConfirmStartChatting : Event
+        /** The slide on the group screen's fee sheet, which was opened for [recipient]. */
+        data class ConfirmMessage(val recipient: ID) : Event
         /** The fee for [recipient] is out; nothing may pay it again until the DM shows or it fails. */
         data class PaymentStarted(val recipient: ID) : Event
         /** The payment for [recipient] did not go through, so it may be tried again. */
@@ -438,9 +440,10 @@ internal class ChatProfileViewModel @Inject constructor(
                     MessageIntent.StartChatting -> {
                         analytics.track(ProfileEvents.pinnedButtonTapped(PinnedButton.START_CHATTING))
                         dispatchEvent(Event.MessageAccepted(tapped.recipient))
-                        // A declined gate may still route (Add Money, Discover); the host clears
-                        // [State.messageRecipient] when it takes that route, or the next tap resets it.
-                        startChatting()
+                        // A declined gate that routes (Add Money, Discover) leaves the recipient for the
+                        // group screen to clear when it takes that route; one that says nothing
+                        // routes nowhere, so nothing is left bound.
+                        startChatting(onSilentDecline = { dispatchEvent(Event.MessageHandled) })
                     }
                     null -> Unit
                 }
@@ -478,7 +481,13 @@ internal class ChatProfileViewModel @Inject constructor(
         eventFlow
             .filterIsInstance<Event.PresentDepositOptions>()
             .onEach {
-                startChattingPayer.depositRoute()?.let { dispatchEvent(Event.OpenScreen(it)) }
+                val route = startChattingPayer.depositRoute()
+                if (route != null) {
+                    dispatchEvent(Event.OpenScreen(route))
+                } else if (stateFlow.value.let { it.messageRecipient != null && !it.paymentSheetVisible && !it.paymentInProgress }) {
+                    // A tray Message's gate had a route to show and none came: nobody will clear it.
+                    dispatchEvent(Event.MessageHandled)
+                }
             }
             .launchIn(viewModelScope)
 
@@ -486,17 +495,30 @@ internal class ChatProfileViewModel @Inject constructor(
             .filterIsInstance<Event.ConfirmStartChatting>()
             .onEach { confirmStartChatting() }
             .launchIn(viewModelScope)
+
+        eventFlow
+            .filterIsInstance<Event.ConfirmMessage>()
+            .onEach { confirmStartChatting(boundTo = it.recipient) }
+            .launchIn(viewModelScope)
     }
 
     /** The gate first, then the fee sheet. */
-    private suspend fun startChatting() {
+    private suspend fun startChatting(onSilentDecline: () -> Unit = {}) {
+        var routed = false
         val mayProceed = startChattingPayer.mayProceed(
-            onAddMoney = { dispatchEvent(Event.PresentDepositOptions) },
+            onAddMoney = {
+                routed = true
+                dispatchEvent(Event.PresentDepositOptions)
+            },
             onDiscoverCurrencies = {
+                routed = true
                 dispatchEvent(Event.OpenScreen(AppRoute.Token.Discovery, asSheet = true))
             },
         )
-        if (!mayProceed) return
+        if (!mayProceed) {
+            if (!routed) onSilentDecline()
+            return
+        }
         dispatchEvent(Event.ShowPaymentSheet)
     }
 
@@ -504,10 +526,17 @@ internal class ChatProfileViewModel @Inject constructor(
      * Pays, then waits for the DM to appear, all off the event collector: the wait can run to
      * [MEMBERS_TIMEOUT], and a collector held that long stalls every other event, including a
      * second tap that would pay again. The person and chat are read once, up front.
+     *
+     * [boundTo] is the person a group screen's fee sheet was opened for: the confirmation pays
+     * only while the screen still holds them, they are still the tray Message's recipient and
+     * nobody has blocked them since.
      */
-    private fun confirmStartChatting() {
+    private fun confirmStartChatting(boundTo: ID? = null) {
         val state = stateFlow.value
         val person = state.participant as? ChatParticipant.TipUser ?: return
+        if (boundTo != null &&
+            (person.userId != boundTo || state.messageRecipient != boundTo || state.isBlocked)
+        ) return
         val fee = state.fee ?: return
         if (!state.sendProgress.isIdle || person.userId in state.paidRecipients) return
         val knownChatId = state.dmChatId
@@ -584,7 +613,18 @@ internal class ChatProfileViewModel @Inject constructor(
                 Event.ProfileFetchFailed -> { state -> state.copy(profileSettled = true) }
                 is Event.DmChatIdResolved -> { state -> state.copy(dmChatId = event.chatId) }
                 is Event.DmExistsChanged -> { state -> state.copy(dmExists = event.exists) }
-                is Event.BlockedChanged -> { state -> state.copy(isBlocked = event.isBlocked) }
+                is Event.BlockedChanged -> { state ->
+                    // A block after the tray's fee sheet opened ends that Message; a payment already
+                    // out is not cut short.
+                    if (event.isBlocked && state.messageRecipient != null && !state.paymentInProgress) {
+                        state.copy(
+                            isBlocked = true,
+                            paymentSheetVisible = false,
+                            sendProgress = LoadingSuccessState(),
+                            messageRecipient = null,
+                        )
+                    } else state.copy(isBlocked = event.isBlocked)
+                }
                 is Event.ChatStateChanged -> { state ->
                     state.copy(
                         isMuted = event.isMuted,
@@ -643,6 +683,7 @@ internal class ChatProfileViewModel @Inject constructor(
                 is Event.MenuActionPicked,
                 Event.Unblock,
                 Event.ConfirmStartChatting,
+                is Event.ConfirmMessage,
                 Event.PresentDepositOptions,
                 is Event.OpenChat,
                 is Event.OpenScreen -> { state -> state }

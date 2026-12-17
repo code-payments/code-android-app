@@ -37,6 +37,8 @@ import kotlin.test.assertIs
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.user.UserManager
 import com.getcode.util.resources.ResourceHelper
+import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.chat.ChatIdentifier
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -938,6 +940,170 @@ class ChatProfileViewModelTest {
         assertFalse(model.stateFlow.value.paymentInProgress)
         assertFalse(model.stateFlow.value.paymentSheetVisible)
         assertNull(model.stateFlow.value.messageRecipient)
+        assertTrue(theirId in model.stateFlow.value.paidRecipients)
+    }
+
+    @Test
+    fun `a gate that declines without a route releases the recipient`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        coEvery { payer.mayProceed(any(), any()) } returns false
+        val model = viewModel()
+        openFull(model)
+
+        tray(model)
+
+        assertNull(model.stateFlow.value.messageRecipient)
+        assertFalse(model.stateFlow.value.paymentSheetVisible)
+    }
+
+    @Test
+    fun `a gate that routes keeps the recipient for the group to hand the route over`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        coEvery { payer.mayProceed(any(), any()) } coAnswers {
+            firstArg<() -> Unit>().invoke()
+            false
+        }
+        coEvery { payer.depositRoute() } returns AppRoute.Token.Discovery
+        val model = viewModel()
+        openFull(model)
+        val seen = mutableListOf<ChatProfileViewModel.Event>()
+        val job = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            model.eventFlow.collect { seen += it }
+        }
+
+        tray(model)
+
+        assertEquals(theirId, model.stateFlow.value.messageRecipient)
+        val route = seen.filterIsInstance<ChatProfileViewModel.Event.OpenScreen>().single()
+        assertEquals(AppRoute.Token.Discovery, route.route)
+        assertEquals(AppRoute.Token.Discovery, groupMessageRoute(route, model.stateFlow.value))
+        job.cancel()
+    }
+
+    @Test
+    fun `an add money gate with no route to show releases the recipient`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        coEvery { payer.mayProceed(any(), any()) } coAnswers {
+            firstArg<() -> Unit>().invoke()
+            false
+        }
+        coEvery { payer.depositRoute() } returns null
+        val model = viewModel()
+        openFull(model)
+
+        tray(model)
+
+        assertNull(model.stateFlow.value.messageRecipient)
+    }
+
+    @Test
+    fun `after a silent decline the same person's profile events are not the group's`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        coEvery { payer.mayProceed(any(), any()) } returns false
+        val model = viewModel()
+        openFull(model)
+        tray(model)
+
+        model.dispatchEvent(
+            ChatProfileViewModel.Event.OnParticipantSet(participant(serverJoin), isFullProfile = true),
+        )
+
+        val state = model.stateFlow.value
+        assertNull(groupMessageRoute(ChatProfileViewModel.Event.OpenChat(dmChatId), state))
+        assertNull(groupMessageRoute(ChatProfileViewModel.Event.OpenScreen(AppRoute.Token.Discovery), state))
+        assertFalse(groupMessageSheetState(state).paymentSheetVisible)
+    }
+
+    @Test
+    fun `a route is the group's only for the person the recipient names`() {
+        val base = ChatProfileViewModel.State(participant = participant(serverJoin), profileSettled = true)
+        val open = ChatProfileViewModel.Event.OpenChat(dmChatId)
+
+        assertEquals(
+            AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(dmChatId)),
+            groupMessageRoute(open, base.copy(messageRecipient = theirId)),
+        )
+        assertNull(groupMessageRoute(open, base.copy(messageRecipient = other)))
+        assertNull(groupMessageRoute(open, base))
+        assertTrue(groupMessageSheetState(base.copy(paymentSheetVisible = true, messageRecipient = theirId)).paymentSheetVisible)
+        assertFalse(groupMessageSheetState(base.copy(paymentSheetVisible = true, messageRecipient = other)).paymentSheetVisible)
+    }
+
+    @Test
+    fun `a fee confirmed for someone the screen no longer holds pays nothing`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        val model = viewModel(StandardTestDispatcher(testScheduler))
+        openFull(model)
+        advanceUntilIdle()
+        tray(model)
+        advanceUntilIdle()
+        assertTrue(model.stateFlow.value.paymentSheetVisible)
+
+        model.dispatchEvent(
+            ChatProfileViewModel.Event.OnParticipantSet(participant(serverJoin, id = other), isFullProfile = true),
+        )
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmMessage(theirId))
+        advanceUntilIdle()
+
+        assertNull(model.stateFlow.value.messageRecipient)
+        assertFalse(model.stateFlow.value.paymentSheetVisible)
+        assertTrue(model.stateFlow.value.paidRecipients.isEmpty())
+        coVerify(exactly = 0) { payer.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a block that lands after the sheet opened closes it and pays nothing`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        val model = viewModel(StandardTestDispatcher(testScheduler))
+        openFull(model)
+        advanceUntilIdle()
+        tray(model)
+        advanceUntilIdle()
+        assertTrue(model.stateFlow.value.paymentSheetVisible)
+
+        blocked.value = true
+        advanceUntilIdle()
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmMessage(theirId))
+        advanceUntilIdle()
+
+        assertFalse(model.stateFlow.value.paymentSheetVisible)
+        assertNull(model.stateFlow.value.messageRecipient)
+        assertTrue(model.stateFlow.value.paidRecipients.isEmpty())
+        coVerify(exactly = 0) { payer.pay(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { blocklist.unblock(any()) }
+    }
+
+    @Test
+    fun `a late block does not cut a payment that is already out`() {
+        val state = ChatProfileViewModel.State(
+            participant = participant(serverJoin),
+            profileSettled = true,
+            fee = Fiat(1, CurrencyCode.USD),
+            paymentSheetVisible = true,
+            paymentInProgress = true,
+            messageRecipient = theirId,
+            paidRecipients = setOf(theirId),
+        )
+
+        val next = reduce(state, ChatProfileViewModel.Event.BlockedChanged(true))
+
+        assertTrue(next.paymentSheetVisible)
+        assertTrue(next.paymentInProgress)
+        assertEquals(theirId, next.messageRecipient)
+    }
+
+    @Test
+    fun `a fee confirmed for the person the sheet was opened for pays once`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        coEvery { payer.pay(any(), any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val model = viewModel()
+        openFull(model)
+        tray(model)
+
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmMessage(theirId))
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmMessage(theirId))
+
+        coVerify(exactly = 1) { payer.pay(any(), any(), any(), any()) }
         assertTrue(theirId in model.stateFlow.value.paidRecipients)
     }
 

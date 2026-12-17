@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatIdentifier
+import com.flipcash.app.core.chat.ChatParticipant
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.navigation.flow.flowSharedViewModel
 
@@ -39,7 +40,12 @@ internal fun GroupMessageHost() {
     BackHandler(enabled = hosting && state.paymentInProgress) {}
     StartChattingSheet(
         state = groupMessageSheetState(state),
-        onConfirm = { profileViewModel.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting) },
+        onConfirm = {
+            // For the person the sheet is up for, never whoever the screen holds by the time it lands.
+            state.messageRecipient?.let {
+                profileViewModel.dispatchEvent(ChatProfileViewModel.Event.ConfirmMessage(it))
+            }
+        },
         onDismiss = {
             profileViewModel.dispatchEvent(ChatProfileViewModel.Event.DismissPaymentSheet)
             // Not while the payment holds the sheet: the reducer kept it up, and the flow goes on.
@@ -60,7 +66,7 @@ internal fun groupMessageRoute(
     event: ChatProfileViewModel.Event,
     state: ChatProfileViewModel.State,
 ): AppRoute? {
-    if (state.messageRecipient == null) return null
+    if (!state.holdsMessageRecipient()) return null
     return when (event) {
         is ChatProfileViewModel.Event.OpenChat ->
             AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(event.chatId))
@@ -71,4 +77,10 @@ internal fun groupMessageRoute(
 
 /** The fee sheet is the group screen's only while a tray Message asked for it. */
 internal fun groupMessageSheetState(state: ChatProfileViewModel.State): ChatProfileViewModel.State =
-    if (state.messageRecipient != null) state else state.copy(paymentSheetVisible = false)
+    if (state.holdsMessageRecipient()) state else state.copy(paymentSheetVisible = false)
+
+/** A tray Message is being worked, and for the person the screen still holds. */
+private fun ChatProfileViewModel.State.holdsMessageRecipient(): Boolean {
+    val recipient = messageRecipient ?: return false
+    return (participant as? ChatParticipant.TipUser)?.userId == recipient
+}
