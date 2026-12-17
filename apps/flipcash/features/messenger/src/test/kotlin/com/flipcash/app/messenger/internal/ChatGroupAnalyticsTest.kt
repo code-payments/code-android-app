@@ -219,6 +219,9 @@ class ChatGroupAnalyticsTest {
             advanceUntilIdle()
 
             assertLeavePrompt("Leave Group")
+            val prompt = BottomBarManager.messages.value.single()
+            assertEquals(BottomBarManager.BottomBarMessageType.ERROR, prompt.type)
+            assertEquals(false, prompt.showClose)
             BottomBarManager.clear()
             advanceUntilIdle()
             coVerify(exactly = 0) { chatCoordinator.leave(any()) }
@@ -255,6 +258,9 @@ class ChatGroupAnalyticsTest {
         advanceUntilIdle()
 
         assertLeavePrompt("Leave Chat")
+        val prompt = BottomBarManager.messages.value.single()
+        assertEquals(BottomBarManager.BottomBarMessageType.INFO, prompt.type)
+        assertTrue(prompt.showClose)
     }
 
     @Test

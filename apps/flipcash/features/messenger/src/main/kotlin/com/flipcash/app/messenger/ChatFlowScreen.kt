@@ -65,6 +65,8 @@ import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
 import com.flipcash.app.messenger.internal.invites.InviteLinkState
 import com.flipcash.app.messenger.internal.invites.groupInfoInvite
 import com.getcode.opencode.model.core.ID
+import com.flipcash.shared.chat.GroupCardLinks
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import com.flipcash.app.messenger.internal.invites.InviteHostSheetViewModel
@@ -215,6 +217,7 @@ internal fun chatEntryProvider(
             step = step,
             chat = chat.stateFlow,
             viewerId = chat::viewerId,
+            viewerIds = chat.viewerIds,
             host = hiltViewModel(),
             links = hiltViewModel(),
             onPlainShare = { chat.dispatchEvent(ChatViewModel.Event.InviteLinkShared) },
@@ -582,6 +585,7 @@ internal fun GroupInfoInviteSheet(
     viewerId: () -> ID?,
     host: InviteHostViewModel,
     links: InviteLinkViewModel,
+    viewerIds: Flow<ID?>,
     onPlainShare: () -> Unit,
 ) {
     val state by chat.collectAsStateWithLifecycle()
@@ -596,13 +600,20 @@ internal fun GroupInfoInviteSheet(
     // Read the chat again even before Compose has delivered a viewer change to the sheet.
     fun authorized(): Boolean {
         val now = chat.value
-        return scope.isActive && key != null && viewerId() == viewer &&
+        return key != null && viewerId() == viewer &&
             now.groupInfoInvite(viewer) == step && now.inviteAccessKey() == key &&
             (!step.isCreator || host.isAuthorized(key))
     }
 
-    fun usable(ready: InviteLinkState.Ready): Boolean = authorized() && link === ready &&
+    // The card observes these same sources independently while it covers the tray.
+    fun current(ready: InviteLinkState.Ready): Boolean = authorized() &&
         if (step.isCreator) links.isCurrent(step.chatId, viewer, ready) else chat.value.shareableGroupInviteUrl == ready.url
+
+    fun usable(ready: InviteLinkState.Ready): Boolean = scope.isActive && link === ready && current(ready)
+
+    suspend fun awaitLoss(ready: InviteLinkState.Ready) {
+        links.awaitGroupInfoLinkLoss(ready, chat, viewerIds, host.answeredFor) { current(ready) }
+    }
 
     LaunchedEffect(step, key) {
         link = when {
@@ -613,10 +624,8 @@ internal fun GroupInfoInviteSheet(
             else -> links.loadGroupInfoLink(key, viewer, ::authorized)
         }
         val ready = link as? InviteLinkState.Ready ?: return@LaunchedEffect
-        if (step.isCreator) {
-            links.awaitGroupInfoLinkLoss(ready) { usable(ready) }
-            link = InviteLinkState.None
-        }
+        awaitLoss(ready)
+        link = InviteLinkState.None
     }
 
     val group = state.subject as? ChatSubject.Group
@@ -634,8 +643,12 @@ internal fun GroupInfoInviteSheet(
         onShowCard = {
             keyboard.hideIfVisible {
                 if (group != null && ready != null && usable(ready)) {
-                    links.handOverGroupInfoCard(step.chatId, ready, step.isCreator)
-                    navigator.push(group.cardRoute())
+                    val access = GroupCardLinks.Access(
+                        canUse = { current(ready) },
+                        awaitLoss = { awaitLoss(ready) },
+                    )
+                    links.handOverGroupInfoCard(step.chatId, ready, step.isCreator, access)
+                    navigator.push(group.cardRoute().copy(fromGroupInfo = true))
                 }
             }
         },

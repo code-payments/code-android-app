@@ -65,6 +65,8 @@ sealed interface Shareable {
         val imageUrl: String? = null,
         /** The picture rendition's stable cache key, so the fetch hits what the screen downloaded. */
         val imageCacheKey: String? = null,
+        /** Checked after the thumbnail fetch, immediately before launching the chooser. */
+        val canShare: (() -> Boolean)? = null,
     ) : Shareable {
         override val pendingData: ShareablePendingData? = null
 
@@ -113,6 +115,7 @@ sealed interface Shareable {
         val export: TipCodeExport,
         // Optional Sharesheet title shown above the file.
         val title: String? = null,
+        val canShare: (() -> Boolean)? = null,
     ): Shareable {
         override val pendingData: ShareablePendingData? = null
     }

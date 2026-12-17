@@ -388,6 +388,7 @@ internal fun GroupInviteSheet(
                         url = inviteUrl,
                         title = group?.groupTitle,
                         imageUrl = pictureUrl.url,
+                        canShare = canUseLink,
                         imageCacheKey = picture
                             ?.cacheKeyForSize(SharePreviewImage.TARGET_PX),
                     )

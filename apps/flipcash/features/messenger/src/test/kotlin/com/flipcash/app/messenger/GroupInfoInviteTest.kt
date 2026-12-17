@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.extensions.SensitiveClipKey
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
@@ -51,6 +52,9 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.minutes
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -58,6 +62,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -94,6 +100,8 @@ class GroupInfoInviteTest {
     private val store = mockk<ApproveNewMembersStore>()
     private val cards = GroupCardLinks()
     private val shares = mockk<ShareSheetController>()
+    private val nav = mockk<CodeNavigator>(relaxed = true)
+    private val viewer = MutableStateFlow(creator)
     private val handedOut = mutableListOf<String>()
     private val clipboard get() = ui.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     private val host by lazy { InviteHostViewModel(invites, store) }
@@ -115,14 +123,13 @@ class GroupInfoInviteTest {
     }
 
     private fun show(creatorViewing: Boolean = true) {
-        val viewer = if (creatorViewing) creator else guest
-        val step = requireNotNull(chat.value.groupInfoInvite(viewer))
-        val nav = mockk<CodeNavigator>(relaxed = true)
+        viewer.value = if (creatorViewing) creator else guest
+        val step = requireNotNull(chat.value.groupInfoInvite(viewer.value))
         val model = links
         ui.setContent {
             FlipcashPreview {
                 CompositionLocalProvider(LocalShareController provides shares, LocalCodeNavigator provides nav) {
-                    GroupInfoInviteSheet(step, chat, { viewer }, host, model) {}
+                    GroupInfoInviteSheet(step, chat, { viewer.value }, host, model, viewer) {}
                 }
             }
         }
@@ -152,7 +159,65 @@ class GroupInfoInviteTest {
         val card = requireNotNull(cards.take(id))
         assertEquals(expected, card.url)
         assertEquals(sealed, card.isInvite)
+        verify { nav.push(match { it is AppRoute.Menu.GroupCard && it.fromGroupInfo }) }
+        assertTrue(assertNotNull(card.access).canUse())
         verify(exactly = 0) { store.observe(any()) }
+    }
+
+    @Test
+    fun handedOffCardAndPendingShareRecheckTheExactInvite() {
+        var pending: Shareable.GroupInvite? = null
+        coEvery { shares.present(any()) } coAnswers { pending = firstArg() }
+        show()
+        ready()
+        ui.onNodeWithText("Share").performClick()
+        ui.onNodeWithText("QR Code").performClick()
+        ui.waitForIdle()
+        val canShare = assertNotNull(pending?.canShare)
+        val card = assertNotNull(cards.take(id)?.access)
+        ui.runOnIdle {
+            assertTrue(canShare() && card.canUse())
+            access.value = mapOf(id to InviteAccess(false, 6))
+            assertFalse(canShare())
+            assertFalse(card.canUse())
+        }
+    }
+
+    @Test
+    fun handedOffCardRejectsAnExpiredOrReplacedLinkWithoutWaitingForTheTray() {
+        show()
+        ready()
+        ui.onNodeWithText("QR Code").performClick()
+        val card = assertNotNull(cards.take(id)?.access)
+        ui.runOnIdle {
+            listed.value = mapOf(id to listOf(HostInvite(mine.invite.copy(expiresAt = Clock.System.now()), sealedUrl)))
+            assertFalse(card.canUse())
+            listed.value = mapOf(id to listOf(HostInvite(mine.invite, "https://example.test/replacement")))
+            assertFalse(card.canUse())
+        }
+    }
+
+    @Test
+    fun cardObserverStopsAtExpiryWithoutAnotherStoreUpdate() {
+        listed.value = mapOf(id to listOf(HostInvite(mine.invite.copy(expiresAt = Clock.System.now() + 1.minutes), sealedUrl)))
+        show()
+        ready()
+        ui.onNodeWithText("QR Code").performClick()
+        val card = assertNotNull(cards.take(id)?.access)
+        assertTrue(card.canUse())
+        runTest { withTimeout(2.minutes) { card.awaitLoss() } }
+    }
+
+    @Test
+    fun guestCardRejectsAnAccountChange() {
+        show(creatorViewing = false)
+        ready()
+        ui.onNodeWithText("QR Code").performClick()
+        val card = assertNotNull(cards.take(id)?.access)
+        viewer.value = creator
+        assertFalse(card.canUse())
+        ui.waitUntil(5_000) { ui.onAllNodes(hasText("No longer available")).fetchSemanticsNodes().isNotEmpty() }
+        disabled()
     }
 
     @Test

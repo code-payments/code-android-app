@@ -153,13 +153,21 @@ internal class InviteLinkViewModel @Inject constructor(
         val invite = current.invite
         return current.isActive && invite.chatId == chatId && invite.createdBy == viewer && current.url == link.url &&
             (invite.maxUses == 0L || invite.useCount < invite.maxUses) &&
-            invite.expiresAt?.let { it > Clock.System.now() } != false
+            invite.expiresAt == link.expiresAt && invite.expiresAt?.let { it > Clock.System.now() } != false
     }
 
     /** End this presentation if the current link changes. A replacement needs a new open. */
-    suspend fun awaitGroupInfoLinkLoss(link: InviteLinkState.Ready, usable: () -> Boolean) {
+    suspend fun awaitGroupInfoLinkLoss(
+        link: InviteLinkState.Ready,
+        chat: Flow<*>,
+        viewerIds: Flow<ID?>,
+        answeredFor: Flow<InviteAccessKey?>,
+        usable: () -> Boolean,
+    ) {
         withTimeoutOrNull(link.expiresAt?.minus(Clock.System.now()) ?: Duration.INFINITE) {
-            combine(hostInvites.access, hostInvites.state) { _, _ -> usable() }.first { !it }
+            combine(hostInvites.access, hostInvites.state, chat, viewerIds, answeredFor) { _, _, _, _, _ ->
+                usable()
+            }.first { !it }
         }
     }
 
@@ -173,8 +181,16 @@ internal class InviteLinkViewModel @Inject constructor(
         }
     }
 
-    fun handOverGroupInfoCard(chatId: ChatId, link: InviteLinkState.Ready, isCreator: Boolean) {
-        cardLinks.put(chatId, GroupCardLinks.Link(link.url, isInvite = isCreator, expiresAt = link.expiresAt))
+    fun handOverGroupInfoCard(
+        chatId: ChatId,
+        link: InviteLinkState.Ready,
+        isCreator: Boolean,
+        access: GroupCardLinks.Access,
+    ) {
+        val card = GroupCardLinks.Link(link.url, isInvite = isCreator, expiresAt = link.expiresAt, access = access)
+        cardLinks.put(chatId, card)
+        // A navigation that never reaches the card must not retain the chat in the singleton.
+        addCloseable("group-info-card") { cardLinks.discard(chatId, card) }
     }
 
     /**

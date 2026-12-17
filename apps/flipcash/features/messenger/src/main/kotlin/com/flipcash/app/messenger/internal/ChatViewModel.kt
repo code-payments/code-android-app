@@ -1437,6 +1437,7 @@ internal class ChatViewModel @AssistedInject constructor(
     fun openChatId(): ChatId? = chatCoordinator.state.value.activeChat
 
     fun viewerId(): ID? = userManager.accountId
+    val viewerIds: Flow<ID?> get() = userManager.state.map { it.accountId }.distinctUntilChanged()
 
     /**
      * Reports whether a full-screen destination covers this chat's conversation, which ends the
@@ -3572,7 +3573,8 @@ internal class ChatViewModel @AssistedInject constructor(
                         }
                     ),
                     showCancel = true,
-                    type = BottomBarManager.BottomBarMessageType.INFO,
+                    showClose = false,
+                    type = BottomBarManager.BottomBarMessageType.ERROR,
                 )
                 privateLeavePrompt = prompt.id
                 BottomBarManager.showMessage(prompt)

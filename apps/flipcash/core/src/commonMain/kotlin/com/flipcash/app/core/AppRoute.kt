@@ -399,6 +399,8 @@ sealed interface AppRoute : NavKey, Parcelable {
             val title: String?,
             val picture: com.flipcash.services.models.chat.MediaItem?,
             val memberCount: Long,
+            // A restored Group Info card must wait for a new handoff. Never save the URL.
+            val fromGroupInfo: Boolean = false,
         ) : Menu, com.getcode.navigation.FullscreenOverlay
 
         @Serializable
