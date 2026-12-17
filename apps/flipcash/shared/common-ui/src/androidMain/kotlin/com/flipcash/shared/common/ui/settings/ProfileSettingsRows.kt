@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +39,13 @@ import com.getcode.util.resources.icons.CentralIcon
 object ProfileSettingsMetrics {
     /** Width of the label column in a [ListValueRow], so values line up down the page. */
     val valueRowLabelWidth = 152.dp
+
+    /**
+     * Text scale at or above which every [ListValueRow] puts its label above its value, like the
+     * iOS row at accessibility sizes. iOS switches between xxxLarge (about 1.35x) and AX1 (about
+     * 1.65x); 1.5 is the Android step between them.
+     */
+    const val stackedValueRowFontScale = 1.5f
 
     /** Space between a group's last row and its [ListSectionFooter]. */
     val footerTop = 4.dp
@@ -120,7 +128,9 @@ fun SettingsCategoryRow(
 /**
  * A row that shows a setting's current value: [label] in a fixed-width column in textSecondary,
  * then [value] in textMain on one line, then a chevron. Edit Profile uses it for Name, Username and
- * Minimum to Chat. The divider runs the row's width inside the screen margins.
+ * Minimum to Chat. A label wider than its column wraps inside it. From
+ * [ProfileSettingsMetrics.stackedValueRowFontScale] up, the label takes the full width and wraps,
+ * with the value on one line under it. The divider runs the row's width inside the screen margins.
  */
 @Composable
 fun ListValueRow(
@@ -145,22 +155,36 @@ fun ListValueRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ListRowMetrics.trailingGap),
     ) {
-        Text(
-            text = label,
-            style = textStyle,
-            color = CodeTheme.colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(ProfileSettingsMetrics.valueRowLabelWidth),
-        )
-        Text(
-            text = value,
-            style = textStyle,
-            color = CodeTheme.colors.textMain,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        val stacked = LocalDensity.current.fontScale >= ProfileSettingsMetrics.stackedValueRowFontScale
+        val valueText: @Composable (Modifier) -> Unit = { valueModifier ->
+            Text(
+                text = value,
+                style = textStyle,
+                color = CodeTheme.colors.textMain,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = valueModifier,
+            )
+        }
+        if (stacked) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = ListRowMetrics.verticalPadding),
+                verticalArrangement = Arrangement.spacedBy(ListRowMetrics.subtitleGap),
+            ) {
+                Text(text = label, style = textStyle, color = CodeTheme.colors.textSecondary)
+                valueText(Modifier.fillMaxWidth())
+            }
+        } else {
+            Text(
+                text = label,
+                style = textStyle,
+                color = CodeTheme.colors.textSecondary,
+                modifier = Modifier.width(ProfileSettingsMetrics.valueRowLabelWidth),
+            )
+            valueText(Modifier.weight(1f))
+        }
         ListRowDefaults.Chevron()
     }
 }
