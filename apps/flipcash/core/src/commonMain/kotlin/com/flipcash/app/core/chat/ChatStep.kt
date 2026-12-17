@@ -9,6 +9,7 @@ import com.getcode.navigation.HalfSheet
 import com.getcode.navigation.Sheet
 import com.getcode.navigation.WrapContentSheet
 import com.getcode.navigation.flow.FlowStep
+import com.getcode.navigation.flow.LegacyFlowStep
 import com.getcode.navigation.results.NavigationRetVal
 import com.getcode.libs.parcelable.Parcelize
 import kotlinx.serialization.Serializable
@@ -211,6 +212,22 @@ sealed interface ChatStep : FlowStep, Parcelable {
         val contact: ChatParticipant,
         val origin: ProfileOrigin,
     ) : ChatStep, Sheet, WrapContentSheet
+
+    /**
+     * The member sheet that the group avatar tray replaced. Decode-only: a task saved by an older
+     * build can hold it in its flow's back stack, and a deleted class cannot be unmarshalled. It
+     * has no entry and nothing pushes it; the flow restore swaps it for the tray (see
+     * [LegacyFlowStep]). Keep the class name and fields as they were.
+     */
+    @Parcelize
+    @Serializable
+    data class MemberSheet(
+        val contact: ChatParticipant,
+        val origin: ProfileOrigin,
+    ) : ChatStep, LegacyFlowStep {
+        override fun migrated(): FlowStep? = (contact as? ChatParticipant.TipUser)
+            ?.let { GroupAvatarTray(contact = it, origin = origin) }
+    }
 
     /**
      * The group's own profile — the counterpart of [Profile] for a chat that has no counterparty.

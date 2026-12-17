@@ -50,15 +50,22 @@ internal class MemberModerationViewModel @Inject constructor(
     /** Each restricted member of the chat last passed to [loadRestrictions], by user id. */
     val restrictions: StateFlow<Map<ID, SilenceState>> = _restrictions.asStateFlow()
 
-    /** Each full roster the app holds, by chat. A chat never loaded is absent. */
-    val rosters: StateFlow<Map<ChatId, List<ChatMember>>> get() = groupRosters.state
+    /**
+     * Each roster known to match the server, by chat: what a membership check may read. A chat whose
+     * roster a removal has since put in doubt is absent until it is read again, though its list is
+     * still held for display.
+     */
+    val rosters: StateFlow<Map<ChatId, List<ChatMember>>> get() = groupRosters.confirmed
 
-    /** [chatId]'s roster if one is already held, so a caller can skip starting a read. */
-    fun cachedRoster(chatId: ChatId): List<ChatMember>? = groupRosters.state.value[chatId]
+    /** [chatId]'s confirmed roster right now, for a tap or a dispatch, or null. */
+    fun confirmedRoster(chatId: ChatId): List<ChatMember>? = groupRosters.confirmedRoster(chatId)
+
+    /** [chatId]'s confirmed roster if one is held, so a caller can skip starting a read. */
+    fun cachedRoster(chatId: ChatId): List<ChatMember>? = confirmedRoster(chatId)
 
     /**
-     * [chatId]'s roster, read when none is held. A failed read is recorded in [rosterFailed] and
-     * returns null.
+     * [chatId]'s roster, read when no confirmed one is held. A failed read is recorded in
+     * [rosterFailed] and returns null.
      */
     suspend fun ensureRoster(chatId: ChatId): List<ChatMember>? {
         cachedRoster(chatId)?.let { return it }
@@ -152,16 +159,24 @@ internal class MemberModerationViewModel @Inject constructor(
     /**
      * Asks the host to confirm removing [userId] from [chatId] with the app's bottom-bar alert, the
      * one Block uses. Confirming bans them: the contract has no kick that lets them back in, which
-     * is why the subtitle says so. On success the member leaves the held roster at once; the other members hear of it as a
+     * is why the subtitle says so. [stillAllowed] is read when the host confirms, not when the alert
+     * opens. On success the member leaves the held roster at once; the other members hear of it as a
      * count-only `MembershipChanged`, which makes [GroupRosters] read the roster again.
      */
-    fun confirmRemove(chatId: ChatId, userId: ID, firstName: String, groupTitle: String) {
+    fun confirmRemove(
+        chatId: ChatId,
+        userId: ID,
+        firstName: String,
+        groupTitle: String,
+        stillAllowed: () -> Boolean = { true },
+    ) {
         BottomBarManager.showAlert(
             title = resources.getString(R.string.prompt_title_removeMember, firstName),
             message = resources.getString(R.string.prompt_description_removeMember, groupTitle),
             actions = listOf(
                 BottomBarAction(text = resources.getString(R.string.action_removeMember)) {
-                    remove(chatId, userId)
+                    // The alert can stay up while the roster or the grant changes: ask again now.
+                    if (stillAllowed()) remove(chatId, userId)
                 },
             ),
             showCancel = true,

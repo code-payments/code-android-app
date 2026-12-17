@@ -61,14 +61,17 @@ class PendingDmComposerInsetsTest {
     )
     private var verticalPadding: Dp = 0.dp
 
-    private fun show(state: PendingDmStart.State = PendingDmStart.State.Idle) {
+    private fun show(
+        state: PendingDmStart.State = PendingDmStart.State.Idle,
+        draft: String = "Hey",
+    ) {
         composeRule.setContent {
             ScreenshotTheme(dark = false) {
                 verticalPadding = composerBarVerticalPadding
                 PendingDmContent(
                     recipientName = "Maya",
                     state = state,
-                    text = rememberTextFieldState("Hey"),
+                    text = rememberTextFieldState(draft),
                     onBack = {},
                     onSend = {},
                     insets = insets,
@@ -126,6 +129,37 @@ class PendingDmComposerInsetsTest {
         setKeyboard(0)
         assertEquals(rest.value, bottomGap().value, 0.5f)
         assertEquals(restMargin.value, leftMargin().value, 0.5f)
+    }
+
+    @Test
+    fun `the side margins are symmetric with the keyboard down and up`() {
+        show()
+        val root = composeRule.onRoot().getBoundsInRoot()
+        fun rightMargin() = root.right - composeRule.onNodeWithTag(PENDING_DM_COMPOSER_TAG).getBoundsInRoot().right
+        assertEquals(COMPACT.value, rightMargin().value, 0.5f)
+        setKeyboard(KEYBOARD_PX)
+        assertEquals(NORMAL.value, rightMargin().value, 0.5f)
+    }
+
+    @Test
+    fun `a long Pay Another Way draft keeps the composer on the keyboard`() {
+        val draft = "Hey, can I send you the \$10.00 another way? ".repeat(6)
+        show(draft = draft)
+        setKeyboard(KEYBOARD_PX)
+        assertEquals((verticalPadding + (KEYBOARD_PX / density).dp).value, bottomGap().value, 0.5f)
+        assertEquals(NORMAL.value, leftMargin().value, 0.5f)
+    }
+
+    @Test
+    fun `the margins sit on the row around the input, not on the input`() {
+        // ChatInput reads its field's width before it applies the modifier it is given, so margins
+        // passed to it left the field measured wide and wrapped a draft's first line late.
+        val source = java.io.File("src/main/kotlin/com/flipcash/app/messenger/PendingDmScreen.kt").readText()
+        val call = source.substringAfter("ChatInput(").substringBefore("submit =")
+        assertEquals(false, "composerSidePadding" in call)
+        assertEquals(false, "modifier =" in call)
+        val row = source.substringBefore("ChatInput(").substringAfterLast("Row(")
+        assertEquals(true, "composerSidePadding(insets, hasComposer = true)" in row)
     }
 
     private companion object {

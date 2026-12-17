@@ -44,14 +44,24 @@ internal fun memberTrayStep(
  * lookup chose: [ProfileOrigin.Mention] for anyone else, and [ProfileOrigin.Chat] for the DM's own
  * counterpart, so the profile they lead to is the one the chat's title opens. A mention of the
  * viewer never gets here: it resolves to [MentionDestination.OwnTipCard].
+ *
+ * [counterpart] is the DM's counterpart as of the dispatch, not as of the lookup.
  */
 internal fun mentionStep(
     destination: MentionDestination.Profile,
     inGroup: Boolean,
     viewerId: ID?,
+    counterpart: ID? = null,
 ): ChatStep = memberTrayStep(
     participant = destination.participant,
-    origin = if (inGroup) ProfileOrigin.Chat else destination.origin,
+    origin = when {
+        inGroup -> ProfileOrigin.Chat
+        // The lookup can run before the DM's participant has hydrated, so the origin it chose
+        // may be Mention for the DM's own counterpart. Read at dispatch, the live counterpart
+        // wins: Mention here would offer Message, a second chat with the person this one is with.
+        counterpart != null && destination.participant.userId == counterpart -> ProfileOrigin.Chat
+        else -> destination.origin
+    },
     viewerId = viewerId,
 )
 

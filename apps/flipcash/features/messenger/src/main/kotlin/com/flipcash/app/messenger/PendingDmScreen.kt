@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -132,18 +133,26 @@ internal fun PendingDmContent(
                     )
                 }
             }
-            ChatInput(
+            // The margins sit on the row that holds the input, as a chat's composer row has them.
+            // ChatInput measures its field's width before it applies the modifier it is given, so
+            // margins passed in as that modifier left the field laid out at the full width and
+            // wrapped the first line of a draft late.
+            Row(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .composerSidePadding(insets, hasComposer = true)
                     .padding(vertical = composerBarVerticalPadding)
                     .composerBottomClearance(insets)
                     .testTag(PENDING_DM_COMPOSER_TAG),
-                enabled = state != PendingDmStart.State.Starting && state != PendingDmStart.State.Started,
-                hint = stringResource(R.string.hint_addAMessage),
-                state = text,
-                focusRequester = focus,
-                submit = ChatInputSubmit.Send(perform = onSend),
-            )
+            ) {
+                ChatInput(
+                    enabled = state != PendingDmStart.State.Starting && state != PendingDmStart.State.Started,
+                    hint = stringResource(R.string.hint_addAMessage),
+                    state = text,
+                    focusRequester = focus,
+                    submit = ChatInputSubmit.Send(perform = onSend),
+                )
+            }
         }
     }
 }

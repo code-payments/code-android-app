@@ -92,6 +92,24 @@ internal fun transcriptAvatarStep(
     else -> ChatStep.Profile(participant)
 }
 
+/**
+ * Where a name tapped in a system line ("Sam joined from an invite link") leads in a group: the
+ * tray, for the person the line named. Null leaves the tap to the standalone profile it opened
+ * before, for the viewer themselves (their own card), for a person the transcript has not
+ * resolved, and for a chat that is not a group, so the tap never ends in nothing.
+ */
+internal fun systemUserStep(
+    subject: ChatSubject?,
+    participant: ChatParticipant.TipUser?,
+    userId: ID,
+    viewerId: ID?,
+): ChatStep? = when {
+    subject !is ChatSubject.Group -> null
+    userId == viewerId -> null
+    participant == null || participant.userId != userId -> null
+    else -> memberTrayStep(participant, ProfileOrigin.Chat, viewerId)
+}
+
 /** Whether a step is the member tray, which reads the group's roster so its host rows can enable. */
 internal fun ChatStep.readsMemberRoster(): Boolean = this is ChatStep.GroupAvatarTray
 
@@ -606,6 +624,14 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
     LaunchedEffect(chatId, isHost) {
         if (isHost && chatId != null) moderation.loadRestrictions(chatId)
     }
+    // A removal takes the roster out of the confirmed set until it is read again; read it again now
+    // rather than leave the rows on "checking" with nothing in flight.
+    val rosterConfirmed = chatId != null && rosters[chatId] != null
+    LaunchedEffect(chatId, group?.isPrivate, group?.isMember, rosterConfirmed) {
+        if (chatId != null && group?.isPrivate == true && group.isMember == true && !rosterConfirmed) {
+            moderation.ensureRoster(chatId)
+        }
+    }
 
     // Block and DM answers read for this member alone, unknown until each source has emitted. A
     // different member gets a new holder, so nothing read for the last one carries over.
@@ -648,7 +674,7 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
             isMember = currentGroup?.isMember == true,
             check = membershipCheck(
                 isPrivate = currentGroup?.isPrivate == true,
-                roster = currentChatId?.let { moderation.rosters.value[it] },
+                roster = currentChatId?.let(moderation::confirmedRoster),
                 readFailed = currentChatId in moderation.rosterFailed.value,
                 userId = participant.userId,
             ),
@@ -674,7 +700,7 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
                 groupChatId = currentChatId,
                 isPrivate = currentGroup?.isPrivate == true,
                 viewerIsMember = currentGroup?.isMember == true,
-                roster = currentChatId?.let { moderation.rosters.value[it] },
+                roster = currentChatId?.let(moderation::confirmedRoster),
                 rosterFailed = currentChatId in moderation.rosterFailed.value,
             ),
         )
@@ -775,7 +801,20 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
                     currentGroup = { chatViewModel.stateFlow.value.chatId },
                     live = ::liveActions,
                     dispatch = { navigator.pendingSheetDismiss = it },
-                    act = { moderation.confirmRemove(group, participant.userId, firstName, groupTitle) },
+                    act = {
+                        moderation.confirmRemove(
+                            chatId = group,
+                            userId = participant.userId,
+                            firstName = firstName,
+                            groupTitle = groupTitle,
+                            // The alert can outlive the grant or the roster: read both again on confirm.
+                            stillAllowed = {
+                                viewerNow() == presentedTo &&
+                                    chatViewModel.stateFlow.value.chatId == group &&
+                                    hostRowAllowed(TrayMenuRow.Remove, liveActions())
+                            },
+                        )
+                    },
                 )
             }
         },

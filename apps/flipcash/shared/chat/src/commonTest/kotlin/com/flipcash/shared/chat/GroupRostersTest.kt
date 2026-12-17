@@ -11,12 +11,19 @@ import com.flipcash.services.models.chat.RosterSummary
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class GroupRostersTest {
 
     private val chatController = mockk<ChatController>()
@@ -138,5 +145,192 @@ class GroupRostersTest {
         rosters.remove(chat, listOf(2))
 
         assertEquals(listOf(listOf<Byte>(1)), ids())
+    }
+
+    private fun page(vararg members: ChatMember) =
+        Result.success(RosterPage(members.toList(), summary, null, hasMore = false))
+
+    private val countChanged = listOf(RosterChange.MembershipChanged(RosterSummary(memberCount = 1, version = 6)))
+
+    private fun confirmedIds() = rosters.confirmedRoster(chat)?.map { it.userId }
+
+    @Test
+    fun `a count-only change takes the chat out of confirmed at once and keeps the list for display`() = runTest {
+        loaded(host, joiner)
+        assertEquals(listOf(listOf<Byte>(2), listOf<Byte>(1)), confirmedIds())
+        val gate = CompletableDeferred<Unit>()
+        coEvery { chatController.getRoster(chat, any()) } coAnswers { gate.await(); page(host) }
+
+        val change = async { rosters.apply(chat, countChanged) }
+        runCurrent()
+
+        // The reread is still out: nothing proves the list, but the screen keeps drawing it.
+        assertNull(confirmedIds())
+        assertNull(rosters.confirmed.value[chat])
+        assertEquals(listOf(listOf<Byte>(2), listOf<Byte>(1)), ids())
+
+        gate.complete(Unit)
+        change.await()
+        assertEquals(listOf(listOf<Byte>(1)), confirmedIds())
+        assertEquals(listOf(listOf<Byte>(1)), rosters.confirmed.value[chat]?.map { it.userId })
+    }
+
+    @Test
+    fun `a failed refresh leaves the chat unconfirmed with the list still drawn, and a later read recovers`() = runTest {
+        loaded(host, joiner)
+        coEvery { chatController.getRoster(chat, any()) } returns Result.failure(IllegalStateException("offline"))
+
+        rosters.apply(chat, countChanged)
+
+        assertNull(confirmedIds())
+        assertEquals(listOf(listOf<Byte>(2), listOf<Byte>(1)), ids())
+
+        coEvery { chatController.getRoster(chat, any()) } returns page(host)
+        rosters.load(chat).getOrThrow()
+
+        assertEquals(listOf(listOf<Byte>(1)), confirmedIds())
+    }
+
+    @Test
+    fun `a read begun before a count-only change cannot restore confirmation when it lands late`() = runTest {
+        loaded(host, joiner)
+        val stale = CompletableDeferred<Unit>()
+        val reread = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { chatController.getRoster(chat, any()) } coAnswers {
+            if (calls++ == 0) { stale.await(); page(host, joiner) } else { reread.await(); page(host) }
+        }
+
+        val inFlight = async { rosters.load(chat) }
+        runCurrent()
+        // The change's own reread is held too, so nothing can confirm the list yet.
+        val change = async { rosters.apply(chat, countChanged) }
+        runCurrent()
+        assertNull(confirmedIds())
+        stale.complete(Unit)
+        runCurrent()
+        // The late read is dropped: it began before the change, so it cannot confirm the list.
+        assertNull(confirmedIds())
+        reread.complete(Unit)
+
+        // What lands is a read that began after the change.
+        assertEquals(listOf(listOf<Byte>(1)), inFlight.await().getOrThrow().map { it.userId })
+        change.await()
+        assertEquals(listOf(listOf<Byte>(1)), confirmedIds())
+    }
+
+    @Test
+    fun `a held first read cannot publish confirmed membership after a count-only change`() = runTest {
+        val stale = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { chatController.getRoster(chat, any()) } coAnswers {
+            if (calls++ == 0) { stale.await(); page(host, joiner) } else page(host)
+        }
+
+        val first = async { rosters.load(chat) }
+        runCurrent()
+        // The first read is out; the removal's count-only event arrives before it lands.
+        rosters.apply(chat, countChanged)
+        assertNull(confirmedIds())
+        assertNull(rosters.confirmed.value[chat])
+        stale.complete(Unit)
+
+        assertEquals(listOf(listOf<Byte>(1)), first.await().getOrThrow().map { it.userId })
+        assertEquals(listOf(listOf<Byte>(1)), confirmedIds())
+        assertTrue(listOf<Byte>(2) !in rosters.confirmed.value[chat].orEmpty().map { it.userId })
+    }
+
+    @Test
+    fun `a named departure during the first read is not lost either`() = runTest {
+        val stale = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { chatController.getRoster(chat, any()) } coAnswers {
+            if (calls++ == 0) { stale.await(); page(host, joiner) } else page(host)
+        }
+
+        val first = async { rosters.load(chat) }
+        runCurrent()
+        rosters.apply(chat, listOf(RosterChange.MemberLeft(joiner.userId, summary)))
+        stale.complete(Unit)
+
+        first.await().getOrThrow()
+        assertEquals(listOf(listOf<Byte>(1)), confirmedIds())
+    }
+
+    @Test
+    fun `a host removal during the first read overtakes it`() = runTest {
+        val stale = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { chatController.getRoster(chat, any()) } coAnswers {
+            if (calls++ == 0) { stale.await(); page(host, joiner) } else page(host)
+        }
+
+        val first = async { rosters.load(chat) }
+        runCurrent()
+        rosters.remove(chat, joiner.userId)
+        stale.complete(Unit)
+
+        first.await().getOrThrow()
+        assertEquals(listOf(listOf<Byte>(1)), confirmedIds())
+    }
+
+    @Test
+    fun `a first read overtaken every time stores nothing and fails`() = runTest {
+        coEvery { chatController.getRoster(chat, any()) } coAnswers {
+            // A change lands during every read.
+            rosters.apply(chat, countChanged)
+            page(host, joiner)
+        }
+
+        assertFailsWith<RosterChangedWhileLoading> { rosters.load(chat).getOrThrow() }
+
+        assertNull(confirmedIds())
+        assertNull(ids())
+    }
+
+    @Test
+    fun `a change for a chat nobody asked for makes no entry and reads nothing`() = runTest {
+        rosters.apply(chat, countChanged)
+        rosters.apply(chat, listOf(RosterChange.MemberLeft(joiner.userId, summary)))
+
+        assertNull(ids())
+        assertNull(confirmedIds())
+        coVerify(exactly = 0) { chatController.getRoster(any(), any()) }
+    }
+
+    @Test
+    fun `an older read that finishes after a newer one does not replace it`() = runTest {
+        loaded(host, joiner)
+        val older = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { chatController.getRoster(chat, any()) } coAnswers {
+            if (calls++ == 0) { older.await(); page(host, joiner) } else page(host)
+        }
+
+        val slow = async { rosters.load(chat) }
+        runCurrent()
+        rosters.load(chat).getOrThrow()
+        older.complete(Unit)
+        slow.await()
+
+        assertEquals(listOf(listOf<Byte>(1)), confirmedIds())
+    }
+
+    @Test
+    fun `clear overtakes a read in flight`() = runTest {
+        val stale = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { chatController.getRoster(chat, any()) } coAnswers {
+            if (calls++ == 0) { stale.await(); page(host, joiner) } else Result.failure(IllegalStateException("signed out"))
+        }
+
+        val inFlight = async { rosters.load(chat) }
+        runCurrent()
+        rosters.clear()
+        stale.complete(Unit)
+
+        assertTrue(inFlight.await().isFailure)
+        assertNull(confirmedIds())
+        assertNull(ids())
     }
 }

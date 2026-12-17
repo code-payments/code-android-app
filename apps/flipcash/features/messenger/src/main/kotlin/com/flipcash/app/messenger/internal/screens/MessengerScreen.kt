@@ -76,6 +76,7 @@ import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.screens.cash.SendBackSheetHost
 import com.flipcash.app.messenger.internal.MemberModerationViewModel
+import com.flipcash.app.messenger.internal.screens.profile.systemUserStep
 import com.flipcash.app.messenger.internal.screens.profile.transcriptAvatarStep
 import com.flipcash.app.messenger.internal.screens.profile.mentionStep
 import com.flipcash.app.messenger.internal.screens.profile.rememberMemberStepOpener
@@ -211,6 +212,8 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             .filterIsInstance<ChatViewModel.Event.OpenMention>()
             .collect { (destination) ->
                 keyboard.hideIfVisible {
+                    // Read now, not at collection start: the chat may hydrate after the tap.
+                    val live = viewModel.stateFlow.value
                     when (destination) {
                         // As a person card linking to the viewer does: You, pushed over the chat.
                         MentionDestination.OwnTipCard -> navigator.pushOwnProfile()
@@ -218,8 +221,9 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                             openMemberStep(
                                 mentionStep(
                                     destination = destination,
-                                    inGroup = state.subject is ChatSubject.Group,
+                                    inGroup = live.subject is ChatSubject.Group,
                                     viewerId = userManager?.accountId,
+                                    counterpart = (live.participant as? ChatParticipant.TipUser)?.userId,
                                 )
                             )
                         // Raised as dialogs by the view model; they never reach here.
@@ -373,7 +377,22 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             }
 
             is ChatAction.OpenUser -> openUser(action.userId, action.isOwn)
-            is ChatAction.OpenUserById -> openUser(action.userId, action.isOwn)
+            is ChatAction.OpenUserById -> {
+                val viewerId = userManager?.accountId
+                // A group's system line names a member: their tray, as the avatar beside a message
+                // opens. Anyone it cannot place, and the viewer, keep the profile this opened.
+                val trayStep = systemUserStep(
+                    subject = state.subject,
+                    participant = viewModel.memberParticipant(action.userId),
+                    userId = action.userId,
+                    viewerId = viewerId,
+                )
+                if (trayStep != null && !action.isOwn) {
+                    keyboard.hideIfVisible { openMemberStep(trayStep) }
+                } else {
+                    openUser(action.userId, action.isOwn || action.userId == viewerId)
+                }
+            }
 
             is ChatAction.OpenMention -> {
                 viewModel.dispatchEvent(ChatViewModel.Event.MentionTapped(action.username))

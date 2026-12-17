@@ -898,8 +898,9 @@ private fun FlowChatProfileScreen(participant: ChatParticipant, origin: ProfileO
     val rosterFailed by memberModeration.rosterFailed.collectAsStateWithLifecycle()
     val groupChatId = chatState.chatId
     val groupIsPrivate = (chatState.subject as? ChatSubject.Group)?.isPrivate == true
-    LaunchedEffect(groupChatId, groupIsPrivate) {
-        if (groupChatId != null && groupIsPrivate) memberModeration.ensureRoster(groupChatId)
+    val rosterConfirmed = groupChatId != null && rosters[groupChatId] != null
+    LaunchedEffect(groupChatId, groupIsPrivate, rosterConfirmed) {
+        if (groupChatId != null && groupIsPrivate && !rosterConfirmed) memberModeration.ensureRoster(groupChatId)
     }
     // Only a profile opened from the chat itself has that chat underneath; a member's portrait in
     // a group is ProfileOrigin.Chat too, but its DM is not the group.

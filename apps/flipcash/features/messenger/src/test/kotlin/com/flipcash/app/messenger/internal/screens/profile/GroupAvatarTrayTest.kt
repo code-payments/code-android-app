@@ -663,7 +663,10 @@ class GroupAvatarTrayTest {
         assertEquals(3, Regex("runHostRow\\(").findAll(tray.substringAfter("val gate = remember")).count())
         assertEquals(3, Regex("live = ::liveActions").findAll(tray).count())
         assertTrue("hostRowAllowed(row, live())" in tray)
-        assertTrue("moderation.rosters.value" in tray)
+        // The roster a host row is judged on is the confirmed one, read at tap and again at dispatch.
+        assertTrue("moderation::confirmedRoster" in tray)
+        assertFalse("moderation.rosters.value" in tray)
+        assertTrue("stillAllowed" in tray)
         assertTrue("chatViewModel.stateFlow.value" in tray)
     }
 
@@ -817,7 +820,13 @@ class GroupAvatarTrayTest {
         assertEquals(emptyList(), leftovers)
         assertFalse(File("src/main/kotlin/com/flipcash/app/messenger/internal/screens/profile/MemberSheet.kt").exists())
         assertFalse(File("src/main/kotlin/com/flipcash/app/messenger/internal/screens/profile/MemberSheetScreen.kt").exists())
-        assertFalse("MemberSheet" in File("../../core/src/commonMain/kotlin/com/flipcash/app/core/chat/ChatStep.kt").readText())
+        // The class survives in ChatStep only so a saved back stack can still be read: it is a
+        // legacy step with no entry, and not a sheet that could be pushed or shown.
+        val chatStep = File("../../core/src/commonMain/kotlin/com/flipcash/app/core/chat/ChatStep.kt").readText()
+        val declaration = chatStep.substringAfter("data class MemberSheet(").substringBefore("}\n")
+        assertTrue("LegacyFlowStep" in declaration)
+        assertFalse("Sheet," in declaration.substringAfter(")"))
+        assertFalse("WrapContentSheet" in declaration)
     }
 
     @Test
