@@ -28,7 +28,7 @@ import javax.inject.Inject
 
 /**
  * The host's moderation actions on one member, shared by the places that offer them: a message's
- * selection bar, a member's profile menu, the Members list swipe and the member sheet. Held apart
+ * selection bar, a member's profile menu, the Members list swipe and the member tray. Held apart
  * from the chat's view models so neither needs a new dependency and all ask the same question with
  * the same words.
  *

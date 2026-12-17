@@ -1,74 +1,63 @@
 package com.flipcash.app.messenger.internal.screens.profile
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.res.stringResource
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flipcash.app.core.AppRoute
-import com.flipcash.app.core.LocalUserManager
 import com.flipcash.app.core.chat.ChatParticipant
 import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.core.chat.ProfileOrigin
-import com.flipcash.app.core.chat.ReportSubject
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.MemberModerationViewModel
-import com.flipcash.app.messenger.internal.memberActions
-import com.flipcash.app.messenger.internal.membershipCheck
-import com.flipcash.features.messenger.R
-import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ViewerState
-import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.navigation.flow.flowSharedViewModel
-import com.getcode.navigation.scenes.LocalBottomSheetDismissDispatcher
 import com.getcode.opencode.model.core.ID
 import com.flipcash.app.messenger.internal.MentionDestination
-import com.flipcash.services.models.chat.ChatMember
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
- * What tapping a group member's picture or row opens: their sheet, or for the viewer's own picture
- * the full profile, as it did before the sheet.
+ * What tapping a member's picture or row opens, anywhere in a chat: their tray, or for the viewer's
+ * own picture the full profile. [origin] is the one View Profile pushes the profile with, so Back
+ * from it returns to the surface the tap came from.
  */
-internal fun memberTapStep(
+internal fun memberTrayStep(
     participant: ChatParticipant.TipUser,
     origin: ProfileOrigin,
     viewerId: ID?,
 ): ChatStep = if (participant.userId == viewerId) {
     ChatStep.Profile(contact = participant, origin = origin)
 } else {
-    ChatStep.MemberSheet(contact = participant, origin = origin)
+    ChatStep.GroupAvatarTray(contact = participant, origin = origin)
 }
 
 /**
- * Where a tapped @mention lands. In a group transcript a mention of someone else opens their
- * sheet, with the avatar tap's origin so View Profile leads where the avatar's does; a DM's
- * mention keeps the full profile. A mention of the viewer never gets here: it resolves to
- * [MentionDestination.OwnTipCard].
+ * Where a tapped @mention lands: the tray, in a group and in a DM. A group's mention takes the
+ * avatar tap's origin, so View Profile leads where the avatar's does. A DM's takes the origin the
+ * lookup chose: [ProfileOrigin.Mention] for anyone else, and [ProfileOrigin.Chat] for the DM's own
+ * counterpart, so the profile they lead to is the one the chat's title opens. A mention of the
+ * viewer never gets here: it resolves to [MentionDestination.OwnTipCard].
  */
 internal fun mentionStep(
     destination: MentionDestination.Profile,
     inGroup: Boolean,
     viewerId: ID?,
-): ChatStep = if (inGroup) {
-    memberTapStep(destination.participant, ProfileOrigin.Chat, viewerId)
-} else {
-    ChatStep.Profile(destination.participant, destination.origin)
-}
+): ChatStep = memberTrayStep(
+    participant = destination.participant,
+    origin = if (inGroup) ProfileOrigin.Chat else destination.origin,
+    viewerId = viewerId,
+)
 
 /**
  * Opens a member step at once. In a private group with no roster held it also starts the read, so
- * the sheet's host rows enable when the roster confirms the person; the sheet never waits on it.
+ * the tray's host rows enable when the roster confirms the person; the tray never waits on it.
  */
 @Composable
 internal fun rememberMemberStepOpener(
@@ -115,92 +104,4 @@ internal fun rememberMinuteClock(key: Any?): State<Instant> = produceState(Clock
         delay(1.minutes)
         value = Clock.System.now()
     }
-}
-
-/**
- * [ChatStep.MemberSheet] on the chat flow's sheet scene. Every way on closes the sheet first, then
- * opens the next thing from the scene's after-dismiss hook, so the push isn't the entry the sheet's
- * hide pops. [MemberModerationViewModel] is the flow's, so a Remove confirm tapped after the sheet
- * has gone still has a live scope.
- */
-@Composable
-internal fun MemberSheetScreen(contact: ChatParticipant, origin: ProfileOrigin) {
-    val participant = contact as? ChatParticipant.TipUser ?: return
-    val chatViewModel = flowSharedViewModel<ChatViewModel>()
-    val moderation = flowSharedViewModel<MemberModerationViewModel>()
-    val state by chatViewModel.stateFlow.collectAsStateWithLifecycle()
-    val restrictions by moderation.restrictions.collectAsStateWithLifecycle()
-    val rosters by moderation.rosters.collectAsStateWithLifecycle()
-    val rosterFailed by moderation.rosterFailed.collectAsStateWithLifecycle()
-    val navigator = LocalCodeNavigator.current
-    val dismissSheet = LocalBottomSheetDismissDispatcher.current
-    val viewerId = LocalUserManager.current?.accountId
-    val now by rememberMinuteClock(restrictions)
-
-    val group = state.subject as? ChatSubject.Group
-    val chatId: ChatId? = state.chatId
-    val isHost = canModerate(state.subject, state.viewerState)
-    LaunchedEffect(chatId, isHost) {
-        if (isHost && chatId != null) moderation.loadRestrictions(chatId)
-    }
-
-    val grants = state.viewerState?.permissions?.moderation
-    val silence = restrictions[participant.userId]
-    val actions = memberActions(
-        viewerId = viewerId,
-        memberId = participant.userId,
-        creatorId = group?.creator,
-        isMember = group?.isMember == true,
-        check = membershipCheck(
-            isPrivate = group?.isPrivate == true,
-            roster = chatId?.let { rosters[it] },
-            readFailed = chatId in rosterFailed,
-            userId = participant.userId,
-        ),
-        canSilence = grants?.canSilence == true,
-        canBan = grants?.canBan == true,
-        silence = silence,
-        now = now,
-    )
-    val name = participant.name ?: stringResource(R.string.title_unnamedUser)
-    val firstName = name.substringBefore(' ').ifEmpty { name }
-    val groupTitle = group?.title.orEmpty()
-
-    MemberSheetContent(
-        profile = participant.profile,
-        name = name,
-        handle = participant.handle,
-        groupTitle = groupTitle,
-        actions = actions,
-        silence = silence,
-        now = now,
-        onViewProfile = {
-            navigator.pendingSheetDismiss = {
-                navigator.push(ChatStep.Profile(contact = participant, origin = origin))
-            }
-        },
-        onReport = {
-            navigator.pendingSheetDismiss = {
-                navigator.push(AppRoute.Messaging.Report(ReportSubject.User(participant.userId)))
-            }
-        },
-        onRestrict = {
-            chatId ?: return@MemberSheetContent
-            navigator.pendingSheetDismiss = {
-                navigator.push(AppRoute.Messaging.SilenceUser(chatId, participant.userId, firstName, groupTitle))
-            }
-        },
-        onLift = {
-            chatId ?: return@MemberSheetContent
-            moderation.lift(chatId, participant.userId, name)
-            dismissSheet()
-        },
-        onRemove = {
-            chatId ?: return@MemberSheetContent
-            navigator.pendingSheetDismiss = {
-                moderation.confirmRemove(chatId, participant.userId, firstName, groupTitle)
-            }
-        },
-        onDismiss = dismissSheet,
-    )
 }

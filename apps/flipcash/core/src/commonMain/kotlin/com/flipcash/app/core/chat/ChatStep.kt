@@ -197,26 +197,13 @@ sealed interface ChatStep : FlowStep, Parcelable {
     ): ChatStep
 
     /**
-     * A group member's sheet (S3–S5), opened in place of [Profile] by their picture in the group
-     * profile's grids, their Members row, or their avatar in the transcript. View Profile pushes
-     * [Profile] with [origin], the one the tap would have pushed it with; hosts also get the
-     * group's Restrict and Remove here. Short and fixed, so it wraps its content.
-     */
-    @Parcelize
-    @Serializable
-    data class MemberSheet(
-        val contact: ChatParticipant,
-        val origin: ProfileOrigin,
-    ) : ChatStep, Sheet, WrapContentSheet
-
-    /**
-     * Node 16177:2162 — the tray a group transcript's avatar tap opens, in place of [MemberSheet]
-     * for that tap only. The member's face, name and handle, one capsule (Message when a DM exists
-     * or the private group confirms both people, otherwise View Profile, which opens the full
-     * profile), and a ⋯ with Report, or a host's Restrict, Lift Restriction and Remove from Group.
-     * It starts no payment, has no Block or Unblock, and its ⋯ has no View Profile. Every other way
-     * to a member (a mention, the Members list,
-     * the member grids) still opens [MemberSheet].
+     * Node 16177:2162 — the tray every tap on a member opens: a group transcript's avatar, a
+     * mention in a group or a DM, and a member's picture or row on Group Info, public or private.
+     * The member's face, name and handle, one capsule (Message when another DM exists or the
+     * private group confirms both people, otherwise View Profile, which opens the full profile with
+     * [origin]), and a ⋯ with Report, or a host's Restrict, Lift Restriction and Remove from Group.
+     * It starts no payment, has no Block or Unblock, and its ⋯ has no View Profile. The viewer's
+     * own picture never opens it: that one is [Profile].
      */
     @Parcelize
     @Serializable

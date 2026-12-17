@@ -21,6 +21,7 @@ import com.flipcash.app.messenger.internal.memberActions
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.app.messenger.internal.ScreenshotTheme
+import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.MentionDestination
 import com.flipcash.services.models.UserProfile
 import com.getcode.opencode.model.core.ID
@@ -41,7 +42,8 @@ import kotlin.time.Instant
 /**
  * The group transcript's avatar tray: where a tap leads, what Message does for each resolver
  * answer, which rows the ⋯ offers, and that the hooks tying it to the transcript are in place.
- * The member sheet's own routes stay as they were (T16, T17).
+ * Every member tap, in a group's transcript, on a Members row or grid, in a mention, opens this
+ * tray; the member sheet it replaced is gone.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -57,11 +59,16 @@ class GroupAvatarTrayTest {
     private val profile = UserProfile.Empty.copy(displayName = "Sam", username = "sam", userId = member)
     private val sam = ChatParticipant.TipUser(member, profile)
 
+    private val groupSubject = ChatSubject.Group(
+        chatId = ChatId(ByteArray(32) { 5 }), groupTitle = "Test", picture = null, memberCount = 3, rules = null,
+        isMember = true,
+    )
+
     // -- where the transcript avatar leads --
 
     @Test
     fun `another member's avatar opens the tray with the chat origin`() {
-        val step = avatarTapStep(sam, viewer)
+        val step = transcriptAvatarStep(groupSubject, sam, viewer)
         assertIs<ChatStep.GroupAvatarTray>(step)
         assertEquals(sam, step.contact)
         assertEquals(ProfileOrigin.Chat, step.origin)
@@ -69,31 +76,58 @@ class GroupAvatarTrayTest {
 
     @Test
     fun `your own avatar keeps the full profile`() {
-        val step = avatarTapStep(ChatParticipant.TipUser(viewer, profile), viewer)
+        val step = transcriptAvatarStep(groupSubject, ChatParticipant.TipUser(viewer, profile), viewer)
         assertIs<ChatStep.Profile>(step)
         assertEquals(ProfileOrigin.Chat, step.origin)
     }
 
     @Test
     fun `an unknown viewer still gets the tray rather than a profile`() {
-        assertIs<ChatStep.GroupAvatarTray>(avatarTapStep(sam, null))
+        assertIs<ChatStep.GroupAvatarTray>(transcriptAvatarStep(groupSubject, sam, null))
     }
 
     @Test
-    fun `a Members row or grid keeps the member sheet`() {
-        assertIs<ChatStep.MemberSheet>(memberTapStep(sam, ProfileOrigin.GroupMember, viewer))
-        assertIs<ChatStep.MemberSheet>(memberTapStep(sam, ProfileOrigin.Chat, viewer))
+    fun `a Members row or grid, public or private, opens the tray with the group member origin`() {
+        val step = memberTrayStep(sam, ProfileOrigin.GroupMember, viewer)
+        assertIs<ChatStep.GroupAvatarTray>(step)
+        assertEquals(sam, step.contact)
+        assertEquals(ProfileOrigin.GroupMember, step.origin)
     }
 
     @Test
-    fun `a mention keeps the member sheet`() {
+    fun `your own Members row or picture keeps the full profile with the same origin`() {
+        val step = memberTrayStep(ChatParticipant.TipUser(viewer, profile), ProfileOrigin.GroupMember, viewer)
+        assertIs<ChatStep.Profile>(step)
+        assertEquals(ProfileOrigin.GroupMember, step.origin)
+    }
+
+    @Test
+    fun `a mention in a group opens the tray with the chat origin`() {
         val destination = MentionDestination.Profile(sam, ProfileOrigin.Mention)
-        assertIs<ChatStep.MemberSheet>(mentionStep(destination, inGroup = true, viewerId = viewer))
+        val step = mentionStep(destination, inGroup = true, viewerId = viewer)
+        assertIs<ChatStep.GroupAvatarTray>(step)
+        assertEquals(ProfileOrigin.Chat, step.origin)
     }
 
     @Test
-    fun `both member surfaces read the roster`() {
-        assertTrue(ChatStep.MemberSheet(sam, ProfileOrigin.Chat).readsMemberRoster())
+    fun `a mention in a DM opens the tray with the origin the lookup chose`() {
+        val other = mentionStep(MentionDestination.Profile(sam, ProfileOrigin.Mention), inGroup = false, viewerId = viewer)
+        assertIs<ChatStep.GroupAvatarTray>(other)
+        assertEquals(ProfileOrigin.Mention, other.origin)
+        val counterpart = mentionStep(MentionDestination.Profile(sam, ProfileOrigin.Chat), inGroup = false, viewerId = viewer)
+        assertIs<ChatStep.GroupAvatarTray>(counterpart)
+        assertEquals(ProfileOrigin.Chat, counterpart.origin)
+    }
+
+    @Test
+    fun `a 1 to 1 DM's transcript avatar keeps the full profile`() {
+        val step = transcriptAvatarStep(ChatSubject.TipUser(sam), sam, viewer)
+        assertIs<ChatStep.Profile>(step)
+        assertEquals(ProfileOrigin.Chat, step.origin)
+    }
+
+    @Test
+    fun `only the tray reads the member roster`() {
         assertTrue(ChatStep.GroupAvatarTray(sam, ProfileOrigin.Chat).readsMemberRoster())
         assertFalse(ChatStep.Profile(sam, ProfileOrigin.Chat).readsMemberRoster())
     }
@@ -188,6 +222,55 @@ class GroupAvatarTrayTest {
     @Test
     fun `a public group never reaches the composer even when its roster holds both`() {
         assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(private = false)))
+    }
+
+    // -- opened from a DM (a mention of someone in a 1 to 1 chat) --
+
+    @Test
+    fun `in a DM the counterpart's tray never pushes the chat it came from`() {
+        assertEquals(
+            TrayCta.ViewProfile,
+            resolveTrayCta(inputs(dm = dmId, groupChatId = dmId, private = false, viewerIsMember = false, roster = null)),
+        )
+    }
+
+    @Test
+    fun `in a DM a mention of someone you already have a DM with opens that DM`() {
+        assertEquals(
+            TrayCta.OpenDm(dmId),
+            resolveTrayCta(inputs(dm = dmId, groupChatId = chatId, private = false, viewerIsMember = false, roster = null)),
+        )
+    }
+
+    @Test
+    fun `in a DM the menu is Report alone, with no group rows even for a viewer holding every grant`() {
+        // A DM has no group, so the viewer is no member of one and the member actions are None.
+        val actions = memberActions(
+            viewerId = viewer, memberId = member, creatorId = null, isMember = false,
+            canSilence = true, canBan = true, silence = null, now = now,
+        )
+        assertEquals(MemberActions.None, actions)
+        assertEquals(listOf(TrayMenuRow.Report), trayMenuRows(actions))
+        assertFalse(actions.showsRestriction)
+        listOf(TrayMenuRow.Restrict, TrayMenuRow.Lift, TrayMenuRow.Remove).forEach {
+            assertFalse(hostRowAllowed(it, actions))
+        }
+        assertTrue(hostRowAllowed(TrayMenuRow.Report, actions))
+    }
+
+    @Test
+    fun `in a DM a mention with no DM, or a blocked one, is View Profile and never a new chat`() {
+        val dm = { blocked: Boolean ->
+            inputs(blocked = blocked, groupChatId = dmId, private = false, viewerIsMember = false, roster = null)
+        }
+        assertEquals(TrayCta.ViewProfile, resolveTrayCta(dm(false)))
+        assertEquals(TrayCta.ViewProfile, resolveTrayCta(dm(true)))
+        // An unknown DM answer is not Message either.
+        val unknown = inputs(groupChatId = dmId, private = false, viewerIsMember = false, roster = null)
+        assertEquals(
+            TrayCta.ViewProfile,
+            resolveTrayCta(unknown.copy(lookup = unknown.lookup.copy(dm = TrayDm.Unknown))),
+        )
     }
 
     @Test
@@ -707,7 +790,7 @@ class GroupAvatarTrayTest {
         assertTrue("transcriptAvatarStep(" in messenger)
         assertTrue("participant = viewModel.memberParticipant(action.userId)" in messenger)
         assertTrue("viewerId = userManager?.accountId" in messenger)
-        // Mentions and the Members list still go through the member sheet's routing.
+        // Mentions reach the same tray through mentionStep.
         assertTrue("mentionStep(" in messenger)
     }
 
@@ -720,6 +803,33 @@ class GroupAvatarTrayTest {
 
     @Test
     fun `the roster prefetch covers the tray`() {
-        assertTrue("step.readsMemberRoster()" in source("internal/screens/profile/MemberSheetScreen.kt"))
+        assertTrue("step.readsMemberRoster()" in source("internal/screens/profile/MemberSteps.kt"))
+    }
+
+    @Test
+    fun `the old member sheet is gone from the main sources`() {
+        val root = File("src/main/kotlin")
+        val leftovers = root.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .filter { f -> f.readText().let { "MemberSheet" in it || "memberTapStep" in it || "avatarTapStep" in it } }
+            .map { it.name }
+            .toList()
+        assertEquals(emptyList(), leftovers)
+        assertFalse(File("src/main/kotlin/com/flipcash/app/messenger/internal/screens/profile/MemberSheet.kt").exists())
+        assertFalse(File("src/main/kotlin/com/flipcash/app/messenger/internal/screens/profile/MemberSheetScreen.kt").exists())
+        assertFalse("MemberSheet" in File("../../core/src/commonMain/kotlin/com/flipcash/app/core/chat/ChatStep.kt").readText())
+    }
+
+    @Test
+    fun `every Group Info member tap goes through memberTrayStep`() {
+        listOf(
+            "internal/screens/profile/MembersScreen.kt",
+            "internal/screens/profile/GroupProfileScreen.kt",
+            "internal/screens/profile/JoinedPrivateGroupScreen.kt",
+        ).forEach { path ->
+            val text = source(path)
+            assertTrue("memberTrayStep(" in text, path)
+            assertTrue("ProfileOrigin.GroupMember" in text, path)
+        }
     }
 }

@@ -32,8 +32,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /**
- * Renders S1's swiped Members row and the member sheet's three states (S3 host on a member, S4 host
- * on a restricted member, S5 a member's view) to PNGs under `build/screenshots/`, to set beside the
+ * Renders S1's swiped Members row, plain and restricted, to PNGs under `build/screenshots/`, to set beside the
  * design frames. Not an assertion test.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -85,33 +84,6 @@ class MemberModerationScreenshotTest {
         capture(file)
     }
 
-    private fun renderSheet(actions: MemberActions, silence: SilenceState?, file: String) {
-        composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            ScreenshotTheme(dark) {
-                Box(modifier = Modifier.width(400.dp).background(CodeTheme.colors.surface)) {
-                    MemberSheetContent(
-                        profile = profile,
-                        name = profile.displayName,
-                        handle = "@grace",
-                        groupTitle = "Book Club",
-                        actions = actions,
-                        silence = silence,
-                        now = now,
-                        onViewProfile = {},
-                        onReport = {},
-                        onRestrict = {},
-                        onLift = {},
-                        onRemove = {},
-                        onDismiss = {},
-                    )
-                }
-            }
-        }
-        repeat(10) { composeRule.mainClock.advanceTimeByFrame() }
-        capture(file)
-    }
-
     @Test
     fun rendersSwipedRow() = renderRow(MemberActions(restrict = true, remove = true), null, "member_row_swiped.png")
 
@@ -121,19 +93,6 @@ class MemberModerationScreenshotTest {
         restricted,
         "member_row_swiped_restricted.png",
     )
-
-    @Test
-    fun rendersHostSheet() = renderSheet(MemberActions(restrict = true, remove = true), null, "member_sheet_host.png")
-
-    @Test
-    fun rendersHostSheetOnRestrictedMember() = renderSheet(
-        MemberActions(lift = true, remove = true, showsRestriction = true),
-        restricted,
-        "member_sheet_host_restricted.png",
-    )
-
-    @Test
-    fun rendersMemberSheet() = renderSheet(MemberActions.None, null, "member_sheet_member.png")
 
     private fun capture(name: String) {
         val root: View = composeRule.activity.findViewById(android.R.id.content)
@@ -181,23 +140,5 @@ class MemberModerationScreenshotTest {
     fun rendersSwipedRestrictedRowLight() {
         dark = false
         rendersSwipedRestrictedRow()
-    }
-
-    @Test
-    fun rendersHostSheetLight() {
-        dark = false
-        rendersHostSheet()
-    }
-
-    @Test
-    fun rendersHostSheetOnRestrictedMemberLight() {
-        dark = false
-        rendersHostSheetOnRestrictedMember()
-    }
-
-    @Test
-    fun rendersMemberSheetLight() {
-        dark = false
-        rendersMemberSheet()
     }
 }

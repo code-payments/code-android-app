@@ -259,7 +259,7 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
             // Straight to the person's sheet: resolving a DM destination first would send a tap on
             // a portrait to a chat.
             openMemberStep(
-                memberTapStep(
+                memberTrayStep(
                     participant = ChatParticipant.TipUser(userId, chatter.userProfile),
                     origin = ProfileOrigin.GroupMember,
                     viewerId = viewerId,
@@ -732,7 +732,7 @@ private fun PrivateGroupScreen(
                             val member = gridMembers.firstOrNull { it.userId == item.userId }
                                 ?: return@GroupChattingGrid
                             onOpenMember(
-                                memberTapStep(
+                                memberTrayStep(
                                     participant = ChatParticipant.TipUser(item.userId, member.userProfile),
                                     origin = ProfileOrigin.GroupMember,
                                     viewerId = viewerId,

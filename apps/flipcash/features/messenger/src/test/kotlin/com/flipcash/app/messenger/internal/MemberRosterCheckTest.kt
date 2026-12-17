@@ -15,7 +15,7 @@ import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** The member sheet's membership answer: the held roster, one read when none is held, or none. */
+/** The member tray's membership answer: the held roster, one read when none is held, or none. */
 class MemberRosterCheckTest {
 
     private val chatId = ChatId(ByteArray(32) { 3 }.toList())

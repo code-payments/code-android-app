@@ -78,20 +78,6 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
- * Where a tap on a group transcript's gutter avatar leads: the tray for another member, the full
- * profile for the viewer's own picture (D5), as it did before the tray. Mentions, the Members list
- * and the member grids keep going through [memberTapStep] to the member sheet.
- */
-internal fun avatarTapStep(
-    participant: ChatParticipant.TipUser,
-    viewerId: ID?,
-): ChatStep = if (participant.userId == viewerId) {
-    ChatStep.Profile(contact = participant, origin = ProfileOrigin.Chat)
-} else {
-    ChatStep.GroupAvatarTray(contact = participant, origin = ProfileOrigin.Chat)
-}
-
-/**
  * Where a picture in the transcript leads, for the sender the transcript resolved ([participant],
  * null when it could not). A group's sender opens their tray; a DM's keeps the full profile; a sender
  * that did not resolve opens nothing.
@@ -102,13 +88,12 @@ internal fun transcriptAvatarStep(
     viewerId: ID?,
 ): ChatStep? = when {
     participant == null -> null
-    subject is ChatSubject.Group -> avatarTapStep(participant, viewerId)
+    subject is ChatSubject.Group -> memberTrayStep(participant, ProfileOrigin.Chat, viewerId)
     else -> ChatStep.Profile(participant)
 }
 
-/** Whether a step is a member surface that reads the group's roster, so its host rows can enable. */
-internal fun ChatStep.readsMemberRoster(): Boolean =
-    this is ChatStep.MemberSheet || this is ChatStep.GroupAvatarTray
+/** Whether a step is the member tray, which reads the group's roster so its host rows can enable. */
+internal fun ChatStep.readsMemberRoster(): Boolean = this is ChatStep.GroupAvatarTray
 
 /**
  * What the tray's one capsule does (revision 1276). Message opens a DM that exists, or the shipped
@@ -119,7 +104,7 @@ internal sealed interface TrayCta {
     /** The capsule's label is Message. */
     val isMessage: Boolean get() = this !is ViewProfile
 
-    /** The shipped full profile, by the route the member sheet's View Profile uses. */
+    /** The shipped full profile, pushed with the origin the tray was opened with. */
     data object ViewProfile : TrayCta
 
     /** The DM with the member that already exists. */
@@ -135,6 +120,7 @@ internal data class TrayCtaInputs(
     val memberId: ID,
     /** The block and DM answers read for this member; see [TrayMemberLookup]. */
     val lookup: TrayMemberLookup,
+    /** The chat the tray was opened from: a group, or a DM when it came from a mention in one. */
     val groupChatId: ChatId?,
     val isPrivate: Boolean,
     /** Explicit: the group says the viewer is still a member. */
@@ -158,6 +144,9 @@ internal fun resolveTrayCta(inputs: TrayCtaInputs): TrayCta = with(inputs) {
         lookup.viewerId != viewerId -> TrayCta.ViewProfile
         lookup.blocked != false -> TrayCta.ViewProfile
         lookup.dm is TrayDm.Unknown -> TrayCta.ViewProfile
+        // The DM the tray was opened from, for its own counterpart: Message would push the chat
+        // on top of itself, so it is View Profile.
+        lookup.dm is TrayDm.Exists && lookup.dm.chatId == groupChatId -> TrayCta.ViewProfile
         lookup.dm is TrayDm.Exists -> TrayCta.OpenDm(lookup.dm.chatId)
         isPrivate && viewerIsMember && groupChatId != null &&
             membershipCheck(isPrivate, roster, rosterFailed, memberId) == MembershipCheck.Confirmed &&
@@ -472,7 +461,7 @@ private fun TrayMenu(
                 HorizontalDivider(color = CodeTheme.colors.rowSeparator)
             }
             rows.forEach { row ->
-                // The host rows wait for the roster, as the member sheet's do; Report never does.
+                // The host rows wait for the roster, as the tray's picks do; Report never does.
                 val enabled = trayMenuRowEnabled(row, actions)
                 val tint = trayMenuRowColor(row, enabled, CodeTheme.colors)
                 DropdownMenuItem(
@@ -585,7 +574,7 @@ private fun TrayControl(
  *
  * The one capsule is [TrayCta]: Message opens an existing DM or the empty pending-DM composer,
  * anything else opens the full profile. Every follow-up runs from the scene's after-dismiss hook, as
- * [MemberSheetScreen]'s do, and the capsule is resolved again on the tap, from live state, for this
+ * the tray's other picks do, and the capsule is resolved again on the tap, from live state, for this
  * member. The tray starts no payment, gate, fee confirmation or wait. [MemberModerationViewModel] is
  * the flow's, so a Remove confirm made after the tray has gone still has a live scope.
  */
