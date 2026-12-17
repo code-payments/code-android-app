@@ -1,15 +1,21 @@
 package com.flipcash.app.balance.internal
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.theme.FlipcashPreview
 import org.junit.Rule
@@ -35,7 +41,10 @@ class MoneyProfileLongPressTest {
     private val events = mutableListOf<WalletViewModel.Event>()
     private var longClicks = 0
 
-    private fun setBar(onProfileLongClick: (() -> Unit)?) {
+    private fun setBar(
+        onProfileLongClick: (() -> Unit)?,
+        profileBadge: @Composable () -> Unit = {},
+    ) {
         composeRule.setContent {
             FlipcashPreview {
                 CompositionLocalProvider(
@@ -49,6 +58,7 @@ class MoneyProfileLongPressTest {
                         profileAvatar = {},
                         dispatchEvent = { events += it },
                         onProfileLongClick = onProfileLongClick,
+                        profileBadge = profileBadge,
                     )
                 }
             }
@@ -97,5 +107,20 @@ class MoneyProfileLongPressTest {
         assertEquals(listOf<WalletViewModel.Event>(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile)), events)
         assertEquals(0, longClicks)
         assertEquals(emptyList(), haptics)
+    }
+
+    @Test
+    fun `a tap on the photo badge opens You once`() {
+        // The badge is drawn over the avatar with no click of its own, so a tap on it reaches the
+        // avatar's target and opens You, once.
+        setBar(
+            onProfileLongClick = { longClicks++ },
+            profileBadge = { Box(Modifier.size(20.dp).testTag("money_profile_badge")) },
+        )
+
+        composeRule.onNodeWithTag("money_profile_badge").performClick()
+
+        assertEquals(listOf<WalletViewModel.Event>(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile)), events)
+        assertEquals(0, longClicks)
     }
 }

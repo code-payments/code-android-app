@@ -160,7 +160,12 @@ class GroupMoneyShellSpecTest {
     fun `the profile avatar opens You`() {
         setWallet(money = true)
         composeRule.onNodeWithTag("money_profile").performClick()
-        assertEquals(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile), events.last())
+        // Every screen the tap opens: You, once, and not the old You tab as well. The wallet also
+        // reports its activity preview size on its own, so only OpenScreen events are compared.
+        assertEquals(
+            listOf(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile)),
+            events.filterIsInstance<WalletViewModel.Event.OpenScreen>(),
+        )
     }
 
     @Test
