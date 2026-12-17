@@ -26,6 +26,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.featureflags.FeatureFlag
@@ -109,6 +111,13 @@ internal fun SettingsCategoryPage(page: SettingsPage) {
 
         if (showAppearance) {
             AppearanceTray(onDismiss = { showAppearance = false })
+        }
+    }
+
+    if (page == SettingsPage.Privacy) {
+        // Only Privacy shows the count, so only Privacy pages the blocklist.
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            viewModel.dispatchEvent(SettingsPagesViewModel.Event.OnPrivacyResumed)
         }
     }
 

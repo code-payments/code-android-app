@@ -41,6 +41,8 @@ sealed class EmailDeeplinkOrigin {
                 is AppRoute.Menu.Settings -> MyAccount
                 // The category pages that replaced the Settings list return the same way.
                 is AppRoute.Menu.SettingsAccount, is AppRoute.Menu.SettingsAdvanced -> MyAccount
+                // Account Info, opened from the Account page, starts its email verification here.
+                is AppRoute.Menu.UserProfile -> MyAccount
                 else -> null
             }
         }

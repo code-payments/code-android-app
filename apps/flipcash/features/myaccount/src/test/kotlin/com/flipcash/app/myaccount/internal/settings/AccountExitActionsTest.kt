@@ -34,6 +34,19 @@ class AccountExitActionsTest {
     fun tearDown() = BottomBarManager.clear()
 
     @Test
+    fun `log out confirm shows the shipped title and body with one action`() = runTest {
+        actions().confirmLogOut()
+        val message = BottomBarManager.messages.value.last()
+        assertEquals(resources.getString(R.string.prompt_title_logOutConfirm), message.title)
+        assertEquals(resources.getString(R.string.prompt_description_logOutConfirm), message.subtitle)
+        assertEquals(
+            listOf(resources.getString(R.string.action_logout)),
+            message.actions.map { it.text.text },
+        )
+        assertTrue(message.showCancel)
+    }
+
+    @Test
     fun `delete confirm shows the shipped title and body with one destructive button`() = runTest {
         actions().confirmDeleteAccount()
         val message = BottomBarManager.messages.value.last()

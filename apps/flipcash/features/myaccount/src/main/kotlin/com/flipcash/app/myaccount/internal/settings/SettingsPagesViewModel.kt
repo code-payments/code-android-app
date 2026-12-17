@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.flipcash.app.appsettings.AppSettingValue
 import com.flipcash.app.appsettings.AppSettingsCoordinator
 import com.flipcash.app.auth.AuthManager
+import com.flipcash.app.blocklist.BlocklistCoordinator
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.CurrencyShortcut
 import com.flipcash.app.core.links.EXTERNAL_LINK_CONFIRMATION_ENABLED
@@ -41,6 +42,7 @@ internal class SettingsPagesViewModel @Inject constructor(
     contactController: ContactVerificationController,
     private val resources: ResourceHelper,
     authManager: AuthManager,
+    blocklist: BlocklistCoordinator,
     dispatchers: DispatcherProvider,
 ) : BaseViewModel<SettingsPagesViewModel.State, SettingsPagesViewModel.Event>(
     initialState = State(),
@@ -95,6 +97,10 @@ internal class SettingsPagesViewModel @Inject constructor(
             val phone: VerifiableContactMethod?,
         ) : Event
         data class OnTrustedCountUpdated(val count: Int) : Event
+        /** Null while counting or after a failure; the complete total otherwise (D44). */
+        data class OnBlockedCountUpdated(val count: Int?) : Event
+        /** The Privacy page resumed; recount Blocked People. Only Privacy sends it. */
+        data object OnPrivacyResumed : Event
 
         /** Dispatched only after the screen's biometric prompt succeeds. */
         data object OnBiometricsToggled : Event
@@ -128,7 +134,18 @@ internal class SettingsPagesViewModel @Inject constructor(
         scope = viewModelScope,
     )
 
+    private val blockedPeopleCount = BlockedPeopleCount(
+        scope = viewModelScope,
+        counts = blocklist::observeBlockedCount,
+        onCount = { dispatchEvent(Event.OnBlockedCountUpdated(it)) },
+    )
+
     init {
+        eventFlow
+            .filterIsInstance<Event.OnPrivacyResumed>()
+            .onEach { blockedPeopleCount.restart() }
+            .launchIn(viewModelScope)
+
         combine(
             featureFlags.observeOverride(),
             userFlags.resolvedFlags.map { it.isStaff.effectiveValue },
@@ -242,6 +259,8 @@ internal class SettingsPagesViewModel @Inject constructor(
                 }
                 is Event.OnContactsUpdated -> { state -> state.copy(email = event.email, phone = event.phone) }
                 is Event.OnTrustedCountUpdated -> { state -> state.copy(trustedCount = event.count) }
+                is Event.OnBlockedCountUpdated -> { state -> state.copy(blockedCount = event.count) }
+                Event.OnPrivacyResumed,
                 Event.OnBiometricsToggled,
                 is Event.OnFlagToggled,
                 is Event.OpenScreen,
