@@ -26,7 +26,6 @@ import com.getcode.util.resources.ResourceHelper
 import com.getcode.view.BaseViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterIsInstance
@@ -50,7 +49,7 @@ internal class SettingsViewModel @Inject constructor(
     versionInfo: VersionInfo,
     releaseStageProvider: ReleaseStageProvider,
     private val resources: ResourceHelper,
-    private val authManager: AuthManager,
+    authManager: AuthManager,
     private val analytics: FlipcashAnalytics,
     dispatchers: DispatcherProvider,
 ) : BaseViewModel<SettingsViewModel.State, SettingsViewModel.Event>(
@@ -122,6 +121,14 @@ internal class SettingsViewModel @Inject constructor(
          */
         data class ShowDevModeToast(val message: String) : Event
     }
+
+    private val exitActions = AccountExitActions(
+        authManager = authManager,
+        resources = resources,
+        scope = viewModelScope,
+        onLoggedOut = { dispatchEvent(Event.OnLoggedOutCompletely) },
+        onAccountDeleted = { dispatchEvent(Event.OnAccountDeleted) },
+    )
 
     init {
         analytics.track(ProfileEvents.settingsViewed())
@@ -222,53 +229,13 @@ internal class SettingsViewModel @Inject constructor(
 
         eventFlow
             .filterIsInstance<Event.OnLogOutClicked>()
-            .onEach {
-                BottomBarManager.showAlert(
-                    title = resources.getString(R.string.prompt_title_logout),
-                    message = resources.getString(R.string.prompt_description_logout),
-                    actions = listOf(
-                        BottomBarAction(resources.getString(R.string.action_logout)) {
-                            viewModelScope.launch {
-                                delay(150) // wait for dismiss
-                                authManager.logout()
-                                    .onSuccess { dispatchEvent(Event.OnLoggedOutCompletely) }
-                                    .onFailure {
-                                        BottomBarManager.showError(
-                                            title = resources.getString(R.string.error_title_failedToLogOut),
-                                            message = resources.getString(R.string.error_description_failedToLogOut),
-                                        )
-                                    }
-                            }
-                        },
-                    ),
-                    showCancel = true,
-                )
-            }.launchIn(viewModelScope)
+            .onEach { exitActions.confirmLogOut() }
+            .launchIn(viewModelScope)
 
         eventFlow
             .filterIsInstance<Event.OnDeleteAccountClicked>()
-            .onEach {
-                BottomBarManager.showAlert(
-                    title = resources.getString(R.string.prompt_title_deleteAccount),
-                    message = resources.getString(R.string.prompt_description_deleteAccount),
-                    actions = listOf(
-                        BottomBarAction(resources.getString(R.string.action_deleteAccount)) {
-                            viewModelScope.launch {
-                                delay(150) // wait for dismiss
-                                authManager.deleteAndLogout()
-                                    .onSuccess { dispatchEvent(Event.OnAccountDeleted) }
-                                    .onFailure {
-                                        BottomBarManager.showError(
-                                            title = resources.getString(R.string.error_title_failedToDeleteAccount),
-                                            message = resources.getString(R.string.error_description_failedToDeleteAccount),
-                                        )
-                                    }
-                            }
-                        }
-                    ),
-                    showCancel = true,
-                )
-            }.launchIn(viewModelScope)
+            .onEach { exitActions.confirmDeleteAccount() }
+            .launchIn(viewModelScope)
     }
 
     internal companion object {

@@ -60,12 +60,16 @@ internal class NotificationStatusViewModel @Inject constructor(
         val sendingTest: Boolean = false,
         /** "Check again" is waiting on the phone's settings; the last read shows as Checking. */
         val rechecking: Boolean = false,
-        /** The page was folded when the re-run started; it stays folded while the run lasts. */
+        /** Keep the previous disclosure while the phone settings are being read again. */
         val foldedAtRecheck: Boolean = false,
         /** The first run has finished, so the summary can say when it last checked. */
         val checked: Boolean = false,
         /** The summary when the last run finished; the card keeps it while the next one runs. */
         val settledSummary: Summary? = null,
+        /** The first run has found a result or a problem; once set, it stays. */
+        val firstResultIn: Boolean = false,
+        /** Keep a registration group revealed below the actions there across results and retries. */
+        val registrationBelowActions: Boolean = false,
     ) {
         val status: NotificationStatus
             get() = evaluateNotificationStatus(device, registration, rechecking, lastFinished)
@@ -74,11 +78,45 @@ internal class NotificationStatusViewModel @Inject constructor(
         val running: Boolean
             get() = device == null || rechecking || registration == RegistrationState.Checking
 
-        val folded: Boolean get() = status.allPassing || (running && foldedAtRecheck)
+        /**
+         * The first run has found nothing yet: no result and no problem. The checks stay folded under
+         * the card so the rows below it don't move when the result lands; a problem ends it at once,
+         * and a problem fixed before the run ends doesn't bring it back.
+         */
+        val awaitingFirstResult: Boolean
+            get() = !firstResultIn && !checked && status.summary == Summary.Checking
 
-        /** "Checking…" only before the first run finishes; after that, the last finished summary. */
+        /**
+         * The first read of the phone's settings is in. Until then the page shows only the Checking
+         * card: no checks, fixes, actions or footer, even if registration has already finished, so
+         * nothing is drawn where the fixes will land and nothing claims notifications are off. The
+         * read is local and fast; the server is not waited on.
+         */
+        val revealed: Boolean get() = device != null
+
+        /** The checks sit folded under the card, which opens them. */
+        val folded: Boolean
+            get() = !revealed || status.allPassing || (rechecking && foldedAtRecheck) || awaitingFirstResult ||
+                (registrationBelowActions && checked && status.phoneRows.all { it.status == CheckStatus.Pass })
+
+        /** The card opens and closes the checks; not before they can be shown. */
+        val foldable: Boolean get() = revealed && folded
+
+        val checksVisible: Boolean get() = revealed && (!folded || expanded)
+
+        /** Send Test can be tapped: the test is allowed and none is in flight. */
+        val sendTestEnabled: Boolean get() = revealed && status.canSendTest && !sendingTest
+
+        /** The card's "N checks passed": only once a run has passed, never while the first one runs. */
+        val passedCount: Int?
+            get() = if (revealed && folded && summary == Summary.Working) status.rows.size else null
+
+        /**
+         * "Checking…" until the phone's settings are read and the first run finishes; after that,
+         * the last finished summary.
+         */
         val summary: Summary
-            get() = settledSummary?.takeIf { running } ?: status.summary
+            get() = if (!revealed) Summary.Checking else settledSummary?.takeIf { running } ?: status.summary
     }
 
     sealed interface Event {
@@ -234,15 +272,26 @@ internal class NotificationStatusViewModel @Inject constructor(
             return if (minutes == 0) "$sign$hours" else "$sign$hours:%02d".format(minutes)
         }
 
-        private val updateStateForEvent: (Event) -> (State.() -> State) = { event ->
+        val updateStateForEvent: (Event) -> (State.() -> State) = { event ->
             val update: State.() -> State = when (event) {
                 is Event.DeviceRead -> { {
-                    copy(device = event.device, rechecking = false)
+                    copy(
+                        device = event.device,
+                        rechecking = false,
+                        registrationBelowActions = registrationBelowActions ||
+                            (!revealed && registration == RegistrationState.Checking),
+                    )
                 } }
                 is Event.RecheckStarted -> { {
-                    copy(rechecking = true, foldedAtRecheck = status.allPassing)
+                    copy(rechecking = true, foldedAtRecheck = folded)
                 } }
-                is Event.RegistrationStarted -> { { copy(registration = RegistrationState.Checking) } }
+                is Event.RegistrationStarted -> { {
+                    copy(
+                        registration = RegistrationState.Checking,
+                        registrationBelowActions = registrationBelowActions ||
+                            (!checksVisible && lastFinished?.outcome == PushRegistrationOutcome.Ok),
+                    )
+                } }
                 is Event.RegistrationFinished -> { {
                     val attempt = event.attempt
                     // The record from before the attempt, not the one it just wrote.
@@ -255,7 +304,8 @@ internal class NotificationStatusViewModel @Inject constructor(
                         tokenSuffix = attempt.tokenSuffix,
                     )
                 } }
-                is Event.ToggleExpanded -> { { copy(expanded = !expanded) } }
+                // Nothing to open until the phone's settings are read.
+                is Event.ToggleExpanded -> { { if (revealed) copy(expanded = !expanded) else this } }
                 is Event.TestStarted -> { { copy(sendingTest = true) } }
                 is Event.TestFinished -> { {
                     copy(sendingTest = false, testSent = testSent || event.result == TestResult.Sent)
@@ -269,7 +319,11 @@ internal class NotificationStatusViewModel @Inject constructor(
                 is Event.ShareReport -> { { this } }
             }
             // "Checked just now" shows once the first run ends and stays through later runs.
-            { update().let { if (it.running) it else it.copy(checked = true, settledSummary = it.status.summary) } }
+            {
+                update()
+                    .let { if (it.running) it else it.copy(checked = true, settledSummary = it.status.summary) }
+                    .let { if (it.firstResultIn || !it.awaitingFirstResult) it.copy(firstResultIn = true) else it }
+            }
         }
     }
 }

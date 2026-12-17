@@ -8,6 +8,7 @@ import com.flipcash.app.auth.push.PushRegistrationSource
 import com.flipcash.app.auth.push.PushRegistrationStore
 import com.flipcash.app.notifications.TestPushMark
 import com.flipcash.app.push.PushTokenProvider
+import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.libs.coroutines.TestDispatcherProvider
 import com.flipcash.services.controllers.PushController
 import com.flipcash.services.models.SendTestPushError
@@ -19,12 +20,15 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -143,6 +147,320 @@ class NotificationStatusViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { pushController.addToken(any()) }
+    }
+
+    @Test
+    fun `the first run keeps the checks folded under the card, with no pass count`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+
+        val state = viewModel.stateFlow.value
+        // The phone's settings are read; registration is still on its way.
+        assertTrue(state.running)
+        assertTrue(state.awaitingFirstResult)
+        assertTrue(state.folded)
+        assertFalse(state.checksVisible)
+        assertEquals(null, state.passedCount)
+    }
+
+    @Test
+    fun `a first run that passes opens folded, so the rows below the card never move`() = runTest(dispatcher) {
+        val seen = mutableListOf<NotificationStatusViewModel.State>()
+        val viewModel = viewModel()
+        val watch = launch { viewModel.stateFlow.collect { seen += it } }
+        advanceUntilIdle()
+        watch.cancel()
+
+        assertTrue(seen.none { it.checksVisible })
+        // The count appears only with the result.
+        assertTrue(seen.filter { it.awaitingFirstResult }.all { it.passedCount == null })
+        val settled = viewModel.stateFlow.value
+        assertFalse(settled.awaitingFirstResult)
+        assertTrue(settled.folded)
+        assertEquals(settled.status.rows.size, settled.passedCount)
+    }
+
+    @Test
+    fun `a problem shows the checks at once, before registration finishes`() = runTest(dispatcher) {
+        every { reader.read() } returns healthy.copy(notificationsAllowed = false)
+
+        val viewModel = viewModel()
+        advanceTimeBy(100)
+
+        val state = viewModel.stateFlow.value
+        assertTrue(state.running)
+        assertFalse(state.awaitingFirstResult)
+        assertFalse(state.folded)
+        assertTrue(state.checksVisible)
+        assertEquals(null, state.passedCount)
+        // The off-state fix is on its row.
+        assertEquals(Fix.TurnOn, state.status.phoneRows.first { it is CheckRow.Permission }.fix)
+
+        advanceUntilIdle()
+        assertTrue(viewModel.stateFlow.value.checksVisible)
+    }
+
+    @Test
+    fun `checks opened by a problem stay open when it is fixed before the first run ends`() = runTest(dispatcher) {
+        every { reader.read() } returns healthy.copy(notificationsAllowed = false)
+        val viewModel = viewModel()
+        advanceTimeBy(100)
+        assertTrue(viewModel.stateFlow.value.checksVisible)
+
+        // Turned on in system settings; registration from the open is still out.
+        every { reader.read() } returns healthy
+        val visible = mutableListOf<Boolean>()
+        val watch = launch { viewModel.stateFlow.collect { visible += it.checksVisible } }
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.Refresh)
+        advanceTimeBy(100)
+        val during = viewModel.stateFlow.value
+        assertTrue(during.running)
+        assertEquals(Summary.Checking, during.status.summary)
+        assertEquals(null, during.passedCount)
+        watch.cancel()
+        assertTrue(visible.all { it })
+
+        // The pass folds them as any later pass does, animated.
+        advanceUntilIdle()
+        assertTrue(viewModel.stateFlow.value.folded)
+        assertFalse(viewModel.stateFlow.value.awaitingFirstResult)
+    }
+
+    @Test
+    fun `check again on a passing page keeps the checks folded and the count shown`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.CheckAgain)
+        val during = viewModel.stateFlow.value
+        assertTrue(during.running)
+        assertFalse(during.awaitingFirstResult)
+        assertFalse(during.checksVisible)
+        assertEquals(during.status.rows.size, during.passedCount)
+
+        advanceUntilIdle()
+        assertFalse(viewModel.stateFlow.value.checksVisible)
+    }
+
+    @Test
+    fun `the card opens the checks while the first run is out and keeps them open once it passes`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+
+        // A stalled run can still be looked into.
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.ToggleExpanded)
+        assertTrue(viewModel.stateFlow.value.awaitingFirstResult)
+        assertTrue(viewModel.stateFlow.value.checksVisible)
+        assertEquals(null, viewModel.stateFlow.value.passedCount)
+
+        advanceUntilIdle()
+        val settled = viewModel.stateFlow.value
+        assertTrue(settled.folded)
+        assertTrue(settled.checksVisible)
+
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.ToggleExpanded)
+        assertFalse(viewModel.stateFlow.value.checksVisible)
+    }
+
+    // The first read of the phone's settings, held on a scheduler of its own until the test lets it
+    // through. Registration and every other coroutine run on the shared test dispatcher.
+    private val ioScheduler = TestCoroutineScheduler()
+
+    private fun firstLoadViewModel() = NotificationStatusViewModel(
+        context = mockk(relaxed = true),
+        reader = reader,
+        registrar = PushRegistrar(pushController, tokenProvider, mockk(relaxed = true), store),
+        pushController = pushController,
+        testPushMark = testPushMark,
+        dispatchers = object : DispatcherProvider {
+            override val Default: CoroutineDispatcher = dispatcher
+            override val Main: CoroutineDispatcher = dispatcher
+            override val IO: CoroutineDispatcher = StandardTestDispatcher(ioScheduler)
+        },
+    )
+
+    /** The phone's settings come back. */
+    private fun releaseDeviceRead() = ioScheduler.runCurrent()
+
+    @Test
+    fun `the page shows only the checking card until the phone's settings are read`() = runTest(dispatcher) {
+        val viewModel = firstLoadViewModel()
+
+        val state = viewModel.stateFlow.value
+        assertEquals(null, state.device)
+        assertEquals(Summary.Checking, state.summary)
+        assertFalse(state.checksVisible)
+        assertEquals(null, state.passedCount)
+        assertFalse(state.sendTestEnabled)
+
+        // A tap on the card before the read can't open the checks when they appear.
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.ToggleExpanded)
+        assertFalse(viewModel.stateFlow.value.expanded)
+        assertFalse(viewModel.stateFlow.value.checksVisible)
+        assertFalse(state.foldable)
+        assertFalse(state.revealed)
+    }
+
+    @Test
+    fun `registration that finishes before the phone's settings are read changes nothing on the page`() = runTest(dispatcher) {
+        coEvery { tokenProvider.getToken() } returns null
+        val viewModel = firstLoadViewModel()
+        advanceUntilIdle()
+
+        val pending = viewModel.stateFlow.value
+        assertEquals(RegistrationState.Finished(PushRegistrationOutcome.NoToken), pending.registration)
+        assertEquals(null, pending.device)
+        assertEquals(Summary.Checking, pending.summary)
+        assertFalse(pending.checksVisible)
+        assertEquals(null, pending.passedCount)
+        assertFalse(pending.sendTestEnabled)
+        assertFalse(pending.foldable)
+        assertFalse(pending.revealed)
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.ToggleExpanded)
+        assertFalse(viewModel.stateFlow.value.expanded)
+
+        releaseDeviceRead()
+
+        // The failed registration opens the checks with its fix, in place.
+        val revealed = viewModel.stateFlow.value
+        assertTrue(revealed.revealed)
+        assertEquals(Summary.ThingsToFix(1), revealed.summary)
+        assertTrue(revealed.checksVisible)
+        assertFalse(revealed.registrationBelowActions)
+        assertFalse(revealed.expanded)
+        assertEquals(Fix.TryAgain, revealed.status.flipcashRows.single().fix)
+        assertTrue(revealed.sendTestEnabled)
+        assertEquals(null, revealed.status.testBlocked)
+    }
+
+    @Test
+    fun `notifications off shows the fix and actions with the read, while registration is still out`() = runTest(dispatcher) {
+        every { reader.read() } returns healthy.copy(notificationsAllowed = false)
+        coEvery { pushController.addToken(any()) } coAnswers { awaitCancellation() }
+        val viewModel = firstLoadViewModel()
+        advanceTimeBy(100)
+        // Nothing has been read, so nothing may say notifications are off yet.
+        assertFalse(viewModel.stateFlow.value.revealed)
+
+        releaseDeviceRead()
+
+        val state = viewModel.stateFlow.value
+        assertEquals(RegistrationState.Checking, state.registration)
+        assertTrue(state.revealed)
+        assertEquals(Summary.NotificationsOff, state.summary)
+        assertTrue(state.checksVisible)
+        assertEquals(Fix.TurnOn, state.status.phoneRows.first { it is CheckRow.Permission }.fix)
+        // Send Test stays gated as shipped, and the footer says why.
+        assertFalse(state.sendTestEnabled)
+        assertEquals(TestBlocked.NotificationsOff, state.status.testBlocked)
+    }
+
+    @Test
+    fun `notifications on shows the actions with the read, folded, while registration is still out`() = runTest(dispatcher) {
+        val seen = mutableListOf<NotificationStatusViewModel.State>()
+        val viewModel = firstLoadViewModel()
+        val watch = launch { viewModel.stateFlow.collect { seen += it } }
+        advanceTimeBy(100)
+        assertFalse(viewModel.stateFlow.value.revealed)
+
+        releaseDeviceRead()
+
+        val state = viewModel.stateFlow.value
+        assertEquals(RegistrationState.Checking, state.registration)
+        assertTrue(state.revealed)
+        assertEquals(Summary.Checking, state.summary)
+        assertTrue(state.folded)
+        assertTrue(state.foldable)
+        assertFalse(state.checksVisible)
+        assertEquals(null, state.passedCount)
+        assertTrue(state.sendTestEnabled)
+        assertEquals(null, state.status.testBlocked)
+
+        // The card opens the checks once the read is in, and they stay open when registration passes.
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.ToggleExpanded)
+        assertTrue(viewModel.stateFlow.value.checksVisible)
+        advanceUntilIdle()
+        watch.cancel()
+        val settled = viewModel.stateFlow.value
+        assertEquals(Summary.Working, settled.summary)
+        assertTrue(settled.folded)
+        assertTrue(settled.checksVisible)
+
+        // Once revealed, the actions never go away again, and the checks never show unasked.
+        val afterReveal = seen.dropWhile { !it.revealed }
+        assertTrue(afterReveal.isNotEmpty())
+        assertTrue(afterReveal.all { it.revealed })
+        assertTrue(afterReveal.takeWhile { !it.expanded }.none { it.checksVisible })
+        // Nothing showed while the read was out, though the card said Checking throughout.
+        val before = seen.takeWhile { !it.revealed }
+        assertTrue(before.isNotEmpty())
+        assertTrue(before.none { it.checksVisible || it.foldable || it.sendTestEnabled })
+        assertTrue(before.all { it.summary == Summary.Checking })
+    }
+
+    @Test
+    fun `a slow failure updates the summary without opening the phone checks`() = runTest(dispatcher) {
+        coEvery { pushController.addToken(any()) } coAnswers {
+            delay(5_000)
+            Result.failure(StatusException(Status.INTERNAL))
+        }
+        val viewModel = firstLoadViewModel()
+        releaseDeviceRead()
+        assertTrue(viewModel.stateFlow.value.revealed)
+        assertFalse(viewModel.stateFlow.value.checksVisible)
+
+        advanceUntilIdle()
+
+        val settled = viewModel.stateFlow.value
+        assertTrue(settled.revealed)
+        assertFalse(settled.checksVisible)
+        assertTrue(settled.registrationBelowActions)
+        assertTrue(settled.foldable)
+        assertEquals(null, settled.passedCount)
+        assertEquals(Summary.ThingsToFix(1), settled.summary)
+        assertEquals(Fix.TryAgain, settled.status.flipcashRows.single().fix)
+        assertTrue(settled.sendTestEnabled)
+    }
+
+    @Test
+    fun `late retries stay below until recovery and a later failure returns there`() = runTest(dispatcher) {
+        var succeed = false
+        coEvery { pushController.addToken(any()) } coAnswers {
+            delay(1_000)
+            if (succeed) Result.success(Unit) else Result.failure(StatusException(Status.INTERNAL))
+        }
+        val viewModel = viewModel()
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.ToggleExpanded)
+        advanceUntilIdle()
+
+        fun assertLateFailure() {
+            val state = viewModel.stateFlow.value
+            assertTrue(state.registrationBelowActions)
+            assertTrue(state.foldable && state.expanded && state.checksVisible)
+            assertEquals(Fix.TryAgain, state.status.flipcashRows.single().fix)
+            assertEquals(null, state.passedCount)
+        }
+        assertLateFailure()
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.TryAgain)
+        assertLateFailure()
+        assertTrue(viewModel.stateFlow.value.running)
+        advanceUntilIdle()
+        assertLateFailure()
+        coVerify(exactly = 2) { pushController.addToken(any()) }
+
+        succeed = true
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.CheckAgain)
+        assertLateFailure()
+        advanceUntilIdle()
+        val recovered = viewModel.stateFlow.value
+        assertTrue(recovered.registrationBelowActions)
+        assertEquals(null, recovered.status.flipcashRows.single().fix)
+        assertEquals(recovered.status.rows.size, recovered.passedCount)
+        coVerify(exactly = 3) { pushController.addToken(any()) }
+
+        succeed = false
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.CheckAgain)
+        advanceUntilIdle()
+        assertLateFailure()
+        coVerify(exactly = 4) { pushController.addToken(any()) }
     }
 
     // Test case 11b, end to end: the saved ok softens a real timeout.

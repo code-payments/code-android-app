@@ -63,7 +63,7 @@ import com.flipcash.app.core.tokens.SwapResult
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.getcode.opencode.model.core.ID
 import com.flipcash.app.core.chat.ChatParticipant
-import com.flipcash.app.core.extensions.navigateAll
+import com.getcode.navigation.core.CodeNavigator
 import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.core.chat.PinnedMessageJump
 import com.getcode.navigation.flow.flowSharedViewModel
@@ -213,9 +213,8 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             .collect { (destination) ->
                 keyboard.hideIfVisible {
                     when (destination) {
-                        // As a person card linking to the viewer does: their card is on the You tab.
-                        MentionDestination.OwnTipCard ->
-                            navigator.rootNavigator.navigateAll(listOf(AppRoute.Tabs.Menu))
+                        // As a person card linking to the viewer does: You, pushed over the chat.
+                        MentionDestination.OwnTipCard -> navigator.pushOwnProfile()
                         is MentionDestination.Profile ->
                             openMemberStep(
                                 mentionStep(
@@ -245,11 +244,9 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     val openUser = { targetId: ID, targetIsOwn: Boolean ->
         val counterpart = (state.participant as? ChatParticipant.TipUser)?.userId
         when {
-            // Your own card lives on the You tab, where scanning it and its deep link
-            // already send you. There is no chat with yourself to open.
-            targetIsOwn -> keyboard.hideIfVisible {
-                navigator.rootNavigator.navigateAll(listOf(AppRoute.Tabs.Menu))
-            }
+            // Your own card lives on You, where scanning it and its deep link already send
+            // you. There is no chat with yourself to open.
+            targetIsOwn -> keyboard.hideIfVisible { navigator.pushOwnProfile() }
             // A link to the person this DM is with has nowhere to go.
             targetId == counterpart -> Unit
             else -> keyboard.hideIfVisible {
@@ -974,3 +971,10 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     }
     }
 }
+
+/**
+ * Opens You ([AppRoute.Menu.OwnProfile]) over the chat for a mention or card that leads to the viewer,
+ * so Back returns to the chat. The root navigator ignores a push of the route already on top, so a
+ * second tap does not stack another You.
+ */
+fun CodeNavigator.pushOwnProfile() = rootNavigator.push(AppRoute.Menu.OwnProfile)

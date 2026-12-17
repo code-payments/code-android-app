@@ -48,7 +48,9 @@ import com.getcode.libs.qr.StaticQrAnalyzer
 import com.getcode.manager.TopBarManager
 import com.getcode.media.StaticImageAnalyzerImpl
 import com.getcode.media.StaticImageResult
+import com.getcode.navigation.core.CodeNavigator
 import com.getcode.navigation.core.LocalCodeNavigator
+import com.getcode.navigation.core.NavOptions
 import com.getcode.theme.Black50
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.button.FlipcashButton
@@ -246,15 +248,14 @@ internal fun Scanner(onClose: (() -> Unit)? = null) {
         Unit
     }
 
-    // Scanning your own tip card resolves to nothing to pay, so send the user to the You tab —
-    // the surface that owns their card — rather than leaving the scan with no visible outcome.
+    // Scanning your own tip card resolves to nothing to pay, so send the user to You — the
+    // surface that owns their card — rather than leaving the scan with no visible outcome.
     // Covers both scan shapes (QR tip link and OpenCode tip payload); they share the guard in
     // TipCardDelegate that raises this. The equivalent deeplink is handled in AppRouter.
     LaunchedEffect(session, navigator) {
         session.tipCardEvents.collect { event ->
             when (event) {
-                TipCardEvent.OwnCardScanned ->
-                    navigator.navigateAll(listOf(AppRoute.Tabs.Menu))
+                TipCardEvent.OwnCardScanned -> navigator.showOwnProfileForScan()
             }
         }
     }
@@ -393,3 +394,13 @@ private fun StillImageScanOverlay(onCancel: () -> Unit) {
         }
     }
 }
+
+/**
+ * You ([AppRoute.Menu.OwnProfile]) as the whole stack, for a scan of the viewer's own code. Back
+ * closes to the last bar tab, as it did when the scan switched to the You tab, rather than to a
+ * camera still pointed at the same code. The camera reports that code on every frame; the
+ * navigator ignores a route already on top, so the repeats do not stack You. An open sheet is
+ * animated out first, as it was for the tab switch.
+ */
+fun CodeNavigator.showOwnProfileForScan() =
+    navigateAll(listOf(AppRoute.Menu.OwnProfile), NavOptions(popUpTo = NavOptions.PopUpTo.ClearAll))

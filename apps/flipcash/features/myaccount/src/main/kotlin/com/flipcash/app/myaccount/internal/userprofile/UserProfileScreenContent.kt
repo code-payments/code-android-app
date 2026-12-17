@@ -196,29 +196,18 @@ internal fun UserProfileScreenContent(
         item(contentType = "section_header") { SectionHeader(stringResource(R.string.title_sectionPhone)) }
         item(contentType = "contact_method") {
             val phone = state.phone
-            when {
-                phone == null -> CardRow {
+            // Unlink Phone moved to Advanced's Developer group (D28); the row only replaces.
+            if (phone == null) {
+                CardRow {
                     AddContactMethodRow(
                         label = stringResource(R.string.action_addPhoneNumber),
                         onClick = { dispatch(UserProfileViewModel.Event.ConnectPhoneClicked) },
                     )
                 }
-                // Only verified contacts can be unlinked from the server.
-                phone.verified -> SwipeActionRow(
-                    onDelete = { dispatch(UserProfileViewModel.Event.UnlinkPhoneClicked) },
-                    stateKey = phone.value,
-                    resetOnDismiss = true,
-                ) {
-                    ContactMethodRow(
-                        value = phone.value,
-                        verified = true,
-                        linkedForPayment = state.phoneLinkedForPayment,
-                        onRowClick = { dispatch(UserProfileViewModel.Event.ReplacePhoneClicked) },
-                    )
-                }
-                else -> ContactMethodRow(
+            } else {
+                ContactMethodRow(
                     value = phone.value,
-                    verified = false,
+                    verified = phone.verified,
                     linkedForPayment = state.phoneLinkedForPayment,
                     onRowClick = { dispatch(UserProfileViewModel.Event.ReplacePhoneClicked) },
                 )
@@ -229,39 +218,21 @@ internal fun UserProfileScreenContent(
         item(contentType = "section_header") { SectionHeader(stringResource(R.string.title_sectionEmail)) }
         item(contentType = "contact_method") {
             val email = state.email
-            when {
-                email == null -> CardRow {
+            // Unlink Email moved to Advanced's Developer group (D28); the row only replaces.
+            if (email == null) {
+                CardRow {
                     AddContactMethodRow(
                         label = stringResource(R.string.action_addEmailAddress),
                         onClick = { dispatch(UserProfileViewModel.Event.ConnectEmailClicked) },
                     )
                 }
-
-                email.verified -> SwipeActionRow(
-                    onDelete = { dispatch(UserProfileViewModel.Event.UnlinkEmailClicked) },
-                    stateKey = email.value,
-                    resetOnDismiss = true,
-                ) {
-                    ContactMethodRow(
-                        value = email.value,
-                        verified = true,
-                        linkedForPayment = false,
-                        onRowClick = { dispatch(UserProfileViewModel.Event.ReplaceEmailClicked) },
-                    )
-                }
-
-                else -> SwipeActionRow(
-                    onDelete = { dispatch(UserProfileViewModel.Event.UnlinkEmailClicked) },
-                    stateKey = email.value,
-                    resetOnDismiss = true,
-                ) {
-                    ContactMethodRow(
-                        value = email.value,
-                        verified = false,
-                        linkedForPayment = false,
-                        onRowClick = { dispatch(UserProfileViewModel.Event.ReplaceEmailClicked) },
-                    )
-                }
+            } else {
+                ContactMethodRow(
+                    value = email.value,
+                    verified = email.verified,
+                    linkedForPayment = false,
+                    onRowClick = { dispatch(UserProfileViewModel.Event.ReplaceEmailClicked) },
+                )
             }
         }
 

@@ -77,6 +77,11 @@ import com.flipcash.app.myaccount.BlocklistScreen
 import com.flipcash.app.myaccount.UserProfileScreen
 import com.flipcash.app.myaccount.EditProfileScreen
 import com.flipcash.app.myaccount.SettingsScreen
+import com.flipcash.app.myaccount.OwnProfileVersionCard
+import com.flipcash.app.myaccount.SettingsAccountScreen
+import com.flipcash.app.myaccount.SettingsAdvancedScreen
+import com.flipcash.app.myaccount.SettingsHelpScreen
+import com.flipcash.app.myaccount.SettingsPrivacyScreen
 import com.flipcash.app.myaccount.TrustedWebsitesScreen
 import com.flipcash.app.scanner.ScannerScreen
 import com.flipcash.app.shareapp.ShareAppScreen
@@ -156,7 +161,19 @@ internal fun appEntryProvider(
     }
     annotatedEntry<AppRoute.Tabs.Chats> { ChatsScreen() }
     annotatedEntry<AppRoute.Tabs.Menu> {
-        MenuScreen(onClose = offBarTabs?.closeFor(AppRoute.Tabs.Menu))
+        MenuScreen(
+            onClose = offBarTabs?.closeFor(AppRoute.Tabs.Menu),
+            versionCard = { pinned, haze -> OwnProfileVersionCard(pinnedSlot = pinned, hazeState = haze) },
+        )
+    }
+    // You pushed over Money (the Money avatar, or a link to your own profile). Back pops to what
+    // opened it; opened as the whole stack, it closes to the last bar tab.
+    annotatedEntry<AppRoute.Menu.OwnProfile> {
+        val navigator = LocalCodeNavigator.current
+        MenuScreen(
+            onClose = offBarTabs?.closeForPushed() ?: { navigator.pop() },
+            versionCard = { pinned, haze -> OwnProfileVersionCard(pinnedSlot = pinned, hazeState = haze) },
+        )
     }
 
     // Sheets (inner content — wrapped in Main.Sheet by navigateTo())
@@ -257,6 +274,12 @@ internal fun appEntryProvider(
     annotatedEntry<AppRoute.Menu.DesignPlayground> { DesignPlaygroundScreen() }
     annotatedEntry<AppRoute.Menu.UserProfile> { UserProfileScreen() }
     annotatedEntry<AppRoute.Menu.Settings> { SettingsScreen() }
+    // You's five Settings categories.
+    annotatedEntry<AppRoute.Menu.SettingsAccount> { SettingsAccountScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsPrivacy> { SettingsPrivacyScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsNotifications> { NotificationStatusScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsHelp> { SettingsHelpScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsAdvanced> { SettingsAdvancedScreen() }
     annotatedEntry<AppRoute.Menu.EditProfile> { EditProfileScreen() }
     annotatedEntry<AppRoute.Menu.ProfileCard> { key -> ProfileCardScreen(key) }
     annotatedEntry<AppRoute.Menu.GroupCard> { key -> GroupCardScreen(key) }

@@ -71,7 +71,7 @@ fun DepositFlowScreen(
                 )
                 when (result) {
                     DepositResult.Success -> {
-                        outerNavigator.popUntil { it == AppRoute.Tabs.Menu }
+                        outerNavigator.popUntil { it == AppRoute.Tabs.Menu || it == AppRoute.Menu.OwnProfile }
                     }
                     DepositResult.Canceled -> {
                         outerNavigator.pop()
