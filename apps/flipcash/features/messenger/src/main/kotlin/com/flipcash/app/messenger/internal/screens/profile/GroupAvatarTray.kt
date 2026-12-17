@@ -72,6 +72,7 @@ import com.getcode.opencode.model.core.ID
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.extraLarge
 import com.getcode.ui.components.button.FlipcashButton
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -128,6 +129,18 @@ internal fun trayMenuRows(actions: MemberActions): List<TrayMenuRow> = buildList
         if (actions.lift) add(TrayMenuRow.Lift)
         if (actions.remove) add(TrayMenuRow.Remove)
     }
+}
+
+/**
+ * Whether a menu row may still act, judged on [live] actions read at tap time. The tray draws from
+ * the last composition, which can still hold a grant the chat has already lost; a tap in that
+ * interval must not restrict, lift or remove. Report needs no grant.
+ */
+internal fun hostRowAllowed(row: TrayMenuRow, live: MemberActions): Boolean = when (row) {
+    TrayMenuRow.Report -> true
+    TrayMenuRow.Restrict -> live.groupEnabled && live.restrict
+    TrayMenuRow.Lift -> live.groupEnabled && live.lift
+    TrayMenuRow.Remove -> live.groupEnabled && live.remove
 }
 
 private val ControlSize = 36.dp
@@ -458,6 +471,29 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
         silence = silence,
         now = now,
     )
+    // What a tap acts on: the chat's grants and roster now, not as last drawn (see hostRowAllowed).
+    fun liveActions(): MemberActions {
+        val current = chatViewModel.stateFlow.value
+        val currentGroup = current.subject as? ChatSubject.Group
+        val currentGrants = current.viewerState?.permissions?.moderation
+        val currentChatId = current.chatId
+        return memberActions(
+            viewerId = viewerId,
+            memberId = participant.userId,
+            creatorId = currentGroup?.creator,
+            isMember = currentGroup?.isMember == true,
+            check = membershipCheck(
+                isPrivate = currentGroup?.isPrivate == true,
+                roster = currentChatId?.let { moderation.rosters.value[it] },
+                readFailed = currentChatId in moderation.rosterFailed.value,
+                userId = participant.userId,
+            ),
+            canSilence = currentGrants?.canSilence == true,
+            canBan = currentGrants?.canBan == true,
+            silence = moderation.restrictions.value[participant.userId],
+            now = Clock.System.now(),
+        )
+    }
     val name = participant.name ?: stringResource(R.string.title_unnamedUser)
     val firstName = name.substringBefore(' ').ifEmpty { name }
     val groupTitle = group?.title.orEmpty()
@@ -479,17 +515,20 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
         },
         onRestrict = {
             chatId ?: return@GroupAvatarTrayContent
+            if (!hostRowAllowed(TrayMenuRow.Restrict, liveActions())) return@GroupAvatarTrayContent
             navigator.pendingSheetDismiss = {
                 navigator.push(AppRoute.Messaging.SilenceUser(chatId, participant.userId, firstName, groupTitle))
             }
         },
         onLift = {
             chatId ?: return@GroupAvatarTrayContent
+            if (!hostRowAllowed(TrayMenuRow.Lift, liveActions())) return@GroupAvatarTrayContent
             moderation.lift(chatId, participant.userId, name)
             dismissSheet()
         },
         onRemove = {
             chatId ?: return@GroupAvatarTrayContent
+            if (!hostRowAllowed(TrayMenuRow.Remove, liveActions())) return@GroupAvatarTrayContent
             navigator.pendingSheetDismiss = {
                 moderation.confirmRemove(chatId, participant.userId, firstName, groupTitle)
             }

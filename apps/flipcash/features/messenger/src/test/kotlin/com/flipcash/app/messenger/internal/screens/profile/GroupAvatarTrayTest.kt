@@ -226,6 +226,80 @@ class GroupAvatarTrayTest {
         assertNoViewProfile()
     }
 
+    // -- a tap before the tray receives a revoked grant --
+
+    @Test
+    fun `a row is allowed only while the live grants still hold it`() {
+        val host = MemberActions(restrict = true, remove = true)
+        assertTrue(hostRowAllowed(TrayMenuRow.Restrict, host))
+        assertTrue(hostRowAllowed(TrayMenuRow.Remove, host))
+        assertFalse(hostRowAllowed(TrayMenuRow.Lift, host))
+        assertTrue(hostRowAllowed(TrayMenuRow.Lift, MemberActions(lift = true)))
+        assertFalse(hostRowAllowed(TrayMenuRow.Restrict, MemberActions.None))
+        assertFalse(hostRowAllowed(TrayMenuRow.Remove, MemberActions.None))
+        assertFalse(hostRowAllowed(TrayMenuRow.Lift, MemberActions.None))
+        assertTrue(hostRowAllowed(TrayMenuRow.Report, MemberActions.None))
+    }
+
+    @Test
+    fun `a row is refused while the roster check is not confirmed`() {
+        val pending = MemberActions(restrict = true, remove = true, check = MembershipCheck.Pending)
+        assertFalse(hostRowAllowed(TrayMenuRow.Restrict, pending))
+        assertFalse(hostRowAllowed(TrayMenuRow.Remove, pending))
+    }
+
+    /**
+     * The chat drops the viewer's grants after the tray drew its host rows and before the tray
+     * recomposes: the rows are still on screen, so the tap lands. The gate reads [live], which is
+     * plain state here, so nothing recomposes between the revocation and the tap.
+     */
+    @Test
+    fun `a host row tapped before the tray sees the revocation does nothing`() {
+        var live = MemberActions(restrict = true, remove = true)
+        val performed = Taps()
+        composeRule.setContent {
+            ScreenshotTheme(true) {
+                GroupAvatarTrayContent(
+                    profile = profile,
+                    name = "Sam",
+                    handle = "@sam",
+                    groupTitle = "Book Club",
+                    actions = MemberActions(restrict = true, remove = true),
+                    silence = null,
+                    now = now,
+                    message = TrayMessage.Enabled,
+                    onMessage = {},
+                    onReport = { performed.report++ },
+                    onRestrict = { if (hostRowAllowed(TrayMenuRow.Restrict, live)) performed.restrict++ },
+                    onLift = { if (hostRowAllowed(TrayMenuRow.Lift, live)) performed.lift++ },
+                    onRemove = { if (hostRowAllowed(TrayMenuRow.Remove, live)) performed.remove++ },
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("tray_more").performClick()
+        live = MemberActions.None // the chat's grants are gone; the tray has not recomposed
+        composeRule.onNodeWithTag("tray_menu_restrict").performClick()
+        assertEquals(0, performed.restrict)
+
+        composeRule.onNodeWithTag("tray_more").performClick()
+        composeRule.onNodeWithTag("tray_menu_remove").performClick()
+        assertEquals(0, performed.remove)
+    }
+
+    @Test
+    fun `the tray's host handlers read the live grants at tap time`() {
+        val tray = source("internal/screens/profile/GroupAvatarTray.kt")
+        for (row in listOf("Restrict", "Lift", "Remove")) {
+            assertTrue(
+                "hostRowAllowed(TrayMenuRow.$row, liveActions())" in tray,
+                "$row must be gated on liveActions()",
+            )
+        }
+        assertTrue("moderation.rosters.value" in tray)
+        assertTrue("chatViewModel.stateFlow.value" in tray)
+    }
+
     @Test
     fun `the tray source has no profile route of its own`() {
         val tray = source("internal/screens/profile/GroupAvatarTray.kt")
