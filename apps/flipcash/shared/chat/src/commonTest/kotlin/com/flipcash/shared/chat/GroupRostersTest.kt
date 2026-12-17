@@ -478,6 +478,60 @@ class GroupRostersTest {
     }
 
     @Test
+    fun `a removal seen before any read keeps a trailing older page and a delayed join from granting proof`() = runTest {
+        // Version 6 removal of the joiner arrives before this chat was ever read.
+        assertEquals(false, rosters.apply(chat, countChanged))
+        // The first read is then served from before it: version 4, listing the viewer.
+        coEvery { chatController.getRoster(chat, any()) } returns page(host, version = 4)
+
+        assertFailsWith<RosterChangedWhileLoading> { rosters.load(chat).getOrThrow() }
+        assertNull(ids())
+        assertNull(confirmedIds())
+
+        // The delayed join at 5 is behind the removal too: it makes no roster and grants no proof.
+        assertEquals(false, rosters.apply(chat, listOf(RosterChange.MemberJoined(joiner, null, at(5)))))
+        assertNull(ids())
+        assertNull(confirmedIds())
+
+        // A page that lists the joiner at 5 is refused as well.
+        coEvery { chatController.getRoster(chat, any()) } returns page(host, joiner, version = 5)
+        assertFailsWith<RosterChangedWhileLoading> { rosters.load(chat).getOrThrow() }
+        assertNull(confirmedIds())
+
+        // A read at the removal's version recovers, without the removed member.
+        coEvery { chatController.getRoster(chat, any()) } returns page(host, version = 6)
+        rosters.load(chat).getOrThrow()
+        assertEquals(listOf(listOf<Byte>(1)), confirmedIds())
+    }
+
+    @Test
+    fun `a version seen before any read does not touch another chat and clear forgets it`() = runTest {
+        val other = ChatId("bb")
+        rosters.apply(chat, countChanged)
+        coEvery { chatController.getRoster(other, any()) } returns page(host, version = 4)
+        coEvery { chatController.getRoster(chat, any()) } returns page(host, version = 4)
+
+        rosters.load(other).getOrThrow()
+        assertEquals(listOf(listOf<Byte>(1)), rosters.confirmedRoster(other)?.map { it.userId })
+        assertFailsWith<RosterChangedWhileLoading> { rosters.load(chat).getOrThrow() }
+
+        // Nothing carries into the next account.
+        rosters.clear()
+        rosters.load(chat).getOrThrow()
+        assertEquals(listOf(listOf<Byte>(1)), confirmedIds())
+    }
+
+    @Test
+    fun `a change seen before any read does not ask for a read or build a partial roster`() = runTest {
+        assertEquals(false, rosters.apply(chat, listOf(RosterChange.MemberJoined(joiner, null, at(7)))))
+        assertEquals(false, rosters.apply(chat, listOf(RosterChange.MemberLeft(joiner.userId, at(9, 1)))))
+
+        assertNull(ids())
+        assertNull(confirmedIds())
+        coVerify(exactly = 0) { chatController.getRoster(any(), any()) }
+    }
+
+    @Test
     fun `each chat keeps its own version`() = runTest {
         loadedAt(chat, 5, host)
         loadedAt(chatB, 9, host)

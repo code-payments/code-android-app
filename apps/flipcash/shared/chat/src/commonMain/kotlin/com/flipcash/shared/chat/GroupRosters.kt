@@ -158,9 +158,11 @@ class GroupRosters @Inject constructor(
     }
 
     /**
-     * Applies changes to a roster already loaded: a partial one would read as complete. A chat with
-     * no slot is ignored. One whose first read is in flight is not edited (it holds no list), but
-     * the read is overtaken so its pages, which may predate the change, are never stored.
+     * Applies changes to a roster already loaded: a partial one would read as complete. A chat not
+     * loaded yet is not edited (it holds no list) and asks for no read, but it keeps the highest
+     * version the changes named until [clear], so a first read older than that is refused. One whose
+     * first read is in flight is overtaken as well, so its pages, which may predate the change, are
+     * never stored.
      *
      * Changes are taken oldest version first, and one whose version is not above the highest seen
      * for the chat is dropped whole: it changes no member, does not unconfirm the chat and does not
@@ -178,9 +180,11 @@ class GroupRosters @Inject constructor(
         var reread = false
         update { all ->
             reread = false
-            // A chat nobody asked for has no slot: nothing to keep right, and none is made. A chat
-            // whose first read is still running has one, so the change overtakes that read too.
-            val slot = all[chatId] ?: return@update all
+            // A chat nobody has read yet gets a slot that holds only the version: no list, nothing
+            // to draw or prove, and no read is asked for. It is there so a later first read, or a
+            // delayed change, is judged against what this chat has already shown. A chat whose
+            // first read is still running has a slot, so the change overtakes that read too.
+            val slot = all[chatId] ?: Slot()
             var members = slot.members
             var version = slot.version
             var confirmed = slot.confirmed
