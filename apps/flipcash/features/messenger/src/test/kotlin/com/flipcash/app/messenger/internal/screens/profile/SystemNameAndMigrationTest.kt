@@ -20,6 +20,8 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import java.io.File
 
 /**
  * Review corrections to the group tray: a tapped name in a system line, a saved back stack from the
@@ -138,5 +140,21 @@ class SystemNameAndMigrationTest {
         val step = mentionStep(cachedMention, inGroup = true, viewerId = viewer, counterpart = null)
         assertIs<ChatStep.GroupAvatarTray>(step)
         assertEquals(ProfileOrigin.Chat, step.origin)
+    }
+
+    private fun source(path: String) = File("src/main/kotlin/com/flipcash/app/messenger/$path").readText()
+
+    @Test
+    fun `the pending DM composer hands its roster proof and the viewer to the start`() {
+        val vm = source("internal/request/PendingDmViewModel.kt")
+        assertTrue("ConfirmedRosterProof(groupRosters)" in vm)
+        assertTrue("start.start(starter, proof, userManager.accountId)" in vm)
+    }
+
+    @Test
+    fun `a tapped system name goes through the tray step and a mention reads the live counterpart`() {
+        val screen = source("internal/screens/MessengerScreen.kt")
+        assertTrue("systemUserStep(" in screen)
+        assertTrue("counterpart = (live.participant as? ChatParticipant.TipUser)?.userId" in screen)
     }
 }
