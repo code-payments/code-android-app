@@ -160,7 +160,7 @@ class GroupMoneyShellSpecTest {
     fun `the profile avatar opens You`() {
         setWallet(money = true)
         composeRule.onNodeWithTag("money_profile").performClick()
-        assertEquals(WalletViewModel.Event.OpenScreen(AppRoute.Tabs.Menu), events.last())
+        assertEquals(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile), events.last())
     }
 
     @Test

@@ -19,6 +19,7 @@ import com.flipcash.app.core.extensions.navigateAll
 import com.flipcash.app.messenger.internal.screens.profile.ChatProfileViewModel
 import com.flipcash.app.messenger.internal.screens.profile.PersonProfileScreen
 import com.flipcash.app.messenger.internal.screens.profile.ProfileViewModel
+import com.getcode.navigation.core.CodeNavigator
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
@@ -60,8 +61,8 @@ fun ProfileScreen(address: ProfileAddress, origin: ProfileOrigin = ProfileOrigin
                 when (event) {
                     // The failure is on the bottom bar already; there's nothing here to show.
                     ProfileViewModel.Event.Unavailable -> navigator.pop()
-                    // Where the router sends a self-link it can recognise. See AppRouter.profile.
-                    else -> navigator.navigateAll(listOf(AppRoute.Tabs.Menu))
+                    // Your own profile is You, as the router sends a self-link it can recognise.
+                    else -> navigator.replaceWithOwnProfile()
                 }
             }
     }
@@ -117,3 +118,11 @@ fun ProfileScreen(address: ProfileAddress, origin: ProfileOrigin = ProfileOrigin
         )
     }
 }
+
+/**
+ * Swaps a profile lookup that turned out to be the viewer's own for You ([AppRoute.Menu.OwnProfile]).
+ * Replacing rather than pushing keeps Back on what opened the lookup (a chat, a tab), and keeps the
+ * lookup from running again and pushing You a second time. With nothing under it, You's Back closes
+ * to the last bar tab.
+ */
+fun CodeNavigator.replaceWithOwnProfile() = replace(AppRoute.Menu.OwnProfile)

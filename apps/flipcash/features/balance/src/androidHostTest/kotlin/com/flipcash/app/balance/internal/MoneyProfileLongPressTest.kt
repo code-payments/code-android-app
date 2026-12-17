@@ -84,7 +84,7 @@ class MoneyProfileLongPressTest {
 
         composeRule.onNodeWithTag("money_profile").performClick()
 
-        assertEquals(listOf<WalletViewModel.Event>(WalletViewModel.Event.OpenScreen(AppRoute.Tabs.Menu)), events)
+        assertEquals(listOf<WalletViewModel.Event>(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile)), events)
         assertEquals(emptyList(), haptics)
     }
 
@@ -94,7 +94,7 @@ class MoneyProfileLongPressTest {
 
         composeRule.onNodeWithTag("money_profile").performClick()
 
-        assertEquals(listOf<WalletViewModel.Event>(WalletViewModel.Event.OpenScreen(AppRoute.Tabs.Menu)), events)
+        assertEquals(listOf<WalletViewModel.Event>(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile)), events)
         assertEquals(0, longClicks)
         assertEquals(emptyList(), haptics)
     }
