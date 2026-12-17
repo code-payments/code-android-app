@@ -211,9 +211,10 @@ sealed interface ChatStep : FlowStep, Parcelable {
 
     /**
      * Node 16177:2162 — the tray a group transcript's avatar tap opens, in place of [MemberSheet]
-     * for that tap only. The member's face, name and handle, Message and View Profile, and a ⋯
-     * with Report, or a host's Restrict, Lift Restriction and Remove from Group. Every other way
-     * to a member (a mention, the Members list, the member grids) still opens [MemberSheet].
+     * for that tap only. The member's face, name and handle, Message as the only capsule, and a ⋯
+     * with Report, or a host's Restrict, Lift Restriction and Remove from Group. It has no route
+     * to the full profile and no Block. Every other way to a member (a mention, the Members list,
+     * the member grids) still opens [MemberSheet].
      */
     @Parcelize
     @Serializable
