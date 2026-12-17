@@ -119,14 +119,31 @@ class MoneyProfileLongPressTest {
 
         val avatar = composeRule.onNodeWithTag("money_profile")
         avatar.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-        composeRule.onNodeWithText("AB", useUnmergedTree = true)
-            .assertWidthIsEqualTo(36.dp).assertHeightIsEqualTo(36.dp)
+        val initials = composeRule.onNodeWithText("AB", useUnmergedTree = true)
+        initials.assertWidthIsEqualTo(36.dp).assertHeightIsEqualTo(36.dp)
         composeRule.onAllNodes(hasClickAction(), useUnmergedTree = true).assertCountEquals(1)
+
+        val avatarNode = avatar.fetchSemanticsNode()
+        val targetCenter = avatarNode.boundsInRoot.center
+        val initialsCenter = initials.fetchSemanticsNode().boundsInRoot.center
+        assertEquals(targetCenter.x, initialsCenter.x, 0.5f, "initials center x")
+        assertEquals(targetCenter.y, initialsCenter.y, 0.5f, "initials center y")
 
         // The target sits directly in the full-width bar. The old badge overlay wrapped
         // it in another target-sized box even when the badge slot drew nothing.
-        val target = avatar.fetchSemanticsNode().layoutInfo
+        val target = avatarNode.layoutInfo
         assertTrue(requireNotNull(target.parentInfo).width > target.width)
+    }
+
+    @Test
+    fun `gate closed - accessible long click does nothing`() {
+        setBar(onProfileLongClick = null)
+
+        composeRule.onNodeWithTag("money_profile").performSemanticsAction(SemanticsActions.OnLongClick)
+
+        assertEquals(0, longClicks)
+        assertEquals(emptyList(), haptics)
+        assertEquals(emptyList(), events)
     }
 
     @Test
