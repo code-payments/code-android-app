@@ -107,7 +107,7 @@ class GroupAvatarTrayTest {
     private fun chatMember(id: ID) = ChatMember(id, UserProfile.Empty.copy(userId = id), emptyList())
 
     private fun inputs(
-        bound: Boolean = true,
+        lookup: TrayMemberLookup? = null,
         blocked: Boolean = false,
         dm: ChatId? = null,
         private: Boolean = true,
@@ -119,10 +119,11 @@ class GroupAvatarTrayTest {
     ) = TrayCtaInputs(
         viewerId = viewerId,
         memberId = member,
-        profileBound = bound,
-        isBlocked = blocked,
-        dmExists = dm != null,
-        dmChatId = dm,
+        lookup = lookup ?: TrayMemberLookup(
+            memberId = member,
+            blocked = blocked,
+            dm = if (dm != null) TrayDm.Exists(dm) else TrayDm.None,
+        ),
         groupChatId = groupChatId,
         isPrivate = private,
         viewerIsMember = viewerIsMember,
@@ -189,16 +190,45 @@ class GroupAvatarTrayTest {
     }
 
     @Test
-    fun `an unknown block or DM answer is View Profile until the profile holds this member`() {
-        assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(bound = false, dm = dmId)))
-        assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(bound = false)))
+    fun `an unknown block answer is View Profile, whatever else is known`() {
+        val unknownBlock = TrayMemberLookup(member, blocked = null, dm = TrayDm.Exists(dmId))
+        assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(lookup = unknownBlock)))
+        assertEquals(
+            TrayCta.ViewProfile,
+            resolveTrayCta(inputs(lookup = unknownBlock.copy(dm = TrayDm.None))),
+        )
+        assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(lookup = TrayMemberLookup.unknown(member))))
     }
 
     @Test
-    fun `the profile is bound only to the member it holds`() {
-        assertTrue(profileBoundTo(sam, member))
-        assertFalse(profileBoundTo(sam, listOf(4)))
-        assertFalse(profileBoundTo(null, member))
+    fun `an unknown DM answer is View Profile, not the composer or an open DM`() {
+        // Not blocked, but whether a DM exists is not read yet: the composer would be wrong if one does.
+        val unknownDm = TrayMemberLookup(member, blocked = false, dm = TrayDm.Unknown)
+        assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(lookup = unknownDm)))
+    }
+
+    @Test
+    fun `answers read for another member are never this member's`() {
+        val other: ID = listOf(4)
+        val theirs = TrayMemberLookup(other, blocked = false, dm = TrayDm.Exists(dmId))
+        assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(lookup = theirs)))
+        assertEquals(
+            TrayCta.ViewProfile,
+            resolveTrayCta(inputs(lookup = theirs.copy(dm = TrayDm.None))),
+        )
+    }
+
+    @Test
+    fun `T27 a block that lands after the first draw turns Message into View Profile`() {
+        // Drawn as the composer, then the block arrives.
+        assertEquals(TrayCta.StartDm(chatId), resolveTrayCta(inputs(blocked = false)))
+        assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(blocked = true)))
+    }
+
+    @Test
+    fun `T28 a DM that lands after the first draw turns the composer into that DM`() {
+        assertEquals(TrayCta.StartDm(chatId), resolveTrayCta(inputs()))
+        assertEquals(TrayCta.OpenDm(dmId), resolveTrayCta(inputs(dm = dmId)))
     }
 
     // -- the routes (D2) --
@@ -228,7 +258,7 @@ class GroupAvatarTrayTest {
 
     private fun run(
         tapped: TrayCta,
-        live: TrayCta,
+        live: () -> TrayCta,
         held: Boolean = false,
         pushed: MutableList<NavKey> = mutableListOf(),
     ): Triple<Boolean, MutableList<NavKey>, (() -> Unit)?> {
@@ -246,7 +276,7 @@ class GroupAvatarTrayTest {
 
     @Test
     fun `a tap pushes the live route only after the dismissal`() {
-        val (held, pushed, afterDismiss) = run(tapped = TrayCta.ViewProfile, live = TrayCta.ViewProfile)
+        val (held, pushed, afterDismiss) = run(tapped = TrayCta.ViewProfile, live = { TrayCta.ViewProfile })
         assertTrue(held)
         assertEquals(emptyList<NavKey>(), pushed)
         afterDismiss!!.invoke()
@@ -256,19 +286,19 @@ class GroupAvatarTrayTest {
     @Test
     fun `T25 a Message that is no longer Message opens nothing`() {
         // blocked by the tap
-        val blocked = run(tapped = TrayCta.OpenDm(dmId), live = TrayCta.ViewProfile)
+        val blocked = run(tapped = TrayCta.OpenDm(dmId), live = { TrayCta.ViewProfile })
         assertFalse(blocked.first)
         assertNull(blocked.third)
         assertEquals(emptyList<NavKey>(), blocked.second)
         // no DM, and membership no longer confirmed
-        val lost = run(tapped = TrayCta.StartDm(chatId), live = TrayCta.ViewProfile)
+        val lost = run(tapped = TrayCta.StartDm(chatId), live = { TrayCta.ViewProfile })
         assertFalse(lost.first)
         assertNull(lost.third)
     }
 
     @Test
     fun `a View Profile that has become Message opens nothing, and the new label is drawn`() {
-        val result = run(tapped = TrayCta.ViewProfile, live = TrayCta.OpenDm(dmId))
+        val result = run(tapped = TrayCta.ViewProfile, live = { TrayCta.OpenDm(dmId) })
         assertFalse(result.first)
         assertNull(result.third)
     }
@@ -276,7 +306,7 @@ class GroupAvatarTrayTest {
     @Test
     fun `a Message tap runs the live Message route, not the stale one`() {
         // The label held, the target changed from the DM that existed to the composer.
-        val (held, pushed, afterDismiss) = run(tapped = TrayCta.OpenDm(dmId), live = TrayCta.StartDm(chatId))
+        val (held, pushed, afterDismiss) = run(tapped = TrayCta.OpenDm(dmId), live = { TrayCta.StartDm(chatId) })
         assertTrue(held)
         afterDismiss!!.invoke()
         assertEquals(
@@ -286,8 +316,40 @@ class GroupAvatarTrayTest {
     }
 
     @Test
+    fun `T29 a block that lands between the tap and the dismissal opens nothing`() {
+        var blocked = false
+        val live = { if (blocked) TrayCta.ViewProfile else TrayCta.StartDm(chatId) }
+        val (held, pushed, afterDismiss) = run(tapped = TrayCta.StartDm(chatId), live = live)
+        assertTrue(held)
+        assertEquals(emptyList<NavKey>(), pushed)
+        blocked = true // during the dismiss animation
+        afterDismiss!!.invoke()
+        assertEquals(emptyList<NavKey>(), pushed)
+    }
+
+    @Test
+    fun `T30 a DM that lands between the tap and the dismissal opens that DM, not the composer`() {
+        var dmLanded = false
+        val live = { if (dmLanded) TrayCta.OpenDm(dmId) else TrayCta.StartDm(chatId) }
+        val (_, pushed, afterDismiss) = run(tapped = TrayCta.StartDm(chatId), live = live)
+        dmLanded = true
+        afterDismiss!!.invoke()
+        assertEquals(listOf<NavKey>(AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(dmId))), pushed)
+    }
+
+    @Test
+    fun `T31 a View Profile that becomes Message by the dismissal opens nothing`() {
+        var ready = false
+        val live = { if (ready) TrayCta.StartDm(chatId) else TrayCta.ViewProfile }
+        val (_, pushed, afterDismiss) = run(tapped = TrayCta.ViewProfile, live = live)
+        ready = true
+        afterDismiss!!.invoke()
+        assertEquals(emptyList<NavKey>(), pushed)
+    }
+
+    @Test
     fun `a second tap before the dismissal holds nothing more`() {
-        val second = run(tapped = TrayCta.ViewProfile, live = TrayCta.ViewProfile, held = true)
+        val second = run(tapped = TrayCta.ViewProfile, live = { TrayCta.ViewProfile }, held = true)
         assertTrue(second.first)
         assertNull(second.third)
         assertEquals(emptyList<NavKey>(), second.second)
@@ -536,8 +598,12 @@ class GroupAvatarTrayTest {
     @Test
     fun `the tray's tap resolves again from live state`() {
         val tray = source("internal/screens/profile/GroupAvatarTray.kt")
-        assertTrue("live = ctaNow()" in tray)
-        assertTrue("profileViewModel.stateFlow.value" in tray)
+        assertTrue("live = ::ctaNow" in tray)
+        assertTrue("lookupHolder.value" in tray)
+        // Block and DM answers come from the tray's own recipient-keyed lookup, never from the
+        // profile view model's state, which starts a new member at "not blocked, no DM".
+        assertFalse("profileViewModel.stateFlow" in tray)
+        assertFalse("profileState" in tray)
     }
 
     @Test

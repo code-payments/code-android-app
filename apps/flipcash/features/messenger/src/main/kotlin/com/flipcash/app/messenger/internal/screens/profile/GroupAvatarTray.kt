@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -117,11 +118,8 @@ internal sealed interface TrayCta {
 internal data class TrayCtaInputs(
     val viewerId: ID?,
     val memberId: ID,
-    /** The shared profile view model holds this member, so its block and DM answers are theirs. */
-    val profileBound: Boolean,
-    val isBlocked: Boolean,
-    val dmExists: Boolean,
-    val dmChatId: ChatId?,
+    /** The block and DM answers read for this member; see [TrayMemberLookup]. */
+    val lookup: TrayMemberLookup,
     val groupChatId: ChatId?,
     val isPrivate: Boolean,
     /** Explicit: the group says the viewer is still a member. */
@@ -138,21 +136,18 @@ internal data class TrayCtaInputs(
  */
 internal fun resolveTrayCta(inputs: TrayCtaInputs): TrayCta = with(inputs) {
     when {
-        // Unknown until the profile view model holds this member: not Message.
-        !profileBound -> TrayCta.ViewProfile
         viewerId == null || viewerId == memberId -> TrayCta.ViewProfile
-        isBlocked -> TrayCta.ViewProfile
-        dmExists && dmChatId != null -> TrayCta.OpenDm(dmChatId)
+        // An answer read for anyone else, or not read yet, is unknown: not Message.
+        lookup.memberId != memberId -> TrayCta.ViewProfile
+        lookup.blocked != false -> TrayCta.ViewProfile
+        lookup.dm is TrayDm.Unknown -> TrayCta.ViewProfile
+        lookup.dm is TrayDm.Exists -> TrayCta.OpenDm(lookup.dm.chatId)
         isPrivate && viewerIsMember && groupChatId != null &&
             membershipCheck(isPrivate, roster, rosterFailed, memberId) == MembershipCheck.Confirmed &&
             roster?.any { it.userId == viewerId } == true -> TrayCta.StartDm(groupChatId)
         else -> TrayCta.ViewProfile
     }
 }
-
-/** Whether the shared profile view model holds [member], the tray's person, rather than another. */
-internal fun profileBoundTo(participant: ChatParticipant?, member: ID): Boolean =
-    (participant as? ChatParticipant.TipUser)?.userId == member
 
 /**
  * The route [cta] opens for [participant]. The pending-DM composer is built here, not through
@@ -176,23 +171,28 @@ internal fun trayCtaRoute(
 }
 
 /**
- * The capsule, run the way the tray runs it: [live] is read again now, for the member the tray was
- * opened for. If it no longer carries the label that was tapped nothing opens (the tray stays and
- * redraws with the new label); otherwise [afterDismiss] holds the push until the tray is gone.
- * One follow-up is held at a time: once [held], a second tap does nothing. Returns whether a
- * follow-up is held now.
+ * The capsule, run the way the tray runs it. [live] reads the capsule from the state at that
+ * moment, for the member the tray was opened for, and is read twice: on the tap, and again when
+ * [afterDismiss] runs, after the tray's dismiss animation, because a block or a DM can land in
+ * between. If either read no longer carries the label that was tapped nothing opens (the tray
+ * stays and redraws with the new label, or has gone and the viewer taps again); otherwise the push
+ * takes the route of the dispatch-time read. One follow-up is held at a time: once [held], a second
+ * tap does nothing. Returns whether a follow-up is held now.
  */
 internal fun runTrayCta(
     held: Boolean,
     tapped: TrayCta,
-    live: TrayCta,
+    live: () -> TrayCta,
     route: (TrayCta) -> NavKey,
     afterDismiss: (() -> Unit) -> Unit,
     push: (NavKey) -> Unit,
 ): Boolean {
     if (held) return true
-    if (live.isMessage != tapped.isMessage) return false
-    afterDismiss { push(route(live)) }
+    if (live().isMessage != tapped.isMessage) return false
+    afterDismiss {
+        val atDispatch = live()
+        if (atDispatch.isMessage == tapped.isMessage) push(route(atDispatch))
+    }
     return true
 }
 
@@ -511,8 +511,8 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
     val chatViewModel = flowSharedViewModel<ChatViewModel>()
     val moderation = flowSharedViewModel<MemberModerationViewModel>()
     val profileViewModel = flowSharedViewModel<ChatProfileViewModel>()
+    val lookupViewModel = flowSharedViewModel<TrayLookupViewModel>()
     val state by chatViewModel.stateFlow.collectAsStateWithLifecycle()
-    val profileState by profileViewModel.stateFlow.collectAsStateWithLifecycle()
     val restrictions by moderation.restrictions.collectAsStateWithLifecycle()
     val rosters by moderation.rosters.collectAsStateWithLifecycle()
     val rosterFailed by moderation.rosterFailed.collectAsStateWithLifecycle()
@@ -530,6 +530,16 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
     LaunchedEffect(profileViewModel, participant, origin) {
         profileViewModel.dispatchEvent(ChatProfileViewModel.Event.OnParticipantSet(participant, origin = origin))
     }
+
+    // Block and DM answers read for this member alone, unknown until each source has emitted. A
+    // different member gets a new holder, so nothing read for the last one carries over.
+    val lookupHolder = remember(participant.userId) {
+        MutableStateFlow(TrayMemberLookup.unknown(participant.userId))
+    }
+    LaunchedEffect(lookupViewModel, participant.userId) {
+        lookupViewModel.lookup(participant.userId).collect { lookupHolder.value = it }
+    }
+    val lookup by lookupHolder.collectAsStateWithLifecycle()
 
     val grants = state.viewerState?.permissions?.moderation
     val silence = restrictions[participant.userId]
@@ -574,20 +584,17 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
     }
     val name = participant.name ?: stringResource(R.string.title_unnamedUser)
     // The capsule from the state now, for this member: drawn from the last composition, and read
-    // again by a tap so a stale label never takes the wrong route.
+    // again by the tap and by the push after the dismissal, so a stale label never takes the wrong
+    // route.
     fun ctaNow(): TrayCta {
         val current = chatViewModel.stateFlow.value
         val currentGroup = current.subject as? ChatSubject.Group
         val currentChatId = current.chatId
-        val profile = profileViewModel.stateFlow.value
         return resolveTrayCta(
             TrayCtaInputs(
                 viewerId = viewerId,
                 memberId = participant.userId,
-                profileBound = profileBoundTo(profile.participant, participant.userId),
-                isBlocked = profile.isBlocked,
-                dmExists = profile.dmExists,
-                dmChatId = profile.dmChatId,
+                lookup = lookupHolder.value,
                 groupChatId = currentChatId,
                 isPrivate = currentGroup?.isPrivate == true,
                 viewerIsMember = currentGroup?.isMember == true,
@@ -600,10 +607,7 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
         TrayCtaInputs(
             viewerId = viewerId,
             memberId = participant.userId,
-            profileBound = profileBoundTo(profileState.participant, participant.userId),
-            isBlocked = profileState.isBlocked,
-            dmExists = profileState.dmExists,
-            dmChatId = profileState.dmChatId,
+            lookup = lookup,
             groupChatId = chatId,
             isPrivate = group?.isPrivate == true,
             viewerIsMember = group?.isMember == true,
@@ -629,7 +633,7 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
             ctaHeld = runTrayCta(
                 held = ctaHeld,
                 tapped = cta,
-                live = ctaNow(),
+                live = ::ctaNow,
                 route = { trayCtaRoute(it, participant, origin, name) },
                 afterDismiss = { navigator.pendingSheetDismiss = it },
                 push = navigator::push,
