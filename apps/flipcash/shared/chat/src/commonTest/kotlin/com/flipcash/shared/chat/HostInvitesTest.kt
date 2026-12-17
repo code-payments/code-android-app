@@ -461,13 +461,13 @@ class HostInvitesTest {
         assertTrue(subject.refreshAccess(chatId).getOrThrow())
         assertEquals(true, subject.access.value[chatId]?.allowed)
 
-        subject.revokeAccess(chatId)
+        subject.revokeAccess(chatId, viewerVersion = 0)
         assertEquals(false, subject.access.value[chatId]?.allowed)
     }
 
     @Test
     fun `a failed refreshAccess leaves what was known`() = runTest {
-        subject.revokeAccess(chatId)
+        subject.revokeAccess(chatId, viewerVersion = 0)
         coEvery { chatController.getChat(chatId, any()) } returns Result.failure(IOException("offline"))
 
         assertTrue(subject.refreshAccess(chatId).isFailure)
@@ -558,11 +558,66 @@ class HostInvitesTest {
         val inFlight = async { subject.refreshAccess(chatId) }
         runCurrent()
 
-        subject.revokeAccess(chatId)
+        subject.revokeAccess(chatId, viewerVersion = 5)
         calls[0].complete(Result.success(chat(canInvite = true, version = 5)))
 
         assertFalse(inFlight.await().getOrThrow())
         assertEquals(InviteAccess(allowed = false, version = 5), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a refused call with no answer held stands at the viewer state it was refused under`() = runTest {
+        // Nothing was asked before the refusal; the chat's stored viewer state grants at 5.
+        subject.revokeAccess(chatId, viewerVersion = 5)
+
+        assertEquals(InviteAccess(allowed = false, version = 5), subject.access.value[chatId])
+        assertEquals(
+            InviteVerdict.Denied,
+            subject.access.value[chatId].verdict(viewerVersion = 5, viewerCanInvite = true),
+        )
+    }
+
+    @Test
+    fun `a refused call outlasts every yes asked for before it`() = runTest {
+        val calls = heldGetChats()
+        val sameState = async { subject.refreshAccess(chatId) }
+        val newerState = async { subject.refreshAccess(chatId) }
+        runCurrent()
+
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        calls[0].complete(Result.success(chat(canInvite = true, version = 5)))
+        calls[1].complete(Result.success(chat(canInvite = true, version = 6)))
+
+        assertFalse(sameState.await().getOrThrow())
+        assertFalse(newerState.await().getOrThrow())
+        assertEquals(InviteAccess(allowed = false, version = 5), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a newer no asked for before a refused call still lands`() = runTest {
+        val calls = heldGetChats()
+        val inFlight = async { subject.refreshAccess(chatId) }
+        runCurrent()
+
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        calls[0].complete(Result.success(chat(canInvite = false, version = 6)))
+
+        assertFalse(inFlight.await().getOrThrow())
+        assertEquals(InviteAccess(allowed = false, version = 6), subject.access.value[chatId])
+    }
+
+    @Test
+    fun `a request made after a refused call can grant again`() = runTest {
+        subject.revokeAccess(chatId, viewerVersion = 5)
+        // The chat's state moved on and grants: nothing is known until the server is asked.
+        assertEquals(
+            InviteVerdict.Unknown,
+            subject.access.value[chatId].verdict(viewerVersion = 7, viewerCanInvite = true),
+        )
+        coEvery { chatController.getChat(chatId, any()) } returns Result.success(chat(canInvite = true, version = 7))
+
+        assertTrue(subject.refreshAccess(chatId).getOrThrow())
+        assertEquals(InviteAccess(allowed = true, version = 7), subject.access.value[chatId])
     }
 
     @Test
@@ -600,8 +655,12 @@ class HostInvitesTest {
         assertEquals(InviteVerdict.Denied, yes.verdict(viewerVersion = 6, viewerCanInvite = false))
         // A newer state that grants over an old no is a reason to ask, not a yes.
         assertEquals(InviteVerdict.Unknown, no.verdict(viewerVersion = 6, viewerCanInvite = true))
-        // An answer with no version cannot be placed before the state, so its yes stands.
-        assertEquals(InviteVerdict.Granted, InviteAccess(allowed = true).verdict(viewerVersion = 6, viewerCanInvite = false))
+        // A yes with no version is older than any state that has one, so that state's no ends it too.
+        assertEquals(InviteVerdict.Denied, InviteAccess(allowed = true).verdict(viewerVersion = 6, viewerCanInvite = false))
+        assertEquals(InviteVerdict.Denied, InviteAccess(allowed = true).verdict(viewerVersion = 1, viewerCanInvite = false))
+        // It still stands for a state with no version of its own, and where the newer state agrees.
+        assertEquals(InviteVerdict.Granted, InviteAccess(allowed = true).verdict(viewerVersion = 0, viewerCanInvite = false))
+        assertEquals(InviteVerdict.Granted, InviteAccess(allowed = true).verdict(viewerVersion = 6, viewerCanInvite = true))
     }
 
     @Test

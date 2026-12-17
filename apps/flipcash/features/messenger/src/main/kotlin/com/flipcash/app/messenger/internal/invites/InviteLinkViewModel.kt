@@ -109,16 +109,28 @@ internal class InviteLinkViewModel @Inject constructor(
     private var specific: String? = null
     private var job: Job? = null
 
+    private val watch = InviteAccessWatch(hostInvites, viewModelScope)
+    private var lost = false
+
+    init {
+        // The permission was taken away with the sheet up: the link goes with it.
+        viewModelScope.launch { watch.lost.collect { lose() } }
+    }
+
     /**
      * Hands the link showing to the group card about to open, in memory (the card's route is
      * saved). False while there is no link yet, so the sheet opens no card.
      */
     fun handOverCard(): Boolean {
+        if (revoked()) return false
         val chatId = chatId ?: return false
         val link = _state.value.link as? InviteLinkState.Ready ?: return false
         cardLinks.put(chatId, GroupCardLinks.Link(link.url, isInvite = true, expiresAt = link.expiresAt))
         return true
     }
+
+    /** The viewer's permission state as the chat holds it now, so a change under the sheet is seen. */
+    fun onViewer(key: InviteAccessKey?) = watch.bind(key)
 
     /** Whether the viewer at [key] is known to have lost `can_invite`, read as this sheet hands on to Manage Invites. */
     fun isDenied(key: InviteAccessKey?): Boolean = key.verdict(hostInvites.access.value) == InviteVerdict.Denied
@@ -128,6 +140,8 @@ internal class InviteLinkViewModel @Inject constructor(
      * one. Opening on what is already showing does nothing; a different invite reloads.
      */
     fun open(chatId: ChatId, inviteIdHex: String?) {
+        // A link already in memory is not shown to a viewer known to have lost the permission.
+        if (revoked()) return
         if (this.chatId == chatId && specific == inviteIdHex) return
         this.chatId = chatId
         specific = inviteIdHex
@@ -148,8 +162,8 @@ internal class InviteLinkViewModel @Inject constructor(
         loaded.exceptionOrNull()?.let { error ->
             if (error.isLostInviteAccess()) {
                 // The viewer is no longer allowed to invite: back to the profile, as Manage Invites does.
-                hostInvites.revokeAccess(chatId)
-                _effects.send(Effect.Close)
+                watch.refused(chatId)
+                lose()
                 return
             }
         }
@@ -223,8 +237,29 @@ internal class InviteLinkViewModel @Inject constructor(
     // The tiles are disabled until the link is ready, so a tap that gets here without one is a
     // stale gesture; it has nothing to act on.
     private fun act(action: Action) {
+        // Asked again at the tap: the link may be one held from before the permission went.
+        if (revoked()) return
         val link = _state.value.link as? InviteLinkState.Ready ?: return
         perform(action, link.url)
+    }
+
+    /** Drops the link and closes the sheet once, whether a call was refused or the viewer's state changed under it. */
+    private fun lose() {
+        if (lost) return
+        lost = true
+        job?.cancel()
+        _state.update { it.copy(link = InviteLinkState.None) }
+        _effects.trySend(Effect.Close)
+    }
+
+    /**
+     * True, with the sheet closing, when the viewer is known to have lost `can_invite`. A sheet
+     * that has lost its link stays refused: the `DENIED` that took it may be all that is known.
+     */
+    private fun revoked(): Boolean {
+        if (!lost && !watch.denied) return false
+        lose()
+        return true
     }
 
     private fun perform(action: Action, url: String) {

@@ -63,6 +63,9 @@ internal class ManageInvitesViewModel @Inject constructor(
     private val watch = InviteAccessWatch(hostInvites, viewModelScope)
     private var left = false
 
+    /** The revoke confirmation this list put up, to take down with it. */
+    private var confirmation: Long? = null
+
     init {
         // The permission was taken away with the list up: back to the profile, as a `DENIED` does.
         viewModelScope.launch { watch.lost.collect { leave() } }
@@ -70,6 +73,12 @@ internal class ManageInvitesViewModel @Inject constructor(
 
     /** The viewer's permission state as the chat holds it now, so a change under the screen is seen. */
     fun onViewer(key: InviteAccessKey?) = watch.bind(key)
+
+    /**
+     * Whether the viewer may still act on the list, read as a row's sheet or the new link sheet
+     * hands its pick back. False, with the screen going back, once `can_invite` is known lost.
+     */
+    fun mayAct(): Boolean = !revoked()
 
     fun open(chatId: ChatId) {
         if (this.chatId == chatId) return
@@ -97,7 +106,9 @@ internal class ManageInvitesViewModel @Inject constructor(
     /** Asks first, because revoking cannot be undone (frame 2c). */
     fun confirmRevoke(invite: HostInvite) {
         if (revoked()) return
+        val up = BottomBarManager.messages.value.mapTo(mutableSetOf()) { it.id }
         showRevokeInviteLink(resources) { revoke(invite) }
+        confirmation = BottomBarManager.messages.value.lastOrNull { it.id !in up }?.id
     }
 
     private fun revoke(invite: HostInvite) {
@@ -163,7 +174,7 @@ internal class ManageInvitesViewModel @Inject constructor(
     }
 
     private fun lostAccess(chatId: ChatId) {
-        hostInvites.revokeAccess(chatId)
+        watch.refused(chatId)
         leave()
     }
 
@@ -171,12 +182,16 @@ internal class ManageInvitesViewModel @Inject constructor(
     private fun leave() {
         if (left) return
         left = true
+        confirmation?.let(BottomBarManager::setMessageShown)
         _effects.trySend(Effect.LostAccess)
     }
 
-    /** True, with the screen going back, when the viewer is known to have lost `can_invite`. */
+    /**
+     * True, with the screen going back, when the viewer is known to have lost `can_invite`. A
+     * screen that has left stays refused: the `DENIED` that sent it back may be all that is known.
+     */
     private fun revoked(): Boolean {
-        if (!watch.denied) return false
+        if (!left && !watch.denied) return false
         leave()
         return true
     }

@@ -114,7 +114,7 @@ internal class InviteHostSheetViewModel @Inject constructor(
     private suspend fun refresh(chatId: ChatId) {
         val loaded = hostInvites.load(chatId)
         if (loaded.exceptionOrNull()?.isLostInviteAccess() == true) {
-            hostInvites.revokeAccess(chatId)
+            watch.refused(chatId)
             close()
             return
         }
@@ -171,7 +171,7 @@ internal class InviteHostSheetViewModel @Inject constructor(
         loaded.exceptionOrNull()?.let { error ->
             _state.update { it.copy(invite = InviteLinkState.None) }
             if (error.isLostInviteAccess()) {
-                hostInvites.revokeAccess(chatId)
+                watch.refused(chatId)
                 close()
             } else {
                 showInviteLinksNotLoaded(resources)
@@ -213,9 +213,12 @@ internal class InviteHostSheetViewModel @Inject constructor(
         _effects.trySend(Effect.Close)
     }
 
-    /** True, with the sheet closing, when the viewer is known to have lost `can_invite`. */
+    /**
+     * True, with the sheet closing, when the viewer is known to have lost `can_invite`. A sheet
+     * that has closed stays refused: the `DENIED` that closed it may be all that is known.
+     */
     private fun revoked(): Boolean {
-        if (!watch.denied) return false
+        if (!closed && !watch.denied) return false
         close()
         return true
     }

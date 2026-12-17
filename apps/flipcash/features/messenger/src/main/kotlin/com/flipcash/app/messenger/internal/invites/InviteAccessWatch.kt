@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.invites
 
+import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.HostInvites
 import com.flipcash.shared.chat.InviteVerdict
 import kotlinx.coroutines.CoroutineScope
@@ -43,5 +44,13 @@ internal class InviteAccessWatch(
         if (key != null && key.verdict(hostInvites.access.value) == InviteVerdict.Unknown) {
             scope.launch { hostInvites.refreshAccess(key.chatId) }
         }
+    }
+
+    /**
+     * Records the server's `DENIED` for [chatId] against the viewer state bound here, so a grant
+     * stored at that version does not outlast the refusal.
+     */
+    fun refused(chatId: ChatId) {
+        hostInvites.revokeAccess(chatId, viewer.value?.takeIf { it.chatId == chatId }?.revision ?: 0)
     }
 }

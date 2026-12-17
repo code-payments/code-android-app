@@ -173,7 +173,7 @@ class InviteRevisionTest {
         assertTrue(subject.mayShareInviteLink(chatId, manager))
 
         // A call was refused at this state.
-        hostInvites.revokeAccess(chatId)
+        hostInvites.revokeAccess(chatId, viewerVersion = 5)
         assertFalse(subject.mayShareInviteLink(chatId, manager))
         // A newer state that grants is tried again; the server still has the last word.
         assertTrue(subject.mayShareInviteLink(chatId, viewer(version = 7, canInvite = true)))
@@ -225,9 +225,69 @@ class InviteRevisionTest {
         assertEquals(0, lost)
 
         // Another screen's call came back `DENIED`.
-        hostInvites.revokeAccess(chatId)
+        hostInvites.revokeAccess(chatId, viewerVersion = 5)
 
         assertTrue(watch.denied)
         assertEquals(1, lost)
+    }
+
+    @Test
+    fun `a refused call with nothing asked yet ends the invite link at the stored grant`() {
+        val manager = viewer(version = 5, canInvite = true)
+        assertTrue("nothing asked yet", subject.mayShareInviteLink(chatId, manager))
+
+        // The list came back `DENIED` under a screen holding this state.
+        hostInvites.revokeAccess(chatId, viewerVersion = 5)
+
+        assertFalse(subject.mayShareInviteLink(chatId, manager))
+        assertFalse(subject.grantsNow(chatState(version = 5, canInvite = true)))
+        // A newer state that grants is tried again; the server still has the last word.
+        assertTrue(subject.mayShareInviteLink(chatId, viewer(version = 7, canInvite = true)))
+        serverSays(version = 7, canInvite = true)
+        subject.refresh(chatId)
+        assertTrue(subject.grantsNow(chatState(version = 7, canInvite = true)))
+    }
+
+    @Test
+    fun `a screen's refused call outlasts a yes still on its way`() = runTest(UnconfinedTestDispatcher()) {
+        val calls = heldGetChats()
+        val watch = InviteAccessWatch(hostInvites, backgroundScope)
+        var lost = 0
+        backgroundScope.launch { watch.lost.collect { lost++ } }
+        // Nothing held for this state: binding asks, and the answer is still out.
+        watch.bind(chatState(version = 5, canInvite = true).inviteAccessKey())
+        assertEquals(1, calls.size)
+
+        // The screen's own call came back `DENIED` first.
+        watch.refused(chatId)
+        assertTrue(watch.denied)
+        calls[0].complete(Result.success(chat(version = 5, canInvite = true)))
+
+        assertTrue(watch.denied)
+        assertEquals(1, lost)
+        assertEquals(InviteAccess(allowed = false, version = 5), hostInvites.access.value[chatId])
+        assertFalse(subject.mayShareInviteLink(chatId, viewer(version = 5, canInvite = true)))
+    }
+
+    @Test
+    fun `a grant with no version gives way to a newer state that takes it away`() = runTest(UnconfinedTestDispatcher()) {
+        // The server's yes came with no version, under a stored state that has none either.
+        serverSays(version = 0, canInvite = true)
+        subject.refresh(chatId)
+        val before = chatState(version = 0, canInvite = true)
+        assertTrue(subject.grantsNow(before))
+        val watch = InviteAccessWatch(hostInvites, backgroundScope)
+        var lost = 0
+        backgroundScope.launch { watch.lost.collect { lost++ } }
+        watch.bind(before.inviteAccessKey())
+        assertEquals(0, lost)
+
+        // The stored state moves to 1 without the grant.
+        val after = chatState(version = 1, canInvite = false)
+        watch.bind(after.inviteAccessKey())
+
+        assertTrue("the open sheet", watch.denied)
+        assertEquals(1, lost)
+        assertFalse("Join Requests", subject.grantsNow(after))
     }
 }

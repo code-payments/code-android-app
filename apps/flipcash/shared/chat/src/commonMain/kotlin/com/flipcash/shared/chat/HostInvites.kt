@@ -133,14 +133,14 @@ enum class InviteVerdict {
  * stands where the two agree, a grant gives way to the store's newer no, and a no the store has
  * since granted over is [InviteVerdict.Unknown] until the server is asked again.
  *
- * A grant with no version cannot be ordered against the store and stands, as it did before answers
- * carried one.
+ * A grant with no version is behind any store state that has one, so that state's no ends it like
+ * any other.
  */
 fun InviteAccess?.verdict(viewerVersion: Long, viewerCanInvite: Boolean): InviteVerdict = when {
     this == null -> InviteVerdict.Unknown
     version >= viewerVersion -> if (allowed) InviteVerdict.Granted else InviteVerdict.Denied
     allowed == viewerCanInvite -> if (allowed) InviteVerdict.Granted else InviteVerdict.Denied
-    allowed -> if (version == 0L) InviteVerdict.Granted else InviteVerdict.Denied
+    allowed -> InviteVerdict.Denied
     else -> InviteVerdict.Unknown
 }
 
@@ -226,10 +226,11 @@ class HostInvites internal constructor(
         synchronized(accessLock) {
             if (started != epoch) return false
             val mark = accessMarks[chatId]
-            // Put there after this request went out, and newer than what it brought back. At the
-            // same version only a `DENIED` wins: it is the server refusing the action itself.
+            // Put there after this request went out, and newer than what it brought back. A
+            // `DENIED` is the server refusing the action itself: it also wins at its own version,
+            // and over any yes asked for before it, whatever version that yes carries.
             val overtaken = mark != null && asked < mark.appliedAt &&
-                (answer.version < mark.version || (answer.version == mark.version && mark.local))
+                (answer.version < mark.version || (mark.local && (answer.allowed || answer.version == mark.version)))
             if (overtaken) return answers.value[chatId]?.allowed == true
             accessMarks[chatId] = AccessMark(answer.version, ++accessTick, local = false)
             answers.update { it + (chatId to answer) }
@@ -250,12 +251,15 @@ class HostInvites internal constructor(
     }
 
     /**
-     * Records that the viewer can no longer invite to [chatId], after a `DENIED`. It stands at the
-     * held answer's version, so a later viewer state can still grant again.
+     * Records that the viewer can no longer invite to [chatId], after a `DENIED`.
+     *
+     * It stands at the newer of the held answer's version and [viewerVersion], the viewer state
+     * the refused screen held, so a grant stored at that state does not outlast it when nothing
+     * was held. A later viewer state can still grant again, once the server is asked after this.
      */
-    fun revokeAccess(chatId: ChatId) {
+    fun revokeAccess(chatId: ChatId, viewerVersion: Long) {
         synchronized(accessLock) {
-            val version = answers.value[chatId]?.version ?: 0
+            val version = maxOf(answers.value[chatId]?.version ?: 0, viewerVersion)
             accessMarks[chatId] = AccessMark(version, ++accessTick, local = true)
             answers.update { it + (chatId to InviteAccess(allowed = false, version = version)) }
         }

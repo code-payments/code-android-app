@@ -61,7 +61,7 @@ class ManageInvitesViewModelTest {
         BottomBarManager.clear()
         every { hostInvites.state } returns listed
         every { hostInvites.current(chatId) } returns null
-        every { hostInvites.revokeAccess(chatId) } returns Unit
+        every { hostInvites.revokeAccess(chatId, any()) } returns Unit
         every { hostInvites.access } returns access
     }
 
@@ -217,10 +217,12 @@ class ManageInvitesViewModelTest {
         coEvery { hostInvites.load(chatId) } returns Result.failure(GetChatInvitesError.Denied())
 
         val model = viewModel()
+        model.onViewer(manager)
         model.open(chatId)
 
         assertTrue(model.effects.first() is ManageInvitesViewModel.Effect.LostAccess)
-        verify { hostInvites.revokeAccess(chatId) }
+        // Recorded against the viewer state the list was open under.
+        verify { hostInvites.revokeAccess(chatId, 5) }
     }
 
     @Test
@@ -236,7 +238,7 @@ class ManageInvitesViewModelTest {
         BottomBarManager.messages.value.single().actions.single().onClick()
 
         assertTrue(model.effects.first() is ManageInvitesViewModel.Effect.LostAccess)
-        verify { hostInvites.revokeAccess(chatId) }
+        verify { hostInvites.revokeAccess(chatId, 0) }
     }
 
     @Test
@@ -354,7 +356,7 @@ class ManageInvitesViewModelTest {
         // The confirmation is still up (the UI removes it on a tap); the error is the second.
         assertEquals(2, BottomBarManager.messages.value.size)
         assertTrue(BottomBarManager.messages.value.last().isError)
-        verify(exactly = 0) { hostInvites.revokeAccess(any()) }
+        verify(exactly = 0) { hostInvites.revokeAccess(any(), any()) }
     }
 
     @Test
@@ -468,5 +470,65 @@ class ManageInvitesViewModelTest {
         model.confirmRevoke(active)
 
         assertTrue(analytics.events.isEmpty())
+    }
+
+    @Test
+    fun `a refused load with no answer held ends every action on the list`() = runTest {
+        // The refusal is the first thing heard: the mock's held answers never change.
+        access.value = emptyMap()
+        coEvery { hostInvites.refreshAccess(chatId) } returns Result.success(true)
+        coEvery { hostInvites.load(chatId) } returns Result.failure(GetChatInvitesError.Denied())
+        val model = viewModel()
+        model.onViewer(manager)
+        model.open(chatId)
+        val effects = effectsOf(model)
+        assertEquals(listOf<ManageInvitesViewModel.Effect>(ManageInvitesViewModel.Effect.LostAccess), effects.drain())
+
+        assertFalse(model.mayAct())
+        model.confirmRevoke(hostInvite())
+        model.create(InviteSettings.Default)
+        runCurrent()
+
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+        coVerify(exactly = 0) { hostInvites.create(any(), any()) }
+        assertEquals(emptyList<ManageInvitesViewModel.Effect>(), effects.drain())
+    }
+
+    @Test
+    fun `a row's share and the new link sheet are held back once the permission is gone`() = runTest {
+        coEvery { hostInvites.load(chatId) } returns Result.success(emptyList())
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        // A mute moves the version and nothing about inviting.
+        model.onViewer(InviteAccessKey(chatId, localGrant = true, revision = 7))
+        val effects = effectsOf(model)
+        assertTrue(model.mayAct())
+        assertEquals(emptyList<ManageInvitesViewModel.Effect>(), effects.drain())
+
+        // A row's actions are open when the state moves on without the grant.
+        model.onViewer(InviteAccessKey(chatId, localGrant = false, revision = 8))
+        runCurrent()
+
+        assertFalse(model.mayAct())
+        assertEquals(listOf<ManageInvitesViewModel.Effect>(ManageInvitesViewModel.Effect.LostAccess), effects.drain())
+    }
+
+    @Test
+    fun `leaving takes the revoke confirmation down and leaves other messages up`() = runTest {
+        val active = hostInvite()
+        coEvery { hostInvites.load(chatId) } returns Result.success(listOf(active))
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        model.confirmRevoke(active)
+        BottomBarManager.showAlert(title = "another screen's", message = "message")
+        assertEquals(2, BottomBarManager.messages.value.size)
+
+        model.onViewer(demoted)
+        runCurrent()
+
+        assertEquals(listOf("another screen's"), BottomBarManager.messages.value.map { it.title })
+        coVerify(exactly = 0) { hostInvites.revoke(any(), any()) }
     }
 }

@@ -79,14 +79,15 @@ internal fun ManageInvitesScreen(chatId: ChatId?, viewer: InviteAccessKey?) {
     val flowNavigator = rememberFlowNavigator<ChatStep, Parcelable>()
     val navigator = LocalCodeNavigator.current
 
-    LaunchedEffect(chatId) { chatId?.let(viewModel::open) }
+    // Bound before the list loads, so a `DENIED` is recorded against the state it was refused under.
     LaunchedEffect(viewModel, viewer) { viewModel.onViewer(viewer) }
+    LaunchedEffect(chatId) { chatId?.let(viewModel::open) }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                // Back to the profile that opened this.
-                ManageInvitesViewModel.Effect.LostAccess -> flowNavigator.back()
+                // Back to the profile that opened this, with any sheet this list has up.
+                ManageInvitesViewModel.Effect.LostAccess -> navigator.leaveManageInvites()
             }
         }
     }
@@ -101,7 +102,8 @@ internal fun ManageInvitesScreen(chatId: ChatId?, viewer: InviteAccessKey?) {
             ) { result ->
                 if (result !is NavResultOrCanceled.ReturnValue) return@navigateForResult
                 when (result.value) {
-                    InviteLinkAction.Share -> navigator.openInviteLinkShare(invite.invite.id.toHex())
+                    // The row's sheet can sit open while the permission goes.
+                    InviteLinkAction.Share -> if (viewModel.mayAct()) navigator.openInviteLinkShare(invite.invite.id.toHex())
                     InviteLinkAction.Revoke -> viewModel.confirmRevoke(invite)
                 }
             }
@@ -109,7 +111,7 @@ internal fun ManageInvitesScreen(chatId: ChatId?, viewer: InviteAccessKey?) {
         onNewLink = {
             // The settings sheet is a step of its own and closes on Create Link; this screen makes
             // the link and shows the creating state.
-            navigator.navigateForResult<NewInviteLinkChoice>(ChatStep.NewInviteLink) { result ->
+            if (viewModel.mayAct()) navigator.navigateForResult<NewInviteLinkChoice>(ChatStep.NewInviteLink) { result ->
                 if (result is NavResultOrCanceled.ReturnValue) viewModel.create(result.value.toSettings())
             }
         },

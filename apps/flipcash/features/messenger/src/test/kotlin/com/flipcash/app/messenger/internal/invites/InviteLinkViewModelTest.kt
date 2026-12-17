@@ -14,6 +14,7 @@ import com.flipcash.services.models.chat.InviteId
 import com.flipcash.shared.chat.GroupCardLinks
 import com.flipcash.shared.chat.HostInvite
 import com.flipcash.shared.chat.HostInvites
+import com.flipcash.shared.chat.InviteAccess
 import com.flipcash.shared.chat.InviteCreation
 import com.getcode.manager.BottomBarManager
 import com.getcode.manager.SelectedBottomBarAction
@@ -27,6 +28,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -40,6 +45,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
 import kotlin.time.Instant
 
 /**
@@ -67,6 +73,33 @@ class InviteLinkViewModelTest {
         every { hostInvites.state } returns listed
         coEvery { hostInvites.load(chatId) } returns Result.success(emptyList())
         every { hostInvites.current(chatId) } returns null
+        every { hostInvites.access } returns access
+        coEvery { hostInvites.refreshAccess(chatId) } returns Result.success(true)
+    }
+
+    /** The server's `can_invite` answers, as [HostInvites] holds them: a yes at viewer state 5. */
+    private val access = MutableStateFlow(mapOf(chatId to InviteAccess(allowed = true, version = 5)))
+
+    /** A manager at viewer state 5, and the same viewer once the grant is taken away at 6. */
+    private val manager = InviteAccessKey(chatId, localGrant = true, revision = 5)
+    private val demoted = InviteAccessKey(chatId, localGrant = false, revision = 6)
+
+    private fun TestScope.effectsOf(model: InviteLinkViewModel): Channel<InviteLinkViewModel.Effect> {
+        val effects = Channel<InviteLinkViewModel.Effect>(Channel.UNLIMITED)
+        backgroundScope.launch { model.effects.collect { effects.send(it) } }
+        runCurrent()
+        return effects
+    }
+
+    private fun Channel<InviteLinkViewModel.Effect>.drain(): List<InviteLinkViewModel.Effect> =
+        generateSequence { tryReceive().getOrNull() }.toList()
+
+    /** Offline: the list fails, and the invite picked in Manage Invites is still in memory. */
+    private fun cachedOffline(): HostInvite {
+        val picked = hostInvite("https://x/chat/invite#s=picked")
+        listed.value = mapOf(chatId to listOf(picked))
+        coEvery { hostInvites.load(chatId) } returns Result.failure(IOException("offline"))
+        return picked
     }
 
     @After
@@ -215,12 +248,80 @@ class InviteLinkViewModelTest {
     fun `a denied list at open takes the access away and closes`() = runTest {
         coEvery { hostInvites.load(chatId) } returns Result.failure(GetChatInvitesError.Denied())
         val model = viewModel()
+        model.onViewer(manager)
 
         model.open(chatId, null)
 
-        verify { hostInvites.revokeAccess(chatId) }
+        // Recorded against the viewer state the sheet was open under.
+        verify { hostInvites.revokeAccess(chatId, 5) }
         assertEquals(InviteLinkViewModel.Effect.Close, model.effects.first())
+        assertEquals(InviteLinkState.None, model.state.value.link)
         coVerify(exactly = 0) { hostInvites.currentOrCreate(any()) }
+    }
+
+    @Test
+    fun `a cached link is not shared, copied or put on the card once the permission is gone`() = runTest {
+        val picked = cachedOffline()
+        val cards = GroupCardLinks()
+        val model = InviteLinkViewModel(hostInvites, resources, clipboard, analytics, cards)
+        model.onViewer(manager)
+        model.open(chatId, picked.invite.id.toHex())
+        assertTrue(model.state.value.link is InviteLinkState.Ready)
+        val effects = effectsOf(model)
+
+        // The chat's viewer state moves to 6 without the grant, with the sheet up.
+        model.onViewer(demoted)
+        runCurrent()
+        assertEquals(InviteLinkState.None, model.state.value.link)
+        assertEquals(listOf<InviteLinkViewModel.Effect>(InviteLinkViewModel.Effect.Close), effects.drain())
+
+        model.onShare()
+        model.onCopy()
+        model.onSend()
+        runCurrent()
+
+        assertFalse(model.handOverCard())
+        assertEquals(null, cards.take(chatId))
+        assertFalse(clipboard.hasPrimaryClip())
+        assertEquals(emptyList<InviteLinkViewModel.Effect>(), effects.drain())
+    }
+
+    @Test
+    fun `a sheet opened by a viewer already refused shows no cached link`() = runTest {
+        val picked = cachedOffline()
+        access.value = mapOf(chatId to InviteAccess(allowed = false, version = 6))
+        val model = viewModel()
+        model.onViewer(demoted)
+        model.open(chatId, picked.invite.id.toHex())
+        val effects = effectsOf(model)
+
+        model.onShare()
+        model.onCopy()
+        runCurrent()
+
+        assertEquals(InviteLinkState.None, model.state.value.link)
+        assertEquals(listOf<InviteLinkViewModel.Effect>(InviteLinkViewModel.Effect.Close), effects.drain())
+        assertFalse(clipboard.hasPrimaryClip())
+        assertFalse(model.handOverCard())
+    }
+
+    @Test
+    fun `a manager still shares, copies and opens the card as their state moves on`() = runTest {
+        val picked = cachedOffline()
+        val model = viewModel()
+        model.onViewer(manager)
+        model.open(chatId, picked.invite.id.toHex())
+        // A mute moves the version and nothing about inviting.
+        model.onViewer(InviteAccessKey(chatId, localGrant = true, revision = 7))
+        val effects = effectsOf(model)
+
+        model.onShare()
+        model.onCopy()
+        runCurrent()
+
+        assertEquals(listOf("Share", "Copied"), effects.drain().map { it.toString() })
+        assertEquals("https://x/chat/invite#s=picked", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        assertTrue(model.handOverCard())
     }
 
     @Test

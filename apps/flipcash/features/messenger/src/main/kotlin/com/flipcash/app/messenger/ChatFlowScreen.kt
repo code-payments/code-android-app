@@ -614,6 +614,9 @@ private fun FlowInviteLinkSheet(inviteIdHex: String?) {
     val navigator = LocalCodeNavigator.current
     val flowNavigator = rememberFlowNavigator<ChatStep, Parcelable>()
 
+    // Bound before the link loads, so a link held in memory is not shown to a viewer who lost it.
+    val accessKey = state.inviteAccessKey()
+    LaunchedEffect(linkViewModel, accessKey) { linkViewModel.onViewer(accessKey) }
     LaunchedEffect(linkViewModel, state.chatId, inviteIdHex) {
         state.chatId?.let { linkViewModel.open(it, inviteIdHex) }
     }
@@ -669,11 +672,12 @@ private fun FlowInviteHostSheet() {
     val resultBack = resultBackNavigator<InviteHostAction>(exit = dismissSheet)
     val group = state.subject as? ChatSubject.Group
 
+    // Bound before the links load, so a `DENIED` is recorded against the state it was refused under.
+    val accessKey = state.inviteAccessKey()
+    LaunchedEffect(hostViewModel, accessKey) { hostViewModel.onViewer(accessKey) }
     LaunchedEffect(hostViewModel, state.chatId) {
         state.chatId?.let(hostViewModel::open)
     }
-    val accessKey = state.inviteAccessKey()
-    LaunchedEffect(hostViewModel, accessKey) { hostViewModel.onViewer(accessKey) }
     LaunchedEffect(hostViewModel) {
         hostViewModel.effects.collect { effect ->
             when (effect) {
