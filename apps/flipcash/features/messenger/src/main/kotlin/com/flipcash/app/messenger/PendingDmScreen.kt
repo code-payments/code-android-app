@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -32,6 +34,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.messenger.internal.request.PendingDmStart
 import com.flipcash.app.messenger.internal.request.PendingDmViewModel
+import com.flipcash.app.messenger.internal.screens.components.ComposerInsets
+import com.flipcash.app.messenger.internal.screens.components.composerBarVerticalPadding
+import com.flipcash.app.messenger.internal.screens.components.composerBottomClearance
+import com.flipcash.app.messenger.internal.screens.components.composerSidePadding
+import com.flipcash.app.messenger.internal.screens.components.rememberComposerInsets
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.features.messenger.R
 import com.getcode.navigation.core.LocalCodeNavigator
@@ -47,6 +54,10 @@ import com.getcode.ui.theme.CodeScaffold
  *
  * The composer opens with the draft in it and the keyboard up. Send starts the chat and then sends
  * the message; if starting fails the text stays and the row above the composer offers a retry.
+ *
+ * The composer rests where a chat's does: inside the side margins, above the navigation bar and
+ * lifted with the keyboard through the chat's [ComposerInsets], so it is not drawn behind the
+ * gesture bar or the keyboard.
  */
 @Composable
 fun PendingDmScreen(dm: AppRoute.Messaging.PendingDm) {
@@ -84,6 +95,7 @@ internal fun PendingDmContent(
     onBack: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
+    insets: ComposerInsets = rememberComposerInsets(),
 ) {
     val focus = remember { FocusRequester() }
     // The keyboard is up on arrival, as in any chat opened to write in.
@@ -121,6 +133,11 @@ internal fun PendingDmContent(
                 }
             }
             ChatInput(
+                modifier = Modifier
+                    .composerSidePadding(insets, hasComposer = true)
+                    .padding(vertical = composerBarVerticalPadding)
+                    .composerBottomClearance(insets)
+                    .testTag(PENDING_DM_COMPOSER_TAG),
                 enabled = state != PendingDmStart.State.Starting && state != PendingDmStart.State.Started,
                 hint = stringResource(R.string.hint_addAMessage),
                 state = text,
@@ -132,6 +149,27 @@ internal fun PendingDmContent(
 }
 
 private const val NOT_SENT_FADE_MILLIS = 100
+
+internal const val PENDING_DM_COMPOSER_TAG = "pending_dm_composer"
+
+/**
+ * A phone with a 48dp gesture bar and, when [keyboard] is up, a 300dp keyboard: the insets the chat
+ * reads, fixed, so the previews show where the composer rests with the keyboard down and up.
+ */
+@Composable
+private fun previewInsets(keyboard: Boolean): ComposerInsets {
+    val navigation = WindowInsets(bottom = 48.dp)
+    val ime = WindowInsets(bottom = if (keyboard) 300.dp else 0.dp)
+    return ComposerInsets(
+        ime = ime,
+        imeSource = ime,
+        imeTarget = ime,
+        navigation = navigation,
+        compact = CodeTheme.dimens.staticGrid.x6,
+        normal = CodeTheme.dimens.inset,
+        restDrop = CodeTheme.dimens.staticGrid.x2,
+    )
+}
 
 private val previewDraft = "Hey, can I send you the $10.00 another way?"
 
@@ -145,6 +183,21 @@ private fun Preview_Draft() {
         text = rememberTextFieldState(previewDraft),
         onBack = {},
         onSend = {},
+        insets = previewInsets(keyboard = false),
+    )
+}
+
+@Preview
+@PreviewWrapper(FlipcashThemeWrapper::class)
+@Composable
+private fun Preview_DraftKeyboardUp() {
+    PendingDmContent(
+        recipientName = "Maya",
+        state = PendingDmStart.State.Idle,
+        text = rememberTextFieldState(previewDraft),
+        onBack = {},
+        onSend = {},
+        insets = previewInsets(keyboard = true),
     )
 }
 
@@ -184,5 +237,6 @@ private fun Preview_NotDelivered() {
         text = rememberTextFieldState(previewDraft),
         onBack = {},
         onSend = {},
+        insets = previewInsets(keyboard = false),
     )
 }
