@@ -268,6 +268,7 @@ class GroupAvatarTrayTest {
             held = held,
             tapped = tapped,
             live = live,
+            presentedTo = viewer,
             viewer = { viewer },
             route = { trayCtaRoute(it, sam, ProfileOrigin.Chat, "Sam") },
             afterDismiss = { afterDismiss = it },
@@ -362,7 +363,7 @@ class GroupAvatarTrayTest {
         var afterDismiss: (() -> Unit)? = null
         val pushed = mutableListOf<AppRoute>()
 
-        runReport(member, afterDismiss = { afterDismiss = it }, push = { pushed += it })
+        runReport(member, presentedTo = viewer, viewer = { viewer }, afterDismiss = { afterDismiss = it }, push = { pushed += it })
 
         assertEquals(emptyList<AppRoute>(), pushed)
         afterDismiss!!.invoke()
@@ -571,14 +572,14 @@ class GroupAvatarTrayTest {
     }
 
     @Test
-    fun `the tray's host handlers read the live grants at tap time`() {
+    fun `the tray's host handlers run through runHostRow on the live grants`() {
         val tray = source("internal/screens/profile/GroupAvatarTray.kt")
         for (row in listOf("Restrict", "Lift", "Remove")) {
-            assertTrue(
-                "hostRowAllowed(TrayMenuRow.$row, liveActions())" in tray,
-                "$row must be gated on liveActions()",
-            )
+            assertTrue("row = TrayMenuRow.$row," in tray, "$row must go through runHostRow")
         }
+        assertEquals(3, Regex("runHostRow\\(").findAll(tray.substringAfter("val gate = remember")).count())
+        assertEquals(3, Regex("live = ::liveActions").findAll(tray).count())
+        assertTrue("hostRowAllowed(row, live())" in tray)
         assertTrue("moderation.rosters.value" in tray)
         assertTrue("chatViewModel.stateFlow.value" in tray)
     }
@@ -701,9 +702,11 @@ class GroupAvatarTrayTest {
         File("src/main/kotlin/com/flipcash/app/messenger/$path").readText()
 
     @Test
-    fun `the transcript avatar tap goes through avatarTapStep`() {
+    fun `the transcript avatar tap goes through transcriptAvatarStep`() {
         val messenger = source("internal/screens/MessengerScreen.kt")
-        assertTrue("avatarTapStep(it, userManager?.accountId)" in messenger)
+        assertTrue("transcriptAvatarStep(" in messenger)
+        assertTrue("participant = viewModel.memberParticipant(action.userId)" in messenger)
+        assertTrue("viewerId = userManager?.accountId" in messenger)
         // Mentions and the Members list still go through the member sheet's routing.
         assertTrue("mentionStep(" in messenger)
     }

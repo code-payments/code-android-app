@@ -91,6 +91,21 @@ internal fun avatarTapStep(
     ChatStep.GroupAvatarTray(contact = participant, origin = ProfileOrigin.Chat)
 }
 
+/**
+ * Where a picture in the transcript leads, for the sender the transcript resolved ([participant],
+ * null when it could not). A group's sender opens their tray; a DM's keeps the full profile; a sender
+ * that did not resolve opens nothing.
+ */
+internal fun transcriptAvatarStep(
+    subject: ChatSubject?,
+    participant: ChatParticipant.TipUser?,
+    viewerId: ID?,
+): ChatStep? = when {
+    participant == null -> null
+    subject is ChatSubject.Group -> avatarTapStep(participant, viewerId)
+    else -> ChatStep.Profile(participant)
+}
+
 /** Whether a step is a member surface that reads the group's roster, so its host rows can enable. */
 internal fun ChatStep.readsMemberRoster(): Boolean =
     this is ChatStep.MemberSheet || this is ChatStep.GroupAvatarTray
@@ -180,20 +195,22 @@ internal fun trayCtaRoute(
  * stays and redraws with the new label, or has gone and the viewer taps again); otherwise the push
  * takes the route of the dispatch-time read. [viewer] reads the signed-in account now: a follow-up
  * runs only for the account that tapped, so a logout or a switch in between opens nothing, even
- * when the scene runs the follow-up as the tray leaves. One follow-up is held at a time: once
+ * when the scene runs the follow-up as the tray leaves. A tap counts only from the account the tray
+ * was presented to ([presentedTo]), so a switch before the tap opens nothing either. One follow-up is held at a time: once
  * [held], a second tap does nothing. Returns whether a follow-up is held now.
  */
 internal fun runTrayCta(
     held: Boolean,
     tapped: TrayCta,
     live: () -> TrayCta,
+    presentedTo: ID?,
     viewer: () -> ID?,
     route: (TrayCta) -> NavKey,
     afterDismiss: (() -> Unit) -> Unit,
     push: (NavKey) -> Unit,
 ): Boolean {
     if (held) return true
-    val tappedBy = viewer() ?: return false
+    val tappedBy = viewer()?.takeIf { it == presentedTo } ?: return false
     if (live().isMessage != tapped.isMessage) return false
     afterDismiss {
         val atDispatch = live()
@@ -206,12 +223,62 @@ internal fun runTrayCta(
 internal fun trayReportRoute(userId: ID): AppRoute =
     AppRoute.Messaging.Report(ReportSubject.User(userId))
 
-/** Report, the way the tray runs it: dismiss first, then push the report for [userId]. */
+/**
+ * Report, the way the tray runs it: dismiss first, then push the report for [userId]. Like the
+ * capsule, it runs only for the account that picked it ([viewer] is read now and after the
+ * dismissal), and only when that is the account the tray was presented to ([presentedTo]). Returns whether a follow-up is held.
+ */
 internal fun runReport(
     userId: ID,
+    presentedTo: ID?,
+    viewer: () -> ID?,
     afterDismiss: (() -> Unit) -> Unit,
     push: (AppRoute) -> Unit,
-) = afterDismiss { push(trayReportRoute(userId)) }
+): Boolean {
+    val pickedBy = viewer()?.takeIf { it == presentedTo } ?: return false
+    afterDismiss { if (viewer() == pickedBy) push(trayReportRoute(userId)) }
+    return true
+}
+
+/**
+ * One of Restrict, Lift or Remove, the way the tray runs it. The tray's draw can lag the chat, and
+ * the follow-up runs after the dismissal, so the pick is judged twice on live state: when it is
+ * picked and again when [dispatch] runs [act]. Both reads need the signed-in account to be the one the tray was presented to ([presentedTo]: a switch before the tap, while the first account's rows are still drawn, is refused), the same
+ * group still open, and the grant and roster still allowing the row ([hostRowAllowed]). [dispatch]
+ * is the scene's after-dismiss hook, or runs [act] at once. Returns whether the pick took.
+ */
+internal fun runHostRow(
+    row: TrayMenuRow,
+    group: ChatId,
+    presentedTo: ID?,
+    viewer: () -> ID?,
+    currentGroup: () -> ChatId?,
+    live: () -> MemberActions,
+    dispatch: (() -> Unit) -> Unit,
+    act: () -> Unit,
+): Boolean {
+    val pickedBy = viewer()?.takeIf { it == presentedTo } ?: return false
+    fun stillAllowed() =
+        viewer() == pickedBy && currentGroup() == group && hostRowAllowed(row, live())
+    if (!stillAllowed()) return false
+    dispatch { if (stillAllowed()) act() }
+    return true
+}
+
+/**
+ * The tray takes one pick: the capsule, Report, Restrict, Lift or Remove. Each pick replaces the
+ * navigator's single after-dismiss hook, and the scene runs whichever hook it holds when the sheet
+ * has gone, so a second pick before then would swap the first one's action for its own. A pick that
+ * took holds the gate; one that did nothing leaves it open.
+ */
+internal class TrayPickGate {
+    private var taken = false
+
+    /** Runs [pick] unless an earlier pick took the gate; a pick that returns true takes it. */
+    fun take(pick: () -> Boolean) {
+        if (!taken) taken = pick()
+    }
+}
 
 /** A row of the tray's ⋯ menu. */
 internal enum class TrayMenuRow { Report, Restrict, Lift, Remove }
@@ -405,9 +472,9 @@ private fun TrayMenu(
                 HorizontalDivider(color = CodeTheme.colors.rowSeparator)
             }
             rows.forEach { row ->
-                val tint = trayMenuTint(row, CodeTheme.colors)
                 // The host rows wait for the roster, as the member sheet's do; Report never does.
-                val enabled = row == TrayMenuRow.Report || actions.groupEnabled
+                val enabled = trayMenuRowEnabled(row, actions)
+                val tint = trayMenuRowColor(row, enabled, CodeTheme.colors)
                 DropdownMenuItem(
                     modifier = Modifier.testTag("tray_menu_${row.name.lowercase()}"),
                     enabled = enabled,
@@ -450,6 +517,17 @@ internal fun trayMenuTint(row: TrayMenuRow, colors: ColorScheme): Color = when (
     TrayMenuRow.Report, TrayMenuRow.Remove -> colors.textError
     TrayMenuRow.Lift -> colors.textMain
 }
+
+/** Whether a row can be picked from [actions] as drawn: the host rows wait for the roster. */
+internal fun trayMenuRowEnabled(row: TrayMenuRow, actions: MemberActions): Boolean =
+    row == TrayMenuRow.Report || actions.groupEnabled
+
+/**
+ * A row's icon and label colour: its tint while enabled, the disabled content colour (the main
+ * text at 38%, as Material draws a disabled item) while it waits, for the icon and the label alike.
+ */
+internal fun trayMenuRowColor(row: TrayMenuRow, enabled: Boolean, colors: ColorScheme): Color =
+    if (enabled) trayMenuTint(row, colors) else colors.textMain.copy(alpha = 0.38f)
 
 internal fun TrayMenuRow.icon(): ImageVector = when (this) {
     TrayMenuRow.Report -> Icons.Outlined.Flag
@@ -516,7 +594,6 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
     val participant = contact as? ChatParticipant.TipUser ?: return
     val chatViewModel = flowSharedViewModel<ChatViewModel>()
     val moderation = flowSharedViewModel<MemberModerationViewModel>()
-    val profileViewModel = flowSharedViewModel<ChatProfileViewModel>()
     val lookupViewModel = flowSharedViewModel<TrayLookupViewModel>()
     val state by chatViewModel.stateFlow.collectAsStateWithLifecycle()
     val restrictions by moderation.restrictions.collectAsStateWithLifecycle()
@@ -525,7 +602,10 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
     val navigator = LocalCodeNavigator.current
     val dismissSheet = LocalBottomSheetDismissDispatcher.current
     val userManager = LocalUserManager.current
-    val viewerId = userManager?.accountId
+    // The account this tray was presented to, fixed for its lifetime: a recomposition after an
+    // account change must not retarget the first account's tray (and its rows) to the second.
+    val presentedTo = remember { userManager?.trayViewerId() }
+    val viewerId = presentedTo
     // The account signed in now. `viewerId` is the one last composed, and nothing recomposes the
     // screen when the account changes, so a tap and the follow-up after the dismissal read this.
     fun viewerNow(): ID? = userManager?.trayViewerId()
@@ -536,9 +616,6 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
     val isHost = canModerate(state.subject, state.viewerState)
     LaunchedEffect(chatId, isHost) {
         if (isHost && chatId != null) moderation.loadRestrictions(chatId)
-    }
-    LaunchedEffect(profileViewModel, participant, origin) {
-        profileViewModel.dispatchEvent(ChatProfileViewModel.Event.OnParticipantSet(participant, origin = origin))
     }
 
     // Block and DM answers read for this member alone, unknown until each source has emitted. A
@@ -576,7 +653,7 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
         val currentGrants = current.viewerState?.permissions?.moderation
         val currentChatId = current.chatId
         return memberActions(
-            viewerId = viewerId,
+            viewerId = viewerNow(),
             memberId = participant.userId,
             creatorId = currentGroup?.creator,
             isMember = currentGroup?.isMember == true,
@@ -625,8 +702,8 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
             rosterFailed = chatId in rosterFailed,
         ),
     )
-    // One follow-up is held at a time; a tap that finds the label changed holds none.
-    var ctaHeld by remember { mutableStateOf(false) }
+    // One pick is held at a time, whichever it is; a pick that finds the state changed holds none.
+    val gate = remember { TrayPickGate() }
     val firstName = name.substringBefore(' ').ifEmpty { name }
     val groupTitle = group?.title.orEmpty()
 
@@ -640,41 +717,77 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
         now = now,
         cta = cta,
         onCta = {
-            ctaHeld = runTrayCta(
-                held = ctaHeld,
-                tapped = cta,
-                live = ::ctaNow,
-                viewer = ::viewerNow,
-                route = { trayCtaRoute(it, participant, origin, name) },
-                afterDismiss = { navigator.pendingSheetDismiss = it },
-                push = navigator::push,
-            )
+            gate.take {
+                runTrayCta(
+                    held = false,
+                    tapped = cta,
+                    live = ::ctaNow,
+                    presentedTo = presentedTo,
+                    viewer = ::viewerNow,
+                    route = { trayCtaRoute(it, participant, origin, name) },
+                    afterDismiss = { navigator.pendingSheetDismiss = it },
+                    push = navigator::push,
+                )
+            }
         },
         onReport = {
-            runReport(
-                userId = participant.userId,
-                afterDismiss = { navigator.pendingSheetDismiss = it },
-                push = navigator::push,
-            )
+            gate.take {
+                runReport(
+                    userId = participant.userId,
+                    presentedTo = presentedTo,
+                    viewer = ::viewerNow,
+                    afterDismiss = { navigator.pendingSheetDismiss = it },
+                    push = navigator::push,
+                )
+            }
         },
         onRestrict = {
-            chatId ?: return@GroupAvatarTrayContent
-            if (!hostRowAllowed(TrayMenuRow.Restrict, liveActions())) return@GroupAvatarTrayContent
-            navigator.pendingSheetDismiss = {
-                navigator.push(AppRoute.Messaging.SilenceUser(chatId, participant.userId, firstName, groupTitle))
+            val group = chatId ?: return@GroupAvatarTrayContent
+            gate.take {
+                runHostRow(
+                    row = TrayMenuRow.Restrict,
+                    group = group,
+                    presentedTo = presentedTo,
+                    viewer = ::viewerNow,
+                    currentGroup = { chatViewModel.stateFlow.value.chatId },
+                    live = ::liveActions,
+                    dispatch = { navigator.pendingSheetDismiss = it },
+                    act = {
+                        navigator.push(AppRoute.Messaging.SilenceUser(group, participant.userId, firstName, groupTitle))
+                    },
+                )
             }
         },
         onLift = {
-            chatId ?: return@GroupAvatarTrayContent
-            if (!hostRowAllowed(TrayMenuRow.Lift, liveActions())) return@GroupAvatarTrayContent
-            moderation.lift(chatId, participant.userId, name)
-            dismissSheet()
+            val group = chatId ?: return@GroupAvatarTrayContent
+            gate.take {
+                runHostRow(
+                    row = TrayMenuRow.Lift,
+                    group = group,
+                    presentedTo = presentedTo,
+                    viewer = ::viewerNow,
+                    currentGroup = { chatViewModel.stateFlow.value.chatId },
+                    live = ::liveActions,
+                    // Lift acts at once (the viewer sees it land), then the sheet leaves; it holds no
+                    // after-dismiss hook, but still takes the gate so no other pick follows it.
+                    dispatch = { lift -> lift(); dismissSheet() },
+                    act = { moderation.lift(group, participant.userId, name) },
+                )
+            }
         },
         onRemove = {
-            chatId ?: return@GroupAvatarTrayContent
-            if (!hostRowAllowed(TrayMenuRow.Remove, liveActions())) return@GroupAvatarTrayContent
-            navigator.pendingSheetDismiss = {
-                moderation.confirmRemove(chatId, participant.userId, firstName, groupTitle)
+            val group = chatId ?: return@GroupAvatarTrayContent
+            gate.take {
+                runHostRow(
+                    row = TrayMenuRow.Remove,
+                    group = group,
+                    presentedTo = presentedTo,
+                    viewer = ::viewerNow,
+                    currentGroup = { chatViewModel.stateFlow.value.chatId },
+                    live = ::liveActions,
+                    dispatch = { navigator.pendingSheetDismiss = it },
+                    act = { moderation.confirmRemove(group, participant.userId, firstName, groupTitle) },
+                )
             }
         },
         onDismiss = dismissSheet,

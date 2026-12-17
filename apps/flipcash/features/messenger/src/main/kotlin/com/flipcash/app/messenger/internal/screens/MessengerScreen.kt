@@ -76,7 +76,7 @@ import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.screens.cash.SendBackSheetHost
 import com.flipcash.app.messenger.internal.MemberModerationViewModel
-import com.flipcash.app.messenger.internal.screens.profile.avatarTapStep
+import com.flipcash.app.messenger.internal.screens.profile.transcriptAvatarStep
 import com.flipcash.app.messenger.internal.screens.profile.mentionStep
 import com.flipcash.app.messenger.internal.screens.profile.rememberMemberStepOpener
 import com.flipcash.app.messenger.internal.ownReactionEmoji
@@ -453,15 +453,13 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             is ChatAction.ViewMemberProfile -> {
                 // Resolved in the view model: the profile that drew the picture in the gutter is
                 // the one to open, and the transcript already holds it.
-                // A group's sender opens their tray; a DM's keeps the full profile.
-                viewModel.memberParticipant(action.userId)?.let {
-                    val step = if (state.subject is ChatSubject.Group) {
-                        avatarTapStep(it, userManager?.accountId)
-                    } else {
-                        ChatStep.Profile(it)
-                    }
-                    keyboard.hideIfVisible { openMemberStep(step) }
-                }
+                // A group's sender opens their tray; a DM's keeps the full profile; a sender the
+                // transcript did not resolve opens nothing (see transcriptAvatarStep).
+                transcriptAvatarStep(
+                    subject = state.subject,
+                    participant = viewModel.memberParticipant(action.userId),
+                    viewerId = userManager?.accountId,
+                )?.let { step -> keyboard.hideIfVisible { openMemberStep(step) } }
             }
 
             is ChatAction.ToggleReaction -> {

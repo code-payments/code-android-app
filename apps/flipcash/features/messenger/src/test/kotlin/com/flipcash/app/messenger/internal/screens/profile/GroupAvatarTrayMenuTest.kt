@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import com.flipcash.app.messenger.internal.MemberActions
+import com.flipcash.app.messenger.internal.MembershipCheck
 import com.flipcash.app.messenger.internal.ScreenshotTheme
 import com.flipcash.services.models.UserProfile
 import com.getcode.theme.CodeTheme
@@ -139,5 +140,33 @@ class GroupAvatarTrayMenuTest {
             true, MemberActions(lift = true, remove = true, showsRestriction = true),
             listOf("tray_menu_lift", "tray_menu_remove"),
         )
+    }
+
+    private fun assertDisabledRowsAreDimmed(dark: Boolean) {
+        val colors = schemeFor(dark)
+        val dimmed = colors.textMain.copy(alpha = 0.38f)
+        TrayMenuRow.entries.forEach { row ->
+            assertEquals("$row enabled, dark=$dark", trayMenuTint(row, colors), trayMenuRowColor(row, true, colors))
+            assertEquals("$row disabled, dark=$dark", dimmed, trayMenuRowColor(row, false, colors))
+            assertNotEquals("$row disabled must not keep its tint, dark=$dark", trayMenuTint(row, colors), dimmed)
+        }
+    }
+
+    @Test
+    fun `a disabled row draws the dimmed content colour in the light appearance`() = assertDisabledRowsAreDimmed(false)
+
+    @Test
+    fun `a disabled row draws the dimmed content colour in the dark appearance`() = assertDisabledRowsAreDimmed(true)
+
+    @Test
+    fun `host rows are disabled until the roster confirms and Report never is`() {
+        MembershipCheck.entries.forEach { check ->
+            val actions = MemberActions(restrict = true, lift = true, remove = true, check = check)
+            val confirmed = check == MembershipCheck.Confirmed
+            listOf(TrayMenuRow.Restrict, TrayMenuRow.Lift, TrayMenuRow.Remove).forEach {
+                assertEquals("$it with $check", confirmed, trayMenuRowEnabled(it, actions))
+            }
+            assertTrue(trayMenuRowEnabled(TrayMenuRow.Report, actions))
+        }
     }
 }
