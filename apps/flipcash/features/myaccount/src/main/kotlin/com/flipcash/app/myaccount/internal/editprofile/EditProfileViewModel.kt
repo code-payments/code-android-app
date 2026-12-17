@@ -187,6 +187,12 @@ internal class EditProfileViewModel @Inject constructor(
 
         val nameStep = UpdateProfileStep.Name(DisplayNameSource.MyAccount)
 
+        /** The handle the profile link footer names, or null when there is none, which hides the footer. */
+        fun profileLinkHandle(username: String?): String? = username?.takeIf { it.isNotBlank() }
+
+        /** The Username row's value, `@handle`, or null when there is no handle to show. */
+        fun usernameValue(username: String?): String? = profileLinkHandle(username)?.let { "@$it" }
+
         val updateStateForEvent: (Event) -> ((State) -> State) = { event ->
             when (event) {
                 is Event.OnProfileChanged -> { state ->

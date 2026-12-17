@@ -358,6 +358,34 @@ sealed interface AppRoute : NavKey, Parcelable {
         @Serializable
         data object Settings : Menu
 
+        /**
+         * You, pushed from the Money tab's avatar: profile header, Edit Profile and Share Profile,
+         * then the Settings rows that open the five pages below and the version card. Unlike
+         * [Tabs.Menu] it is a pushed page with a back arrow, not a tab.
+         */
+        @Serializable
+        data object OwnProfile : Menu
+
+        /** Settings › Account: Access Key, Account Info, Switch Accounts, Log Out, Delete Account. */
+        @Serializable
+        data object SettingsAccount : Menu
+
+        /** Settings › Privacy: Blocked People, and Trusted Websites behind its flag. */
+        @Serializable
+        data object SettingsPrivacy : Menu
+
+        /** Settings › Notifications: the notification status check, opened from You. */
+        @Serializable
+        data object SettingsNotifications : Menu
+
+        /** Settings › Help: Contact Support, Share App Logs, Terms of Service, Privacy Policy. */
+        @Serializable
+        data object SettingsHelp : Menu
+
+        /** Settings › Advanced: Chat Cash Bill, the other beta toggles and the Developer group. */
+        @Serializable
+        data object SettingsAdvanced : Menu
+
         /** Your cover, photo, name, handle, bio and minimum to chat, each opening its editor. */
         @Serializable
         data object EditProfile : Menu

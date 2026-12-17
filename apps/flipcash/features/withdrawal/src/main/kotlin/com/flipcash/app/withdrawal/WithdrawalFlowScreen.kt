@@ -72,7 +72,7 @@ fun WithdrawalFlowScreen(
             )
             when (result) {
                 WithdrawalResult.Success -> {
-                    outerNavigator.popUntil { it == AppRoute.Tabs.Menu }
+                    outerNavigator.popUntil { it == AppRoute.Tabs.Menu || it == AppRoute.Menu.OwnProfile }
                 }
                 WithdrawalResult.Canceled -> {
                     outerNavigator.pop()

@@ -2446,4 +2446,27 @@
     <string name="label_publicGroupHostedBy">Hosted by</string>
     <string name="label_publicGroupHostedByName">Hosted by %1$s</string>
     <string name="action_publicGroupSeeChatters">See everyone chatting</string>
+
+    <!-- You and Settings pages (simplify My Profile). New keys, so shipped screens keep their copy
+         until each slice switches to these. -->
+    <string name="action_youShareProfile">Share Profile</string>
+    <string name="title_addProfilePhoto">Add a Profile Photo</string>
+    <string name="subtitle_addProfilePhoto">So people know it’s you</string>
+    <string name="label_minimumToChat">Minimum to Chat</string>
+    <string name="description_profileLinkFooter">Your profile link is flipcash.com/%1$s</string>
+    <string name="description_minimumToChatFooter">What someone has to send you to start a chat. You can send it back.</string>
+    <string name="title_settingsHelp">Help</string>
+    <string name="title_blockedPeople">Blocked People</string>
+    <string name="action_manageInSystemSettings">Manage in System Settings</string>
+    <string name="description_notificationTestFooter">The test goes to every phone signed in to this account.</string>
+    <string name="action_contactSupport">Contact Support</string>
+    <string name="action_shareAppLogs">Share App Logs</string>
+    <string name="label_supportEmail" translatable="false">support@flipcash.com</string>
+    <string name="description_chatCashBillSetting">Show the bill when someone sends you cash in an open chat</string>
+    <string name="title_developerFlags">Developer Flags</string>
+    <string name="prompt_title_logOutConfirm">Are You Sure You Want To Log Out?</string>
+    <string name="prompt_description_logOutConfirm">You can get into this account using your Access Key</string>
+    <string name="prompt_title_unlinkEmailConfirm">Unlink Email?</string>
+    <string name="prompt_description_unlinkEmailConfirm">This will unlink the email from your account.</string>
+    <string name="action_permanentlyDeleteAccount">Permanently Delete Account</string>
 </resources>

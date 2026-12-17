@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Shape
@@ -40,9 +44,9 @@ import com.getcode.ui.components.CapsuleProgressBar
 import com.getcode.ui.core.noRippleClickable
 
 /**
- * The compact version card at the bottom of Settings (Figma, A8 columns of section 11435:162).
- * Inline it takes the You tab's stat card fill and the version-tap beta toggle ([onClick]); pinned
- * (a [VersionCardState.pinned] state) it draws its own glass over the list and takes no taps.
+ * The compact version card at the foot of You. Inline it is outlined, a 1dp row-separator stroke
+ * with no fill, and takes the version-tap beta toggle ([onClick]); pinned (a
+ * [VersionCardState.pinned] state) it draws its own glass over the list and takes no taps.
  */
 @Composable
 internal fun VersionCard(
@@ -62,7 +66,7 @@ internal fun VersionCard(
     } else {
         Modifier
             .clip(shape)
-            .background(CodeTheme.colors.backgroundRow)
+            .border(1.dp, CodeTheme.colors.rowSeparator, shape)
             .noRippleClickable(onClick = onClick)
     }
     val build = stringResource(
@@ -83,7 +87,9 @@ internal fun VersionCard(
         modifier = modifier
             .fillMaxWidth()
             .then(surface)
-            .then(if (state.pinned) Modifier.height(pinnedHeight) else Modifier),
+            // Inline, the frame's 70dp is a floor so larger text grows the card.
+            .then(if (state.pinned) Modifier.height(pinnedHeight) else Modifier.heightIn(min = 70.dp)),
+        contentAlignment = if (state.pinned) Alignment.TopStart else Alignment.CenterStart,
     ) {
     Column(
         modifier = Modifier
@@ -92,7 +98,7 @@ internal fun VersionCard(
                 if (state.pinned) {
                     Modifier.padding(top = pinnedTop, start = 16.dp, end = 16.dp)
                 } else {
-                    Modifier.padding(horizontal = CodeTheme.dimens.grid.x3, vertical = CodeTheme.dimens.grid.x3)
+                    Modifier.padding(horizontal = 16.dp, vertical = CodeTheme.dimens.grid.x3)
                 },
             )
             .then(if (state.pinned && !hasBar) Modifier.fillMaxHeight() else Modifier),
@@ -144,11 +150,23 @@ internal fun VersionCard(
                     style = CodeTheme.typography.caption,
                     color = CodeTheme.colors.textSecondary,
                 )
-                VersionCardState.UpToDate -> Text(
-                    text = stringResource(R.string.label_upToDate),
-                    style = CodeTheme.typography.caption,
-                    color = CodeTheme.colors.textSecondary,
-                )
+                VersionCardState.UpToDate -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
+                ) {
+                    // The check is the shared asset, not the string's text character (D78).
+                    Text(
+                        text = stringResource(R.string.label_upToDate).removeSuffix("✓").trimEnd(),
+                        style = CodeTheme.typography.caption,
+                        color = CodeTheme.colors.textSecondary,
+                    )
+                    Icon(
+                        modifier = Modifier.size(12.dp),
+                        painter = painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        tint = CodeTheme.colors.textSecondary,
+                    )
+                }
                 is VersionCardState.Available -> ProfileActionButton(
                     modifier = Modifier.widthIn(min = 86.dp),
                     text = stringResource(R.string.action_update),

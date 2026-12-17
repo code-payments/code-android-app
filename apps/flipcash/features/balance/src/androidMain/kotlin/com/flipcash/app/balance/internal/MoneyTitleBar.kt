@@ -55,7 +55,7 @@ internal fun MoneyTitleBar(
                     .combinedClickable(
                         onLongClick = onProfileLongClick ?: {},
                         hapticFeedbackEnabled = onProfileLongClick != null,
-                        onClick = { dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Tabs.Menu)) },
+                        onClick = { dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile)) },
                     )
                     .testTag("money_profile")
                     // Matches Add's 44dp circle and iOS's 44pt slot: 44dp outer ring (2dp ring +

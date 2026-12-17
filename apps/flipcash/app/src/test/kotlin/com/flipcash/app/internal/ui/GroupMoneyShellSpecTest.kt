@@ -4,6 +4,7 @@ import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatIdentifier
+import com.flipcash.app.core.chat.ProfileAddress
 import com.flipcash.app.core.extensions.navigateAll
 import com.flipcash.app.core.extensions.openChatFromSearch
 import com.flipcash.app.core.navigation.DeeplinkAction
@@ -18,8 +19,12 @@ import com.flipcash.app.featureflags.isShownInLabs
 import com.flipcash.app.featureflags.message
 import com.flipcash.app.featureflags.title
 import com.flipcash.app.internal.ui.navigation.LaunchNavGraph
+import com.flipcash.app.internal.ui.navigation.OffBarTabs
 import com.flipcash.app.internal.ui.navigation.buildNavGraphForLaunch
+import com.flipcash.app.messenger.internal.screens.pushOwnProfile
+import com.flipcash.app.messenger.replaceWithOwnProfile
 import com.flipcash.app.router.Router
+import com.flipcash.app.scanner.internal.showOwnProfileForScan
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.user.AuthState
 import com.getcode.navigation.core.CodeNavigator
@@ -194,8 +199,84 @@ class GroupMoneyShellSpecTest {
 
         // The Money avatar opens You the way the Wallet's OpenScreen does today: a push.
         val money = navigatorOn(AppRoute.Tabs.Wallet)
-        money.push(AppRoute.Tabs.Menu)
-        assertEquals(listOf<NavKey>(AppRoute.Tabs.Wallet, AppRoute.Tabs.Menu), money.backStack.toList())
+        money.push(AppRoute.Menu.OwnProfile)
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Wallet, AppRoute.Menu.OwnProfile), money.backStack.toList())
+    }
+
+    // endregion
+
+    // region own-profile entries
+
+    // A mention, a scan or a profile lookup that leads to the viewer opens You as the pushed
+    // Menu.OwnProfile page, never the old You tab, and You's Back (OffBarTabs.close) leaves it.
+
+    private fun offBarTabsOn(navigator: CodeNavigator) =
+        OffBarTabs(navigator).also { it.track(navigator.backStack.toList()) }
+
+    @Test
+    fun `an own mention pushes You over the chat and Back returns to the chat`() {
+        val navigator = navigatorOn(AppRoute.Tabs.Chats, chat)
+        val offBarTabs = offBarTabsOn(navigator)
+
+        navigator.pushOwnProfile()
+        navigator.pushOwnProfile()
+        offBarTabs.track(navigator.backStack.toList())
+
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Chats, chat, AppRoute.Menu.OwnProfile), navigator.backStack.toList())
+        assertFalse(offBarTabs.takesSystemBack)
+        offBarTabs.close()
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Chats, chat), navigator.backStack.toList())
+    }
+
+    @Test
+    fun `a profile lookup that is your own swaps in You and Back returns to the chat`() {
+        val lookup = AppRoute.Messaging.Profile(ProfileAddress.ByUsername("me"))
+        val navigator = navigatorOn(AppRoute.Tabs.Chats, chat, lookup)
+        val offBarTabs = offBarTabsOn(navigator)
+
+        navigator.replaceWithOwnProfile()
+        offBarTabs.track(navigator.backStack.toList())
+
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Chats, chat, AppRoute.Menu.OwnProfile), navigator.backStack.toList())
+        offBarTabs.close()
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Chats, chat), navigator.backStack.toList())
+    }
+
+    @Test
+    fun `a lookup that was the whole stack leaves You alone, and Back closes to Groups`() {
+        val navigator = navigatorOn(AppRoute.Tabs.Wallet)
+        val offBarTabs = offBarTabsOn(navigator)
+        navigator.replaceAll(AppRoute.Messaging.Profile(ProfileAddress.ByUsername("me")))
+        offBarTabs.track(navigator.backStack.toList())
+
+        navigator.replaceWithOwnProfile()
+        offBarTabs.track(navigator.backStack.toList())
+
+        assertEquals(listOf<NavKey>(AppRoute.Menu.OwnProfile), navigator.backStack.toList())
+        assertTrue(offBarTabs.takesSystemBack)
+        offBarTabs.close()
+        // A stack of only the lookup has left the tabs, so OffBarTabs forgot Money; the exit is
+        // still a tab home, not a blank screen.
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Chats), navigator.backStack.toList())
+    }
+
+    @Test
+    fun `scanning your own code opens one You and Back returns to the last bar tab`() {
+        val navigator = navigatorOn(AppRoute.Tabs.Wallet)
+        val offBarTabs = offBarTabsOn(navigator)
+        navigator.navigateAll(listOf(AppRoute.Tabs.Scanner))
+        offBarTabs.track(navigator.backStack.toList())
+
+        // The camera reports the same code on every frame.
+        repeat(3) {
+            navigator.showOwnProfileForScan()
+            offBarTabs.track(navigator.backStack.toList())
+        }
+
+        assertEquals(listOf<NavKey>(AppRoute.Menu.OwnProfile), navigator.backStack.toList())
+        assertTrue(offBarTabs.takesSystemBack)
+        offBarTabs.close()
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Wallet), navigator.backStack.toList())
     }
 
     // endregion

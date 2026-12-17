@@ -229,6 +229,16 @@ class EditProfileViewModelTest {
     }
 
     @Test
+    fun `the profile link footer and the username value need a handle`() {
+        assertEquals("ted", EditProfileViewModel.profileLinkHandle("ted"))
+        assertEquals("@ted", EditProfileViewModel.usernameValue("ted"))
+        listOf(null, "", "  ").forEach { missing ->
+            assertNull(EditProfileViewModel.profileLinkHandle(missing))
+            assertNull(EditProfileViewModel.usernameValue(missing))
+        }
+    }
+
+    @Test
     fun `name and bio follow the profile, including being cleared`() {
         val filled = EditProfileViewModel.State().after(profile(name = "Brandon", bio = "hello"))
         assertEquals("Brandon", filled.displayName)

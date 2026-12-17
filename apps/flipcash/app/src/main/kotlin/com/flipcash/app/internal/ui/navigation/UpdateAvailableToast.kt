@@ -33,6 +33,14 @@ private val updateToastTabs = setOf(NavBarButton.Chats, NavBarButton.Wallet)
 private fun Any?.isPushedRoute(): Boolean =
     this is AppRoute && this !is Sheet && asNavBarTab() == null
 
+/**
+ * A route that shows the version card, with its own Update and Restart: Settings, and You, whether
+ * pushed from the Money avatar or opened as the classic shell's You tab. No update toast shows over
+ * one, and one already up goes away when it opens.
+ */
+internal fun Any?.carriesVersionCard(): Boolean =
+    this is AppRoute.Menu.Settings || this is AppRoute.Menu.OwnProfile || this is AppRoute.Tabs.Menu
+
 /** The top of the back stack, and the one before it, numbered so a repeat isn't a new arrival. */
 private data class RouteChange(val previous: Any?, val current: Any?, val sequence: Int)
 
@@ -71,7 +79,7 @@ internal fun UpdateAvailableToast(
                 barVisibility.shown &&
                 !barVisibility.coversToast
         }
-        val onSettings = snapshotFlow { navigator.currentRouteKey is AppRoute.Menu.Settings }
+        val onSettings = snapshotFlow { navigator.currentRouteKey.carriesVersionCard() }
         var handled = -1
         launch {
             combine(routes, combine(onHome, onSettings, ::UpdateToastScene), updater.updateToast) { route, scene, toast ->
