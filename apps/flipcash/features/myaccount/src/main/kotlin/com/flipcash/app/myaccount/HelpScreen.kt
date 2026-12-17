@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flipcash.app.core.android.IntentUtils
@@ -44,6 +45,7 @@ fun SettingsHelpScreen() {
     val navigator = LocalCodeNavigator.current
     val viewModel = hiltViewModel<SettingsHelpViewModel>()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val isDark = CodeTheme.colors.isDark
     val listState = rememberLazyListState()
@@ -86,7 +88,7 @@ fun SettingsHelpScreen() {
                             }
                         }
                         SettingsHelpRow.Terms, SettingsHelpRow.Privacy -> row.url?.let { url ->
-                            ChromeTabsUtils.launchUrl(context, context.getString(url), isDark = isDark)
+                            ChromeTabsUtils.launchUrl(context, resources.getString(url), isDark = isDark)
                         }
                     }
                 },
