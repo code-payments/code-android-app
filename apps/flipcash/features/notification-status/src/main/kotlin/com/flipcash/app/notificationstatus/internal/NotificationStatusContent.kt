@@ -38,32 +38,27 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.auth.push.PushRegistrationOutcome
 import com.flipcash.core.R
 import com.flipcash.shared.notifications.R as NotificationsR
+import com.flipcash.shared.common.ui.settings.ListSectionFooter
 import com.getcode.theme.CodeTheme
-import com.getcode.ui.components.BottomScrollEdge
+import com.getcode.ui.components.ListRow
+import com.getcode.ui.components.ListRowDefaults
+import com.getcode.ui.components.ListRowMetrics
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonSize
-import com.getcode.ui.components.button.FlipcashButtonStyle
-import com.getcode.ui.components.glass.floatingGlass
 import com.getcode.ui.components.text.SectionHeader
-import com.getcode.ui.components.toast.ToastBottomClearance
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
@@ -75,29 +70,23 @@ internal fun NotificationStatusContent(
     hazeState: HazeState,
     onFix: (Fix) -> Unit,
     onToggleExpanded: () -> Unit,
+    onManage: () -> Unit,
     onSendTest: () -> Unit,
     onShareReport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val status = state.status
-    val inset = CodeTheme.dimens.inset
-    val density = LocalDensity.current
-    // At accessibility text sizes the actions would cover most of the page, so they scroll with it.
-    val pinActions = density.fontScale < AccessibilityFontScale
-    // The pinned actions float over the page, so the page leaves room for them.
-    var actionsHeight by remember { mutableStateOf(0.dp) }
-    if (pinActions) ToastBottomClearance(actionsHeight)
-
-    Box(modifier = modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(hazeState)
-                .verticalScroll(scrollState)
-                .padding(horizontal = inset),
-        ) {
-            // Settings' gap below its bar: the first section header's top padding.
-            Spacer(Modifier.height(topPadding + CodeTheme.dimens.grid.x4))
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .hazeSource(hazeState)
+            .verticalScroll(scrollState)
+            .navigationBarsPadding()
+            .padding(bottom = CodeTheme.dimens.grid.x4),
+    ) {
+        // The card and the per-check groups sit inside the screen margins; the rows below draw their own.
+        Column(modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset)) {
+            Spacer(Modifier.height(topPadding + SectionGap))
             SummaryCard(state.summary, checked = state.checked)
 
             // All passing folds into one row; it stays as the toggle once expanded.
@@ -139,85 +128,59 @@ internal fun NotificationStatusContent(
                     )
                 }
             }
-            if (pinActions) {
-                Spacer(Modifier.height(actionsHeight + CodeTheme.dimens.grid.x4))
-            } else {
-                Actions(
-                    state = state,
-                    hazeState = null,
-                    onSendTest = onSendTest,
-                    onShareReport = onShareReport,
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(top = CodeTheme.dimens.grid.x6, bottom = CodeTheme.dimens.grid.x4),
-                )
-            }
         }
-
-        if (pinActions) {
-            // Content fades out under the actions while there is more to scroll to.
-            BottomScrollEdge(
-                hazeState = hazeState,
-                scrollState = scrollState,
-                height = actionsHeight,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-
-            Actions(
-                state = state,
-                hazeState = hazeState,
-                onSendTest = onSendTest,
-                onShareReport = onShareReport,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .onSizeChanged { actionsHeight = with(density) { it.height.toDp() } }
-                    .navigationBarsPadding()
-                    .padding(horizontal = inset)
-                    .padding(top = CodeTheme.dimens.grid.x2, bottom = CodeTheme.dimens.grid.x4),
-            )
-        }
+        Spacer(Modifier.height(SectionGap))
+        Actions(
+            state = state,
+            onManage = onManage,
+            onSendTest = onSendTest,
+            onShareReport = onShareReport,
+        )
     }
 }
 
+/** Manage, Send Test and Share Report as list rows, with the footer under Share Report. */
 @Composable
 private fun Actions(
     state: NotificationStatusViewModel.State,
-    // Null when the actions scroll inside the page: there is nothing beneath them to blur.
-    hazeState: HazeState?,
+    onManage: () -> Unit,
     onSendTest: () -> Unit,
     onShareReport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val status = state.status
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        FlipcashButton(
-            modifier = Modifier
-                .fillMaxWidth()
-                // "Send again" is translucent; the glass keeps it legible over the page.
-                .then(
-                    if (state.testSent && hazeState != null) Modifier.floatingGlass(hazeState, CircleShape) else Modifier,
-                ),
-            text = stringResource(
+    Column(modifier = modifier.fillMaxWidth()) {
+        ListRow(
+            title = stringResource(R.string.action_manageInSystemSettings),
+            onClick = onManage,
+            trailing = { ListRowDefaults.Chevron() },
+        )
+        ListRow(
+            title = stringResource(
                 if (state.testSent) R.string.action_sendTestNotificationAgain else R.string.action_sendTestNotification,
             ),
-            style = if (state.testSent) FlipcashButtonStyle.Subtle else FlipcashButtonStyle.Filled,
-            isLoading = state.sendingTest,
-            enabled = status.canSendTest && !state.sendingTest,
             onClick = onSendTest,
+            enabled = status.canSendTest && !state.sendingTest,
+            trailing = if (state.sendingTest) {
+                {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(ListRowMetrics.iconSize),
+                        color = CodeTheme.colors.textSecondary,
+                        strokeWidth = 2.dp,
+                    )
+                }
+            } else {
+                null
+            },
         )
-        FlipcashButton(
-            modifier = Modifier.fillMaxWidth(),
-            text = stringResource(R.string.action_shareReport),
-            style = FlipcashButtonStyle.TextLink,
+        ListRow(
+            title = stringResource(R.string.action_shareReport),
             onClick = onShareReport,
+            showDivider = false,
         )
-        Text(
-            modifier = Modifier.padding(top = CodeTheme.dimens.grid.x2),
+        ListSectionFooter(
             text = when (status.testBlocked) {
-                null -> stringResource(R.string.description_notificationStatusFooter)
+                null -> stringResource(R.string.description_notificationTestFooter)
                 TestBlocked.NotificationsOff -> stringResource(R.string.description_notificationStatusTestDisabled)
                 TestBlocked.ChannelOff -> stringResource(
                     R.string.description_notificationStatusTestDisabledChannelOff,
@@ -225,9 +188,6 @@ private fun Actions(
                     stringResource(NotificationsR.string.notification_channel_test_push),
                 )
             },
-            style = CodeTheme.typography.textSmall,
-            color = CodeTheme.colors.textSecondary,
-            textAlign = TextAlign.Center,
         )
     }
 }
@@ -541,5 +501,5 @@ private fun StatusMark(status: CheckStatus, width: Dp = 16.dp, height: Dp = 24.d
     }
 }
 
-// The large-text threshold UserLinkCard uses.
-private const val AccessibilityFontScale = 1.5f
+/** The frame's gap below the bar and between the card and the rows. */
+private val SectionGap = 12.dp

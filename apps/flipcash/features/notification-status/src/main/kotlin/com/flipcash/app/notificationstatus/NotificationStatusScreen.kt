@@ -117,6 +117,7 @@ fun NotificationStatusScreen() {
                     }
                 },
                 onToggleExpanded = { viewModel.dispatchEvent(Event.ToggleExpanded) },
+                onManage = { context.openAppNotificationSettings() },
                 onSendTest = { viewModel.dispatchEvent(Event.SendTest) },
                 onShareReport = { viewModel.dispatchEvent(Event.ShareReportRequested) },
             )
