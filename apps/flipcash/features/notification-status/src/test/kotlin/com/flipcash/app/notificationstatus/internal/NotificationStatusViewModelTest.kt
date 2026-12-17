@@ -196,6 +196,32 @@ class NotificationStatusViewModelTest {
     }
 
     @Test
+    fun `checks opened by a problem stay open when it is fixed before the first run ends`() = runTest(dispatcher) {
+        every { reader.read() } returns healthy.copy(notificationsAllowed = false)
+        val viewModel = viewModel()
+        advanceTimeBy(100)
+        assertTrue(viewModel.stateFlow.value.checksVisible)
+
+        // Turned on in system settings; registration from the open is still out.
+        every { reader.read() } returns healthy
+        val visible = mutableListOf<Boolean>()
+        val watch = launch { viewModel.stateFlow.collect { visible += it.checksVisible } }
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.Refresh)
+        advanceTimeBy(100)
+        val during = viewModel.stateFlow.value
+        assertTrue(during.running)
+        assertEquals(Summary.Checking, during.status.summary)
+        assertEquals(null, during.passedCount)
+        watch.cancel()
+        assertTrue(visible.all { it })
+
+        // The pass folds them as any later pass does, animated.
+        advanceUntilIdle()
+        assertTrue(viewModel.stateFlow.value.folded)
+        assertFalse(viewModel.stateFlow.value.awaitingFirstResult)
+    }
+
+    @Test
     fun `check again on a passing page keeps the checks folded and the count shown`() = runTest(dispatcher) {
         val viewModel = viewModel()
         advanceUntilIdle()

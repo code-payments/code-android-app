@@ -66,6 +66,8 @@ internal class NotificationStatusViewModel @Inject constructor(
         val checked: Boolean = false,
         /** The summary when the last run finished; the card keeps it while the next one runs. */
         val settledSummary: Summary? = null,
+        /** The first run has found a result or a problem; once set, it stays. */
+        val firstResultIn: Boolean = false,
     ) {
         val status: NotificationStatus
             get() = evaluateNotificationStatus(device, registration, rechecking, lastFinished)
@@ -76,10 +78,11 @@ internal class NotificationStatusViewModel @Inject constructor(
 
         /**
          * The first run has found nothing yet: no result and no problem. The checks stay folded under
-         * the card so the rows below it don't move when the result lands; a problem ends it at once.
+         * the card so the rows below it don't move when the result lands; a problem ends it at once,
+         * and a problem fixed before the run ends doesn't bring it back.
          */
         val awaitingFirstResult: Boolean
-            get() = !checked && status.summary == Summary.Checking
+            get() = !firstResultIn && !checked && status.summary == Summary.Checking
 
         /** The checks sit folded under the card, which opens them. */
         val folded: Boolean
@@ -284,7 +287,11 @@ internal class NotificationStatusViewModel @Inject constructor(
                 is Event.ShareReport -> { { this } }
             }
             // "Checked just now" shows once the first run ends and stays through later runs.
-            { update().let { if (it.running) it else it.copy(checked = true, settledSummary = it.status.summary) } }
+            {
+                update()
+                    .let { if (it.running) it else it.copy(checked = true, settledSummary = it.status.summary) }
+                    .let { if (it.firstResultIn || !it.awaitingFirstResult) it.copy(firstResultIn = true) else it }
+            }
         }
     }
 }
