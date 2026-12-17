@@ -4,6 +4,7 @@ import com.flipcash.features.myaccount.R
 import com.getcode.manager.BottomBarManager
 import com.getcode.util.resources.FakeResourceHelper
 import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -13,6 +14,9 @@ class SupportContactTest {
     private val resources = FakeResourceHelper()
     private var copies = 0
     private val contact = SupportContact(resources = resources, onCopy = { copies++ })
+
+    @Before
+    fun setUp() = BottomBarManager.clear()
 
     @After
     fun tearDown() = BottomBarManager.clear()

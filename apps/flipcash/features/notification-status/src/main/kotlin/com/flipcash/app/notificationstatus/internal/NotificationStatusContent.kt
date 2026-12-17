@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,11 +25,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,12 +41,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.flipcash.app.auth.push.PushRegistrationOutcome
 import com.flipcash.core.R
 import com.flipcash.shared.notifications.R as NotificationsR
@@ -85,27 +86,15 @@ internal fun NotificationStatusContent(
             .padding(bottom = CodeTheme.dimens.grid.x4),
     ) {
         // The card and the per-check groups sit inside the screen margins; the rows below draw their own.
-        Column(modifier = Modifier.padding(horizontal = CodeTheme.dimens.inset)) {
+        Column(modifier = Modifier.padding(horizontal = ListRowMetrics.margin)) {
             Spacer(Modifier.height(topPadding + SectionGap))
-            SummaryCard(state.summary, checked = state.checked)
-
-            // All passing folds into one row; it stays as the toggle once expanded.
-            AnimatedVisibility(
-                visible = state.folded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                Column {
-                    Spacer(Modifier.height(CodeTheme.dimens.grid.x3))
-                    FoldedRow(
-                        count = status.rows.size,
-                        // A finished Fail can beat Checking in the summary; this row tracks the run.
-                        checking = state.running,
-                        expanded = state.expanded,
-                        onClick = onToggleExpanded,
-                    )
-                }
-            }
+            // While every check passes, the card carries the passed count and opens the checks.
+            SummaryCard(
+                summary = state.summary,
+                checked = state.checked,
+                passedCount = if (state.folded) status.rows.size else null,
+                onToggle = onToggleExpanded,
+            )
             AnimatedVisibility(
                 visible = !state.folded || state.expanded,
                 enter = fadeIn() + expandVertically(),
@@ -193,7 +182,13 @@ private fun Actions(
 }
 
 @Composable
-private fun SummaryCard(summary: Summary, checked: Boolean) {
+private fun SummaryCard(
+    summary: Summary,
+    checked: Boolean,
+    // Non-null while every check passes: the card shows the count and toggles the checks.
+    passedCount: Int?,
+    onToggle: () -> Unit,
+) {
     val title = when (summary) {
         Summary.Working -> stringResource(R.string.title_notificationStatusWorking)
         Summary.Checking -> stringResource(R.string.title_notificationStatusChecking)
@@ -209,22 +204,40 @@ private fun SummaryCard(summary: Summary, checked: Boolean) {
         is Summary.ThingsToCheck -> CheckStatus.Warning
         Summary.NotificationsOff, is Summary.ThingsToFix -> CheckStatus.Fail
     }
-    Card {
+    // "Checked just now · 4 checks passed", as the frame joins them.
+    val detail = listOfNotNull(
+        if (checked) stringResource(R.string.subtitle_notificationStatusCheckedJustNow) else null,
+        passedCount?.let { pluralStringResource(R.plurals.title_notificationStatusChecksPassed, it, it) },
+    ).joinToString(" · ").ifEmpty { null }
+
+    Card(
+        modifier = if (passedCount != null) {
+            Modifier.clickable(onClick = onToggle)
+        } else {
+            Modifier
+        },
+    ) {
         Row(
-            modifier = Modifier.padding(CodeTheme.dimens.grid.x4),
+            modifier = Modifier
+                .semantics(mergeDescendants = true) {}
+                .padding(horizontal = CardPaddingH, vertical = CardPaddingV),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Crossfade(targetState = mark, label = "summary mark") { StatusMark(it, width = 26.dp, height = 40.dp) }
-            Spacer(Modifier.width(CodeTheme.dimens.grid.x3))
+            Crossfade(targetState = mark, label = "summary mark") { StatusDot(it) }
+            Spacer(Modifier.width(ListRowMetrics.gap))
             Column(modifier = Modifier.weight(1f)) {
                 Crossfade(targetState = title, label = "summary title") {
-                    Text(it, style = CodeTheme.typography.textLarge, color = CodeTheme.colors.textMain)
+                    Text(it, style = ListRowDefaults.titleStyle, color = CodeTheme.colors.textMain)
                 }
                 // Hidden until the first run finishes.
-                AnimatedVisibility(visible = checked) {
+                AnimatedVisibility(visible = detail != null) {
                     Text(
-                        stringResource(R.string.subtitle_notificationStatusCheckedJustNow),
-                        style = CodeTheme.typography.textMedium,
+                        detail.orEmpty(),
+                        modifier = Modifier.padding(top = ListRowMetrics.subtitleGap),
+                        style = CodeTheme.typography.textSmall.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Normal,
+                        ),
                         color = CodeTheme.colors.textSecondary,
                     )
                 }
@@ -233,33 +246,24 @@ private fun SummaryCard(summary: Summary, checked: Boolean) {
     }
 }
 
+/** The card's 10dp status dot; a spinner of the same size while the checks run. */
 @Composable
-private fun FoldedRow(count: Int, checking: Boolean, expanded: Boolean, onClick: () -> Unit) {
-    val chevron by animateFloatAsState(if (expanded) 180f else 0f, label = "chevron")
-    Card(modifier = Modifier.clickable(onClick = onClick)) {
-        Row(
-            modifier = Modifier.padding(CodeTheme.dimens.grid.x4),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Crossfade(targetState = checking, label = "folded mark") {
-                StatusMark(if (it) CheckStatus.Checking else CheckStatus.Pass)
-            }
-            Spacer(Modifier.width(CodeTheme.dimens.grid.x3))
-            // Only the mark shows Checking; the title stays, like any row's.
-            Text(
-                pluralStringResource(R.plurals.title_notificationStatusChecksPassed, count, count),
-                modifier = Modifier.weight(1f),
-                style = CodeTheme.typography.textMedium,
-                color = CodeTheme.colors.textMain,
-            )
-            Icon(
-                modifier = Modifier.rotate(chevron),
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = CodeTheme.colors.textSecondary,
-            )
-        }
+private fun StatusDot(status: CheckStatus) {
+    if (status == CheckStatus.Checking) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(StatusDotSize),
+            color = CodeTheme.colors.textSecondary,
+            strokeWidth = 1.5.dp,
+        )
+        return
     }
+    val fill = when (status) {
+        CheckStatus.Pass -> CodeTheme.colors.textSuccess
+        CheckStatus.Warning -> CodeTheme.colors.textWarning
+        CheckStatus.Fail -> CodeTheme.colors.error
+        CheckStatus.Checking -> CodeTheme.colors.textSecondary
+    }
+    Box(Modifier.size(StatusDotSize).background(fill, CircleShape))
 }
 
 /** Holds the last row shown for a key, so a row leaving the list can animate out. */
@@ -462,7 +466,7 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit)
         modifier = Modifier
             .fillMaxWidth()
             // Clip before any clickable in [modifier] or inside, so ripples stay in the rounded corners.
-            .clip(CodeTheme.shapes.medium)
+            .clip(CardShape)
             .background(CodeTheme.colors.backgroundRow)
             .then(modifier),
     ) { content() }
@@ -503,3 +507,9 @@ private fun StatusMark(status: CheckStatus, width: Dp = 16.dp, height: Dp = 24.d
 
 /** The frame's gap below the bar and between the card and the rows. */
 private val SectionGap = 12.dp
+
+// Frame 2.3's status card: radius 16, padding 16 by 14, a 10dp dot.
+private val CardShape = RoundedCornerShape(16.dp)
+private val CardPaddingH = 16.dp
+private val CardPaddingV = 14.dp
+private val StatusDotSize = 10.dp

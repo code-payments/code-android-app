@@ -71,7 +71,8 @@ internal fun SettingsHelpContent(
     ) {
         SettingsHelpRow.groups.forEachIndexed { groupIndex, rows ->
             item(key = "gap_$groupIndex", contentType = "gap") {
-                Spacer(Modifier.height(ListRowMetrics.sectionTop))
+                // Frame 2.4: the first row sits 12 below the bar, and the groups 24 apart.
+                Spacer(Modifier.height(if (groupIndex == 0) ListRowMetrics.gap else ListRowMetrics.sectionTop))
             }
             itemsIndexed(rows, key = { _, row -> row.name }, contentType = { _, _ -> "row" }) { index, row ->
                 val exporting = row == SettingsHelpRow.ShareAppLogs && exportingLogs
