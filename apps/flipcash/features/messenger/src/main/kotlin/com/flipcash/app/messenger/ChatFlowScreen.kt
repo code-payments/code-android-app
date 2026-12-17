@@ -61,6 +61,12 @@ import com.flipcash.app.messenger.internal.invites.toChoice
 import com.flipcash.app.messenger.internal.invites.InviteLinkActionsViewModel
 import com.flipcash.app.messenger.internal.invites.InviteLinkViewModel
 import com.flipcash.app.messenger.internal.invites.InviteHostSheetContent
+import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
+import com.flipcash.app.messenger.internal.invites.InviteLinkState
+import com.flipcash.app.messenger.internal.invites.groupInfoInvite
+import com.getcode.opencode.model.core.ID
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import com.flipcash.app.messenger.internal.invites.InviteHostSheetViewModel
 import com.flipcash.app.messenger.internal.invites.ManageInvitesScreen
 import com.flipcash.app.messenger.internal.invites.inviteAccessKey
@@ -202,6 +208,17 @@ internal fun chatEntryProvider(
     }
     annotatedEntry<ChatStep.GroupSendAmountEntry> {
         FlowAmountEntryScreen(resultStateRegistry, toMembers = true)
+    }
+    annotatedEntry<ChatStep.GroupInfoInvite> { step ->
+        val chat = flowSharedViewModel<ChatViewModel>()
+        GroupInfoInviteSheet(
+            step = step,
+            chat = chat.stateFlow,
+            viewerId = chat::viewerId,
+            host = hiltViewModel(),
+            links = hiltViewModel(),
+            onPlainShare = { chat.dispatchEvent(ChatViewModel.Event.InviteLinkShared) },
+        )
     }
     annotatedEntry<ChatStep.InviteToGroup> {
         FlowGroupInviteSheet()
@@ -555,6 +572,75 @@ private fun FlowGroupSelectPeople(viewModel: ChatViewModel, onSendComplete: () -
         viewModel.eventFlow.filterIsInstance<ChatViewModel.Event.SendComplete>()
             .collect { onSendComplete() }
     }
+}
+
+/** Keep the role fixed while the sheet is up. Losing access never switches the URL to a join request. */
+@Composable
+internal fun GroupInfoInviteSheet(
+    step: ChatStep.GroupInfoInvite,
+    chat: StateFlow<ChatViewModel.State>,
+    viewerId: () -> ID?,
+    host: InviteHostViewModel,
+    links: InviteLinkViewModel,
+    onPlainShare: () -> Unit,
+) {
+    val state by chat.collectAsStateWithLifecycle()
+    val navigator = LocalCodeNavigator.current
+    val keyboard = rememberKeyboardController()
+    val dismiss = LocalBottomSheetDismissDispatcher.current
+    val scope = rememberCoroutineScope()
+    val viewer = remember { viewerId() }
+    val key = state.inviteAccessKey()?.takeIf { state.groupInfoInvite(viewer) == step }
+    var link by remember(step, key) { mutableStateOf<InviteLinkState>(InviteLinkState.Loading) }
+
+    // Read the chat again even before Compose has delivered a viewer change to the sheet.
+    fun authorized(): Boolean {
+        val now = chat.value
+        return scope.isActive && key != null && viewerId() == viewer &&
+            now.groupInfoInvite(viewer) == step && now.inviteAccessKey() == key &&
+            (!step.isCreator || host.isAuthorized(key))
+    }
+
+    fun usable(ready: InviteLinkState.Ready): Boolean = authorized() && link === ready &&
+        if (step.isCreator) links.isCurrent(step.chatId, viewer, ready) else chat.value.shareableGroupInviteUrl == ready.url
+
+    LaunchedEffect(step, key) {
+        link = when {
+            key == null -> InviteLinkState.None
+            !step.isCreator -> state.shareableGroupInviteUrl?.let { InviteLinkState.Ready(it, null, 0, 0) }
+                ?: InviteLinkState.None
+            !host.confirmGroupInfoAccess(key) -> InviteLinkState.None
+            else -> links.loadGroupInfoLink(key, viewer, ::authorized)
+        }
+        val ready = link as? InviteLinkState.Ready ?: return@LaunchedEffect
+        if (step.isCreator) {
+            links.awaitGroupInfoLinkLoss(ready) { usable(ready) }
+            link = InviteLinkState.None
+        }
+    }
+
+    val group = state.subject as? ChatSubject.Group
+    val ready = link as? InviteLinkState.Ready
+    GroupInviteSheet(
+        inviteUrl = ready?.url,
+        subject = if (!step.isCreator && ready != null) {
+            ShareToChatsSubject.Group(group)
+        } else {
+            ShareToChatsSubject.GroupInviteLink(group, link)
+        },
+        canUseLink = { ready != null && usable(ready) },
+        onCopy = { if (ready != null) links.copyGroupInfoLink(ready, step.isCreator) },
+        onShare = { if (!step.isCreator) onPlainShare() },
+        onShowCard = {
+            keyboard.hideIfVisible {
+                if (group != null && ready != null && usable(ready)) {
+                    links.handOverGroupInfoCard(step.chatId, ready, step.isCreator)
+                    navigator.push(group.cardRoute())
+                }
+            }
+        },
+        onDismiss = dismiss,
+    )
 }
 
 /**

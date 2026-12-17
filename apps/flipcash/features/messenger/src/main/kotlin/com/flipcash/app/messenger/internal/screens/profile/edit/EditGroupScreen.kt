@@ -29,7 +29,10 @@ import com.flipcash.shared.common.ui.ContactAvatar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -37,6 +40,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
+import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
+import com.flipcash.app.messenger.internal.invites.inviteAuthorized
+import com.getcode.opencode.model.core.ID
+import kotlinx.coroutines.flow.StateFlow
+import com.flipcash.app.messenger.internal.invites.manageInvitesKey
 import com.flipcash.app.messenger.internal.screens.profile.GroupBalanceRequirements
 import com.flipcash.app.messenger.internal.screens.profile.holdingLabel
 import com.flipcash.features.messenger.R
@@ -105,6 +113,10 @@ internal fun EditGroupScreen(chatViewModel: ChatViewModel) {
         ) {
             if (joinedPrivate) {
                 JoinedPrivateGroupFields(
+                    chat = chatViewModel.stateFlow,
+                    viewerId = chatViewModel::viewerId,
+                    host = hiltViewModel(),
+                    onManageInvites = { flowNavigator.navigateTo(ChatStep.ManageInvites) },
                     name = group?.groupTitle.orEmpty(),
                     picture = group?.picture,
                     onChangePhoto = { flowNavigator.navigateTo(ChatStep.EditGroupPicture) },
@@ -168,7 +180,11 @@ internal fun isJoinedPrivateEditor(group: ChatSubject.Group?, wrongKey: Boolean)
     group?.isPrivate == true && group.isMember == true && !wrongKey
 
 @Composable
-private fun JoinedPrivateGroupFields(
+internal fun JoinedPrivateGroupFields(
+    chat: StateFlow<ChatViewModel.State>,
+    viewerId: () -> ID?,
+    host: InviteHostViewModel,
+    onManageInvites: () -> Unit,
     name: String,
     picture: MediaItem?,
     onChangePhoto: () -> Unit,
@@ -210,31 +226,60 @@ private fun JoinedPrivateGroupFields(
             style = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
             color = CodeTheme.colors.textSecondary,
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 61.dp)
-                .clickable(role = Role.Button, onClick = onName)
-                .testTag("edit-group-name"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(grid.x2),
-        ) {
-            Text(
-                modifier = Modifier.weight(1f),
-                text = name.ifEmpty { stringResource(R.string.placeholder_editGroupName) },
-                style = CodeTheme.typography.textMedium.copy(fontWeight = FontWeight.Medium),
-                color = if (name.isEmpty()) CodeTheme.colors.textSecondary else CodeTheme.colors.textMain,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(
-                modifier = Modifier
-                    .size(16.dp)
-                    .padding(3.dp),
-                painter = painterResource(R.drawable.ic_chevron_right),
-                contentDescription = null,
-                tint = CodeTheme.colors.textSecondary.copy(alpha = 0.6f),
+        EditGroupRow(
+            text = name.ifEmpty { stringResource(R.string.placeholder_editGroupName) },
+            tag = "edit-group-name",
+            placeholder = name.isEmpty(),
+            onClick = onName,
+        )
+        val state by chat.collectAsStateWithLifecycle()
+        val key = state.manageInvitesKey(viewerId())
+        var confirmed by remember(key) { mutableStateOf(false) }
+        val access by host.access.collectAsStateWithLifecycle()
+        val answered by host.answeredFor.collectAsStateWithLifecycle()
+        LaunchedEffect(key) {
+            confirmed = key != null && host.confirmGroupInfoAccess(key)
+        }
+        if (confirmed && inviteAuthorized(key, answered, access)) {
+            EditGroupRow(
+                text = stringResource(R.string.action_manageInvites),
+                tag = "edit-group-manage-invites",
+                onClick = {
+                    val now = chat.value.manageInvitesKey(viewerId())
+                    if (now == key && host.isAuthorized(now)) onManageInvites()
+                },
             )
         }
+    }
+}
+
+@Composable
+private fun EditGroupRow(text: String, tag: String, placeholder: Boolean = false, onClick: () -> Unit) {
+    val grid = CodeTheme.dimens.staticGrid
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 61.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(grid.x2),
+    ) {
+        Text(
+            modifier = Modifier.weight(1f),
+            text = text,
+            style = CodeTheme.typography.textMedium.copy(fontWeight = FontWeight.Medium),
+            color = if (placeholder) CodeTheme.colors.textSecondary else CodeTheme.colors.textMain,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+            modifier = Modifier
+                .size(16.dp)
+                .padding(3.dp),
+            painter = painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            tint = CodeTheme.colors.textSecondary.copy(alpha = 0.6f),
+        )
     }
 }

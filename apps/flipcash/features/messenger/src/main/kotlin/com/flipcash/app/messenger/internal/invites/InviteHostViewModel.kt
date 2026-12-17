@@ -2,6 +2,7 @@ package com.flipcash.app.messenger.internal.invites
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.services.models.chat.ChatId
@@ -11,8 +12,10 @@ import com.flipcash.shared.chat.HostInvites
 import com.flipcash.shared.chat.InviteAccess
 import com.flipcash.shared.chat.InviteVerdict
 import com.flipcash.shared.chat.verdict
+import com.getcode.opencode.model.core.ID
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +42,19 @@ internal fun ChatViewModel.State.inviteAccessKey(): InviteAccessKey? {
         revision = viewerState?.version ?: 0,
     )
 }
+
+/** A missing creator or viewer is unresolved. Never treat it as a guest and change links later. */
+internal fun ChatViewModel.State.groupInfoInvite(viewerId: ID?): ChatStep.GroupInfoInvite? {
+    val group = subject as? ChatSubject.Group ?: return null
+    if (wrongKey || privateLeave != null || group.chatId != chatId || viewerId == null || group.creator == null) return null
+    if (inviteAccessKey() == null) return null
+    return ChatStep.GroupInfoInvite(group.chatId, isCreator = group.creator == viewerId)
+}
+
+internal fun ChatViewModel.State.manageInvitesKey(viewerId: ID?): InviteAccessKey? =
+    inviteAccessKey()?.takeIf {
+        viewerState?.permissions?.canEdit == true && groupInfoInvite(viewerId)?.isCreator == true
+    }
 
 /** The held answer for this key's chat, weighed against the viewer state the key was read from. */
 internal fun InviteAccessKey?.verdict(access: Map<ChatId, InviteAccess>): InviteVerdict =
@@ -105,12 +121,21 @@ internal class InviteHostViewModel @Inject constructor(
         check?.cancel()
         if (key == null || !answered.value.covers(key)) answered.value = null
         if (key == null) return
-        check = viewModelScope.launch {
-            val allowed = hostInvites.refreshAccess(key.chatId).getOrDefault(false)
-            ensureActive()
-            // A yes older than the state it was asked for is not a yes for that state.
-            answered.value = key.takeIf { allowed && it.verdict(hostInvites.access.value) == InviteVerdict.Granted }
-        }
+        check = viewModelScope.launch { confirm(key) }
+    }
+
+    /** A new tray or editor must wait for its own answer, even when this entry was restored. */
+    suspend fun confirmGroupInfoAccess(key: InviteAccessKey): Boolean {
+        answered.value = null
+        confirm(key)
+        return isAuthorized(key)
+    }
+
+    private suspend fun confirm(key: InviteAccessKey) {
+        val allowed = hostInvites.refreshAccess(key.chatId).getOrDefault(false)
+        currentCoroutineContext().ensureActive()
+        // A yes older than the state it was asked for is not a yes for that state.
+        answered.value = key.takeIf { allowed && it.verdict(hostInvites.access.value) == InviteVerdict.Granted }
     }
 
     /** Whether [key] may open the invite links, read at the moment of a tap. */

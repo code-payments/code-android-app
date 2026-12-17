@@ -75,6 +75,7 @@ import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
+import com.flipcash.app.messenger.internal.invites.groupInfoInvite
 import com.flipcash.app.messenger.internal.invites.inviteAccessKey
 import com.flipcash.app.messenger.internal.rememberMutedLabel
 import com.flipcash.app.messenger.internal.screens.components.ChatSubjectAvatar
@@ -154,10 +155,8 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
     val viewerId = LocalUserManager.current?.accountId
     val isMember = group?.isMember == true
     val inviteHost = hiltViewModel<InviteHostViewModel>()
-    // The answer is the server's, not the cached chat's. The key carries the viewer state's
-    // version, so the server is asked again on every change under an open page, and a state newer
-    // than the held answer that says no takes the grant away at once.
-    val accessKey = state.inviteAccessKey()
+    // Joined members check access in the tray. Keep the existing Share path on the other profiles.
+    val accessKey = if (group?.isPrivate == true && isMember && !state.wrongKey) null else state.inviteAccessKey()
     LaunchedEffect(accessKey) { inviteHost.resolveAccess(accessKey) }
     // While a private leave is out this page goes nowhere: its answer replaces the whole stack.
     val unlessLeaving: (() -> Unit) -> Unit = { action ->
@@ -301,7 +300,12 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
             viewerId = viewerId,
             onBack = { if (state.privateLeave == null) flowNavigator.back() },
             onOpenChat = { unlessLeaving(openChat) },
-            onInvite = { unlessLeaving(share) },
+            onInvite = {
+                viewModel.stateFlow.value.groupInfoInvite(viewModel.viewerId())?.let { step ->
+                    viewModel.dispatchEvent(ChatViewModel.Event.InviteSheetOpened(GroupInviteSheetSource.PROFILE))
+                    flowNavigator.navigateTo(step)
+                }
+            },
             onEdit = { unlessLeaving { flowNavigator.navigateTo(ChatStep.EditGroup) } },
             onOpenMember = { step -> unlessLeaving { openMemberStep(step) } },
             menu = { menu(it) },

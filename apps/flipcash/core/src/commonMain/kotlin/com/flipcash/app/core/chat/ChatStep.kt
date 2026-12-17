@@ -108,6 +108,11 @@ sealed interface ChatStep : FlowStep, Parcelable {
         Sheet,
         WrapContentSheet
 
+    /** Joined private Group Info pins the group and role, never the invite URL or permission. */
+    @Parcelize
+    @Serializable
+    data class GroupInfoInvite(val chatId: ChatId, val isCreator: Boolean) : ChatStep, Sheet, WrapContentSheet
+
     /**
      * Frames 1b, 1f: a private group's invite link, in the share-to-chats sheet. [inviteIdHex] null
      * is the sheet's current link, which the first Share or Copy tap makes when there is none;

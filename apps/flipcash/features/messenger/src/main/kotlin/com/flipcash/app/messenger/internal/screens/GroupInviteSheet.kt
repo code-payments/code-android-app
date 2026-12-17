@@ -321,6 +321,8 @@ internal fun GroupInviteSheet(
     /** The invite variant's Share, Copy and Send answers; see [InviteLinkViewModel.Effect]. */
     inviteEffects: Flow<InviteLinkViewModel.Effect>? = null,
     onInviteEffect: (InviteLinkViewModel.Effect) -> Unit = {},
+    /** Group Info checks the exact URL being displayed against the live viewer at each handoff. */
+    canUseLink: (() -> Boolean)? = null,
 ) {
     val shareController = LocalShareController.current
     val scope = rememberCoroutineScope()
@@ -348,7 +350,7 @@ internal fun GroupInviteSheet(
     val scrimColor = CodeTheme.colors.surface
     var headerHeight by remember { mutableStateOf(0.dp) }
     var fieldHeight by remember { mutableStateOf(0.dp) }
-    var copied by remember { mutableStateOf(false) }
+    var copied by remember(if (canUseLink != null) inviteUrl else null) { mutableStateOf(false) }
 
     if (inviteEffects != null) {
         val groupTitle = group?.groupTitle
@@ -373,14 +375,16 @@ internal fun GroupInviteSheet(
         }
     }
 
-    val share: () -> Unit = {
+    val share: () -> Unit = share@{
+        if (canUseLink?.invoke() == false) return@share
         onShare()
         // The invite variant shares what the view model answers with, once
         // there is a link to share.
         if (inviteUrl != null) scope.launch {
+            if (canUseLink?.invoke() == false) return@launch
             shareController.present(
                 when (subject) {
-                    is ShareToChatsSubject.Group -> Shareable.GroupInvite(
+                    is ShareToChatsSubject.Group, is ShareToChatsSubject.GroupInviteLink -> Shareable.GroupInvite(
                         url = inviteUrl,
                         title = group?.groupTitle,
                         imageUrl = pictureUrl.url,
@@ -395,15 +399,14 @@ internal fun GroupInviteSheet(
                     )
                     ShareToChatsSubject.Message -> Shareable.MessageLink(inviteUrl)
                     is ShareToChatsSubject.Currency -> Shareable.MessageLink(inviteUrl)
-                    is ShareToChatsSubject.GroupInviteLink -> error("shared by effect")
                 }
             )
         }
     }
-    val copy: () -> Unit = {
+    val copy: () -> Unit = copy@{
+        if (canUseLink?.invoke() == false) return@copy
         onCopy()
-        // The invite variant has nothing to copy until the link exists.
-        if (inviteLink == null) copied = true
+        if (inviteLink == null || inviteUrl != null) copied = true
     }
 
     if (isGroupSubject(subject)) {
@@ -411,10 +414,11 @@ internal fun GroupInviteSheet(
             inviteUrl = inviteUrl,
             inviteLink = inviteLink,
             creating = creating,
+            groupInfo = canUseLink != null,
             copied = copied,
             onCopy = copy,
             onShare = share,
-            onShowCard = onShowCard,
+            onShowCard = onShowCard?.let { show -> { if (canUseLink?.invoke() != false) show() } },
             onDismiss = onDismiss,
         )
         return
@@ -629,6 +633,7 @@ private fun GroupInviteSheetContent(
     inviteUrl: String?,
     inviteLink: ShareToChatsSubject.GroupInviteLink?,
     creating: Boolean,
+    groupInfo: Boolean,
     copied: Boolean,
     onCopy: () -> Unit,
     onShare: () -> Unit,
@@ -648,7 +653,9 @@ private fun GroupInviteSheetContent(
                 .padding(horizontal = ListInset)
                 .padding(top = GroupPillTop, bottom = GroupSheetBottom),
         ) {
-            if (inviteLink != null) {
+            if (inviteLink?.link == InviteLinkState.None && groupInfo) {
+                LinkPillFrame { LinkPillText(stringResource(R.string.label_inviteUnavailable)) }
+            } else if (inviteLink != null) {
                 InviteLinkPill(link = inviteLink.link, showsMeta = false)
             } else if (inviteUrl != null) {
                 PlainLinkPill(url = inviteUrl)

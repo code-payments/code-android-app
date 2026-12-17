@@ -3,8 +3,11 @@ package com.flipcash.app.messenger.internal.invites
 import android.content.ClipboardManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.flipcash.analytics.GroupInviteMethod
+import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.core.extensions.setSensitiveText
+import com.flipcash.app.core.extensions.setText
 import com.flipcash.app.messenger.internal.trackInviteLinkCreated
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatId
@@ -13,9 +16,17 @@ import com.flipcash.shared.chat.HostInvite
 import com.flipcash.shared.chat.HostInvites
 import com.flipcash.shared.chat.HostInvites.Companion.isLostInviteAccess
 import com.flipcash.shared.chat.InviteCreation
+import com.getcode.opencode.model.core.ID
 import com.getcode.util.resources.ResourceHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +36,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /** The invite link the share sheet is showing (frames 1b and 1f). */
@@ -114,6 +127,54 @@ internal class InviteLinkViewModel @Inject constructor(
     init {
         // The permission was taken away with the sheet up: the link goes with it.
         viewModelScope.launch { watch.lost.collect { lose() } }
+    }
+
+    /** Group Info never shows a cached link while the list loads or after a failed refresh. */
+    suspend fun loadGroupInfoLink(key: InviteAccessKey, viewer: ID?, authorized: () -> Boolean): InviteLinkState {
+        if (!authorized()) return InviteLinkState.None
+        val loaded = withContext(Dispatchers.Default) { hostInvites.load(key.chatId) }
+        currentCoroutineContext().ensureActive()
+        if (loaded.exceptionOrNull()?.isLostInviteAccess() == true) {
+            hostInvites.revokeAccess(key.chatId, key.revision)
+        }
+        if (loaded.isFailure || !authorized()) return InviteLinkState.None
+        val current = hostInvites.current(key.chatId) ?: run {
+            val result = hostInvites.currentOrCreate(key.chatId)
+            currentCoroutineContext().ensureActive()
+            analytics.trackInviteLinkCreated(result)
+            (result as? InviteCreation.Created)?.invite ?: return InviteLinkState.None
+        }
+        val ready = current.toState() as? InviteLinkState.Ready ?: return InviteLinkState.None
+        return if (authorized() && isCurrent(key.chatId, viewer, ready)) ready else InviteLinkState.None
+    }
+
+    fun isCurrent(chatId: ChatId, viewer: ID?, link: InviteLinkState.Ready): Boolean {
+        val current = hostInvites.current(chatId) ?: return false
+        val invite = current.invite
+        return current.isActive && invite.chatId == chatId && invite.createdBy == viewer && current.url == link.url &&
+            (invite.maxUses == 0L || invite.useCount < invite.maxUses) &&
+            invite.expiresAt?.let { it > Clock.System.now() } != false
+    }
+
+    /** End this presentation if the current link changes. A replacement needs a new open. */
+    suspend fun awaitGroupInfoLinkLoss(link: InviteLinkState.Ready, usable: () -> Boolean) {
+        withTimeoutOrNull(link.expiresAt?.minus(Clock.System.now()) ?: Duration.INFINITE) {
+            combine(hostInvites.access, hostInvites.state) { _, _ -> usable() }.first { !it }
+        }
+    }
+
+    fun copyGroupInfoLink(link: InviteLinkState.Ready, isCreator: Boolean) {
+        val label = resources.getString(R.string.title_clipboardLabelGroupInviteLink)
+        if (isCreator) {
+            clipboardManager.setSensitiveText(link.url, label)
+        } else {
+            clipboardManager.setText(link.url, label)
+            analytics.track(GroupEvents.inviteShared(GroupInviteMethod.COPY))
+        }
+    }
+
+    fun handOverGroupInfoCard(chatId: ChatId, link: InviteLinkState.Ready, isCreator: Boolean) {
+        cardLinks.put(chatId, GroupCardLinks.Link(link.url, isInvite = isCreator, expiresAt = link.expiresAt))
     }
 
     /**
