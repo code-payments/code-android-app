@@ -310,7 +310,6 @@ private fun InvitePreview(
                                     // rest belong to a member's Group Info.
                                     GroupProfileMenuAction.Mute,
                                     GroupProfileMenuAction.JoinRequests,
-                                    GroupProfileMenuAction.InviteLinks,
                                     GroupProfileMenuAction.ReportGroup -> Unit
                                 }
                             },

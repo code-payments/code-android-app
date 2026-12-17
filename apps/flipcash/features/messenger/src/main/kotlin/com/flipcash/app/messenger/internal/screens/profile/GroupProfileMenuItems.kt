@@ -4,7 +4,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Feedback
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -20,7 +19,6 @@ import com.flipcash.features.messenger.R
  */
 internal enum class GroupProfileMenuAction {
     JoinRequests,
-    InviteLinks,
     Encryption,
     Mute,
     Moderation,
@@ -35,7 +33,6 @@ internal enum class GroupProfileMenuAction {
     @androidx.annotation.StringRes
     fun labelRes(): Int = when (this) {
         JoinRequests -> R.string.title_joinRequests
-        InviteLinks -> R.string.title_inviteLinks
         ReportGroup -> R.string.title_reportGroup
         Encryption -> R.string.title_encryption
         Mute -> R.string.title_muteChat
@@ -46,7 +43,6 @@ internal enum class GroupProfileMenuAction {
     /** A private group is end-to-end encrypted, so its Encryption row shows a closed lock. */
     fun icon(isPrivate: Boolean = false): ImageVector = when (this) {
         JoinRequests -> Icons.Outlined.PersonAdd
-        InviteLinks -> Icons.Outlined.Link
         ReportGroup -> Icons.Outlined.Flag
         Encryption -> if (isPrivate) Icons.Filled.Lock else Icons.Outlined.LockOpen
         Mute -> Icons.Outlined.NotificationsOff
@@ -73,16 +69,15 @@ internal fun groupProfileMenuActions(isMember: Boolean, canModerate: Boolean = f
  * The overflow's rows on the Group Info of a private group the viewer is in.
  *
  * Mute is not here: it is one of the page's own buttons. Join Requests is the lobby host's, and
- * only while somebody is waiting; Invite Links follows the server's `can_invite`.
+ * only while somebody is waiting. Invite links are not here either: a host reaches them from
+ * Invite People.
  */
 internal fun joinedPrivateMenuActions(
     isLobbyHost: Boolean,
     waiting: Int,
-    canInvite: Boolean,
     canModerate: Boolean,
 ): List<GroupProfileMenuAction> = buildList {
     if (isLobbyHost && waiting > 0) add(GroupProfileMenuAction.JoinRequests)
-    if (canInvite) add(GroupProfileMenuAction.InviteLinks)
     add(GroupProfileMenuAction.Encryption)
     if (canModerate) add(GroupProfileMenuAction.Moderation)
     add(GroupProfileMenuAction.ReportGroup)

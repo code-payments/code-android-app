@@ -15,7 +15,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Join Requests says how many are waiting on a line under its title, as iOS does. */
+/**
+ * Join Requests says how many are waiting on a line under its title, as iOS does. The rows are the
+ * joined private page's own, so what follows it is Encryption: the menu has no Invite Links row.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32], qualifiers = "w411dp-h891dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -30,7 +33,7 @@ class GroupProfileMenuJoinRequestsTest {
         FlipcashPreview {
             GroupProfileMenu(
                 expanded = true,
-                items = listOf(GroupProfileMenuAction.JoinRequests, GroupProfileMenuAction.InviteLinks),
+                items = joinedPrivateMenuActions(isLobbyHost = true, waiting = waiting.value, canModerate = true),
                 isPrivate = true,
                 anchorHeight = 0.dp,
                 onDismiss = {},
@@ -53,7 +56,30 @@ class GroupProfileMenuJoinRequestsTest {
         val subtitle = bounds("3 people are waiting")
         assertTrue(subtitle.top >= title.bottom)
         assertTrue(subtitle.left == title.left)
-        assertTrue(bounds("Invite Links").top > subtitle.bottom)
+        assertTrue(bounds("Encryption").top > subtitle.bottom)
+    }
+
+    @Test
+    fun noInviteLinksRowAndNoGapWhereItWas() {
+        show()
+
+        composeRule.onNodeWithText("Invite Links", useUnmergedTree = true).assertDoesNotExist()
+        val encryption = bounds("Encryption")
+        // Less than a row's pitch below the waiting line, so no empty row sits between them.
+        val pitch = bounds("Moderation").top - encryption.top
+        assertTrue(encryption.top - bounds("3 people are waiting").bottom < pitch)
+    }
+
+    @Test
+    fun withNobodyWaitingEncryptionIsTheFirstRow() {
+        waiting.value = 0
+        show()
+
+        composeRule.onNodeWithText("Join Requests", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Invite Links", useUnmergedTree = true).assertDoesNotExist()
+        val encryption = bounds("Encryption")
+        assertTrue(bounds("Moderation").top > encryption.top)
+        assertTrue(bounds("Report Group").top > bounds("Moderation").top)
     }
 
     @Test

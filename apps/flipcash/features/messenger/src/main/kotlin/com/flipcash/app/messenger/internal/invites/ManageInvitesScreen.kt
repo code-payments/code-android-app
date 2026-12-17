@@ -70,7 +70,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Frames 2a to 2e: the host's invite links, Active then Inactive, with New Link and a row menu.
- * A pushed step of the chat flow, reached from the invite sheet and the profile's overflow menu.
+ * A pushed step of the chat flow, reached from the invite sheet.
  */
 @Composable
 internal fun ManageInvitesScreen(chatId: ChatId?, viewer: InviteAccessKey?) {

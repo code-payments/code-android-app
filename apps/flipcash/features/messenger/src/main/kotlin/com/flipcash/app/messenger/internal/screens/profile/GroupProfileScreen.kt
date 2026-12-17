@@ -76,7 +76,6 @@ import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
 import com.flipcash.app.messenger.internal.invites.inviteAccessKey
-import com.flipcash.app.messenger.internal.invites.inviteAuthorized
 import com.flipcash.app.messenger.internal.rememberMutedLabel
 import com.flipcash.app.messenger.internal.screens.components.ChatSubjectAvatar
 import com.flipcash.app.messenger.internal.screens.openGroupInfoInvite
@@ -155,13 +154,10 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
     val viewerId = LocalUserManager.current?.accountId
     val isMember = group?.isMember == true
     val inviteHost = hiltViewModel<InviteHostViewModel>()
-    val accessByChat by inviteHost.access.collectAsStateWithLifecycle()
-    val inviteAnswer by inviteHost.answeredFor.collectAsStateWithLifecycle()
     // The answer is the server's, not the cached chat's. The key carries the viewer state's
     // version, so the server is asked again on every change under an open page, and a state newer
     // than the held answer that says no takes the grant away at once.
     val accessKey = state.inviteAccessKey()
-    val canInvite = inviteAuthorized(accessKey, inviteAnswer, accessByChat)
     LaunchedEffect(accessKey) { inviteHost.resolveAccess(accessKey) }
     // While a private leave is out this page goes nowhere: its answer replaces the whole stack.
     val unlessLeaving: (() -> Unit) -> Unit = { action ->
@@ -225,7 +221,6 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
                 joinedPrivateMenuActions(
                     isLobbyHost = state.isLobbyHost,
                     waiting = state.joinRequests.size,
-                    canInvite = canInvite,
                     canModerate = canModerate,
                 )
             } else {
@@ -239,10 +234,6 @@ internal fun GroupProfileScreen(viewModel: ChatViewModel) {
                 unlessLeaving { when (item) {
                     GroupProfileMenuAction.Moderation -> Unit
                     GroupProfileMenuAction.JoinRequests -> flowNavigator.navigateTo(ChatStep.JoinRequests)
-                    GroupProfileMenuAction.InviteLinks ->
-                        if (inviteHost.isAuthorized(viewModel.stateFlow.value.inviteAccessKey())) {
-                            flowNavigator.navigateTo(ChatStep.ManageInvites)
-                        }
                     GroupProfileMenuAction.Encryption -> navigator.push(
                         if (group?.isPrivate == true) {
                             AppRoute.Messaging.E2eePrivateGroupInfo
