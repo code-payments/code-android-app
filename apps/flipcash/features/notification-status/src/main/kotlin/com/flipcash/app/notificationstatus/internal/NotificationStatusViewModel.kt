@@ -84,19 +84,36 @@ internal class NotificationStatusViewModel @Inject constructor(
         val awaitingFirstResult: Boolean
             get() = !firstResultIn && !checked && status.summary == Summary.Checking
 
+        /**
+         * The first read of the phone's settings is in. Until then the page shows only the Checking
+         * card: no checks, fixes, actions or footer, even if registration has already finished, so
+         * nothing is drawn where the fixes will land and nothing claims notifications are off. The
+         * read is local and fast; the server is not waited on.
+         */
+        val revealed: Boolean get() = device != null
+
         /** The checks sit folded under the card, which opens them. */
         val folded: Boolean
-            get() = status.allPassing || (running && foldedAtRecheck) || awaitingFirstResult
+            get() = !revealed || status.allPassing || (running && foldedAtRecheck) || awaitingFirstResult
 
-        val checksVisible: Boolean get() = !folded || expanded
+        /** The card opens and closes the checks; not before they can be shown. */
+        val foldable: Boolean get() = revealed && folded
+
+        val checksVisible: Boolean get() = revealed && (!folded || expanded)
+
+        /** Send Test can be tapped: the test is allowed and none is in flight. */
+        val sendTestEnabled: Boolean get() = revealed && status.canSendTest && !sendingTest
 
         /** The card's "N checks passed": only once a run has passed, never while the first one runs. */
         val passedCount: Int?
-            get() = if (folded && !awaitingFirstResult) status.rows.size else null
+            get() = if (revealed && folded && !awaitingFirstResult) status.rows.size else null
 
-        /** "Checking…" only before the first run finishes; after that, the last finished summary. */
+        /**
+         * "Checking…" until the phone's settings are read and the first run finishes; after that,
+         * the last finished summary.
+         */
         val summary: Summary
-            get() = settledSummary?.takeIf { running } ?: status.summary
+            get() = if (!revealed) Summary.Checking else settledSummary?.takeIf { running } ?: status.summary
     }
 
     sealed interface Event {
@@ -273,7 +290,8 @@ internal class NotificationStatusViewModel @Inject constructor(
                         tokenSuffix = attempt.tokenSuffix,
                     )
                 } }
-                is Event.ToggleExpanded -> { { copy(expanded = !expanded) } }
+                // Nothing to open until the phone's settings are read.
+                is Event.ToggleExpanded -> { { if (revealed) copy(expanded = !expanded) else this } }
                 is Event.TestStarted -> { { copy(sendingTest = true) } }
                 is Event.TestFinished -> { {
                     copy(sendingTest = false, testSent = testSent || event.result == TestResult.Sent)

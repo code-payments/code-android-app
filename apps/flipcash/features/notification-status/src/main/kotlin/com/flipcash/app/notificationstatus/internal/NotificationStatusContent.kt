@@ -98,14 +98,14 @@ internal fun NotificationStatusContent(
                 summary = state.summary,
                 checked = state.checked,
                 passedCount = state.passedCount,
-                foldable = state.folded,
+                foldable = state.foldable,
                 expanded = state.checksVisible,
                 onToggle = onToggleExpanded,
             )
-            // The first result lands in place, open or folded, with no motion under a finger aimed at
-            // the rows below: the new key starts a fresh AnimatedVisibility at its target. Later
-            // changes animate.
-            key(state.awaitingFirstResult) {
+            // Nothing below the card until the phone's settings are read. Then the checks and the
+            // rows land at once in their final places, open or folded, with no motion under a finger:
+            // each new key starts a fresh AnimatedVisibility at its target. Later changes animate.
+            if (state.revealed) key(state.awaitingFirstResult) {
                 AnimatedVisibility(
                     visible = state.checksVisible,
                     enter = fadeIn() + expandVertically(),
@@ -130,13 +130,15 @@ internal fun NotificationStatusContent(
                 }
             }
         }
-        Spacer(Modifier.height(SectionGap))
-        Actions(
-            state = state,
-            onManage = onManage,
-            onSendTest = onSendTest,
-            onShareReport = onShareReport,
-        )
+        if (state.revealed) {
+            Spacer(Modifier.height(SectionGap))
+            Actions(
+                state = state,
+                onManage = onManage,
+                onSendTest = onSendTest,
+                onShareReport = onShareReport,
+            )
+        }
     }
 }
 
@@ -161,7 +163,7 @@ private fun Actions(
                 if (state.testSent) R.string.action_sendTestNotificationAgain else R.string.action_sendTestNotification,
             ),
             onClick = onSendTest,
-            enabled = status.canSendTest && !state.sendingTest,
+            enabled = state.sendTestEnabled,
             trailing = if (state.sendingTest) {
                 {
                     CircularProgressIndicator(
