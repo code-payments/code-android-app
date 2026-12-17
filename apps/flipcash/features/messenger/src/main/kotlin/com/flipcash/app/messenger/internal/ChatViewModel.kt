@@ -3567,10 +3567,9 @@ internal class ChatViewModel @AssistedInject constructor(
                     title = resources.getString(R.string.prompt_title_leaveChat, group.title),
                     subtitle = resources.getString(R.string.prompt_description_leavePrivateGroup),
                     actions = listOf(
-                        BottomBarAction(
-                            text = resources.getString(R.string.action_leaveGroup),
-                            onDark = true,
-                        ) { dispatchEvent(Event.PrivateLeaveConfirmed) }
+                        BottomBarAction(text = resources.getString(R.string.action_leaveGroup)) {
+                            dispatchEvent(Event.PrivateLeaveConfirmed)
+                        }
                     ),
                     showCancel = true,
                     type = BottomBarManager.BottomBarMessageType.INFO,

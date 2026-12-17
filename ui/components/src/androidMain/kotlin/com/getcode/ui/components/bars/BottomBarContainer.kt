@@ -235,7 +235,6 @@ fun BottomBarView(
                     role = button.role,
                     enabled = action.enabled,
                     testTag = action.testTag,
-                    onDark = action.onDark,
                 ) { act(action, selection(source.index, action)) }
             }
         }

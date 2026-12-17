@@ -20,8 +20,6 @@ data class BottomBarAction(
     // background/ripple/click) instead of the default centered text button — e.g. the v2 add-money
     // method cards (title + subtitle + trailing icon).
     val content: (@Composable RowScope.() -> Unit)? = null,
-    // Draws the button in the dark scheme whatever the app's is: a white primary in light too.
-    val onDark: Boolean = false,
     val onClick: () -> Unit = { }
 ) {
     constructor(
@@ -30,7 +28,6 @@ data class BottomBarAction(
         isUser: Boolean = true,
         enabled: Boolean = true,
         testTag: String? = null,
-        onDark: Boolean = false,
         onClick: () -> Unit = { }
     ) : this(
         text = AnnotatedString(text),
@@ -39,7 +36,6 @@ data class BottomBarAction(
         isUser = isUser,
         enabled = enabled,
         testTag = testTag,
-        onDark = onDark,
         onClick = onClick
     )
 

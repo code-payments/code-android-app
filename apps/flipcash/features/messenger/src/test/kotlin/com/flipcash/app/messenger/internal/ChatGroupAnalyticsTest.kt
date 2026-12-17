@@ -18,6 +18,7 @@ import com.flipcash.app.messenger.internal.link.LinkCardResolver
 import com.flipcash.app.session.CashLinkClaims
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
+import com.flipcash.features.messenger.R
 import com.flipcash.services.models.JoinChatError
 import com.flipcash.services.models.AdmitLobbyMemberError
 import com.flipcash.services.models.DenyLobbyMemberError
@@ -127,6 +128,8 @@ class ChatGroupAnalyticsTest {
     fun setUp() {
         BottomBarManager.clear()
 
+        every { resources.getString(R.string.action_leaveGroup) } returns "Leave Group"
+        every { resources.getString(R.string.action_leaveChat) } returns "Leave Chat"
         every { userManager.accountCluster } returns mockk<AccountCluster>(relaxed = true)
         every { exchange.preferredRate } returns Rate.oneToOne
         every { transactionController.limits } returns MutableStateFlow(null)
@@ -196,8 +199,13 @@ class ChatGroupAnalyticsTest {
         dispatchEvent(ChatViewModel.Event.OnGroupResolved(membership(isMember, rules, isPrivate = isPrivate)))
     }
 
-    private fun privateLeavePrompts() =
-        BottomBarManager.messages.value.filter { message -> message.actions.any { it.onDark } }
+    private fun assertLeavePrompt(label: String) {
+        val prompt = BottomBarManager.messages.value.single()
+        val action = prompt.actions.single()
+        assertEquals(label, action.text.text)
+        assertEquals(BottomBarManager.BottomBarButtonStyle.Filled, action.style)
+        assertTrue(prompt.showCancel)
+    }
 
     @Test
     fun `a private Group Info leave asks once, and cancelling sends nothing`() =
@@ -210,7 +218,7 @@ class ChatGroupAnalyticsTest {
             vm.dispatchEvent(ChatViewModel.Event.LeavePrivateGroup)
             advanceUntilIdle()
 
-            assertEquals(1, privateLeavePrompts().size)
+            assertLeavePrompt("Leave Group")
             BottomBarManager.clear()
             advanceUntilIdle()
             coVerify(exactly = 0) { chatCoordinator.leave(any()) }
@@ -219,7 +227,7 @@ class ChatGroupAnalyticsTest {
             // Once the first is gone, the row asks again.
             vm.dispatchEvent(ChatViewModel.Event.LeavePrivateGroup)
             advanceUntilIdle()
-            assertEquals(1, privateLeavePrompts().size)
+            assertLeavePrompt("Leave Group")
         }
 
     @Test
@@ -235,7 +243,7 @@ class ChatGroupAnalyticsTest {
             vm.dispatchEvent(ChatViewModel.Event.LeavePrivateGroup)
             advanceUntilIdle()
 
-            assertTrue(privateLeavePrompts().isEmpty())
+            assertTrue(BottomBarManager.messages.value.isEmpty())
         }
 
     @Test
@@ -246,8 +254,7 @@ class ChatGroupAnalyticsTest {
         vm.dispatchEvent(ChatViewModel.Event.LeaveChat)
         advanceUntilIdle()
 
-        assertEquals(1, BottomBarManager.messages.value.size)
-        assertTrue(privateLeavePrompts().isEmpty())
+        assertLeavePrompt("Leave Chat")
     }
 
     @Test
