@@ -295,7 +295,7 @@ class TrayMemberLookupTest {
             var latest = awaitItem()
             while (latest.blocked == null || latest.dm == TrayDm.Unknown) latest = awaitItem()
             // Account A's server says the member is blocked.
-            assertEquals(TrayMemberLookup(member, blocked = true, dm = TrayDm.None), latest)
+            assertEquals(TrayMemberLookup(member, blocked = true, dm = TrayDm.None, viewerId = accountA), latest)
 
             current = accountB
             accounts.value = accountB
@@ -304,7 +304,8 @@ class TrayMemberLookupTest {
             var next = awaitItem()
             assertEquals(null, next.blocked)
             while (next.blocked == null || next.dm == TrayDm.Unknown) next = awaitItem()
-            assertEquals(TrayMemberLookup(member, blocked = false, dm = TrayDm.None), next)
+            // Each answer says which account read it.
+            assertEquals(TrayMemberLookup(member, blocked = false, dm = TrayDm.None, viewerId = accountB), next)
             assertEquals(listOf<ID?>(accountA, accountB), reads)
             cancelAndIgnoreRemainingEvents()
         }

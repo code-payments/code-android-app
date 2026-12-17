@@ -123,6 +123,7 @@ class GroupAvatarTrayTest {
             memberId = member,
             blocked = blocked,
             dm = if (dm != null) TrayDm.Exists(dm) else TrayDm.None,
+            viewerId = viewerId,
         ),
         groupChatId = groupChatId,
         isPrivate = private,
@@ -191,7 +192,7 @@ class GroupAvatarTrayTest {
 
     @Test
     fun `an unknown block answer is View Profile, whatever else is known`() {
-        val unknownBlock = TrayMemberLookup(member, blocked = null, dm = TrayDm.Exists(dmId))
+        val unknownBlock = TrayMemberLookup(member, blocked = null, dm = TrayDm.Exists(dmId), viewerId = viewer)
         assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(lookup = unknownBlock)))
         assertEquals(
             TrayCta.ViewProfile,
@@ -203,14 +204,14 @@ class GroupAvatarTrayTest {
     @Test
     fun `an unknown DM answer is View Profile, not the composer or an open DM`() {
         // Not blocked, but whether a DM exists is not read yet: the composer would be wrong if one does.
-        val unknownDm = TrayMemberLookup(member, blocked = false, dm = TrayDm.Unknown)
+        val unknownDm = TrayMemberLookup(member, blocked = false, dm = TrayDm.Unknown, viewerId = viewer)
         assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(lookup = unknownDm)))
     }
 
     @Test
     fun `answers read for another member are never this member's`() {
         val other: ID = listOf(4)
-        val theirs = TrayMemberLookup(other, blocked = false, dm = TrayDm.Exists(dmId))
+        val theirs = TrayMemberLookup(other, blocked = false, dm = TrayDm.Exists(dmId), viewerId = viewer)
         assertEquals(TrayCta.ViewProfile, resolveTrayCta(inputs(lookup = theirs)))
         assertEquals(
             TrayCta.ViewProfile,
@@ -267,6 +268,7 @@ class GroupAvatarTrayTest {
             held = held,
             tapped = tapped,
             live = live,
+            viewer = { viewer },
             route = { trayCtaRoute(it, sam, ProfileOrigin.Chat, "Sam") },
             afterDismiss = { afterDismiss = it },
             push = { pushed += it },

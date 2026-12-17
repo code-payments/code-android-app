@@ -35,12 +35,14 @@ internal sealed interface TrayDm {
  * What the tray knows about its member's block and DM state, for that member only: [memberId] is
  * the person every answer was read for, so an answer for anyone else is never mistaken for it. A
  * `null` [blocked] and an [TrayDm.Unknown] DM are unknown, and the capsule stays View Profile until
- * both are answered.
+ * both are answered. [viewerId] is the account the answers were read for, `null` for an answer not
+ * tied to one; the capsule uses an answer only for the viewer that read it.
  */
 internal data class TrayMemberLookup(
     val memberId: ID,
     val blocked: Boolean? = null,
     val dm: TrayDm = TrayDm.Unknown,
+    val viewerId: ID? = null,
 ) {
     companion object {
         /** Nothing read yet for [memberId]. */
@@ -128,9 +130,13 @@ internal fun trayMemberLookupForAccount(
             },
             generateChatId = generateChatId,
             dmExists = dmExists,
-        )
+        ).map { it.copy(viewerId = owner) }
     }
 }
+
+/** The account the tray may read and act as now: signed in with access to authenticated APIs. */
+internal fun UserManager.trayViewerId(): ID? =
+    accountId?.takeIf { authState.canAccessAuthenticatedApis }
 
 /**
  * The tray's own block and DM reads. [ChatProfileViewModel] is not used for these: it starts a new
@@ -151,9 +157,7 @@ internal class TrayLookupViewModel @Inject constructor(
         accountId = userManager.state.map { state ->
             state.accountId?.takeIf { state.authState.canAccessAuthenticatedApis && it.isNotEmpty() }
         },
-        currentAccount = {
-            userManager.accountId?.takeIf { userManager.authState.canAccessAuthenticatedApis }
-        },
+        currentAccount = userManager::trayViewerId,
         memberId = memberId,
         isBlockedLocally = blocklist::observeIsBlocked,
         readBlocked = blocklistController::isBlocked,

@@ -139,6 +139,8 @@ internal fun resolveTrayCta(inputs: TrayCtaInputs): TrayCta = with(inputs) {
         viewerId == null || viewerId == memberId -> TrayCta.ViewProfile
         // An answer read for anyone else, or not read yet, is unknown: not Message.
         lookup.memberId != memberId -> TrayCta.ViewProfile
+        // An answer read while another account was signed in is not this viewer's.
+        lookup.viewerId != viewerId -> TrayCta.ViewProfile
         lookup.blocked != false -> TrayCta.ViewProfile
         lookup.dm is TrayDm.Unknown -> TrayCta.ViewProfile
         lookup.dm is TrayDm.Exists -> TrayCta.OpenDm(lookup.dm.chatId)
@@ -176,22 +178,26 @@ internal fun trayCtaRoute(
  * [afterDismiss] runs, after the tray's dismiss animation, because a block or a DM can land in
  * between. If either read no longer carries the label that was tapped nothing opens (the tray
  * stays and redraws with the new label, or has gone and the viewer taps again); otherwise the push
- * takes the route of the dispatch-time read. One follow-up is held at a time: once [held], a second
- * tap does nothing. Returns whether a follow-up is held now.
+ * takes the route of the dispatch-time read. [viewer] reads the signed-in account now: a follow-up
+ * runs only for the account that tapped, so a logout or a switch in between opens nothing, even
+ * when the scene runs the follow-up as the tray leaves. One follow-up is held at a time: once
+ * [held], a second tap does nothing. Returns whether a follow-up is held now.
  */
 internal fun runTrayCta(
     held: Boolean,
     tapped: TrayCta,
     live: () -> TrayCta,
+    viewer: () -> ID?,
     route: (TrayCta) -> NavKey,
     afterDismiss: (() -> Unit) -> Unit,
     push: (NavKey) -> Unit,
 ): Boolean {
     if (held) return true
+    val tappedBy = viewer() ?: return false
     if (live().isMessage != tapped.isMessage) return false
     afterDismiss {
         val atDispatch = live()
-        if (atDispatch.isMessage == tapped.isMessage) push(route(atDispatch))
+        if (viewer() == tappedBy && atDispatch.isMessage == tapped.isMessage) push(route(atDispatch))
     }
     return true
 }
@@ -518,7 +524,11 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
     val rosterFailed by moderation.rosterFailed.collectAsStateWithLifecycle()
     val navigator = LocalCodeNavigator.current
     val dismissSheet = LocalBottomSheetDismissDispatcher.current
-    val viewerId = LocalUserManager.current?.accountId
+    val userManager = LocalUserManager.current
+    val viewerId = userManager?.accountId
+    // The account signed in now. `viewerId` is the one last composed, and nothing recomposes the
+    // screen when the account changes, so a tap and the follow-up after the dismissal read this.
+    fun viewerNow(): ID? = userManager?.trayViewerId()
     val now by rememberMinuteClock(restrictions)
 
     val group = state.subject as? ChatSubject.Group
@@ -592,7 +602,7 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
         val currentChatId = current.chatId
         return resolveTrayCta(
             TrayCtaInputs(
-                viewerId = viewerId,
+                viewerId = viewerNow(),
                 memberId = participant.userId,
                 lookup = lookupHolder.value,
                 groupChatId = currentChatId,
@@ -634,6 +644,7 @@ internal fun GroupAvatarTrayScreen(contact: ChatParticipant, origin: ProfileOrig
                 held = ctaHeld,
                 tapped = cta,
                 live = ::ctaNow,
+                viewer = ::viewerNow,
                 route = { trayCtaRoute(it, participant, origin, name) },
                 afterDismiss = { navigator.pendingSheetDismiss = it },
                 push = navigator::push,
