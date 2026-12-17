@@ -33,7 +33,7 @@ fun EditProfileScreen() {
     ) {
         AppBarWithTitle(
             title = { AppBarDefaults.Title(text = stringResource(R.string.action_editProfile)) },
-            titleAlignment = Alignment.CenterHorizontally,
+            titleAlignment = Alignment.Start,
             leftIcon = { AppBarDefaults.UpNavigation { navigator.pop() } },
         )
         EditProfileScreenContent(state = state, dispatch = viewModel::dispatchEvent)
