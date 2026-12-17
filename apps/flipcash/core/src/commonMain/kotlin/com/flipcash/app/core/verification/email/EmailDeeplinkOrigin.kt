@@ -39,6 +39,8 @@ sealed class EmailDeeplinkOrigin {
             return when (route) {
                 is AppRoute.Token.Swap -> OnRamp(route)
                 is AppRoute.Menu.Settings -> MyAccount
+                // The category pages that replaced the Settings list return the same way.
+                is AppRoute.Menu.SettingsAccount, is AppRoute.Menu.SettingsAdvanced -> MyAccount
                 else -> null
             }
         }
