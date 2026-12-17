@@ -1,19 +1,24 @@
 package com.flipcash.app.balance.internal
 
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.AppRoute
@@ -24,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The group money shell has no You tab, so the Money avatar that opens You also takes the You
@@ -43,7 +49,6 @@ class MoneyProfileLongPressTest {
 
     private fun setBar(
         onProfileLongClick: (() -> Unit)?,
-        profileBadge: @Composable () -> Unit = {},
     ) {
         composeRule.setContent {
             FlipcashPreview {
@@ -55,10 +60,9 @@ class MoneyProfileLongPressTest {
                     },
                 ) {
                     MoneyTitleBar(
-                        profileAvatar = {},
+                        profileAvatar = { Text("AB", modifier = Modifier.fillMaxSize()) },
                         dispatchEvent = { events += it },
                         onProfileLongClick = onProfileLongClick,
-                        profileBadge = profileBadge,
                     )
                 }
             }
@@ -92,7 +96,7 @@ class MoneyProfileLongPressTest {
     fun `gate closed - a tap on the avatar still opens You`() {
         setBar(onProfileLongClick = null)
 
-        composeRule.onNodeWithTag("money_profile").performClick()
+        composeRule.onNodeWithTag("money_profile").performTouchInput { click() }
 
         assertEquals(listOf<WalletViewModel.Event>(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile)), events)
         assertEquals(emptyList(), haptics)
@@ -102,7 +106,7 @@ class MoneyProfileLongPressTest {
     fun `gate open - a tap on the avatar still opens You`() {
         setBar(onProfileLongClick = { longClicks++ })
 
-        composeRule.onNodeWithTag("money_profile").performClick()
+        composeRule.onNodeWithTag("money_profile").performTouchInput { click() }
 
         assertEquals(listOf<WalletViewModel.Event>(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile)), events)
         assertEquals(0, longClicks)
@@ -110,17 +114,28 @@ class MoneyProfileLongPressTest {
     }
 
     @Test
-    fun `a tap on the photo badge opens You once`() {
-        // The badge is drawn over the avatar with no click of its own, so a tap on it reaches the
-        // avatar's target and opens You, once.
-        setBar(
-            onProfileLongClick = { longClicks++ },
-            profileBadge = { Box(Modifier.size(20.dp).testTag("money_profile_badge")) },
-        )
+    fun `initials fill the avatar with no separate badge layer in the bar`() {
+        setBar(onProfileLongClick = null)
 
-        composeRule.onNodeWithTag("money_profile_badge").performClick()
+        val avatar = composeRule.onNodeWithTag("money_profile")
+        avatar.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithText("AB", useUnmergedTree = true)
+            .assertWidthIsEqualTo(36.dp).assertHeightIsEqualTo(36.dp)
+        composeRule.onAllNodes(hasClickAction(), useUnmergedTree = true).assertCountEquals(1)
 
-        assertEquals(listOf<WalletViewModel.Event>(WalletViewModel.Event.OpenScreen(AppRoute.Menu.OwnProfile)), events)
-        assertEquals(0, longClicks)
+        // The target sits directly in the full-width bar. The old badge overlay wrapped
+        // it in another target-sized box even when the badge slot drew nothing.
+        val target = avatar.fetchSemanticsNode().layoutInfo
+        assertTrue(requireNotNull(target.parentInfo).width > target.width)
+    }
+
+    @Test
+    fun `gate open - accessible long click opens the switcher`() {
+        setBar(onProfileLongClick = { longClicks++ })
+
+        composeRule.onNodeWithTag("money_profile").performSemanticsAction(SemanticsActions.OnLongClick)
+
+        assertEquals(1, longClicks)
+        assertEquals(emptyList(), events)
     }
 }
