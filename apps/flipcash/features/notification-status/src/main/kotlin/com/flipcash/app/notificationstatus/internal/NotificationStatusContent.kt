@@ -389,10 +389,16 @@ private fun CheckRowItem(row: CheckRow, onFix: (Fix) -> Unit) {
         Crossfade(targetState = text, modifier = Modifier.weight(1f), label = "row text") { (title, detail) ->
             Column {
                 Text(title, style = CodeTheme.typography.textMedium, color = CodeTheme.colors.textMain)
-                // Two lines reserved, checking or settled, so a result that wraps doesn't move the
-                // rows below it.
+                // At large text sizes the previous detail can wrap beyond two lines.
+                // Keep its height while Check Again temporarily replaces it with Checking.
+                val reserve = if (row is CheckRow.Rechecking) {
+                    reserveTextHeight(CodeTheme.typography.textSmall, listOf(row.previous.text().second))
+                } else {
+                    Modifier
+                }
                 Text(
                     detail,
+                    modifier = reserve,
                     style = CodeTheme.typography.textSmall,
                     color = CodeTheme.colors.textSecondary,
                     minLines = 2,

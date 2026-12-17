@@ -68,7 +68,7 @@ internal class NotificationStatusViewModel @Inject constructor(
         val settledSummary: Summary? = null,
         /** The first run has found a result or a problem; once set, it stays. */
         val firstResultIn: Boolean = false,
-        /** Registration was still pending when the actions appeared. Keep its retry in the same slot. */
+        /** Keep a registration group revealed below the actions there across results and retries. */
         val registrationBelowActions: Boolean = false,
     ) {
         val status: NotificationStatus
@@ -272,7 +272,7 @@ internal class NotificationStatusViewModel @Inject constructor(
             return if (minutes == 0) "$sign$hours" else "$sign$hours:%02d".format(minutes)
         }
 
-        private val updateStateForEvent: (Event) -> (State.() -> State) = { event ->
+        val updateStateForEvent: (Event) -> (State.() -> State) = { event ->
             val update: State.() -> State = when (event) {
                 is Event.DeviceRead -> { {
                     copy(
@@ -289,7 +289,7 @@ internal class NotificationStatusViewModel @Inject constructor(
                     copy(
                         registration = RegistrationState.Checking,
                         registrationBelowActions = registrationBelowActions ||
-                            lastFinished?.outcome == PushRegistrationOutcome.Ok,
+                            (!checksVisible && lastFinished?.outcome == PushRegistrationOutcome.Ok),
                     )
                 } }
                 is Event.RegistrationFinished -> { {
@@ -298,7 +298,6 @@ internal class NotificationStatusViewModel @Inject constructor(
                     val finished = RegistrationState.Finished(attempt.outcome, attempt.previous?.lastOkAt)
                     copy(
                         registration = finished,
-                        registrationBelowActions = registrationBelowActions && attempt.outcome != PushRegistrationOutcome.Ok,
                         lastFinished = finished,
                         lastRegistration = event.saved,
                         // The token this attempt sent; none when it couldn't fetch one.

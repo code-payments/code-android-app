@@ -20,7 +20,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.flipcash.app.auth.push.PushRegistrationAttempt
 import com.flipcash.app.auth.push.PushRegistrationOutcome
+import com.flipcash.app.notificationstatus.internal.NotificationStatusViewModel.Event
 import com.flipcash.app.notificationstatus.internal.NotificationStatusViewModel.State
 import com.flipcash.core.R
 import com.getcode.theme.DesignSystem
@@ -105,7 +107,6 @@ class NotificationStatusContentTest {
         node(R.string.description_notificationTestFooter).assertExists()
         state = state.copy(
             registration = RegistrationState.Finished(PushRegistrationOutcome.Ok),
-            registrationBelowActions = false,
             checked = true,
         )
         assertEquals(before, rows())
@@ -134,11 +135,104 @@ class NotificationStatusContentTest {
         node(R.string.action_tryAgain).assertIsEnabled()
         state = state.copy(
             registration = RegistrationState.Finished(PushRegistrationOutcome.Ok),
-            registrationBelowActions = false,
         )
         node(R.string.action_tryAgain).assertDoesNotExist()
         node(R.string.title_notificationCheckRegistered).assertDoesNotExist()
         node(R.string.title_notificationStatusWorking).assertExists()
+    }
+
+    @Test
+    fun knownSuccessStaysAboveActionsDuringRecheck() {
+        val success = RegistrationState.Finished(PushRegistrationOutcome.Ok)
+        state = State(
+            device = healthy.copy(notificationsAllowed = false),
+            checked = true,
+            registration = success,
+            lastFinished = success,
+            settledSummary = Summary.NotificationsOff,
+        )
+        show()
+        val before = rows()
+        assertTrue(bounds(R.string.title_notificationCheckRegistered).bottom <= before.first().top)
+        applyEvent(Event.RecheckStarted)
+        applyEvent(Event.RegistrationStarted)
+        assertEquals(before, rows())
+        assertTrue(bounds(R.string.title_notificationCheckRegistered).bottom <= before.first().top)
+    }
+
+    @Test fun offSuccess() = resolution(1f, allowed = false)
+    @Test fun offSuccessLarge() = resolution(2f, allowed = false)
+    @Test fun expandedSuccess() = resolution(1f, allowed = true)
+    @Test fun expandedSuccessLarge() = resolution(2f, allowed = true)
+    @Test fun retryRecovery() = resolution(1f, allowed = true, retry = true)
+    @Test fun retryRecoveryLarge() = resolution(2f, allowed = true, retry = true)
+    @Test fun offRetryRecovery() = resolution(1f, allowed = false, retry = true)
+    @Test fun offRetryRecoveryLarge() = resolution(2f, allowed = false, retry = true)
+
+    private fun applyEvent(event: Event) {
+        state = NotificationStatusViewModel.updateStateForEvent(event)(state)
+    }
+
+    private fun resolution(scale: Float, allowed: Boolean, retry: Boolean = false) {
+        fun result(outcome: PushRegistrationOutcome) =
+            Event.RegistrationFinished(PushRegistrationAttempt(outcome, null, null), null)
+
+        val device = healthy.copy(notificationsAllowed = allowed)
+        applyEvent(Event.DeviceRead(device))
+        show(scale)
+        if (allowed) node(R.string.title_notificationStatusChecking).performClick()
+        val footer = if (allowed) {
+            R.string.description_notificationTestFooter
+        } else {
+            R.string.description_notificationStatusTestDisabled
+        }
+        val caption = bounds(footer)
+        val initial = rows()
+        assertTrue(initial.last().bottom <= caption.top)
+
+        fun checkPlacement() {
+            val registration = R.string.title_notificationCheckRegistered
+            rule.onAllNodesWithText(rule.activity.getString(registration)).assertCountEquals(1)
+            assertTrue(bounds(registration).top >= caption.bottom)
+            assertEquals(caption, bounds(footer))
+            if (allowed) {
+                node(actions[1]).assertIsEnabled()
+                rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)).assertHasClickAction()
+            } else {
+                node(actions[1]).assertIsNotEnabled()
+                assertTrue(bounds(R.string.action_turnOn).bottom <= initial.first().top)
+            }
+        }
+
+        fun transition(step: String, vararg events: Event) {
+            val before = rows()
+            rule.mainClock.autoAdvance = false
+            events.forEach(::applyEvent)
+            rule.mainClock.advanceTimeByFrame()
+            rule.mainClock.advanceTimeBy(128)
+            val during = rows()
+            rule.mainClock.autoAdvance = true
+            val after = rows()
+            println("scale=$scale allowed=$allowed retry=$retry step=$step before=$before during=$during after=$after")
+            assertEquals(initial, before)
+            assertEquals(before, during)
+            assertEquals(before, after)
+            checkPlacement()
+        }
+
+        checkPlacement()
+        if (retry) {
+            transition("failure", result(PushRegistrationOutcome.NoToken))
+            node(R.string.action_tryAgain).assertIsEnabled()
+            transition("retry", Event.RegistrationStarted)
+            node(R.string.action_tryAgain).assertIsNotEnabled()
+        }
+        transition("success", result(PushRegistrationOutcome.Ok))
+        node(R.string.action_tryAgain).assertDoesNotExist()
+        transition("recheck", Event.RecheckStarted, Event.RegistrationStarted)
+        transition("local", Event.DeviceRead(device))
+        transition("recovered", result(PushRegistrationOutcome.Ok))
+        node(R.string.action_tryAgain).assertDoesNotExist()
     }
 
     @Test fun folded() = lateFailure(1f)

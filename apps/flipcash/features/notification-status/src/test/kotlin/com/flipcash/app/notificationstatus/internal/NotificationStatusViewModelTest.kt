@@ -451,7 +451,7 @@ class NotificationStatusViewModelTest {
         assertLateFailure()
         advanceUntilIdle()
         val recovered = viewModel.stateFlow.value
-        assertFalse(recovered.registrationBelowActions)
+        assertTrue(recovered.registrationBelowActions)
         assertEquals(null, recovered.status.flipcashRows.single().fix)
         assertEquals(recovered.status.rows.size, recovered.passedCount)
         coVerify(exactly = 3) { pushController.addToken(any()) }
