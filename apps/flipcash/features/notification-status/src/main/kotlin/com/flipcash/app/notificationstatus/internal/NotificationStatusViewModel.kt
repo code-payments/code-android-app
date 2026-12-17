@@ -74,7 +74,22 @@ internal class NotificationStatusViewModel @Inject constructor(
         val running: Boolean
             get() = device == null || rechecking || registration == RegistrationState.Checking
 
-        val folded: Boolean get() = status.allPassing || (running && foldedAtRecheck)
+        /**
+         * The first run has found nothing yet: no result and no problem. The checks stay folded under
+         * the card so the rows below it don't move when the result lands; a problem ends it at once.
+         */
+        val awaitingFirstResult: Boolean
+            get() = !checked && status.summary == Summary.Checking
+
+        /** The checks sit folded under the card, which opens them. */
+        val folded: Boolean
+            get() = status.allPassing || (running && foldedAtRecheck) || awaitingFirstResult
+
+        val checksVisible: Boolean get() = !folded || expanded
+
+        /** The card's "N checks passed": only once a run has passed, never while the first one runs. */
+        val passedCount: Int?
+            get() = if (folded && !awaitingFirstResult) status.rows.size else null
 
         /** "Checking…" only before the first run finishes; after that, the last finished summary. */
         val summary: Summary

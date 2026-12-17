@@ -145,6 +145,91 @@ class NotificationStatusViewModelTest {
         coVerify(exactly = 1) { pushController.addToken(any()) }
     }
 
+    @Test
+    fun `the first run keeps the checks folded under the card, with no pass count`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+
+        val state = viewModel.stateFlow.value
+        // The phone's settings are read; registration is still on its way.
+        assertTrue(state.running)
+        assertTrue(state.awaitingFirstResult)
+        assertTrue(state.folded)
+        assertFalse(state.checksVisible)
+        assertEquals(null, state.passedCount)
+    }
+
+    @Test
+    fun `a first run that passes opens folded, so the rows below the card never move`() = runTest(dispatcher) {
+        val seen = mutableListOf<NotificationStatusViewModel.State>()
+        val viewModel = viewModel()
+        val watch = launch { viewModel.stateFlow.collect { seen += it } }
+        advanceUntilIdle()
+        watch.cancel()
+
+        assertTrue(seen.none { it.checksVisible })
+        // The count appears only with the result.
+        assertTrue(seen.filter { it.awaitingFirstResult }.all { it.passedCount == null })
+        val settled = viewModel.stateFlow.value
+        assertFalse(settled.awaitingFirstResult)
+        assertTrue(settled.folded)
+        assertEquals(settled.status.rows.size, settled.passedCount)
+    }
+
+    @Test
+    fun `a problem shows the checks at once, before registration finishes`() = runTest(dispatcher) {
+        every { reader.read() } returns healthy.copy(notificationsAllowed = false)
+
+        val viewModel = viewModel()
+        advanceTimeBy(100)
+
+        val state = viewModel.stateFlow.value
+        assertTrue(state.running)
+        assertFalse(state.awaitingFirstResult)
+        assertFalse(state.folded)
+        assertTrue(state.checksVisible)
+        assertEquals(null, state.passedCount)
+        // The off-state fix is on its row.
+        assertEquals(Fix.TurnOn, state.status.phoneRows.first { it is CheckRow.Permission }.fix)
+
+        advanceUntilIdle()
+        assertTrue(viewModel.stateFlow.value.checksVisible)
+    }
+
+    @Test
+    fun `check again on a passing page keeps the checks folded and the count shown`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.CheckAgain)
+        val during = viewModel.stateFlow.value
+        assertTrue(during.running)
+        assertFalse(during.awaitingFirstResult)
+        assertFalse(during.checksVisible)
+        assertEquals(during.status.rows.size, during.passedCount)
+
+        advanceUntilIdle()
+        assertFalse(viewModel.stateFlow.value.checksVisible)
+    }
+
+    @Test
+    fun `the card opens the checks while the first run is out and keeps them open once it passes`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+
+        // A stalled run can still be looked into.
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.ToggleExpanded)
+        assertTrue(viewModel.stateFlow.value.awaitingFirstResult)
+        assertTrue(viewModel.stateFlow.value.checksVisible)
+        assertEquals(null, viewModel.stateFlow.value.passedCount)
+
+        advanceUntilIdle()
+        val settled = viewModel.stateFlow.value
+        assertTrue(settled.folded)
+        assertTrue(settled.checksVisible)
+
+        viewModel.dispatchEvent(NotificationStatusViewModel.Event.ToggleExpanded)
+        assertFalse(viewModel.stateFlow.value.checksVisible)
+    }
+
     // Test case 11b, end to end: the saved ok softens a real timeout.
     @Test
     fun `a timeout after a saved ok is a warning that says when it was last confirmed`() = runTest(dispatcher) {

@@ -4,6 +4,7 @@ import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -37,13 +38,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -88,33 +93,40 @@ internal fun NotificationStatusContent(
         // The card and the per-check groups sit inside the screen margins; the rows below draw their own.
         Column(modifier = Modifier.padding(horizontal = ListRowMetrics.margin)) {
             Spacer(Modifier.height(topPadding + SectionGap))
-            // While every check passes, the card carries the passed count and opens the checks.
+            // While the checks are folded, the card opens them; once a run passes it also counts them.
             SummaryCard(
                 summary = state.summary,
                 checked = state.checked,
-                passedCount = if (state.folded) status.rows.size else null,
+                passedCount = state.passedCount,
+                foldable = state.folded,
+                expanded = state.checksVisible,
                 onToggle = onToggleExpanded,
             )
-            AnimatedVisibility(
-                visible = !state.folded || state.expanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                Column {
-                    Group(
-                        title = stringResource(R.string.header_notificationStatusPhone),
-                        keys = PhoneRowKeys,
-                        rows = status.phoneRows,
-                        state = state,
-                        onFix = onFix,
-                    )
-                    Group(
-                        title = stringResource(R.string.header_notificationStatusFlipcash),
-                        keys = listOf(RegistrationKey),
-                        rows = status.flipcashRows,
-                        state = state,
-                        onFix = onFix,
-                    )
+            // The first result lands in place, open or folded, with no motion under a finger aimed at
+            // the rows below: the new key starts a fresh AnimatedVisibility at its target. Later
+            // changes animate.
+            key(state.awaitingFirstResult) {
+                AnimatedVisibility(
+                    visible = state.checksVisible,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Column {
+                        Group(
+                            title = stringResource(R.string.header_notificationStatusPhone),
+                            keys = PhoneRowKeys,
+                            rows = status.phoneRows,
+                            state = state,
+                            onFix = onFix,
+                        )
+                        Group(
+                            title = stringResource(R.string.header_notificationStatusFlipcash),
+                            keys = listOf(RegistrationKey),
+                            rows = status.flipcashRows,
+                            state = state,
+                            onFix = onFix,
+                        )
+                    }
                 }
             }
         }
@@ -185,8 +197,11 @@ private fun Actions(
 private fun SummaryCard(
     summary: Summary,
     checked: Boolean,
-    // Non-null while every check passes: the card shows the count and toggles the checks.
+    // Non-null once a run has passed: "N checks passed".
     passedCount: Int?,
+    // The checks are folded under the card, so it opens and closes them.
+    foldable: Boolean,
+    expanded: Boolean,
     onToggle: () -> Unit,
 ) {
     val title = when (summary) {
@@ -211,8 +226,17 @@ private fun SummaryCard(
     ).joinToString(" · ").ifEmpty { null }
 
     Card(
-        modifier = if (passedCount != null) {
-            Modifier.clickable(onClick = onToggle)
+        modifier = if (foldable) {
+            Modifier
+                .clickable(onClick = onToggle)
+                // TalkBack's own expand and collapse actions, and the state they announce.
+                .semantics {
+                    if (expanded) {
+                        collapse { onToggle(); true }
+                    } else {
+                        expand { onToggle(); true }
+                    }
+                }
         } else {
             Modifier
         },
@@ -229,10 +253,11 @@ private fun SummaryCard(
                 Crossfade(targetState = title, label = "summary title") {
                     Text(it, style = ListRowDefaults.titleStyle, color = CodeTheme.colors.textMain)
                 }
-                // Hidden until the first run finishes.
-                AnimatedVisibility(visible = detail != null) {
+                // Blank until the first run finishes, but its line is held from the start so the
+                // card doesn't grow, and push the rows below it, when the result lands.
+                Crossfade(targetState = detail.orEmpty(), label = "summary detail") {
                     Text(
-                        detail.orEmpty(),
+                        it,
                         modifier = Modifier.padding(top = ListRowMetrics.subtitleGap),
                         style = CodeTheme.typography.textSmall.copy(
                             fontSize = 13.sp,
@@ -241,6 +266,12 @@ private fun SummaryCard(
                         color = CodeTheme.colors.textSecondary,
                     )
                 }
+            }
+            if (foldable) {
+                // Points down while the checks are folded and up once they show, as on iOS.
+                val rotation by animateFloatAsState(if (expanded) -90f else 90f, label = "summary chevron")
+                Spacer(Modifier.width(ListRowMetrics.gap))
+                ListRowDefaults.Chevron(Modifier.graphicsLayer { rotationZ = rotation })
             }
         }
     }
