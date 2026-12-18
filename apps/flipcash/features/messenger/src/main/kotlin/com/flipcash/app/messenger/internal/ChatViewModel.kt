@@ -188,7 +188,11 @@ import com.flipcash.shared.payments.group.GroupSendInsufficientBalance
 import com.flipcash.shared.payments.group.GroupSendPaymentDelegate
 import com.flipcash.shared.payments.TipPaymentDelegate
 import com.flipcash.shared.payments.sendback.SendBackPaymentDelegate
+import com.flipcash.services.controllers.BlocklistController
 import com.flipcash.services.controllers.ChatMessagingController
+import com.flipcash.app.blocklist.BlocklistCoordinator
+import com.flipcash.app.messenger.internal.screens.profile.trayViewerId
+import java.util.concurrent.atomic.AtomicBoolean
 import com.flipcash.app.messenger.internal.sendback.SendBackFlow
 import com.getcode.libs.emojis.reactions.ReactionEmojiCache
 import com.getcode.libs.emojis.reactions.RecentReactions
@@ -200,7 +204,10 @@ import com.getcode.opencode.exchange.Exchange
 import com.flipcash.shared.chat.ChatCashBillShare
 import com.flipcash.shared.chat.LiveCashArrival
 import com.flipcash.shared.chat.LiveCashArrivals
+import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
+import com.getcode.opencode.model.accounts.AccountCluster
+import java.util.UUID
 import com.getcode.opencode.model.core.ID
 import com.flipcash.app.core.bill.Scannable
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
@@ -230,6 +237,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -343,6 +351,8 @@ internal class ChatViewModel @AssistedInject constructor(
     private val reactionEmojiCache: ReactionEmojiCache,
     private val toastController: SystemToastController,
     private val userProfileDataSource: UserProfileDataSource,
+    private val blocklist: BlocklistCoordinator,
+    private val blocklistController: BlocklistController,
     private val rosterSearch: RosterSearchSource,
     private val featuredGroups: FeaturedGroupsStore,
     private val lobbyRequests: LobbyRequests,
@@ -933,9 +943,12 @@ internal class ChatViewModel @AssistedInject constructor(
         val composerPhotos: List<StagedPhoto>
             get() = if (editing != null) emptyList() else stagedPhotos
 
-        /** Whether the composer takes photos: the chat is known and no edit is in progress. */
+        /**
+         * Whether the composer takes photos: the chat is known (or a pending DM still open for its
+         * first send, which keeps them local) and no edit is in progress.
+         */
         val acceptsMedia: Boolean
-            get() = chatId != null && editing == null
+            get() = (chatId != null || pending?.takesFirstContent == true) && editing == null
 
         /**
          * A photo whose upload failed for good (one a retry can't fix) blocks sending until it is
@@ -1731,30 +1744,328 @@ internal class ChatViewModel @AssistedInject constructor(
         pendingStart?.state
             ?.onEach { dispatchEvent(Event.PendingDmChanged(it)) }
             ?.launchIn(viewModelScope)
+        blocklist.observeIsBlocked(dm.recipient)
+            .onEach { recipientBlocked = it }
+            .launchIn(viewModelScope)
+    }
+
+    /** The account that opened this pending DM; null (fail closed) when nobody is signed in. */
+    private val pendingOwner: ID? = if (pendingDm != null) userManager.trayViewerId() else null
+
+    /** One first send at a time: text, photos and cash all share the entry's single chat start. */
+    private val firstSendInFlight = AtomicBoolean(false)
+
+    /**
+     * The recipient's local block state as last seen, null until the first read. It lets the last
+     * check before a dispatch read it without waiting on anything.
+     */
+    @Volatile
+    private var recipientBlocked: Boolean? = null
+
+    /** Set when the screen is torn down, so an in-flight send knows nobody is left to retry. */
+    @Volatile
+    private var cleared = false
+
+    /**
+     * Camera files of photos a first send has taken over, by local photo id. A send owns its files
+     * from before its first wait until the photos are encoded or the send definitively fails, so a
+     * teardown or a chip removal in between cannot delete one that is still being read.
+     */
+    private val sendCaptures = HashMap<String, File>()
+
+    /** A photo picked or shot in a pending DM: local until the first send, with no chat to upload to. */
+    private class LocalPhoto(val uri: Uri, val ready: CompletableDeferred<Boolean>?)
+
+    private val localPhotos = LinkedHashMap<String, LocalPhoto>()
+
+    private fun stageLocalPhoto(uri: Uri, ready: CompletableDeferred<Boolean>? = null): String {
+        val id = LOCAL_PHOTO_PREFIX + UUID.randomUUID()
+        localPhotos[id] = LocalPhoto(uri, ready)
+        return id
     }
 
     /**
-     * The first send of a pending DM: start the chat, then send the composer's text into it.
+     * Whether first content may go out to a pending DM's recipient right now. A chat start does not
+     * check blocks, so this does: the signed-in account is still the one that opened the screen,
+     * the recipient is not blocked locally, and the server answers explicitly that they are not. The
+     * local cache says "not blocked" before it has loaded, so only the server's `false` counts;
+     * a failure is an unknown state and does not dispatch.
+     */
+    private suspend fun firstContentClear(dm: AppRoute.Messaging.PendingDm): Boolean {
+        val owner = pendingOwner ?: return false
+        if (userManager.trayViewerId() != owner || dm.recipient == owner) return false
+        if (blocklist.observeIsBlocked(dm.recipient).first()) return false
+        val blocked = blocklistController.isBlocked(dm.recipient).getOrNull() ?: return false
+        return !blocked && userManager.trayViewerId() == owner
+    }
+
+    /**
+     * The last check before content leaves, with nothing in it that waits: the account is still the
+     * one that opened the screen, the recipient is still not blocked locally, and, when
+     * [requireRoster], the in-memory roster of the group the tray came from is confirmed and lists
+     * both. A removal that put the roster in doubt, or a block that landed during the awaits that
+     * came before, fails it. The remote block answer stays in [firstContentClear].
+     */
+    private fun liveClear(dm: AppRoute.Messaging.PendingDm, requireRoster: Boolean): Boolean {
+        val owner = pendingOwner ?: return false
+        if (userManager.trayViewerId() != owner || dm.recipient == owner) return false
+        if (recipientBlocked != false) return false
+        if (requireRoster) {
+            val ids = groupRosters.confirmedRoster(dm.rosterProof)?.map { it.userId }?.toSet() ?: return false
+            if (owner !in ids || dm.recipient !in ids) return false
+        }
+        return true
+    }
+
+    /**
+     * Whether the viewer and the recipient are both confirmed members of the private group the
+     * tray opened this DM from, read live: the stored chat says the viewer is a member and a fresh
+     * roster read lists both. A failed or slow read is not a confirmation. Used before this screen
+     * creates a chat, and again after, since both are network waits.
+     */
+    private suspend fun rosterConfirmsBoth(dm: AppRoute.Messaging.PendingDm): Boolean {
+        val owner = pendingOwner ?: return false
+        val membership = chatCoordinator.observeMetadata(dm.rosterProof).first() ?: return false
+        if (membership.metadata.type != ChatType.GROUP || !membership.metadata.isPrivate) return false
+        if (membership.isMember != true) return false
+        val roster = withTimeoutOrNull(PENDING_ROSTER_MS) { groupRosters.load(dm.rosterProof).getOrNull() }
+            ?: return false
+        val ids = roster.map { it.userId }.toSet()
+        return owner in ids && dm.recipient in ids && userManager.trayViewerId() == owner
+    }
+
+    /**
+     * The chat a pending DM's first content goes into: the DM that already exists with the
+     * recipient, else the one idempotent start (free, no intro message). The gate runs before the
+     * start and again after it, since the start is a network wait. Null means nothing may be sent;
+     * the entry is back to a state that takes a retry, and a chat already created stays stored for it.
+     * [quiet] keeps a failure off the text "not delivered" banner, for callers that report their own.
+     */
+    private suspend fun ensurePendingChat(
+        dm: AppRoute.Messaging.PendingDm,
+        quiet: Boolean,
+        strict: Boolean = false,
+    ): ChatId? {
+        val start = pendingStart ?: return null
+        if (!firstContentClear(dm)) {
+            start.release(failed = !quiet)
+            return null
+        }
+        val chatId = start.ensure(
+            existing = { chatCoordinator.getChatId(dm.recipient).getOrNull() },
+            using = CoordinatorDmStarting(chatCoordinator),
+            quiet = quiet,
+            // New cash and media start a chat only for two confirmed members of the group. The last
+            // check has no wait in it, so nothing changes between it and the start.
+            permitStart = {
+                if (strict) firstContentClear(dm) && rosterConfirmsBoth(dm) && liveClear(dm, requireRoster = true)
+                else liveClear(dm, requireRoster = false)
+            },
+            // Every chat is the canonical DM with this recipient before it is stored or reused.
+            accept = { id -> chatCoordinator.generateChatId(dm.recipient).getOrNull() == id },
+        ) ?: return null
+        if (!firstContentClear(dm)) {
+            start.release(failed = !quiet)
+            return null
+        }
+        // A chat this entry tried to create is re-confirmed, even when its start response was lost
+        // and the chat arrived through the feed; one that was already there keeps the access it had.
+        val requireRoster = strict && start.created
+        if (requireRoster && !rosterConfirmsBoth(dm)) {
+            trace("pending DM is not confirmed for first content")
+            start.release(failed = !quiet)
+            return null
+        }
+        if (!liveClear(dm, requireRoster)) {
+            start.release(failed = !quiet)
+            return null
+        }
+        return chatId
+    }
+
+    /**
+     * Whether staging photos into [chatId] is allowed before the chat's sealing policy is known:
+     * the stored chat has to be readable with both the viewer and the recipient in it, and a DM
+     * this screen just created has to be one the policy encrypts. The sealer fails closed on a chat
+     * it can't read; this keeps a chat with an empty or partial member list from reaching it.
+     */
+    private suspend fun sealingAllowed(dm: AppRoute.Messaging.PendingDm, chatId: ChatId, created: Boolean): Boolean {
+        val owner = pendingOwner ?: return false
+        val metadata = chatCoordinator.observeMetadata(chatId).first()?.metadata ?: return false
+        val ids = metadata.members.map { it.userId }.toSet()
+        if (owner !in ids || dm.recipient !in ids) return false
+        return !created || e2eePolicy.shouldEncrypt(metadata)
+    }
+
+    /**
+     * The first send of a pending DM: the composer's text, photos or both, into the DM that exists
+     * or is started now.
      *
-     * The composer keeps its text until the chat exists, so a failed start leaves it to retry.
-     * Past that point the text is the message's, and a refusal there is the transcript's "not
-     * sent" row in the chat the route is replaced with. The work outlives this screen, as it
-     * did before the conversation drew it: leaving mid-start must not drop a send the viewer made.
+     * Nothing is created before this. The composer keeps its text and photos until the chat exists,
+     * so a failed start or a failed gate leaves them to retry. Past that point the content is the
+     * message's, and a refusal there is the transcript's "not sent" row in the chat the route is
+     * replaced with. The work outlives this screen: leaving mid-start must not drop a send the
+     * viewer made.
      */
     private fun sendPendingDm() {
-        val start = pendingStart ?: return
-        val text = stateFlow.value.chatInputState.text.toString().trim()
-        if (text.isEmpty() || stateFlow.value.pending?.locked == true) return
+        val dm = pendingDm ?: return
+        val state = stateFlow.value
+        val text = state.chatInputState.text.toString().trim()
+        val photos = state.composerPhotos
+        if (text.isEmpty() && photos.isEmpty()) return
+        if (state.pending?.locked == true || state.editing != null) return
+        // Photos belong to the tray's first send; Pay Another Way sends its text only.
+        if (photos.isNotEmpty() && !dm.fromTray) return
+        if (!firstSendInFlight.compareAndSet(false, true)) return
+        // The send owns its camera files before anything waits.
+        photos.forEach { photo -> captureFiles.remove(photo.id)?.let { sendCaptures[photo.id] = it } }
         viewModelScope.launch {
-            withContext(NonCancellable) {
-                val chatId = start.start(CoordinatorDmStarting(chatCoordinator)) ?: return@withContext
-                stateFlow.value.chatInputState.setTextAndPlaceCursorAtEnd("")
-                chatCoordinator.sendMessage(chatId, text, retryableIfDenied = true)
-                    .onFailure { trace("message failed to send - ${it.localizedMessage}") }
-                dispatchEvent(Event.PendingDmChanged(PendingDmStart.State.Started, startedChatId = chatId))
+            try {
+                withContext(NonCancellable) { sendFirstContent(dm, text, photos) }
+            } catch (e: Exception) {
+                trace("first send failed - ${e.localizedMessage}")
+                pendingStart?.release(failed = true)
+            } finally {
+                returnSendCaptures()
+                firstSendInFlight.set(false)
             }
         }
     }
+
+    /**
+     * Gives back the camera files a first send still holds: to the composer for a retry when the
+     * photo is still there, deleted when it was removed or the screen is gone. Files handed on to an
+     * upload are no longer held here.
+     */
+    private fun returnSendCaptures() {
+        sendCaptures.forEach { (id, file) ->
+            if (!cleared && localPhotos.containsKey(id)) captureFiles[id] = file else file.delete()
+        }
+        sendCaptures.clear()
+    }
+
+    private suspend fun sendFirstContent(
+        dm: AppRoute.Messaging.PendingDm,
+        text: String,
+        photos: List<StagedPhoto>,
+    ) {
+        val start = pendingStart ?: return
+        val chatId = ensurePendingChat(dm, quiet = false, strict = photos.isNotEmpty()) ?: return
+        if (photos.isEmpty()) {
+            stateFlow.value.chatInputState.setTextAndPlaceCursorAtEnd("")
+            chatCoordinator.sendMessage(chatId, text, retryableIfDenied = true)
+                .onFailure { trace("message failed to send - ${it.localizedMessage}") }
+            dispatchEvent(Event.PendingDmChanged(PendingDmStart.State.Started, startedChatId = chatId))
+            return
+        }
+
+        val locals = photos.mapNotNull { photo -> localPhotos[photo.id]?.let { photo.id to it } }
+        if (locals.size != photos.size) {
+            start.release(failed = true)
+            return
+        }
+        // Photos go through the real chat's sealing and media policy, and a chat that is not
+        // readable yet fails that closed. Wait for the stored chat to be readable rather than
+        // queueing into one that cannot seal; never fall back to plaintext.
+        val readable = withTimeoutOrNull(PENDING_CHAT_READY_MS) {
+            chatCoordinator.observeMembers(chatId).first { it.isNotEmpty() }
+        } != null
+        if (!readable || !firstContentClear(dm) || !sealingAllowed(dm, chatId, start.created)) {
+            start.release(failed = true)
+            return
+        }
+        // Staged uploads are taken back to local photos when the send stops before it is queued.
+        val realIds = ArrayList<String>()
+        fun rollback() {
+            realIds.forEachIndexed { index, realId ->
+                captureFiles.remove(realId)?.let { file -> sendCaptures[locals[index].first] = file }
+                mediaUploads.remove(realId)
+            }
+            start.release(failed = true)
+        }
+        // Each hand-off re-checks the account, local block and confirmed roster after the waits
+        // above, with nothing waiting between the check and the call it guards.
+        for ((localId, photo) in locals) {
+            if (!liveClear(dm, requireRoster = start.created)) {
+                rollback()
+                return
+            }
+            val id = mediaUploads.stage(chatId, photo.uri, photo.ready)
+            realIds += id
+            sendCaptures.remove(localId)?.let { captureFiles[id] = it }
+        }
+        if (!liveClear(dm, requireRoster = start.created)) {
+            rollback()
+            return
+        }
+        chatCoordinator.sendMedia(chatId, realIds, text, null)
+            .onSuccess {
+                locals.forEach { (localId, _) -> localPhotos.remove(localId) }
+                stateFlow.value.chatInputState.setTextAndPlaceCursorAtEnd("")
+                dispatchEvent(Event.PhotosSent(photos.map { it.id }.toSet()))
+                dispatchEvent(Event.PendingDmChanged(PendingDmStart.State.Started, startedChatId = chatId))
+            }
+            .onFailure {
+                trace("media failed to send - ${it.localizedMessage}")
+                // Back to local photos for a retry; the chat stays stored.
+                rollback()
+            }
+    }
+
+    /**
+     * The first cash into a pending DM, run from the confirmed amount: the same gate, the existing
+     * DM or the one idempotent start, then one ordinary transfer into it. A transfer that fails
+     * after it was attempted is never retried here; the viewer sees the alert and decides.
+     * [FirstCash.chat] is the DM that exists afterwards (null when none was made), and
+     * [FirstCash.attempted] says whether a transfer was tried at all.
+     */
+    private suspend fun firstCashIntoPendingDm(
+        dm: AppRoute.Messaging.PendingDm,
+        verifiedFiat: VerifiedFiat,
+        token: Token,
+        source: AccountCluster,
+    ): FirstCash = withContext(NonCancellable) {
+        val chatId = ensurePendingChat(dm, quiet = true, strict = true)
+            ?: return@withContext FirstCash(pendingStart?.chat, false, Result.failure(IllegalStateException("pending DM not ready")))
+        // The transfer files its tip metadata under the canonical DM id; a different chat means the
+        // recipient's DM is not the one this send is built for, so nothing is transferred.
+        val canonical = chatCoordinator.generateChatId(dm.recipient).getOrNull()
+        if (canonical == null || canonical != chatId) {
+            trace("pending DM id does not match the canonical id")
+            pendingStart?.release(failed = false)
+            return@withContext FirstCash(chatId, false, Result.failure(IllegalStateException("pending DM id mismatch")))
+        }
+        // Immediately before the transfer: re-check, since the lookups above are awaits.
+        if (!firstContentClear(dm)) {
+            pendingStart?.release(failed = false)
+            return@withContext FirstCash(chatId, false, Result.failure(IllegalStateException("recipient not clear")))
+        }
+        // True only once the transfer is about to be sent; until then a failure moved no money.
+        var entered = false
+        val result = tipPaymentDelegate.send(
+            userId = dm.recipient,
+            verifiedFiat = verifiedFiat,
+            token = token,
+            source = source,
+            origin = TipOrigin.CHAT,
+            action = TipAction.SEND,
+            expectedChatId = chatId,
+            // After the destination lookup, immediately before money moves; the last check waits on nothing.
+            beforeTransfer = {
+                val created = pendingStart?.created == true
+                firstContentClear(dm) &&
+                    chatCoordinator.generateChatId(dm.recipient).getOrNull() == chatId &&
+                    (!created || rosterConfirmsBoth(dm)) &&
+                    liveClear(dm, requireRoster = created)
+            },
+            onTransferStart = { entered = true },
+        )
+        // A send that stopped before the transfer leaves the composer as it was, with the chat kept.
+        if (!entered) pendingStart?.release(failed = false)
+        FirstCash(chatId, entered, result)
+    }
+
+    private class FirstCash(val chat: ChatId?, val attempted: Boolean, val result: Result<Any?>)
 
     /**
      * Opens the chat [identifier] names, from [init], so the state the screen first reads already
@@ -4073,11 +4384,13 @@ internal class ChatViewModel @AssistedInject constructor(
         captured: Boolean,
         chatId: ChatId? = stateFlow.value.chatId,
     ) {
-        chatId ?: return
+        // A pending DM keeps its photos local until the first send creates the chat.
+        val local = chatId == null && stateFlow.value.pending?.takesFirstContent == true
+        if (chatId == null && !local) return
         if (stateFlow.value.editing != null) return
         val room = MAX_STAGED_PHOTOS - stateFlow.value.stagedPhotos.size
         uris.take(room.coerceAtLeast(0)).forEach { uri ->
-            val id = mediaUploads.stage(chatId, uri)
+            val id = if (chatId != null) mediaUploads.stage(chatId, uri) else stageLocalPhoto(uri)
             if (captured) uri.path?.let { captureFiles[id] = File(it) }
             dispatchEvent(Event.PhotoStaged(StagedPhoto(id, uri)))
         }
@@ -4094,13 +4407,14 @@ internal class ChatViewModel @AssistedInject constructor(
             .onEach { event ->
                 val chatId = stateFlow.value.chatId
                 val ready = CompletableDeferred<Boolean>()
-                val canStage = chatId != null && stateFlow.value.editing == null &&
+                val local = chatId == null && stateFlow.value.pending?.takesFirstContent == true
+                val canStage = (chatId != null || local) && stateFlow.value.editing == null &&
                     stateFlow.value.stagedPhotos.size < MAX_STAGED_PHOTOS
                 if (!canStage) {
                     pendingCaptures[event.uri] = null to ready
                     return@onEach
                 }
-                val id = mediaUploads.stage(chatId!!, event.uri, ready)
+                val id = if (chatId != null) mediaUploads.stage(chatId, event.uri, ready) else stageLocalPhoto(event.uri, ready)
                 event.uri.path?.let { captureFiles[id] = File(it) }
                 pendingCaptures[event.uri] = id to ready
                 dispatchEvent(Event.PhotoStaged(StagedPhoto(id, event.uri, event.preview)))
@@ -4122,6 +4436,7 @@ internal class ChatViewModel @AssistedInject constructor(
 
         eventFlow.filterIsInstance<Event.RemovePhoto>()
             .onEach { event ->
+                localPhotos.remove(event.id)
                 mediaUploads.remove(event.id)
                 captureFiles.remove(event.id)?.delete()
             }
@@ -4175,7 +4490,7 @@ internal class ChatViewModel @AssistedInject constructor(
         // Send text message
         eventFlow.filterIsInstance<Event.SendMessage>()
             .onEach {
-                // A DM with no chat yet sends through its own path: the first send creates it.
+                // A DM with no chat yet sends through its own path: the first send resolves or creates it.
                 if (stateFlow.value.pending != null) {
                     sendPendingDm()
                     return@onEach
@@ -4281,11 +4596,15 @@ internal class ChatViewModel @AssistedInject constructor(
             // Contact DMs and tip DMs send to whichever participant backs the chat; a group has no
             // participant and sends a cash link instead. The final send branches on that type (see
             // Event.OnSendRequested).
-            // A DM that exists only on this device has no chat to pay inside: the cash button is
-            // not drawn for it, and a stray event does nothing here.
-            .filter { stateFlow.value.pending == null }
+            // A DM that exists only on this device pays through the same amount flow; the chat is
+            // resolved or started only when the amount is finally confirmed. It never offers Request Money.
+            .filter { stateFlow.value.pending?.takesFirstContent != false }
             .filter { stateFlow.value.participant != null || stateFlow.value.chatType == ChatType.GROUP }
             .onEach {
+                if (stateFlow.value.pending != null) {
+                    startSend()
+                    return@onEach
+                }
                 // A private group can also ask its members for money, so the button offers both.
                 // Only sending spends anything, so only sending runs the balance gate.
                 val state = stateFlow.value
@@ -4327,6 +4646,14 @@ internal class ChatViewModel @AssistedInject constructor(
                     // while the first send is in flight. Nothing suspends between this check and
                     // the loading state below, so the second one sees it.
                     if (!stateFlow.value.sendProgress.isIdle) return@launch
+                    // A pending DM's first cash shares one in-flight slot with its text and photos,
+                    // so a second confirm can't start a second chat or transfer.
+                    val firstCashDm = pendingDm?.takeIf { it.fromTray }
+                    if (firstCashDm != null) {
+                        if (stateFlow.value.pending?.locked == true) return@launch
+                        if (!firstSendInFlight.compareAndSet(false, true)) return@launch
+                        this.coroutineContext[Job]?.invokeOnCompletion { firstSendInFlight.set(false) }
+                    }
                     val owner = userManager.accountCluster ?: return@launch
                     val rate = exchange.preferredRate
 
@@ -4358,9 +4685,26 @@ internal class ChatViewModel @AssistedInject constructor(
                         return@launch
                     }
 
+                    // A first cash starts a chat on the strength of this price, so it needs the
+                    // calculator's proof. USDF can price without one; that is not enough here.
+                    if (firstCashDm != null && verifiedFiat.verifiedState == null) {
+                        dispatchEvent(Event.SendStateUpdated())
+                        BottomBarManager.showAlert(
+                            title = resources.getString(R.string.error_title_staleRates),
+                            message = resources.getString(R.string.error_description_staleRates),
+                        )
+                        return@launch
+                    }
+
                     val chatId = stateFlow.value.chatId
 
-                    val result = when (val participant = stateFlow.value.participant) {
+                    var firstCash: FirstCash? = null
+                    val result = if (firstCashDm != null) {
+                        // The recipient comes from the route, not from the seeded participant.
+                        firstCashIntoPendingDm(firstCashDm, verifiedFiat, token, source)
+                            .also { firstCash = it }
+                            .result
+                    } else when (val participant = stateFlow.value.participant) {
                         is ChatParticipant.Contact -> contactPaymentDelegate.send(
                             contact = participant.contact,
                             chatId = chatId,
@@ -4395,7 +4739,7 @@ internal class ChatViewModel @AssistedInject constructor(
                     // Report what was sent. A group's send is a cash link; every other send from
                     // this screen is a plain cash send. The tip that opens a DM is paid from the
                     // profile, not here.
-                    val isCashLink = stateFlow.value.participant == null
+                    val isCashLink = firstCashDm == null && stateFlow.value.participant == null
                     val sent = { state: AnalyticsState, error: String? ->
                         val sentAmount = verifiedFiat.localFiat.analytics
                         when {
@@ -4413,6 +4757,13 @@ internal class ChatViewModel @AssistedInject constructor(
                                     Dispatchers.Main,
                                     Event.SendComplete(verifiedFiat.localFiat.nativeAmount)
                                 )
+                                // The cash is in: now the entry becomes the real DM.
+                                firstCash?.chat?.let { started ->
+                                    dispatchEvent(
+                                        Dispatchers.Main,
+                                        Event.PendingDmChanged(PendingDmStart.State.Started, startedChatId = started),
+                                    )
+                                }
                             },
                         )
                     }.onFailure { cause ->
@@ -4422,6 +4773,18 @@ internal class ChatViewModel @AssistedInject constructor(
                             title = resources.getString(R.string.error_title_cashFailedToSend),
                             message = resources.getString(R.string.error_description_cashFailedToSend),
                         )
+                        // A transfer that was tried may still have landed, so the viewer goes to
+                        // the real DM to see it, where a retry is their own explicit send. A send
+                        // stopped before the transfer stays in the composer with the chat kept.
+                        val attempted = firstCash
+                        if (attempted != null && attempted.attempted) {
+                            attempted.chat?.let { started ->
+                                dispatchEvent(
+                                    Dispatchers.Main,
+                                    Event.PendingDmChanged(PendingDmStart.State.Started, startedChatId = started),
+                                )
+                            }
+                        }
                     }
                 }
             }.launchIn(viewModelScope)
@@ -4506,6 +4869,7 @@ internal class ChatViewModel @AssistedInject constructor(
     }
 
     override fun onCleared() {
+        cleared = true
         ProcessLifecycleOwner.get().lifecycle.removeObserver(draftFlushObserver)
         flushDraft()
         // This chat's claim only, not whatever is active now: opening a chat directly from
@@ -5087,6 +5451,13 @@ internal class ChatViewModel @AssistedInject constructor(
     }
 
     companion object {
+        /** Id prefix of a photo staged in a pending DM, which has no chat to upload to yet. */
+        private const val LOCAL_PHOTO_PREFIX = "local-"
+
+        /** The longest a pending DM's first photos wait for the new chat to be readable. */
+        private val PENDING_CHAT_READY_MS = 5.seconds
+        private val PENDING_ROSTER_MS = 10.seconds
+
         /** The longest the first draw of a transcript waits for saved link previews to load. */
         val PREVIEWS_WAIT = 300.milliseconds
 

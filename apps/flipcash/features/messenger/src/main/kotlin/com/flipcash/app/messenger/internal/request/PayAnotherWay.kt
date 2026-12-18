@@ -115,23 +115,96 @@ internal class PendingDmStart(private val dm: AppRoute.Messaging.PendingDm) {
     private val _state = MutableStateFlow(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
-    /** The started chat, or null when a start is already running or this one failed. */
-    suspend fun start(using: DmStarting): ChatId? {
-        if (!_state.compareAndSet(State.Idle, State.Starting) &&
-            !_state.compareAndSet(State.Failed, State.Starting)
-        ) {
-            return null
-        }
-        return using.startDm(dm.recipient, dm.rosterProof, key).fold(
-            onSuccess = {
+    /** The chat this entry started or adopted, kept so a retry reuses it instead of starting again. */
+    @Volatile
+    var chat: ChatId? = null
+        private set
+
+    /**
+     * True once this entry has attempted to create the chat, set before the start is sent and never
+     * cleared. A start whose response was lost may still have created it, and the chat can then
+     * arrive through the feed; it is still this entry's creation. False means any chat found was
+     * there before this entry tried to make one.
+     */
+    @Volatile
+    var created: Boolean = false
+        private set
+
+    private fun claim(): Boolean =
+        _state.compareAndSet(State.Idle, State.Starting) || _state.compareAndSet(State.Failed, State.Starting)
+
+    private suspend fun begin(using: DmStarting, quiet: Boolean, accept: suspend (ChatId) -> Boolean): ChatId? {
+        created = true
+        val started = using.startDm(dm.recipient, dm.rosterProof, key)
+        // The id is checked before it is stored, so one that fails is never reused by a later send.
+        val result = started.map { it to accept(it) }
+        return result.fold(
+            onSuccess = { (id, accepted) ->
+                if (!accepted) {
+                    trace("started DM is not the expected chat")
+                    _state.value = if (quiet) State.Idle else State.Failed
+                    return@fold null
+                }
+                chat = id
                 _state.value = State.Started
-                it
+                id
             },
             onFailure = {
                 trace("failed to start a DM - ${it.localizedMessage}")
-                _state.value = State.Failed
+                // A quiet failure returns to Idle: cash and photos report their own failure, and a
+                // Failed phase would draw the text "not delivered" banner whose retry only resends text.
+                _state.value = if (quiet) State.Idle else State.Failed
                 null
             },
         )
+    }
+
+    /** The started chat, or null when a start is already running or this one failed. */
+    suspend fun start(using: DmStarting): ChatId? = ensure(existing = { null }, using = using)
+
+    /**
+     * The chat the first content goes into: the one already stored here, else a DM [existing] finds
+     * for the recipient, else a new one from the idempotent start. Null when another call holds the
+     * claim or the start failed. A chat found or started stays on [chat], so a retry never starts a
+     * second one and never skips past one that was already created.
+     *
+     * [permitStart] runs after the lookup found nothing and before the start, the only point where
+     * this entry creates a chat; false ends the call as a failure without creating one.
+     *
+     * [accept] judges every chat before it is stored or returned, the stored one included, so a
+     * chat that is not the expected one is never reused by a later send.
+     */
+    suspend fun ensure(
+        existing: suspend () -> ChatId?,
+        using: DmStarting,
+        quiet: Boolean = false,
+        permitStart: suspend () -> Boolean = { true },
+        accept: suspend (ChatId) -> Boolean = { true },
+    ): ChatId? {
+        if (!claim()) return null
+        val known = chat ?: existing()
+        if (known != null) {
+            if (!accept(known)) {
+                trace("pending DM is not the expected chat")
+                _state.value = if (quiet) State.Idle else State.Failed
+                return null
+            }
+            chat = known
+            _state.value = State.Started
+            return known
+        }
+        if (!permitStart()) {
+            _state.value = if (quiet) State.Idle else State.Failed
+            return null
+        }
+        return begin(using, quiet, accept)
+    }
+
+    /**
+     * Returns to a state where the composer takes a retry, after content could not be dispatched.
+     * A chat that was already created stays stored for that retry.
+     */
+    fun release(failed: Boolean) {
+        _state.value = if (failed) State.Failed else State.Idle
     }
 }

@@ -184,8 +184,14 @@ class TipPaymentDelegate @Inject constructor(
         source: AccountCluster,
         origin: TipOrigin,
         action: TipAction,
+        expectedChatId: ChatId? = null,
+        beforeTransfer: (suspend () -> Boolean)? = null,
+        onTransferStart: (() -> Unit)? = null,
     ): Result<ChatId?> {
         val canonicalChatId = chatCoordinator.generateChatId(userId = userId).getOrNull()
+        if (expectedChatId != null && canonicalChatId != expectedChatId) {
+            return Result.failure(IllegalStateException("tip DM id is not the expected chat"))
+        }
         val appMetadataBytes = buildTipDmPaymentMetadata(
             chatId = canonicalChatId,
             origin = origin,
@@ -194,6 +200,14 @@ class TipPaymentDelegate @Inject constructor(
 
         return resolverController.resolve(userId = userId)
             .mapCatching { destination ->
+                // The destination lookup is a network wait: a caller that bound this send to a
+                // conversation re-checks that it still holds, right before any money moves.
+                if (beforeTransfer != null && !beforeTransfer()) {
+                    throw IllegalStateException("transfer no longer permitted")
+                }
+                // From here the transfer may land whatever the outcome, so a caller that tracks
+                // whether money was attempted is told now, with nothing suspending in between.
+                onTransferStart?.invoke()
                 transactionController.directTransfer(
                     amount = verifiedFiat,
                     token = token,
@@ -201,13 +215,17 @@ class TipPaymentDelegate @Inject constructor(
                     destinationOwner = destination,
                     appMetadata = appMetadataBytes,
                 ).getOrThrow()
-                tokenCoordinator.subtract(token, verifiedFiat.localFiat)
-                if (canonicalChatId != null) {
-                    chatCoordinator.loadMessages(canonicalChatId)
-                } else {
-                    // New conversation — server just created the DM chat.
-                    // Sync the feed so it appears in the contact list.
-                    chatCoordinator.refreshFeed()
+                // The transfer has completed. A failure in the bookkeeping below must not turn it
+                // into a failed send: the caller would show an error and the viewer would pay twice.
+                runCatching {
+                    tokenCoordinator.subtract(token, verifiedFiat.localFiat)
+                    if (canonicalChatId != null) {
+                        chatCoordinator.loadMessages(canonicalChatId)
+                    } else {
+                        // New conversation — server just created the DM chat.
+                        // Sync the feed so it appears in the contact list.
+                        chatCoordinator.refreshFeed()
+                    }
                 }
                 canonicalChatId
             }

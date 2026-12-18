@@ -190,6 +190,7 @@ internal fun trayCtaRoute(
         recipientName = recipientName,
         rosterProof = cta.groupChatId,
         draft = "",
+        fromTray = true,
     )
     TrayCta.ViewProfile -> ChatStep.Profile(contact = participant, origin = origin)
 }

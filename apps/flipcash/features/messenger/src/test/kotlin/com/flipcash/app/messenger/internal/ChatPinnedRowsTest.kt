@@ -3,6 +3,8 @@ package com.flipcash.app.messenger.internal
 import android.content.ClipboardManager
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.blocklist.BlocklistCoordinator
+import com.flipcash.services.controllers.BlocklistController
 import com.flipcash.app.contacts.ContactCoordinator
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.messenger.internal.link.LinkCardClassifier
@@ -142,6 +144,8 @@ class ChatPinnedRowsTest {
         reactionEmojiCache = mockk(relaxed = true),
         toastController = mockk(relaxed = true),
         userProfileDataSource = mockk(relaxed = true),
+        blocklist = mockk(relaxed = true),
+        blocklistController = mockk(relaxed = true),
         rosterSearch = mockk(relaxed = true),
         featuredGroups = FeaturedGroupsStore(mockk(relaxed = true)),
         lobbyRequests = mockk(relaxed = true),

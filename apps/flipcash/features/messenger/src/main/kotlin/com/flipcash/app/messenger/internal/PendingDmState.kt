@@ -27,12 +27,17 @@ internal data class PendingDmState(
      * replacement waits for it, so a send that settles meanwhile never swaps the profile out.
      */
     val startedChatId: ChatId? = null,
+    /** Opened from the group avatar tray: its first send may carry cash and photos, not just text. */
+    val firstContent: Boolean = false,
 ) {
     /** Whether a first send is running or done, so another would queue the text twice. */
     val locked: Boolean
         get() = phase == PendingDmStart.State.Starting || phase == PendingDmStart.State.Started
 
     val failed: Boolean get() = phase == PendingDmStart.State.Failed
+
+    /** Whether the cash and attachment controls work: a tray-opened DM that has not sent yet. */
+    val takesFirstContent: Boolean get() = firstContent && !locked
 }
 
 /** The recipient as a tip counterparty known by name alone, until their profile resolves. */
@@ -56,5 +61,5 @@ internal fun ChatViewModel.State.seededFor(dm: AppRoute.Messaging.PendingDm): Ch
         resolveState = ChatViewModel.ResolveState.Resolved,
         // Held by the view model, which outlives a trip to the profile, so the draft does too.
         chatInputState = TextFieldState(initialText = dm.draft),
-        pending = PendingDmState(dm.recipient),
+        pending = PendingDmState(dm.recipient, firstContent = dm.fromTray),
     )

@@ -426,9 +426,10 @@ internal fun UserControlBottomBar(
                             Row {
                                 SendCashButton(
                                     state = state,
-                                    // Same button as an ordinary DM, held disabled until the chat (and
-                                    // so a payer) exists, so a pending DM composer lays out identically.
-                                    enabled = state.pending == null,
+                                    // Same button as an ordinary DM. A pending DM pays through the same
+                                    // flow; its chat is resolved only when the amount is confirmed. It is
+                                    // held only while that first send is already running.
+                                    enabled = state.pending?.takesFirstContent != false,
                                     onClick = {
                                         keyboard.hideIfVisible {
                                             dispatch(ChatViewModel.Event.OnSendCash)
@@ -462,7 +463,9 @@ internal fun UserControlBottomBar(
                                                 is ChatMediaUploadState.Uploading -> ComposerPhotoChipState.Uploading
                                                 is ChatMediaUploadState.Processing,
                                                 is ChatMediaUploadState.Uploaded -> ComposerPhotoChipState.Uploaded
-                                                is ChatMediaUploadState.Preparing, null -> ComposerPhotoChipState.Preparing
+                                                is ChatMediaUploadState.Preparing -> ComposerPhotoChipState.Preparing
+                                                // A pending DM's photos are local until Send, with no upload to wait on.
+                                                null -> if (state.pending != null) ComposerPhotoChipState.Uploaded else ComposerPhotoChipState.Preparing
                                             },
                                         )
                                     }
@@ -485,8 +488,9 @@ internal fun UserControlBottomBar(
                                     state = state.chatInputState,
                                     hasAttachments = chips.isNotEmpty(),
                                     sendEnabled = !state.hasFailedPhoto,
-                                    // A pending DM draws the same "+" so the composer matches an ordinary
-                                    // DM, but it stays disabled: attachments need a chat to land in.
+                                    // A pending DM draws the same "+". Its photos stay on the device until
+                                    // Send, which resolves or starts the chat; it is held only while that
+                                    // first send runs.
                                     leading = if (state.editing == null && (state.chatId != null || state.pending != null)) {
                                         {
                                             Box {
@@ -499,14 +503,14 @@ internal fun UserControlBottomBar(
                                                         .onGloballyPositioned { plusCoordinates = it }
                                                         .graphicsLayer {
                                                             val p = plusPresence.value
-                                                            alpha = p.coerceIn(0f, 1f) * if (state.pending == null) 1f else PendingAccessoryAlpha
+                                                            alpha = p.coerceIn(0f, 1f) * if (state.pending?.takesFirstContent != false) 1f else PendingAccessoryAlpha
                                                             val scale = lerp(ChatAnimations.reactionEnterScale, 1f, p)
                                                             scaleX = scale
                                                             scaleY = scale
                                                         }
                                                         .clip(CircleShape)
                                                         .background(CodeTheme.colors.fillSubtle, CircleShape)
-                                                        .clickable(enabled = state.pending == null) {
+                                                        .clickable(enabled = state.pending?.takesFirstContent != false) {
                                                             attachPhase = if (attachPhase == AttachPhase.Menu) {
                                                                 AttachPhase.Collapsed
                                                             } else {
