@@ -1,10 +1,13 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.analytics.ChatKind
 import com.flipcash.analytics.SendContext
 import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.PaymentRequestEvents
 import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.app.core.deposit.DepositUsdcPurpose
@@ -25,6 +28,7 @@ import com.getcode.solana.keys.base58
 import com.flipcash.app.core.tokens.brandedName
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.features.messenger.R
+import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.services.models.paymentrequest.amountEach
 import com.flipcash.services.user.UserManager
@@ -129,6 +133,8 @@ internal class RequestPayFlow(
      * created, since the request already lives in the DM with the requester.
      */
     private val composeDraft: (String) -> Unit = {},
+    /** Resolves private group vs community for a group payment request's `Chat` analytics property. */
+    private val chatKind: suspend (ChatId) -> ChatKind = { ChatKind.PRIVATE_GROUP },
 ) {
     data class State(
         val requestId: ID? = null,
@@ -508,6 +514,7 @@ internal class RequestPayFlow(
         _state.update { it.copy(progress = LoadingSuccessState(loading = true)) }
         payments.pay(pending, token, owner.withTimelockForToken(token), fund = _state.value.funding)
             .onSuccess {
+                val paidEvent = paymentRequestPaid(AnalyticsState.SUCCESS, pending, resolveChatKind(pending.request), null)
                 onPaid()
                 // Outside the caller's lock, so the hold doesn't keep another screen's Pay waiting.
                 scope.launch {
@@ -517,6 +524,7 @@ internal class RequestPayFlow(
                         },
                         release = {
                             analytics.track(sentCash(AnalyticsState.SUCCESS, pending, null))
+                            paidEvent?.let(analytics::track)
                             dismiss()
                         },
                     )
@@ -1019,6 +1027,8 @@ internal class RequestPayFlow(
      */
     private suspend fun afterFailedPayment(pending: ShareToPay.Ready, cause: Throwable) {
         analytics.track(sentCash(AnalyticsState.FAILURE, pending, cause.analytics))
+        paymentRequestPaid(AnalyticsState.FAILURE, pending, resolveChatKind(pending.request), cause.analytics)
+            ?.let(analytics::track)
         retryAsksFirst = true
         _state.update { it.copy(progress = LoadingSuccessState(), finishing = false, direct = false) }
         val viewer = viewerId ?: return
@@ -1061,6 +1071,29 @@ internal class RequestPayFlow(
 
     private fun sentCash(state: AnalyticsState, pending: ShareToPay.Ready, error: String?) =
         TransferEvents.sentCash(state, pending.amount.analytics, error, SendContext.PAYMENT_REQUEST)
+
+    private suspend fun resolveChatKind(request: PaymentRequest): ChatKind {
+        if (request.isDm) return ChatKind.DM
+        val chatId = request.requestChatId ?: return ChatKind.PRIVATE_GROUP
+        return chatKind(chatId)
+    }
+
+    private fun paymentRequestPaid(
+        state: AnalyticsState,
+        pending: ShareToPay.Ready,
+        chat: ChatKind,
+        error: String?,
+    ) = pending.request.requestChatId?.let { requestChatId ->
+        PaymentRequestEvents.paid(
+            requestId = pending.request.id.analyticsId,
+            requesterId = pending.request.creator.analyticsId,
+            chatId = requestChatId.analyticsId,
+            chat = chat,
+            state = state,
+            amount = pending.amount.analytics,
+            error = error,
+        )
+    }
 
     fun dismiss() {
         if (!_state.value.progress.isIdle && !_state.value.progress.success) return

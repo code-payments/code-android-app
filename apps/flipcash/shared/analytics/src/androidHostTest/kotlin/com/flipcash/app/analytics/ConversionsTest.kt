@@ -1,6 +1,8 @@
 package com.flipcash.app.analytics
 
 import com.flipcash.analytics.Amount
+import com.flipcash.analytics.GroupInviteSource as AnalyticsGroupInviteSource
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ProfileAddress
 import com.flipcash.app.core.navigation.DeeplinkType
@@ -8,6 +10,7 @@ import com.flipcash.services.models.AdmitLobbyMemberError
 import com.flipcash.services.models.BanUserError
 import com.flipcash.services.models.CreateInviteError
 import com.flipcash.services.models.DenyLobbyMemberError
+import com.flipcash.services.models.EnterLobbyError
 import com.flipcash.services.models.JoinChatError
 import com.flipcash.services.models.RevokeInviteError
 import com.flipcash.services.models.SilenceUserError
@@ -16,12 +19,14 @@ import com.flipcash.services.models.StartChatError
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatRuleRequirement
 import com.flipcash.services.models.chat.ChatRules
+import com.flipcash.services.user.analyticsDistinctId
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -125,6 +130,49 @@ class ConversionsTest {
         assertEquals("CannotRestrictCreator", SilenceUserError.CannotRestrictCreator().chatResult)
         assertEquals("CannotRestrictCreator", BanUserError.CannotRestrictCreator().chatResult)
         assertEquals("Unrecognized", BanUserError.Unrecognized().chatResult)
+    }
+
+    @Test
+    fun `every EnterLobbyError maps to its proto result name or Network`() {
+        assertEquals("Denied", EnterLobbyError.Denied().chatResult)
+        assertEquals("NotFound", EnterLobbyError.NotFound().chatResult)
+        assertEquals("AlreadyMember", EnterLobbyError.AlreadyMember().chatResult)
+        assertEquals("LobbyFull", EnterLobbyError.LobbyFull().chatResult)
+        assertEquals("TooManyLobbies", EnterLobbyError.TooManyLobbies().chatResult)
+        assertEquals("Banned", EnterLobbyError.Banned().chatResult)
+        assertEquals("Unrecognized", EnterLobbyError.Unrecognized().chatResult)
+        assertEquals("Network", EnterLobbyError.Other(RuntimeException("io")).chatResult)
+    }
+
+    @Test
+    fun `analyticsId encodes ChatId, ID and PublicKey as lowercase hex matching analyticsDistinctId`() {
+        val bytes = byteArrayOf(0x00, 0x0a, 0x1b, 0xff.toByte())
+        val id: ID = bytes.toList()
+        val keyBytes = ByteArray(32) { i -> i.toByte() }
+        assertEquals("000a1bff", ChatId(bytes).analyticsId)
+        assertEquals(id.analyticsDistinctId(), id.analyticsId)
+        assertEquals(
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            PublicKey(keyBytes.toList()).analyticsId,
+        )
+        // Mint.analytics stays base58 and is unaffected by PublicKey.analyticsId.
+        assertEquals(mint.base58(), mint.analytics)
+    }
+
+    @Test
+    fun `every GroupInviteSource maps to its analytics enum`() {
+        assertEquals(
+            listOf(
+                AnalyticsGroupInviteSource.LINK,
+                AnalyticsGroupInviteSource.QR,
+                AnalyticsGroupInviteSource.CHAT_CARD,
+            ),
+            listOf(
+                GroupInviteSource.Link,
+                GroupInviteSource.Qr,
+                GroupInviteSource.ChatCard,
+            ).map { it.analytics },
+        )
     }
 
     @Test

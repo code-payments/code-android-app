@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.app.core.navigation.LocalNavBarShell
 import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.chat.ReportSubject
@@ -69,12 +70,15 @@ import dev.chrisbanes.haze.rememberHazeState
  * @param secret the link's secret, or null for a link whose fragment holds none.
  */
 @Composable
-fun GroupInviteScreen(secret: ByteArray?) {
+fun GroupInviteScreen(
+    secret: ByteArray?,
+    source: GroupInviteSource = GroupInviteSource.Link,
+) {
     val navigator = LocalCodeNavigator.current
     val viewModel = hiltViewModel<InviteLandingViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(viewModel) { viewModel.open(secret) }
+    LaunchedEffect(viewModel) { viewModel.open(secret, source) }
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {

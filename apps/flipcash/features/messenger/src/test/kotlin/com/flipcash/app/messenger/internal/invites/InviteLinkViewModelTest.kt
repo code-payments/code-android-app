@@ -1,8 +1,10 @@
 package com.flipcash.app.messenger.internal.invites
 
+import com.flipcash.analytics.GroupInviteMethod
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analyticsId
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -624,7 +626,7 @@ class InviteLinkViewModelTest {
         model.open(chatId, null)
 
         assertEquals(
-            listOf(GroupEvents.inviteLinkCreated(state = AnalyticsState.SUCCESS, error = null)),
+            listOf(GroupEvents.inviteLinkCreated(state = AnalyticsState.SUCCESS, error = null, chatId = chatId.analyticsId)),
             analytics.events,
         )
     }
@@ -635,7 +637,7 @@ class InviteLinkViewModelTest {
         viewModel().open(chatId, null)
 
         assertEquals(
-            listOf(GroupEvents.inviteLinkCreated(state = AnalyticsState.FAILURE, error = "TooManyInvites")),
+            listOf(GroupEvents.inviteLinkCreated(state = AnalyticsState.FAILURE, error = "TooManyInvites", chatId = chatId.analyticsId)),
             analytics.events,
         )
     }
@@ -646,5 +648,24 @@ class InviteLinkViewModelTest {
         viewModel().open(chatId, null)
 
         assertTrue(analytics.events.isEmpty())
+    }
+
+    @Test
+    fun `share and copy send Invite Shared with Chat ID while send to chats does not`() = runTest {
+        every { hostInvites.current(chatId) } returns hostInvite("https://x/chat/invite#s=a")
+        val model = viewModel()
+        model.open(chatId, null)
+
+        model.onShare(null)
+        model.onCopy(null)
+        model.onSend()
+
+        assertEquals(
+            listOf(
+                GroupEvents.inviteShared(GroupInviteMethod.SHARE, chatId = chatId.analyticsId),
+                GroupEvents.inviteShared(GroupInviteMethod.COPY, chatId = chatId.analyticsId),
+            ),
+            analytics.events,
+        )
     }
 }

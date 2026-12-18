@@ -30,6 +30,7 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.scene.SinglePaneSceneStrategy
+import com.flipcash.analytics.ChatKind
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.core.chat.ChatIdentifier
@@ -383,9 +384,14 @@ internal fun chatEntryProvider(
         val navigator = LocalCodeNavigator.current
         val dismissSheet = LocalBottomSheetDismissDispatcher.current
         val chatViewModel = flowSharedViewModel<ChatViewModel>()
+        val chatKind = when (val subject = chatViewModel.stateFlow.value.subject) {
+            is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
+            else -> ChatKind.DM
+        }
         RequestMoneyScreen(
             chatId = step.chatId,
             counterpartName = step.counterpartName,
+            chatKind = chatKind,
             onRetryRequestMessage = chatViewModel::retryPaymentRequestMessage,
             resultStateRegistry = resultStateRegistry,
             onClose = { dismissSheet() },
@@ -701,7 +707,7 @@ internal fun GroupInfoInviteSheet(
             ShareToChatsSubject.GroupInviteLink(group, link)
         },
         canUseLink = { ready != null && usable(ready) },
-        onCopy = { if (ready != null) links.copyGroupInfoLink(ready, step.isCreator) },
+        onCopy = { if (ready != null) links.copyGroupInfoLink(step.chatId, ready, step.isCreator) },
         onShare = { if (!step.isCreator) onPlainShare() },
         onShowCard = {
             keyboard.hideIfVisible {

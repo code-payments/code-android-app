@@ -2,9 +2,11 @@ package com.flipcash.app.messenger.internal.sendback
 
 import com.flipcash.analytics.SendContext
 import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.DMSendEvents
 import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.tokens.TokenCoordinator
@@ -155,6 +157,16 @@ class SendBackFlowTest {
 
     private fun sentCash(state: AnalyticsState, error: String?) =
         TransferEvents.sentCash(state, amount.analytics, error, SendContext.SEND_BACK)
+
+    private fun dmSendSent(state: AnalyticsState, error: String?) =
+        DMSendEvents.sent(
+            recipientId = peer.analyticsId,
+            chatId = chat.analyticsId,
+            sendBack = true,
+            state = state,
+            amount = amount.analytics,
+            error = error,
+        )
 
     // --- Rows (1–7) ---
 
@@ -339,7 +351,10 @@ class SendBackFlowTest {
 
         assertNull(f.sheet.value)
         assertEquals(SendBackRow.SentBack, f.rows.value[offeredId])
-        assertEquals(listOf(sentCash(AnalyticsState.SUCCESS, null)), analytics.events)
+        assertEquals(
+            listOf(sentCash(AnalyticsState.SUCCESS, null), dmSendSent(AnalyticsState.SUCCESS, null)),
+            analytics.events,
+        )
         coVerify(exactly = 1) {
             payments.pay(chat, offeredId, peer, priced, token, owner, intentId)
         }
@@ -371,7 +386,10 @@ class SendBackFlowTest {
 
         assertEquals(SendBackRow.SentBack, f.rows.value[offeredId])
         assertEquals(0, BottomBarManager.messages.value.size)
-        assertEquals(listOf(sentCash(AnalyticsState.FAILURE, "Already Returned")), analytics.events)
+        assertEquals(
+            listOf(sentCash(AnalyticsState.FAILURE, "Already Returned"), dmSendSent(AnalyticsState.FAILURE, "Already Returned")),
+            analytics.events,
+        )
     }
 
     @Test
@@ -385,7 +403,10 @@ class SendBackFlowTest {
 
         assertEquals(SendBackRow.Available, f.rows.value[offeredId])
         assertEquals(listOf(COULDNT_SEND_BACK), BottomBarManager.messages.value.map { it.title })
-        assertEquals(listOf(sentCash(AnalyticsState.FAILURE, "boom")), analytics.events)
+        assertEquals(
+            listOf(sentCash(AnalyticsState.FAILURE, "boom"), dmSendSent(AnalyticsState.FAILURE, "boom")),
+            analytics.events,
+        )
     }
 
     @Test
@@ -399,7 +420,10 @@ class SendBackFlowTest {
 
         assertEquals(SendBackRow.SentBack, f.rows.value[offeredId])
         coVerify(exactly = 0) { payments.pay(any(), any(), any(), any(), any(), any(), any()) }
-        assertEquals(listOf(sentCash(AnalyticsState.FAILURE, "Already Returned")), analytics.events)
+        assertEquals(
+            listOf(sentCash(AnalyticsState.FAILURE, "Already Returned"), dmSendSent(AnalyticsState.FAILURE, "Already Returned")),
+            analytics.events,
+        )
     }
 
     @Test

@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.viewModelScope
+import com.flipcash.analytics.ChatKind
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.blob.BlobStorageCoordinator
 import com.flipcash.app.blob.ImageUploadPreparer
@@ -398,7 +399,7 @@ internal class CreateGroupViewModel @AssistedInject constructor(
                 rules = state.rules,
             ),
             idempotencyKey = idempotencyKey,
-        ).also { analytics.trackCreated(state.rules, hasPicture = picture != null, it) }.onSuccess { chat ->
+        ).also { analytics.trackCreated(ChatKind.COMMUNITY, state.rules, hasPicture = picture != null, it) }.onSuccess { chat ->
             // The chat exists, so the key has done its job — a later Create is a second group.
             attempt.clear()
             // The cached local copy is redundant now that the blob is the chat's picture, but the
@@ -450,7 +451,7 @@ internal class CreateGroupViewModel @AssistedInject constructor(
             chatCoordinator.create(
                 parameters = StartChatParameters.PrivateGroup(title = draft.title, picture = picture),
                 idempotencyKey = idempotencyKey,
-            ).also { analytics.trackCreated(null, hasPicture = picture != null, it) }
+            ).also { analytics.trackCreated(ChatKind.PRIVATE_GROUP, null, hasPicture = picture != null, it) }
                 .onSuccess { attempt.clear() }
                 .getOrElse { cause ->
                     dispatchEvent(Event.UpdateProcessingState())

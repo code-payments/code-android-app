@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.flipcash.analytics.GroupInviteMethod
 import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.share.TipCodeExportFormat
 import com.flipcash.app.core.share.groupcard.GroupCardExporter
@@ -102,7 +103,7 @@ internal class GroupCardViewModel @AssistedInject constructor(
                 )
                 return@launch
             }
-            analytics.track(GroupEvents.inviteShared(GroupInviteMethod.DOWNLOAD))
+            analytics.track(GroupEvents.inviteShared(GroupInviteMethod.DOWNLOAD, chatId = group.chatId.analyticsId))
             shareable.present(Shareable.TipCodeImage(
                 export = export,
                 title = baseName,

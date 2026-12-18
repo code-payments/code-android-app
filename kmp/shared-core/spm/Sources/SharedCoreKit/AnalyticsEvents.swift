@@ -33,6 +33,8 @@ public typealias PushPromptTrigger = SharedCore.PushPromptTrigger
 public typealias GroupInviteSource = SharedCore.GroupInviteSource
 public typealias GroupAccess = SharedCore.GroupAccess
 public typealias GroupGateFunding = SharedCore.GroupGateFunding
+public typealias ChatKind = SharedCore.ChatKind
+public typealias JoinMethod = SharedCore.JoinMethod
 public typealias SearchResultType = SharedCore.SearchResultType
 public typealias CurrencyInfoTile = SharedCore.CurrencyInfoTile
 public typealias CurrencyInfoMoreOption = SharedCore.CurrencyInfoMoreOption
@@ -65,6 +67,8 @@ public typealias CommunityChatEvents = SharedCore.CommunityChatEvents
 public typealias ProfileEvents = SharedCore.ProfileEvents
 public typealias SearchEvents = SharedCore.SearchEvents
 public typealias PaymentRequestEvents = SharedCore.PaymentRequestEvents
+public typealias GroupSendEvents = SharedCore.GroupSendEvents
+public typealias DMSendEvents = SharedCore.DMSendEvents
 
 /// A property value as the iOS sender needs it. Mixpanel is not a dependency of this
 /// package, so the app maps these to `MixpanelType` itself.

@@ -1,8 +1,12 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.analytics.ChatKind
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.PaymentRequestEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
+import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.models.chat.ChatId
@@ -67,6 +71,8 @@ class RequestMoneyCollectionTest {
 
     private fun member(n: Int) = mockk<ChatMember>(relaxed = true) { every { userId } returns listOf(n.toByte()) }
 
+    private val createdId = listOf<Byte>(0xaa.toByte(), 0xbb.toByte())
+
     @Before
     fun setUp() {
         every { userManager.accountId } returns viewer
@@ -78,7 +84,9 @@ class RequestMoneyCollectionTest {
         every { rosters.state } returns MutableStateFlow(mapOf(chatId to listOf(member(1), member(2), member(3))))
         coEvery { requests.resolvedPage(any(), any()) } returns Result.failure(IllegalStateException("no history"))
         coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } returns Result.success(mockk(relaxed = true))
-        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.success(mockk(relaxed = true))
+        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.success(
+            mockk<PaymentRequest>(relaxed = true) { every { id } returns createdId }
+        )
     }
 
     private fun viewModel() = RequestMoneyViewModel(
@@ -136,7 +144,41 @@ class RequestMoneyCollectionTest {
         coVerify(exactly = 0) { crypto.sealPaymentRequestText(any(), any(), any(), any()) }
         coVerify(exactly = 1) { chatCoordinator.sendPaymentRequest(chatId, any()) }
         assertEquals(
-            listOf(PaymentRequestEvents.created(0, AnalyticsState.SUCCESS, null, null)),
+            listOf(
+                PaymentRequestEvents.created(
+                    payerCount = 0,
+                    state = AnalyticsState.SUCCESS,
+                    amount = null,
+                    error = null,
+                    requestId = createdId.analyticsId,
+                    chatId = chatId.analyticsId,
+                    chat = ChatKind.PRIVATE_GROUP,
+                )
+            ),
+            analytics.events,
+        )
+    }
+
+    @Test
+    fun `Send Request in a community group reports Chat Community`() {
+        val vm = viewModel()
+        vm.open(chatId, collections = true, chatKind = ChatKind.COMMUNITY)
+        vm.enter(10)
+
+        vm.send()
+
+        assertEquals(
+            listOf(
+                PaymentRequestEvents.created(
+                    payerCount = 0,
+                    state = AnalyticsState.SUCCESS,
+                    amount = null,
+                    error = null,
+                    requestId = createdId.analyticsId,
+                    chatId = chatId.analyticsId,
+                    chat = ChatKind.COMMUNITY,
+                )
+            ),
             analytics.events,
         )
     }
@@ -234,7 +276,17 @@ class RequestMoneyCollectionTest {
         coVerify(exactly = 0) { crypto.sealPaymentRequestText(any(), any(), any(), any()) }
         coVerify(exactly = 1) { chatCoordinator.sendPaymentRequest(chatId, any()) }
         assertEquals(
-            listOf(PaymentRequestEvents.created(1, AnalyticsState.SUCCESS, null, null)),
+            listOf(
+                PaymentRequestEvents.created(
+                    payerCount = 1,
+                    state = AnalyticsState.SUCCESS,
+                    amount = ten.analytics,
+                    error = null,
+                    requestId = createdId.analyticsId,
+                    chatId = chatId.analyticsId,
+                    chat = ChatKind.DM,
+                )
+            ),
             analytics.events,
         )
     }
@@ -252,7 +304,9 @@ class RequestMoneyCollectionTest {
 
         assertContentEquals(keys[0].bytes, keys[1].bytes)
 
-        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.success(mockk(relaxed = true))
+        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.success(
+            mockk<PaymentRequest>(relaxed = true) { every { id } returns createdId }
+        )
         vm.send()
         vm.send()
 
@@ -288,8 +342,9 @@ class RequestMoneyCollectionTest {
     }
 
     @Test
-    fun `DENIED in a DM says so in the DM wording and tracks a failure with payer count 1`() {
-        coEvery { requests.create(any(), any()) } returns Result.failure(CreatePaymentRequestError.Denied())
+    fun `DENIED in a DM says so in the DM wording and tracks a failure with payer count 1 and amount`() {
+        val error = CreatePaymentRequestError.Denied()
+        coEvery { requests.create(any(), any()) } returns Result.failure(error)
         val vm = viewModel()
         vm.open(chatId, counterpartName = "Sam")
         vm.enter(10)
@@ -298,7 +353,20 @@ class RequestMoneyCollectionTest {
 
         io.mockk.verify { resources.getString(R.string.error_description_requestDenied_dm) }
         coVerify(exactly = 0) { chatCoordinator.sendPaymentRequest(any(), any()) }
-        assertEquals(1, analytics.events.size)
+        assertEquals(
+            listOf(
+                PaymentRequestEvents.created(
+                    payerCount = 1,
+                    state = AnalyticsState.FAILURE,
+                    amount = ten.analytics,
+                    error = error.analytics,
+                    requestId = null,
+                    chatId = chatId.analyticsId,
+                    chat = ChatKind.DM,
+                )
+            ),
+            analytics.events,
+        )
     }
 
     private fun dmCreateFails(error: Throwable) {
@@ -341,12 +409,27 @@ class RequestMoneyCollectionTest {
 
     @Test
     fun `a group still shows its deadline and roster copy`() {
-        coEvery { requests.create(any(), any()) } returns Result.failure(CreatePaymentRequestError.InvalidEndsAt())
+        val error = CreatePaymentRequestError.InvalidEndsAt()
+        coEvery { requests.create(any(), any()) } returns Result.failure(error)
         val vm = viewModel()
         vm.open(chatId, collections = true)
         vm.enter(10)
         vm.send()
 
         io.mockk.verify { resources.getString(R.string.error_description_requestEndsAt) }
+        assertEquals(
+            listOf(
+                PaymentRequestEvents.created(
+                    payerCount = 0,
+                    state = AnalyticsState.FAILURE,
+                    amount = null,
+                    error = error.analytics,
+                    requestId = null,
+                    chatId = chatId.analyticsId,
+                    chat = ChatKind.PRIVATE_GROUP,
+                )
+            ),
+            analytics.events,
+        )
     }
 }

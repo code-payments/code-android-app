@@ -5,6 +5,8 @@ import com.flipcash.shared.chat.ChatMarkedUnreadStore
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatDraftStore
 import com.flipcash.shared.chat.HostLobbies
+import com.flipcash.shared.chat.LobbyAdmissionSink
+import com.flipcash.shared.chat.LobbyAdmissionTracker
 import com.flipcash.shared.chat.LobbyRequestStore
 import com.flipcash.shared.chat.LobbyUpdateSink
 import com.flipcash.shared.chat.GroupRosters
@@ -87,6 +89,12 @@ abstract class ChatModule {
     internal abstract fun bindLobbyRequestStore(
         impl: DataStoreLobbyRequestStore
     ): LobbyRequestStore
+
+    @Binds
+    @Singleton
+    abstract fun bindLobbyAdmissionSink(
+        impl: LobbyAdmissionTracker
+    ): LobbyAdmissionSink
 
     @Binds
     internal abstract fun bindApproveNewMembersStore(

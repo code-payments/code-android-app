@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.flipcash.analytics.GroupInviteMethod
 import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.extensions.setSensitiveText
 import com.flipcash.app.core.extensions.setText
 import com.flipcash.app.messenger.internal.trackInviteLinkCreated
@@ -141,7 +142,7 @@ internal class InviteLinkViewModel @Inject constructor(
         val current = hostInvites.current(key.chatId) ?: run {
             val result = hostInvites.currentOrCreate(key.chatId)
             currentCoroutineContext().ensureActive()
-            analytics.trackInviteLinkCreated(result)
+            analytics.trackInviteLinkCreated(key.chatId, result)
             (result as? InviteCreation.Created)?.invite ?: return InviteLinkState.None
         }
         val ready = current.toState() as? InviteLinkState.Ready ?: return InviteLinkState.None
@@ -171,13 +172,13 @@ internal class InviteLinkViewModel @Inject constructor(
         }
     }
 
-    fun copyGroupInfoLink(link: InviteLinkState.Ready, isCreator: Boolean) {
+    fun copyGroupInfoLink(chatId: ChatId, link: InviteLinkState.Ready, isCreator: Boolean) {
         val label = resources.getString(R.string.title_clipboardLabelGroupInviteLink)
         if (isCreator) {
             clipboardManager.setSensitiveText(link.url, label)
         } else {
             clipboardManager.setText(link.url, label)
-            analytics.track(GroupEvents.inviteShared(GroupInviteMethod.COPY))
+            analytics.track(GroupEvents.inviteShared(GroupInviteMethod.COPY, chatId = chatId.analyticsId))
         }
     }
 
@@ -270,7 +271,7 @@ internal class InviteLinkViewModel @Inject constructor(
     }
 
     private suspend fun create(chatId: ChatId) {
-        when (val result = hostInvites.currentOrCreate(chatId).also { analytics.trackInviteLinkCreated(it) }) {
+        when (val result = hostInvites.currentOrCreate(chatId).also { analytics.trackInviteLinkCreated(chatId, it) }) {
             is InviteCreation.Created -> {
                 val link = result.invite.toState()
                 _state.update { it.copy(link = link) }
@@ -352,13 +353,17 @@ internal class InviteLinkViewModel @Inject constructor(
 
     private fun perform(action: Action, url: String) {
         when (action) {
-            Action.Share -> _effects.trySend(Effect.Share(url))
+            Action.Share -> {
+                analytics.track(GroupEvents.inviteShared(GroupInviteMethod.SHARE, chatId = chatId?.analyticsId))
+                _effects.trySend(Effect.Share(url))
+            }
             Action.Send -> _effects.trySend(Effect.Send(url))
             Action.Copy -> {
                 clipboardManager.setSensitiveText(
                     text = url,
                     label = resources.getString(R.string.title_clipboardLabelGroupInviteLink),
                 )
+                analytics.track(GroupEvents.inviteShared(GroupInviteMethod.COPY, chatId = chatId?.analyticsId))
                 _effects.trySend(Effect.Copied)
             }
         }

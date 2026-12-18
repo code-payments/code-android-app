@@ -2,9 +2,11 @@ package com.flipcash.app.messenger.internal.sendback
 
 import com.flipcash.analytics.SendContext
 import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.DMSendEvents
 import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.tokens.TokenCoordinator
@@ -193,20 +195,20 @@ internal class SendBackFlow(
         val chat = chatId()
         val owner = userManager.accountCluster
         if (chat == null || owner == null) {
-            failed(offer, IllegalStateException("no chat or account"))
+            failed(offer, chat, IllegalStateException("no chat or account"))
             return
         }
         val intentId = synchronized(lock) { intentIds[id] } ?: run {
             val status = returnStatus(chat, id).getOrNull()
             if (status?.status == CashMessageReturnStatus.Status.RETURNED) {
-                alreadyReturned(offer)
+                alreadyReturned(offer, chat)
                 return
             }
             status?.paymentIntentId?.takeIf { status.status == CashMessageReturnStatus.Status.AVAILABLE }
                 ?.also { keep(id, it) }
         }
         if (intentId == null) {
-            failed(offer, IllegalStateException("no payment intent id"))
+            failed(offer, chat, IllegalStateException("no payment intent id"))
             return
         }
 
@@ -221,30 +223,43 @@ internal class SendBackFlow(
         ).onSuccess {
             setRow(id, SendBackRow.SentBack)
             analytics.track(sentCash(AnalyticsState.SUCCESS, offer, null))
+            analytics.track(dmSendSent(AnalyticsState.SUCCESS, offer, chat, null))
         }.onFailure { cause ->
             // The outcome is unknown: a second tap or another device may have got there first.
             val after = returnStatus(chat, id).getOrNull()
             if (after?.status == CashMessageReturnStatus.Status.RETURNED) {
-                alreadyReturned(offer)
+                alreadyReturned(offer, chat)
             } else {
-                failed(offer, cause)
+                failed(offer, chat, cause)
             }
         }
     }
 
-    private fun alreadyReturned(offer: Offer) {
+    private fun alreadyReturned(offer: Offer, chat: ChatId) {
         setRow(offer.messageId, SendBackRow.SentBack)
         analytics.track(sentCash(AnalyticsState.FAILURE, offer, ALREADY_RETURNED))
+        analytics.track(dmSendSent(AnalyticsState.FAILURE, offer, chat, ALREADY_RETURNED))
     }
 
-    private fun failed(offer: Offer, cause: Throwable) {
+    private fun failed(offer: Offer, chat: ChatId?, cause: Throwable) {
         setRow(offer.messageId, SendBackRow.Available)
         analytics.track(sentCash(AnalyticsState.FAILURE, offer, cause.analytics))
+        chat?.let { analytics.track(dmSendSent(AnalyticsState.FAILURE, offer, it, cause.analytics)) }
         presentFailed()
     }
 
     private fun sentCash(state: AnalyticsState, offer: Offer, error: String?) =
         TransferEvents.sentCash(state, offer.amount.analytics, error, SendContext.SEND_BACK)
+
+    private fun dmSendSent(state: AnalyticsState, offer: Offer, chat: ChatId, error: String?) =
+        DMSendEvents.sent(
+            recipientId = offer.payee.analyticsId,
+            chatId = chat.analyticsId,
+            sendBack = true,
+            state = state,
+            amount = offer.amount.analytics,
+            error = error,
+        )
 
     /** [offer] priced once at today's rate, and whether the viewer holds that much. */
     private class BalanceCheck(val priced: VerifiedFiat, val hasBalance: Boolean)

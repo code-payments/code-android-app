@@ -520,11 +520,14 @@ sealed interface AppRoute : NavKey, Parcelable {
          */
         @Serializable
         @Parcelize
-        class GroupInvite(val secret: ByteArray?) : Messaging {
+        class GroupInvite(
+            val secret: ByteArray?,
+            val source: GroupInviteSource = GroupInviteSource.Link,
+        ) : Messaging {
             override fun equals(other: Any?): Boolean =
-                other is GroupInvite && secret.contentEquals(other.secret)
-            override fun hashCode(): Int = secret.contentHashCode()
-            override fun toString(): String = "GroupInvite(redacted)"
+                other is GroupInvite && secret.contentEquals(other.secret) && source == other.source
+            override fun hashCode(): Int = 31 * secret.contentHashCode() + source.hashCode()
+            override fun toString(): String = "GroupInvite(redacted, source=$source)"
         }
 
         /**
@@ -778,3 +781,7 @@ private fun buildVerificationInitialStack(
 /** Where a display-name entry flow was launched from. Reported as the `Source` analytics property. */
 @Serializable
 enum class DisplayNameSource { Onboarding, MyAccount, TipCardSetup }
+
+/** Where a group invite link was opened from. Reported as the `Source` analytics property. */
+@Serializable
+enum class GroupInviteSource { Link, Qr, ChatCard }

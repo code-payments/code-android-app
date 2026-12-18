@@ -1,10 +1,19 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.analytics.ChatKind
 import com.flipcash.analytics.SendContext
 import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.PaymentRequestEvents
 import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.getcode.view.PaymentSuccessHoldDuration
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.time.Duration.Companion.milliseconds
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.features.messenger.R
@@ -83,11 +92,20 @@ class RequestPayFlowTest {
     private var balance = Fiat(100.0)
     private var nothingToPay = 0
     private var paid = 0
-    private val ready = ShareToPay.Ready(
-        request = mockk(relaxed = true),
+    private val requestId = listOf<Byte>(0xab.toByte(), 0xcd.toByte())
+    private val requesterId = listOf<Byte>(0x01, 0xff.toByte())
+    private val requestChatId = ChatId(byteArrayOf(0x0a, 0x0b))
+    private fun readyRequest(isDm: Boolean = false) = ShareToPay.Ready(
+        request = mockk<PaymentRequest>(relaxed = true) {
+            every { id } returns requestId
+            every { creator } returns requesterId
+            every { this@mockk.requestChatId } returns this@RequestPayFlowTest.requestChatId
+            every { this@mockk.isDm } returns isDm
+        },
         amount = Fiat(50.0),
         intentId = mockk(relaxed = true),
     )
+    private val ready = readyRequest()
 
     @Before
     fun setUp() {
@@ -111,8 +129,11 @@ class RequestPayFlowTest {
         BottomBarManager.clear()
     }
 
-    private fun flow() = RequestPayFlow(
-        scope = scope,
+    private fun flow(
+        chatKind: suspend (ChatId) -> ChatKind = { ChatKind.PRIVATE_GROUP },
+        flowScope: CoroutineScope = scope,
+    ) = RequestPayFlow(
+        scope = flowScope,
         payments = payments,
         topUp = topUp,
         payer = payer,
@@ -126,7 +147,8 @@ class RequestPayFlowTest {
         verify = {},
         onNothingToPay = { nothingToPay++ },
         onPaid = { paid++ },
-    ).also { f -> scope.launch { f.token.collect {} } }
+        chatKind = chatKind,
+    ).also { f -> flowScope.launch { f.token.collect {} } }
 
     @Test
     fun `a ready share opens the sheet even when the selected token is short`() {
@@ -153,7 +175,7 @@ class RequestPayFlowTest {
     }
 
     @Test
-    fun `a failed payment sends Sent Cash with the Payment Request context`() {
+    fun `a failed payment sends Sent Cash and Payment Request Paid failure`() {
         coEvery { payments.pay(any(), any(), any()) } returns Result.failure(IllegalStateException("boom"))
         coEvery { payments.prepare(any(), any()) } returns Result.success(ready)
         val f = flow()
@@ -169,10 +191,77 @@ class RequestPayFlowTest {
                     "boom",
                     SendContext.PAYMENT_REQUEST,
                 ),
+                PaymentRequestEvents.paid(
+                    requestId = requestId.analyticsId,
+                    requesterId = requesterId.analyticsId,
+                    chatId = requestChatId.analyticsId,
+                    chat = ChatKind.PRIVATE_GROUP,
+                    state = AnalyticsState.FAILURE,
+                    amount = Fiat(50.0).analytics,
+                    error = "boom",
+                ),
             ),
             analytics.events,
         )
     }
+
+    @Test
+    fun `a successful DM and community payment emit Payment Request Paid alongside Sent Cash`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            val dmReady = readyRequest(isDm = true)
+            coEvery { payments.prepare(any(), any()) } returns Result.success(dmReady)
+            val dmFlow = flow(
+                chatKind = { error("DM must not query group chatKind") },
+                flowScope = backgroundScope,
+            )
+            dmFlow.start(requestId)
+            dmFlow.confirm()
+            advanceTimeBy(PaymentSuccessHoldDuration + 1.milliseconds)
+            runCurrent()
+
+            assertEquals(
+                listOf(
+                    TransferEvents.sentCash(AnalyticsState.SUCCESS, Fiat(50.0).analytics, null, SendContext.PAYMENT_REQUEST),
+                    PaymentRequestEvents.paid(
+                        requestId = requestId.analyticsId,
+                        requesterId = requesterId.analyticsId,
+                        chatId = requestChatId.analyticsId,
+                        chat = ChatKind.DM,
+                        state = AnalyticsState.SUCCESS,
+                        amount = Fiat(50.0).analytics,
+                        error = null,
+                    ),
+                ),
+                analytics.events,
+            )
+
+            analytics.events.clear()
+            coEvery { payments.prepare(any(), any()) } returns Result.success(readyRequest(isDm = false))
+            val communityFlow = flow(
+                chatKind = { ChatKind.COMMUNITY },
+                flowScope = backgroundScope,
+            )
+            communityFlow.start(requestId)
+            communityFlow.confirm()
+            advanceTimeBy(PaymentSuccessHoldDuration + 1.milliseconds)
+            runCurrent()
+
+            assertEquals(
+                listOf(
+                    TransferEvents.sentCash(AnalyticsState.SUCCESS, Fiat(50.0).analytics, null, SendContext.PAYMENT_REQUEST),
+                    PaymentRequestEvents.paid(
+                        requestId = requestId.analyticsId,
+                        requesterId = requesterId.analyticsId,
+                        chatId = requestChatId.analyticsId,
+                        chat = ChatKind.COMMUNITY,
+                        state = AnalyticsState.SUCCESS,
+                        amount = Fiat(50.0).analytics,
+                        error = null,
+                    ),
+                ),
+                analytics.events,
+            )
+        }
 
     @Test
     fun `a payment held back by the balance check sends nothing`() {

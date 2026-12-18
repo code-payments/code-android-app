@@ -3,6 +3,8 @@ package com.flipcash.app.messenger.internal
 import com.flipcash.analytics.AnalyticsEvent
 import com.flipcash.analytics.PropertyValue
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analyticsId
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.services.models.PagingToken
 import com.flipcash.services.models.chat.ChatId
@@ -454,26 +456,56 @@ class InviteLandingViewModelTest {
         return viewModel().apply { open(secret) }
     }
 
-    private fun groupJoined(memberCount: Int, error: String? = null) = AnalyticsEvent(
+    private fun groupJoined(
+        memberCount: Int,
+        error: String? = null,
+        source: String = "Link",
+        inviterId: List<Byte>? = null,
+    ) = AnalyticsEvent(
         "Group: Joined",
         buildMap {
             put("State", PropertyValue.Text(if (error == null) "Success" else "Failure"))
             if (error != null) put("Error", PropertyValue.Text(error))
             put("Member Count", PropertyValue.Number(memberCount.toDouble()))
             put("Gated", PropertyValue.Flag(false))
+            put("Chat ID", PropertyValue.Text(chatId.analyticsId))
+            put("Join Method", PropertyValue.Text("Invite"))
+            put("Source", PropertyValue.Text(source))
+            if (inviterId != null) put("Inviter ID", PropertyValue.Text(inviterId.analyticsId))
         },
     )
 
     @Test
-    fun `a join sends Group Joined with the roster's count and Gated false`() {
-        coEvery { landing.join(any(), chatId, token) } returns InviteJoinResult.Joined(chatId)
-        val vm = openWithRoster(lookupCount = 40, rosterCount = 52)
+    fun `a join sends Group Joined with chat id, Invite method, source, inviter, roster count and Gated false`() {
+        val inviter = listOf<Byte>(0x01, 0xff.toByte())
+        coEvery { landing.join(any(), chatId, token) } returns InviteJoinResult.Joined(chatId, inviter)
+        coEvery { landing.lookup(any()) } returns InviteLookup.Found(token, chat(40), null)
+        coEvery { landing.roster(any(), any(), null) } returns InviteRosterResult.Page(listOf(member), null, 52)
+        val vm = viewModel().apply { open(secret, GroupInviteSource.Qr) }
         assertEquals(40L, vm.state.value.group?.memberCount)
         assertEquals(52L, vm.state.value.memberCount)
 
         vm.join()
 
-        assertEquals(listOf(groupJoined(memberCount = 52)), analytics.events)
+        assertEquals(
+            listOf(groupJoined(memberCount = 52, source = "QR", inviterId = inviter)),
+            analytics.events,
+        )
+    }
+
+    @Test
+    fun `a chat card join with no inviter omits Inviter ID and sends Chat Card source`() {
+        coEvery { landing.join(any(), chatId, token) } returns InviteJoinResult.Joined(chatId, inviterId = null)
+        coEvery { landing.lookup(any()) } returns InviteLookup.Found(token, chat(40), null)
+        coEvery { landing.roster(any(), any(), null) } returns InviteRosterResult.Page(listOf(member), null, 52)
+        val vm = viewModel().apply { open(secret, GroupInviteSource.ChatCard) }
+
+        vm.join()
+
+        assertEquals(
+            listOf(groupJoined(memberCount = 52, source = "Chat Card", inviterId = null)),
+            analytics.events,
+        )
     }
 
     @Test

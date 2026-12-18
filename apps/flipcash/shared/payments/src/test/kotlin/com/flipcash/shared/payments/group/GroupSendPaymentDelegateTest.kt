@@ -17,6 +17,7 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.solana.intents.IntentType
 import com.getcode.solana.keys.PublicKey
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -47,6 +48,9 @@ class GroupSendPaymentDelegateTest {
 
     private val members: List<ID> = List(6) { i -> List(32) { (i + 1).toByte() } }
     private val keys: Map<ID, PublicKey> = members.associateWith { mockk<PublicKey>() }
+    private val intentId = PublicKey(List(32) { 0x42.toByte() })
+
+    private fun intent(id: PublicKey = intentId): IntentType = mockk { every { this@mockk.id } returns id }
 
     private val delegate = GroupSendPaymentDelegate(
         resolverController, transactionController, tokenCoordinator, calculator, exchange,
@@ -78,9 +82,9 @@ class GroupSendPaymentDelegateTest {
         every { exchange.rateFor(CurrencyCode.CAD) } returns cad
         members.forEach { coEvery { resolverController.resolve(userId = it) } returns Result.success(keys.getValue(it)) }
         coEvery { transactionController.directMultiTransfer(any(), any(), any(), any(), any(), any()) } returns
-            Result.success(mockk())
+            Result.success(intent())
         coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any()) } returns
-            Result.success(mockk())
+            Result.success(intent())
     }
 
     @Test
@@ -90,9 +94,9 @@ class GroupSendPaymentDelegateTest {
         val metadata = slot<ByteArray>()
         coEvery {
             transactionController.directMultiTransfer(capture(payments), state, token, source, capture(metadata), any())
-        } returns Result.success(mockk())
+        } returns Result.success(intent())
 
-        assertTrue(send(members, "1.00").isSuccess)
+        assertEquals(intentId, send(members, "1.00").getOrThrow())
 
         assertEquals(List(6) { Fiat("1.00", CurrencyCode.CAD) }, requested)
         assertTrue(rates.all { it === cad })
@@ -114,7 +118,7 @@ class GroupSendPaymentDelegateTest {
         val payments = slot<List<Pair<PublicKey, LocalFiat>>>()
         coEvery {
             transactionController.directMultiTransfer(capture(payments), state, token, source, any(), any())
-        } returns Result.success(mockk())
+        } returns Result.success(intent())
 
         assertTrue(send(members, "1.00").isSuccess)
 
@@ -142,9 +146,9 @@ class GroupSendPaymentDelegateTest {
         val metadata = slot<ByteArray>()
         coEvery {
             transactionController.directTransfer(any(), token, source, keys.getValue(members[0]), capture(metadata), any())
-        } returns Result.success(mockk())
+        } returns Result.success(intent())
 
-        assertTrue(send(members.take(1), "5.00").isSuccess)
+        assertEquals(intentId, send(members.take(1), "5.00").getOrThrow())
 
         assertEquals(listOf(Fiat("5.00", CurrencyCode.CAD)), requested)
         assertContentEquals(buildGroupPaymentMetadata(chatId), metadata.captured)

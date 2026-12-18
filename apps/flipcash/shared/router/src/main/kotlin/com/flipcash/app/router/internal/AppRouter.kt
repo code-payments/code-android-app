@@ -3,6 +3,7 @@ package com.flipcash.app.router.internal
 import android.net.Uri
 import androidx.core.net.toUri
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ProfileAddress
 import com.flipcash.app.core.navigation.DeeplinkAction
@@ -160,11 +161,11 @@ internal class AppRouter(
             // chat screen is the gated preview when the viewer is not a member, so an invite and
             // a push land on one screen rather than on two that would have to agree.
             is DeeplinkType.GroupInvite -> DeeplinkAction.Navigate(
-                listOf(AppRoute.Tabs.Chats, AppRoute.Messaging.GroupInvite(type.secret))
+                listOf(AppRoute.Tabs.Chats, AppRoute.Messaging.GroupInvite(type.secret, GroupInviteSource.Link))
             )
 
             is DeeplinkType.InvalidGroupInvite -> DeeplinkAction.Navigate(
-                listOf(AppRoute.Tabs.Chats, AppRoute.Messaging.GroupInvite(null))
+                listOf(AppRoute.Tabs.Chats, AppRoute.Messaging.GroupInvite(null, GroupInviteSource.Link))
             )
 
             is DeeplinkType.GroupChatInvite -> DeeplinkAction.Navigate(

@@ -3,6 +3,7 @@ package com.flipcash.app.messenger.internal.link
 import android.net.Uri
 import androidx.core.net.toUri
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.app.core.chat.ProfileAddress
 import com.flipcash.app.core.links.FIRST_PARTY_HOSTS
 import com.flipcash.app.core.navigation.DeeplinkType
@@ -109,8 +110,8 @@ internal class LinkCardClassifier @Inject constructor(
         val host = runCatching { target.toUri().host }.getOrNull() ?: return null
         if (host.lowercase() !in CARD_HOSTS) return null
         return when (val type = router.classify(DeepLink(target))) {
-            is DeeplinkType.GroupInvite -> AppRoute.Messaging.GroupInvite(type.secret)
-            is DeeplinkType.InvalidGroupInvite -> AppRoute.Messaging.GroupInvite(null)
+            is DeeplinkType.GroupInvite -> AppRoute.Messaging.GroupInvite(type.secret, GroupInviteSource.ChatCard)
+            is DeeplinkType.InvalidGroupInvite -> AppRoute.Messaging.GroupInvite(null, GroupInviteSource.ChatCard)
             else -> null
         }
     }

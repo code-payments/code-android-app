@@ -93,6 +93,6 @@ class SendBackPaymentDelegate @Inject constructor(
             log("sent back under intent $masked", TraceType.Log)
         }.onFailure {
             log("send back failed under intent $masked", TraceType.Error)
-        }
+        }.map { }
     }
 }

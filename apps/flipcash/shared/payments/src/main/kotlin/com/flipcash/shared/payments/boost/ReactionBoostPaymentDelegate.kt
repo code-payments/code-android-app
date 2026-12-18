@@ -60,7 +60,7 @@ class ReactionBoostPaymentDelegate @Inject constructor(
             token = token,
             source = source,
             appMetadata = buildReactionBoostMetadata(chatId, messageId, Emoji(emoji)),
-        )
+        ).map { }
     }
 }
 

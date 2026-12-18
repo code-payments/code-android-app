@@ -1,12 +1,16 @@
 package com.flipcash.app.menu.internal
 
+import com.flipcash.analytics.GroupInviteMethod
+import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.share.TipCodeExport
 import com.flipcash.app.core.share.groupcard.GroupCardExporter
 import com.flipcash.app.shareable.ShareSheetController
 import com.flipcash.app.shareable.Shareable
+import com.flipcash.features.menu.R
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.GroupCardLinks
 import com.getcode.manager.BottomBarManager
@@ -18,10 +22,12 @@ import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -35,6 +41,10 @@ class GroupCardViewModelTest {
     private val links = GroupCardLinks()
     private val exporter = mockk<GroupCardExporter>()
     private val shares = mockk<ShareSheetController>(relaxed = true)
+    private val analytics = RecordingAnalytics()
+    private val resources = FakeResourceHelper()
+        .stub(R.string.label_groupCardFileName, "Join %1\$s")
+        .stub(R.string.label_groupCardFileNameFallback, "Group Card")
     private val lost = CompletableDeferred<Unit>()
     private var current = true
 
@@ -42,11 +52,12 @@ class GroupCardViewModelTest {
     @After
     fun clear() {
         BottomBarManager.clear()
+        analytics.events.clear()
     }
 
     private fun card(fromGroupInfo: Boolean = true) = GroupCardViewModel(
         AppRoute.Menu.GroupCard(id, "Trip", null, 2, fromGroupInfo),
-        exporter, shares, FakeResourceHelper(), RecordingAnalytics(), links,
+        exporter, shares, resources, analytics, links,
     )
 
     private fun open(): GroupCardViewModel {
@@ -56,6 +67,34 @@ class GroupCardViewModelTest {
             assertNotNull(it.matrix)
             assertNotNull(it.inviteLink)
         }
+    }
+
+    @Test
+    fun `exporting the group card tracks Invite Shared with Download and Chat ID`() = runTest(main.dispatcher) {
+        coEvery { exporter.export(any(), any(), any()) } returns mockk<TipCodeExport>(relaxed = true)
+        val vm = open()
+
+        vm.download()
+        BottomBarManager.messages.value.single().actions.first().onClick()
+
+        assertEquals(
+            listOf(
+                GroupEvents.cardShown(2),
+                GroupEvents.inviteShared(GroupInviteMethod.DOWNLOAD, chatId = id.analyticsId),
+            ),
+            analytics.events,
+        )
+    }
+
+    @Test
+    fun `a failed export does not track Invite Shared`() = runTest(main.dispatcher) {
+        coEvery { exporter.export(any(), any(), any()) } returns null
+        val vm = open()
+
+        vm.download()
+        BottomBarManager.messages.value.single().actions.first().onClick()
+
+        assertEquals(listOf(GroupEvents.cardShown(2)), analytics.events)
     }
 
     @Test

@@ -679,11 +679,11 @@ interface GroupOperations {
     suspend fun join(chatId: ChatId): Result<Unit>
 
     /**
-     * Joins private group [chatId] with an invite link, caching the chat as [join] does. The
-     * failures are `JoinChatError`'s, including the three dead-invite ones; the caller decides
-     * what each looks like.
+     * Joins private group [chatId] with an invite link, caching the chat as [join] does. Returns
+     * the inviter's user ID when the group's join notice carries it, else null. The failures are
+     * `JoinChatError`'s, including the three dead-invite ones; the caller decides what each looks like.
      */
-    suspend fun joinWithInvite(chatId: ChatId, invite: InviteParameters): Result<Unit>
+    suspend fun joinWithInvite(chatId: ChatId, invite: InviteParameters): Result<ID?>
 
     /**
      * Leaves [chatId]. The chat drops out of the list immediately and comes back if the call

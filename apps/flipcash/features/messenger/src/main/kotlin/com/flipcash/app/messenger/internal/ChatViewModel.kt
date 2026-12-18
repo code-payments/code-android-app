@@ -31,6 +31,7 @@ import androidx.paging.map
 import com.flipcash.app.featureflags.FeatureFlag
 import com.flipcash.app.funding.bottomBarCardAction
 import com.flipcash.analytics.CashLinkChoice
+import com.flipcash.analytics.ChatKind
 import com.flipcash.analytics.GroupAccess as AnalyticsGroupAccess
 import com.flipcash.analytics.GroupGateFunding
 import com.flipcash.analytics.GroupInviteMethod
@@ -39,10 +40,13 @@ import com.flipcash.analytics.GroupInviteSource
 import com.flipcash.analytics.SendContext
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.ChatEvents
+import com.flipcash.analytics.events.DMSendEvents
 import com.flipcash.analytics.events.GroupEvents
+import com.flipcash.analytics.events.GroupSendEvents
 import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.analytics.gateMint
 import com.flipcash.app.contacts.ContactCoordinator
 import com.flipcash.app.core.AppRoute
@@ -3618,7 +3622,14 @@ internal class ChatViewModel @AssistedInject constructor(
             .launchIn(viewModelScope)
 
         eventFlow.filterIsInstance<Event.InviteLinkShared>()
-            .onEach { analytics.track(GroupEvents.inviteShared(GroupInviteMethod.SHARE)) }
+            .onEach {
+                analytics.track(
+                    GroupEvents.inviteShared(
+                        GroupInviteMethod.SHARE,
+                        chatId = stateFlow.value.chatId?.analyticsId,
+                    )
+                )
+            }
             .launchIn(viewModelScope)
 
         eventFlow.filterIsInstance<Event.GateFundingTapped>()
@@ -3732,7 +3743,12 @@ internal class ChatViewModel @AssistedInject constructor(
                     text = url,
                     label = resources.getString(R.string.title_clipboardLabelGroupInviteLink),
                 )
-                analytics.track(GroupEvents.inviteShared(GroupInviteMethod.COPY))
+                analytics.track(
+                    GroupEvents.inviteShared(
+                        GroupInviteMethod.COPY,
+                        chatId = stateFlow.value.chatId?.analyticsId,
+                    )
+                )
             }
             .launchIn(viewModelScope)
 
@@ -3868,7 +3884,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 // through observeMetadata, which is the same path a join from another device takes —
                 // one source for the gate rather than two that can disagree.
                 chatCoordinator.join(chatId)
-                    .also { analytics.trackCommunityChatJoined(group, it) }
+                    .also { analytics.trackCommunityChatJoined(chatId, group, it) }
                     .onSuccess {
                         // The gate holds its own confirmation rather than waiting to be replaced:
                         // membership comes back through the roster, which can land on the next frame
@@ -4703,6 +4719,7 @@ internal class ChatViewModel @AssistedInject constructor(
                     }
 
                     val chatId = stateFlow.value.chatId
+                    val participant = stateFlow.value.participant
 
                     var firstCash: FirstCash? = null
                     val result = if (firstCashDm != null) {
@@ -4710,7 +4727,7 @@ internal class ChatViewModel @AssistedInject constructor(
                         firstCashIntoPendingDm(firstCashDm, verifiedFiat, token, source)
                             .also { firstCash = it }
                             .result
-                    } else when (val participant = stateFlow.value.participant) {
+                    } else when (participant) {
                         is ChatParticipant.Contact -> contactPaymentDelegate.send(
                             contact = participant.contact,
                             chatId = chatId,
@@ -4745,12 +4762,34 @@ internal class ChatViewModel @AssistedInject constructor(
                     // Report what was sent. A group's send is a cash link; every other send from
                     // this screen is a plain cash send. The tip that opens a DM is paid from the
                     // profile, not here.
-                    val isCashLink = firstCashDm == null && stateFlow.value.participant == null
-                    val sent = { state: AnalyticsState, error: String? ->
-                        val sentAmount = verifiedFiat.localFiat.analytics
-                        when {
+                    val isCashLink = firstCashDm == null && participant == null
+                    val sentAmount = verifiedFiat.localFiat.analytics
+                    val dmRecipientId = firstCashDm?.recipient ?: (participant as? ChatParticipant.TipUser)?.userId
+                    val dmChatId = if (dmRecipientId != null) {
+                        firstCash?.chat
+                            ?: (result.getOrNull() as? ChatId)
+                            ?: chatId
+                            ?: chatCoordinator.generateChatId(dmRecipientId).getOrNull()
+                    } else {
+                        null
+                    }
+                    val trackSend = { state: AnalyticsState, error: String? ->
+                        val legacyEvent = when {
                             isCashLink -> TransferEvents.sendCashLink(state, sentAmount, CashLinkChoice.GROUP_CHAT, null, error)
                             else -> TransferEvents.sentCash(state, sentAmount, error, SendContext.DIRECT)
+                        }
+                        analytics.track(legacyEvent)
+                        if (dmRecipientId != null && dmChatId != null) {
+                            analytics.track(
+                                DMSendEvents.sent(
+                                    recipientId = dmRecipientId.analyticsId,
+                                    chatId = dmChatId.analyticsId,
+                                    sendBack = false,
+                                    state = state,
+                                    amount = sentAmount,
+                                    error = error,
+                                )
+                            )
                         }
                     }
 
@@ -4758,7 +4797,7 @@ internal class ChatViewModel @AssistedInject constructor(
                         holdPaymentSuccess(
                             show = { dispatchEvent(Event.SendStateUpdated(success = true)) },
                             release = {
-                                analytics.track(sent(AnalyticsState.SUCCESS, null))
+                                trackSend(AnalyticsState.SUCCESS, null)
                                 dispatchEvent(
                                     Dispatchers.Main,
                                     Event.SendComplete(verifiedFiat.localFiat.nativeAmount)
@@ -4774,7 +4813,7 @@ internal class ChatViewModel @AssistedInject constructor(
                         )
                     }.onFailure { cause ->
                         dispatchEvent(Event.SendStateUpdated())
-                        analytics.track(sent(AnalyticsState.FAILURE, cause.analytics))
+                        trackSend(AnalyticsState.FAILURE, cause.analytics)
                         BottomBarManager.showError(
                             title = resources.getString(R.string.error_title_cashFailedToSend),
                             message = resources.getString(R.string.error_description_cashFailedToSend),
@@ -5016,12 +5055,39 @@ internal class ChatViewModel @AssistedInject constructor(
             token = token,
             source = owner.withTimelockForToken(token),
         )
+        val chatKind = when (val subject = stateFlow.value.subject) {
+            is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
+            else -> ChatKind.PRIVATE_GROUP
+        }
 
-        result.onSuccess {
+        result.onSuccess { intentId ->
             holdPaymentSuccess(
                 show = { dispatchEvent(Event.SendStateUpdated(success = true)) },
                 release = {
                     analytics.track(TransferEvents.sentCash(AnalyticsState.SUCCESS, total.analytics, null, SendContext.GROUP_SEND, groupSend.selected.size))
+                    val groupSendId = intentId.analyticsId
+                    val chatIdHex = chatId.analyticsId
+                    analytics.track(
+                        GroupSendEvents.sent(
+                            recipientCount = groupSend.selected.size,
+                            groupSendId = groupSendId,
+                            chatId = chatIdHex,
+                            chat = chatKind,
+                            state = AnalyticsState.SUCCESS,
+                            amount = total.analytics,
+                            error = null,
+                        )
+                    )
+                    for (recipientId in groupSend.selected) {
+                        analytics.track(
+                            GroupSendEvents.recipientPaid(
+                                recipientId = recipientId.analyticsId,
+                                groupSendId = groupSendId,
+                                chatId = chatIdHex,
+                                amount = amount.analytics,
+                            )
+                        )
+                    }
                     // The send state stays until the sheet has gone, so Select People doesn't flash back to
                     // the keypad on the way out. The next "$" starts a fresh one.
                     dispatchEvent(Dispatchers.Main, Event.SendComplete(total))
@@ -5038,6 +5104,17 @@ internal class ChatViewModel @AssistedInject constructor(
                 return@onFailure
             }
             analytics.track(TransferEvents.sentCash(AnalyticsState.FAILURE, total.analytics, cause.analytics, SendContext.GROUP_SEND, groupSend.selected.size))
+            analytics.track(
+                GroupSendEvents.sent(
+                    recipientCount = groupSend.selected.size,
+                    groupSendId = null,
+                    chatId = chatId.analyticsId,
+                    chat = chatKind,
+                    state = AnalyticsState.FAILURE,
+                    amount = total.analytics,
+                    error = cause.analytics,
+                )
+            )
             val (title, message) = when (cause) {
                 is ComputeVerifiedFiatError ->
                     R.string.error_title_staleRates to R.string.error_description_staleRates

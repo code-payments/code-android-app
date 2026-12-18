@@ -179,7 +179,7 @@ internal class InviteHostSheetViewModel @Inject constructor(
             return null
         }
         hostInvites.current(chatId)?.let { return settle(it)?.let { url -> Ensured(url, created = false) } }
-        return when (val result = hostInvites.currentOrCreate(chatId).also { analytics.trackInviteLinkCreated(it) }) {
+        return when (val result = hostInvites.currentOrCreate(chatId).also { analytics.trackInviteLinkCreated(chatId, it) }) {
             is InviteCreation.Created -> settle(result.invite)?.let { Ensured(it, created = true) } ?: run { failed(); null }
             InviteCreation.TooMany -> {
                 _state.update { it.copy(invite = InviteLinkState.None) }

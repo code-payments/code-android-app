@@ -68,9 +68,9 @@ class ReactionBoostPaymentDelegateTest {
         coEvery { resolverController.resolve(userId = sender) } returns Result.success(senderKey)
         coEvery { resolverController.resolve(userId = creator) } returns Result.success(creatorKey)
         coEvery { transactionController.directMultiTransfer(any(), any(), any(), any(), any(), any()) } returns
-            Result.success(mockk())
+            Result.success(mockk(relaxed = true))
         coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any()) } returns
-            Result.success(mockk())
+            Result.success(mockk(relaxed = true))
     }
 
     @Test

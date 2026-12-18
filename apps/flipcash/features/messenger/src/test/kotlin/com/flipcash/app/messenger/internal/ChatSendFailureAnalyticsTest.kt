@@ -4,7 +4,10 @@ import android.content.ClipboardManager
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.flipcash.analytics.PropertyValue
 import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.DMSendEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.contacts.ContactCoordinator
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.chat.ChatParticipant
@@ -176,13 +179,16 @@ class ChatSendFailureAnalyticsTest {
         val event = analytics.events.single { it.name == "Sent Cash" }
         assertEquals(PropertyValue.Text(AnalyticsState.FAILURE.value), event.properties["State"])
         assertTrue(event.properties.containsKey("Error"))
+        assertTrue(analytics.events.none { it.name == "DM Send: Sent" })
     }
 
     @Test
-    fun `a failed send in a tip DM reports State Failure with an Error on Sent Cash`() = runTest(mainCoroutineRule.dispatcher) {
+    fun `a failed send in a tip DM reports State Failure with an Error on Sent Cash and DM Send Sent`() = runTest(mainCoroutineRule.dispatcher) {
         coEvery {
             tipPaymentDelegate.send(any(), any(), any(), any(), any(), any())
         } returns Result.failure(RuntimeException("network down"))
+        val derivedChatId = ChatId(UUID.randomUUID().bytes)
+        coEvery { chatCoordinator.generateChatId(any()) } returns Result.success(derivedChatId)
 
         val userId: ID = UUID.randomUUID().bytes
         val profile = mockk<UserProfile>(relaxed = true)
@@ -195,5 +201,16 @@ class ChatSendFailureAnalyticsTest {
         val event = analytics.events.single { it.name == "Sent Cash" }
         assertEquals(PropertyValue.Text(AnalyticsState.FAILURE.value), event.properties["State"])
         assertTrue(event.properties.containsKey("Error"))
+        assertEquals(
+            DMSendEvents.sent(
+                recipientId = userId.analyticsId,
+                chatId = derivedChatId.analyticsId,
+                sendBack = false,
+                state = AnalyticsState.FAILURE,
+                amount = verifiedFiat.localFiat.analytics,
+                error = "network down",
+            ),
+            analytics.events.single { it.name == "DM Send: Sent" },
+        )
     }
 }

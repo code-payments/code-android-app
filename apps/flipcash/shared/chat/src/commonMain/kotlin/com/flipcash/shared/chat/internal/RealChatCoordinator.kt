@@ -12,6 +12,7 @@ import com.flipcash.shared.chat.AppForeground
 import com.flipcash.shared.chat.ChatArchiveStore
 import com.flipcash.shared.chat.ChatMarkedUnreadStore
 import com.flipcash.shared.chat.HostInvites
+import com.flipcash.shared.chat.LobbyAdmissionSink
 import com.flipcash.shared.chat.LobbyUpdateSink
 import com.flipcash.shared.chat.PaymentRequests
 import com.flipcash.shared.chat.RosterUpdateSink
@@ -115,6 +116,7 @@ class RealChatCoordinator @Inject constructor(
     private val archiveStore: ChatArchiveStore = ChatArchiveStore.None,
     private val mediaSender: ChatMediaSending = ChatMediaSending.None,
     private val lobbyUpdates: LobbyUpdateSink = LobbyUpdateSink.None,
+    private val lobbyAdmission: LobbyAdmissionSink = LobbyAdmissionSink.None,
     private val rosterUpdates: RosterUpdateSink = RosterUpdateSink.None,
     private val paymentRequests: PaymentRequests? = null,
     private val hostInvites: HostInvites? = null,
@@ -710,6 +712,7 @@ class RealChatCoordinator @Inject constructor(
         eventStreamDelegate.clearAll()
         reactionsDelegate.clearAll()
         lobbyUpdates.clear()
+        lobbyAdmission.clearAll()
         rosterUpdates.clear()
         paymentRequests?.clear()
         hostInvites?.clear()

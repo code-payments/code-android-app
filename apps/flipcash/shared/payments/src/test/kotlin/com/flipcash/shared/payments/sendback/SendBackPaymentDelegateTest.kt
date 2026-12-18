@@ -82,7 +82,7 @@ class SendBackPaymentDelegateTest {
         val intentId = slot<PublicKey>()
         coEvery {
             transactionController.directTransfer(capture(sent), token, source, senderOwner, capture(metadata), any(), capture(intentId))
-        } returns Result.success(mockk())
+        } returns Result.success(mockk(relaxed = true))
 
         assertTrue(pay().isSuccess)
 
@@ -108,7 +108,7 @@ class SendBackPaymentDelegateTest {
     fun `pay sends the amount it is given and does not price again`() = runTest {
         coEvery {
             transactionController.directTransfer(any(), token, source, senderOwner, any(), any(), any())
-        } returns Result.success(mockk())
+        } returns Result.success(mockk(relaxed = true))
 
         pay()
 

@@ -3,6 +3,7 @@ package com.flipcash.app.messenger.internal.invites
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.Invite
 import com.flipcash.services.models.CreateInviteError
@@ -383,7 +384,7 @@ class ManageInvitesViewModelTest {
         model.create(InviteSettings.Default)
 
         assertEquals(
-            listOf(GroupEvents.inviteLinkCreated(state = AnalyticsState.SUCCESS, error = null)),
+            listOf(GroupEvents.inviteLinkCreated(state = AnalyticsState.SUCCESS, error = null, chatId = chatId.analyticsId)),
             analytics.events,
         )
     }
@@ -405,7 +406,7 @@ class ManageInvitesViewModelTest {
 
         assertEquals(
             listOf("TooManyInvites", "Denied", "Unrecognized", "Network").map {
-                GroupEvents.inviteLinkCreated(state = AnalyticsState.FAILURE, error = it)
+                GroupEvents.inviteLinkCreated(state = AnalyticsState.FAILURE, error = it, chatId = chatId.analyticsId)
             },
             analytics.events,
         )

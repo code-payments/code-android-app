@@ -19,15 +19,20 @@ import com.flipcash.services.models.chat.StartChatParameters
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatArchiveStore
 import com.flipcash.shared.chat.GroupOperations
+import com.flipcash.shared.chat.LobbyAdmissionSink
+import com.flipcash.shared.chat.findSelfUserJoinedEvent
 import com.flipcash.shared.chat.internal.RosterStateHolder
+import com.getcode.opencode.model.core.ID
 import com.getcode.utils.TraceType
 import com.getcode.utils.trace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -58,6 +63,7 @@ class GroupFeedDelegate @Inject constructor(
     private val feedWriter: ChatFeedWriter =
         ChatFeedWriter(metadataDataSource, memberDataSource, messageDataSource),
     private val archiveStore: ChatArchiveStore = ChatArchiveStore.None,
+    private val lobbyAdmission: LobbyAdmissionSink = LobbyAdmissionSink.None,
 ) : GroupOperations {
 
     sealed interface Event {
@@ -125,6 +131,7 @@ class GroupFeedDelegate @Inject constructor(
 
     /** What follows a committed write of [chats]: transcripts to fetch or gaps to fill. */
     internal suspend fun requestCatchUp(chats: List<ChatMetadata>) {
+        lobbyAdmission.onGroupFeedSynced(chats)
 
         // Caching the feed is not the same as having the transcript: [persist] writes each group's
         // last-message preview and nothing else, so without this a synced group opens to a single
@@ -182,19 +189,34 @@ class GroupFeedDelegate @Inject constructor(
     /**
      * Joins [chatId], caching the chat the server returns so the list has it before any sync runs.
      */
-    override suspend fun join(chatId: ChatId): Result<Unit> = joinWith(chatId, invite = null)
+    override suspend fun join(chatId: ChatId): Result<Unit> = joinWith(chatId, invite = null).map { }
 
-    override suspend fun joinWithInvite(chatId: ChatId, invite: InviteParameters): Result<Unit> =
-        joinWith(chatId, invite)
+    override suspend fun joinWithInvite(chatId: ChatId, invite: InviteParameters): Result<ID?> {
+        lobbyAdmission.beginInviteJoin(chatId)
+        var cleared = false
+        return try {
+            joinWith(chatId, invite)
+                .onSuccess {
+                    lobbyAdmission.clear(chatId)
+                    cleared = true
+                }
+                .map { metadata ->
+                    findSelfUserJoinedEvent(chatId, metadata, userManager.accountId, messageDataSource)?.invitedBy
+                }
+        } finally {
+            if (!cleared) {
+                withContext(NonCancellable) { lobbyAdmission.endInviteJoin(chatId) }
+            }
+        }
+    }
 
-    private suspend fun joinWith(chatId: ChatId, invite: InviteParameters?): Result<Unit> {
+    private suspend fun joinWith(chatId: ChatId, invite: InviteParameters?): Result<ChatMetadata> {
         return chatController.joinChat(chatId, invite)
             .onSuccess { metadata ->
                 persist(listOf(metadata))
                 metadataDataSource.setMembership(metadata.chatId, isMember = true)
                 _events.send(Event.LoadMessages(metadata.chatId))
             }
-            .map { }
     }
 
     /**
@@ -262,6 +284,7 @@ class GroupFeedDelegate @Inject constructor(
                     val metadata = change.metadata ?: continue
                     persist(listOf(metadata))
                     metadataDataSource.setMembership(metadata.chatId, isMember = true)
+                    lobbyAdmission.onMemberChatObserved(metadata)
                     _events.send(Event.LoadMessages(metadata.chatId))
                 }
 

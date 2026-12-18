@@ -9,6 +9,7 @@ import com.flipcash.analytics.PropertyValue
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.contacts.ContactCoordinator
 import com.flipcash.app.persistence.sources.UserProfileDataSource
 import com.flipcash.app.core.MainCoroutineRule
@@ -367,6 +368,7 @@ class ChatGroupAnalyticsTest {
                         "Error" to text("RulesNotSatisfied"),
                         "Member Count" to PropertyValue.Number(4.0),
                         "Gate Mint" to text(mint.base58()),
+                        "Chat ID" to text(chatId.analyticsId),
                     ),
                 ),
                 analytics.events.single { it.name == "Community Chat: Joined" },
@@ -390,6 +392,7 @@ class ChatGroupAnalyticsTest {
                     mapOf(
                         "State" to text(AnalyticsState.SUCCESS.value),
                         "Member Count" to PropertyValue.Number(4.0),
+                        "Chat ID" to text(chatId.analyticsId),
                     ),
                 ),
                 analytics.events.single { it.name == "Community Chat: Joined" },
@@ -429,9 +432,20 @@ class ChatGroupAnalyticsTest {
             assertEquals(text("Profile"), opened.properties["Source"])
             assertEquals(PropertyValue.Number(4.0), opened.properties["Member Count"])
 
-            val methods = analytics.events.filter { it.name == "Group: Invite Shared" }
-                .map { it.properties["Method"] }
-            assertEquals(listOf(text("Share"), text("Copy")), methods)
+            val shared = analytics.events.filter { it.name == "Group: Invite Shared" }
+            assertEquals(
+                listOf(
+                    AnalyticsEvent(
+                        "Group: Invite Shared",
+                        mapOf("Method" to text("Share"), "Chat ID" to text(chatId.analyticsId)),
+                    ),
+                    AnalyticsEvent(
+                        "Group: Invite Shared",
+                        mapOf("Method" to text("Copy"), "Chat ID" to text(chatId.analyticsId)),
+                    ),
+                ),
+                shared,
+            )
 
             val funding = analytics.events.single { it.name == "Group: Gate Funding Tapped" }
             assertEquals(text("Buy Token"), funding.properties["Method"])

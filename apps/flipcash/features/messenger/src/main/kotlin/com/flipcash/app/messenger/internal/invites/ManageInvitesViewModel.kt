@@ -139,7 +139,7 @@ internal class ManageInvitesViewModel @Inject constructor(
         if (_state.value.creating) return
         _state.update { it.copy(creating = true) }
         viewModelScope.launch {
-            when (val result = hostInvites.create(chatId, settings).also { analytics.trackInviteLinkCreated(it) }) {
+            when (val result = hostInvites.create(chatId, settings).also { analytics.trackInviteLinkCreated(chatId, it) }) {
                 is InviteCreation.Created -> {
                     _state.update { it.copy(creating = false) }
                     publish(chatId)

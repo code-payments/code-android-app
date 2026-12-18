@@ -1,7 +1,9 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.analytics.ChatKind
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatDraftStore
+import kotlinx.coroutines.flow.firstOrNull
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.core.AppRoute
@@ -83,6 +85,13 @@ internal class RequestPayViewModel @Inject constructor(
         verify = { route -> verifyEffects.trySend(route) },
         payAnotherWayRoute = payAnotherWayRoute(chatCoordinator, chatDrafts),
         requesterName = { id -> memberName(members.value[id], resources.getString(R.string.title_unnamedUser)) },
+        chatKind = { id ->
+            if (chatCoordinator.observeMetadata(id).firstOrNull()?.metadata?.isPrivate == false) {
+                ChatKind.COMMUNITY
+            } else {
+                ChatKind.PRIVATE_GROUP
+            }
+        },
     )
 
     private val chatId = MutableStateFlow<ChatId?>(null)
