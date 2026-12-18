@@ -31,6 +31,17 @@ import javax.inject.Inject
 typealias LeaveOut = (amount: Fiat, paying: Mint, balances: List<FundingBalance>) -> List<FundingBalance>
 
 /**
+ * What a collection's plan is made from besides the amount and the paying currency: the balances
+ * funding can move and the minimum top-up, both in the request's currency. The Pay tray's funding
+ * line and currency menu read these, so "Uses all your", ", the minimum" and each row's cost agree
+ * with the plan. Mirrors iOS `PaymentRequestPayFunding`'s inputs.
+ */
+data class CollectionFundingInputs(
+    val balances: List<FundingBalance>,
+    val minimumTopUpMicros: Long,
+)
+
+/**
  * Turns the wallet into the funding planner's input and runs it. The pay sheet's gate, its fee
  * line and [CollectionFunder] all plan through here, so what the sheet promises is what funding
  * converts.
@@ -53,6 +64,18 @@ class CollectionFundingPlanner @Inject constructor(
         val rate = exchange.rateFor(amount.currencyCode) ?: return null
         val balances = balancesOrNull(rate, paying) ?: return null
         return plan(amount, paying, balances, rate)
+    }
+
+    /**
+     * The inputs [plan] plans [amount] in [paying] from; null when [plan] would be. Reads the wallet
+     * and moves nothing. [CollectionFunder]'s sheet plan also leaves out the sources a failed
+     * funding attempt excluded; these don't.
+     */
+    fun inputs(amount: Fiat, paying: Mint): CollectionFundingInputs? {
+        val rate = exchange.rateFor(amount.currencyCode) ?: return null
+        val balances = balancesOrNull(rate, paying) ?: return null
+        val minimum = minTopUpMicros(rate, amount.currencyCode.fractionDigits) ?: return null
+        return CollectionFundingInputs(balances, minimum)
     }
 
     /** As [plan], over [balances] already valued at [rate]; null when [rate] isn't usable. */

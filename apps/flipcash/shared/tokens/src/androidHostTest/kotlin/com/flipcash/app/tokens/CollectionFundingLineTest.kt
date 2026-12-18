@@ -5,6 +5,7 @@ import com.getcode.util.resources.AndroidResources
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -258,6 +259,38 @@ class CollectionFundingLineTest {
         assertEquals("1 dollar", formatter.spokenMoney(100))
         assertEquals("1 dollar 1 cent", formatter.spokenMoney(101))
         assertEquals("1,250 dollars", formatter.spokenMoney(125_000))
+    }
+
+    @Test
+    @Config(qualifiers = "ru")
+    fun `a Russian locale still says 21 dollars 51 cents`() {
+        // Russian's plural rules call 21 and 51 "one"; the English words follow the count instead.
+        assertEquals("21 dollars 51 cents", formatter().spokenMoney(2151))
+        assertEquals("1 dollar 1 cent", formatter().spokenMoney(101))
+    }
+
+    @Test
+    @Config(qualifiers = "ja")
+    fun `a Japanese locale still says 1 dollar`() {
+        // Japanese has no "one" form; the English words still do.
+        assertEquals("1 dollar 1 cent", formatter().spokenMoney(101))
+        assertEquals("21 dollars 51 cents", formatter().spokenMoney(2151))
+    }
+
+    @Test
+    fun `an amount is said rounded half-up as it shows`() {
+        assertEquals("7 dollars 90 cents", formatter().spoken(7_900_000))
+        assertEquals("9 dollars 51 cents", formatter().spoken(9_505_000))
+        assertEquals("€7.90", formatter(CurrencyCode.EUR).spoken(7_900_000))
+    }
+
+    @Test
+    fun `the swipe's fee clause reads the fee as the funding line does`() {
+        val formatter = formatter()
+        assertNull(formatter.spokenConversionFee(0))
+        assertEquals("less than 1 cent", formatter.spokenConversionFee(4_000))
+        assertEquals("3 cents", formatter.spokenConversionFee(30_000))
+        assertEquals("about 51 cents", formatter.spokenConversionFee(505_000))
     }
 
     @Test

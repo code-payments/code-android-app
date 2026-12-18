@@ -66,11 +66,17 @@ class ResourceCollectionFundingStrings(
     override fun railAddsMinimum(rail: String, amount: String): String =
         resources.getString(R.string.label_collectionFundingRailAddsMinimum, rail, amount)
 
-    override fun spokenDollars(count: Long): String =
-        resources.getQuantityString(R.plurals.label_collectionSpokenDollars, quantity(count), grouped(count))
+    // The words are English whatever the locale, so the count picks the form, not the locale's
+    // plural rules: Russian calls 21 "one", which would read "21 dollar".
+    override fun spokenDollars(count: Long): String = resources.getString(
+        if (count == 1L) R.string.label_collectionSpokenOneDollar else R.string.label_collectionSpokenDollars,
+        grouped(count),
+    )
 
-    override fun spokenCents(count: Long): String =
-        resources.getQuantityString(R.plurals.label_collectionSpokenCents, quantity(count), grouped(count))
+    override fun spokenCents(count: Long): String = resources.getString(
+        if (count == 1L) R.string.label_collectionSpokenOneCent else R.string.label_collectionSpokenCents,
+        grouped(count),
+    )
 
     override fun spokenAbout(amount: String): String =
         resources.getString(R.string.label_collectionSpokenAbout, amount)
@@ -115,8 +121,5 @@ class ResourceCollectionFundingStrings(
          * hears. iOS formats them with `en_US` too.
          */
         fun grouped(count: Long): String = NumberFormat.getIntegerInstance(Locale.US).format(count)
-
-        /** The plural quantity for [count]; beyond [Int] every English count is plural. */
-        fun quantity(count: Long): Int = count.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
     }
 }

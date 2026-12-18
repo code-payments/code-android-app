@@ -260,6 +260,25 @@ class CollectionFundingFormatter(
 
     private data class UsedBalance(val name: String, val micros: Long, val feeMicros: Long, val drained: Boolean)
 
+    /**
+     * [micros] as the screen reader says it, rounded half-up as [amount] shows it: "7 dollars 90
+     * cents" in US dollars, else the shown text ("€7.90"). For the Pay tray's own spoken labels.
+     */
+    fun spoken(micros: Long): String = said(micros)
+
+    /**
+     * A conversion fee as the Pay tray's swipe label says it after "plus": "about 51 cents",
+     * "3 cents" or "less than 1 cent"; null when it costs nothing. Mirrors iOS
+     * `PaymentRequestPaySpoken.swipe`'s fee clause.
+     */
+    fun spokenConversionFee(feeMicros: Long): String? =
+        when (conversionFeeKind(feeMicros, conversion = true, minorDigits)) {
+            ConversionFeeKind.None, ConversionFeeKind.Zero -> null
+            ConversionFeeKind.UnderMinor -> strings.spokenLessThan(saidMinorUnits(1))
+            ConversionFeeKind.Approx -> strings.spokenAbout(said(feeMicros))
+            ConversionFeeKind.Exact -> said(feeMicros)
+        }
+
     /** Whether the screen reader hears amounts spelled out: US dollars in cents only. */
     private val spellsOut: Boolean get() = currency == CurrencyCode.USD && minorDigits == 2
 
