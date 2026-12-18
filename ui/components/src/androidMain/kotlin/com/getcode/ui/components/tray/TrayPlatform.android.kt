@@ -80,6 +80,7 @@ internal actual fun TraySwipeControl(
     testTag: String?,
     action: suspend () -> Unit,
     completion: (suspend () -> Unit)?,
+    accessibilityLabel: String?,
     onInFlightChanged: (Boolean) -> Unit,
     onHoldsTrayChanged: (Boolean) -> Unit,
     modifier: Modifier,
@@ -138,5 +139,6 @@ internal actual fun TraySwipeControl(
         isWashed = commit.isWashed,
         failureTrigger = if (retry != null) commit.failures else 0,
         label = label,
+        accessibilityLabel = accessibilityLabel.takeUnless { commit.offersRetry && retry != null },
     )
 }

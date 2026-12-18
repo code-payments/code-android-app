@@ -42,6 +42,7 @@ internal actual fun TraySwipeControl(
     testTag: String?,
     action: suspend () -> Unit,
     completion: (suspend () -> Unit)?,
+    accessibilityLabel: String?,
     onInFlightChanged: (Boolean) -> Unit,
     onHoldsTrayChanged: (Boolean) -> Unit,
     modifier: Modifier,

@@ -250,6 +250,8 @@ fun SlideToConfirm(
     isLoading: Boolean = false,
     isSuccess: Boolean = false,
     label: String = stringResource(R.string.action_swipeToPay),
+    /** What TalkBack reads for the track in place of [label]; null reads [label]. */
+    accessibilityLabel: String? = null,
     hint: @Composable BoxScope.(Float, PaddingValues, String) -> Unit = { swipe, padding, text ->
         SlideToConfirmDefaults.Hint(
             modifier = Modifier
@@ -483,7 +485,7 @@ fun SlideToConfirm(
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 // The label stays named while parked, when the hint is gone; the spinner adds progress.
-                contentDescription = label
+                contentDescription = accessibilityLabel ?: label
                 if (!canStart) disabled()
                 onClick(label = label) { currentCommit() }
             }

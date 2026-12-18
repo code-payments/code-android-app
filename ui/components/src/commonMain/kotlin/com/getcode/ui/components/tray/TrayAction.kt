@@ -125,6 +125,7 @@ class TrayAction private constructor(
             val retry: SwipeRetry?,
             val action: suspend () -> Unit,
             val completion: (suspend () -> Unit)?,
+            val accessibilityLabel: String? = null,
         ) : Perform
     }
 
@@ -151,12 +152,15 @@ class TrayAction private constructor(
          * once its check has shown for a second. With [retry], a `SwipeControlFailure` relabels the
          * track and returns the thumb to rest instead of showing the cross. Callers must map
          * user-visible send errors to `SwipeControlFailure`; any other exception resets silently.
+         * [accessibilityLabel] replaces [title] as what TalkBack reads for the track, as when the
+         * send's amount and fee need saying.
          */
         fun swipe(
             title: String,
             retry: SwipeRetry? = null,
             enabled: Boolean = true,
             testTag: String? = null,
+            accessibilityLabel: String? = null,
             action: suspend () -> Unit,
             completion: (suspend () -> Unit)? = null,
         ): TrayAction = TrayAction(
@@ -167,7 +171,12 @@ class TrayAction private constructor(
             isSuccess = false,
             failure = null,
             testTag = testTag,
-            perform = Perform.Swipe(retry = retry, action = action, completion = completion),
+            perform = Perform.Swipe(
+                retry = retry,
+                action = action,
+                completion = completion,
+                accessibilityLabel = accessibilityLabel,
+            ),
         )
 
         /** [actions] in the bar's left-to-right order. */
@@ -203,6 +212,7 @@ fun TrayActionBar(
                 testTag = swipe.testTag,
                 action = swipePerform.action,
                 completion = swipePerform.completion,
+                accessibilityLabel = swipePerform.accessibilityLabel,
                 onInFlightChanged = { onSendInFlightChanged?.invoke(it) },
                 onHoldsTrayChanged = { onSendHoldsTrayChanged?.invoke(it) },
                 modifier = modifier,
