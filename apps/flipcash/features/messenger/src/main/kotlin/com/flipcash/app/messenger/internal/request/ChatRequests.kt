@@ -48,6 +48,7 @@ internal fun rememberPaymentRequestCards(
     chatId: ChatId?,
     onOpen: (ChatId, ID) -> Unit,
     profiles: Map<ID, UserProfile> = emptyMap(),
+    onPay: ((ChatId, ID) -> Unit)? = null,
 ): PaymentRequestCards? {
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(chatId, lifecycleOwner) {
@@ -60,6 +61,7 @@ internal fun rememberPaymentRequestCards(
     val now by viewModel.now.collectAsStateWithLifecycle()
     val payers by viewModel.payers.collectAsStateWithLifecycle()
     val open by rememberUpdatedState(onOpen)
+    val pay by rememberUpdatedState(onPay)
     val collections = LocalNavBarShell.current == NavBarShell.GroupMoney
     return remember(chatId, held, missing, now, collections, payers, profiles) {
         PaymentRequestCards(
@@ -75,6 +77,9 @@ internal fun rememberPaymentRequestCards(
             onPayersNeeded = viewModel::loadTicketPayers,
             requesterName = { ticketFirstName(profiles[it]) },
             profileOf = { profiles[it] },
+            // A collection ticket's Pay opens the Pay tray over the chat; without Group Money it
+            // opens the request's details, as before.
+            onPay = if (collections) ({ id -> pay?.invoke(chatId, id) ?: open(chatId, id) }) else null,
         )
     }
 }

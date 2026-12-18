@@ -18,6 +18,10 @@ import com.flipcash.shared.payments.request.CollectionTopUpBlocked
 import com.flipcash.shared.payments.request.CollectionTopUpLocks
 import com.flipcash.shared.payments.request.PaymentNotConfirmed
 import com.flipcash.shared.payments.request.PaymentRequestPaymentDelegate
+import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.paymentrequest.CollectionAmount
+import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.shared.payments.request.ShareToPay
 import com.flipcash.shared.payments.request.TopUpBlock
 import com.flipcash.shared.payments.request.TopUpDelivery
@@ -70,6 +74,7 @@ import org.robolectric.RobolectricTestRunner
 import java.io.File
 import kotlin.time.Duration
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -1922,6 +1927,83 @@ class CollectionTopUpFlowTest {
         assertEquals(false, s.overLimit)
         assertNull(s.topUpPending)
         assertNull(s.topUpSafe)
+    }
+
+    /** The tray's request, as [useCase] made it, with what the note and Pay Another Way read. */
+    private fun trayRequest(
+        isDm: Boolean,
+        title: String? = "lift tickets",
+        chatId: ChatId? = ChatId(ByteArray(32) { 7 }),
+    ) {
+        val amount = request.amount
+        val text = if (title == null) mockk<PaymentRequestText.Encrypted>() else PaymentRequestText.Plain(title, "")
+        val asked: PaymentRequest = mockk(relaxed = true) {
+            every { id } returns REQUEST_ID
+            every { this@mockk.isDm } returns isDm
+            every { requestChatId } returns chatId
+            every { collection } returns mockk(relaxed = true) {
+                every { this@mockk.text } returns text
+                every { this@mockk.amount } returns CollectionAmount.Fixed(amount)
+            }
+        }
+        request = ShareToPay.Ready(request = asked, amount = amount, intentId = mockk(relaxed = true))
+    }
+
+    @Test
+    fun `the tray's note is a group collection's title, and a DM has none`() {
+        useCase("s8-short-over-min")
+        trayRequest(isDm = false)
+        val group = openTray()
+        assertEquals("lift tickets", group.state.value.title)
+        group.dismiss()
+        assertNull(group.state.value.title)
+
+        trayRequest(isDm = true)
+        assertNull(openTray().state.value.title)
+    }
+
+    @Test
+    fun `a title the viewer can't read leaves the tray without a note`() {
+        useCase("s8-short-over-min")
+        trayRequest(isDm = false, title = null)
+        assertNull(openTray().state.value.title)
+    }
+
+    @Test
+    fun `Pay Another Way is offered only where it opens something`() {
+        useCase("s8-short-over-min")
+        // Fixed is the only amount kind, so the "no fixed amount" branch has no test input.
+        fun offered(isDm: Boolean, chatId: ChatId? = ChatId(ByteArray(32) { 7 })): Boolean {
+            trayRequest(isDm = isDm, chatId = chatId)
+            val f = openTray()
+            return f.state.value.offersAnotherWay.also { f.dismiss() }
+        }
+        assertTrue(offered(isDm = false))
+        assertFalse(offered(isDm = false, chatId = null))
+        // A DM drafts in its own chat, which needs only the fixed amount.
+        assertTrue(offered(isDm = true, chatId = null))
+    }
+
+    @Test
+    fun `the tray's swipe pays once`() {
+        useCase("s3-sufficient-dollars")
+        val f = openTray()
+        f.confirm()
+        assertEquals(1, paid)
+        assertTrue(rail.orders.isEmpty())
+    }
+
+    @Test
+    fun `over today's limit the tray's swipe stays on the tray unpaid`() {
+        useCase("s3-sufficient-dollars")
+        overLimit()
+        val f = openTray()
+        assertTrue(f.state.value.overLimit)
+        f.confirm()
+        assertTrue(f.state.value.open)
+        assertTrue(f.state.value.overLimit)
+        assertTrue(f.state.value.progress.isIdle)
+        assertEquals(0, paid)
     }
 
     private companion object {

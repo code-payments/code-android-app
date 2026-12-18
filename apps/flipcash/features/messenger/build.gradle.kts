@@ -40,6 +40,7 @@ dependencies {
     implementation(project(":services:opencode"))
     implementation(project(":libs:datetime"))
     implementation(libs.compose.paging)
+    implementation(libs.google.pay.compose.button)
     // ProcessLifecycleOwner, for re-asking about a claimable card on every foreground edge.
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.bundles.haze)

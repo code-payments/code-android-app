@@ -53,7 +53,8 @@ internal class RequestPayViewModel @Inject constructor(
     transactionController: TransactionController,
     exchange: Exchange,
     userManager: UserManager,
-    resources: ResourceHelper,
+    /** For the Pay tray's strings, which its content model builds outside composition. */
+    val resources: ResourceHelper,
     analytics: FlipcashAnalytics,
     accessKeyBackup: AccessKeyBackupCoordinator,
     chatCoordinator: ChatCoordinator,
@@ -126,6 +127,15 @@ internal class RequestPayViewModel @Inject constructor(
     fun depositUsdcFromTray() = flow.depositUsdcFromTray()
 
     fun payAnotherWayFromTray(recipientName: String) = flow.payAnotherWayFromTray(recipientName)
+
+    /** The tray's swipe: true when the payment started, false when it was refused before it ran. */
+    fun swipeToPay(): Boolean {
+        flow.confirm()
+        return flow.state.value.progress.loading
+    }
+
+    /** The tray's currency menu: pay in the currency with this id (a mint, base58). */
+    fun pickTrayCurrency(id: String) = flow.pickCollectionCurrency(Mint(id))
 
     /** The chat's members by id, for the creator's name and avatar on the sheet. */
     val members: StateFlow<Map<ID, ChatMember>> = combine(chatId, rosters.state) { id, all ->

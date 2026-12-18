@@ -51,7 +51,7 @@ internal data class CollectionFundingUi(
     val short: CollectionShortUi? = null,
 )
 
-/** Frames 4.2, 7.2, 8.2: "You’re $2.04 Short", "Add $5.00 and Pay $11.00", and the minimum. */
+/** Frames 4.2, 7.2, 8.2: "You’re $2.04 short", "Add $5.00 and Pay $11.00", and the minimum. */
 internal data class CollectionShortUi(
     val shortBy: String,
     val addButton: String,
@@ -135,7 +135,7 @@ internal fun CollectionFeeLine(fee: String, onDetails: () -> Unit) {
 }
 
 /**
- * The short line in the swipe's place (frames 4.2, 7.2, 8.2): "You’re $2.04 Short", then ⓘ as on
+ * The short line in the swipe's place (frames 4.2, 7.2, 8.2): "You’re $2.04 short", then ⓘ as on
  * the fee line. Tapping it opens Payment Details, the only way to reach 7.3, since 7.2 draws no
  * fee line. The frames don't draw this ⓘ; the group-collections spec adds it (Open with design
  * item 9).
@@ -212,27 +212,37 @@ internal fun PaymentDetailsPage(details: PaymentDetailsUi, onBack: () -> Unit) {
             leadingContent = { AppBarDefaults.UpNavigation(onClick = onBack) },
         )
         // 9.3 lists 29 currencies, more than a sheet holds.
-        Column(
+        PaymentDetailsRows(
+            details = details,
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = CodeTheme.dimens.inset)
                 .padding(bottom = CodeTheme.dimens.grid.x4),
-        ) {
-            DetailsHeading(stringResource(R.string.subtitle_youllPay))
-            DetailsRow(details.pay, Modifier.testTag(PAYMENT_DETAILS_PAY_ROW_TAG))
-            DetailsHeading(stringResource(R.string.subtitle_youllUse))
-            details.use.forEach { DetailsRow(it, Modifier.testTag(PAYMENT_DETAILS_USE_ROW_TAG)) }
-            HorizontalDivider(
-                modifier = Modifier.padding(start = IconSize + RowGap),
-                color = CodeTheme.colors.rowSeparator,
-            )
-            DetailsLine(
-                modifier = Modifier.testTag(PAYMENT_DETAILS_TOTAL_TAG),
-                leading = { Spacer(Modifier.size(IconSize)) },
-                name = { Text(details.total.name, style = Emphasis, color = CodeTheme.colors.textMain) },
-                amount = details.total.amount,
-            )
-        }
+        )
+    }
+}
+
+/**
+ * Payment Details' rows with no bar of their own: "You’ll Pay", "You’ll Use" and its currencies,
+ * then "Total". The pay sheet's page and the Pay tray's Payment Details page both draw them.
+ */
+@Composable
+internal fun PaymentDetailsRows(details: PaymentDetailsUi, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        DetailsHeading(stringResource(R.string.subtitle_youllPay))
+        DetailsRow(details.pay, Modifier.testTag(PAYMENT_DETAILS_PAY_ROW_TAG))
+        DetailsHeading(stringResource(R.string.subtitle_youllUse))
+        details.use.forEach { DetailsRow(it, Modifier.testTag(PAYMENT_DETAILS_USE_ROW_TAG)) }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = IconSize + RowGap),
+            color = CodeTheme.colors.rowSeparator,
+        )
+        DetailsLine(
+            modifier = Modifier.testTag(PAYMENT_DETAILS_TOTAL_TAG),
+            leading = { Spacer(Modifier.size(IconSize)) },
+            name = { Text(details.total.name, style = Emphasis, color = CodeTheme.colors.textMain) },
+            amount = details.total.amount,
+        )
     }
 }
 

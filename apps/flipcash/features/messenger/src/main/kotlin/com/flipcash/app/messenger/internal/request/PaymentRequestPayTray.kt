@@ -257,6 +257,21 @@ internal class PaymentRequestPayFunding(
         return resources.getString(R.string.cd_payTraySwipeWithFee, payee, pays, name, fee)
     }
 
+    /** The name of the balance a top-up lands in, "Dollars". */
+    val dollarsName: String get() = nameOf(dollarsId)
+
+    /** The amount, spoken: "90 dollars". */
+    val spokenAmount: String get() = formatter.spoken(amountMicros)
+
+    /**
+     * The Add Money page's message, "You need $7.90 more to pay Sam.", with the shortfall rounded up
+     * so it never reads less than is missing; null when nothing is short.
+     */
+    fun needMore(payee: String, resources: ResourceHelper): String? =
+        plan.shortfallMicros.takeIf { it > 0 }?.let {
+            resources.getString(R.string.label_payTrayNeedMore, formatter.amountRoundedUp(it), payee)
+        }
+
     /** The pay button's hint: "Adds 7 dollars 90 cents, then pays Sam 90 dollars." */
     fun payButtonHint(payee: String, resources: ResourceHelper): String =
         resources.getString(

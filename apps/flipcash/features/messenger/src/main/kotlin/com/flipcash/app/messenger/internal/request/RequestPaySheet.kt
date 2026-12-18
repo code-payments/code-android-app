@@ -137,16 +137,18 @@ internal fun RequestPaySheet(
     // Bumped once a closed sheet has slid down: the next open gets a sheet state of its own, since
     // a caller's hide() leaves its state hidden for good.
     var sheets by remember { mutableIntStateOf(0) }
-    val frame = if (pay.open) {
+    // The Pay tray draws a tray flow; this sheet only the others, and never under it.
+    val open = pay.open && !pay.tray
+    val frame = if (open) {
         RequestPayFrame(pay, members, token, collectionCurrencies, funding)
     } else {
         held.frame ?: return
     }
-    if (pay.open) SideEffect { held.frame = frame }
+    if (open) SideEffect { held.frame = frame }
     key(sheets) {
         RequestPayFrameSheet(
             frame = frame,
-            closing = !pay.open,
+            closing = !open,
             actions = actions,
             onPickCollectionCurrency = onPickCollectionCurrency,
             onAddAndPay = onAddAndPay,
@@ -351,7 +353,7 @@ private fun PayShareSheet(
 }
 
 /**
- * Frames 4.2, 7.2, 8.2, in the swipe's place: "You’re $2.04 Short" with its ⓘ, "Add $5.00 and Pay
+ * Frames 4.2, 7.2, 8.2, in the swipe's place: "You’re $2.04 short" with its ⓘ, "Add $5.00 and Pay
  * $11.00", and the minimum Google Pay takes. A tap on the short line calls [onDetails].
  */
 @Composable

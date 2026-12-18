@@ -31,6 +31,7 @@ import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.models.paymentrequest.amountEach
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingError
@@ -200,6 +201,16 @@ internal class RequestPayFlow(
          * payment after it was refused and the Dollars are known to be unspent.
          */
         val topUpSafe: String? = null,
+        /**
+         * The tray's note under the amount, the request's title as typed ("For lift tickets"). Null
+         * for a DM (R31: a DM pay has no note) and for a title the viewer can't read.
+         */
+        val title: String? = null,
+        /**
+         * Whether Pay Another Way has somewhere to go: a DM draft for a DM request, or a DM to the
+         * requester for a group one. The tray hides the row and the slot's action without it.
+         */
+        val offersAnotherWay: Boolean = false,
     )
 
     /** What Select Payment Method draws and hands to the Deposit USDC route. */
@@ -558,6 +569,9 @@ internal class RequestPayFlow(
                 offersRail = offersRail,
                 topUpPending = null,
                 topUpSafe = null,
+                title = (found.request.collection?.text as? PaymentRequestText.Plain)?.title
+                    ?.takeUnless { found.request.isDm },
+                offersAnotherWay = offersAnotherWay(found.request),
             )
         }
         if (kept != null) resumeTopUp(found, token)
@@ -1184,6 +1198,10 @@ internal class RequestPayFlow(
     }
 
     /** Closes whatever is up, then opens [request]'s requester's DM when one can be built. */
+    /** Whether [openPayAnotherWay] would open anything for [request]: the same two branches it takes. */
+    private fun offersAnotherWay(request: PaymentRequest): Boolean =
+        (request.isDm && request.collection?.amountEach != null) || PayAnotherWay.canMessage(request)
+
     private fun openPayAnotherWay(request: PaymentRequest?, recipientName: String) {
         // Read before dismiss() drops the request.
         val dm = request?.let { PayAnotherWay.dm(it, recipientName) }
@@ -1331,6 +1349,8 @@ internal class RequestPayFlow(
                 offersRail = false,
                 topUpPending = null,
                 topUpSafe = null,
+                title = null,
+                offersAnotherWay = false,
             )
         }
         clearLandedTopUp()

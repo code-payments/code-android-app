@@ -136,6 +136,7 @@ import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.shared.common.ui.profile.PrefetchProfileCover
 import com.flipcash.app.messenger.internal.request.ChatRequestsViewModel
 import com.flipcash.app.messenger.internal.request.rememberPaymentRequestCards
+import com.flipcash.app.messenger.internal.request.PaymentRequestPayTraySheet
 import com.flipcash.app.messenger.internal.request.requestCardsChatId
 import com.flipcash.app.messenger.internal.request.ticketProfiles
 import com.flipcash.app.messenger.internal.request.rememberRequestDeck
@@ -548,12 +549,17 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // The group's profile is one tap away; have its cover downloaded before that tap.
     // The flow's, so the Request details step can minimize the deck once it covers the chat.
     val requestsViewModel = flowSharedViewModel<ChatRequestsViewModel>()
+    // Above the ticket cards, whose Pay opens its tray.
+    val requestPay = hiltViewModel<RequestPayViewModel>()
     val moderation = hiltViewModel<MemberModerationViewModel>()
     val requestCards = rememberPaymentRequestCards(
         viewModel = requestsViewModel,
         chatId = requestCardsChatId(state),
         onOpen = { chatId, id -> keyboard.hideIfVisible { navigator.push(ChatStep.RequestDetails(chatId, id.base58)) } },
         profiles = remember(state.members, state.knownMembers, state.participant) { ticketProfiles(state) },
+        onPay = { chatId, id ->
+            keyboard.hideIfVisible { requestPay.pay(chatId, id, collections = true, tray = true) }
+        },
     )
 
     (state.subject as? ChatSubject.Group)?.let { group ->
@@ -580,7 +586,6 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
         }
     }
 
-    val requestPay = hiltViewModel<RequestPayViewModel>()
     val requestPayState by requestPay.state.collectAsStateWithLifecycle()
     val requestPayMembers by requestPay.members.collectAsStateWithLifecycle()
     val requestPayToken by requestPay.token.collectAsStateWithLifecycle()
@@ -955,6 +960,21 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
         onDepositUsdc = requestPay::depositUsdc,
         onPayAnotherWay = requestPay::payAnotherWay,
         onCancelPaymentMethod = requestPay::cancelPaymentMethod,
+    )
+    val requestPayTrayFunding by requestPay.payFunding.collectAsStateWithLifecycle()
+    PaymentRequestPayTraySheet(
+        pay = requestPayState,
+        members = requestPayMembers,
+        funding = requestPayTrayFunding,
+        details = requestPayFunding?.details,
+        resources = requestPay.resources,
+        onSwipe = requestPay::swipeToPay,
+        onAddAndPay = requestPay.onAddAndPay,
+        onPickCurrency = requestPay::pickTrayCurrency,
+        onTryAgain = requestPay::tryAgain,
+        onDepositUsdc = requestPay::depositUsdcFromTray,
+        onPayAnotherWay = requestPay::payAnotherWayFromTray,
+        onDismiss = requestPay.actions.onDismiss,
     )
     if (requestDeck != null) {
         ExpandedRequests(

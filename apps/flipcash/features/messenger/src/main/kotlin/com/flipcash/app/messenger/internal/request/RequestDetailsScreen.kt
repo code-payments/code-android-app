@@ -278,6 +278,21 @@ internal fun RequestDetailsScreen(
         onPayAnotherWay = viewModel::payAnotherWay,
         onCancelPaymentMethod = viewModel::cancelPaymentMethod,
     )
+    val payTrayFunding by viewModel.payFunding.collectAsStateWithLifecycle()
+    PaymentRequestPayTraySheet(
+        pay = pay,
+        members = members,
+        funding = payTrayFunding,
+        details = fundingUi?.details,
+        resources = viewModel.resources,
+        onSwipe = viewModel::swipeToPay,
+        onAddAndPay = viewModel.onAddAndPay,
+        onPickCurrency = viewModel::pickTrayCurrency,
+        onTryAgain = viewModel::tryAgain,
+        onDepositUsdc = viewModel::depositUsdcFromTray,
+        onPayAnotherWay = viewModel::payAnotherWayFromTray,
+        onDismiss = viewModel.swipePayActions.onDismiss,
+    )
     // A deposit that lands while the payer is back on the request shows its bill here. Putting it in
     // the wallet leaves them on the request, where the next Pay plans again against the new balance.
     DepositReceiptHost()
