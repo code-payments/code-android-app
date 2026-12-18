@@ -2,16 +2,20 @@ package com.flipcash.app.messenger.internal
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import com.flipcash.app.blocklist.BlocklistCoordinator
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.chat.ProfileAddress
 import com.flipcash.app.messenger.internal.request.PendingDmStart
+import com.flipcash.services.controllers.BlocklistController
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ChatMessage
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.IdempotencyKey
+import com.flipcash.services.user.AuthState
+import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.getcode.opencode.model.core.ID
 import io.mockk.coEvery
@@ -52,7 +56,18 @@ class PendingDmConversationTest {
     private val recipient: ID = List(32) { 3.toByte() }
     private val roster = ChatId(ByteArray(32) { 5 })
     private val created = ChatId(ByteArray(32) { 9 })
+    private val viewer: ID = List(32) { 4.toByte() }
     private val senderProfiles = MutableSharedFlow<Map<String, UserProfile>>(replay = 1)
+    private val userManager = mockk<UserManager>(relaxed = true) {
+        every { accountId } returns viewer
+        every { authState } returns AuthState.Ready
+    }
+    private val blocklist = mockk<BlocklistCoordinator>(relaxed = true) {
+        every { observeIsBlocked(any()) } returns MutableStateFlow(false)
+    }
+    private val blocklistController = mockk<BlocklistController>(relaxed = true) {
+        coEvery { isBlocked(any()) } returns Result.success(false)
+    }
 
     private val keys = mutableListOf<IdempotencyKey>()
     private var createFailures = 0
@@ -72,6 +87,9 @@ class PendingDmConversationTest {
         }
         coEvery { sendMessage(any(), any(), any(), any(), any()) } returns
             Result.success(mockk<ChatMessage>(relaxed = true))
+        // No chat with the recipient yet, so the first send starts one.
+        coEvery { getChatId(recipient) } returns Result.failure(IllegalStateException("NOT_FOUND"))
+        coEvery { generateChatId(recipient) } returns Result.success(created)
     }
 
     private fun route(draft: String = "Hey") = AppRoute.Messaging.PendingDm(
@@ -84,6 +102,9 @@ class PendingDmConversationTest {
     private fun viewModel(draft: String = "Hey") = chatViewModel(
         dispatcher = mainCoroutineRule.dispatcher,
         chatCoordinator = chatCoordinator,
+        userManager = userManager,
+        blocklist = blocklist,
+        blocklistController = blocklistController,
         pendingDm = route(draft),
     )
 
