@@ -39,6 +39,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -893,5 +894,46 @@ class RequestMoneyCollectionTest {
         assertEquals("a".repeat(100), cappedTitle("a".repeat(120)))
         val emoji = "\uD83C\uDF55"
         assertEquals(emoji.repeat(100), cappedTitle(emoji.repeat(101)))
+    }
+
+    @Test
+    fun `a tray swipe cancelled mid-seal still creates once, sends the message and clears loading`() = kotlinx.coroutines.test.runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } coAnswers {
+            sealCalls += SealCall(arg(0), arg(1), arg(2), arg(3))
+            gate.await()
+            Result.success(sealed(arg(2), nonce = ++nonceCounter))
+        }
+        val vm = groupVm()
+        vm.key(10)
+
+        val swipe = backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { vm.sendFromTray() }
+        swipe.cancel()
+        gate.complete(Unit)
+
+        coVerify(exactly = 1) { requests.create(any(), any()) }
+        coVerify(exactly = 1) { chatCoordinator.sendPaymentRequest(chatId, createdId) }
+        assertFalse(vm.state.value.sendProgress.loading)
+    }
+
+    @Test
+    fun `a tray send whose message fails is Sent and offers Message Not Sent's retry`() = kotlinx.coroutines.test.runTest {
+        coEvery { chatCoordinator.sendPaymentRequest(chatId, createdId) } returns Result.failure(
+            com.flipcash.shared.chat.PaymentRequestNotSent("deadbeef", RuntimeException("offline")),
+        )
+        val vm = groupVm()
+        vm.key(10)
+
+        assertEquals(RequestMoneyViewModel.CreateOutcome.Sent, vm.sendFromTray())
+
+        coVerify(exactly = 1) { requests.create(any(), any()) }
+        assertEquals("string ${R.string.title_messageNotSent}", BottomBarManager.messages.value.single().title)
+    }
+
+    @Test
+    fun `the ticket shows amounts with two decimals`() {
+        assertEquals("$10.00", ten.ticketAmount())
+        assertEquals("$0.00", Fiat(quarks = 0, currencyCode = CurrencyCode.USD).ticketAmount())
+        assertEquals("$2.50", Fiat(quarks = 2_500_000L, currencyCode = CurrencyCode.USD).ticketAmount())
     }
 }

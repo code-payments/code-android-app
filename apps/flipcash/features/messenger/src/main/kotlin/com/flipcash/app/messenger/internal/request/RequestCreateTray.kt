@@ -294,7 +294,7 @@ private fun draftTicket(amount: Fiat, title: String?, dm: Boolean): PaymentReque
     }
 
 /** Two decimals always, as the ticket in the chat reads. */
-private fun Fiat.ticketAmount(): String = formatted(Fiat.FormattingRule.None)
+internal fun Fiat.ticketAmount(): String = formatted(Fiat.FormattingRule.None)
 
 /** No line breaks, and at most [RequestMoneyViewModel.MAX_TITLE] scalars, as on iOS. */
 internal fun cappedTitle(input: String): String {

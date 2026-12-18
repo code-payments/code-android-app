@@ -41,6 +41,7 @@ import com.getcode.utils.trace
 import com.getcode.util.resources.ResourceHelper
 import com.getcode.view.LoadingSuccessState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -438,13 +439,15 @@ internal class RequestMoneyViewModel @Inject constructor(
     /**
      * The creation tray's swipe: re-derives the draft from the keypad and title as they stand (so
      * the title typed is the title sent), then Create and the widget message, suspending until
-     * both finish. A failure comes back as copy for the tray rather than an alert over it.
+     * both finish. A failure comes back as copy for the tray rather than an alert over it. The send
+     * runs in the view model, so a swipe cancelled with its tray still finishes Create and the
+     * message, and still clears loading.
      */
     suspend fun sendFromTray(): CreateOutcome {
         if (_state.value.sendProgress.loading) return CreateOutcome.Skipped
         if (!reviewCollection() || _state.value.chatId == null) return CreateOutcome.Skipped
         _state.update { it.copy(sendProgress = LoadingSuccessState(loading = true)) }
-        return createCollection(inline = true)
+        return viewModelScope.async { createCollection(inline = true) }.await()
     }
 
     /**
