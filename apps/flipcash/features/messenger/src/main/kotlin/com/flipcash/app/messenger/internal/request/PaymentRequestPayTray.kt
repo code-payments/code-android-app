@@ -343,11 +343,11 @@ internal fun PaymentRequestPayTrayPage.announcement(payee: String, resources: Re
 
 /**
  * The haptic for the tray moving from [from] to [to]: the success tick as the ring lands on Paid
- * (R19), the error buzz as the Retry page takes over (R21). Staying on a page, or leaving one, is
+ * (R19), the error buzz as the Retry page takes over (R21). Staying on a page, leaving one, or first showing one (a rotation) is
  * silent, so a recomposition or a Retry that stays up never repeats it.
  */
 internal fun payTrayHaptic(from: PaymentRequestPayTrayPage?, to: PaymentRequestPayTrayPage?): HapticFeedbackType? = when {
-    to == from -> null
+    from == null || to == from -> null
     to == PaymentRequestPayTrayPage.Paid -> HapticFeedbackType.Confirm
     to is PaymentRequestPayTrayPage.Retry && from !is PaymentRequestPayTrayPage.Retry -> HapticFeedbackType.Reject
     else -> null

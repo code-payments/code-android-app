@@ -11,6 +11,7 @@ import com.flipcash.app.tokens.planCollectionFunding
 import com.flipcash.features.messenger.R
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingError
+import com.flipcash.shared.payments.request.DepositOffer
 import com.flipcash.shared.payments.request.CollectionFundingInputs
 import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.flipcash.shared.payments.request.CollectionTopUp
@@ -2094,32 +2095,32 @@ class CollectionTopUpFlowTest {
         assertEquals(0, paid)
     }
 
+    /**
+     * A refusal in Dollars says they are safe; a later refusal in Moony must not. The claim is
+     * retired by a pick, by a swipe, and by the failure itself, and the Dollars-only guard in
+     * [RequestPayFlow] backs them up.
+     */
     @Test
-    fun `a Dollars top-up's safe claim does not carry to a payment in another currency`() {
+    fun `a Dollars top-up's safe claim does not carry to a refusal in another currency`() {
         useMoonyCase()
         holdsMoony = true
         every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
         var calls = 0
         coEvery { payments.pay(any(), any(), any(), any()) } answers {
             calls++
-            if (calls == 1) {
-                // The top-up landed, then the payment came up short; Dollars are plentiful after.
-                dollarsMicros = 10_000_000L
-                Result.failure(CollectionFundingError.Short(planIn(Token.usdf)))
-            } else {
-                Result.failure(SubmitIntentError.Denied(listOf("denied")))
-            }
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
         }
         val f = openTray()
         f.pickCollectionCurrency(Mint.usdf)
         f.onAddAndPay()
-        assertEquals(1, calls, "the Dollars landed and the first payment came up short")
-        assertNull(f.state.value.topUpSafe)
+        assertNotNull(f.state.value.topUpSafe, "the refused Dollars are safe")
+        val inDollars = calls
 
+        dollarsMicros = 10_000_000L
         f.pickCollectionCurrency(MOONY.address)
         f.tryAgain()
 
-        assertEquals(2, calls)
+        assertEquals(inDollars + 1, calls, "the Moony payment was tried")
         assertNull(f.state.value.topUpSafe, "a refusal in Moony says nothing about the Dollars")
     }
 
@@ -2178,12 +2179,15 @@ class CollectionTopUpFlowTest {
     @Test
     fun `Deposit USDC from an Add Money page the balances now cover refreshes them instead of doing nothing`() {
         useCase("s3-sufficient-dollars")
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Covered
         val f = openTray()
+        io.mockk.clearMocks(tokenCoordinator, answers = false, recordedCalls = true, childMocks = false)
 
         f.depositUsdcFromTray()
 
+        coVerify(exactly = 1) { tokenCoordinator.update() }
         assertTrue(screens.isEmpty(), "no deposit screen opens")
-        coVerify { tokenCoordinator.update() }
+        assertTrue(f.state.value.open, "the tray stays up for the refreshed plan")
     }
 
     private companion object {

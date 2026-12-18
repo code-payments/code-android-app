@@ -334,6 +334,8 @@ class PaymentRequestPayTrayTest {
         assertNull(payTrayHaptic(retry, retry), "a Retry that stays up does not buzz again")
         assertNull(payTrayHaptic(retry, PaymentRequestPayTrayPage.Pay))
         assertNull(payTrayHaptic(null, PaymentRequestPayTrayPage.Pay))
+        assertNull(payTrayHaptic(null, PaymentRequestPayTrayPage.Paid), "a rotation into Paid is not a change")
+        assertNull(payTrayHaptic(null, retry), "a rotation into Retry is not a change")
     }
 
     private companion object {
