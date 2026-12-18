@@ -1658,6 +1658,67 @@ class CollectionTopUpFlowTest {
     }
 
     /**
+     * D4/R15/R18: the tray's ring (Finishing) is the payment, not Google Pay opening. It stays off
+     * while Google Pay is up, though the tray is locked (loading); it starts when the charge lands.
+     */
+    @Test
+    fun `the tray shows no ring while Google Pay is open, and starts it once the charge lands`() {
+        useCase("s8-short-over-min")
+        rail.googlePay = CompletableDeferred()
+        rail.delivery = CompletableDeferred()
+        val f = openTray()
+
+        f.onAddAndPay()
+        assertTrue(f.state.value.progress.loading)
+        assertFalse(f.state.value.finishing)
+
+        rail.googlePay!!.complete(Unit)
+        assertTrue(f.state.value.finishing)
+        assertEquals(0, paid)
+
+        rail.delivery!!.complete(Unit)
+        assertEquals(1, paid)
+    }
+
+    @Test
+    fun `the tray's Try Again resuming a kept top-up shows the ring while it lands`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+        f.onAddAndPay()
+        assertEquals(1, store.topUps.size)
+        assertFalse(f.state.value.finishing)
+
+        rail.deliveryResult = TopUpDelivery.Delivered
+        rail.delivery = CompletableDeferred()
+        f.tryAgain()
+        assertTrue(f.state.value.progress.loading)
+        assertTrue(f.state.value.finishing)
+
+        rail.delivery!!.complete(Unit)
+        assertEquals(1, paid)
+    }
+
+    @Test
+    fun `the tray's Try Again paying from the balances shows the ring while it pays`() {
+        useCase("s3-sufficient-dollars")
+        val submitted = CompletableDeferred<Unit>()
+        coEvery { payments.pay(any(), any(), any(), any()) } coAnswers {
+            submitted.await()
+            Result.success(Unit)
+        }
+        val f = openTray()
+        assertFalse(f.state.value.finishing)
+
+        f.tryAgain()
+        assertTrue(f.state.value.progress.loading)
+        assertTrue(f.state.value.finishing)
+
+        submitted.complete(Unit)
+        assertEquals(1, paid)
+    }
+
+    /**
      * iOS red-team: the Dollars a top-up added are known unspent only when the server refused every
      * payment from them. The tray then says they are safe, and no error dialog shows.
      */

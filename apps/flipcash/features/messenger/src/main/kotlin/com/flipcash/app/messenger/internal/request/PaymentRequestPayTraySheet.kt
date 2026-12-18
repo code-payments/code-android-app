@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.ui.inDisplayCurrency
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatMember
-import com.flipcash.shared.chat.ui.request.requestText
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.theme.CodeTheme
@@ -72,7 +71,6 @@ import com.google.pay.button.ButtonTheme
 import com.google.pay.button.ButtonType
 import com.google.pay.button.PayButton
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -188,16 +186,17 @@ private fun PayTrayFrameSheet(
     onHidden: () -> Unit,
 ) {
     val pay = frame.pay
-    val running = pay.progress.loading || pay.finishing
+    // The ring is the payment itself (D4/R15/R18): not Google Pay opening, only a charge that landed
+    // or a payment that started. The tray stays locked from Google Pay's open all the same.
     val shown = payTrayPhase(
         isPaid = pay.progress.success,
-        isRunning = running,
+        isRunning = pay.finishing,
         topUpStillOnItsWay = pay.topUpPending,
         topUpSafe = pay.topUpSafe,
         dollarsName = frame.funding?.dollarsName.orEmpty(),
     )
-    val holds = shown?.holdsTray == true
-    val currentHolds by rememberUpdatedState(holds || pay.progress.loading)
+    val locked = shown?.holdsTray == true || pay.progress.loading
+    val currentHolds by rememberUpdatedState(locked)
     val sheet = rememberInWindowSheetState(isLocked = { currentHolds })
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnHidden by rememberUpdatedState(onHidden)
@@ -230,8 +229,8 @@ private fun PayTrayFrameSheet(
         state = sheet,
         // The sheet settled down by a drag, the scrim or the X; the flow ignores it mid-payment.
         onDismissRequest = { if (!closing) currentOnDismiss() },
-        dismissOnScrimTap = !holds,
-        gesturesEnabled = !holds,
+        dismissOnScrimTap = !locked,
+        gesturesEnabled = !locked,
     ) {
         val flow = rememberTrayFlow<PaymentRequestPayTrayPage>(PaymentRequestPayTrayPage.Pay)
         // A page the payment puts up stands at the root: no back arrow over "Paying Sam".
@@ -247,7 +246,7 @@ private fun PayTrayFrameSheet(
             funding = frame.funding,
             details = frame.details,
             resources = resources,
-            onClose = if (holds) null else ({ sheet.dismiss() }),
+            onClose = if (locked) null else ({ sheet.dismiss() }),
             onSwipe = onSwipe,
             onAddAndPay = onAddAndPay,
             onPickCurrency = onPickCurrency,
@@ -279,10 +278,8 @@ internal fun PayTrayContent(
     onPayAnotherWay: () -> Unit,
     payButton: @Composable (onClick: () -> Unit, enabled: Boolean, modifier: Modifier) -> Unit,
 ) {
-    val amount = pay.amount?.let {
-        // A collection shows "$90.00", in the currency's minor digits; a DM drops a whole ".00".
-        if (pay.isDm) it.requestText() else it.inDisplayCurrency().formatted(Fiat.FormattingRule.None)
-    }.orEmpty()
+    // "$90.00", in the currency's minor digits, for a collection and a DM alike (R31, D11).
+    val amount = pay.amount?.inDisplayCurrency()?.trayAmountText().orEmpty()
     val content = payTrayContent(
         payee = payee,
         amount = amount,
@@ -296,12 +293,7 @@ internal fun PayTrayContent(
         title = resources.getString(R.string.action_swipeToPay),
         testTag = PAY_TRAY_SWIPE_TAG,
         accessibilityLabel = funding?.swipeLabel(payee, resources),
-        action = {
-            // Refused before it ran (a gate, today's limit): the thumb slides back and the tray says
-            // why. Started: the ring takes the page, and the swipe leaves with the bar.
-            if (!onSwipe()) throw PayTrayNotStarted()
-            awaitCancellation()
-        },
+        action = traySwipeAction(onSwipe),
     )
     val tryAgain = TrayAction(title = resources.getString(R.string.action_tryAgain), onClick = onTryAgain)
     TrayStack(
@@ -399,8 +391,22 @@ internal fun PayTrayContent(
     }
 }
 
+/** The tray's amount, already in the viewer's currency, in its minor digits: "$90.00", never "$90". */
+internal fun Fiat.trayAmountText(): String = formatted(Fiat.FormattingRule.None)
+
+/**
+ * The swipe's action. Refused before it ran (a gate, today's limit): it throws, so the thumb slides
+ * back and the tray says why. Started: it returns, because the flow's state (finishing, from the
+ * swipe's first frame) already swaps the page for the ring and the swipe leaves with the bar. It
+ * never waits: [com.getcode.ui.components.SwipeCommit] runs the action uncancellably, so a wait
+ * would outlive the swipe.
+ */
+internal fun traySwipeAction(onSwipe: () -> Boolean): suspend () -> Unit = {
+    if (!onSwipe()) throw PayTrayNotStarted()
+}
+
 /** The swipe was refused before it ran; the thumb returns to rest without a cross. */
-private class PayTrayNotStarted : IllegalStateException("payment not started")
+internal class PayTrayNotStarted : IllegalStateException("payment not started")
 
 /** "Pay Sam": the amount and note beside the pill, the funding line, and the platform pay button. */
 @Composable

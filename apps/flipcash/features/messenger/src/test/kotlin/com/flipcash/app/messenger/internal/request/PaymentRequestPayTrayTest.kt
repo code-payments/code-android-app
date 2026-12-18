@@ -5,12 +5,16 @@ import com.flipcash.app.tokens.FundingBalance
 import com.flipcash.app.tokens.ResourceCollectionFundingStrings
 import com.flipcash.app.tokens.planCollectionFunding
 import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Fiat
+import com.getcode.ui.components.SwipeCommit
 import com.getcode.util.resources.AndroidResources
+import kotlinx.coroutines.test.runTest
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -260,6 +264,42 @@ class PaymentRequestPayTrayTest {
         assertEquals("Paying Sam", PaymentRequestPayTrayPage.Finishing.announcement("Sam", resources))
         assertEquals("Paid. Payment sent.", PaymentRequestPayTrayPage.Paid.announcement("Sam", resources))
         assertTrue(open.all { it.announcement("Sam", resources) == null })
+    }
+
+    /**
+     * The swipe's action runs uncancellably inside [SwipeCommit.send], so an action that waited
+     * forever would leak its coroutine for every swipe. A started payment returns at once and the
+     * send runs to its end; the page, not the swipe, shows the ring.
+     */
+    @Test
+    fun `a started swipe's send runs to its end instead of waiting`() = runTest {
+        val commit = SwipeCommit(sleep = {})
+        var asked = 0
+
+        commit.send(retries = false, action = traySwipeAction { asked++; true })
+
+        assertEquals(1, asked)
+        assertEquals(SwipeCommit.Phase.Normal, commit.phase)
+        assertFalse(commit.lastSendFailed)
+    }
+
+    @Test
+    fun `a refused swipe throws, so the thumb returns to rest without a cross`() = runTest {
+        val commit = SwipeCommit(sleep = {})
+
+        commit.send(retries = false, action = traySwipeAction { false })
+
+        assertEquals(SwipeCommit.Phase.Normal, commit.phase)
+        assertFalse(commit.lastSendFailed)
+        assertEquals(0, commit.failures)
+        assertFailsWith<PayTrayNotStarted> { traySwipeAction { false }() }
+    }
+
+    @Test
+    fun `the tray's amount keeps its two decimals for a DM request too`() {
+        val ninety = Fiat(quarks = 90_000_000L, currencyCode = CurrencyCode.USD)
+        assertEquals("$90.00", ninety.trayAmountText())
+        assertEquals("$12.34", Fiat(quarks = 12_340_000L, currencyCode = CurrencyCode.USD).trayAmountText())
     }
 
     private companion object {

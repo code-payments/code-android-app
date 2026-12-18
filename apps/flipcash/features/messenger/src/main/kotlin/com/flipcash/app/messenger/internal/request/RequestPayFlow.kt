@@ -695,7 +695,9 @@ internal class RequestPayFlow(
         }
         retryAsksFirst = false
         if (_state.value.funding) payingPlan.value = payments.planCollection(pending.amount, token)
-        _state.update { it.copy(progress = LoadingSuccessState(loading = true)) }
+        // In the tray the payment itself is "Paying <name>", whichever way it started: the swipe,
+        // Try Again, or Dollars that already cover it (Google Pay not opened, or already charged).
+        _state.update { it.copy(progress = LoadingSuccessState(loading = true), finishing = it.finishing || it.tray) }
         payments.pay(pending, token, owner.withTimelockForToken(token), fund = _state.value.funding)
             .onSuccess {
                 val paidEvent = paymentRequestPaid(AnalyticsState.SUCCESS, pending, resolveChatKind(pending.request), null)
@@ -789,7 +791,11 @@ internal class RequestPayFlow(
                 // Resuming a kept top-up is a payment in flight, as starting one is. Read before the
                 // wait, which drops the record once the Dollars land.
                 val record = topUp.kept(pending.request.id)
-                if (record != null) beginPayment()
+                if (record != null) {
+                    beginPayment()
+                    // The charge already happened: the tray is "Paying" while the kept top-up lands.
+                    if (_state.value.tray) _state.update { it.copy(finishing = true) }
+                }
                 val kept = topUp.resume(pending.request.id, owner)
                 if (kept != null) {
                     afterTopUp(pending, token, owner, kept, record?.usdCents)
