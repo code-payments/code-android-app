@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -57,7 +59,7 @@ internal class RequestPayViewModel @Inject constructor(
     val resources: ResourceHelper,
     analytics: FlipcashAnalytics,
     accessKeyBackup: AccessKeyBackupCoordinator,
-    chatCoordinator: ChatCoordinator,
+    private val chatCoordinator: ChatCoordinator,
     chatDrafts: ChatDraftStore,
     planner: CollectionFundingPlanner,
 ) : ViewModel() {
@@ -71,6 +73,11 @@ internal class RequestPayViewModel @Inject constructor(
 
     /** The check Coinbase asks for before a top-up, to open for a result and answer [onVerified]. */
     val verifications: Flow<AppRoute.Verification> = verifyEffects.receiveAsFlow()
+
+    private val draftEffects = Channel<String>(Channel.BUFFERED)
+
+    /** A Pay Another Way draft for the chat's composer, on a DM request (R31). */
+    val drafts: Flow<String> = draftEffects.receiveAsFlow()
 
     private val flow = RequestPayFlow(
         scope = viewModelScope,
@@ -86,6 +93,7 @@ internal class RequestPayViewModel @Inject constructor(
         accessKeyBackup = accessKeyBackup,
         openScreen = { route -> effects.trySend(route) },
         verify = { route -> verifyEffects.trySend(route) },
+        composeDraft = { text -> draftEffects.trySend(text) },
         payAnotherWayRoute = payAnotherWayRoute(chatCoordinator, chatDrafts),
         requesterName = { id -> memberName(members.value[id], resources.getString(R.string.title_unnamedUser)) },
         chatKind = { id ->
@@ -138,8 +146,15 @@ internal class RequestPayViewModel @Inject constructor(
     fun pickTrayCurrency(id: String) = flow.pickCollectionCurrency(Mint(id))
 
     /** The chat's members by id, for the creator's name and avatar on the sheet. */
-    val members: StateFlow<Map<ID, ChatMember>> = combine(chatId, rosters.state) { id, all ->
-        all[id].orEmpty().associateBy { it.userId }
+    val members: StateFlow<Map<ID, ChatMember>> = chatId.flatMapLatest { id ->
+        if (id == null) {
+            flowOf(emptyMap())
+        } else {
+            // A tip DM has no roster: its counterpart comes from the chat's own members.
+            combine(rosters.state, chatCoordinator.observeMembers(id)) { all, held ->
+                chatMembersById(all[id], held)
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /**

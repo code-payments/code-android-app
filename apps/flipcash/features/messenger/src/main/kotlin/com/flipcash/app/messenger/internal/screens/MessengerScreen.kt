@@ -590,6 +590,10 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     val requestPayMembers by requestPay.members.collectAsStateWithLifecycle()
     val requestPayToken by requestPay.token.collectAsStateWithLifecycle()
     LaunchedEffect(requestPay) { requestPay.routes.collect { route -> navigator.navigate(route) } }
+    // A tip DM's Pay Another Way leaves its draft in the composer (R31).
+    LaunchedEffect(requestPay) {
+        requestPay.drafts.collect { text -> viewModel.dispatchEvent(ChatViewModel.Event.PrefillComposer(text)) }
+    }
     LaunchedEffect(requestPay) {
         requestPay.verifications.collect { route ->
             navigator.navigateForResult<VerificationResult>(route) { result ->

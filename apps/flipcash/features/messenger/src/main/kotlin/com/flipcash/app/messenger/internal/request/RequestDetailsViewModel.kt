@@ -168,8 +168,15 @@ internal class RequestDetailsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** The chat's members by id, for the creator's and each share's name and avatar. */
-    val members: StateFlow<Map<ID, ChatMember>> = combine(_state, rosters.state) { s, all ->
-        all[s.chatId].orEmpty().associateBy { it.userId }
+    val members: StateFlow<Map<ID, ChatMember>> = _state.map { it.chatId }.distinctUntilChanged().flatMapLatest { id ->
+        if (id == null) {
+            flowOf(emptyMap())
+        } else {
+            // A tip DM has no roster: its counterpart comes from the chat's own members.
+            combine(rosters.state, chatCoordinator.observeMembers(id)) { all, held ->
+                chatMembersById(all[id], held)
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     val token: StateFlow<Token?> get() = payFlow.token

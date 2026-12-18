@@ -204,6 +204,7 @@ class CollectionTopUpFlowTest {
     private fun flow(
         topUp: CollectionTopUp = CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks()),
         fundingInputs: (Fiat, Token) -> CollectionFundingInputs? = { _, _ -> null },
+        composeDraft: (String) -> Unit = {},
     ): RequestPayFlow {
         val scope = CoroutineScope(Dispatchers.Unconfined).also(scopes::add)
         return RequestPayFlow(
@@ -224,6 +225,7 @@ class CollectionTopUpFlowTest {
             payRetryInterval = Duration.ZERO,
             accessKeyBackup = accessKeyBackup,
             fundingInputs = fundingInputs,
+            composeDraft = composeDraft,
         ).also { f -> scope.launch { f.token.collect {} } }
     }
 
@@ -2043,6 +2045,19 @@ class CollectionTopUpFlowTest {
         assertFalse(offered(isDm = false, chatId = null))
         // A DM drafts in its own chat, which needs only the fixed amount.
         assertTrue(offered(isDm = true, chatId = null))
+    }
+
+    // R31: Pay Another Way on a tip DM's tray leaves the draft in the chat's composer.
+    @Test
+    fun `a DM request's Pay Another Way hands its draft to the composer`() {
+        useCase("s8-short-over-min")
+        trayRequest(isDm = true)
+        val drafts = mutableListOf<String>()
+        val f = openTray(flow(composeDraft = { drafts += it }))
+        f.payAnotherWayFromTray("Sam")
+        assertEquals(1, drafts.size)
+        assertTrue(drafts.single().startsWith("Hey, can I send you the"), drafts.single())
+        assertFalse(f.state.value.open)
     }
 
     @Test
