@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -428,15 +430,27 @@ internal fun JoinedGroupActions(
     }
 }
 
+internal val stackPersonProfileActions: Boolean
+    @Composable get() = LocalDensity.current.fontScale >= 1.5f
+
 @Composable
-internal fun ProfileActionRow(content: @Composable () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 36.dp),
-        horizontalArrangement = Arrangement.spacedBy(ActionColumnGap, Alignment.CenterHorizontally),
-    ) {
-        content()
+internal fun ProfileActionRow(stacked: Boolean = false, content: @Composable () -> Unit) {
+    val modifier = Modifier.fillMaxWidth().padding(top = 36.dp)
+    if (stacked) {
+        Column(
+            modifier = modifier.padding(horizontal = ActionColumnGap),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(ActionColumnGap),
+        ) {
+            content()
+        }
+    } else {
+        Row(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(ActionColumnGap, Alignment.CenterHorizontally),
+        ) {
+            content()
+        }
     }
 }
 
@@ -505,9 +519,10 @@ internal fun JoinedActionColumn(
         animationSpec = if (reduced) snap() else tween(MuteFadeMillis),
         label = "actionTint",
     )
+    val stacked = wrapLabel && stackPersonProfileActions
+    val column = if (stacked) Modifier.widthIn(min = ActionColumnWidth) else Modifier.width(ActionColumnWidth)
     Column(
-        modifier = Modifier
-            .width(ActionColumnWidth)
+        modifier = column
             .alpha(if (visible) 1f else 0f)
             .then(
                 if (visible) {
@@ -545,17 +560,20 @@ internal fun JoinedActionColumn(
         }
         Spacer(Modifier.height(8.dp))
         val labelStyle = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.Medium)
-        // Group Info keeps its single line. Beside Share, let long deadlines wrap within
-        // the column and half the gap on each side, even at the largest font scale.
+        // Beside Share, a deadline gets half the gap on each side. Above Share it can
+        // wrap across the available width without splitting a weekday into fragments.
+        val labelModifier = when {
+            stacked -> Modifier
+            wrapLabel -> Modifier.requiredWidth(ActionColumnWidth + ActionColumnGap)
+            else -> Modifier.requiredWidth(ActionLabelWidth)
+        }
         Crossfade(
             targetState = label to amber,
             animationSpec = if (reduced) snap() else tween(MuteFadeMillis),
             label = "actionLabel",
         ) { (text, warm) ->
             Text(
-                modifier = Modifier
-                    .requiredWidth(if (wrapLabel) ActionColumnWidth + ActionColumnGap else ActionLabelWidth)
-                    .clearAndSetSemantics { },
+                modifier = labelModifier.clearAndSetSemantics { },
                 text = text,
                 style = labelStyle,
                 color = if (warm) CodeTheme.colors.warning else CodeTheme.colors.textMain,

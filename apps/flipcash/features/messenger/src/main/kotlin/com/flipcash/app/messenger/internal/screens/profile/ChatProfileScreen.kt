@@ -277,7 +277,7 @@ internal fun PersonProfileActions(
     onUnmute: (ChatId) -> Unit,
     onShare: () -> Unit,
 ) {
-    ProfileActionRow {
+    ProfileActionRow(stacked = stackPersonProfileActions) {
         state.muteChatId?.let { chatId ->
             ProfileMuteAction(
                 viewerState = state.viewerState,
