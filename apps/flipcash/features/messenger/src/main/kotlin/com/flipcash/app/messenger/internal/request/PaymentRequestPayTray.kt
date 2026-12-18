@@ -1,10 +1,15 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.app.tokens.CollectionFundingFormatter
 import com.flipcash.app.tokens.CollectionFundingLine
+import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.CollectionFundingSlot
+import com.flipcash.app.tokens.FundingBalance
+import com.flipcash.features.messenger.R
+import com.getcode.util.resources.ResourceHelper
 
 // The Pay tray's state, opened from a collection ticket in a group or a tip DM. Mirrors iOS
-// `PaymentRequestPayTray.swift`. Types only: the Pay tray slice builds the content and the tray.
+// `PaymentRequestPayTray.swift`.
 
 /**
  * A page of the one Pay tray, for a group collection or a tip-DM request. Every next step is a page
@@ -124,3 +129,177 @@ internal data class PaymentRequestPayTrayContent(
     val currencies: List<PaymentRequestPayCurrencyRow>,
     val slot: PaymentRequestPayTraySlot,
 )
+
+/** "Pay Sam". */
+internal fun payTrayTitle(payee: String, resources: ResourceHelper): String =
+    resources.getString(R.string.title_payTray, payee)
+
+/** The note's text: "For lift tickets", "You’re $7.90 short" or "Over today’s limit". */
+internal fun PaymentRequestPayTrayNote.text(resources: ResourceHelper): String = when (this) {
+    is PaymentRequestPayTrayNote.Title -> resources.getString(R.string.label_payTrayFor, title)
+    is PaymentRequestPayTrayNote.Short -> short
+    PaymentRequestPayTrayNote.OverLimit -> resources.getString(R.string.label_payTrayOverLimit)
+}
+
+/**
+ * The Pay page for a payment to [payee] of [amount]. Mirrors iOS `PaymentRequestPayTrayContent.make`.
+ *
+ * @param payee the requester's first name, as "Sam".
+ * @param amount the request's amount, two decimals.
+ * @param title the request's title as typed; null or empty for a DM or an untitled request.
+ * @param funding the plan and the inputs it was made from; null while it loads, and for a payment
+ *   the planner doesn't fund.
+ * @param offersRail whether Google Pay can add money here.
+ * @param isOverLimit whether the payment is over today's send limit before any swipe.
+ */
+internal fun payTrayContent(
+    payee: String,
+    amount: String,
+    title: String?,
+    funding: PaymentRequestPayFunding?,
+    offersRail: Boolean,
+    isOverLimit: Boolean,
+    resources: ResourceHelper,
+): PaymentRequestPayTrayContent {
+    val titleNote = title?.takeIf { it.isNotEmpty() }?.let(PaymentRequestPayTrayNote::Title)
+    val pill = funding?.takeIf { it.showsPill }?.let { it.nameOf(it.plan.payingCurrency) }
+    val currencies = if (pill == null) emptyList() else funding.currencyRows
+
+    fun content(note: PaymentRequestPayTrayNote?, line: CollectionFundingLine?, slot: PaymentRequestPayTraySlot) =
+        PaymentRequestPayTrayContent(
+            title = payTrayTitle(payee, resources),
+            amount = amount,
+            note = note,
+            pill = pill,
+            funding = line,
+            currencies = currencies,
+            slot = slot,
+        )
+
+    if (isOverLimit) return content(PaymentRequestPayTrayNote.OverLimit, null, PaymentRequestPayTraySlot.PayAnotherWay)
+    if (funding == null) return content(titleNote, null, PaymentRequestPayTraySlot.SwipeToPay)
+    val line = funding.line
+    if (funding.plan.topUpMicros > 0 && !offersRail) {
+        return content(
+            note = line.shortBy?.let(PaymentRequestPayTrayNote::Short) ?: titleNote,
+            line = null,
+            slot = PaymentRequestPayTraySlot.AddMoney,
+        )
+    }
+    return content(titleNote, line.takeIf { it.lines.isNotEmpty() }, PaymentRequestPayTraySlot.from(line.slot))
+}
+
+/**
+ * A collection's funding plan with the exact inputs it was made from: the balances, the rail's
+ * minimum and each currency's name. The funding line and the currency menu read these, so "Uses all
+ * your", ", the minimum" and the names agree with the plan. Mirrors iOS `PaymentRequestPayFunding`.
+ *
+ * @param amountMicros the collection's amount, the one [plan] was made for.
+ * @param dollarsId the id of the Dollars currency.
+ */
+internal class PaymentRequestPayFunding(
+    val plan: CollectionFundingPlan,
+    val amountMicros: Long,
+    val balances: List<FundingBalance>,
+    val minimumTopUpMicros: Long,
+    val dollarsId: String,
+    val nameOf: (String) -> String,
+    val formatter: CollectionFundingFormatter,
+) {
+    /** The funding line under the amount. */
+    val line: CollectionFundingLine by lazy {
+        formatter.fundingLine(plan, amountMicros, balances, minimumTopUpMicros, nameOf)
+    }
+
+    /** Whether the pill shows: the viewer holds a currency other than Dollars, or pays in one. */
+    val showsPill: Boolean
+        get() = plan.payingCurrency != dollarsId || balances.any { it.id != dollarsId && it.fiatMicros > 0 }
+
+    /**
+     * The currency menu's rows: Dollars, then each balance held, then the paying currency if it's
+     * none of those, in the balances' order. The selected row's cost is read from [plan] itself, so
+     * it agrees with the funding line and the slot; a currency no plan can be made in has no cost.
+     */
+    val currencyRows: List<PaymentRequestPayCurrencyRow> by lazy {
+        val ids = mutableListOf(dollarsId)
+        for (balance in balances) {
+            if (balance.fiatMicros > 0 && balance.id !in ids) ids += balance.id
+        }
+        if (plan.payingCurrency !in ids) ids += plan.payingCurrency
+        val held = balances.groupBy { it.id }.mapValues { (_, same) -> same.first().fiatMicros }
+        ids.map { id ->
+            PaymentRequestPayCurrencyRow(
+                id = id,
+                name = nameOf(id),
+                balance = formatter.amount(held[id] ?: 0L),
+                cost = cost(id),
+                isSelected = id == plan.payingCurrency,
+            )
+        }
+    }
+
+    private fun cost(id: String): String? {
+        if (id == plan.payingCurrency) return formatter.menuCost(plan)
+        return runCatching {
+            formatter.menuCosts(listOf(id), amountMicros, minimumTopUpMicros, dollarsId, balances)[id]
+        }.getOrNull()
+    }
+
+    /**
+     * The swipe's spoken label: "Pay Sam 90 dollars in Dollars, plus about 51 cents in fees." The
+     * fee clause reads the fee as the funding line does, and is left out when it costs nothing.
+     */
+    fun swipeLabel(payee: String, resources: ResourceHelper): String {
+        val pays = formatter.spoken(amountMicros)
+        val name = nameOf(plan.payingCurrency)
+        val fee = formatter.spokenConversionFee(plan.totalFeeMicros)
+            ?: return resources.getString(R.string.cd_payTraySwipe, payee, pays, name)
+        return resources.getString(R.string.cd_payTraySwipeWithFee, payee, pays, name, fee)
+    }
+
+    /** The pay button's hint: "Adds 7 dollars 90 cents, then pays Sam 90 dollars." */
+    fun payButtonHint(payee: String, resources: ResourceHelper): String =
+        resources.getString(
+            R.string.cd_payTrayPayButtonHint,
+            formatter.spoken(plan.topUpMicros),
+            payee,
+            formatter.spoken(amountMicros),
+        )
+}
+
+/**
+ * The page the payment's state puts over the tray's own path, or null to show the path's page.
+ * Paid wins over a running payment, which wins over a top-up still on its way, which wins over a
+ * payment that failed after its top-up landed.
+ *
+ * @param topUpStillOnItsWay the added amount, as "$5.00", when it hasn't arrived.
+ * @param topUpSafe the added amount, when it arrived but the payment after it was refused.
+ * @param dollarsName the name of the balance a top-up lands in.
+ */
+internal fun payTrayPhase(
+    isPaid: Boolean,
+    isRunning: Boolean,
+    topUpStillOnItsWay: String?,
+    topUpSafe: String?,
+    dollarsName: String,
+): PaymentRequestPayTrayPage? = when {
+    isPaid -> PaymentRequestPayTrayPage.Paid
+    isRunning -> PaymentRequestPayTrayPage.Finishing
+    topUpStillOnItsWay != null -> PaymentRequestPayTrayPage.TopUpPending(topUpStillOnItsWay)
+    topUpSafe != null -> PaymentRequestPayTrayPage.Retry(topUpSafe, dollarsName)
+    else -> null
+}
+
+/**
+ * Whether this page holds the tray open: "Paying Sam" and "Paid" show no X and can't be swiped
+ * away, from the ring's first frame until the tray closes into the ticket.
+ */
+internal val PaymentRequestPayTrayPage.holdsTray: Boolean
+    get() = this == PaymentRequestPayTrayPage.Finishing || this == PaymentRequestPayTrayPage.Paid
+
+/** What TalkBack announces as this page arrives: "Paying Sam", then "Paid. Payment sent." */
+internal fun PaymentRequestPayTrayPage.announcement(payee: String, resources: ResourceHelper): String? = when (this) {
+    PaymentRequestPayTrayPage.Finishing -> resources.getString(R.string.title_payTrayPaying, payee)
+    PaymentRequestPayTrayPage.Paid -> resources.getString(R.string.announce_payTrayPaid)
+    else -> null
+}

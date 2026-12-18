@@ -2415,16 +2415,12 @@
     <!-- A top-up of exactly the least the rail adds. %1$s is how it is paid ("Google Pay"), %2$s the top-up, e.g. "Google Pay adds $5.00, the minimum". -->
     <string name="label_collectionFundingRailAddsMinimum">%1$s adds %2$s, the minimum</string>
     <!-- The funding line and short note as the screen reader says them (collection_funding.json display.funding_spoken and display.short_spoken). US dollar amounts are spelled out; another currency is read as shown. -->
-    <!-- %1$s is a whole number of dollars, grouped ("1,250"). -->
-    <plurals name="label_collectionSpokenDollars">
-        <item quantity="one">%1$s dollar</item>
-        <item quantity="other">%1$s dollars</item>
-    </plurals>
-    <!-- %1$s is a number of cents. -->
-    <plurals name="label_collectionSpokenCents">
-        <item quantity="one">%1$s cent</item>
-        <item quantity="other">%1$s cents</item>
-    </plurals>
+    <!-- Chosen by whether the count is exactly 1, not by the locale's plural rules: a Russian "21" is "one" there but "21 dollars" here. %1$s is a whole number of dollars, grouped ("1,250"). -->
+    <string name="label_collectionSpokenOneDollar">%1$s dollar</string>
+    <string name="label_collectionSpokenDollars">%1$s dollars</string>
+    <!-- Chosen as the dollars are. %1$s is a number of cents. -->
+    <string name="label_collectionSpokenOneCent">%1$s cent</string>
+    <string name="label_collectionSpokenCents">%1$s cents</string>
     <!-- A rounded fee. %1$s is the spoken fee, e.g. "about 2 cents". -->
     <string name="label_collectionSpokenAbout">about %1$s</string>
     <!-- A fee under half the minor unit. %1$s is one minor unit spoken, e.g. "less than 1 cent". -->
@@ -2458,6 +2454,46 @@
     <!-- A top-up's Dollars haven't shown yet. It is kept, so trying again waits on it and orders nothing. No frame draws this state. -->
     <string name="error_title_collectionTopUpPending">Money Still on Its Way</string>
     <string name="error_description_collectionTopUpPending">The money you added hasn\'t arrived yet. Try again shortly and you won\'t be charged again.</string>
+
+    <!-- The one Pay tray for a group collection or a tip-DM request (Android nodes 16439:19300 to 16439:19516). %1$s is the requester's first name, e.g. "Pay Sam". -->
+    <string name="title_payTray">Pay %1$s</string>
+    <!-- The Pay page's note. %1$s is the request's title as typed, e.g. "For lift tickets". -->
+    <string name="label_payTrayFor">For %1$s</string>
+    <!-- The red note when the payment would pass today's send limit (node 16439:19478). -->
+    <string name="label_payTrayOverLimit">Over today’s limit</string>
+    <!-- The currency menu's header (node 16439:19326). %1$s is the requester's first name. -->
+    <string name="title_payTrayCurrencyMenu">Pay %1$s In</string>
+    <!-- A currency menu row's second line. %1$s is the balance held, %2$s what paying in it costs, e.g. "$82.10 · no fee". -->
+    <string name="label_payTrayCurrencyDetail">%1$s · %2$s</string>
+    <!-- The screen reader's name for the funding line, which opens Payment Details. -->
+    <string name="cd_payTrayPaymentDetails">Payment details</string>
+    <!-- The swipe's spoken label. %1$s is the requester's first name, %2$s the amount spoken, %3$s the paying currency's name, e.g. "Pay Sam 90 dollars in Dollars." -->
+    <string name="cd_payTraySwipe">Pay %1$s %2$s in %3$s.</string>
+    <!-- The swipe's spoken label with a conversion fee. %4$s is the fee spoken, e.g. "about 51 cents". -->
+    <string name="cd_payTraySwipeWithFee">Pay %1$s %2$s in %3$s, plus %4$s in fees.</string>
+    <!-- The pay button's spoken hint. %1$s is the top-up spoken, %2$s the requester's first name, %3$s the amount spoken, e.g. "Adds 7 dollars 90 cents, then pays Sam 90 dollars." -->
+    <string name="cd_payTrayPayButtonHint">Adds %1$s, then pays %2$s %3$s.</string>
+    <!-- Add Money (node 16439:19419). %1$s is the shortfall, %2$s the requester's first name, e.g. "You need $7.90 more to pay Sam." -->
+    <string name="title_payTrayAddMoney">Add Money</string>
+    <string name="label_payTrayNeedMore">You need %1$s more to pay %2$s.</string>
+    <!-- %1$s is the requester's first name, e.g. "Pay Sam Another Way". -->
+    <string name="action_payTrayAnotherWay">Pay %1$s Another Way</string>
+    <string name="label_payTrayAnotherWaySubtitle">Message %1$s privately to arrange it</string>
+    <!-- The ring while the payment runs (node 16439:19511). Also announced as it starts. -->
+    <string name="title_payTrayPaying">Paying %1$s</string>
+    <string name="subtitle_payTrayPaying">Usually a few seconds</string>
+    <!-- Success (node 16439:19516), held before the tray closes. -->
+    <string name="title_payTrayPaid">Paid</string>
+    <string name="subtitle_payTrayPaid">Payment sent</string>
+    <string name="announce_payTrayPaid">Paid. Payment sent.</string>
+    <!-- Added money hasn't arrived (node 16439:19464). %1$s is the top-up, e.g. "Your $5.00 is still on its way". -->
+    <string name="title_payTrayTopUpPending">Your %1$s is still on its way</string>
+    <string name="subtitle_payTrayTopUpPending">You won’t be charged again.</string>
+    <!-- The top-up landed but the payment failed (node 16439:19471). %1$s is the top-up, %2$s the balance it sits in ("Dollars"), %3$s the requester's first name. -->
+    <string name="title_payTrayRetry">Your %1$s is safe in your %2$s</string>
+    <string name="subtitle_payTrayRetry">%1$s wasn’t paid. Swipe to try again.</string>
+    <!-- Payment Details' first section (node 16439:19337). %1$s is the requester's first name, e.g. "Sam Gets". -->
+    <string name="label_payTrayGets">%1$s Gets</string>
 
     <!-- The blocking Access Key backup prompt -->
     <string name="title_accessKeyBackupPrompt">Save Your Access Key</string>
