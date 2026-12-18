@@ -570,7 +570,9 @@ internal class RequestPayFlow(
     fun tryAgain() {
         if (!_state.value.tray) return
         clearTrayNotices()
-        addAndPay(checkGates = true)
+        // The page promised no second charge: with no top-up kept any more, this pays from the
+        // balances or leaves the Pay page to say what's short.
+        addAndPay(checkGates = true, mayOrder = false)
     }
 
     /** The tray's Add Money page's Deposit USDC: the tray closes, then the deposit screen opens. */
@@ -757,7 +759,8 @@ internal class RequestPayFlow(
      * Dollars are bought that couldn't then be sent. [checkGates] false is "Continue Anyway".
      * [token] is the currency to pay in, when the caller has it; otherwise the sheet's.
      */
-    private fun addAndPay(checkGates: Boolean, token: Token? = null) {
+    /** [mayOrder] false resumes a kept top-up or pays from the balances, but never orders one. */
+    private fun addAndPay(checkGates: Boolean, token: Token? = null, mayOrder: Boolean = true) {
         val pending = ready ?: return
         val owner = userManager.accountCluster ?: return
         if (!_state.value.funding || !_state.value.progress.isIdle) return
@@ -786,6 +789,10 @@ internal class RequestPayFlow(
                 }
                 if (plan.payableWithoutTopUp) {
                     pay(found, token, owner)
+                    return@exclusive
+                }
+                if (!mayOrder) {
+                    _state.update { it.copy(progress = LoadingSuccessState(), finishing = false) }
                     return@exclusive
                 }
                 when (val choice = paymentMethodFor(found, token)) {

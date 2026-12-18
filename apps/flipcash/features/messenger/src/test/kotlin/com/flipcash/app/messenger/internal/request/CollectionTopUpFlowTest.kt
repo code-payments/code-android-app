@@ -11,6 +11,7 @@ import com.flipcash.app.tokens.planCollectionFunding
 import com.flipcash.features.messenger.R
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingError
+import com.flipcash.shared.payments.request.CollectionFundingInputs
 import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.flipcash.shared.payments.request.CollectionTopUp
 import com.flipcash.shared.payments.request.CollectionTopUpBlocked
@@ -34,6 +35,7 @@ import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
 import com.getcode.util.resources.ResourceHelper
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -194,7 +196,10 @@ class CollectionTopUpFlowTest {
     )
 
     /** A pay flow on its own scope; a new [CollectionTopUp] and locks stand for a new process. */
-    private fun flow(topUp: CollectionTopUp = CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks())): RequestPayFlow {
+    private fun flow(
+        topUp: CollectionTopUp = CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks()),
+        fundingInputs: (Fiat, Token) -> CollectionFundingInputs? = { _, _ -> null },
+    ): RequestPayFlow {
         val scope = CoroutineScope(Dispatchers.Unconfined).also(scopes::add)
         return RequestPayFlow(
             scope = scope,
@@ -213,6 +218,7 @@ class CollectionTopUpFlowTest {
             onPaid = { paid++ },
             payRetryInterval = Duration.ZERO,
             accessKeyBackup = accessKeyBackup,
+            fundingInputs = fundingInputs,
         ).also { f -> scope.launch { f.token.collect {} } }
     }
 
@@ -1802,6 +1808,104 @@ class CollectionTopUpFlowTest {
         assertNull(f.state.value.paymentMethod)
         assertTrue(f.state.value.open)
         assertTrue(rail.orders.isEmpty())
+    }
+
+    @Test
+    fun `the tray's swipe on a covered collection pays once and orders nothing`() {
+        useCase("s3-sufficient-dollars")
+        val f = openTray()
+
+        f.confirm()
+
+        assertEquals(1, paid)
+        assertTrue(rail.orders.isEmpty())
+        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any()) }
+    }
+
+    /** Details and the chat each own a flow: a swipe in the second refetches and finds it paid. */
+    @Test
+    fun `a second flow's swipe after the first paid pays nothing`() {
+        useCase("s3-sufficient-dollars")
+        val topUp = CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks())
+        val chat = openTray(flow(topUp))
+        val details = openTray(flow(topUp))
+
+        chat.confirm()
+        details.confirm()
+
+        assertEquals(1, paid)
+        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a swipe from the retry page pays from the landed Dollars without a second order`() {
+        useCase("s8-short-over-min")
+        var refusals = FAILS_EVERY_ATTEMPT
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            if (refusals-- > 0) Result.failure(SubmitIntentError.Denied(listOf("denied"))) else Result.success(Unit)
+        }
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpSafe)
+
+        f.confirm()
+
+        assertEquals(1, paid)
+        assertEquals(listOf(1204L), rail.orders)
+        assertNull(f.state.value.topUpSafe)
+    }
+
+    /** "You won't be charged again": with the kept top-up gone, Try Again never orders another. */
+    @Test
+    fun `Try Again with no kept top-up and still short orders nothing`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpPending)
+        store.topUps.clear()
+
+        f.tryAgain()
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertEquals(0, paid)
+        assertTrue(f.state.value.progress.isIdle)
+        assertNull(f.state.value.topUpPending)
+    }
+
+    @Test
+    fun `a tray opened with a kept top-up resumes it and orders nothing new`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        openTray().onAddAndPay()
+        assertEquals(1, store.topUps.size)
+
+        rail.deliveryResult = TopUpDelivery.Delivered
+        openTray(flow(CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks())))
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertEquals(1, paid)
+    }
+
+    @Test
+    fun `the tray's funding is drawn from the planner's inputs`() {
+        useCase("s8-short-over-min")
+        val inputs = CollectionFundingInputs(
+            balances = listOf(FundingBalance(Mint.usdf.base58(), dollarsMicros, 0)),
+            minimumTopUpMicros = input.getLong("min_top_up_micros"),
+        )
+        val f = flow(fundingInputs = { _, _ -> inputs })
+        val seen = mutableListOf<PaymentRequestPayFunding?>()
+        scopes.last().launch { f.payFunding.collect { seen += it } }
+
+        openTray(f)
+
+        val funding = assertNotNull(seen.lastOrNull())
+        assertEquals(input.getLong("amount_micros"), funding.amountMicros)
+        assertEquals(inputs.balances, funding.balances)
+
+        f.dismiss()
+        assertNull(seen.last())
     }
 
     @Test
