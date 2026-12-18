@@ -109,6 +109,7 @@ import com.flipcash.shared.chat.ui.ChatAnimations
 import com.flipcash.shared.chat.ui.ChatMenuColumn
 import com.flipcash.shared.chat.ui.ChatMenuDefaults
 import com.flipcash.shared.chat.ui.ChatMenuRow
+import com.flipcash.shared.chat.ui.chatMenuBorder
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
@@ -149,7 +150,8 @@ fun AttachMenu(
         modifier = modifier
             .shadow(ChatMenuDefaults.Elevation, shape)
             .clip(shape)
-            .background(CodeTheme.colors.backgroundSecondary),
+            .background(CodeTheme.colors.backgroundSecondary)
+            .chatMenuBorder(),
     )
 }
 
@@ -764,6 +766,9 @@ private fun SurfaceContent(
                         drawRect(tint.copy(alpha = SolidTintAlpha * glass * camera))
                     }
                     drawRect(lerp(plusFill, panel, progress()), alpha = 1f - camera)
+                }
+                .chatMenuBorder(radius = { radius.value }) {
+                    if (showRows && frozen == null) rowsAlpha() else 0f
                 }
                 .testTag("attach_menu")
                 .then(if (menuShown) Modifier.semantics {

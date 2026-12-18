@@ -23,10 +23,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.FlipcashIcon
@@ -53,6 +58,30 @@ object ChatMenuDefaults {
     fun rowsAlpha(progress: Float): Float {
         val fadeStart = 0.6f
         return ((progress - fadeStart) / (1f - fadeStart)).coerceIn(0f, 1f)
+    }
+}
+
+/** Follow the moving clip at draw time, after the button glyph has faded out. */
+@Composable
+fun Modifier.chatMenuBorder(
+    radius: Density.() -> Float = { ChatMenuDefaults.Corner.toPx() },
+    alpha: () -> Float = { 1f },
+): Modifier {
+    if (!CodeTheme.colors.isDark) return this
+    val color = CodeTheme.colors.rowSeparator
+    val width = CodeTheme.dimens.border
+    return drawBehind {
+        val opacity = alpha()
+        if (opacity <= 0f) return@drawBehind
+        val stroke = width.toPx()
+        inset(stroke / 2f) {
+            drawRoundRect(
+                color = color,
+                cornerRadius = CornerRadius((radius() - stroke / 2f).coerceAtLeast(0f)),
+                style = Stroke(stroke),
+                alpha = opacity,
+            )
+        }
     }
 }
 

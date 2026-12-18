@@ -129,6 +129,25 @@ class MoneyMenuTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun darkBorderAppearsOnTheMenuButNotTheCashButton() {
+        compose.mainClock.autoAdvance = false
+        show(dark = true)
+        fun edgeContrast(): Float {
+            val bounds = panel
+            val pixels = compose.onRoot().captureToImage().toPixelMap()
+            val x = bounds.center.x.toInt()
+            val y = bounds.top.toInt()
+            return pixels[x, y].red - pixels[x, y + 3].red
+        }
+        assertEquals(button, panel)
+        assertEquals(0f, edgeContrast())
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(expanded, panel)
+        assertTrue(edgeContrast() > 0f)
+    }
+
+    @Test
     fun lightMenuCoversCashAndOffersRequestFirst() {
         show()
         assertEquals(expanded, panel)

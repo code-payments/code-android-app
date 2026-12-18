@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -60,6 +61,7 @@ import com.flipcash.shared.chat.ui.ChatAnimations
 import com.flipcash.shared.chat.ui.ChatMenuColumn
 import com.flipcash.shared.chat.ui.ChatMenuDefaults
 import com.flipcash.shared.chat.ui.ChatMenuRow
+import com.flipcash.shared.chat.ui.chatMenuBorder
 import com.flipcash.shared.chat.ui.media.rememberReducedMotion
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.accentRoles
@@ -134,6 +136,9 @@ internal fun MoneyMenuOverlay(
     val statusBars = WindowInsets.statusBars
     val accent = CodeTheme.accentRoles
     val panel = CodeTheme.colors.backgroundSecondary
+    val cornerRadius: Density.() -> Float = {
+        lerp(minOf(anchor.width, anchor.height) / 2f, ChatMenuDefaults.Corner.toPx(), progress())
+    }
     val density = LocalDensity.current
     val title = stringResource(CoreR.string.action_sendCash)
     Box(
@@ -153,14 +158,13 @@ internal fun MoneyMenuOverlay(
                 }
             }
             .graphicsLayer {
-                val p = progress()
-                val radius = lerp(minOf(anchor.width, anchor.height) / 2f, ChatMenuDefaults.Corner.toPx(), p)
-                shape = RoundedCornerShape(CornerSize(radius))
+                shape = RoundedCornerShape(CornerSize(cornerRadius()))
                 clip = true
-                shadowElevation = ChatMenuDefaults.Elevation.toPx() * p
+                shadowElevation = ChatMenuDefaults.Elevation.toPx() * progress()
                 alpha = opacity.value
             }
             .drawBehind { drawRect(lerp(accent.container, panel, progress())) }
+            .chatMenuBorder(cornerRadius, rowsAlpha)
             .testTag("money_menu")
             .then(if (isOpen) Modifier.semantics {
                 isTraversalGroup = true
@@ -238,7 +242,9 @@ private fun MoneyMenuRows(
 private fun MoneyMenuPreview() {
     FlipcashTheme(darkTheme = isSystemInDarkTheme()) {
         val shape = RoundedCornerShape(ChatMenuDefaults.Corner)
-        val card = Modifier.shadow(ChatMenuDefaults.Elevation, shape).background(CodeTheme.colors.backgroundSecondary)
+        val card = Modifier.shadow(ChatMenuDefaults.Elevation, shape)
+            .background(CodeTheme.colors.backgroundSecondary)
+            .chatMenuBorder()
         Column {
             MoneyMenuRows(canSend = true, modifier = card) {}
             MoneyMenuRows(canSend = false, modifier = card) {}

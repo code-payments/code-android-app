@@ -53,12 +53,12 @@ class AttachMenuTest {
     private val picks = mutableListOf<AttachRow>()
     private var gone = false
 
-    private fun showSurface() {
+    private fun showSurface(dark: Boolean = false) {
         compose.mainClock.autoAdvance = false
         var plus: LayoutCoordinates? = null
         var chip: LayoutCoordinates? = null
         compose.setContent {
-            FlipcashTheme(darkTheme = false) {
+            FlipcashTheme(darkTheme = dark) {
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.offset(40.dp, 520.dp).size(30.dp).onGloballyPositioned { plus = it })
                     Box(Modifier.offset(88.dp, 440.dp).size(55.dp).onGloballyPositioned { chip = it })
@@ -91,6 +91,18 @@ class AttachMenuTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun darkMenuHasALighterEdgeThanItsFill() {
+        showSurface(dark = true)
+        compose.mainClock.advanceTimeBy(600)
+        val panel = compose.onNodeWithTag("attach_menu").fetchSemanticsNode().boundsInRoot
+        val bitmap = surfaceBitmap()
+        val x = panel.center.x.toInt()
+        val y = panel.top.toInt()
+        assertTrue(Color.red(bitmap.getPixel(x, y)) > Color.red(bitmap.getPixel(x, y + 3)))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun openingAndClosingKeepTheGlyphFixedAndBothRowsInsideTheClip() {
         showSurface()
         fun frames() = List(36) {
@@ -99,6 +111,9 @@ class AttachMenuTest {
                 .singleOrNull()?.boundsInRoot ?: return@List null
             if (it == 5 || it == 35) {
                 val bitmap = surfaceBitmap()
+                val x = panel.center.x.toInt()
+                val y = panel.top.toInt()
+                assertEquals(bitmap.getPixel(x, y + 3), bitmap.getPixel(x, y), "Light menu has an outline")
                 assertEquals(255, Color.alpha(bitmap.getPixel(panel.center.x.toInt(), panel.center.y.toInt())))
                 assertEquals(0, Color.alpha(bitmap.getPixel(32, 100)))
             }
