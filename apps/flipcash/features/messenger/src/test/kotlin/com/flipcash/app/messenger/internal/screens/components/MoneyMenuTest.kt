@@ -1,6 +1,7 @@
 package com.flipcash.app.messenger.internal.screens.components
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicTextField
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -39,11 +42,13 @@ import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.chatNothingOnTop
 import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.services.models.chat.ChatId
+import com.getcode.theme.CodeTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -74,7 +79,7 @@ class MoneyMenuTest {
     ) {
         compose.setContent {
             FlipcashTheme(darkTheme = dark) {
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
                     if (typing) {
                         val focus = remember { FocusRequester() }
                         BasicTextField("", {}, Modifier.focusRequester(focus).testTag("input"))
@@ -101,6 +106,26 @@ class MoneyMenuTest {
                 }
             }
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun outsideTapDismissesWithoutDimmingTheChatDuringEitherTransition() {
+        compose.mainClock.autoAdvance = false
+        show()
+        fun outsidePixel() = compose.onRoot().captureToImage().toPixelMap()[32, 100]
+        val chat = outsidePixel()
+        compose.mainClock.advanceTimeBy(80)
+        assertEquals(chat, outsidePixel())
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(expanded, panel)
+        assertEquals(chat, outsidePixel())
+        compose.onRoot().performTouchInput { click(topLeft + center / 4f) }
+        compose.waitForIdle()
+        assertFalse(open)
+        compose.mainClock.advanceTimeUntil(500) { panel.width < expanded.width }
+        assertTrue(panel.width > button.width, "Expected a closing frame, got $panel")
+        assertEquals(chat, outsidePixel())
     }
 
     @Test

@@ -100,6 +100,9 @@ import com.getcode.ui.components.chat.ChatInputDefaults
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import com.flipcash.shared.chat.ui.ChatAnimations
@@ -590,6 +593,8 @@ private fun AttachSurfaceWindow(
                             fade.animateTo(if (opening) 1f else 0f, ChatAnimations.moneyMenuDropFade)
                         }
                     } else {
+                        // An immediate Camera pick cancels the menu's reduced-motion fade mid-frame.
+                        if (now == AttachPhase.Camera) fade.snapTo(1f)
                         launch { radius.animateTo(targetRadius, radiusSpec) }
                         rect.animateTo(targetRect, spec)
                     }
@@ -706,13 +711,17 @@ private fun SurfaceContent(
     // Match the real button over the tonal composer, while hiding it underneath during handoff.
     val plusFill = CodeTheme.colors.fillSubtle.compositeOver(ChatInputDefaults.TonalContainer)
     val panel = CodeTheme.colors.backgroundSecondary
-    val scrim = CodeTheme.colors.scrim.copy(alpha = ChatMenuDefaults.ScrimAlpha)
     val menuShown = phase == AttachPhase.Menu
+    val menuTitle = stringResource(R.string.description_chatAttachMenu)
     val cardShown = phase == AttachPhase.Camera || phase == AttachPhase.Landing
+    val cameraActive = phase == AttachPhase.Camera && frozen == null
     val progress = { geometry.progress(rect.value) }
     val menuAmount = { progress() * (1f - cardAlpha()) }
-    // Keep the camera cross-fade independent of the reversible button-to-menu morph.
-    val rowsPresence by layerAlpha(!cardShown)
+    // A direct dismissal shrinks the current content. Only Back from Camera brings the rows back.
+    var lastOpenPhase by remember { mutableStateOf(phase) }
+    SideEffect { if (phase != AttachPhase.Collapsed) lastOpenPhase = phase }
+    val showRows = menuShown || (phase == AttachPhase.Collapsed && lastOpenPhase == AttachPhase.Menu)
+    val rowsPresence by layerAlpha(showRows)
     val rowsAlpha = { ChatMenuDefaults.rowsAlpha(progress()) * rowsPresence }
     val rowsScale by animateFloatAsState(
         if (cardShown) 0.85f else 1f,
@@ -725,7 +734,6 @@ private fun SurfaceContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .drawBehind { drawRect(scrim, alpha = menuAmount() * fade.value) }
             // Outside the surface: close it, and keep the tap off the transcript behind.
             .pointerInput(Unit) { detectTapGestures { onDismiss() } },
     ) {
@@ -758,6 +766,10 @@ private fun SurfaceContent(
                     drawRect(lerp(plusFill, panel, progress()), alpha = 1f - camera)
                 }
                 .testTag("attach_menu")
+                .then(if (menuShown) Modifier.semantics {
+                    isTraversalGroup = true
+                    paneTitle = menuTitle
+                } else Modifier)
                 .pointerInput(Unit) { detectTapGestures { } },
         ) {
             if (hasCamera && cameraWarm) {
@@ -771,10 +783,10 @@ private fun SurfaceContent(
                             IntOffset((geometry.card.left - r.left).roundToInt(), (geometry.card.top - r.top).roundToInt())
                         }
                         .graphicsLayer { alpha = if (frozen == null) cardAlpha() else 0f }
-                        .then(if (cardShown) Modifier else Modifier.blockTouches()),
+                        .then(if (cameraActive) Modifier else Modifier.blockTouches().clearAndSetSemantics {}),
                 ) {
                     ChatCameraCard(
-                        active = cardShown,
+                        active = cameraActive,
                         onBack = onBack,
                         onShutter = onShutter,
                         onCaptured = onCaptured,
@@ -791,7 +803,7 @@ private fun SurfaceContent(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (rowsPresence > 0.01f || !cardShown) {
+            if (rowsPresence > 0.01f || showRows) {
                 AttachMenuRows(
                     rows = rows,
                     onRowClick = { if (menuShown && fade.value > 0f && rowsAlpha() >= 1f / 3f) onRowClick(it) },
@@ -832,18 +844,21 @@ private fun SurfaceContent(
                         .then(if (menuShown) Modifier else Modifier.blockTouches().clearAndSetSemantics {}),
                 )
             }
-            Box(
-                Modifier.align(Alignment.BottomStart)
-                    .size(with(density) { geometry.plus.width.toDp() }, with(density) { geometry.plus.height.toDp() })
-                    .graphicsLayer { alpha = ChatMenuDefaults.glyphAlpha(progress()) }
-                    .testTag("attach_menu_plus"),
-                contentAlignment = Alignment.Center,
-            ) {
-                FlipcashIcon(
-                    icon = CentralIcon.plusLarge,
-                    size = 22.dp,
-                    tint = CodeTheme.colors.textMain,
-                )
+            // A landing also shrinks past the glyph's fade threshold, but ends on a photo chip.
+            if (!cardShown) {
+                Box(
+                    Modifier.align(Alignment.BottomStart)
+                        .size(with(density) { geometry.plus.width.toDp() }, with(density) { geometry.plus.height.toDp() })
+                        .graphicsLayer { alpha = ChatMenuDefaults.glyphAlpha(progress()) }
+                        .testTag("attach_menu_plus"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FlipcashIcon(
+                        icon = CentralIcon.plusLarge,
+                        size = 22.dp,
+                        tint = CodeTheme.colors.textMain,
+                    )
+                }
             }
         }
     }

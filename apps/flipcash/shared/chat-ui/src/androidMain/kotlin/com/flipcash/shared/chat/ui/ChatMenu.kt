@@ -37,7 +37,6 @@ import kotlin.math.roundToInt
 object ChatMenuDefaults {
     val Corner = 16.dp
     val Elevation = 3.dp
-    const val ScrimAlpha = 0.33f
 
     // Keep the opacity transition even when the system animator duration scale is zero.
     object FadeDuration : MotionDurationScale {

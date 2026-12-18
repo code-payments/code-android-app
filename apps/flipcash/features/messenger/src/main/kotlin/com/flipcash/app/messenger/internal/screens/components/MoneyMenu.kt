@@ -117,10 +117,8 @@ internal fun MoneyMenuOverlay(
     }
     val progress = { expansion.value.coerceIn(0f, 1f) }
     val rowsAlpha = { ChatMenuDefaults.rowsAlpha(progress()) }
-    val scrim = CodeTheme.colors.scrim.copy(alpha = BACKDROP_DIM)
     Box(
         Modifier.fillMaxSize()
-            .drawBehind { drawRect(scrim, alpha = progress() * opacity.value) }
             .then(if (isOpen) Modifier.pointerInput(onDismiss) { detectTapGestures { onDismiss() } } else Modifier)
             .clearAndSetSemantics {},
     )
