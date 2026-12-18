@@ -156,6 +156,7 @@ internal fun PersonProfileScreen(
                     ProfileIdentityHeader(
                         title = title,
                         subtitle = participant.handle?.takeUnless { it == title },
+                        topPadding = 60.dp,
                     ) { modifier ->
                         ContactAvatar(
                             image = person?.profile?.profilePicture,

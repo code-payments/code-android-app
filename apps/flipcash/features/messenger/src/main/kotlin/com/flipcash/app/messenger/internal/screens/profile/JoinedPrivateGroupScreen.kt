@@ -355,12 +355,13 @@ internal fun JoinedGroupHeader(group: ChatSubject.Group) {
 internal fun ProfileIdentityHeader(
     title: String,
     subtitle: String?,
+    topPadding: Dp = 51.dp,
     avatar: @Composable (Modifier) -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 51.dp)
+            .padding(top = topPadding)
             .padding(horizontal = CodeTheme.dimens.inset),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

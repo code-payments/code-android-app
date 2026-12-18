@@ -80,8 +80,7 @@ internal fun ProfileMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        // Same surface as the chat's overflow menu, opened over the button that anchors it.
-        containerColor = CodeTheme.colors.brandLight,
+        containerColor = CodeTheme.colors.surfaceContainerHigh,
         shape = CodeTheme.shapes.extraLarge,
         offset = DpOffset(x = 0.dp, y = -anchorHeight),
     ) {
