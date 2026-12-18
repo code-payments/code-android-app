@@ -1,10 +1,12 @@
 package com.flipcash.app.messenger.internal.screens.profile
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Feedback
-import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -12,31 +14,20 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.flipcash.features.messenger.R
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.Modifier
-import com.flipcash.services.models.chat.ChatId
-import com.getcode.opencode.model.core.ID
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.extraLarge
-import androidx.compose.material.icons.outlined.MicOff
 
-/**
- * What a DM counterparty's profile can act on.
- *
- * Its own type rather than [ChatProfileViewModel.Event] because the rows do different kinds of
- * thing and answer to different places. Blocking is this screen's own business, while muting is
- * the conversation's, so naming the actions here lets one menu carry both and the screen route
- * each tap to whichever holds it.
- */
+/** The person menu includes moderation actions when opened from a group. */
 internal sealed interface ChatProfileAction {
     data object Block : ChatProfileAction
-    data object Mute : ChatProfileAction
+    data object Encryption : ChatProfileAction
     data object Report : ChatProfileAction
     data object Unblock : ChatProfileAction
 
@@ -54,13 +45,9 @@ internal val ChatProfileAction.isDestructive: Boolean
 internal val ChatProfileAction.isGroupScoped: Boolean
     get() = this == ChatProfileAction.Silence || this == ChatProfileAction.Remove
 
-/**
- * The row's string. Muting reads "Mute Notifications" whether or not the chat is muted, as on iOS;
- * the sheet it opens handles both muting and unmuting.
- */
 @androidx.annotation.StringRes
 internal fun ChatProfileAction.labelRes(): Int = when (this) {
-    ChatProfileAction.Mute -> R.string.title_muteChat
+    ChatProfileAction.Encryption -> R.string.title_encryption
     ChatProfileAction.Report -> R.string.title_report
     ChatProfileAction.Block -> R.string.title_block
     ChatProfileAction.Unblock -> R.string.action_unblock
@@ -68,9 +55,8 @@ internal fun ChatProfileAction.labelRes(): Int = when (this) {
     ChatProfileAction.Remove -> R.string.action_removeFromGroup
 }
 
-/** The row's glyph, matching iOS' `bell.slash`, `exclamationmark.bubble`, `nosign` and `checkmark.circle`. */
 internal fun ChatProfileAction.icon(): ImageVector = when (this) {
-    ChatProfileAction.Mute -> Icons.Outlined.NotificationsOff
+    ChatProfileAction.Encryption -> Icons.Filled.Lock
     ChatProfileAction.Report -> Icons.Outlined.Feedback
     ChatProfileAction.Block -> Icons.Outlined.Block
     ChatProfileAction.Unblock -> Icons.Outlined.CheckCircle
@@ -94,8 +80,7 @@ internal fun ProfileMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        // Same surface as the chat's overflow menu, opened over the button that anchors it.
-        containerColor = CodeTheme.colors.brandLight,
+        containerColor = CodeTheme.colors.surfaceContainerHigh,
         shape = CodeTheme.shapes.extraLarge,
         offset = DpOffset(x = 0.dp, y = -anchorHeight),
     ) {

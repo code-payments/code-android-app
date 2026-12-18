@@ -159,7 +159,7 @@ class MentionRoutingTest {
             ChatId(listOf(9)), "Test", creator, canSilence = true, canBan = true,
             roster = roster, isPrivate = isPrivate, rosterFailed = failed,
         )
-        fun items(g: ProfileGroup) = profileMenuItems(isBlocked = false, hasDm = false, userId = member, group = g)
+        fun items(g: ProfileGroup) = profileMenuItems(isBlocked = false, hasEncryptedDm = false, userId = member, group = g)
         val both = setOf(ChatProfileAction.Silence, ChatProfileAction.Remove)
 
         // Confirmed: enabled.
