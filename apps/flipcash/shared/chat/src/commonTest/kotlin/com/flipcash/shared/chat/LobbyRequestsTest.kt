@@ -295,4 +295,25 @@ class LobbyRequestsTest {
         assertEquals(mapOf(aa to enteredAt), requests.observe().first())
         assertTrue(analytics.events.isEmpty())
     }
+
+    @Test
+    fun `clearAll drops awaitingFeedAdmission and inviteJoinsInFlight across account switches`() = runTest {
+        // Account A leaves lobby for aa (now awaiting feed admission) and starts an invite join for bb.
+        store.put(aa, enteredAt)
+        admission.onLeftLobby(aa)
+        admission.beginInviteJoin(bb)
+
+        // Account switch teardown clears in-memory tracking.
+        admission.clearAll()
+
+        // Account B's feed sync with aa must not emit a stale Approved join from Account A.
+        admission.onGroupFeedSynced(listOf(group(aa, inLobby = false, memberCount = 5)))
+        admission.onMemberChatObserved(group(aa, inLobby = false, memberCount = 5))
+        assertTrue(analytics.events.isEmpty())
+
+        // Account B's pending lobby request for bb must not remain suppressed by Account A's invite join.
+        store.put(bb, enteredAt)
+        admission.onMemberChatObserved(group(bb, inLobby = false, memberCount = 3, lastMessage = admittedMessage()))
+        assertEquals(listOf(approvedJoin(bb, memberCount = 2, approvedBy = hostId)), analytics.events)
+    }
 }

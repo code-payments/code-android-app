@@ -371,16 +371,18 @@ internal class RequestMoneyViewModel @Inject constructor(
                 // A DM request asks the one person on the other end; a group's asks nobody in advance.
                 val dm = s.counterpartName != null
                 val payerCount = if (dm) DM_PAYER_COUNT else COLLECTION_PAYER_COUNT
+                val totalAmount = if (dm) collection.amount else null
                 val request = if (dm) NewDmCollectionRequest(chatId, collection.amount)
                 else NewCollectionRequest(chatId, collection.amount)
                 val created = requests.create(request, collection.idempotencyKey)
-                    .getOrElse { return@launch failed(it, chatId, payerCount, null) }
-                // There is no total, so the event carries none.
+                    .getOrElse { return@launch failed(it, chatId, payerCount, totalAmount) }
+                // A DM request has one payer, so its total is the amount entered; an open group
+                // collection has no total and omits the field.
                 analytics.track(
                     PaymentRequestEvents.created(
                         payerCount = payerCount,
                         state = AnalyticsState.SUCCESS,
-                        amount = null,
+                        amount = totalAmount?.analytics,
                         error = null,
                         requestId = created.id.analyticsId,
                         chatId = chatId.analyticsId,

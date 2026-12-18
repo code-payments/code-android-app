@@ -27,10 +27,12 @@ import com.getcode.utils.TraceType
 import com.getcode.utils.trace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -202,7 +204,9 @@ class GroupFeedDelegate @Inject constructor(
                     findSelfUserJoinedEvent(chatId, metadata, userManager.accountId, messageDataSource)?.invitedBy
                 }
         } finally {
-            if (!cleared) lobbyAdmission.endInviteJoin(chatId)
+            if (!cleared) {
+                withContext(NonCancellable) { lobbyAdmission.endInviteJoin(chatId) }
+            }
         }
     }
 

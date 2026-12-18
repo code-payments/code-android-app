@@ -56,6 +56,7 @@ class ChatCoordinatorTeardownTest {
     private val scheduler = TestCoroutineScheduler()
     private lateinit var groupFeedDelegate: GroupFeedDelegate
     private lateinit var hostInvites: HostInvites
+    private lateinit var lobbyAdmission: LobbyAdmissionSink
     private lateinit var groupKeyEnvelopes: com.flipcash.services.chat.GroupKeyEnvelopeStore
     private val imageCache = mockk<SentImageCache>(relaxed = true)
     private lateinit var coordinator: RealChatCoordinator
@@ -81,6 +82,7 @@ class ChatCoordinatorTeardownTest {
         markedUnreadStore = mockk(relaxed = true)
         groupFeedDelegate = mockk(relaxed = true)
         hostInvites = mockk(relaxed = true)
+        lobbyAdmission = mockk(relaxed = true)
         groupKeyEnvelopes = mockk(relaxed = true)
         val messagingController = mockk<ChatMessagingController>(relaxed = true)
         val stateHolder = ChatStateHolder()
@@ -133,6 +135,7 @@ class ChatCoordinatorTeardownTest {
             groupFeedDelegate = groupFeedDelegate,
             reactionsDelegate = mockk(relaxed = true),
             archiveStore = archiveStore,
+            lobbyAdmission = lobbyAdmission,
             markedUnreadStore = markedUnreadStore,
             hostInvites = hostInvites,
             groupKeyEnvelopes = groupKeyEnvelopes,
@@ -167,6 +170,14 @@ class ChatCoordinatorTeardownTest {
         coordinator.teardown()
 
         verify(exactly = 1) { hostInvites.clear() }
+    }
+
+    /** In-memory lobby admission tracking belongs to the session and must not leak across account switches. */
+    @Test
+    fun `teardown clears lobby admission tracking`() = runTest {
+        coordinator.teardown()
+
+        coVerify(exactly = 1) { lobbyAdmission.clearAll() }
     }
 
     /**

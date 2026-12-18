@@ -310,6 +310,7 @@ class ChatGroupCashLinkTest {
         assertEquals(text(AnalyticsState.SUCCESS.value), event.properties["State"])
         assertEquals(text("Posted to group chat"), event.properties["Cash Link Choice"])
         assertTrue(analytics.events.none { it.name == "Sent Cash" || it.name == "Sent Tip" })
+        assertTrue(analytics.events.none { it.name == "DM Send: Sent" || it.name == "Group Send: Sent" })
     }
 
     @Test

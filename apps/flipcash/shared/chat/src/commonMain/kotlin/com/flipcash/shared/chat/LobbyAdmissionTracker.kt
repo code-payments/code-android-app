@@ -28,6 +28,7 @@ interface LobbyAdmissionSink {
     suspend fun beginInviteJoin(chatId: ChatId)
     suspend fun endInviteJoin(chatId: ChatId)
     suspend fun clear(chatId: ChatId)
+    suspend fun clearAll()
     suspend fun onLeftLobby(chatId: ChatId, metadata: ChatMetadata? = null)
     suspend fun onMemberChatObserved(metadata: ChatMetadata)
     suspend fun onGroupFeedSynced(chats: List<ChatMetadata>)
@@ -37,6 +38,7 @@ interface LobbyAdmissionSink {
             override suspend fun beginInviteJoin(chatId: ChatId) = Unit
             override suspend fun endInviteJoin(chatId: ChatId) = Unit
             override suspend fun clear(chatId: ChatId) = Unit
+            override suspend fun clearAll() = Unit
             override suspend fun onLeftLobby(chatId: ChatId, metadata: ChatMetadata?) = Unit
             override suspend fun onMemberChatObserved(metadata: ChatMetadata) = Unit
             override suspend fun onGroupFeedSynced(chats: List<ChatMetadata>) = Unit
@@ -78,6 +80,13 @@ class LobbyAdmissionTracker @Inject constructor(
             inviteJoinsInFlight -= chatId
             awaitingFeedAdmission -= chatId
             store.remove(chatId)
+        }
+    }
+
+    override suspend fun clearAll() {
+        mutex.withLock {
+            inviteJoinsInFlight.clear()
+            awaitingFeedAdmission.clear()
         }
     }
 
