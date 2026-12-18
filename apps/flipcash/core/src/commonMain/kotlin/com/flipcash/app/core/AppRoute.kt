@@ -501,6 +501,13 @@ sealed interface AppRoute : NavKey, Parcelable {
             val recipientName: String,
             val rosterProof: ChatId,
             val draft: String,
+            /**
+             * Whether the group avatar tray opened this DM, which is what lets its composer send
+             * cash and photos as the first content. Pay Another Way leaves it false and stays a
+             * text-only composer. Set by the opener, never read from the composer's text; a route
+             * saved without it reads false.
+             */
+            val fromTray: Boolean = false,
         ) : Messaging, FlowRoute {
             override val initialStack: List<NavKey>
                 get() = listOf(ChatStep.Conversation)
