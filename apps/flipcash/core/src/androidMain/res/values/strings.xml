@@ -2493,6 +2493,11 @@
     <string name="title_payTrayRetry">Your %1$s is safe in your %2$s</string>
     <string name="subtitle_payTrayRetry">%1$s wasn’t paid. Swipe to try again.</string>
     <!-- Payment Details' first section (node 16439:19337). %1$s is the requester's first name, e.g. "Sam Gets". -->
+    <string name="subtitle_payTrayGets">%1$s Gets</string>
+    <!-- Payment Details' footer when the top-up is the least the rail adds (R14, node 16224:72759). %1$s is how it is paid ("Google Pay"), %2$s the top-up. -->
+    <string name="label_payTrayDetailsMinimum">%1$s adds %2$s, the least it can add.</string>
+    <!-- Same, when part of the top-up stays in the balance. %3$s is that part, %4$s the balance ("Dollars"). -->
+    <string name="label_payTrayDetailsMinimumLeft">%1$s adds %2$s, the least it can add. The other %3$s stays in your %4$s.</string>
 
     <!-- The blocking Access Key backup prompt -->
     <string name="title_accessKeyBackupPrompt">Save Your Access Key</string>

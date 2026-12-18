@@ -257,6 +257,27 @@ internal class PaymentRequestPayFunding(
         return resources.getString(R.string.cd_payTraySwipeWithFee, payee, pays, name, fee)
     }
 
+    /**
+     * Payment Details' footer (R14): "Google Pay adds $5.00, the least it can add. The other $2.10
+     * stays in your Dollars." for a top-up at the rail's own minimum, read from the planner's
+     * converted [minimumTopUpMicros]; the second sentence drops when the payment uses all of it.
+     * Null for any other top-up. Mirrors iOS `CollectionFundingLine.minimumFooter`.
+     */
+    fun minimumFooter(rail: String, resources: ResourceHelper): String? {
+        if (plan.topUpMicros <= 0 || plan.topUpMicros != minimumTopUpMicros) return null
+        val added = formatter.amount(plan.topUpMicros)
+        val used = plan.legs.sumOf { it.dollarsSplit?.fromTopUpMicros ?: 0L }
+        val left = plan.topUpMicros - used
+        if (left <= 0) return resources.getString(R.string.label_payTrayDetailsMinimum, rail, added)
+        return resources.getString(
+            R.string.label_payTrayDetailsMinimumLeft,
+            rail,
+            added,
+            formatter.amount(left),
+            dollarsName,
+        )
+    }
+
     /** The name of the balance a top-up lands in, "Dollars". */
     val dollarsName: String get() = nameOf(dollarsId)
 

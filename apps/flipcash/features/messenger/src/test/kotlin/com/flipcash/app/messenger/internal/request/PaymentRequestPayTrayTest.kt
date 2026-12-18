@@ -271,6 +271,28 @@ class PaymentRequestPayTrayTest {
      * forever would leak its coroutine for every swipe. A started payment returns at once and the
      * send runs to its end; the page, not the swipe, shows the ring.
      */
+    // R14: Payment Details' footer, read from the planner's converted minimum.
+    @Test
+    fun `a top-up at the minimum adds the footer, naming what stays in Dollars`() {
+        val short = funding(balances = listOf(Balance(DOLLARS, "Dollars", 6_000_000)))
+        assertEquals(
+            "Google Pay adds $5.00, the least it can add. The other $1.00 stays in your Dollars.",
+            short.minimumFooter("Google Pay", resources),
+        )
+    }
+
+    @Test
+    fun `a top-up at the minimum the payment uses all of drops the second sentence`() {
+        val nothingHeld = funding(amountMicros = MINIMUM, balances = listOf(Balance(DOLLARS, "Dollars", 0)))
+        assertEquals("Google Pay adds $5.00, the least it can add.", nothingHeld.minimumFooter("Google Pay", resources))
+    }
+
+    @Test
+    fun `no footer when nothing is added or more than the minimum is`() {
+        assertNull(funding(balances = listOf(Balance(DOLLARS, "Dollars", 12_000_000))).minimumFooter("Google Pay", resources))
+        assertNull(funding(balances = listOf(Balance(DOLLARS, "Dollars", 1_000_000))).minimumFooter("Google Pay", resources))
+    }
+
     @Test
     fun `a started swipe's send runs to its end instead of waiting`() = runTest {
         val commit = SwipeCommit(sleep = {})

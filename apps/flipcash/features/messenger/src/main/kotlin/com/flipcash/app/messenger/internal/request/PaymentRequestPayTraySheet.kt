@@ -16,11 +16,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -348,7 +352,20 @@ internal fun PayTrayContent(
                 payButton = payButton,
             )
             PaymentRequestPayTrayPage.PaymentDetails -> TrayPage(title = null) {
-                details?.let { PaymentDetailsRows(it) }
+                // Up to 29 currencies are more than a tray holds, so the page scrolls (iOS: ScrollView).
+                details?.let {
+                    PaymentDetailsRows(
+                        details = it,
+                        modifier = Modifier
+                            .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.6f)
+                            .verticalScroll(rememberScrollState()),
+                        payHeading = resources.getString(R.string.subtitle_payTrayGets, payee),
+                        footer = funding?.minimumFooter(
+                            rail = resources.getString(R.string.label_topUpSourceGooglePay),
+                            resources = resources,
+                        ),
+                    )
+                }
             }
             PaymentRequestPayTrayPage.AddMoney -> TrayPage(
                 title = resources.getString(R.string.title_payTrayAddMoney),

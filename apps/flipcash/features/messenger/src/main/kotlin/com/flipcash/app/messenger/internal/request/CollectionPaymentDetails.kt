@@ -223,13 +223,20 @@ internal fun PaymentDetailsPage(details: PaymentDetailsUi, onBack: () -> Unit) {
 }
 
 /**
- * Payment Details' rows with no bar of their own: "You’ll Pay", "You’ll Use" and its currencies,
- * then "Total". The pay sheet's page and the Pay tray's Payment Details page both draw them.
+ * Payment Details' rows with no bar of their own: the [payHeading] section, "You’ll Use" and
+ * its currencies, then "Total" and an optional [footer]. The pay sheet's page and the Pay tray's Payment Details page both draw them.
  */
 @Composable
-internal fun PaymentDetailsRows(details: PaymentDetailsUi, modifier: Modifier = Modifier) {
+internal fun PaymentDetailsRows(
+    details: PaymentDetailsUi,
+    modifier: Modifier = Modifier,
+    /** The first section's heading: "You’ll Pay" on the pay sheet, "Sam Gets" on the Pay tray (R14). */
+    payHeading: String = stringResource(R.string.subtitle_youllPay),
+    /** Under Total: the Pay tray's note on a top-up at the rail's minimum. */
+    footer: String? = null,
+) {
     Column(modifier = modifier) {
-        DetailsHeading(stringResource(R.string.subtitle_youllPay))
+        DetailsHeading(payHeading)
         DetailsRow(details.pay, Modifier.testTag(PAYMENT_DETAILS_PAY_ROW_TAG))
         DetailsHeading(stringResource(R.string.subtitle_youllUse))
         details.use.forEach { DetailsRow(it, Modifier.testTag(PAYMENT_DETAILS_USE_ROW_TAG)) }
@@ -243,6 +250,16 @@ internal fun PaymentDetailsRows(details: PaymentDetailsUi, modifier: Modifier = 
             name = { Text(details.total.name, style = Emphasis, color = CodeTheme.colors.textMain) },
             amount = details.total.amount,
         )
+        if (footer != null) {
+            Text(
+                modifier = Modifier
+                    .padding(top = CodeTheme.dimens.grid.x3)
+                    .testTag(PAYMENT_DETAILS_FOOTER_TAG),
+                text = footer,
+                style = CodeTheme.typography.caption,
+                color = CodeTheme.colors.textSecondary,
+            )
+        }
     }
 }
 
@@ -306,3 +323,4 @@ internal const val PAYMENT_DETAILS_SHEET_TAG = "payment_details_sheet"
 internal const val PAYMENT_DETAILS_PAY_ROW_TAG = "payment_details_pay"
 internal const val PAYMENT_DETAILS_USE_ROW_TAG = "payment_details_use"
 internal const val PAYMENT_DETAILS_TOTAL_TAG = "payment_details_total"
+internal const val PAYMENT_DETAILS_FOOTER_TAG = "payment_details_footer"
