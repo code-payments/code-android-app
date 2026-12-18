@@ -135,7 +135,6 @@ internal fun RequestDetailsScreen(
     val now by viewModel.now.collectAsStateWithLifecycle()
     val unavailable by viewModel.unavailable.collectAsStateWithLifecycle()
     val paidPayers by viewModel.paidPayers.collectAsStateWithLifecycle()
-    val directPay by viewModel.directPay.collectAsStateWithLifecycle()
     val viewerId = viewModel.viewerId
 
     val current = request
@@ -195,13 +194,10 @@ internal fun RequestDetailsScreen(
             if (each != null) {
                 val payAmount = if (collection.isDm) each.requestText() else each.inDisplayCurrency().collectionText()
                 CollectionPayButton(
-                    // With no balance to fund it, the button is the top-up: "Pay $10.00" when the
-                    // top-up is the amount (frame 1.1), "Add $5.00 and Pay $2.00" over Google Pay's
-                    // minimum (2.1). It spins while Google Pay is up, and under the pay sheet's
-                    // "Finishing Payment" once the top-up is charged (1.3).
-                    text = directPay?.button
-                        ?: stringResource(R.string.action_payShare, payAmount),
-                    footnote = directPay?.footnote,
+                    // "Pay $X", always: the sheet it opens says what is short and what is added. The
+                    // retired "Add $5.00 and Pay ..." label and its $5 footnote are not drawn.
+                    text = stringResource(R.string.action_payShare, payAmount),
+                    footnote = null,
                     isLoading = pay.preparing || (pay.direct && !pay.progress.isIdle),
                     onClick = viewModel::payTapped,
                 )
@@ -451,6 +447,16 @@ private fun CollectionDetailsContent(
                 .padding(top = CodeTheme.dimens.grid.x4, bottom = CodeTheme.dimens.grid.x3),
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
         ) {
+            // The creator's title for a group collection, over the summary; a DM has none, and a
+            // sealed title that hasn't opened yet draws nothing rather than ciphertext.
+            request.collectionTitle()?.let { title ->
+                Text(
+                    text = title,
+                    style = CodeTheme.typography.displayCompact,
+                    color = CodeTheme.colors.textMain,
+                    modifier = Modifier.testTag("request_details_title"),
+                )
+            }
             RequestedBy(request, members[request.creator], viewerId)
             Text(
                 text = if (total == null) {
