@@ -1854,6 +1854,16 @@
           "declaredAs": ".bold, mapped to .semibold by FontBook.appWeight"
         }
       },
+      "appTextMenu": {
+        "description": "Money menu action.",
+        "value": {
+          "size": 22,
+          "weight": 500
+        },
+        "ios": {
+          "symbol": "appTextMenu"
+        }
+      },
       "appTextBody": {
         "status": "missing",
         "description": "Body text.",
@@ -4139,6 +4149,7 @@
       "archive": "central/Archive",
       "arrowBoxLeft": "central/ArrowBoxLeft",
       "arrowDown": "central/ArrowDown",
+      "arrowDownLeft": "central/ArrowDownLeft",
       "arrowInbox": "central/ArrowInbox",
       "arrowLeft": "central/ArrowLeft",
       "arrowRight": "central/ArrowRight",
@@ -4147,6 +4158,7 @@
       "arrowShareLeftFilled": "central/ArrowShareLeftFilled",
       "arrowShareRight": "central/ArrowShareRight",
       "arrowUp": "central/ArrowUp",
+      "arrowUpRight": "central/ArrowUpRight",
       "arrowUpWall": "central/ArrowUpWall",
       "arrowWallDown": "central/ArrowWallDown",
       "arrowsRepeat": "central/ArrowsRepeat",

@@ -133,6 +133,8 @@ internal fun UserControlBottomBar(
     dispatch: (ChatViewModel.Event) -> Unit,
     topBarHeight: Dp = 0.dp,
     insets: ComposerInsets = rememberComposerInsets(),
+    onMoneyAnchor: (LayoutCoordinates) -> Unit = {},
+    dismissMoneyMenu: () -> Unit = {},
 ) {
     if (state.isAnonymous) {
         DeactivatedChatBottomBar()
@@ -426,13 +428,17 @@ internal fun UserControlBottomBar(
                             Row {
                                 SendCashButton(
                                     state = state,
+                                    modifier = Modifier.onGloballyPositioned(onMoneyAnchor),
                                     // Same button as an ordinary DM. A pending DM pays through the same
                                     // flow; its chat is resolved only when the amount is confirmed. It is
                                     // held only while that first send is already running.
                                     enabled = state.pending?.takesFirstContent != false,
                                     onClick = {
-                                        keyboard.hideIfVisible {
+                                        if (state.sendsToMembers && state.pending == null) {
+                                            if (attachPhase == AttachPhase.Menu) attachPhase = AttachPhase.Collapsed
                                             dispatch(ChatViewModel.Event.OnSendCash)
+                                        } else {
+                                            keyboard.hideIfVisible { dispatch(ChatViewModel.Event.OnSendCash) }
                                         }
                                     }
                                 )
@@ -511,6 +517,7 @@ internal fun UserControlBottomBar(
                                                         .clip(CircleShape)
                                                         .background(CodeTheme.colors.fillSubtle, CircleShape)
                                                         .clickable(enabled = state.pending?.takesFirstContent != false) {
+                                                            dismissMoneyMenu()
                                                             attachPhase = if (attachPhase == AttachPhase.Menu) {
                                                                 AttachPhase.Collapsed
                                                             } else {

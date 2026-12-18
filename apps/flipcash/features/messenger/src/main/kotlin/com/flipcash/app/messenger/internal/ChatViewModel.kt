@@ -1161,6 +1161,8 @@ internal class ChatViewModel @AssistedInject constructor(
         data class OnCurrencySymbolUpdated(val symbol: String): Event
         data class ChatFound(val chatId: ChatId) : Event
         data object OnSendCash: Event
+        data object ShowMoneyMenu : Event
+        data object OnMoneyMenuSend : Event
         data object OnStartMessageInput: Event
         data object OnStopMessageInput: Event
         /**
@@ -4609,7 +4611,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 // Only sending spends anything, so only sending runs the balance gate.
                 val state = stateFlow.value
                 when {
-                    state.sendsToMembers -> presentMoneyActions()
+                    state.sendsToMembers -> dispatchEvent(Event.ShowMoneyMenu)
                     state.offersDmRequest -> {
                         val chatId = state.chatId
                         if (chatId != null && chatCoordinator.canSealDm(chatId)) {
@@ -4621,6 +4623,10 @@ internal class ChatViewModel @AssistedInject constructor(
                     else -> startSend()
                 }
             }.launchIn(viewModelScope)
+
+        eventFlow.filterIsInstance<Event.OnMoneyMenuSend>()
+            .onEach { startSend() }
+            .launchIn(viewModelScope)
 
         observeGroupSend()
 
@@ -4885,44 +4891,13 @@ internal class ChatViewModel @AssistedInject constructor(
         }
     }
 
-    /**
-     * Node 12243:1009 — Request Money, then Send Money, as cards like the Add Money sheet's. The
-     * order is the reverse of the design frame's, by the product owner's decision.
-     */
-    private fun presentMoneyActions() {
-        // Two rows and nothing else, as the spec lays the sheet out: no title, no X, no Dismiss.
-        BottomBarManager.showMessage(
-            title = "",
-            showClose = false,
-            actions = listOf(
-                bottomBarCardAction(
-                    title = resources.getString(R.string.action_requestMoney),
-                    subtitle = resources.getString(R.string.subtitle_requestMoney_group),
-                    iconRes = R.drawable.ic_menu_deposit,
-                    testTag = "money_action_request",
-                    onClick = { dispatchEvent(Event.NavigateToRequestMoney) },
-                ),
-                bottomBarCardAction(
-                    title = resources.getString(R.string.action_sendMoney),
-                    subtitle = resources.getString(R.string.subtitle_sendMoney_group),
-                    iconRes = R.drawable.ic_menu_withdraw,
-                    testTag = "money_action_send",
-                    onClick = { viewModelScope.launch { startSend() } },
-                ),
-            ),
-        )
-    }
-
     /** The counterpart's first name for the DM sheet's and the request flow's copy. */
     fun dmCounterpartFirstName(): String = counterpartFirstName(
         name = stateFlow.value.participant?.name,
         fallbackName = resources.getString(R.string.title_unnamedUser),
     )
 
-    /**
-     * Request Money, then Send Money, for a tip DM (DM requests spec, Q1-A): the same two cards
-     * as the group sheet, with the counterpart's first name in each subtitle.
-     */
+    /** Request Money, then Send Money, with the tip DM counterpart's first name in each subtitle. */
     private fun presentDmMoneyActions(firstName: String) {
         BottomBarManager.showMessage(
             title = "",
@@ -5561,6 +5536,8 @@ internal class ChatViewModel @AssistedInject constructor(
                 is Event.PinCapReached,
                 Event.PinBarTapped -> reducePins(event)
                 Event.OnSendCash,
+                Event.ShowMoneyMenu,
+                Event.OnMoneyMenuSend,
                 Event.OnStartMessageInput,
                 Event.OnStopMessageInput,
                 Event.OnMessageInputConsumed,

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.shape.CornerSize
@@ -45,7 +46,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.toSize
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +60,7 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -76,20 +77,10 @@ import kotlin.math.exp
 import kotlin.math.roundToInt
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,7 +88,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.Dp
@@ -105,7 +95,21 @@ import androidx.compose.ui.unit.dp
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.util.resources.icons.CentralIcon
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.compositeOver
 import com.getcode.ui.components.chat.ChatInputDefaults
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import com.flipcash.shared.chat.ui.ChatAnimations
+import com.flipcash.shared.chat.ui.ChatMenuColumn
+import com.flipcash.shared.chat.ui.ChatMenuDefaults
+import com.flipcash.shared.chat.ui.ChatMenuRow
+import com.flipcash.shared.chat.ui.chatMenuBorder
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.core.R
 import com.getcode.theme.CodeTheme
@@ -132,68 +136,38 @@ fun attachRows(cashOffered: Boolean, acceptsMedia: Boolean, stagedCount: Int): L
 
 internal fun attachRowTag(row: AttachRow): String = "attach_row_${row.name.lowercase()}"
 
-/**
- * The small card listing [rows]. Separate from [AttachPopover] so it can be placed by something
- * other than a popup window, and tested without one.
- */
+/** The standalone attachment menu, without the camera or window. */
 @Composable
 fun AttachMenu(
     rows: List<AttachRow>,
     onRowClick: (AttachRow) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val metrics = attachMetrics()
-    val shape = RoundedCornerShape(metrics.menuCorner)
+    val shape = RoundedCornerShape(ChatMenuDefaults.Corner)
     AttachMenuRows(
         rows = rows,
         onRowClick = onRowClick,
         modifier = modifier
-            .shadow(CodeTheme.dimens.staticGrid.x2, shape)
+            .shadow(ChatMenuDefaults.Elevation, shape)
             .clip(shape)
-            .background(CodeTheme.colors.surface)
-            .width(metrics.menuWidth),
+            .background(CodeTheme.colors.backgroundSecondary)
+            .chatMenuBorder(),
     )
 }
 
-/** The rows alone, on whatever surface the host draws. */
 @Composable
 internal fun AttachMenuRows(
     rows: List<AttachRow>,
     onRowClick: (AttachRow) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val metrics = attachMetrics()
-    val grid = CodeTheme.dimens.staticGrid
-    Column(modifier = modifier.padding(vertical = metrics.menuVerticalPadding)) {
+    ChatMenuColumn(modifier) {
         rows.forEach { row ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(attachRowTag(row))
-                    .clickable(role = Role.Button) { onRowClick(row) }
-                    .height(metrics.menuRowHeight)
-                    .padding(horizontal = grid.x2),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(grid.x8)
-                        .background(CodeTheme.colors.fillSubtle, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    FlipcashIcon(
-                        icon = row.icon,
-                        size = 22.dp,
-                        tint = CodeTheme.colors.textMain,
-                    )
-                }
-                Spacer(Modifier.width(grid.x3))
-                Text(
-                    text = stringResource(row.label),
-                    style = CodeTheme.typography.textMedium.copy(fontSize = 18.sp),
-                    color = CodeTheme.colors.textMain,
-                )
-            }
+            ChatMenuRow(
+                label = stringResource(row.label),
+                icon = row.icon,
+                modifier = Modifier.testTag(attachRowTag(row)),
+            ) { onRowClick(row) }
         }
     }
 }
@@ -212,27 +186,10 @@ private val AttachRow.label: Int
         AttachRow.Photos -> R.string.action_chatAttachPhotos
     }
 
-/**
- * The attach surface's measurements, from the theme's grid so they follow the screen's size class.
- * The menu's width and row metrics follow iOS's `AttachSurfaceLayout`, each at the nearest grid step.
- * [fieldPadding], [barContentHeight] and the chip's size and corner are the composer's own, read
- * from the same tokens so the menu stays aligned with the field and a capture lands on its chip.
- */
+/** The camera card and capture chip share the composer's measurements. */
 @Immutable
 internal data class AttachMetrics(
-    val menuWidth: Dp,
-    val menuRowHeight: Dp,
-    val menuVerticalPadding: Dp,
-    val menuCorner: Dp,
-    /** The composer field's padding: the menu's leading edge sits this far out from "+"'s. */
-    val fieldPadding: Dp,
-    /** The menu reaches out past the field to this inset from the screen's edge. */
-    val menuLeadingInset: Dp,
-    /** Height of a one-line composer field plus its padding: iOS `BarMetrics.contentHeight`. */
-    val barContentHeight: Dp,
-    /** How far the open menu reaches above the composer field's top edge. */
-    val fieldTopOverhang: Dp,
-    /** How far past "+"'s size the surface has fully turned from "+"'s fill into the glass. */
+    /** Blend distance for the camera glass. */
     val plusBlendDistance: Dp,
     val cardFallbackHeight: Dp,
     /** The margin between the card and the screen's sides and bottom: iOS `AttachOverlayLayout.cardInset`. */
@@ -247,14 +204,6 @@ internal data class AttachMetrics(
 internal fun attachMetrics(): AttachMetrics {
     val grid = CodeTheme.dimens.staticGrid
     return AttachMetrics(
-        menuWidth = grid.x20 * 2 + grid.x4,
-        menuRowHeight = grid.x12,
-        menuVerticalPadding = grid.x2,
-        menuCorner = grid.x3,
-        fieldPadding = ChatInputDefaults.FieldPadding,
-        menuLeadingInset = grid.x3,
-        barContentHeight = ChatInputDefaults.OutsideSize,
-        fieldTopOverhang = grid.x2,
         plusBlendDistance = grid.x8,
         cardFallbackHeight = grid.x20 * 5,
         cardInset = grid.x2,
@@ -272,33 +221,11 @@ private const val BlurRadiusPx = 40
 private const val GlassTintAlpha = 0.85f
 private const val SolidTintAlpha = 0.97f
 
-internal fun menuHeight(rowCount: Int, rowHeight: Dp, verticalPadding: Dp): Dp = rowHeight * rowCount + verticalPadding * 2
-
-/**
- * The menu's top-left in screen pixels for a "+" at [plus]: its leading edge on the composer
- * field's, centred on "+"'s bottom edge, lifted to clear the field's top by `overhangPx`.
- * Port of iOS `AttachOverlayLayout.panelFrame`.
- */
-internal fun menuOrigin(plus: Rect, heightPx: Float, fieldPaddingPx: Float, contentHeightPx: Float, overhangPx: Float, leadingPx: Float): Offset {
-    val fieldTop = plus.bottom + fieldPaddingPx - contentHeightPx
-    val y = minOf(plus.bottom - heightPx / 2f, fieldTop - overhangPx)
-    // iOS reaches the leading edge out to `leadingPx` from the screen edge (menuLeadingReach).
-    return Offset(leadingPx, y)
+/** The menu grows up from the leading edge of the button, mirrored for RTL. */
+internal fun attachMenuRect(plus: Rect, size: IntSize, rtl: Boolean): Rect {
+    val left = if (rtl) plus.right - size.width else plus.left
+    return Rect(Offset(left, plus.bottom - size.height), size.toSize())
 }
-
-/**
- * [menu] lifted, if need be, so its bottom stands no lower than [limitBottom]. With the keyboard
- * down "+" is close to the screen's bottom and the menu, which reaches below it, would run off.
- */
-internal fun menuClampedAbove(menu: Rect, limitBottom: Float): Rect =
-    if (menu.bottom <= limitBottom) menu else menu.translate(0f, limitBottom - menu.bottom)
-
-/**
- * Where the menu's bottom may reach: over the keyboard the screen's bottom, as iOS lets it hang
- * over the keys; with the keyboard down the composer's bottom edge, so it sits level with the field.
- */
-internal fun menuLimitBottom(screenBottom: Float, composerBottom: Float, keyboardUp: Boolean): Float =
-    if (keyboardUp) screenBottom else minOf(screenBottom, composerBottom)
 
 /**
  * How much of the frosted glass shows at [rect] against "+"'s flat fill: none at "+"'s size, all of
@@ -346,15 +273,27 @@ internal fun cardHeight(screenHeightPx: Float, fallbackPx: Float): Float =
 private class SurfaceGeometry {
     var plus = Rect.Zero
     var menu = Rect.Zero
+    var menuConstraints by mutableStateOf(Constraints())
+    var menuSize = IntSize.Zero
     var card = Rect.Zero
+    var cardInFlight = false
     var windowOrigin = Offset.Zero
+
+    fun progress(rect: Rect): Float {
+        if (menu.width <= plus.width) return 0f
+        return ((rect.width - plus.width) / (menu.width - plus.width)).coerceIn(0f, 1f)
+    }
+
+    fun renderedRect(rect: Rect): Rect {
+        if (cardInFlight || menu.width <= plus.width) return rect
+        return lerp(plus, menu, progress(rect))
+    }
 }
 
 /**
- * The attach surface: one frosted shape that grows out of "+" into the menu, morphs into the
- * camera card and back, and shrinks onto the chip a capture was staged as. Only its frame and
- * corner radius move; the rows and the camera sit at their resting frames inside the clip and
- * cross-fade (the leaving side early, the arriving side late). Port of iOS `AttachSurface`.
+ * The attach surface grows out of "+" into the menu, morphs into the camera card and back,
+ * and shrinks onto the chip a capture was staged as. The menu scales from the button corner
+ * inside the moving clip. The camera and rows cross-fade as the menu becomes a card.
  *
  * It lives over the keyboard. A normal popup sits below the IME and a focusable one takes focus
  * from the field, so the surface is in non-focusable windows, which are layered above the IME and
@@ -488,8 +427,9 @@ private fun AttachSurfaceWindow(
 
     val rect = remember { Animatable(Rect.Zero, Rect.VectorConverter, Rect.VisibilityThreshold) }
     val radius = remember { Animatable(0f) }
-    // The whole surface's opacity: it fades out at the end of a landing.
-    val fade = remember { Animatable(1f) }
+    val reducedMotion = rememberReducedMotion()
+    val fade = remember { Animatable(if (reducedMotion) 0f else 1f) }
+    val cardAlpha by layerAlpha(phase == AttachPhase.Camera || phase == AttachPhase.Landing)
     val geometry = remember { SurfaceGeometry() }
     var ready by remember { mutableStateOf(false) }
     // The camera mounts once the menu has finished opening, so its start-up stays off the morph's
@@ -497,12 +437,12 @@ private fun AttachSurfaceWindow(
     var cameraWarm by remember { mutableStateOf(false) }
     // The last preview frame at the shutter: the card shrinks this onto the chip, not the live feed.
     var frozen by remember { mutableStateOf<ImageBitmap?>(null) }
-    // Closing onto "+": the bar's own "+" is back underneath, so the surface stops drawing one.
-    var handedBack by remember { mutableStateOf(false) }
 
     val metrics = attachMetrics()
     val plusBlendPx = with(density) { metrics.plusBlendDistance.toPx() }
-    val cornerPx = with(density) { metrics.menuCorner.toPx() }
+    val cornerPx = with(density) { ChatMenuDefaults.Corner.toPx() }
+    val margin = with(density) { CodeTheme.dimens.inset.roundToPx() }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     DisposableEffect(host) {
         setSession {
@@ -516,7 +456,7 @@ private fun AttachSurfaceWindow(
                 ready = ready,
                 blur = blurEnabled,
                 cameraWarm = cameraWarm,
-                handedBack = handedBack,
+                cardAlpha = { cardAlpha },
                 frozen = frozen,
                 plusBlendPx = plusBlendPx,
                 onRowClick = { currentOnRowClick(it) },
@@ -540,13 +480,9 @@ private fun AttachSurfaceWindow(
         }
     }
 
-    LaunchedEffect(host, blurEnabled, metrics) {
+    LaunchedEffect(host, blurEnabled, metrics, rtl, margin) {
         val screen = IntArray(2)
-        val menuWidthPx = with(density) { metrics.menuWidth.roundToPx() }
-        val fieldPaddingPx = with(density) { metrics.fieldPadding.toPx() }
-        val contentHeightPx = with(density) { metrics.barContentHeight.toPx() }
-        val overhangPx = with(density) { metrics.fieldTopOverhang.toPx() }
-        val leadingPx = with(density) { metrics.menuLeadingInset.toPx() }
+        val topMargin = with(density) { 8.dp.roundToPx() }
         val cardInsetPx = with(density) { metrics.cardInset.toPx() }
         val cardCornerPx = with(density) { metrics.cardCorner.toPx() }
         val chipCornerPx = with(density) { metrics.chipCorner.toPx() }
@@ -577,22 +513,15 @@ private fun AttachSurfaceWindow(
             view.getLocationOnScreen(screen)
             val shift = Offset(screen[0].toFloat(), screen[1].toFloat())
             val plusRect = plusCoordinates.boundsInRoot().translate(shift)
-            val menuHeightPx = with(density) { menuHeight(currentRows.size.coerceAtLeast(1), metrics.menuRowHeight, metrics.menuVerticalPadding).roundToPx() }
-            val menuRect0 = Rect(
-                menuOrigin(plusRect, menuHeightPx.toFloat(), fieldPaddingPx, contentHeightPx, overhangPx, leadingPx),
-                Size(menuWidthPx.toFloat(), menuHeightPx.toFloat()),
-            )
             val origin = host.contentOrigin()
             val size = host.contentSize()
+            if (size.isEmpty()) continue
             val screenH = size.height
-            val menuRect = menuClampedAbove(
-                menuRect0,
-                limitBottom = menuLimitBottom(
-                    screenBottom = origin.y + screenH - cardInsetPx - host.bottomSystemInsetPx(),
-                    composerBottom = plusRect.bottom + fieldPaddingPx,
-                    keyboardUp = host.keyboardUp(),
-                ),
+            val available = if (rtl) plusRect.right - origin.x else origin.x + size.width - plusRect.left
+            geometry.menuConstraints = ChatMenuDefaults.constraints(
+                available, margin, plusRect.bottom - origin.y, host.statusBarInsetPx() + topMargin,
             )
+            val menuRect = attachMenuRect(plusRect, geometry.menuSize, rtl)
             val card = cardRect(
                 width = size.width,
                 height = screenH,
@@ -641,19 +570,36 @@ private fun AttachSurfaceWindow(
                 ready = true
             }
 
+            // The rows report their actual size on first layout, including font scale and scroll limits.
+            if (now == AttachPhase.Menu && geometry.menuSize == IntSize.Zero) continue
+
             // To or from the card the spring is iOS's `attachCard` (0.30s, no bounce): an overshoot
             // on a card half the screen tall would carry past the screen. The menu's is bouncier.
             val cardMotion = now == AttachPhase.Camera || now == AttachPhase.Landing ||
                 lastPhase == AttachPhase.Camera
-            val damping = if (cardMotion) 1f else 0.69f
-            val stiffness = if (cardMotion) 439f else 541f
+            val menuSpec = if (now == AttachPhase.Menu) ChatAnimations.moneyMenuEnter else ChatAnimations.moneyMenuExit
+            val damping = if (cardMotion) 1f else menuSpec.dampingRatio
+            val stiffness = if (cardMotion) 439f else menuSpec.stiffness
             val spec = spring(damping, stiffness, Rect.VisibilityThreshold)
             val radiusSpec = spring<Float>(damping, stiffness)
             fun launchMorph() {
                 job?.cancel()
                 job = launch {
-                    launch { radius.animateTo(targetRadius, radiusSpec) }
-                    rect.animateTo(targetRect, spec)
+                    if (reducedMotion && !cardMotion) {
+                        val opening = now == AttachPhase.Menu
+                        if (opening) {
+                            radius.snapTo(targetRadius)
+                            rect.snapTo(targetRect)
+                        }
+                        withContext(ChatMenuDefaults.FadeDuration) {
+                            fade.animateTo(if (opening) 1f else 0f, ChatAnimations.moneyMenuDropFade)
+                        }
+                    } else {
+                        // An immediate Camera pick cancels the menu's reduced-motion fade mid-frame.
+                        if (now == AttachPhase.Camera) fade.snapTo(1f)
+                        launch { radius.animateTo(targetRadius, radiusSpec) }
+                        rect.animateTo(targetRect, spec)
+                    }
                 }
             }
             if (shot) {
@@ -692,6 +638,8 @@ private fun AttachSurfaceWindow(
                     abs(aim.width - towardChip.width) < 0.5f && abs(aim.height - towardChip.height) < 0.5f
                 )
             val settled = job?.isActive != true && aimed
+            // A returning card can still be larger than the menu after the phase changes.
+            geometry.cardInFlight = cardMotion || (geometry.cardInFlight && !settled)
             if (!cameraWarm && ((now == AttachPhase.Menu && settled) || now == AttachPhase.Camera)) {
                 cameraWarm = true
             }
@@ -699,15 +647,11 @@ private fun AttachSurfaceWindow(
             if (closing && now != AttachPhase.Collapsed) {
                 // Reopened while closing: take "+" back.
                 closing = false
-                handedBack = false
                 currentOnCovering()
             }
             if (now == AttachPhase.Collapsed && !closing) {
-                // Closing onto "+": give it back to the bar now and stop drawing ours, so the two
-                // never stack. The glass thins to nothing as the surface reaches "+", so by the time
-                // the window goes it draws nothing there and its removal cannot flicker.
+                // Restore the button under the opaque surface before its matching glyph fades in.
                 closing = true
-                handedBack = true
                 currentOnUncovering()
             }
             if (now == AttachPhase.Collapsed && settled) {
@@ -730,13 +674,13 @@ private fun AttachSurfaceWindow(
                 rect = rect.value,
                 cornerPx = radius.value,
                 glass = attachGlassAmount(rect.value, plusRect, plusBlendPx),
-                blur = blurEnabled,
+                blur = blurEnabled && cardAlpha > 0f,
                 touchable = now == AttachPhase.Menu || (now == AttachPhase.Camera && !shot),
                 alpha = fade.value,
                 tint = currentTint,
             )
             // One frame after the surface first drew over "+", the bar's own "+" can hide.
-            if (framesShown < 2 && ++framesShown == 2) currentOnCovering()
+            if (!closing && framesShown < 2 && ++framesShown == 2) currentOnCovering()
             if (fading && fade.value == 0f) return@LaunchedEffect
         }
     }
@@ -754,7 +698,7 @@ private fun SurfaceContent(
     blur: Boolean,
     cameraWarm: Boolean,
     frozen: ImageBitmap?,
-    handedBack: Boolean,
+    cardAlpha: () -> Float,
     plusBlendPx: Float,
     onRowClick: (AttachRow) -> Unit,
     onBack: () -> Unit,
@@ -765,24 +709,28 @@ private fun SurfaceContent(
 ) {
     if (!ready) return
     val density = LocalDensity.current
-    // The glass's tint (ChatColors.attachTint) and "+"'s flat fill, white at 10% in dark.
     val tint = CodeTheme.colors.chat.attachTint
-    val plusFill = CodeTheme.colors.fillControl
-    var appeared by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { appeared = true }
-
+    // Match the real button over the tonal composer, while hiding it underneath during handoff.
+    val plusFill = CodeTheme.colors.fillSubtle.compositeOver(ChatInputDefaults.TonalContainer)
+    val panel = CodeTheme.colors.backgroundSecondary
     val menuShown = phase == AttachPhase.Menu
+    val menuTitle = stringResource(R.string.description_chatAttachMenu)
     val cardShown = phase == AttachPhase.Camera || phase == AttachPhase.Landing
-    val plusAlpha by layerAlpha(!appeared || phase == AttachPhase.Collapsed)
-    val rowsAlpha by layerAlpha(menuShown)
-    val cardAlpha by layerAlpha(cardShown)
+    val cameraActive = phase == AttachPhase.Camera && frozen == null
+    val progress = { geometry.progress(rect.value) }
+    val menuAmount = { progress() * (1f - cardAlpha()) }
+    // A direct dismissal shrinks the current content. Only Back from Camera brings the rows back.
+    var lastOpenPhase by remember { mutableStateOf(phase) }
+    SideEffect { if (phase != AttachPhase.Collapsed) lastOpenPhase = phase }
+    val showRows = menuShown || (phase == AttachPhase.Collapsed && lastOpenPhase == AttachPhase.Menu)
+    val rowsPresence by layerAlpha(showRows)
+    val rowsAlpha = { ChatMenuDefaults.rowsAlpha(progress()) * rowsPresence }
     val rowsScale by animateFloatAsState(
-        if (menuShown) 1f else 0.85f,
+        if (cardShown) 0.85f else 1f,
         tween(270, easing = LinearOutSlowInEasing),
         label = "rowsScale",
     )
-    // Mounted only when the chat offers it, and then from the first frame, so the camera is
-    // already open when the menu morphs into it.
+    // Warm the camera only after the menu opens and only when the chat offers it.
     val hasCamera = AttachRow.Camera in rows
 
     Box(
@@ -794,7 +742,7 @@ private fun SurfaceContent(
         Box(
             modifier = Modifier
                 .layout { measurable, constraints ->
-                    val r = rect.value
+                    val r = geometry.renderedRect(rect.value)
                     val placeable = measurable.measure(
                         Constraints.fixed(r.width.roundToInt().coerceAtLeast(0), r.height.roundToInt().coerceAtLeast(0)),
                     )
@@ -807,60 +755,43 @@ private fun SurfaceContent(
                 }
                 .graphicsLayer {
                     shape = RoundedCornerShape(CornerSize(radius.value))
+                    shadowElevation = ChatMenuDefaults.Elevation.toPx() * menuAmount()
                     clip = true
                     alpha = fade.value
                 }
                 .drawBehind {
-                    val glass = attachGlassAmount(rect.value, geometry.plus, plusBlendPx)
-                    // Without cross-window blur there is no backdrop window: the tint is drawn here.
-                    if (!blur) drawRect(tint.copy(alpha = SolidTintAlpha * glass))
-                    // "+"'s flat fill, which the glass takes over from as the surface grows.
-                    if (!handedBack) drawRect(plusFill, alpha = 1f - glass)
+                    val camera = cardAlpha()
+                    if (!blur && camera > 0f) {
+                        val glass = attachGlassAmount(rect.value, geometry.plus, plusBlendPx)
+                        drawRect(tint.copy(alpha = SolidTintAlpha * glass * camera))
+                    }
+                    drawRect(lerp(plusFill, panel, progress()), alpha = 1f - camera)
                 }
+                .chatMenuBorder(radius = { radius.value }) {
+                    if (showRows && frozen == null) rowsAlpha() else 0f
+                }
+                .testTag("attach_menu")
+                .then(if (menuShown) Modifier.semantics {
+                    isTraversalGroup = true
+                    paneTitle = menuTitle
+                } else Modifier)
                 .pointerInput(Unit) { detectTapGestures { } },
         ) {
-            // Each layer is laid out at its resting frame and moved by how far the clip has moved.
-            // A layer that is not shown stays composed but takes no touches.
-            @Composable
-            fun Layer(
-                resting: () -> Rect,
-                alpha: () -> Float,
-                interactive: Boolean = true,
-                scale: () -> Float = { 1f },
-                content: @Composable () -> Unit,
-            ) {
-                val r0 = resting()
+            if (hasCamera && cameraWarm) {
+                // Under the shot the live preview stops drawing while the card shrinks.
+                val card = geometry.card
                 Box(
                     modifier = Modifier
-                        .requiredSize(with(density) { r0.width.toDp() }, with(density) { r0.height.toDp() })
+                        .requiredSize(with(density) { card.width.toDp() }, with(density) { card.height.toDp() })
                         .offset {
                             val r = rect.value
-                            val rr = resting()
-                            IntOffset((rr.left - r.left).roundToInt(), (rr.top - r.top).roundToInt())
+                            IntOffset((geometry.card.left - r.left).roundToInt(), (geometry.card.top - r.top).roundToInt())
                         }
-                        .graphicsLayer {
-                            this.alpha = alpha()
-                            val s = scale()
-                            scaleX = s
-                            scaleY = s
-                            val rr = resting()
-                            val p = geometry.plus
-                            transformOrigin = TransformOrigin(
-                                ((p.center.x - rr.left) / rr.width).coerceIn(0f, 1f),
-                                ((p.center.y - rr.top) / rr.height).coerceIn(0f, 1f),
-                            )
-                        }
-                        .then(if (interactive) Modifier else Modifier.blockTouches()),
-                ) { content() }
-            }
-
-            if (hasCamera && cameraWarm) {
-                // Under the shot, the live preview is skipped rather than drawn and covered: its
-                // frames would keep the clip and the GPU busy for as long as the card shrinks.
-                val shot = frozen != null
-                Layer(resting = { geometry.card }, alpha = { if (shot) 0f else cardAlpha }, interactive = cardShown) {
+                        .graphicsLayer { alpha = if (frozen == null) cardAlpha() else 0f }
+                        .then(if (cameraActive) Modifier else Modifier.blockTouches().clearAndSetSemantics {}),
+                ) {
                     ChatCameraCard(
-                        active = cardShown,
+                        active = cameraActive,
                         onBack = onBack,
                         onShutter = onShutter,
                         onCaptured = onCaptured,
@@ -877,13 +808,56 @@ private fun SurfaceContent(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (rowsAlpha > 0.01f || menuShown) {
-                Layer(resting = { geometry.menu }, alpha = { rowsAlpha }, interactive = menuShown, scale = { rowsScale }) {
-                    AttachMenuRows(rows = rows, onRowClick = onRowClick)
-                }
+            if (rowsPresence > 0.01f || showRows) {
+                AttachMenuRows(
+                    rows = rows,
+                    onRowClick = { if (menuShown && fade.value > 0f && rowsAlpha() >= 1f / 3f) onRowClick(it) },
+                    modifier = Modifier
+                        .layout { measurable, constraints ->
+                            // Measure at the final width. requiredSize would centre the overflow
+                            // before placement and slice the icons and labels against the clip.
+                            val content = measurable.measure(geometry.menuConstraints)
+                            geometry.menuSize = IntSize(content.width, content.height)
+                            val w = constraints.maxWidth
+                            val h = constraints.maxHeight
+                            val rtl = layoutDirection == LayoutDirection.Rtl
+                            val fit = minOf(
+                                w.toFloat() / content.width.coerceAtLeast(1),
+                                h.toFloat() / content.height.coerceAtLeast(1),
+                                1f,
+                            )
+                            layout(w, h) {
+                                // Stay on the button corner during expansion. As the card grows
+                                // around the menu, leave the fading rows at their resting position.
+                                val r = rect.value
+                                val menu = geometry.menu
+                                val dx = (menu.left - r.left).roundToInt()
+                                val dy = (menu.bottom - r.bottom).roundToInt()
+                                val x = if (w <= content.width) {
+                                    if (rtl) w - content.width else 0
+                                } else dx.coerceIn(0, w - content.width)
+                                val y = h - content.height + dy.coerceIn(minOf(0, content.height - h), 0)
+                                content.placeWithLayer(x, y) {
+                                    transformOrigin = TransformOrigin(if (rtl) 1f else 0f, 1f)
+                                    val scale = fit * rowsScale
+                                    scaleX = scale
+                                    scaleY = scale
+                                    alpha = rowsAlpha()
+                                }
+                            }
+                        }
+                        .then(if (menuShown) Modifier else Modifier.blockTouches().clearAndSetSemantics {}),
+                )
             }
-            Layer(resting = { geometry.plus }, alpha = { if (handedBack) 0f else plusAlpha }) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            // A landing also shrinks past the glyph's fade threshold, but ends on a photo chip.
+            if (!cardShown) {
+                Box(
+                    Modifier.align(Alignment.BottomStart)
+                        .size(with(density) { geometry.plus.width.toDp() }, with(density) { geometry.plus.height.toDp() })
+                        .graphicsLayer { alpha = ChatMenuDefaults.glyphAlpha(progress()) }
+                        .testTag("attach_menu_plus"),
+                    contentAlignment = Alignment.Center,
+                ) {
                     FlipcashIcon(
                         icon = CentralIcon.plusLarge,
                         size = 22.dp,
@@ -1047,10 +1021,8 @@ private class AttachWindow(private val anchor: View) {
         return Size(decor.width.toFloat(), decor.height.toFloat())
     }
 
-    fun keyboardUp(): Boolean {
-        val insets = ViewCompat.getRootWindowInsets(anchor) ?: return false
-        return insets.isVisible(WindowInsetsCompat.Type.ime())
-    }
+    fun statusBarInsetPx(): Int =
+        ViewCompat.getRootWindowInsets(anchor)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
 
     /** How far the system bars reach up from the screen's bottom. */
     fun bottomSystemInsetPx(): Float {
