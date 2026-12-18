@@ -1,5 +1,7 @@
 package com.flipcash.shared.chat.ui.media
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -41,23 +43,13 @@ class AttachCardGeometryTest {
     }
 
     @Test
-    fun `menu above the bottom is left alone`() {
-        val menu = androidx.compose.ui.geometry.Rect(39f, 1400f, 699f, 1830f)
-        assertEquals(menu, menuClampedAbove(menu, limitBottom = 2526f))
-    }
-
-    @Test
-    fun `menu is lifted onto the screen when the keyboard is down`() {
-        val menu = androidx.compose.ui.geometry.Rect(39f, 2330f, 699f, 2760f)
-        val lifted = menuClampedAbove(menu, limitBottom = 2526f)
-        assertEquals(2526f, lifted.bottom)
-        assertEquals(2096f, lifted.top)
-        assertEquals(menu.width, lifted.width)
-    }
-
-    @Test
-    fun `menu limit is the composer bottom with the keyboard down and the screen with it up`() {
-        assertEquals(1700f, menuLimitBottom(screenBottom = 2526f, composerBottom = 1700f, keyboardUp = false))
-        assertEquals(2526f, menuLimitBottom(screenBottom = 2526f, composerBottom = 1700f, keyboardUp = true))
+    fun `menu tracks the leading button corner as the keyboard moves in either direction`() {
+        for (bottom in listOf(760f, 472f, 360f, 622f)) {
+            val plus = Rect(40f, bottom - 30f, 70f, bottom)
+            val size = IntSize(240, 140)
+            assertEquals(Rect(40f, bottom - 140f, 280f, bottom), attachMenuRect(plus, size, rtl = false))
+            val mirrored = Rect(342f, bottom - 30f, 372f, bottom)
+            assertEquals(Rect(132f, bottom - 140f, 372f, bottom), attachMenuRect(mirrored, size, rtl = true))
+        }
     }
 }

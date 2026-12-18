@@ -8,30 +8,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,8 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -58,15 +43,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -75,10 +57,12 @@ import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.core.R as CoreR
 import com.flipcash.shared.chat.ui.ChatAnimations
+import com.flipcash.shared.chat.ui.ChatMenuColumn
+import com.flipcash.shared.chat.ui.ChatMenuDefaults
+import com.flipcash.shared.chat.ui.ChatMenuRow
 import com.flipcash.shared.chat.ui.media.rememberReducedMotion
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.accentRoles
-import com.getcode.ui.components.FlipcashIcon
 import com.getcode.util.resources.icons.CentralIcon
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -87,11 +71,6 @@ import kotlinx.coroutines.withContext
 internal enum class MoneyMenuAction(val label: Int, val icon: CentralIcon, val tag: String, val event: Event) {
     Request(CoreR.string.action_request, CentralIcon.arrowDownLeft, "money_menu_request", Event.NavigateToRequestMoney),
     Send(CoreR.string.action_send, CentralIcon.arrowUpRight, "money_menu_send", Event.OnMoneyMenuSend),
-}
-
-// Keep the opacity transition even when the system animator duration scale is zero.
-private object MenuFadeDuration : MotionDurationScale {
-    override val scaleFactor = 1f
 }
 
 @Composable
@@ -127,18 +106,17 @@ internal fun MoneyMenuOverlay(
     LaunchedEffect(isOpen, dropInPlace, reducedMotion) {
         val target = if (isOpen) 1f else 0f
         if (reducedMotion || dropInPlace) {
-            withContext(MenuFadeDuration) { opacity.animateTo(target, ChatAnimations.moneyMenuDropFade) }
+            withContext(ChatMenuDefaults.FadeDuration) { opacity.animateTo(target, ChatAnimations.moneyMenuDropFade) }
         } else {
             if (isOpen && opacity.value < 1f) {
-                launch(MenuFadeDuration) { opacity.animateTo(1f, ChatAnimations.moneyMenuDropFade) }
+                launch(ChatMenuDefaults.FadeDuration) { opacity.animateTo(1f, ChatAnimations.moneyMenuDropFade) }
             }
             expansion.animateTo(target, if (isOpen) ChatAnimations.moneyMenuEnter else ChatAnimations.moneyMenuExit)
         }
         if (!isOpen) onClosed()
     }
     val progress = { expansion.value.coerceIn(0f, 1f) }
-    val fadeStart = 0.6f
-    val rowsAlpha = { ((progress() - fadeStart) / (1f - fadeStart)).coerceIn(0f, 1f) }
+    val rowsAlpha = { ChatMenuDefaults.rowsAlpha(progress()) }
     val scrim = CodeTheme.colors.scrim.copy(alpha = BACKDROP_DIM)
     Box(
         Modifier.fillMaxSize()
@@ -166,12 +144,7 @@ internal fun MoneyMenuOverlay(
                 val margin = inset.roundToPx()
                 val top = statusBars.getTop(this) + 8.dp.roundToPx()
                 val available = if (rtl) constraints.maxWidth - anchor.left else anchor.right
-                val card = measurable.measure(
-                    Constraints(
-                        maxWidth = (available.roundToInt() - margin).coerceAtLeast(0),
-                        maxHeight = (anchor.bottom.roundToInt() - top).coerceAtLeast(0),
-                    )
-                )
+                val card = measurable.measure(ChatMenuDefaults.constraints(available, margin, anchor.bottom, top))
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     val origin = coordinates?.positionInRoot() ?: Offset.Zero
                     val x = if (rtl) anchor.left else anchor.right - card.width
@@ -183,10 +156,10 @@ internal fun MoneyMenuOverlay(
             }
             .graphicsLayer {
                 val p = progress()
-                val radius = lerp(minOf(anchor.width, anchor.height) / 2f, 16.dp.toPx(), p)
+                val radius = lerp(minOf(anchor.width, anchor.height) / 2f, ChatMenuDefaults.Corner.toPx(), p)
                 shape = RoundedCornerShape(CornerSize(radius))
                 clip = true
-                shadowElevation = 3.dp.toPx() * p
+                shadowElevation = ChatMenuDefaults.Elevation.toPx() * p
                 alpha = opacity.value
             }
             .drawBehind { drawRect(lerp(accent.container, panel, progress())) }
@@ -227,7 +200,7 @@ internal fun MoneyMenuOverlay(
         // glyph at the same bounds until the rows take over, including on a reversed spring.
         Box(
             Modifier.size(with(density) { anchor.width.toDp() }, with(density) { anchor.height.toDp() })
-                .graphicsLayer { alpha = (1f - progress() / 0.5f).coerceIn(0f, 1f) }
+                .graphicsLayer { alpha = ChatMenuDefaults.glyphAlpha(progress()) }
                 .then(if (!isOpen && !dropInPlace) Modifier.pointerInput(onReopen) {
                     detectTapGestures { onReopen() }
                 } else Modifier)
@@ -247,46 +220,15 @@ private fun MoneyMenuRows(
     requestModifier: Modifier = Modifier,
     onPick: (MoneyMenuAction) -> Unit,
 ) {
-    Column(
-        modifier.width(240.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(10.dp)
-    ) {
+    ChatMenuColumn(modifier) {
         MoneyMenuAction.entries.forEach { action ->
             val enabled = action != MoneyMenuAction.Send || canSend
-            Row(
-                modifier = (if (action == MoneyMenuAction.Request) requestModifier else Modifier)
-                    .testTag(action.tag)
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 60.dp)
-                    .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(
-                        enabled = enabled,
-                        role = Role.Button,
-                        interactionSource = null,
-                        indication = ripple(),
-                    ) { if (enabled) onPick(action) }
-                    .padding(start = 14.dp, end = 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(40.dp).background(CodeTheme.colors.fillControl, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    FlipcashIcon(action.icon, size = 20.dp, tint = CodeTheme.colors.textMain)
-                }
-                Spacer(Modifier.width(14.dp))
-                val style = CodeTheme.typography.textMenu
-                BasicText(
-                    text = stringResource(action.label),
-                    style = style.copy(color = CodeTheme.colors.textMain),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    autoSize = TextAutoSize.StepBased(minFontSize = style.fontSize * 0.8f, maxFontSize = style.fontSize),
-                )
-            }
+            ChatMenuRow(
+                label = stringResource(action.label),
+                icon = action.icon,
+                modifier = (if (action == MoneyMenuAction.Request) requestModifier else Modifier).testTag(action.tag),
+                enabled = enabled,
+            ) { if (enabled) onPick(action) }
         }
     }
 }
@@ -297,8 +239,8 @@ private fun MoneyMenuRows(
 @Composable
 private fun MoneyMenuPreview() {
     FlipcashTheme(darkTheme = isSystemInDarkTheme()) {
-        val shape = MaterialTheme.shapes.large
-        val card = Modifier.shadow(3.dp, shape).background(CodeTheme.colors.backgroundSecondary)
+        val shape = RoundedCornerShape(ChatMenuDefaults.Corner)
+        val card = Modifier.shadow(ChatMenuDefaults.Elevation, shape).background(CodeTheme.colors.backgroundSecondary)
         Column {
             MoneyMenuRows(canSend = true, modifier = card) {}
             MoneyMenuRows(canSend = false, modifier = card) {}

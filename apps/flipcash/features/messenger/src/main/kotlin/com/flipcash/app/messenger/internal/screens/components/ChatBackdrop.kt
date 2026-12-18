@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import com.flipcash.shared.chat.ui.ChatMenuDefaults
 import com.getcode.theme.CodeTheme
 
 /**
@@ -66,4 +67,4 @@ internal fun deckBackdropSpec(expanded: Boolean): AnimationSpec<Float> =
 private val BACKDROP_BLUR = 8.dp
 
 /** How much black the backdrop lays over what is behind (iOS `ChatBackdrop.dimAlpha`). */
-internal const val BACKDROP_DIM = 0.33f
+internal const val BACKDROP_DIM = ChatMenuDefaults.ScrimAlpha
