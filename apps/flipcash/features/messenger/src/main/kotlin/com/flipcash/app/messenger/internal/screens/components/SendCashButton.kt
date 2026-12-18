@@ -45,6 +45,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.flipcash.core.R as CoreR
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +75,7 @@ internal fun RowScope.SendCashButton(
     state: ChatViewModel.State,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     // Beside a composer the button is always the condensed (dark, symbol-only) "$". It used to expand
     // to a white "Send $" whenever the composer was empty, which flashed as text came and went.
@@ -142,8 +146,10 @@ internal fun RowScope.SendCashButton(
 
     val shape = if (canType) CircleShape else CodeTheme.shapes.small
 
+    val sendCash = stringResource(CoreR.string.action_sendCash)
     Row(
-        modifier = Modifier
+        modifier = modifier
+            .semantics { if (isTyping) contentDescription = sendCash }
             .addIf(!canType) { Modifier.weight(1f) }
             .testTag(SendCashButtonTag)
             // Match the chat input's single-line height (~54dp; driven by its trailing send-icon

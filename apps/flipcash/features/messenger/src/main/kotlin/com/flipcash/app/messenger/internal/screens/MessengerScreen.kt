@@ -45,6 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.flipcash.app.messenger.internal.screens.components.MoneyMenuOverlay
+import com.getcode.util.vibration.LocalVibrator
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -616,10 +620,33 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // recomposes neither the bars nor the transcript.
     val composerInsets = rememberComposerInsets()
 
+    // Freeze the button's window bounds on open. The composer can move or lose the button
+    // altogether as soon as typing starts, before the menu has finished fading out.
+    var moneyButton by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var moneyAnchor by remember { mutableStateOf<Rect?>(null) }
+    var moneyMenuOpen by remember { mutableStateOf(false) }
+    var dropInPlace by remember { mutableStateOf(false) }
+    var keyboardAtOpen by remember { mutableStateOf(false) }
+    val vibrator = LocalVibrator.current
+    LaunchedEffect(viewModel) {
+        viewModel.eventFlow.filterIsInstance<ChatViewModel.Event.ShowMoneyMenu>().collect {
+            if (moneyMenuOpen) {
+                moneyMenuOpen = false
+            } else {
+                moneyAnchor = moneyButton?.takeIf { it.isAttached }?.boundsInWindow() ?: return@collect
+                keyboardAtOpen = keyboard.visible
+                dropInPlace = false
+                moneyMenuOpen = true
+                vibrator.tick()
+            }
+        }
+    }
+
     RequestDeckLayout(modifier = Modifier.fillMaxSize()) {
     CodeScaffold(
         // The expanded request deck raises its cards over the whole screen, the bars included.
         modifier = Modifier
+            .then(if (moneyMenuOpen) Modifier.clearAndSetSemantics {} else Modifier)
             .chatBackdrop(behind = deckExpanded, animationSpec = deckBackdropSpec(deckExpanded)),
         // The list runs the full height and passes under both bars, each of which fades it out
         // against the background at its own edge.
@@ -791,6 +818,8 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                             dispatch = viewModel::dispatchEvent,
                             topBarHeight = barHeight,
                             insets = composerInsets,
+                            onMoneyAnchor = { moneyButton = it },
+                            dismissMoneyMenu = { moneyMenuOpen = false },
                         )
                     }
                 }
@@ -944,7 +973,8 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     val nothingOnTop = chatNothingOnTop(
         rootTopKey = navigator.rootNavigator.currentRouteKey,
         flowTopKey = navigator.currentRouteKey,
-        overlaysShowing = dialogsShowing.isNotEmpty() ||
+        overlaysShowing = moneyMenuOpen ||
+            dialogsShowing.isNotEmpty() ||
             openPhoto != null ||
             sendBackSheet != null ||
             requestPayState.open ||
@@ -958,6 +988,35 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // active-chat claim still set.
     val conversationCovered = navigator.rootNavigator.currentRouteKey !is AppRoute.Messaging.Chat ||
         navigator.currentRouteKey !is ChatStep.Conversation
+    if (moneyMenuOpen) {
+        val drop = keyboard.visible != keyboardAtOpen || state.chatInputState.text.isNotEmpty() ||
+            state.stagedPhotos.isNotEmpty() || conversationCovered || !state.sendsToMembers ||
+            state.replacesComposer || state.isReadOnlySpeaker || state.wrongKey
+        LaunchedEffect(drop) {
+            if (drop) {
+                dropInPlace = true
+                moneyMenuOpen = false
+            }
+        }
+    }
+    moneyAnchor?.let { anchor ->
+        MoneyMenuOverlay(
+            anchor = anchor,
+            isOpen = moneyMenuOpen,
+            dropInPlace = dropInPlace,
+            keyboardUp = keyboardAtOpen,
+            canSend = (state.subject as? ChatSubject.Group)?.mayHaveOthers ?: true,
+            onDismiss = { moneyMenuOpen = false },
+            onClosed = { moneyAnchor = null },
+            onPick = { action ->
+                if (moneyMenuOpen) {
+                    dropInPlace = keyboard.visible
+                    moneyMenuOpen = false
+                    keyboard.hideIfVisible { viewModel.dispatchEvent(action.event) }
+                }
+            },
+        )
+    }
     state.chatId?.let { watchedChat ->
         DisposableEffect(watchedChat, conversationCovered) {
             viewModel.setConversationCovered(watchedChat, conversationCovered)

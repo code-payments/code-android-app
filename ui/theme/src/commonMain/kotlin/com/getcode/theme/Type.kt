@@ -36,6 +36,7 @@ data class CodeTypography(
     val screenTitle: TextStyle,
     val screenTitleLarge: TextStyle,
     val textXL: TextStyle,
+    val textMenu: TextStyle,
     val textLarge: TextStyle,
     val textMedium: TextStyle,
     val textSmall: TextStyle,
@@ -60,6 +61,7 @@ fun CodeTypography.roles(): List<Pair<String, TextStyle>> = listOf(
     "screenTitle" to screenTitle,
     "screenTitleLarge" to screenTitleLarge,
     "textXL" to textXL,
+    "textMenu" to textMenu,
     "textLarge" to textLarge,
     "textMedium" to textMedium,
     "textSmall" to textSmall,
@@ -154,6 +156,13 @@ val codeTypography = CodeTypography(
         fontFamily = Roboto,
         fontSize = 22.sp,
         fontWeight = FontWeight.SemiBold,
+        lineHeight = 28.sp,
+    ),
+    // iOS appTextMenu.
+    textMenu = TextStyle(
+        fontFamily = Roboto,
+        fontSize = 22.sp,
+        fontWeight = FontWeight.Medium,
         lineHeight = 28.sp,
     ),
     // iOS appTextLarge.

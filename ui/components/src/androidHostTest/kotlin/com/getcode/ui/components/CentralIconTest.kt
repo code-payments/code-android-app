@@ -42,7 +42,7 @@ class CentralIconTest {
     fun `every token icon is a CentralIcon with its raw value, and nothing else is`() {
         val tokens = tokenIconNames()
         val icons = CentralIcon.entries.associate { it.name to it.rawValue }
-        assertEquals(81, tokens.size, "the tokens' icon count moved")
+        assertEquals(83, tokens.size, "the tokens' icon count moved")
         assertEquals(tokens, icons)
     }
 

@@ -34,6 +34,7 @@ class TypographyTokenConformanceTest {
     /** The Android role for each iOS style the tokens list under `noAndroidName`, or why there is none. */
     private val addedRoles = mapOf(
         "appTextXL" to "textXL",
+        "appTextMenu" to "textMenu",
         "appTextBody" to "textBody",
         "appTextHeading" to "textHeading",
         "appTextAccessKey" to "accessKey",
@@ -55,6 +56,7 @@ class TypographyTokenConformanceTest {
         "screenTitle" to 26f,
         "screenTitleLarge" to 41f,
         "textXL" to 28f,
+        "textMenu" to 28f,
         "textLarge" to 26f,
         "textMedium" to 20f,
         "textSmall" to 18f,

@@ -96,6 +96,9 @@ sealed interface ChatSubject {
         /** A private group's roster is not sampled for the profile, which the server denies. */
         val isPrivate: Boolean = false,
     ) : ChatSubject {
+        /** Zero means the count hasn't loaded yet. Only a known solo group rules out sending. */
+        val mayHaveOthers: Boolean get() = memberCount != 1L
+
         override val title: String get() = groupTitle.orEmpty()
         override val subtitle: String? get() = null
         // The group's own profile, not a counterparty's — which is why this is true while
