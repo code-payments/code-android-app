@@ -2464,7 +2464,6 @@
     <!-- The currency menu's header (node 16439:19326). %1$s is the requester's first name. -->
     <string name="title_payTrayCurrencyMenu">Pay %1$s In</string>
     <!-- A currency menu row's second line. %1$s is the balance held, %2$s what paying in it costs, e.g. "$82.10 · no fee". -->
-    <string name="label_payTrayCurrencyDetail">%1$s · %2$s</string>
     <!-- The screen reader's name for the funding line, which opens Payment Details. -->
     <string name="cd_payTrayPaymentDetails">Payment details</string>
     <!-- The swipe's spoken label. %1$s is the requester's first name, %2$s the amount spoken, %3$s the paying currency's name, e.g. "Pay Sam 90 dollars in Dollars." -->

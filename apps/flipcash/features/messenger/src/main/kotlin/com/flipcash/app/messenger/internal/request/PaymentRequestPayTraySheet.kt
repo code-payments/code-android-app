@@ -49,9 +49,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.ui.inDisplayCurrency
@@ -497,9 +499,10 @@ private fun PayPage(
                         .padding(top = 12.dp)
                         .fillMaxWidth()
                         .testTag(PAY_TRAY_FUNDING_LINE_TAG)
-                        .clickable(onClickLabel = detailsLabel, onClick = onOpenDetails)
+                        .clickable(onClickLabel = detailsLabel, role = Role.Button, onClick = onOpenDetails)
                         .clearAndSetSemantics {
                             contentDescription = line.spoken
+                            role = Role.Button
                             onClick(label = detailsLabel) { onOpenDetails(); true }
                         },
                 ) {
@@ -548,7 +551,7 @@ private fun CurrencyPill(
                 .height(36.dp)
                 .clip(CircleShape)
                 .background(CodeTheme.colors.textMain.copy(alpha = 0.1f))
-                .clickable { open = true }
+                .clickable(role = Role.Button) { open = true }
                 .padding(horizontal = 14.dp)
                 .testTag(PAY_TRAY_PILL_TAG),
         ) {
