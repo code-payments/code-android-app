@@ -2,6 +2,8 @@ package com.flipcash.app.tokens
 
 import com.flipcash.shared.tokens.R
 import com.getcode.util.resources.ResourceHelper
+import java.text.NumberFormat
+import java.util.Locale
 
 /** [CollectionFundingStrings] read from the app's string resources. */
 class ResourceCollectionFundingStrings(
@@ -37,56 +39,84 @@ class ResourceCollectionFundingStrings(
     override fun fromTopUp(amount: String, source: String): String =
         resources.getString(R.string.label_collectionFromTopUp, amount, source)
 
-    // Interface stubs: slice 4 adds the funding-line string resources and reads them here. Nothing
-    // calls these until then.
+    override val noFee: String
+        get() = resources.getString(R.string.label_collectionFundingNoFee)
 
-    override val noFee: String get() = TODO(FUNDING_LINE_STUB)
+    override fun fee(fee: String): String =
+        resources.getString(R.string.label_collectionFundingFee, fee)
 
-    override fun fee(fee: String): String = TODO(FUNDING_LINE_STUB)
+    override val noFees: String
+        get() = resources.getString(R.string.label_collectionFundingNoFees)
 
-    override val noFees: String get() = TODO(FUNDING_LINE_STUB)
+    override fun inFees(fees: String): String =
+        resources.getString(R.string.label_collectionFundingInFees, fees)
 
-    override fun inFees(fees: String): String = TODO(FUNDING_LINE_STUB)
+    override fun usesOf(amount: String, name: String, fee: String): String =
+        resources.getString(R.string.label_collectionFundingUsesOf, amount, name, fee)
 
-    override fun usesOf(amount: String, name: String, fee: String): String = TODO(FUNDING_LINE_STUB)
+    override fun usesAll(name: String, fee: String): String =
+        resources.getString(R.string.label_collectionFundingUsesAll, name, fee)
 
-    override fun usesAll(name: String, fee: String): String = TODO(FUNDING_LINE_STUB)
+    override fun usesOtherBalances(count: Int, fees: String): String =
+        resources.getQuantityString(R.plurals.label_collectionFundingUsesOtherBalances, count, grouped(count.toLong()), fees)
 
-    override fun usesOtherBalances(count: Int, fees: String): String = TODO(FUNDING_LINE_STUB)
+    override fun railAdds(rail: String, amount: String): String =
+        resources.getString(R.string.label_collectionFundingRailAdds, rail, amount)
 
-    override fun railAdds(rail: String, amount: String): String = TODO(FUNDING_LINE_STUB)
+    override fun railAddsMinimum(rail: String, amount: String): String =
+        resources.getString(R.string.label_collectionFundingRailAddsMinimum, rail, amount)
 
-    override fun railAddsMinimum(rail: String, amount: String): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenDollars(count: Long): String =
+        resources.getQuantityString(R.plurals.label_collectionSpokenDollars, quantity(count), grouped(count))
 
-    override fun spokenDollars(count: Long): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenCents(count: Long): String =
+        resources.getQuantityString(R.plurals.label_collectionSpokenCents, quantity(count), grouped(count))
 
-    override fun spokenCents(count: Long): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenAbout(amount: String): String =
+        resources.getString(R.string.label_collectionSpokenAbout, amount)
 
-    override fun spokenAbout(amount: String): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenLessThan(amount: String): String =
+        resources.getString(R.string.label_collectionSpokenLessThan, amount)
 
-    override fun spokenLessThan(amount: String): String = TODO(FUNDING_LINE_STUB)
+    override val spokenNoFee: String
+        get() = resources.getString(R.string.label_collectionSpokenNoFee)
 
-    override val spokenNoFee: String get() = TODO(FUNDING_LINE_STUB)
+    override fun spokenFee(fee: String): String =
+        resources.getString(R.string.label_collectionSpokenFee, fee)
 
-    override fun spokenFee(fee: String): String = TODO(FUNDING_LINE_STUB)
+    override val spokenNoFees: String
+        get() = resources.getString(R.string.label_collectionSpokenNoFees)
 
-    override val spokenNoFees: String get() = TODO(FUNDING_LINE_STUB)
+    override fun spokenInFees(fees: String): String =
+        resources.getString(R.string.label_collectionSpokenInFees, fees)
 
-    override fun spokenInFees(fees: String): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenUsesOf(amount: String, name: String, fee: String): String =
+        resources.getString(R.string.label_collectionSpokenUsesOf, amount, name, fee)
 
-    override fun spokenUsesOf(amount: String, name: String, fee: String): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenUsesAll(name: String, fee: String): String =
+        resources.getString(R.string.label_collectionSpokenUsesAll, name, fee)
 
-    override fun spokenUsesAll(name: String, fee: String): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenUsesOtherBalances(count: Int, fees: String): String =
+        resources.getQuantityString(R.plurals.label_collectionSpokenUsesOtherBalances, count, grouped(count.toLong()), fees)
 
-    override fun spokenUsesOtherBalances(count: Int, fees: String): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenRailAdds(rail: String, amount: String): String =
+        resources.getString(R.string.label_collectionSpokenRailAdds, rail, amount)
 
-    override fun spokenRailAdds(rail: String, amount: String): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenRailAddsMinimum(rail: String, amount: String): String =
+        resources.getString(R.string.label_collectionSpokenRailAddsMinimum, rail, amount)
 
-    override fun spokenRailAddsMinimum(rail: String, amount: String): String = TODO(FUNDING_LINE_STUB)
-
-    override fun spokenShortBy(shortfall: String): String = TODO(FUNDING_LINE_STUB)
+    override fun spokenShortBy(shortfall: String): String =
+        resources.getString(R.string.label_collectionSpokenShortBy, shortfall)
 
     private companion object {
-        const val FUNDING_LINE_STUB = "funding-line strings land in the funding display slice"
+        /**
+         * Counts reach the strings already formatted, grouped the way the vectors' English reads
+         * them ("1,250 dollars"), so the device locale can't change the digits the screen reader
+         * hears. iOS formats them with `en_US` too.
+         */
+        fun grouped(count: Long): String = NumberFormat.getIntegerInstance(Locale.US).format(count)
+
+        /** The plural quantity for [count]; beyond [Int] every English count is plural. */
+        fun quantity(count: Long): Int = count.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
     }
 }

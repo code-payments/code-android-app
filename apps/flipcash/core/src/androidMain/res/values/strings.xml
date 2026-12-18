@@ -2382,8 +2382,8 @@
     <string name="label_collectionFeeUnderMinor">&lt;%1$s</string>
     <!-- A fee that isn't a whole number of minor units. %1$s is the fee rounded half-up, e.g. "$0.02". -->
     <string name="label_collectionFeeApprox">~%1$s</string>
-    <!-- %1$s is the shortfall rounded up to the minor unit, e.g. "$2.04". -->
-    <string name="title_collectionShortBy">You’re %1$s Short</string>
+    <!-- The Pay tray's red short note, and the old pay sheet's short line. %1$s is the shortfall rounded up to the minor unit, e.g. "$2.04". -->
+    <string name="title_collectionShortBy">You’re %1$s short</string>
     <!-- %1$s is the top-up, %2$s the collection's amount, e.g. "Add $5.00 and Pay $11.00". -->
     <string name="action_collectionAddAndPay">Add %1$s and Pay %2$s</string>
     <!-- Payment Details' last row, the sum of the amounts sold. -->
@@ -2392,6 +2392,64 @@
     <string name="label_collectionFromBalance">%1$s from balance</string>
     <!-- Payment Details, under Dollars. %1$s is the part of the top-up used, %2$s how it is paid ("Google Pay"). -->
     <string name="label_collectionFromTopUp">%1$s from %2$s</string>
+    <!-- The Pay tray's funding line (request-flow spec, "Funding line"; collection_funding.json display.funding_line). -->
+    <!-- The fee after one balance when it converts at no fee. -->
+    <string name="label_collectionFundingNoFee">no fee</string>
+    <!-- The fee after one balance. %1$s is the fee, e.g. "~$0.51", "<$0.01" or "$0.04". -->
+    <string name="label_collectionFundingFee">%1$s fee</string>
+    <!-- The fees after several balances when they convert at no fee. -->
+    <string name="label_collectionFundingNoFees">no fees</string>
+    <!-- The fees after several balances. %1$s is their sum, e.g. "~$0.03". -->
+    <string name="label_collectionFundingInFees">%1$s in fees</string>
+    <!-- %1$s is the amount sold, %2$s the balance's name, %3$s its fee ("no fee", "~$0.08 fee"), e.g. "Uses $7.90 of your Dollars (no fee)". -->
+    <string name="label_collectionFundingUsesOf">Uses %1$s of your %2$s (%3$s)</string>
+    <!-- With a top-up, a balance the payment uses up. %1$s is its name, %2$s its fee, e.g. "Uses all your Jeffy (~$0.04 fee)". -->
+    <string name="label_collectionFundingUsesAll">Uses all your %1$s (%2$s)</string>
+    <!-- %1$s is how many other balances pay (two or more), %2$s their fees ("no fees", "~$0.03 in fees"). -->
+    <plurals name="label_collectionFundingUsesOtherBalances">
+        <item quantity="one">Uses %1$s other balance (%2$s)</item>
+        <item quantity="other">Uses %1$s other balances (%2$s)</item>
+    </plurals>
+    <!-- %1$s is how the top-up is paid ("Google Pay"), %2$s the top-up, e.g. "Google Pay adds $7.90". -->
+    <string name="label_collectionFundingRailAdds">%1$s adds %2$s</string>
+    <!-- A top-up of exactly the least the rail adds. %1$s is how it is paid ("Google Pay"), %2$s the top-up, e.g. "Google Pay adds $5.00, the minimum". -->
+    <string name="label_collectionFundingRailAddsMinimum">%1$s adds %2$s, the minimum</string>
+    <!-- The funding line and short note as the screen reader says them (collection_funding.json display.funding_spoken and display.short_spoken). US dollar amounts are spelled out; another currency is read as shown. -->
+    <!-- %1$s is a whole number of dollars, grouped ("1,250"). -->
+    <plurals name="label_collectionSpokenDollars">
+        <item quantity="one">%1$s dollar</item>
+        <item quantity="other">%1$s dollars</item>
+    </plurals>
+    <!-- %1$s is a number of cents. -->
+    <plurals name="label_collectionSpokenCents">
+        <item quantity="one">%1$s cent</item>
+        <item quantity="other">%1$s cents</item>
+    </plurals>
+    <!-- A rounded fee. %1$s is the spoken fee, e.g. "about 2 cents". -->
+    <string name="label_collectionSpokenAbout">about %1$s</string>
+    <!-- A fee under half the minor unit. %1$s is one minor unit spoken, e.g. "less than 1 cent". -->
+    <string name="label_collectionSpokenLessThan">less than %1$s</string>
+    <string name="label_collectionSpokenNoFee">no fee</string>
+    <!-- %1$s is the spoken fee, e.g. "fee of about 2 cents". -->
+    <string name="label_collectionSpokenFee">fee of %1$s</string>
+    <string name="label_collectionSpokenNoFees">no fees</string>
+    <!-- %1$s is the spoken summed fee, e.g. "about 3 cents in fees". -->
+    <string name="label_collectionSpokenInFees">%1$s in fees</string>
+    <!-- %1$s is the spoken amount, %2$s the balance's name, %3$s the spoken fee part, e.g. "Uses 2 dollars 53 cents of your Jeffy, fee of about 3 cents." -->
+    <string name="label_collectionSpokenUsesOf">Uses %1$s of your %2$s, %3$s.</string>
+    <!-- %1$s is the balance's name, %2$s the spoken fee part, e.g. "Uses all your Jeffy, fee of 2 cents." -->
+    <string name="label_collectionSpokenUsesAll">Uses all your %1$s, %2$s.</string>
+    <!-- %1$s is how many other balances pay, %2$s the spoken fees part, e.g. "Uses 2 other balances, about 3 cents in fees." -->
+    <plurals name="label_collectionSpokenUsesOtherBalances">
+        <item quantity="one">Uses %1$s other balance, %2$s.</item>
+        <item quantity="other">Uses %1$s other balances, %2$s.</item>
+    </plurals>
+    <!-- %1$s is how the top-up is paid ("Google Pay"), %2$s the spoken top-up, e.g. "Google Pay adds 7 dollars 90 cents." -->
+    <string name="label_collectionSpokenRailAdds">%1$s adds %2$s.</string>
+    <!-- %1$s is how the top-up is paid ("Google Pay"), %2$s the spoken top-up, e.g. "Google Pay adds 5 dollars, the minimum." -->
+    <string name="label_collectionSpokenRailAddsMinimum">%1$s adds %2$s, the minimum.</string>
+    <!-- %1$s is the spoken shortfall rounded up, e.g. "You’re 7 dollars 90 cents short." -->
+    <string name="label_collectionSpokenShortBy">You’re %1$s short.</string>
     <!-- Under the short state's button (frames 4.2, 7.2, 8.2). %1$s is how it is paid ("Google Pay"), %2$s the minimum ("$5"). -->
     <string name="label_collectionTopUpMinimum">The minimum you can add with %1$s is %2$s.</string>
     <!-- While a collection's top-up lands and the payment runs (frames 1.3, 4.4, 7.5, 8.4). -->

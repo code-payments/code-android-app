@@ -792,16 +792,17 @@ class CollectionPaymentDetailsTest {
         const val FOOTNOTE = "The minimum you can add with Google Pay is $5."
 
         /**
-         * The pay sheet's short line and button for the short cases, as the fixture drew them before
-         * the Pay tray redesign replaced `add_button` with the funding line and lowercased "short".
-         * The sheet still draws this copy until the Pay tray replaces it, and this test goes with it.
+         * The pay sheet's short line and button for the short cases. The fixture's `add_button` went
+         * when the Pay tray redesign replaced it with the funding line; the short line shares the
+         * Pay tray's lowercase "short", as on iOS. The sheet draws this copy until the Pay tray
+         * replaces it, and this test goes with it.
          */
         val SHEET_SHORT_COPY = mapOf(
-            "s1-no-balance" to ("You’re $10.00 Short" to "Add $10.00 and Pay $10.00"),
-            "s2-min-top-up" to ("You’re $2.00 Short" to "Add $5.00 and Pay $2.00"),
-            "s4-add-then-pay" to ("You’re $4.00 Short" to "Add $5.00 and Pay $10.00"),
-            "s7-short-under-min" to ("You’re $2.04 Short" to "Add $5.00 and Pay $11.00"),
-            "s8-short-over-min" to ("You’re $12.04 Short" to "Add $12.04 and Pay $21.00"),
+            "s1-no-balance" to ("You’re $10.00 short" to "Add $10.00 and Pay $10.00"),
+            "s2-min-top-up" to ("You’re $2.00 short" to "Add $5.00 and Pay $2.00"),
+            "s4-add-then-pay" to ("You’re $4.00 short" to "Add $5.00 and Pay $10.00"),
+            "s7-short-under-min" to ("You’re $2.04 short" to "Add $5.00 and Pay $11.00"),
+            "s8-short-over-min" to ("You’re $12.04 short" to "Add $12.04 and Pay $21.00"),
         )
     }
 }
