@@ -137,6 +137,7 @@ import com.flipcash.shared.common.ui.profile.PrefetchProfileCover
 import com.flipcash.app.messenger.internal.request.ChatRequestsViewModel
 import com.flipcash.app.messenger.internal.request.rememberPaymentRequestCards
 import com.flipcash.app.messenger.internal.request.requestCardsChatId
+import com.flipcash.app.messenger.internal.request.ticketProfiles
 import com.flipcash.app.messenger.internal.request.rememberRequestDeck
 import com.flipcash.app.messenger.internal.request.DeckPlacement
 import com.flipcash.app.messenger.internal.request.ExpandedRequests
@@ -552,6 +553,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
         viewModel = requestsViewModel,
         chatId = requestCardsChatId(state),
         onOpen = { chatId, id -> keyboard.hideIfVisible { navigator.push(ChatStep.RequestDetails(chatId, id.base58)) } },
+        profiles = remember(state.members, state.knownMembers, state.participant) { ticketProfiles(state) },
     )
 
     (state.subject as? ChatSubject.Group)?.let { group ->

@@ -71,6 +71,12 @@ internal class ChatRequestsViewModel(
     val held: StateFlow<Map<ID, PaymentRequest>> = requests.state
     val missing: StateFlow<Set<ID>> = requests.missing
 
+    /** Each collection's paid payers, as the store holds them; kept current by stream updates. */
+    val payers: StateFlow<Map<ID, PaymentRequests.PaidPayers>> = requests.payers
+
+    /** Collections whose payers this screen has read, so a ticket reads them once per open. */
+    private val readTicketPayers = mutableSetOf<ID>()
+
     private val _deck = MutableStateFlow<List<PaymentRequest>>(emptyList())
 
     /** The deck, front card first. Empty hides it. */
@@ -174,6 +180,18 @@ internal class ChatRequestsViewModel(
 
     fun fetchIfAbsent(id: ID, chat: ChatId) {
         viewModelScope.launch { requests.fetchIfAbsent(id, chat) }
+    }
+
+    /**
+     * Reads [id]'s paid payers once per open, so the ticket can say who paid and whether the viewer
+     * may pay. A failed read forgets [id], and the ticket's next appearance tries again.
+     */
+    fun loadTicketPayers(id: ID) {
+        if (!readTicketPayers.add(id)) return
+        viewModelScope.launch {
+            val result = runCatching { requests.loadPayers(id).getOrThrow() }
+            if (result.isFailure) readTicketPayers.remove(id)
+        }
     }
 
     /** A failed refetch leaves the held copy as it was; the 45 s poll reconciles it. */

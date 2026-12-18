@@ -1,9 +1,32 @@
 package com.flipcash.shared.chat.ui.request
 
 import androidx.compose.runtime.Composable
+import com.flipcash.app.core.ui.inDisplayCurrency
+import com.flipcash.core.resources.Res
+import com.flipcash.core.resources.action_payShare
+import com.flipcash.core.resources.label_dmRequest_notPaid
+import com.flipcash.core.resources.label_dmRequest_paid
+import com.flipcash.core.resources.label_paymentRequest_card
+import com.flipcash.core.resources.label_requestClosed
+import com.flipcash.core.resources.label_requestEachAmount
+import com.flipcash.core.resources.label_requestTicket_collected
+import com.flipcash.core.resources.label_requestTicket_from
+import com.flipcash.core.resources.label_requestTicket_fromGroup
+import com.flipcash.core.resources.label_requestTicket_fromGroupYou
+import com.flipcash.core.resources.label_requestTicket_fromYou
+import com.flipcash.core.resources.label_requestTicket_nobodyPaid
+import com.flipcash.core.resources.label_requestTicket_paidCount
+import com.flipcash.core.resources.label_requestTicket_paidOn
+import com.flipcash.core.resources.label_sharePayment_self
 import com.flipcash.services.models.paymentrequest.Payer
 import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.amountEach
+import com.flipcash.services.models.paymentrequest.collectionPaid
+import com.flipcash.shared.chat.PaymentRequests
 import com.getcode.opencode.model.core.ID
+import com.getcode.opencode.model.financial.Fiat
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -88,11 +111,8 @@ data class PaymentRequestTicket(
  * the one payer, and the payer summary settles it.
  *
  * Composable because the ticket's copy comes from string resources, like [progressText].
- *
- * Stub: returns null, so every request keeps today's card. The ticket slice fills it in.
  */
 @Composable
-@Suppress("UNUSED_PARAMETER", "FunctionOnlyReturningConstant")
 fun PaymentRequest.ticket(
     viewer: ID?,
     requesterFirstName: String,
@@ -100,4 +120,116 @@ fun PaymentRequest.ticket(
     paidPayers: List<Payer>,
     viewerPayer: Payer?,
     now: Instant = Clock.System.now(),
-): PaymentRequestTicket? = null
+): PaymentRequestTicket? {
+    val collection = collection ?: return null
+    val each = collection.amountEach ?: return null
+    val amountText = each.ticketText()
+    val isCreator = viewer != null && viewer == creator
+    val isOpen = isOpen(now)
+    val paidCount = payerSummary?.paidCount ?: paidPayers.size
+    val audience = if (isDm) PaymentRequestTicket.Audience.Dm else PaymentRequestTicket.Audience.Group
+    val isDmPaid = isDm && paidCount >= 1
+
+    val headline = when {
+        !isOpen -> PaymentRequestTicket.Headline.Closed
+        isDm -> PaymentRequestTicket.Headline.Amount(amountText)
+        else -> PaymentRequestTicket.Headline.Amount(stringResource(Res.string.label_requestEachAmount, amountText))
+    }
+    val from = when {
+        !isDm && isCreator -> stringResource(Res.string.label_requestTicket_fromGroupYou)
+        !isDm -> stringResource(Res.string.label_requestTicket_fromGroup, requesterFirstName)
+        isCreator -> stringResource(Res.string.label_requestTicket_fromYou)
+        else -> stringResource(Res.string.label_requestTicket_from, requesterFirstName)
+    }
+    val status = if (isDm) {
+        PaymentRequestTicket.Status.Dm(isDmPaid)
+    } else {
+        PaymentRequestTicket.Status.Group(paidCount, paidPayers.map { it.userId })
+    }
+    val viewerHasPaid = viewerPayer?.isPaid == true || (!isCreator && isDmPaid)
+    val action = when {
+        viewer == null -> PaymentRequestTicket.Action.None
+        isCreator -> if (isDm) {
+            PaymentRequestTicket.Action.None
+        } else {
+            // A collection always has a total: zero until the summary says otherwise.
+            PaymentRequestTicket.Action.Collected(checkNotNull(collectionPaid).ticketText())
+        }
+        viewerHasPaid -> PaymentRequestTicket.Action.Paid(amountText, paidOn = null)
+        // In a DM the payer summary settles whether the viewer paid; in a group, their own row.
+        isOpen && (if (isDm) payerSummary != null else viewerPayer != null) ->
+            PaymentRequestTicket.Action.Pay(stringResource(Res.string.action_payShare, amountText))
+        else -> PaymentRequestTicket.Action.None
+    }
+    return PaymentRequestTicket(
+        audience = audience,
+        headline = headline,
+        title = if (isDm) null else title?.trim()?.takeIf { it.isNotEmpty() },
+        from = from,
+        status = status,
+        action = action,
+    )
+}
+
+/**
+ * The viewer's payer row in a request whose paid payers are [paid]: their paid row, an unpaid row
+ * once a read of the list has answered without them, or null until one has.
+ */
+fun viewerPayerOf(paid: PaymentRequests.PaidPayers?, viewer: ID?): Payer? {
+    paid ?: return null
+    viewer ?: return null
+    return paid.payers.firstOrNull { it.userId == viewer && it.isPaid }
+        ?: Payer(userId = viewer, amountDueQuarks = 0, amountPaidQuarks = 0, status = Payer.Status.Unpaid)
+}
+
+/** A ticket's amount: in the viewer's display currency, with its cents (D11). */
+@Composable
+internal fun Fiat.ticketText(): String = inDisplayCurrency().formatted(Fiat.FormattingRule.None)
+
+@Composable
+fun PaymentRequestTicket.Headline.text(): String = when (this) {
+    is PaymentRequestTicket.Headline.Amount -> text
+    PaymentRequestTicket.Headline.Closed -> stringResource(Res.string.label_requestClosed)
+}
+
+@Composable
+fun PaymentRequestTicket.Status.text(): String = when (this) {
+    is PaymentRequestTicket.Status.Group ->
+        if (paidCount == 0) {
+            stringResource(Res.string.label_requestTicket_nobodyPaid)
+        } else {
+            pluralStringResource(Res.plurals.label_requestTicket_paidCount, paidCount, paidCount)
+        }
+    is PaymentRequestTicket.Status.Dm ->
+        stringResource(if (isPaid) Res.string.label_dmRequest_paid else Res.string.label_dmRequest_notPaid)
+}
+
+/** "You paid $46.60", with " · Nov 21" once [PaymentRequestTicket.Action.Paid.paidOn] is known. */
+@Composable
+fun PaymentRequestTicket.Action.Paid.text(): String {
+    val paid = stringResource(Res.string.label_sharePayment_self, amount)
+    return paidOn?.let { stringResource(Res.string.label_requestTicket_paidOn, paid, it) } ?: paid
+}
+
+/**
+ * What a screen reader says for the whole ticket, in reading order: "Request, $46.60 each, Dinner,
+ * From Sam · anyone in the group, 1 paid, Pay $46.60". A sealed title is never spoken.
+ */
+@Composable
+fun PaymentRequestTicket.spokenText(): String {
+    val action = when (val action = action) {
+        is PaymentRequestTicket.Action.Pay -> action.label
+        is PaymentRequestTicket.Action.Paid -> action.text()
+        is PaymentRequestTicket.Action.Collected ->
+            "${stringResource(Res.string.label_requestTicket_collected)} ${action.total}"
+        PaymentRequestTicket.Action.None -> ""
+    }
+    return listOf(
+        stringResource(Res.string.label_paymentRequest_card),
+        headline.text(),
+        title.orEmpty(),
+        from,
+        status.text(),
+        action,
+    ).filter { it.isNotEmpty() }.joinToString(", ")
+}

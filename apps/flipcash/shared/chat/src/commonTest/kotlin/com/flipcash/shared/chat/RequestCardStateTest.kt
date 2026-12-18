@@ -84,11 +84,11 @@ class RequestCardStateTest {
         assertEquals(RequestCardState.Unsupported, requestCardState(null, true, chat, creator))
     }
 
-    private fun collection(chatId: ChatId = chat) = request(
+    private fun collection(chatId: ChatId = chat, text: PaymentRequestText = PaymentRequestText.Plain("", "")) = request(
         kind = PaymentRequest.Kind.GroupCollection(
             chatId = chatId,
             collection = PaymentCollection(
-                text = PaymentRequestText.Plain("", ""),
+                text = text,
                 currency = CurrencyCode.USD,
                 endsAt = null,
                 amount = CollectionAmount.Fixed(Fiat(fiat = 10.0, currencyCode = CurrencyCode.USD)),
@@ -106,6 +106,28 @@ class RequestCardStateTest {
         val state = requestCardState(collection(), false, chat, creator, collections = true)
         assertIs<RequestCardState.Ready>(state)
         assertEquals("", state.title)
+    }
+
+    @Test
+    fun `a titled collection carries its title for the ticket`() {
+        val state = requestCardState(collection(text = PaymentRequestText.Plain("Lift tickets", "")), false, chat, creator, collections = true)
+        assertEquals("Lift tickets", assertIs<RequestCardState.Ready>(state).title)
+    }
+
+    @Test
+    fun `a collection whose title is still sealed draws with its title redacted`() {
+        // "Lift tickets" sealed: tag, length, twelve bytes, and the 16-byte AEAD tag.
+        val request = collection(text = PaymentRequestText.Encrypted(1, ByteArray(24), ByteArray(2 + 12 + 16)))
+        assertEquals(
+            RequestCardState.AwaitingSeal(request, placeholderTitle = SealedTitle.placeholder(12)),
+            requestCardState(request, false, chat, creator, collections = true),
+        )
+    }
+
+    @Test
+    fun `a collection whose title can't be opened still draws, untitled`() {
+        val request = collection(text = PaymentRequestText.Undecryptable)
+        assertEquals(RequestCardState.Ready(request, title = ""), requestCardState(request, false, chat, creator, collections = true))
     }
 
     @Test

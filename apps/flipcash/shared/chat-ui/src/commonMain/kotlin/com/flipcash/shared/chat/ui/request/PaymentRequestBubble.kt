@@ -8,9 +8,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.flipcash.core.resources.Res
+import com.flipcash.core.resources.title_unnamedUser
+import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.shared.chat.PaymentRequests
 import com.flipcash.shared.chat.RequestCardState
+import org.jetbrains.compose.resources.stringResource
 import com.flipcash.shared.chat.requestCardState
 import com.getcode.opencode.model.core.ID
 import kotlin.time.Instant
@@ -31,6 +36,16 @@ class PaymentRequestCards(
     val onOpen: (ID) -> Unit,
     /** Draw collections as cards, as under the Group Money flag; off, they stay unsupported. */
     val collections: Boolean = false,
+    /** Each group collection's paid payers, once the store has read them. */
+    val payers: Map<ID, PaymentRequests.PaidPayers> = emptyMap(),
+    /** Reads a group collection's paid payers for its ticket; safe to call on every composition. */
+    val onPayersNeeded: (ID) -> Unit = {},
+    /** Opens the Pay tray for a ticket's Pay; null, Pay opens the details as a tap does. */
+    val onPay: ((ID) -> Unit)? = null,
+    /** A requester's first name for a ticket's From line; null reads as the unnamed user. */
+    val requesterName: (ID) -> String? = { null },
+    /** A paid member's profile, for the ticket's faces; null draws a blank face. */
+    val profileOf: (ID) -> UserProfile? = { null },
 ) {
     fun stateOf(id: ID, isFromSelf: Boolean, senderId: ID?): RequestCardState = requestCardState(
         request = requests[id],
@@ -53,6 +68,52 @@ internal object PaymentRequestBubbleDefaults {
 internal fun FetchWhenAbsent(id: ID, cards: PaymentRequestCards) {
     val absent = id !in cards.requests && id !in cards.missing
     LaunchedEffect(id, absent) { if (absent) cards.onNeeded(id) }
+}
+
+/** The collection a card [RequestCardState] draws as a ticket; null for a split or no request. */
+fun RequestCardState.ticketRequest(): PaymentRequest? = when (this) {
+    is RequestCardState.Ready -> request
+    is RequestCardState.AwaitingSeal -> request
+    else -> null
+}?.takeIf { it.collection != null }
+
+/**
+ * The ticket card for widget [id], whose [state] names a collection (see [ticketRequest]). It reads
+ * the collection's paid payers when it comes on screen. With [interactive], Pay opens the Pay tray,
+ * or the details until a tray is wired. The bubble around it takes the tap that opens the details,
+ * with the long press and double tap.
+ */
+@Composable
+fun PaymentRequestTicketBubble(
+    id: ID,
+    state: RequestCardState,
+    cards: PaymentRequestCards,
+    interactive: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val request = state.ticketRequest() ?: return
+    if (!request.isDm) {
+        // Keyed on the whole map, as iOS re-maps on any change: a read that failed is asked for
+        // again the next time any ticket's payers land. The view model drops repeats while one runs.
+        val needed = cards.payers[id] == null
+        LaunchedEffect(id, needed, cards.payers) { if (needed) cards.onPayersNeeded(id) }
+    }
+    val paid = cards.payers[id]
+    val ticket = request.ticket(
+        viewer = cards.viewerId,
+        requesterFirstName = cards.requesterName(request.creator) ?: stringResource(Res.string.title_unnamedUser),
+        title = (state as? RequestCardState.Ready)?.title,
+        paidPayers = paid?.payers.orEmpty().filter { it.isPaid },
+        viewerPayer = viewerPayerOf(paid, cards.viewerId),
+        now = cards.now,
+    ) ?: return
+    PaymentRequestTicketCard(
+        ticket = ticket,
+        modifier = modifier,
+        sealedTitle = (state as? RequestCardState.AwaitingSeal)?.placeholderTitle,
+        profileOf = cards.profileOf,
+        onPay = if (interactive) ({ (cards.onPay ?: cards.onOpen)(id) }) else null,
+    )
 }
 
 @Composable

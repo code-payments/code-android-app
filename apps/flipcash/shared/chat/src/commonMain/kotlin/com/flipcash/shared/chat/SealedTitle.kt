@@ -33,10 +33,12 @@ object SealedTitle {
      * A run of placeholder words for [request]'s sealed title, sized from the ciphertext so the line
      * count usually holds when the title arrives: as long as the text's bytes while they fit one
      * line, one line long while they could still be a one-line title in a multi-byte script or with
-     * a description, and as long as the bytes past that. Null unless the split's text is sealed.
+     * a description, and as long as the bytes past that. Null unless the split's or collection's
+     * text is sealed.
      */
     fun placeholderFor(request: PaymentRequest): String? {
-        val sealed = request.split?.text as? PaymentRequestText.Encrypted ?: return null
+        val text = request.split?.text ?: request.collection?.text
+        val sealed = text as? PaymentRequestText.Encrypted ?: return null
         // The sealed text is the title's field (tag, varint length, UTF-8 bytes) and, when set, the
         // description's, with no padding; these bytes count both.
         val encoded = sealed.ciphertext.size - SEAL_OVERHEAD

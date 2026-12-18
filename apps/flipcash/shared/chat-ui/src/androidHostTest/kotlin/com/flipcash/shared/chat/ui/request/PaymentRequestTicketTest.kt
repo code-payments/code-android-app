@@ -1,0 +1,277 @@
+package com.flipcash.shared.chat.ui.request
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.paymentrequest.CollectionAmount
+import com.flipcash.services.models.paymentrequest.PaidShare
+import com.flipcash.services.models.paymentrequest.Payer
+import com.flipcash.services.models.paymentrequest.PayerSummary
+import com.flipcash.services.models.paymentrequest.PaymentCollection
+import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
+import com.flipcash.services.models.paymentrequest.PaymentRequestText
+import com.flipcash.services.models.paymentrequest.Share
+import com.flipcash.services.models.paymentrequest.Split
+import com.flipcash.shared.chat.PaymentRequests
+import com.flipcash.shared.chat.RequestCardState
+import com.getcode.opencode.compose.ExchangeStub
+import com.getcode.opencode.compose.LocalExchange
+import com.getcode.opencode.model.core.ID
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Fiat
+import com.getcode.theme.DesignSystem
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.time.Instant
+
+/**
+ * What the ticket card says for each viewer and state, as iOS `PaymentRequestTicket` does: the
+ * headline, the From line, the paid status and the one action at its foot.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "en")
+class PaymentRequestTicketTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val now = Instant.fromEpochSeconds(1_000)
+    private val creator: ID = List(16) { 1 }
+    private val viewer: ID = List(16) { 2 }
+    private val other: ID = List(16) { 3 }
+    private val chat = ChatId(ByteArray(32) { 4 })
+
+    private val collection = PaymentCollection(
+        text = PaymentRequestText.Plain("", ""),
+        currency = CurrencyCode.USD,
+        endsAt = null,
+        amount = CollectionAmount.Fixed(Fiat(fiat = 46.6, currencyCode = CurrencyCode.USD)),
+    )
+
+    private fun request(
+        dm: Boolean = false,
+        status: PaymentRequestStatus = PaymentRequestStatus.Open,
+        summary: PayerSummary? = null,
+    ) = PaymentRequest(
+        id = List(16) { 9 },
+        creator = creator,
+        createdAt = Instant.fromEpochSeconds(0),
+        status = status,
+        closedAt = if (status == PaymentRequestStatus.Open) null else Instant.fromEpochSeconds(500),
+        version = 1,
+        kind = if (dm) {
+            PaymentRequest.Kind.DmCollection(chat, collection)
+        } else {
+            PaymentRequest.Kind.GroupCollection(chat, collection)
+        },
+        payerSummary = summary,
+    )
+
+    private fun paid(userId: ID) = Payer(
+        userId = userId,
+        amountDueQuarks = 0,
+        amountPaidQuarks = 46_600_000,
+        status = Payer.Status.Paid(PaidShare(Instant.fromEpochSeconds(800), PaidShare.How.Payment)),
+    )
+
+    private fun unpaid(userId: ID) = Payer(userId, 0, 0, Payer.Status.Unpaid)
+
+    private fun <T> read(block: @Composable () -> T): T {
+        var out: Result<T>? = null
+        composeRule.setContent {
+            DesignSystem {
+                CompositionLocalProvider(LocalExchange provides ExchangeStub()) {
+                    out = Result.success(block())
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        return checkNotNull(out).getOrThrow()
+    }
+
+    private fun ticket(
+        request: PaymentRequest,
+        viewer: ID? = this.viewer,
+        title: String? = null,
+        paidPayers: List<Payer> = emptyList(),
+        viewerPayer: Payer? = unpaid(this.viewer),
+    ) = read { request.ticket(viewer, "Sam", title, paidPayers, viewerPayer, now) }
+
+    @Test
+    fun `a group payer who hasn't paid sees the amount each, nobody paid, and Pay`() {
+        val (ticket, words) = read {
+            val t = assertNotNull(request().ticket(viewer, "Sam", "Lift tickets", emptyList(), unpaid(viewer), now))
+            t to listOf(t.headline.text(), t.status.text())
+        }
+        assertEquals(PaymentRequestTicket.Audience.Group, ticket.audience)
+        assertEquals("Lift tickets", ticket.title)
+        assertEquals("From Sam · anyone in the group", ticket.from)
+        assertEquals(listOf("$46.60 each", "Nobody's paid yet"), words)
+        assertEquals(PaymentRequestTicket.Action.Pay("Pay $46.60"), ticket.action)
+    }
+
+    @Test
+    fun `no Pay until the payers read says the viewer hasn't paid`() {
+        val ticket = assertNotNull(ticket(request(), viewerPayer = null))
+        assertEquals(PaymentRequestTicket.Action.None, ticket.action)
+    }
+
+    @Test
+    fun `a payer who paid sees what they paid, and the paid faces count`() {
+        val summary = PayerSummary(payerCount = 2, paidCount = 2, amountDueQuarks = 0, amountPaidQuarks = 93_200_000)
+        val (ticket, status) = read {
+            val t = assertNotNull(
+                request(summary = summary).ticket(viewer, "Sam", null, listOf(paid(viewer), paid(other)), paid(viewer), now),
+            )
+            t to t.status.text()
+        }
+        assertEquals(PaymentRequestTicket.Status.Group(2, listOf(viewer, other)), ticket.status)
+        assertEquals("2 paid", status)
+        assertEquals(PaymentRequestTicket.Action.Paid("$46.60", paidOn = null), ticket.action)
+    }
+
+    @Test
+    fun `the requester sees From you and what came in`() {
+        val summary = PayerSummary(payerCount = 1, paidCount = 1, amountDueQuarks = 0, amountPaidQuarks = 46_600_000)
+        val ticket = assertNotNull(ticket(request(summary = summary), viewer = creator, viewerPayer = null))
+        assertEquals("From you · anyone in the group", ticket.from)
+        assertEquals(PaymentRequestTicket.Action.Collected("$46.60"), ticket.action)
+    }
+
+    @Test
+    fun `a closed request reads Closed, and a payer who didn't pay is offered nothing`() {
+        val (ticket, headline) = read {
+            val t = assertNotNull(
+                request(status = PaymentRequestStatus.Closed).ticket(viewer, "Sam", null, emptyList(), unpaid(viewer), now),
+            )
+            t to t.headline.text()
+        }
+        assertEquals(PaymentRequestTicket.Headline.Closed, ticket.headline)
+        assertEquals("Closed", headline)
+        assertEquals(PaymentRequestTicket.Action.None, ticket.action)
+    }
+
+    @Test
+    fun `a closed request still shows what the viewer paid`() {
+        val ticket = assertNotNull(ticket(request(status = PaymentRequestStatus.Closed), viewerPayer = paid(viewer)))
+        assertIs<PaymentRequestTicket.Action.Paid>(ticket.action)
+    }
+
+    @Test
+    fun `a blank title is no title`() {
+        assertNull(assertNotNull(ticket(request(), title = "  ")).title)
+    }
+
+    @Test
+    fun `a DM payer sees the bare amount, From Sam, and Pay once the summary says unpaid`() {
+        val summary = PayerSummary(payerCount = 1, paidCount = 0, amountDueQuarks = 0, amountPaidQuarks = 0)
+        val (ticket, words) = read {
+            val t = assertNotNull(request(dm = true, summary = summary).ticket(viewer, "Sam", "ignored", emptyList(), null, now))
+            t to listOf(t.headline.text(), t.status.text())
+        }
+        assertEquals(PaymentRequestTicket.Audience.Dm, ticket.audience)
+        assertNull(ticket.title)
+        assertEquals("From Sam", ticket.from)
+        assertEquals(listOf("$46.60", "Not paid yet"), words)
+        assertEquals(PaymentRequestTicket.Action.Pay("Pay $46.60"), ticket.action)
+    }
+
+    @Test
+    fun `a DM payer who paid sees Paid`() {
+        val summary = PayerSummary(payerCount = 1, paidCount = 1, amountDueQuarks = 0, amountPaidQuarks = 46_600_000)
+        val ticket = assertNotNull(ticket(request(dm = true, summary = summary), viewerPayer = null))
+        assertEquals(PaymentRequestTicket.Status.Dm(isPaid = true), ticket.status)
+        assertEquals(PaymentRequestTicket.Action.Paid("$46.60", paidOn = null), ticket.action)
+    }
+
+    @Test
+    fun `a DM requester sees From you and no action`() {
+        val ticket = assertNotNull(ticket(request(dm = true), viewer = creator, viewerPayer = null))
+        assertEquals("From you", ticket.from)
+        assertEquals(PaymentRequestTicket.Action.None, ticket.action)
+    }
+
+    @Test
+    fun `no viewer, no action`() {
+        assertEquals(PaymentRequestTicket.Action.None, assertNotNull(ticket(request(), viewer = null)).action)
+    }
+
+    @Test
+    fun `a split keeps the old card`() {
+        val split = request().copy(
+            kind = PaymentRequest.Kind.GroupSplit(
+                chat,
+                Split(
+                    PaymentRequestText.Plain("Dinner", ""),
+                    CurrencyCode.USD,
+                    Instant.fromEpochSeconds(200_000),
+                    listOf(Share(viewer, Fiat(fiat = 10.0, currencyCode = CurrencyCode.USD), null)),
+                ),
+            ),
+        )
+        assertNull(ticket(split))
+    }
+
+    @Test
+    fun `the spoken ticket reads top to bottom and never says of`() {
+        val spoken = read {
+            assertNotNull(request().ticket(viewer, "Sam", "Lift tickets", emptyList(), unpaid(viewer), now)).spokenText()
+        }
+        assertEquals("Request, $46.60 each, Lift tickets, From Sam · anyone in the group, Nobody's paid yet, Pay $46.60", spoken)
+        assertFalse(" of " in spoken)
+    }
+
+    @Test
+    fun `the viewer's payer row is unknown until read, then paid or unpaid`() {
+        assertNull(viewerPayerOf(null, viewer))
+        assertEquals(Payer.Status.Unpaid, viewerPayerOf(PaymentRequests.PaidPayers(1, emptyList()), viewer)?.status)
+        assertEquals(paid(viewer), viewerPayerOf(PaymentRequests.PaidPayers(1, listOf(paid(other), paid(viewer))), viewer))
+        assertNull(viewerPayerOf(PaymentRequests.PaidPayers(1, emptyList()), null))
+    }
+
+    private fun payersAsked(request: PaymentRequest, payers: Map<ID, PaymentRequests.PaidPayers>): List<ID> {
+        val asked = mutableListOf<ID>()
+        val cards = PaymentRequestCards(
+            chatId = chat,
+            viewerId = viewer,
+            requests = mapOf(request.id to request),
+            missing = emptySet(),
+            now = now,
+            onNeeded = {},
+            onOpen = {},
+            collections = true,
+            payers = payers,
+            onPayersNeeded = { asked += it },
+        )
+        read { PaymentRequestTicketBubble(request.id, RequestCardState.Ready(request, "Lift tickets"), cards, interactive = true) }
+        composeRule.waitForIdle()
+        return asked
+    }
+
+    @Test
+    fun `a group ticket asks for its payers until they are read`() {
+        val group = request()
+        assertEquals(listOf(group.id), payersAsked(group, emptyMap()))
+    }
+
+    @Test
+    fun `a group ticket with its payers read asks for nothing`() {
+        val group = request()
+        assertEquals(emptyList(), payersAsked(group, mapOf(group.id to PaymentRequests.PaidPayers(1, emptyList()))))
+    }
+
+    @Test
+    fun `a DM ticket never asks for payers`() {
+        assertEquals(emptyList(), payersAsked(request(dm = true), emptyMap()))
+    }
+}

@@ -11,7 +11,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.flipcash.app.core.chat.ChatParticipant
 import com.flipcash.app.messenger.internal.ChatViewModel
+import com.flipcash.services.models.UserProfile
+import com.flipcash.shared.common.ui.profile.chatterName
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.paymentrequest.PaymentRequest
@@ -44,6 +47,7 @@ internal fun rememberPaymentRequestCards(
     viewModel: ChatRequestsViewModel,
     chatId: ChatId?,
     onOpen: (ChatId, ID) -> Unit,
+    profiles: Map<ID, UserProfile> = emptyMap(),
 ): PaymentRequestCards? {
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(chatId, lifecycleOwner) {
@@ -54,9 +58,10 @@ internal fun rememberPaymentRequestCards(
     val held by viewModel.held.collectAsStateWithLifecycle()
     val missing by viewModel.missing.collectAsStateWithLifecycle()
     val now by viewModel.now.collectAsStateWithLifecycle()
+    val payers by viewModel.payers.collectAsStateWithLifecycle()
     val open by rememberUpdatedState(onOpen)
     val collections = LocalNavBarShell.current == NavBarShell.GroupMoney
-    return remember(chatId, held, missing, now, collections) {
+    return remember(chatId, held, missing, now, collections, payers, profiles) {
         PaymentRequestCards(
             chatId = chatId,
             viewerId = viewModel.viewerId,
@@ -66,9 +71,27 @@ internal fun rememberPaymentRequestCards(
             onNeeded = { viewModel.fetchIfAbsent(it, chatId) },
             onOpen = { open(chatId, it) },
             collections = collections,
+            payers = payers,
+            onPayersNeeded = viewModel::loadTicketPayers,
+            requesterName = { ticketFirstName(profiles[it]) },
+            profileOf = { profiles[it] },
         )
     }
 }
+
+/**
+ * The people a request ticket can name and show, by user id: the group's roster (or, while the
+ * server won't list it, the members this device knows) and a tip DM's counterpart.
+ */
+internal fun ticketProfiles(state: ChatViewModel.State): Map<ID, UserProfile> = buildMap {
+    state.members.ifEmpty { state.knownMembers }.forEach { put(it.userId, it.userProfile) }
+    (state.participant as? ChatParticipant.TipUser)?.let { put(it.userId, it.profile) }
+}
+
+/** The ticket's "From" name: the first word of [profile]'s display name or handle, else null. */
+internal fun ticketFirstName(profile: UserProfile?): String? =
+    profile?.let { chatterName(it.displayName, it.username, "") }
+        ?.trim()?.substringBefore(' ')?.takeIf { it.isNotEmpty() }
 
 /** What the request deck under a group chat's title draws: [cards] front first, at [now]. */
 internal class RequestDeck(

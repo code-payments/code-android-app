@@ -76,6 +76,8 @@ import com.flipcash.shared.chat.ui.request.FetchWhenAbsent
 import com.flipcash.shared.chat.ui.request.LocalPaymentRequestCards
 import com.flipcash.shared.chat.ui.request.PaymentRequestBubbleDefaults
 import com.flipcash.shared.chat.ui.request.PaymentRequestCardBody
+import com.flipcash.shared.chat.ui.request.PaymentRequestTicketBubble
+import com.flipcash.shared.chat.ui.request.ticketRequest
 import com.flipcash.shared.chat.models.ChatAction
 import com.flipcash.shared.chat.models.ChatQuote
 import com.flipcash.shared.chat.models.LinkCard
@@ -379,9 +381,29 @@ fun ContentBubble(
                                 actionLabel = updateAction?.label,
                                 onAction = { updateAction?.onClick?.invoke() },
                             )
+                        } else if (state.ticketRequest() != null) {
+                            // A collection draws as the ticket at the message card width, its own
+                            // notched fill in place of the bubble's (iOS draws a ticket's cell bare).
+                            val width = minOf(bubbleMaxWidth, messageCardWidth)
+                            Bubble(
+                                isFromSelf = item.isFromSelf,
+                                position = position,
+                                minWidth = width,
+                                maxWidth = width,
+                                horizontalPadding = 0.dp,
+                                verticalPadding = 0.dp,
+                                bare = true,
+                                shape = ChatStyle.cardShape,
+                                onClick = { cards.onOpen(widget.id) }.takeIf { interactive && state is RequestCardState.Ready },
+                                onLongClick = onLongClick?.takeIf { interactive },
+                                onDoubleClick = onDoubleClick?.takeIf { interactive },
+                                modifier = modifier,
+                                attention = attention,
+                            ) {
+                                PaymentRequestTicketBubble(widget.id, state, cards, interactive, Modifier.fillMaxWidth())
+                            }
                         } else {
-                            // A collection takes the message card width, as iOS sizes the card. A
-                            // split and the placeholder keep node 12254:1929's width.
+                            // A split and the placeholder keep node 12254:1929's width.
                             val isCollection = (state as? RequestCardState.Ready)?.request?.collection != null
                             val width = minOf(
                                 bubbleMaxWidth,

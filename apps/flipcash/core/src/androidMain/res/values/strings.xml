@@ -1226,6 +1226,18 @@
     <string name="action_requestPay">Pay</string>
     <string name="cd_requestPayShare">Pay %1$s</string>
     <string name="cd_requestOwed">You owe %1$s for %2$s, %3$s</string>
+    <!-- The transcript's request ticket (spec R7-R10, R30). -->
+    <string name="label_requestTicket_fromGroup">From %1$s · anyone in the group</string>
+    <string name="label_requestTicket_fromGroupYou">From you · anyone in the group</string>
+    <string name="label_requestTicket_from">From %1$s</string>
+    <string name="label_requestTicket_fromYou">From you</string>
+    <string name="label_requestTicket_nobodyPaid">Nobody\'s paid yet</string>
+    <plurals name="label_requestTicket_paidCount">
+        <item quantity="one">%1$d paid</item>
+        <item quantity="other">%1$d paid</item>
+    </plurals>
+    <string name="label_requestTicket_collected">Collected</string>
+    <string name="label_requestTicket_paidOn">%1$s · %2$s</string>
     <!-- The app-bar deck's front card: "$180 of $520". -->
     <string name="label_requestDeckProgress">%1$s of %2$s</string>
     <!-- Screen reader label for the deck: title, "<paid> of <requested> paid", status line. -->

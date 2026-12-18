@@ -14,13 +14,16 @@ sealed interface RequestCardState {
     data object Unsupported : RequestCardState
 
     /**
-     * A split whose title the chat's key hasn't opened yet. Only the title is sealed, so the card
+     * A split or group collection whose title the chat's key hasn't opened yet. Only the title is sealed, so the card
      * draws the request's amounts and status as they are and lays the title out redacted with
      * [placeholderTitle], sized to the sealed text, so only the words change when it opens.
      */
     data class AwaitingSeal(val request: PaymentRequest, val placeholderTitle: String) : RequestCardState
 
-    /** [title] is a split's; a collection has none, so its card reads its amount instead. */
+    /**
+     * [title] is the request's as typed: a split's, or a group collection's, which may be empty. A
+     * DM collection has none, so its card reads its amount instead.
+     */
     data class Ready(val request: PaymentRequest, val title: String) : RequestCardState
 }
 
@@ -54,19 +57,33 @@ fun requestCardState(
     if (collection != null && collections) {
         if (collection.chatId != chatId) return RequestCardState.Unsupported
         if (senderId == null || request.creator != senderId) return RequestCardState.Unsupported
-        return RequestCardState.Ready(request, title = "")
+        // A collection's title is optional; its ticket reads the amount when there is none.
+        return titledState(request, collection.collection.text, untitledWhenUnreadable = true)
     }
     val kind = request.kind as? PaymentRequest.Kind.GroupSplit ?: return RequestCardState.Unsupported
     if (kind.chatId != chatId) return RequestCardState.Unsupported
     if (senderId == null || request.creator != senderId) return RequestCardState.Unsupported
-    return when (val text = kind.split.text) {
+    return titledState(request, kind.split.text, untitledWhenUnreadable = false)
+}
+
+/**
+ * [request]'s card for its [text]: ready with an open title, awaiting the seal while the chat's key
+ * hasn't opened it, and otherwise unsupported, or ready untitled when [untitledWhenUnreadable].
+ */
+private fun titledState(
+    request: PaymentRequest,
+    text: PaymentRequestText,
+    untitledWhenUnreadable: Boolean,
+): RequestCardState {
+    val unreadable = if (untitledWhenUnreadable) RequestCardState.Ready(request, title = "") else RequestCardState.Unsupported
+    return when (text) {
         is PaymentRequestText.Plain -> RequestCardState.Ready(request, text.title)
         is PaymentRequestText.Encrypted ->
             if (text.scheme == PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305) {
                 RequestCardState.AwaitingSeal(request, SealedTitle.placeholderFor(request) ?: SealedTitle.FILLER)
             } else {
-                RequestCardState.Unsupported
+                unreadable
             }
-        PaymentRequestText.Undecryptable -> RequestCardState.Unsupported
+        PaymentRequestText.Undecryptable -> unreadable
     }
 }
