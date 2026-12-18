@@ -77,9 +77,10 @@ internal fun rememberPaymentRequestCards(
             onPayersNeeded = viewModel::loadTicketPayers,
             requesterName = { ticketFirstName(profiles[it]) },
             profileOf = { profiles[it] },
-            // A collection ticket's Pay opens the Pay tray over the chat; without Group Money it
-            // opens the request's details, as before.
-            onPay = if (collections) ({ id -> pay?.invoke(chatId, id) ?: open(chatId, id) }) else null,
+            // A ticket's Pay opens the Pay tray over the chat, whatever the Group Money flag says: a
+            // tip DM's ticket ships to every user, and a group collection draws as a ticket only
+            // under the flag (see requestCardState), so a flag-off Pay has no group ticket to open.
+            onPay = { id -> pay?.invoke(chatId, id) ?: open(chatId, id) },
         )
     }
 }
