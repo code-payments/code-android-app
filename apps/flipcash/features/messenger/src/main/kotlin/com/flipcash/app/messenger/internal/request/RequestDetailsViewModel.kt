@@ -25,6 +25,7 @@ import com.flipcash.services.models.paymentrequest.unpaidShareOf
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.GroupRosters
 import com.flipcash.shared.chat.PaymentRequests
+import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.flipcash.shared.payments.request.CollectionTopUp
 import com.flipcash.shared.payments.request.PaymentRequestPaymentDelegate
 import com.flipcash.shared.payments.request.ShareToPay
@@ -91,6 +92,7 @@ internal class RequestDetailsViewModel @Inject constructor(
     accessKeyBackup: AccessKeyBackupCoordinator,
     chatCoordinator: ChatCoordinator,
     chatDrafts: ChatDraftStore,
+    planner: CollectionFundingPlanner,
 ) : ViewModel() {
 
     sealed interface Sheet {
@@ -253,6 +255,7 @@ internal class RequestDetailsViewModel @Inject constructor(
                 ChatKind.PRIVATE_GROUP
             }
         },
+        fundingInputs = { amount, token -> planner.inputs(amount, token.address) },
     )
 
     /** After Pay found a collection already paid, the payer list catches up with the refetch. */
@@ -299,12 +302,23 @@ internal class RequestDetailsViewModel @Inject constructor(
 
     fun onVerified(verified: Boolean) = payFlow.onVerified(verified)
 
-    /** "Send <share>", or a collection's Pay, which tops up without the sheet when nothing funds it. */
+    /** "Send <share>" opens the sheet; a collection's Pay opens the Pay tray (R23). */
     fun payTapped() {
         // A DM request is always a collection, whatever the Group Money flag says.
         val collections = _state.value.collections || request.value?.isDm == true
-        _state.value.requestId?.let { payFlow.start(it, fund = collections, direct = collections) }
+        _state.value.requestId?.let {
+            payFlow.start(it, fund = collections, direct = collections, tray = collections)
+        }
     }
+
+    /** The Pay tray's plan and the inputs it was made from. */
+    val payFunding: StateFlow<PaymentRequestPayFunding?> get() = payFlow.payFunding
+
+    fun tryAgain() = payFlow.tryAgain()
+
+    fun depositUsdcFromTray() = payFlow.depositUsdcFromTray()
+
+    fun payAnotherWayFromTray(recipientName: String) = payFlow.payAnotherWayFromTray(recipientName)
 
     fun confirmPay() = payFlow.confirm()
 

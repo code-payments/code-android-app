@@ -11,6 +11,7 @@ import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.GroupRosters
 import com.flipcash.shared.chat.PaymentRequests
+import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.flipcash.shared.payments.request.CollectionTopUp
 import com.flipcash.shared.payments.request.PaymentRequestPaymentDelegate
 import com.flipcash.shared.payments.request.ShareToPay
@@ -114,6 +115,7 @@ class RequestDetailsInsufficientFundsTest {
         accessKeyBackup = mockk<AccessKeyBackupCoordinator>(relaxed = true),
         chatCoordinator = mockk<ChatCoordinator>(relaxed = true),
         chatDrafts = mockk<ChatDraftStore>(relaxed = true),
+        planner = mockk<CollectionFundingPlanner>(relaxed = true),
     ).also { it.open(ChatId(ByteArray(1)), "2") }
 
     @Test

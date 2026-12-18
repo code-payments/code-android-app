@@ -15,6 +15,7 @@ import com.flipcash.app.core.tokens.FundingSource
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.app.messenger.internal.swipepay.SwipePayActions
+import com.flipcash.app.tokens.CollectionFundingFormatter
 import com.flipcash.app.tokens.CollectionFundingPlan
 import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.ResourceCollectionFundingStrings
@@ -33,6 +34,7 @@ import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.services.models.paymentrequest.amountEach
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingError
+import com.flipcash.shared.payments.request.CollectionFundingInputs
 import com.flipcash.shared.payments.request.CollectionTopUp
 import com.flipcash.shared.payments.request.DepositOffer
 import com.flipcash.shared.payments.request.PaymentNotConfirmed
@@ -47,6 +49,8 @@ import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
+import com.getcode.opencode.model.core.errors.SubmitIntentError
+import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Fiat.FormattingRule
 import com.getcode.opencode.model.financial.Token
@@ -135,6 +139,11 @@ internal class RequestPayFlow(
     private val composeDraft: (String) -> Unit = {},
     /** Resolves private group vs community for a group payment request's `Chat` analytics property. */
     private val chatKind: suspend (ChatId) -> ChatKind = { ChatKind.PRIVATE_GROUP },
+    /**
+     * The balances and the rail's minimum a collection's plan in a token is made from, for the Pay
+     * tray's funding line and currency menu; null when no plan can be made.
+     */
+    private val fundingInputs: (Fiat, Token) -> CollectionFundingInputs? = { _, _ -> null },
 ) {
     data class State(
         val requestId: ID? = null,
@@ -174,6 +183,23 @@ internal class RequestPayFlow(
          * (deposit-USDC spec, Q4). Null otherwise.
          */
         val paymentMethod: PaymentMethod? = null,
+        /**
+         * The one-tray Pay flow (spec R11–R23) draws this payment: over today's limit, a top-up
+         * still on its way and a refused payment after a top-up are pages of the tray, not alerts
+         * over it, and Select Payment Method never opens (the tray's Add Money page replaces it).
+         */
+        val tray: Boolean = false,
+        /** The tray's "Over today’s limit", with Pay Another Way in the slot (R22). */
+        val overLimit: Boolean = false,
+        /** Whether Google Pay can add money here, read once as the tray opens. */
+        val offersRail: Boolean = false,
+        /** The tray's "Your $5.00 is still on its way": the added amount, when it hasn't arrived. */
+        val topUpPending: String? = null,
+        /**
+         * The tray's "Your $5.00 is safe in your Dollars": the added amount, when it landed but the
+         * payment after it was refused and the Dollars are known to be unspent.
+         */
+        val topUpSafe: String? = null,
     )
 
     /** What Select Payment Method draws and hands to the Deposit USDC route. */
@@ -278,10 +304,38 @@ internal class RequestPayFlow(
         if (short.topUpIsAmount) CollectionDirectPayUi() else CollectionDirectPayUi(short.addButton, short.footnote)
     }
 
-    private fun fundingUi(plan: CollectionFundingPlan, amount: Fiat): CollectionFundingUi {
-        // The stub only stands in for a reserve the cache lacks; it has no image.
-        val known = mapOf(Token.usdf.address.base58() to Token.usdf) +
+    /**
+     * The Pay tray's plan with the inputs it was made from, for its funding line and currency menu.
+     * Null unless [State.tray], and while no plan can be made.
+     */
+    val payFunding: StateFlow<PaymentRequestPayFunding?> = combine(_state, plan, token) { state, plan, token ->
+        val amount = state.amount
+        if (!state.tray || plan == null || amount == null || token == null) return@combine null
+        val inputs = fundingInputs(amount, token) ?: return@combine null
+        val known = knownTokens()
+        PaymentRequestPayFunding(
+            plan = plan,
+            amountMicros = amount.quarks,
+            balances = inputs.balances,
+            minimumTopUpMicros = inputs.minimumTopUpMicros,
+            dollarsId = Mint.usdf.base58(),
+            nameOf = { id -> known[id]?.brandedName(resources) ?: id },
+            formatter = CollectionFundingFormatter(
+                currency = amount.currencyCode,
+                minorDigits = amount.currencyCode.fractionDigits,
+                topUpSourceName = resources.getString(R.string.label_topUpSourceGooglePay),
+                strings = ResourceCollectionFundingStrings(resources),
+            ),
+        )
+    }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** The tokens a planner id can name. The stub only stands in for a reserve the cache lacks; it has no image. */
+    private fun knownTokens(): Map<String, Token> =
+        mapOf(Token.usdf.address.base58() to Token.usdf) +
             tokenCoordinator.cachedTokens().associateBy { it.address.base58() }
+
+    private fun fundingUi(plan: CollectionFundingPlan, amount: Fiat): CollectionFundingUi {
+        val known = knownTokens()
         return collectionFundingUi(
             plan = plan,
             amount = amount,
@@ -321,6 +375,18 @@ internal class RequestPayFlow(
      */
     private var paymentInFlight = false
 
+    /**
+     * The top-up whose Dollars the tray's current payment pays from, as "$5.00": set as they land
+     * when the payment is in Dollars, and cleared by any other payment. Null otherwise.
+     */
+    private var landedTopUp: String? = null
+
+    /**
+     * A payment from [landedTopUp]'s Dollars ended with no answer, or in a way that may have moved
+     * them, so the tray can't say they are safe.
+     */
+    private var landedTopUpMayBeSpent = false
+
     private val viewerId: ID? get() = userManager.accountId
 
     /** Everything the sheet asks of this flow, in one place. */
@@ -334,9 +400,10 @@ internal class RequestPayFlow(
      * still a share to pay. [fund] is the Group Money flag: with it, a collection is paid in its
      * own currency and funded by conversion when short (see [State.funding]). [direct] is the
      * Request screen's button, which is the top-up itself when no balance funds the collection
-     * (see [State.direct]); the chat's deck always opens the sheet.
+     * (see [State.direct]); the chat's deck always opens the sheet. [tray] draws a funded
+     * collection in the one Pay tray (see [State.tray]); a split ignores it.
      */
-    fun start(requestId: ID, fund: Boolean = false, direct: Boolean = false) {
+    fun start(requestId: ID, fund: Boolean = false, direct: Boolean = false, tray: Boolean = false) {
         val viewer = viewerId ?: return
         val now = _state.value
         // One payment at a time: a refetch, the sheet, or the Request screen's top-up.
@@ -348,7 +415,7 @@ internal class RequestPayFlow(
             payments.prepare(requestId, viewer)
                 .onSuccess { found ->
                     when (found) {
-                        is ShareToPay.Ready -> begin(found, fund, direct)
+                        is ShareToPay.Ready -> begin(found, fund, direct, tray)
                         is ShareToPay.NothingToPay -> {
                             _state.update { it.copy(preparing = false) }
                             onNothingToPay()
@@ -371,8 +438,12 @@ internal class RequestPayFlow(
     }
 
     /** The refetch found a share to pay: open the sheet, or with [direct], maybe top up without it. */
-    private suspend fun begin(found: ShareToPay.Ready, fund: Boolean, direct: Boolean) {
+    private suspend fun begin(found: ShareToPay.Ready, fund: Boolean, direct: Boolean, tray: Boolean) {
         val funding = fund && found.request.collection != null
+        if (funding && tray) {
+            openTray(found)
+            return
+        }
         if (!funding) {
             _state.update { it.copy(preparing = false) }
             // The same gate as Send, after the refetch so a closed request still reads "Request
@@ -459,6 +530,90 @@ internal class RequestPayFlow(
     }
 
     /**
+     * The Pay tray on a funded collection. A kept top-up resumes in it, as in the sheet. Otherwise it
+     * opens on the plan: over today's limit it says so in place of the title (R22), and a balance
+     * nothing can top up opens its Add Money page from the slot, so no alert and no Select Payment
+     * Method opens before it.
+     */
+    private suspend fun openTray(found: ShareToPay.Ready) {
+        val token = collectionToken(pick = flowOf(null)).first()
+        val kept = topUp.kept(found.request.id)
+        // As paymentMethodFor reads it: flags that never settle are no rail.
+        val offersRail = payer.awaitOnRampSettled() && !payer.onRampIsOff()
+        ready = found
+        collectionPick.value = kept?.payingCurrency
+        clearLandedTopUp()
+        _state.update {
+            it.copy(
+                preparing = false,
+                open = true,
+                direct = false,
+                progress = LoadingSuccessState(),
+                amount = found.amount,
+                creator = found.request.creator,
+                funding = true,
+                isDm = found.request.isDm,
+                tray = true,
+                overLimit = overSendLimit(found.amount),
+                offersRail = offersRail,
+                topUpPending = null,
+                topUpSafe = null,
+            )
+        }
+        if (kept != null) resumeTopUp(found, token)
+    }
+
+    /**
+     * The tray's Try Again on "still on its way": waits on the same top-up and pays once it lands,
+     * or pays from the balances; never a second order while one is kept.
+     */
+    fun tryAgain() {
+        if (!_state.value.tray) return
+        clearTrayNotices()
+        addAndPay(checkGates = true)
+    }
+
+    /** The tray's Add Money page's Deposit USDC: the tray closes, then the deposit screen opens. */
+    fun depositUsdcFromTray() {
+        val pending = ready ?: return
+        if (!_state.value.tray || !_state.value.progress.isIdle) return
+        val token = token.value ?: Token.usdf
+        val purpose = when (val offer = payments.collectionDepositOffer(pending.amount, token)) {
+            is DepositOffer.Suggested -> offer.purpose
+            is DepositOffer.Unavailable -> offer.purpose
+            // The balances cover it after all: the Pay page swipes instead.
+            is DepositOffer.Covered -> return
+        }
+        dismiss()
+        openScreen(AppRoute.Transfers.DepositUsdc(purpose))
+    }
+
+    /** The tray's Pay Another Way, on its Add Money page or over today's limit. */
+    fun payAnotherWayFromTray(recipientName: String) {
+        if (!_state.value.tray || !_state.value.progress.isIdle) return
+        openPayAnotherWay(ready?.request, recipientName)
+    }
+
+    private fun clearTrayNotices() {
+        _state.update { it.copy(topUpPending = null, topUpSafe = null) }
+    }
+
+    private fun clearLandedTopUp() {
+        landedTopUp = null
+        landedTopUpMayBeSpent = false
+    }
+
+    /**
+     * Over today's limit: the tray says so on its Pay page (R22), anything else alerts. True when
+     * the tray took it.
+     */
+    private fun trayOverLimit(): Boolean {
+        if (!_state.value.tray) return false
+        _state.update { it.copy(overLimit = true, progress = LoadingSuccessState(), finishing = false) }
+        return true
+    }
+
+    /**
      * The swipe. A swipe after a failed payment asks for the intent id again first
      * ([retryAsksFirst]): it stops if the failed one landed, and otherwise pays under the id the
      * server gives, which is the same one, so only one payment can land.
@@ -473,18 +628,31 @@ internal class RequestPayFlow(
         val owner = userManager.accountCluster ?: return
         if (!_state.value.progress.isIdle) return
         val funding = _state.value.funding
+        val tray = _state.value.tray
         // The token or the balance can change while the sheet is up; the modal shows over it.
         payBlock(pending.amount, token, funding)?.let { blocked ->
+            if (blocked == PayBlock.OverSendLimit && trayOverLimit()) return
             present(blocked)
             return
         }
 
-        _state.update { it.copy(progress = LoadingSuccessState(loading = true)) }
+        // In the tray the swipe is "Paying Sam" from its first frame, and a notice from an earlier
+        // attempt never outlives it.
+        clearLandedTopUp()
+        _state.update {
+            if (tray) {
+                it.copy(progress = LoadingSuccessState(loading = true), finishing = true, topUpPending = null, topUpSafe = null)
+            } else {
+                it.copy(progress = LoadingSuccessState(loading = true))
+            }
+        }
         launchDirectPayment {
             // A retry pays from the Dollars an earlier top-up left, so it is a payment in flight.
             if (retryAsksFirst) beginPayment()
             val swipe: suspend () -> Unit = {
-                val payable = if (retryAsksFirst) refetch(pending) else pending
+                // The tray's swipe always asks for the intent id inside the request's lock, so a
+                // payment another screen made while the tray was up is never sent twice.
+                val payable = if (retryAsksFirst || (tray && funding)) refetch(pending) else pending
                 if (payable != null) pay(payable, token, owner)
             }
             if (funding) {
@@ -506,7 +674,7 @@ internal class RequestPayFlow(
         // payment the server would refuse is never sent. The tap's own checks alert before they get here.
         if (_state.value.funding && overSendLimit(pending.amount)) {
             stopTopUp()
-            presentSendLimit(pending.request)
+            if (!trayOverLimit()) presentSendLimit(pending.request)
             return
         }
         retryAsksFirst = false
@@ -532,6 +700,8 @@ internal class RequestPayFlow(
             }
             .onFailure { cause ->
                 payingPlan.value = null
+                // Only a payment the server refused leaves the Dollars where they were.
+                if (!cause.isRefusal) landedTopUpMayBeSpent = true
                 if (cause is CollectionFundingError.Short) {
                     // Conversions can't cover it, so nothing was paid. Fresh balances replan the
                     // sheet into the short state, which asks before adding anything. Nothing waits
@@ -592,18 +762,20 @@ internal class RequestPayFlow(
         val owner = userManager.accountCluster ?: return
         if (!_state.value.funding || !_state.value.progress.isIdle) return
         if (overSendLimit(pending.amount)) {
-            present(PayBlock.OverSendLimit)
+            if (!trayOverLimit()) present(PayBlock.OverSendLimit)
             return
         }
         _state.update { it.copy(progress = LoadingSuccessState(loading = true)) }
         launchDirectPayment {
             val token = token ?: this@RequestPayFlow.token.filterNotNull().first()
             topUp.exclusive(pending.request.id) {
-                // Resuming a kept top-up is a payment in flight, as starting one is.
-                if (topUp.kept(pending.request.id) != null) beginPayment()
+                // Resuming a kept top-up is a payment in flight, as starting one is. Read before the
+                // wait, which drops the record once the Dollars land.
+                val record = topUp.kept(pending.request.id)
+                if (record != null) beginPayment()
                 val kept = topUp.resume(pending.request.id, owner)
                 if (kept != null) {
-                    afterTopUp(pending, token, owner, kept)
+                    afterTopUp(pending, token, owner, kept, record?.usdCents)
                     return@exclusive
                 }
                 val found = refetch(pending) ?: return@exclusive
@@ -645,7 +817,7 @@ internal class RequestPayFlow(
                         _state.update { it.copy(finishing = true, open = true) }
                     },
                 )
-                afterTopUp(found, token, owner, result)
+                afterTopUp(found, token, owner, result, cents)
             }
         }
     }
@@ -735,7 +907,7 @@ internal class RequestPayFlow(
                     // Looked up after the wait, which loads the balances: early in a relaunch the
                     // wallet can list Dollars alone.
                     val token = if (payingCurrency == null) default else heldToken(payingCurrency)
-                    afterTopUp(pending, token, owner, kept)
+                    afterTopUp(pending, token, owner, kept, record?.usdCents)
                 } else {
                     // Another screen's top-up settled while this one waited; it may have paid.
                     refetch(pending)?.let { stopTopUp() }
@@ -755,10 +927,22 @@ internal class RequestPayFlow(
      * state again so the user confirms any further top-up. The Dollars stay either way. A null
      * [token] is a currency the top-up was picked for that can no longer be paid in: the sheet
      * opens on the balances as they stand rather than pay in another currency unasked.
+     *
+     * [usdCents] is the top-up's amount, which the tray names on its pending and retry pages.
      */
-    private suspend fun afterTopUp(pending: ShareToPay.Ready, token: Token?, owner: AccountCluster, result: TopUpResult) {
+    private suspend fun afterTopUp(
+        pending: ShareToPay.Ready,
+        token: Token?,
+        owner: AccountCluster,
+        result: TopUpResult,
+        usdCents: Long?,
+    ) {
+        val topUpText = usdCents?.let(::topUpText)
+        clearLandedTopUp()
         when (result) {
             TopUpResult.Landed -> {
+                // Paying in Dollars spends nothing else first, so a refused payment leaves them.
+                if (_state.value.tray && token?.address == Mint.usdf) landedTopUp = topUpText
                 val found = refetch(pending) ?: return
                 if (token == null) {
                     showShortState()
@@ -784,6 +968,10 @@ internal class RequestPayFlow(
             }
             TopUpResult.StillPending -> {
                 stopTopUp()
+                if (_state.value.tray && topUpText != null) {
+                    _state.update { it.copy(topUpPending = topUpText) }
+                    return
+                }
                 BottomBarManager.showError(
                     title = resources.getString(R.string.error_title_collectionTopUpPending),
                     message = resources.getString(R.string.error_description_collectionTopUpPending),
@@ -952,8 +1140,15 @@ internal class RequestPayFlow(
         )
     }
 
-    /** The swipe sheet gives way to Select Payment Method, with nothing ordered. */
+    /**
+     * The swipe sheet gives way to Select Payment Method, with nothing ordered. The tray has no such
+     * sheet: the rail is off after all, so its Pay page shows Add Money in the slot instead.
+     */
     private fun showPaymentMethod(method: PaymentMethod) {
+        if (_state.value.tray) {
+            _state.update { it.copy(progress = LoadingSuccessState(), finishing = false, offersRail = false) }
+            return
+        }
         _state.update {
             it.copy(
                 progress = LoadingSuccessState(),
@@ -1041,8 +1236,20 @@ internal class RequestPayFlow(
             }
             return
         }
-        if (showRefetched(payments.prepare(pending.request.id, viewer).getOrNull())) presentPaymentError(cause)
+        val safe = landedTopUp?.takeIf { _state.value.tray && !landedTopUpMayBeSpent && cause.isRefusal }
+        clearLandedTopUp()
+        if (!showRefetched(payments.prepare(pending.request.id, viewer).getOrNull())) return
+        // The retry page takes the place of the failure's alert (R21).
+        if (safe != null) _state.update { it.copy(topUpSafe = safe) } else presentPaymentError(cause)
     }
+
+    /** A top-up of [usdCents], as "$5.00". */
+    private fun topUpText(usdCents: Long): String = CollectionFundingFormatter(
+        currency = CurrencyCode.USD,
+        minorDigits = CurrencyCode.USD.fractionDigits,
+        topUpSourceName = resources.getString(R.string.label_topUpSourceGooglePay),
+        strings = ResourceCollectionFundingStrings(resources),
+    ).amount(usdCents * MICROS_PER_CENT)
 
     /**
      * What a refetch after a failed payment found: true while there may still be a share to pay
@@ -1112,8 +1319,14 @@ internal class RequestPayFlow(
                 finishing = false,
                 direct = false,
                 paymentMethod = null,
+                tray = false,
+                overLimit = false,
+                offersRail = false,
+                topUpPending = null,
+                topUpSafe = null,
             )
         }
+        clearLandedTopUp()
         // After the sheet's state, so no frame replans the open sheet from the balances left.
         payingPlan.value = null
     }
@@ -1300,6 +1513,19 @@ internal class RequestPayFlow(
         BottomBarManager.showError(title = resources.getString(title), message = resources.getString(message))
     }
 }
+
+private const val MICROS_PER_CENT = 10_000L
+
+/**
+ * Whether the server answered and refused the payment, so nothing it carried moved. A duplicate
+ * intent is not: the payment under that id may have landed.
+ */
+private val Throwable.isRefusal: Boolean
+    get() = when (this) {
+        is SubmitIntentError.StaleState -> !isIntentAlreadyExists
+        is SubmitIntentError.Denied, is SubmitIntentError.InvalidIntent, is SubmitIntentError.Signature -> true
+        else -> false
+    }
 
 /** How many more times a payment that failed after a top-up landed is sent before the sheet asks for a swipe. */
 internal const val PAY_RETRIES_AFTER_TOP_UP = 3

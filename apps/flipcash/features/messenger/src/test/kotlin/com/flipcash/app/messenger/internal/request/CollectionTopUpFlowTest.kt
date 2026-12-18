@@ -25,6 +25,7 @@ import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionController
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Limits
@@ -1613,6 +1614,211 @@ class CollectionTopUpFlowTest {
     }
 
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
+
+    /** The Pay tray (slice 5): a collection opened in the one tray, with Google Pay offered. */
+    private fun openTray(f: RequestPayFlow = flow(), offersRail: Boolean = true): RequestPayFlow = f.also {
+        coEvery { payer.awaitOnRampSettled() } returns offersRail
+        every { payer.onRampIsOff() } returns !offersRail
+        it.start(REQUEST_ID, fund = true, tray = true)
+        assertTrue(it.state.value.open)
+        assertTrue(it.state.value.tray)
+    }
+
+    private fun overLimit() {
+        val limit = mockk<SendLimit>(relaxed = true) { every { nextTransaction } returns 1.0 }
+        every { transactionController.limits } returns MutableStateFlow<Limits?>(
+            mockk<Limits>(relaxed = true) { every { sendLimitFor(any()) } returns limit },
+        )
+    }
+
+    @Test
+    fun `the tray's Google Pay tops up and pays once, with no notice left`() {
+        useCase("s8-short-over-min")
+        val f = openTray()
+        assertTrue(f.state.value.offersRail)
+
+        f.onAddAndPay()
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertEquals(1, paid)
+        assertNull(f.state.value.topUpSafe)
+        assertNull(f.state.value.topUpPending)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    /**
+     * iOS red-team: the Dollars a top-up added are known unspent only when the server refused every
+     * payment from them. The tray then says they are safe, and no error dialog shows.
+     */
+    @Test
+    fun `a refused payment after the top-up lands says the Dollars are safe instead of an error`() {
+        useCase("s8-short-over-min")
+        coEvery { payments.pay(any(), any(), any(), any()) } returns
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertEquals(0, paid)
+        assertNotNull(f.state.value.topUpSafe)
+        assertTrue(BottomBarManager.messages.value.isEmpty(), "no error dialog over the retry page")
+        assertTrue(f.state.value.progress.isIdle)
+        assertEquals(listOf(1204L), rail.orders, "one order only")
+    }
+
+    @Test
+    fun `a payment that failed for an unknown reason never says the Dollars are safe`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        payFailures = FAILS_EVERY_ATTEMPT
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertEquals(0, paid)
+        assertNull(f.state.value.topUpSafe)
+        assertEquals(1, BottomBarManager.messages.value.size, "the payment error")
+    }
+
+    @Test
+    fun `a refusal after an unknown failure in the same chain never says the Dollars are safe`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        var calls = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            calls++
+            Result.failure(
+                if (calls == 1) IllegalStateException("timed out") else SubmitIntentError.Denied(listOf("denied")),
+            )
+        }
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertNull(f.state.value.topUpSafe)
+    }
+
+    @Test
+    fun `an intent that already exists is not a refusal`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        coEvery { payments.pay(any(), any(), any(), any()) } returns
+            Result.failure(SubmitIntentError.StaleState(listOf("intent already exists")))
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertNull(f.state.value.topUpSafe)
+    }
+
+    @Test
+    fun `a top-up still on its way shows in the tray, not as an error`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertEquals(0, paid)
+        assertNotNull(f.state.value.topUpPending)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+        assertTrue(f.state.value.progress.isIdle)
+    }
+
+    /** Try Again on "still on its way" waits on the kept top-up: it never orders a second one. */
+    @Test
+    fun `Try Again after a top-up still on its way orders nothing more`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpPending)
+
+        rail.deliveryResult = TopUpDelivery.Delivered
+        f.tryAgain()
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertNull(f.state.value.topUpPending)
+        assertEquals(1, paid)
+    }
+
+    @Test
+    fun `taps while a top-up lands order and pay once, one funding at a time`() {
+        useCase("s8-short-over-min")
+        rail.delivery = CompletableDeferred()
+        val f = openTray()
+
+        f.onAddAndPay()
+        f.onAddAndPay()
+        f.confirm()
+        f.tryAgain()
+        rail.delivery!!.complete(Unit)
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertEquals(1, paid)
+        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `over today's limit at open, the tray says so and alerts nothing`() {
+        useCase("s8-short-over-min")
+        overLimit()
+        val f = openTray()
+
+        assertTrue(f.state.value.overLimit)
+        f.onAddAndPay()
+        f.confirm()
+
+        assertTrue(rail.orders.isEmpty())
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any()) }
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    @Test
+    fun `a limit that appears while the top-up lands turns the tray over-limit without an alert`() {
+        useCase("s4-add-then-pay")
+        rail.delivery = CompletableDeferred()
+        val f = openTray()
+        f.onAddAndPay()
+        overLimit()
+
+        rail.delivery!!.complete(Unit)
+
+        assertEquals(0, paid)
+        assertTrue(f.state.value.overLimit)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+        assertTrue(f.state.value.progress.isIdle)
+        assertEquals(false, f.state.value.finishing)
+    }
+
+    @Test
+    fun `with no rail the tray never opens the payment method sheet`() {
+        useCase("s8-short-over-min")
+        val f = openTray(offersRail = false)
+        assertEquals(false, f.state.value.offersRail)
+
+        f.confirm()
+
+        assertNull(f.state.value.paymentMethod)
+        assertTrue(f.state.value.open)
+        assertTrue(rail.orders.isEmpty())
+    }
+
+    @Test
+    fun `closing the tray clears its state`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+        f.onAddAndPay()
+
+        f.dismiss()
+
+        val s = f.state.value
+        assertEquals(false, s.tray)
+        assertEquals(false, s.overLimit)
+        assertNull(s.topUpPending)
+        assertNull(s.topUpSafe)
+    }
 
     private companion object {
         const val FIXTURE = "../../shared/tokens/src/androidHostTest/resources/collection_funding.json"

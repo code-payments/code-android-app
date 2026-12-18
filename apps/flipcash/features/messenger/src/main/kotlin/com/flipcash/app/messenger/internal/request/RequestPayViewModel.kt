@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.flipcash.shared.payments.request.CollectionTopUp
 import javax.inject.Inject
 
@@ -57,6 +58,7 @@ internal class RequestPayViewModel @Inject constructor(
     accessKeyBackup: AccessKeyBackupCoordinator,
     chatCoordinator: ChatCoordinator,
     chatDrafts: ChatDraftStore,
+    planner: CollectionFundingPlanner,
 ) : ViewModel() {
 
     private val effects = Channel<AppRoute>(Channel.BUFFERED)
@@ -92,6 +94,7 @@ internal class RequestPayViewModel @Inject constructor(
                 ChatKind.PRIVATE_GROUP
             }
         },
+        fundingInputs = { amount, token -> planner.inputs(amount, token.address) },
     )
 
     private val chatId = MutableStateFlow<ChatId?>(null)
@@ -115,15 +118,27 @@ internal class RequestPayViewModel @Inject constructor(
 
     fun cancelPaymentMethod() = flow.cancelPaymentMethod()
 
+    /** The Pay tray's plan and the inputs it was made from. */
+    val payFunding: StateFlow<PaymentRequestPayFunding?> get() = flow.payFunding
+
+    fun tryAgain() = flow.tryAgain()
+
+    fun depositUsdcFromTray() = flow.depositUsdcFromTray()
+
+    fun payAnotherWayFromTray(recipientName: String) = flow.payAnotherWayFromTray(recipientName)
+
     /** The chat's members by id, for the creator's name and avatar on the sheet. */
     val members: StateFlow<Map<ID, ChatMember>> = combine(chatId, rosters.state) { id, all ->
         all[id].orEmpty().associateBy { it.userId }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /** [collections] is the Group Money flag: with it, a collection is funded by conversion when short. */
-    fun pay(chatId: ChatId, requestId: ID, collections: Boolean = false) {
+    /**
+     * [collections] is the Group Money flag: with it, a collection is funded by conversion when
+     * short. [tray] draws a collection in the one Pay tray.
+     */
+    fun pay(chatId: ChatId, requestId: ID, collections: Boolean = false, tray: Boolean = false) {
         this.chatId.value = chatId
         if (rosters.state.value[chatId] == null) viewModelScope.launch { rosters.load(chatId) }
-        flow.start(requestId, fund = collections)
+        flow.start(requestId, fund = collections, tray = tray)
     }
 }
