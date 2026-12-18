@@ -2493,7 +2493,6 @@
     <string name="title_payTrayRetry">Your %1$s is safe in your %2$s</string>
     <string name="subtitle_payTrayRetry">%1$s wasn’t paid. Swipe to try again.</string>
     <!-- Payment Details' first section (node 16439:19337). %1$s is the requester's first name, e.g. "Sam Gets". -->
-    <string name="label_payTrayGets">%1$s Gets</string>
 
     <!-- The blocking Access Key backup prompt -->
     <string name="title_accessKeyBackupPrompt">Save Your Access Key</string>

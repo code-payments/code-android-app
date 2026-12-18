@@ -1994,6 +1994,18 @@ class CollectionTopUpFlowTest {
     }
 
     @Test
+    fun `a DM request pays from the tray with no note`() {
+        useCase("s3-sufficient-dollars")
+        trayRequest(isDm = true)
+        val f = openTray()
+        assertTrue(f.state.value.isDm)
+        assertNull(f.state.value.title)
+        f.confirm()
+        assertEquals(1, paid)
+        assertTrue(rail.orders.isEmpty())
+    }
+
+    @Test
     fun `over today's limit the tray's swipe stays on the tray unpaid`() {
         useCase("s3-sufficient-dollars")
         overLimit()
