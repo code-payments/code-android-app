@@ -1,6 +1,9 @@
 package com.flipcash.app.messenger.internal.invites
 
+import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.Invite
 import com.flipcash.services.models.chat.InviteId
@@ -51,6 +54,7 @@ class InviteHostSheetViewModelTest {
     }
 
     private val vibrator = mockk<Vibrator>(relaxed = true)
+    private val analytics = RecordingAnalytics()
 
     /** Every value written, in order, behind a switch that starts off. */
     private val writes = mutableListOf<Boolean>()
@@ -67,6 +71,7 @@ class InviteHostSheetViewModelTest {
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         BottomBarManager.clear()
+        analytics.events.clear()
         every { hostInvites.state } returns MutableStateFlow<Map<ChatId, List<HostInvite>>>(emptyMap())
         coEvery { hostInvites.load(chatId) } returns Result.success(emptyList())
         every { hostInvites.current(chatId) } returns null
@@ -79,7 +84,7 @@ class InviteHostSheetViewModelTest {
     }
 
     private fun viewModel() =
-        InviteHostSheetViewModel(hostInvites, approveStore, resources, RecordingAnalytics(), vibrator)
+        InviteHostSheetViewModel(hostInvites, approveStore, resources, analytics, vibrator)
 
     @Test
     fun `1e shares the plain link and leaves Approve New Members off`() = runTest {
@@ -143,6 +148,10 @@ class InviteHostSheetViewModelTest {
         advanceTimeBy(2.milliseconds)
         runCurrent()
         assertEquals(InviteHostSheetViewModel.Effect.ShareInvite, effects.tryReceive().getOrNull())
+        assertEquals(
+            listOf(GroupEvents.inviteLinkCreated(state = AnalyticsState.SUCCESS, error = null, chatId = chatId.analyticsId)),
+            analytics.events,
+        )
     }
 
     @Test
@@ -161,5 +170,6 @@ class InviteHostSheetViewModelTest {
         assertFalse(model.state.value.success)
         verify(exactly = 0) { vibrator.tick() }
         verify(exactly = 0) { vibrator.vibrate(any()) }
+        assertTrue(analytics.events.isEmpty())
     }
 }

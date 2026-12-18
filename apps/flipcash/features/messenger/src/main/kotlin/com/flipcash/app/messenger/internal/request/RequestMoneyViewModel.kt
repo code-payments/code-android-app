@@ -2,10 +2,12 @@ package com.flipcash.app.messenger.internal.request
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.flipcash.analytics.ChatKind
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.PaymentRequestEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.internal.errors.showNetworkError
 import com.flipcash.app.core.ui.ConfirmationStyle
 import com.flipcash.features.messenger.R
@@ -81,6 +83,7 @@ internal class RequestMoneyViewModel @Inject constructor(
 
     data class State(
         val chatId: ChatId? = null,
+        val chatKind: ChatKind = ChatKind.PRIVATE_GROUP,
         val stage: Stage = Stage.History,
         val sheet: Sheet = Sheet.None,
         val draft: NewRequestDraft? = null,
@@ -167,24 +170,32 @@ internal class RequestMoneyViewModel @Inject constructor(
         chatId: ChatId,
         collections: Boolean = false,
         counterpartName: String? = null,
+        chatKind: ChatKind = if (counterpartName != null) ChatKind.DM else ChatKind.PRIVATE_GROUP,
         onRetryMessage: ((ChatId, ID, String) -> Unit)? = null,
     ) {
         if (onRetryMessage != null) retryHandler = onRetryMessage
         if (_state.value.chatId == chatId) return
+        val resolvedKind = if (counterpartName != null) ChatKind.DM else chatKind
         if (counterpartName != null) {
             // A tip DM: one payer, so no history, people or deadline; it never reads the flag.
             amountDelegate.reset()
             _state.update {
-                it.copy(chatId = chatId, collections = true, counterpartName = counterpartName, stage = Stage.Amount)
+                it.copy(
+                    chatId = chatId,
+                    chatKind = resolvedKind,
+                    collections = true,
+                    counterpartName = counterpartName,
+                    stage = Stage.Amount,
+                )
             }
             return
         }
         if (collections) {
             amountDelegate.reset()
-            _state.update { it.copy(chatId = chatId, collections = true, stage = Stage.Amount) }
+            _state.update { it.copy(chatId = chatId, chatKind = resolvedKind, collections = true, stage = Stage.Amount) }
             return
         }
-        _state.update { it.copy(chatId = chatId) }
+        _state.update { it.copy(chatId = chatId, chatKind = resolvedKind) }
         viewModelScope.launch { requests.loadChat(chatId) }
         viewModelScope.launch { rosters.load(chatId) }
         loadMorePrevious()
@@ -329,7 +340,15 @@ internal class RequestMoneyViewModel @Inject constructor(
                 val created = requests.create(split, key).getOrElse { return@launch failed(it, chatId, draft) }
                 // Once per confirm: a retry reuses createdRequestId and never reaches here.
                 analytics.track(
-                    PaymentRequestEvents.created(draft.requestedCount, AnalyticsState.SUCCESS, draft.totalAmount?.analytics, null),
+                    PaymentRequestEvents.created(
+                        payerCount = draft.requestedCount,
+                        state = AnalyticsState.SUCCESS,
+                        amount = draft.totalAmount?.analytics,
+                        error = null,
+                        requestId = created.id.analyticsId,
+                        chatId = chatId.analyticsId,
+                        chat = s.chatKind,
+                    ),
                 )
                 created.id
             }
@@ -357,7 +376,17 @@ internal class RequestMoneyViewModel @Inject constructor(
                 val created = requests.create(request, collection.idempotencyKey)
                     .getOrElse { return@launch failed(it, chatId, payerCount, null) }
                 // There is no total, so the event carries none.
-                analytics.track(PaymentRequestEvents.created(payerCount, AnalyticsState.SUCCESS, null, null))
+                analytics.track(
+                    PaymentRequestEvents.created(
+                        payerCount = payerCount,
+                        state = AnalyticsState.SUCCESS,
+                        amount = null,
+                        error = null,
+                        requestId = created.id.analyticsId,
+                        chatId = chatId.analyticsId,
+                        chat = s.chatKind,
+                    ),
+                )
                 created.id
             }
             _state.update { it.copy(collection = it.collection?.copy(createdRequestId = requestId)) }
@@ -398,7 +427,17 @@ internal class RequestMoneyViewModel @Inject constructor(
         failed(error, chatId, draft.requestedCount, draft.totalAmount)
 
     private suspend fun failed(error: Throwable, chatId: ChatId, payerCount: Int, total: Fiat?) {
-        analytics.track(PaymentRequestEvents.created(payerCount, AnalyticsState.FAILURE, total?.analytics, error.analytics))
+        analytics.track(
+            PaymentRequestEvents.created(
+                payerCount = payerCount,
+                state = AnalyticsState.FAILURE,
+                amount = total?.analytics,
+                error = error.analytics,
+                requestId = null,
+                chatId = chatId.analyticsId,
+                chat = _state.value.chatKind,
+            ),
+        )
         _state.update { it.copy(sheet = Sheet.None, sendProgress = LoadingSuccessState()) }
         val dm = _state.value.counterpartName != null
         val message = when {

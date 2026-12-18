@@ -11,7 +11,9 @@ import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.base58
 import com.flipcash.analytics.ChatType as AnalyticsChatType
 import com.flipcash.analytics.DisplayNameSource as AnalyticsDisplayNameSource
+import com.flipcash.analytics.GroupInviteSource as AnalyticsGroupInviteSource
 import com.flipcash.app.core.DisplayNameSource
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.services.models.chat.ChatRuleRequirement
 import com.flipcash.services.models.chat.ChatRules
 import com.flipcash.services.models.chat.ChatType
@@ -58,6 +60,13 @@ val DisplayNameSource.analytics: AnalyticsDisplayNameSource
         DisplayNameSource.Onboarding -> AnalyticsDisplayNameSource.ONBOARDING
         DisplayNameSource.MyAccount -> AnalyticsDisplayNameSource.MY_ACCOUNT
         DisplayNameSource.TipCardSetup -> AnalyticsDisplayNameSource.TIP_CARD_SETUP
+    }
+
+val GroupInviteSource.analytics: AnalyticsGroupInviteSource
+    get() = when (this) {
+        GroupInviteSource.Link -> AnalyticsGroupInviteSource.LINK
+        GroupInviteSource.Qr -> AnalyticsGroupInviteSource.QR
+        GroupInviteSource.ChatCard -> AnalyticsGroupInviteSource.CHAT_CARD
     }
 
 /**

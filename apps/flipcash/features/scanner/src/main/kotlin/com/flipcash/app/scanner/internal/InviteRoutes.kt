@@ -1,6 +1,7 @@
 package com.flipcash.app.scanner.internal
 
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.app.core.navigation.DeeplinkType
 
 /**
@@ -10,11 +11,11 @@ import com.flipcash.app.core.navigation.DeeplinkType
 internal fun DeeplinkType.Navigatable.groupInviteRoutes(): List<AppRoute>? = when (this) {
     is DeeplinkType.GroupInvite -> listOf(
         AppRoute.Tabs.Chats,
-        AppRoute.Messaging.GroupInvite(secret),
+        AppRoute.Messaging.GroupInvite(secret, GroupInviteSource.Qr),
     )
     is DeeplinkType.InvalidGroupInvite -> listOf(
         AppRoute.Tabs.Chats,
-        AppRoute.Messaging.GroupInvite(null),
+        AppRoute.Messaging.GroupInvite(null, GroupInviteSource.Qr),
     )
     else -> null
 }

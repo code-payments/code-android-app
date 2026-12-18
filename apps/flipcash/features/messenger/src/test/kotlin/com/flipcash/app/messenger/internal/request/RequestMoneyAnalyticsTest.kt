@@ -1,9 +1,12 @@
 package com.flipcash.app.messenger.internal.request
 
+import com.flipcash.analytics.ChatKind
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.PaymentRequestEvents
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
+import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.models.chat.ChatId
@@ -39,7 +42,8 @@ class RequestMoneyAnalyticsTest {
     var mainCoroutineRule = MainCoroutineRule(UnconfinedTestDispatcher())
 
     private val viewer = listOf<Byte>(1)
-    private val chatId = ChatId(ByteArray(1))
+    private val chatId = ChatId(byteArrayOf(0x0a, 0x0b))
+    private val requestId = listOf<Byte>(0xab.toByte(), 0xcd.toByte())
     private val analytics = RecordingAnalytics()
     private val requests = mockk<PaymentRequests>(relaxed = true)
     private val crypto = mockk<GroupContentCrypto>(relaxed = true)
@@ -84,35 +88,59 @@ class RequestMoneyAnalyticsTest {
     // $5 each for the creator and two others: Created reports the $15 total, not a $5 share.
     private val total = Fiat(quarks = 15_000_000L, currencyCode = CurrencyCode.USD)
 
+    private fun createdRequest() = mockk<PaymentRequest>(relaxed = true) {
+        every { id } returns requestId
+    }
+
     @Test
     fun `a created request sends Created once, counting the people asked and not the creator`() {
-        coEvery { requests.create(any(), any()) } returns Result.success(mockk(relaxed = true))
+        coEvery { requests.create(any(), any()) } returns Result.success(createdRequest())
         val vm = viewModel()
 
         vm.send()
 
         assertEquals(
-            listOf(PaymentRequestEvents.created(2, AnalyticsState.SUCCESS, total.analytics, null)),
+            listOf(
+                PaymentRequestEvents.created(
+                    payerCount = 2,
+                    state = AnalyticsState.SUCCESS,
+                    amount = total.analytics,
+                    error = null,
+                    requestId = requestId.analyticsId,
+                    chatId = chatId.analyticsId,
+                    chat = ChatKind.PRIVATE_GROUP,
+                )
+            ),
             analytics.events,
         )
     }
 
     @Test
-    fun `a rejected create sends Created as a failure with the error`() {
+    fun `a rejected create sends Created as a failure with the error and omits Request ID`() {
         coEvery { requests.create(any(), any()) } returns Result.failure(IllegalStateException("denied"))
         val vm = viewModel()
 
         vm.send()
 
         assertEquals(
-            listOf(PaymentRequestEvents.created(2, AnalyticsState.FAILURE, total.analytics, "denied")),
+            listOf(
+                PaymentRequestEvents.created(
+                    payerCount = 2,
+                    state = AnalyticsState.FAILURE,
+                    amount = total.analytics,
+                    error = "denied",
+                    requestId = null,
+                    chatId = chatId.analyticsId,
+                    chat = ChatKind.PRIVATE_GROUP,
+                )
+            ),
             analytics.events,
         )
     }
 
     @Test
     fun `retrying after the message failed does not send Created again`() {
-        coEvery { requests.create(any(), any()) } returns Result.success(mockk(relaxed = true))
+        coEvery { requests.create(any(), any()) } returns Result.success(createdRequest())
         val vm = viewModel()
 
         vm.send()

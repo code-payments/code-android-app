@@ -13,6 +13,7 @@ import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
+import com.getcode.solana.keys.PublicKey
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -48,7 +49,7 @@ class GroupSendPaymentDelegate @Inject constructor(
         amount: Fiat,
         token: Token,
         source: AccountCluster,
-    ): Result<Unit> {
+    ): Result<PublicKey> {
         require(recipients.isNotEmpty()) { "no recipients" }
         val rate = exchange.rateFor(amount.currencyCode)
             ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())

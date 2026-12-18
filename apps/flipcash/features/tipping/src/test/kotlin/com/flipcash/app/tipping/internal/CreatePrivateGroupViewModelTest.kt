@@ -1,7 +1,12 @@
 package com.flipcash.app.tipping.internal
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import com.flipcash.analytics.ChatKind
+import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analyticsId
+import com.flipcash.services.models.StartChatError
 import com.flipcash.app.blob.BlobStorageCoordinator
 import com.flipcash.app.blob.ImageUploadPreparer
 import com.flipcash.app.core.MainCoroutineRule
@@ -60,10 +65,12 @@ class CreatePrivateGroupViewModelTest {
     private val blobStorage = mockk<BlobStorageCoordinator>(relaxed = true)
     private val groupKeys = mockk<GroupKeyEnvelopes>()
     private val hostInvites = mockk<HostInvites>(relaxed = true)
+    private val analytics = RecordingAnalytics()
 
     @Before
     fun setUp() {
         BottomBarManager.clear()
+        analytics.events.clear()
         every { exchange.observePreferredRate() } returns emptyFlow()
         every { tokenCoordinator.tokenBalances } returns flowOf(emptyList())
         every { blobStorage.policy } returns flowOf(null)
@@ -84,7 +91,7 @@ class CreatePrivateGroupViewModelTest {
         imagePreparer = mockk<ImageUploadPreparer>(relaxed = true),
         contentReader = mockk<ContentReader>(relaxed = true),
         resources = FakeResourceHelper(R::class.java),
-        analytics = RecordingAnalytics(),
+        analytics = analytics,
         groupKeys = groupKeys,
         hostInvites = hostInvites,
     )
@@ -168,6 +175,44 @@ class CreatePrivateGroupViewModelTest {
             hostInvites.startFirstInvite(chat.chatId)
         }
         verify(exactly = 1) { hostInvites.startFirstInvite(any()) }
+        // startFirstInvite must not emit Group: Invite Link Created; only Group: Created fires.
+        assertEquals(
+            listOf(
+                GroupEvents.created(
+                    state = AnalyticsState.SUCCESS,
+                    error = null,
+                    gateMint = null,
+                    hasPicture = false,
+                    chatId = chat.chatId.analyticsId,
+                    chat = ChatKind.PRIVATE_GROUP,
+                )
+            ),
+            analytics.events,
+        )
+    }
+
+    @Test
+    fun `a failed private group creation reports Chat Private Group and omits Chat ID`() = runTest(mainCoroutineRule.dispatcher) {
+        val vm = TestDispatchers(testScheduler).viewModel()
+        vm.stateFlow.value.titleFieldState.setTextAndPlaceCursorAtEnd("Ballers")
+        coEvery { chatCoordinator.create(any(), any()) } returns Result.failure(StartChatError.Denied())
+
+        vm.dispatchEvent(CreateGroupViewModel.Event.CreateRequested)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                GroupEvents.created(
+                    state = AnalyticsState.FAILURE,
+                    error = "Denied",
+                    gateMint = null,
+                    hasPicture = false,
+                    chatId = null,
+                    chat = ChatKind.PRIVATE_GROUP,
+                )
+            ),
+            analytics.events,
+        )
     }
 
     @Test

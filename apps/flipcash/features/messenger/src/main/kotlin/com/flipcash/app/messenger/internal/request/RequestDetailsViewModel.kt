@@ -57,6 +57,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import com.flipcash.analytics.ChatKind
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -244,6 +246,13 @@ internal class RequestDetailsViewModel @Inject constructor(
         onPaid = { _state.update { it.copy(callerPaid = true) } },
         payAnotherWayRoute = payAnotherWayRoute(chatCoordinator, chatDrafts),
         requesterName = { id -> memberName(members.value[id], resources.getString(R.string.title_unnamedUser)) },
+        chatKind = { id ->
+            if (chatCoordinator.observeMetadata(id).firstOrNull()?.metadata?.isPrivate == false) {
+                ChatKind.COMMUNITY
+            } else {
+                ChatKind.PRIVATE_GROUP
+            }
+        },
     )
 
     /** After Pay found a collection already paid, the payer list catches up with the refetch. */

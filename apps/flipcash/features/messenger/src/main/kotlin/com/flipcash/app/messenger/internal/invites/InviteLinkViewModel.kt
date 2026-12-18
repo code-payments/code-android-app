@@ -3,7 +3,10 @@ package com.flipcash.app.messenger.internal.invites
 import android.content.ClipboardManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.flipcash.analytics.GroupInviteMethod
+import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.extensions.setSensitiveText
 import com.flipcash.app.messenger.internal.trackInviteLinkCreated
 import com.flipcash.features.messenger.R
@@ -176,7 +179,7 @@ internal class InviteLinkViewModel @Inject constructor(
     }
 
     private suspend fun create(chatId: ChatId) {
-        when (val result = hostInvites.currentOrCreate(chatId).also { analytics.trackInviteLinkCreated(it) }) {
+        when (val result = hostInvites.currentOrCreate(chatId).also { analytics.trackInviteLinkCreated(chatId, it) }) {
             is InviteCreation.Created -> {
                 val link = result.invite.toState()
                 _state.update { it.copy(link = link) }
@@ -225,13 +228,17 @@ internal class InviteLinkViewModel @Inject constructor(
 
     private fun perform(action: Action, url: String) {
         when (action) {
-            Action.Share -> _effects.trySend(Effect.Share(url))
+            Action.Share -> {
+                analytics.track(GroupEvents.inviteShared(GroupInviteMethod.SHARE, chatId = chatId?.analyticsId))
+                _effects.trySend(Effect.Share(url))
+            }
             Action.Send -> _effects.trySend(Effect.Send(url))
             Action.Copy -> {
                 clipboardManager.setSensitiveText(
                     text = url,
                     label = resources.getString(R.string.title_clipboardLabelGroupInviteLink),
                 )
+                analytics.track(GroupEvents.inviteShared(GroupInviteMethod.COPY, chatId = chatId?.analyticsId))
                 _effects.trySend(Effect.Copied)
             }
         }

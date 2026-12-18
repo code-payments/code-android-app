@@ -62,6 +62,7 @@ import com.flipcash.app.messenger.internal.screens.cash.GroupSelectPeopleContent
 import com.flipcash.app.messenger.internal.screens.profile.edit.NameEditScaffold
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.analytics.ChatKind
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.messenger.internal.swipepay.LocalSwipePayCurrencyPicker
@@ -98,6 +99,7 @@ internal fun RequestMoneyScreen(
     onOpenScreen: (AppRoute) -> Unit,
     // The counterpart's first name when this is a tip DM; the flow is then a one-payer request.
     counterpartName: String? = null,
+    chatKind: ChatKind = if (counterpartName != null) ChatKind.DM else ChatKind.PRIVATE_GROUP,
     // Conversation-scoped retry handler so "Message Not Sent" Retry survives sheet dismissal.
     onRetryRequestMessage: ((ChatId, com.getcode.opencode.model.core.ID, String) -> Unit)? = null,
 ) {
@@ -106,7 +108,7 @@ internal fun RequestMoneyScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     // Group Money's flag: Request Money creates a collection, starting at Amount Per Person.
     val collections = LocalNavBarShell.current == NavBarShell.GroupMoney
-    LaunchedEffect(chatId) { viewModel.open(chatId, collections, counterpartName, onRetryRequestMessage) }
+    LaunchedEffect(chatId) { viewModel.open(chatId, collections, counterpartName, chatKind, onRetryRequestMessage) }
     LaunchedEffect(viewModel) {
         viewModel.effectFlow.collect { effect ->
             when (effect) {

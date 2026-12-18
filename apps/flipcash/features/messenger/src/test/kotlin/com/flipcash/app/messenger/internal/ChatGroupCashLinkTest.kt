@@ -2,9 +2,16 @@ package com.flipcash.app.messenger.internal
 
 import android.content.ClipboardManager
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import com.flipcash.analytics.ChatKind
 import com.flipcash.analytics.PropertyValue
+import com.flipcash.analytics.SendContext
 import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.DMSendEvents
+import com.flipcash.analytics.events.GroupSendEvents
+import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.contacts.ContactCoordinator
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.contacts.DeviceContact
@@ -119,6 +126,7 @@ class ChatGroupCashLinkTest {
     private val owner = mockk<AccountCluster>(relaxed = true)
     private val token = mockk<Token>(relaxed = true)
     private val chatId = ChatId(UUID.randomUUID().bytes)
+    private val groupSendIntentId = PublicKey(List(32) { 0xbe.toByte() })
     private val amount = Fiat(5.0)
     private val verifiedFiat = VerifiedFiat(LocalFiat(Fiat(5.0), Fiat(5.0)))
 
@@ -128,9 +136,10 @@ class ChatGroupCashLinkTest {
 
         every { userManager.accountCluster } returns owner
         every { userManager.accountId } returns viewerId
+        coEvery { chatCoordinator.generateChatId(any()) } returns Result.success(chatId)
         coEvery {
             groupSendPayments.send(any(), any(), any(), any(), any())
-        } returns Result.success(Unit)
+        } returns Result.success(groupSendIntentId)
         every { exchange.preferredRate } returns Rate.oneToOne
         every { transactionController.limits } returns MutableStateFlow(
             Limits(
@@ -542,8 +551,8 @@ class ChatGroupCashLinkTest {
             } coAnswers { gate.await() }
         }
 
-    private fun holdGroupSend(): CompletableDeferred<Result<Unit>> =
-        CompletableDeferred<Result<Unit>>().also { gate ->
+    private fun holdGroupSend(): CompletableDeferred<Result<PublicKey>> =
+        CompletableDeferred<Result<PublicKey>>().also { gate ->
             coEvery {
                 groupSendPayments.send(any(), any(), any(), any(), any())
             } coAnswers { gate.await() }
@@ -621,7 +630,7 @@ class ChatGroupCashLinkTest {
         vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
         vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
         advanceUntilIdle()
-        gate.complete(Result.success(Unit))
+        gate.complete(Result.success(groupSendIntentId))
         advanceUntilIdle()
 
         coVerify(exactly = 1) { groupSendPayments.send(any(), any(), any(), any(), any()) }
@@ -643,12 +652,146 @@ class ChatGroupCashLinkTest {
 
         coEvery {
             groupSendPayments.send(any(), any(), any(), any(), any())
-        } returns Result.success(Unit)
+        } returns Result.success(groupSendIntentId)
         vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
         advanceUntilIdle()
 
         coVerify(exactly = 2) { groupSendPayments.send(any(), any(), any(), any(), any()) }
     }
+
+    @Test
+    fun `a successful group send emits Sent Cash, Group Send Sent, and one Recipient Paid per member`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            val vm = createViewModel()
+            confirming(vm, people = 2)
+            val selected = vm.stateFlow.value.groupSend!!.selected
+            val perPerson = vm.stateFlow.value.groupSend!!.amount!!
+            val total = vm.stateFlow.value.groupSend!!.total!!
+            analytics.events.clear()
+
+            vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(
+                    TransferEvents.sentCash(AnalyticsState.SUCCESS, total.analytics, null, SendContext.GROUP_SEND, 2),
+                    GroupSendEvents.sent(
+                        recipientCount = 2,
+                        groupSendId = groupSendIntentId.analyticsId,
+                        chatId = chatId.analyticsId,
+                        chat = ChatKind.PRIVATE_GROUP,
+                        state = AnalyticsState.SUCCESS,
+                        amount = total.analytics,
+                        error = null,
+                    ),
+                    GroupSendEvents.recipientPaid(
+                        recipientId = selected[0].analyticsId,
+                        groupSendId = groupSendIntentId.analyticsId,
+                        chatId = chatId.analyticsId,
+                        amount = perPerson.analytics,
+                    ),
+                    GroupSendEvents.recipientPaid(
+                        recipientId = selected[1].analyticsId,
+                        groupSendId = groupSendIntentId.analyticsId,
+                        chatId = chatId.analyticsId,
+                        amount = perPerson.analytics,
+                    ),
+                ),
+                analytics.events,
+            )
+        }
+
+    @Test
+    fun `a failed group send emits Group Send Sent without Group Send ID and zero Recipient Paid`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            coEvery {
+                groupSendPayments.send(any(), any(), any(), any(), any())
+            } returns Result.failure(RuntimeException("network down"))
+            val vm = createViewModel()
+            confirming(vm, people = 2)
+            val total = vm.stateFlow.value.groupSend!!.total!!
+            analytics.events.clear()
+
+            vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(
+                    TransferEvents.sentCash(AnalyticsState.FAILURE, total.analytics, "network down", SendContext.GROUP_SEND, 2),
+                    GroupSendEvents.sent(
+                        recipientCount = 2,
+                        groupSendId = null,
+                        chatId = chatId.analyticsId,
+                        chat = ChatKind.PRIVATE_GROUP,
+                        state = AnalyticsState.FAILURE,
+                        amount = total.analytics,
+                        error = "network down",
+                    ),
+                ),
+                analytics.events,
+            )
+            assertTrue(analytics.events.none { it.name == "Group Send: Recipient Paid" })
+        }
+
+    @Test
+    fun `group send pre-send blocks emit neither Group Send Sent nor Recipient Paid`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            for (cause in listOf(
+                com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError.AmountBelowMinimum(),
+                com.flipcash.shared.payments.group.GroupSendInsufficientBalance(),
+            )) {
+                coEvery {
+                    groupSendPayments.send(any(), any(), any(), any(), any())
+                } returns Result.failure(cause)
+                val vm = createViewModel()
+                confirming(vm, people = 2)
+                analytics.events.clear()
+
+                vm.dispatchEvent(ChatViewModel.Event.OnGroupSendRequested)
+                advanceUntilIdle()
+
+                assertTrue(analytics.events.isEmpty(), "expected no events for $cause, got ${analytics.events}")
+            }
+        }
+
+    @Test
+    fun `a tip DM send emits DM Send Sent alongside Sent Cash while contact and group cash link do not`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            val peerId = listOf<Byte>(0x01, 0xff.toByte())
+            coEvery {
+                tipPaymentDelegate.send(any(), any(), any(), any(), any(), any())
+            } returns Result.success(chatId)
+            val vm = createViewModel()
+            vm.dispatchEvent(ChatViewModel.Event.ChatFound(chatId))
+            vm.dispatchEvent(ChatViewModel.Event.OnTipUserResolved(peerId, mockk(relaxed = true)))
+            analytics.events.clear()
+
+            vm.dispatchEvent(ChatViewModel.Event.OnSendRequested(amount, token))
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(
+                    TransferEvents.sentCash(AnalyticsState.SUCCESS, verifiedFiat.localFiat.analytics, null, SendContext.DIRECT),
+                    DMSendEvents.sent(
+                        recipientId = peerId.analyticsId,
+                        chatId = chatId.analyticsId,
+                        sendBack = false,
+                        state = AnalyticsState.SUCCESS,
+                        amount = verifiedFiat.localFiat.analytics,
+                        error = null,
+                    ),
+                ),
+                analytics.events,
+            )
+
+            // Contact DM must NOT emit DM Send: Sent.
+            analytics.events.clear()
+            val contactVm = createViewModel()
+            contactVm.openContactChat()
+            contactVm.dispatchEvent(ChatViewModel.Event.OnSendRequested(amount, token))
+            advanceUntilIdle()
+            assertTrue(analytics.events.none { it.name == "DM Send: Sent" })
+        }
 
     @Test
     fun `a group swipe after the first one completed goes through`() = runTest(mainCoroutineRule.dispatcher) {

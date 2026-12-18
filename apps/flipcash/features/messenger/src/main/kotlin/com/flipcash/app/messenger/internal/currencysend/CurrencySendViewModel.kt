@@ -7,9 +7,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flipcash.analytics.SendContext
 import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.DMSendEvents
 import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.TipAction
@@ -319,20 +321,42 @@ internal class CurrencySendViewModel @Inject constructor(
                 holdPaymentSuccess(
                     show = { _state.update { it.copy(sendProgress = LoadingSuccessState(success = true)) } },
                     release = {
+                        val sentAmount = verifiedFiat.localFiat.analytics
                         analytics.track(
-                            TransferEvents.sentCash(AnalyticsState.SUCCESS, verifiedFiat.localFiat.analytics, null, SendContext.DIRECT)
+                            TransferEvents.sentCash(AnalyticsState.SUCCESS, sentAmount, null, SendContext.DIRECT)
+                        )
+                        analytics.track(
+                            DMSendEvents.sent(
+                                recipientId = userId.analyticsId,
+                                chatId = recipient.chatId.analyticsId,
+                                sendBack = false,
+                                state = AnalyticsState.SUCCESS,
+                                amount = sentAmount,
+                                error = null,
+                            )
                         )
                         _done.trySend(Unit)
                     },
                 )
             }.onFailure { cause ->
                 _state.update { it.copy(sendProgress = LoadingSuccessState()) }
+                val sentAmount = verifiedFiat.localFiat.analytics
                 analytics.track(
                     TransferEvents.sentCash(
                         AnalyticsState.FAILURE,
-                        verifiedFiat.localFiat.analytics,
+                        sentAmount,
                         cause.analytics,
                         SendContext.DIRECT,
+                    )
+                )
+                analytics.track(
+                    DMSendEvents.sent(
+                        recipientId = userId.analyticsId,
+                        chatId = recipient.chatId.analyticsId,
+                        sendBack = false,
+                        state = AnalyticsState.FAILURE,
+                        amount = sentAmount,
+                        error = cause.analytics,
                     )
                 )
                 BottomBarManager.showError(

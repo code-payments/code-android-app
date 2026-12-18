@@ -1,7 +1,18 @@
 package com.flipcash.app.messenger.internal.payment
 
+import com.flipcash.analytics.SendContext
+import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.DMSendEvents
+import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.chat.ProfileOrigin
+import com.flipcash.shared.chat.ChatCoordinator
+import com.getcode.opencode.exchange.VerifiedFiat
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.LocalFiat
+import com.getcode.solana.keys.Mint
 import com.flipcash.app.funding.PurchaseMethodController
 import com.flipcash.app.funding.PurchaseMethodState
 import com.flipcash.app.tokens.TokenCoordinator
@@ -56,9 +67,11 @@ class DefaultStartChattingPayerTest {
         every { exceedsSendLimit(any()) } returns false
     }
     private val analytics = RecordingAnalytics()
+    private val chatCoordinator = mockk<ChatCoordinator>(relaxed = true)
     private val resources = mockk<ResourceHelper>(relaxed = true) {
         every { getString(any<Int>()) } answers { "res:${firstArg<Int>()}" }
     }
+    private val derivedChatId = ChatId(byteArrayOf(0x0c, 0x0d))
 
     private fun payer(
         purchaseMethodController: PurchaseMethodController = mockk<PurchaseMethodController>(relaxed = true),
@@ -71,13 +84,16 @@ class DefaultStartChattingPayerTest {
         purchaseMethodController = purchaseMethodController,
         analytics = analytics,
         resources = resources,
+        chatCoordinator = chatCoordinator,
     )
 
     @Before
     fun setUp() {
         BottomBarManager.clear()
+        analytics.events.clear()
         every { userManager.accountCluster } returns mockk(relaxed = true)
         every { fee.valueGreaterThan(any()) } returns false
+        coEvery { chatCoordinator.generateChatId(any()) } returns Result.success(derivedChatId)
     }
 
     @After
@@ -175,7 +191,59 @@ class DefaultStartChattingPayerTest {
             tips.send(any(), any(), any(), any(), TipOrigin.TIPCARD, TipAction.SEND)
         }
         coVerify(exactly = 0) { tips.send(any(), any(), any(), any(), any(), TipAction.TIP) }
-        assertEquals(List(others.size) { "Sent Cash" }, analytics.events.map { it.name })
+        assertEquals(
+            List(others.size) { listOf("Sent Cash", "DM Send: Sent") }.flatten(),
+            analytics.events.map { it.name },
+        )
+    }
+
+    @Test
+    fun `an opening send emits DM Send Sent alongside Sent Cash on success and failure`() = runTest {
+        val recipient = listOf<Byte>(0x01, 0xff.toByte())
+        val localFiat = LocalFiat(
+            underlyingTokenAmount = Fiat(quarks = 2_000_000L, currencyCode = CurrencyCode.USD),
+            nativeAmount = Fiat(quarks = 2_000_000L, currencyCode = CurrencyCode.USD),
+            rate = Rate.oneToOne,
+            mint = Mint("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
+        )
+        val verified = VerifiedFiat(localFiat = localFiat, verifiedState = null)
+        coEvery { calculator.compute(any(), any(), any(), any()) } returns Result.success(verified)
+
+        val returnedChatId = ChatId(byteArrayOf(0x0a, 0x0b))
+        coEvery { tips.send(any(), any(), any(), any(), any(), any()) } returns Result.success(returnedChatId)
+        payer().pay(recipient, fee, ProfileOrigin.UsernameLookup, onAddMoney = {})
+        assertEquals(
+            listOf(
+                TransferEvents.sentCash(AnalyticsState.SUCCESS, localFiat.analytics, null, SendContext.DIRECT),
+                DMSendEvents.sent(
+                    recipientId = recipient.analyticsId,
+                    chatId = returnedChatId.analyticsId,
+                    sendBack = false,
+                    state = AnalyticsState.SUCCESS,
+                    amount = localFiat.analytics,
+                    error = null,
+                ),
+            ),
+            analytics.events,
+        )
+
+        analytics.events.clear()
+        coEvery { tips.send(any(), any(), any(), any(), any(), any()) } returns Result.failure(IllegalStateException("Denied"))
+        payer().pay(recipient, fee, ProfileOrigin.UsernameLookup, onAddMoney = {})
+        assertEquals(
+            listOf(
+                TransferEvents.sentCash(AnalyticsState.FAILURE, localFiat.analytics, "Denied", SendContext.DIRECT),
+                DMSendEvents.sent(
+                    recipientId = recipient.analyticsId,
+                    chatId = derivedChatId.analyticsId,
+                    sendBack = false,
+                    state = AnalyticsState.FAILURE,
+                    amount = localFiat.analytics,
+                    error = "Denied",
+                ),
+            ),
+            analytics.events,
+        )
     }
 
     @Test

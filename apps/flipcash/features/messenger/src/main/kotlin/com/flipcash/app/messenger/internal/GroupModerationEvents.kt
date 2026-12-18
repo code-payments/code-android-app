@@ -4,7 +4,9 @@ import com.flipcash.analytics.SilenceDuration
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.analytics.chatResult
+import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.chat.InviteCreation
 
 private fun Result<*>.state() = if (isSuccess) AnalyticsState.SUCCESS else AnalyticsState.FAILURE
@@ -15,14 +17,14 @@ private fun Result<*>.error() = exceptionOrNull()?.chatResult
  * `Group: Invite Link Created` for the answer CreateInvite gave. [InviteCreation] folds the
  * server's TOO_MANY_INVITES and DENIED into its own cases, so they are named again here.
  */
-internal fun FlipcashAnalytics.trackInviteLinkCreated(creation: InviteCreation) {
+internal fun FlipcashAnalytics.trackInviteLinkCreated(chatId: ChatId, creation: InviteCreation) {
     val (state, error) = when (creation) {
         is InviteCreation.Created -> AnalyticsState.SUCCESS to null
         InviteCreation.TooMany -> AnalyticsState.FAILURE to "TooManyInvites"
         InviteCreation.NotAvailable -> AnalyticsState.FAILURE to "Denied"
         is InviteCreation.Failed -> AnalyticsState.FAILURE to creation.cause.chatResult
     }
-    track(GroupEvents.inviteLinkCreated(state = state, error = error))
+    track(GroupEvents.inviteLinkCreated(state = state, error = error, chatId = chatId.analyticsId))
 }
 
 /** `Group: Invite Link Revoked` for the answer RevokeInvite gave, after the host confirmed. */

@@ -69,11 +69,11 @@ internal class SharedStatePayment(
         appMetadata: ByteArray?,
         intentId: PublicKey? = null,
         streamTimeout: Duration? = null,
-    ): Result<Unit> = runCatching {
+    ): Result<PublicKey> = runCatching {
         require(payees.size == priced.size) { "${payees.size} payees for ${priced.size} amounts" }
         val destinations = resolveAll(payees)
 
-        if (priced.size == 1) {
+        val intent = if (priced.size == 1) {
             transactionController.directTransfer(
                 amount = priced.single(),
                 token = token,
@@ -94,6 +94,7 @@ internal class SharedStatePayment(
             ).getOrThrow()
         }
         priced.forEach { tokenCoordinator.subtract(token, it.localFiat) }
+        intent.id
     }
 
     /**

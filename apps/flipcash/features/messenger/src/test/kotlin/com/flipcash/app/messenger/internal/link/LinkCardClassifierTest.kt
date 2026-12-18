@@ -1,6 +1,7 @@
 package com.flipcash.app.messenger.internal.link
 
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.app.core.chat.ProfileAddress
 import com.flipcash.app.core.navigation.DeeplinkType
 import com.flipcash.app.router.Router
@@ -378,10 +379,11 @@ class LinkCardClassifierTest {
         )) {
             val route = assertIs<AppRoute.Messaging.GroupInvite>(classifier.inviteRoute(url), url)
             assertEquals(32, route.secret?.size, url)
+            assertEquals(GroupInviteSource.ChatCard, route.source, url)
         }
 
         assertEquals(
-            AppRoute.Messaging.GroupInvite(null),
+            AppRoute.Messaging.GroupInvite(null, GroupInviteSource.ChatCard),
             classifier.inviteRoute("https://app.flipcash.com/chat/invite"),
         )
         assertNull(classifier.inviteRoute("https://example.com$invite"))

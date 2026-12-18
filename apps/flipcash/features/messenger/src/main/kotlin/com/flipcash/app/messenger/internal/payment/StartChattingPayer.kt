@@ -6,9 +6,11 @@ import com.flipcash.analytics.Amount
 import com.flipcash.analytics.SendContext
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.AddMoneyEvents
+import com.flipcash.analytics.events.DMSendEvents
 import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.funding.PurchaseMethodController
@@ -18,6 +20,7 @@ import com.flipcash.services.models.TipAction
 import com.flipcash.services.models.TipOrigin
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.payments.TipPaymentDelegate
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
@@ -128,6 +131,7 @@ internal class DefaultStartChattingPayer @Inject constructor(
     private val purchaseMethodController: PurchaseMethodController,
     private val analytics: FlipcashAnalytics,
     private val resources: ResourceHelper,
+    private val chatCoordinator: ChatCoordinator,
 ) : StartChattingPayer {
 
     override fun observeSelectedToken(): Flow<Token> =
@@ -254,6 +258,35 @@ internal class DefaultStartChattingPayer @Inject constructor(
                 onFailure = { sent(AnalyticsState.FAILURE, sentAmount, it.analytics) },
             )
         )
+        if (action == TipAction.SEND) {
+            val dmChatId = result.getOrNull() ?: chatCoordinator.generateChatId(recipient).getOrNull()
+            if (dmChatId != null) {
+                analytics.track(
+                    result.fold(
+                        onSuccess = {
+                            DMSendEvents.sent(
+                                recipientId = recipient.analyticsId,
+                                chatId = dmChatId.analyticsId,
+                                sendBack = false,
+                                state = AnalyticsState.SUCCESS,
+                                amount = sentAmount,
+                                error = null,
+                            )
+                        },
+                        onFailure = {
+                            DMSendEvents.sent(
+                                recipientId = recipient.analyticsId,
+                                chatId = dmChatId.analyticsId,
+                                sendBack = false,
+                                state = AnalyticsState.FAILURE,
+                                amount = sentAmount,
+                                error = it.analytics,
+                            )
+                        },
+                    )
+                )
+            }
+        }
         return result
     }
 

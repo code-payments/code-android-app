@@ -1,5 +1,10 @@
 package com.flipcash.shared.chat
 
+import com.flipcash.analytics.State as AnalyticsState
+import com.flipcash.analytics.events.GroupEvents
+import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.app.analytics.analyticsId
+import com.flipcash.app.analytics.chatResult
 import com.flipcash.services.controllers.ChatController
 import com.flipcash.services.models.EnterLobbyError
 import com.flipcash.services.models.LeaveLobbyError
@@ -24,6 +29,8 @@ class LobbyRequests @Inject constructor(
     private val chatController: ChatController,
     private val store: LobbyRequestStore,
     private val chatCoordinator: ChatCoordinator,
+    private val analytics: FlipcashAnalytics = FlipcashAnalytics.None,
+    private val admission: LobbyAdmissionSink = LobbyAdmissionSink.None,
 ) {
 
     /** Requests sent and not yet answered, re-emitted on every change. */
@@ -36,9 +43,19 @@ class LobbyRequests @Inject constructor(
      */
     suspend fun request(chatId: ChatId): Result<Instant> =
         chatController.enterLobby(chatId)
+            .also { result ->
+                analytics.track(
+                    GroupEvents.joinRequested(
+                        state = if (result.isSuccess) AnalyticsState.SUCCESS else AnalyticsState.FAILURE,
+                        error = result.exceptionOrNull()?.chatResult,
+                        chatId = chatId.analyticsId,
+                    )
+                )
+            }
             .onSuccess { store.put(chatId, it.enteredAt) }
             .onFailure { error ->
                 if (error is EnterLobbyError.AlreadyMember) {
+                    admission.onLeftLobby(chatId)
                     store.remove(chatId)
                     chatCoordinator.refreshFeed()
                 }
@@ -52,10 +69,16 @@ class LobbyRequests @Inject constructor(
     suspend fun cancel(chatId: ChatId): Result<Unit> =
         chatController.leaveLobby(chatId)
             .recoverCatching { if (it !is LeaveLobbyError.NotFound) throw it }
-            .onSuccess { store.remove(chatId) }
+            .onSuccess {
+                admission.clear(chatId)
+                store.remove(chatId)
+            }
 
     /** Drops the stored request for [chatId], for a viewer who left the lobby by other means. */
-    suspend fun clear(chatId: ChatId) = store.remove(chatId)
+    suspend fun clear(chatId: ChatId) {
+        admission.clear(chatId)
+        store.remove(chatId)
+    }
 
     /**
      * Asks GetChat about [chatIds], or every stored request when null, and drops each that is no
@@ -68,6 +91,7 @@ class LobbyRequests @Inject constructor(
         asking.forEach { chatId ->
             val metadata = chatController.getChat(chatId).getOrNull() ?: return@forEach
             if (!metadata.inLobby) {
+                admission.onLeftLobby(chatId, metadata)
                 store.remove(chatId)
                 resolved = true
             }

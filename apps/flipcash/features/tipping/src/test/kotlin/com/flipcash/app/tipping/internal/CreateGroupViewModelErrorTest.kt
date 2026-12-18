@@ -2,9 +2,11 @@ package com.flipcash.app.tipping.internal
 
 import android.net.Uri
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import com.flipcash.analytics.ChatKind
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.blob.BlobStorageCoordinator
 import com.flipcash.app.blob.ImageUploadPreparer
 import com.flipcash.app.core.MainCoroutineRule
@@ -414,6 +416,34 @@ class CreateGroupViewModelErrorTest {
                         error = null,
                         gateMint = badBoys.base58(),
                         hasPicture = false,
+                        chatId = created().chatId.analyticsId,
+                        chat = ChatKind.COMMUNITY,
+                    )
+                ),
+                analytics.events,
+            )
+        }
+
+    @Test
+    fun `a failed community group creation reports Chat Community and omits Chat ID`() =
+        runTest(mainCoroutineRule.dispatcher) {
+            dispatchers = TestDispatchers(testScheduler)
+            val vm = createViewModel()
+            vm.completeDraft()
+            coEvery { chatCoordinator.create(any(), any()) } returns Result.failure(StartChatError.Denied())
+
+            vm.dispatchEvent(CreateGroupViewModel.Event.CreateRequested)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(
+                    GroupEvents.created(
+                        state = AnalyticsState.FAILURE,
+                        error = "Denied",
+                        gateMint = badBoys.base58(),
+                        hasPicture = false,
+                        chatId = null,
+                        chat = ChatKind.COMMUNITY,
                     )
                 ),
                 analytics.events,

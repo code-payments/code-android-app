@@ -2,6 +2,7 @@ package com.flipcash.app.router.internal
 
 import android.util.Base64
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ProfileAddress
 import com.flipcash.app.core.navigation.DeeplinkAction
@@ -1235,10 +1236,13 @@ class AppRouterTest {
         val route = ok.routes.last()
         assertIs<AppRoute.Messaging.GroupInvite>(route)
         assertTrue(route.secret.contentEquals(inviteSecret))
+        assertEquals(GroupInviteSource.Link, route.source)
 
         val broken = router.dispatch(DeepLink("https://app.flipcash.com/chat/invite#s=nope"))
         assertIs<DeeplinkAction.Navigate>(broken)
-        assertNull((broken.routes.last() as AppRoute.Messaging.GroupInvite).secret)
+        val brokenRoute = broken.routes.last() as AppRoute.Messaging.GroupInvite
+        assertNull(brokenRoute.secret)
+        assertEquals(GroupInviteSource.Link, brokenRoute.source)
     }
 
     @Test
@@ -1386,6 +1390,7 @@ class AppRouterTest {
         assertEquals(route.hashCode(), AppRoute.Messaging.GroupInvite(inviteSecret.copyOf()).hashCode())
         assertTrue(route != AppRoute.Messaging.GroupInvite(ByteArray(32)))
         assertTrue(route != AppRoute.Messaging.GroupInvite(null))
+        assertTrue(route != AppRoute.Messaging.GroupInvite(inviteSecret.copyOf(), GroupInviteSource.Qr))
         assertEquals(AppRoute.Messaging.GroupInvite(null), AppRoute.Messaging.GroupInvite(null))
     }
 

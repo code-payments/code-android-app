@@ -3,6 +3,7 @@ package com.flipcash.app.messenger.internal
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.app.core.GroupInviteSource
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.PagingToken
 import com.flipcash.services.models.chat.ChatId
@@ -76,12 +77,14 @@ internal class InviteLandingViewModel @Inject constructor(
 
     private var secret: ByteArray? = null
     private var token: InviteToken? = null
+    private var source: GroupInviteSource = GroupInviteSource.Link
     private var started = false
 
     /** Looks the link up once; the same secret again (a recomposition, a rotation) does nothing. */
-    fun open(secret: ByteArray?) {
+    fun open(secret: ByteArray?, source: GroupInviteSource = GroupInviteSource.Link) {
         if (started) return
         started = true
+        this.source = source
         if (secret == null) {
             _state.update { it.copy(phase = InviteLandingState.Phase.NotFound) }
             return
@@ -158,11 +161,13 @@ internal class InviteLandingViewModel @Inject constructor(
         _state.update { it.copy(joining = true) }
         viewModelScope.launch {
             val result = landing.join(secret, chatId, token)
-            analytics.trackGroupJoined(memberCount, result)
+            if (result is InviteJoinResult.Joined) {
+                // Joining takes the viewer out of the lobby, so the stored request is stale.
+                lobbyRequests.clear(chatId)
+            }
+            analytics.trackGroupJoined(chatId, memberCount, source, result)
             when (result) {
                 is InviteJoinResult.Joined -> {
-                    // Joining takes the viewer out of the lobby, so the stored request is stale.
-                    lobbyRequests.clear(chatId)
                     this@InviteLandingViewModel.secret = null
                     _effects.send(Effect.OpenChat(result.chatId))
                 }

@@ -197,7 +197,7 @@ class PaymentRequestPaymentDelegate @Inject constructor(
                 // shorter default, so a silent server ends it at PAY_PATH_DEADLINE. Other requests
                 // keep the default.
                 streamTimeout = if (collection) PAY_PATH_DEADLINE else null,
-            )
+            ).map { }
         }
         if (collection) {
             // A collection's id never reaches a log, whatever the outcome, so it stays held: the

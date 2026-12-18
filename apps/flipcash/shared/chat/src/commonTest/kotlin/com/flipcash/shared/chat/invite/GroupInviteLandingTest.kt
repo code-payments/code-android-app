@@ -118,8 +118,9 @@ class GroupInviteLandingTest {
 
     @Test
     fun `join sends the token and a sealed secret`() = runTest {
-        coEvery { coordinator.joinWithInvite(chatId, any()) } returns Result.success(Unit)
-        assertEquals(InviteJoinResult.Joined(chatId), landing.join(secret, chatId, token))
+        val inviter = listOf<Byte>(0x01, 0x02, 0x03)
+        coEvery { coordinator.joinWithInvite(chatId, any()) } returns Result.success(inviter)
+        assertEquals(InviteJoinResult.Joined(chatId, inviter), landing.join(secret, chatId, token))
         coVerify { coordinator.joinWithInvite(chatId, match { it.token == token }) }
     }
 

@@ -1,9 +1,13 @@
 package com.flipcash.app.analytics
 
 import com.flipcash.analytics.Amount
+import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatType
+import com.flipcash.services.user.analyticsDistinctId
+import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
 import com.flipcash.analytics.ChatType as AnalyticsChatType
 
@@ -29,3 +33,21 @@ val Fiat.analytics: Amount
 
 val Mint.analytics: String
     get() = base58()
+
+/**
+ * Lowercase, unseparated hex for every ID property (`Chat ID`, `Request ID`, `Group Send ID`, and
+ * user IDs), matching [ID.analyticsDistinctId] and iOS `Data.hexEncodedString()`.
+ *
+ * Named `analyticsId` rather than `analytics` so it never collides with [Mint.analytics] (base58),
+ * since [Mint] extends [PublicKey].
+ */
+@OptIn(ExperimentalStdlibApi::class)
+val ChatId.analyticsId: String
+    get() = bytes.toHexString()
+
+val ID.analyticsId: String
+    get() = analyticsDistinctId()
+
+@OptIn(ExperimentalStdlibApi::class)
+val PublicKey.analyticsId: String
+    get() = byteArray.toHexString()

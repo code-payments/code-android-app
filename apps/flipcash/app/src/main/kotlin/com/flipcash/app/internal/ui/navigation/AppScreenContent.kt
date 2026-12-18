@@ -179,7 +179,7 @@ internal fun appEntryProvider(
             ChatFlowScreen(route = key, resultStateRegistry = resultStateRegistry)
         }
     }
-    annotatedEntry<AppRoute.Messaging.GroupInvite> { key -> GroupInviteScreen(key.secret) }
+    annotatedEntry<AppRoute.Messaging.GroupInvite> { key -> GroupInviteScreen(key.secret, key.source) }
     annotatedEntry<AppRoute.Messaging.Profile> { key -> ProfileScreen(key.address, key.origin) }
     annotatedEntry<AppRoute.Messaging.NewChat> { NewChatScreen() }
     annotatedEntry<AppRoute.Messaging.PendingDm> { key -> PendingDmScreen(key) }

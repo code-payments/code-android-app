@@ -17,6 +17,7 @@ import com.flipcash.services.models.chat.InviteParameters
 import com.flipcash.services.models.chat.InviteToken
 import com.flipcash.shared.chat.ChatCoordinator
 import com.getcode.chatcipher.InviteCipher
+import com.getcode.opencode.model.core.ID
 import com.getcode.utils.TraceType
 import com.getcode.utils.trace
 import javax.inject.Inject
@@ -48,7 +49,7 @@ sealed interface InviteLookup {
 
 /** What joining through a link came to. */
 sealed interface InviteJoinResult {
-    data class Joined(val chatId: ChatId) : InviteJoinResult
+    data class Joined(val chatId: ChatId, val inviterId: ID? = null) : InviteJoinResult
 
     /** The link died between preview and join; the screen switches to the dead state in place. */
     data class Dead(val reason: DeadInviteReason) : InviteJoinResult
@@ -123,7 +124,7 @@ class GroupInviteLanding @Inject constructor(
         }.getOrElse { return InviteJoinResult.Failed }
 
         return chatCoordinator.joinWithInvite(chatId, parameters).fold(
-            onSuccess = { InviteJoinResult.Joined(chatId) },
+            onSuccess = { inviterId -> InviteJoinResult.Joined(chatId, inviterId) },
             onFailure = { error ->
                 when (error) {
                     is JoinChatError.InviteExhausted -> InviteJoinResult.Dead(DeadInviteReason.EXHAUSTED)

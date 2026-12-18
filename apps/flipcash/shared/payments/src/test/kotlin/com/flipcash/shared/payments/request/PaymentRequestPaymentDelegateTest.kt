@@ -172,7 +172,7 @@ class PaymentRequestPaymentDelegateTest {
         val intentId = slot<PublicKey>()
         coEvery {
             transactionController.directTransfer(any(), token, source, creatorKey, capture(metadata), any(), capture(intentId), any())
-        } returns Result.success(mockk())
+        } returns Result.success(mockk(relaxed = true))
 
         assertTrue(delegate.pay(ready, token, source).isSuccess)
 
@@ -190,7 +190,7 @@ class PaymentRequestPaymentDelegateTest {
             Result.success(VerifiedFiat(mockk<LocalFiat>(relaxed = true), state))
         coEvery {
             transactionController.directTransfer(any(), token, source, creatorKey, any(), any(), any(), any())
-        } returns outcome.map { mockk() }
+        } returns outcome.map { mockk(relaxed = true) }
         val lines = mutableListOf<String>()
         delegate.log = { message, _ -> lines += message }
         delegate.pay(ready, token, source)
@@ -327,7 +327,7 @@ class PaymentRequestPaymentDelegateTest {
         val intentId = slot<PublicKey>()
         coEvery {
             transactionController.directTransfer(any(), token, source, creatorKey, capture(metadata), any(), capture(intentId), any())
-        } returns Result.success(mockk())
+        } returns Result.success(mockk(relaxed = true))
 
         assertTrue(delegate.pay(ready, token, source).isSuccess)
 
@@ -351,7 +351,7 @@ class PaymentRequestPaymentDelegateTest {
         val intentId = slot<PublicKey>()
         coEvery {
             transactionController.directTransfer(any(), token, source, creatorKey, capture(metadata), any(), capture(intentId), any())
-        } returns Result.success(mockk())
+        } returns Result.success(mockk(relaxed = true))
 
         assertTrue(delegate.pay(ready, token, source).isSuccess)
 
@@ -402,7 +402,7 @@ class PaymentRequestPaymentDelegateTest {
         holdingCollection(Result.success(PaymentIntentId(intentBytes)))
         coEvery {
             transactionController.directTransfer(any(), token, source, creatorKey, any(), any(), any(), any())
-        } returns Result.success(mockk())
+        } returns Result.success(mockk(relaxed = true))
         return delegate.prepare(requestId, viewer).getOrThrow() as ShareToPay.Ready
     }
 
@@ -553,7 +553,7 @@ class PaymentRequestPaymentDelegateTest {
         val streamTimeouts = mutableListOf<Duration?>()
         coEvery {
             transactionController.directTransfer(any(), token, source, creatorKey, any(), any(), any(), captureNullable(streamTimeouts))
-        } returns Result.success(mockk())
+        } returns Result.success(mockk(relaxed = true))
 
         assertTrue(delegate.pay(ready, token, source).isSuccess)
 
@@ -570,7 +570,7 @@ class PaymentRequestPaymentDelegateTest {
         val streamTimeouts = mutableListOf<Duration?>()
         coEvery {
             transactionController.directTransfer(any(), token, source, creatorKey, any(), any(), any(), captureNullable(streamTimeouts))
-        } returns Result.success(mockk())
+        } returns Result.success(mockk(relaxed = true))
 
         assertTrue(delegate.pay(ready, token, source).isSuccess)
 
