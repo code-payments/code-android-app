@@ -193,22 +193,32 @@ internal fun RowScope.SendCashButton(
         // glyph's, eased in with the font size so the expanded "Send $" keeps one baseline.
         val condensedFraction = ((symbolFontSize - expandedSymbolSize) / (CondensedSymbolFontSize.value - expandedSymbolSize))
             .coerceIn(0f, 1f)
-        var inkOffset by remember { mutableFloatStateOf(0f) }
-        val fontFamilyResolver = LocalFontFamilyResolver.current
-        Text(
-            modifier = Modifier.graphicsLayer { translationY = inkOffset * condensedFraction },
-            text = state.cashSymbol,
-            color = contentColor,
-            // Base style stays textMedium; the animated fontSize carries it up to textLarge in
-            // the condensed state so the symbol matches the "Send " prefix when expanded.
-            style = CodeTheme.typography.textMedium.copy(fontSize = symbolFontSize.sp),
-            maxLines = 1,
-            softWrap = false,
-            onTextLayout = { layout ->
-                inkOffset = layout.glyphCenterOffset(fontFamilyResolver)
-            },
-        )
+        CashSymbol(state.cashSymbol, contentColor, symbolFontSize, condensedFraction)
     }
+}
+
+@Composable
+internal fun CashSymbol(
+    symbol: String,
+    contentColor: Color,
+    symbolFontSize: Float,
+    condensedFraction: Float,
+) {
+    var inkOffset by remember { mutableFloatStateOf(0f) }
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    Text(
+        modifier = Modifier.graphicsLayer { translationY = inkOffset * condensedFraction },
+        text = symbol,
+        color = contentColor,
+        // Base style stays textMedium; the animated fontSize carries it up to textLarge in
+        // the condensed state so the symbol matches the "Send " prefix when expanded.
+        style = CodeTheme.typography.textMedium.copy(fontSize = symbolFontSize.sp),
+        maxLines = 1,
+        softWrap = false,
+        onTextLayout = { layout ->
+            inkOffset = layout.glyphCenterOffset(fontFamilyResolver)
+        },
+    )
 }
 
 /**

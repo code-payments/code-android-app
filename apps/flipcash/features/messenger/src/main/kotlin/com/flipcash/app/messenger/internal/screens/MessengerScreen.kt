@@ -49,6 +49,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.flipcash.app.messenger.internal.screens.components.MoneyMenuOverlay
 import com.getcode.util.vibration.LocalVibrator
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -620,7 +621,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // recomposes neither the bars nor the transcript.
     val composerInsets = rememberComposerInsets()
 
-    // Freeze the button's window bounds on open. The composer can move or lose the button
+    // Freeze the button's root bounds on open. The composer can move or lose the button
     // altogether as soon as typing starts, before the menu has finished fading out.
     var moneyButton by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var moneyAnchor by remember { mutableStateOf<Rect?>(null) }
@@ -633,7 +634,8 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             if (moneyMenuOpen) {
                 moneyMenuOpen = false
             } else {
-                moneyAnchor = moneyButton?.takeIf { it.isAttached }?.boundsInWindow() ?: return@collect
+                moneyAnchor = moneyButton?.takeIf { it.isAttached }
+                    ?.boundsInRoot()?.takeUnless { it.isEmpty } ?: return@collect
                 keyboardAtOpen = keyboard.visible
                 dropInPlace = false
                 moneyMenuOpen = true
@@ -988,7 +990,7 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // active-chat claim still set.
     val conversationCovered = navigator.rootNavigator.currentRouteKey !is AppRoute.Messaging.Chat ||
         navigator.currentRouteKey !is ChatStep.Conversation
-    if (moneyMenuOpen) {
+    if (moneyAnchor != null && !dropInPlace) {
         val drop = keyboard.visible != keyboardAtOpen || state.chatInputState.text.isNotEmpty() ||
             state.stagedPhotos.isNotEmpty() || conversationCovered || !state.sendsToMembers ||
             state.replacesComposer || state.isReadOnlySpeaker || state.wrongKey
@@ -1002,11 +1004,13 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     moneyAnchor?.let { anchor ->
         MoneyMenuOverlay(
             anchor = anchor,
+            cashSymbol = state.cashSymbol,
             isOpen = moneyMenuOpen,
             dropInPlace = dropInPlace,
             keyboardUp = keyboardAtOpen,
             canSend = (state.subject as? ChatSubject.Group)?.mayHaveOthers ?: true,
             onDismiss = { moneyMenuOpen = false },
+            onReopen = { viewModel.dispatchEvent(ChatViewModel.Event.OnSendCash) },
             onClosed = { moneyAnchor = null },
             onPick = { action ->
                 if (moneyMenuOpen) {

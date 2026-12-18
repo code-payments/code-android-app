@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,7 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -21,8 +25,12 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ChatStep
@@ -48,12 +56,21 @@ class MoneyMenuTest {
     private var count by mutableStateOf(0L)
     private var open by mutableStateOf(true)
     private var closed = false
+    private var drop by mutableStateOf(false)
+    private val button = Rect(330f, 500f, 380f, 550f)
+    private val expanded = Rect(140f, 410f, 380f, 550f)
     private val picks = mutableListOf<MoneyMenuAction>()
     private val request get() = compose.onNodeWithTag("money_menu_request")
     private val send get() = compose.onNodeWithTag("money_menu_send")
     private val panel get() = compose.onNodeWithTag("money_menu").fetchSemanticsNode().boundsInRoot
 
-    private fun show(dark: Boolean = false, reduced: Boolean = false, typing: Boolean = false) {
+    private fun show(
+        dark: Boolean = false,
+        reduced: Boolean = false,
+        typing: Boolean = false,
+        rtl: Boolean = false,
+        fontScale: Float = 1f,
+    ) {
         compose.setContent {
             FlipcashTheme(darkTheme = dark) {
                 Box(Modifier.fillMaxSize()) {
@@ -62,31 +79,52 @@ class MoneyMenuTest {
                         BasicTextField("", {}, Modifier.focusRequester(focus).testTag("input"))
                         LaunchedEffect(Unit) { focus.requestFocus() }
                     }
-                    MoneyMenuOverlay(
-                        anchor = Rect(330f, 500f, 380f, 550f),
-                        isOpen = open,
-                        dropInPlace = false,
-                        keyboardUp = typing,
-                        canSend = group.copy(memberCount = count).mayHaveOthers,
-                        onDismiss = { open = false },
-                        onClosed = { closed = true },
-                        onPick = { picks += it },
-                        reducedMotion = reduced,
-                    )
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                        LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                    ) {
+                        MoneyMenuOverlay(
+                            anchor = if (rtl) Rect(32f, 500f, 82f, 550f) else button,
+                            cashSymbol = "$",
+                            isOpen = open,
+                            dropInPlace = drop,
+                            keyboardUp = typing,
+                            canSend = group.copy(memberCount = count).mayHaveOthers,
+                            onDismiss = { open = false },
+                            onReopen = { open = true },
+                            onClosed = { closed = true },
+                            onPick = { picks += it },
+                            reducedMotion = reduced,
+                        )
+                    }
                 }
             }
         }
     }
 
     @Test
-    fun lightMenuAnchorsAboveCashAndOffersRequestFirst() {
+    fun lightMenuCoversCashAndOffersRequestFirst() {
         show()
-        assertEquals(Rect(140f, 344f, 380f, 484f), panel)
+        assertEquals(expanded, panel)
         request.assertTextEquals("Request").assertIsFocused()
         send.assertTextEquals("Send").assertIsEnabled()
         assertTrue(request.fetchSemanticsNode().boundsInRoot.bottom <= send.fetchSemanticsNode().boundsInRoot.top)
         request.performTouchInput { click() }
         assertEquals(listOf(MoneyMenuAction.Request), picks)
+    }
+
+    @Test
+    fun largeTypeKeepsSingleLineLabelsAndRtlExpandsFromTheLeft() {
+        show(rtl = true, fontScale = 2f)
+        assertEquals(32f, panel.left)
+        assertEquals(550f, panel.bottom)
+        assertEquals(240f, panel.width)
+        for (label in listOf("Request", "Send")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            val node = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) == true)
+            assertEquals(1, layouts.single().lineCount)
+        }
     }
 
     @Test
@@ -103,17 +141,65 @@ class MoneyMenuTest {
     }
 
     @Test
+    fun growsFromCashAndClosesOntoItWithoutMovingTheTrailingEdge() {
+        compose.mainClock.autoAdvance = false
+        show(typing = true)
+        fun frames(): List<Rect> = List(32) {
+            compose.mainClock.advanceTimeByFrame()
+            panel
+        }.distinct()
+
+        assertEquals(button, panel)
+        val opening = frames()
+        assertEquals(expanded, opening.last())
+        compose.onNodeWithTag("input").assertIsFocused()
+
+        compose.runOnIdle { open = false }
+        compose.waitForIdle()
+        val closing = frames()
+        assertEquals(button, closing.last())
+        for (motion in listOf(opening, closing.asReversed())) {
+            assertTrue(motion.size > 3, "Expected intermediate frames: $motion")
+            assertTrue(motion.all { it.bottomRight == button.bottomRight }, "Drifted off button: $motion")
+            assertTrue(motion.zipWithNext().all { (a, b) -> a.width <= b.width && a.height <= b.height },
+                "Reversed direction: $motion")
+        }
+        assertTrue(closed)
+    }
+
+    @Test
+    fun droppingDuringExpansionFadesTheCurrentFrameWithoutJumpingToFullSize() {
+        compose.mainClock.autoAdvance = false
+        show(typing = true)
+        compose.mainClock.advanceTimeBy(80)
+        compose.runOnIdle {
+            drop = true
+            open = false
+        }
+        compose.mainClock.advanceTimeByFrame()
+        val frozen = panel
+        assertTrue(frozen.width > button.width && frozen.width < expanded.width)
+        compose.mainClock.advanceTimeBy(64)
+        assertEquals(frozen, panel)
+        assertFalse(closed)
+        compose.mainClock.advanceTimeBy(200)
+        assertTrue(closed)
+    }
+
+    @Test
     fun guardsEarlyTapAndReversesAnInterruptedDismissal() {
         compose.mainClock.autoAdvance = false
         show()
         compose.mainClock.advanceTimeBy(32)
-        send.performTouchInput { click() }
+        compose.onRoot().performTouchInput { click(button.center) }
         assertTrue(picks.isEmpty())
+        assertTrue(open)
         compose.mainClock.advanceTimeBy(500)
         compose.runOnIdle { open = false }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(64)
-        compose.runOnIdle { open = true }
+        compose.onRoot().performTouchInput { click(button.center) }
+        assertTrue(open)
         compose.mainClock.advanceTimeBy(500)
         send.performTouchInput { click() }
         assertEquals(listOf(MoneyMenuAction.Send), picks)
