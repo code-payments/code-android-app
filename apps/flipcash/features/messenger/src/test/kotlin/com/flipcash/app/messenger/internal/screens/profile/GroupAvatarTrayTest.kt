@@ -333,7 +333,13 @@ class GroupAvatarTrayTest {
     fun `Message in a private group opens the empty pending composer with the group as proof`() {
         val route = trayCtaRoute(TrayCta.StartDm(chatId), sam, ProfileOrigin.Chat, "Sam")
         assertEquals(
-            AppRoute.Messaging.PendingDm(recipient = member, recipientName = "Sam", rosterProof = chatId, draft = ""),
+            AppRoute.Messaging.PendingDm(
+                recipient = member,
+                recipientName = "Sam",
+                rosterProof = chatId,
+                draft = "",
+                fromTray = true,
+            ),
             route,
         )
     }
@@ -396,7 +402,7 @@ class GroupAvatarTrayTest {
         assertTrue(held)
         afterDismiss!!.invoke()
         assertEquals(
-            listOf<NavKey>(AppRoute.Messaging.PendingDm(member, "Sam", chatId, "")),
+            listOf<NavKey>(AppRoute.Messaging.PendingDm(member, "Sam", chatId, "", fromTray = true)),
             pushed,
         )
     }
