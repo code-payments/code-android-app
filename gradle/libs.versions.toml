@@ -131,7 +131,7 @@ event-bus = "0.1.0"
 bignum = "0.4.0"
 
 bugsnag = "6.29.0"
-bugsnag-gradle-plugin = "1.2.1"
+bugsnag-gradle-plugin = "1.2.2"
 rinku = "1.9.0"
 compose-unstyled = "2.11.0"
 haze = "2.2.0"
