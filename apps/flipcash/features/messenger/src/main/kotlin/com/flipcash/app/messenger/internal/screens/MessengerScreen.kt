@@ -45,6 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.flipcash.app.messenger.internal.screens.components.MoneyMenuOverlay
+import com.getcode.util.vibration.LocalVibrator
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,17 +63,19 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.flipcash.analytics.GroupGateFunding
 import com.flipcash.analytics.GroupInviteSheetSource
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.messenger.internal.screens.components.PendingDmNotDelivered
 import com.flipcash.app.core.tokens.SwapPurpose
 import com.flipcash.app.core.tokens.SwapResult
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.getcode.opencode.model.core.ID
 import com.flipcash.app.core.chat.ChatParticipant
-import com.flipcash.app.core.extensions.navigateAll
+import com.getcode.navigation.core.CodeNavigator
 import com.flipcash.app.core.chat.ChatStep
 import com.flipcash.app.core.chat.PinnedMessageJump
 import com.getcode.navigation.flow.flowSharedViewModel
 import com.getcode.navigation.flow.rememberFlowNavigator
 import com.flipcash.app.core.chat.ProfileAddress
+import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.core.links.ExternalLinkUriHandler
 import com.flipcash.app.core.links.LocalTrustedWebsites
 import com.flipcash.app.core.tokens.TokenInfoEntry
@@ -76,8 +83,8 @@ import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.screens.cash.SendBackSheetHost
 import com.flipcash.app.messenger.internal.MemberModerationViewModel
-import com.flipcash.app.core.chat.ProfileOrigin
-import com.flipcash.app.messenger.internal.screens.profile.memberTapStep
+import com.flipcash.app.messenger.internal.screens.profile.systemUserStep
+import com.flipcash.app.messenger.internal.screens.profile.transcriptAvatarStep
 import com.flipcash.app.messenger.internal.screens.profile.mentionStep
 import com.flipcash.app.messenger.internal.screens.profile.rememberMemberStepOpener
 import com.flipcash.app.messenger.internal.ownReactionEmoji
@@ -191,7 +198,10 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // to decrypt. A share link or deep link only knows the chat id and lands here first, so once the
     // group resolves as private, swap to its profile, where the viewer can ask in.
     val flowNavigator = rememberFlowNavigator<ChatStep, Parcelable>()
-    val privateOutsider = (state.subject as? ChatSubject.Group)?.let { it.isPrivate && it.isMember != true } == true
+    // Not while Group Info's own leave is out: that clears the membership before the server
+    // answers, and lands on the chat list itself once it has.
+    val privateOutsider = state.privateLeave == null &&
+        (state.subject as? ChatSubject.Group)?.let { it.isPrivate && it.isMember != true } == true
     LaunchedEffect(privateOutsider) {
         if (privateOutsider) flowNavigator.replaceStack(listOf(ChatStep.GroupProfile))
     }
@@ -209,16 +219,18 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             .filterIsInstance<ChatViewModel.Event.OpenMention>()
             .collect { (destination) ->
                 keyboard.hideIfVisible {
+                    // Read now, not at collection start: the chat may hydrate after the tap.
+                    val live = viewModel.stateFlow.value
                     when (destination) {
-                        // As a person card linking to the viewer does: their card is on the You tab.
-                        MentionDestination.OwnTipCard ->
-                            navigator.rootNavigator.navigateAll(listOf(AppRoute.Tabs.Menu))
+                        // As a person card linking to the viewer does: You, pushed over the chat.
+                        MentionDestination.OwnTipCard -> navigator.pushOwnProfile()
                         is MentionDestination.Profile ->
                             openMemberStep(
                                 mentionStep(
                                     destination = destination,
-                                    inGroup = state.subject is ChatSubject.Group,
+                                    inGroup = live.subject is ChatSubject.Group,
                                     viewerId = userManager?.accountId,
+                                    counterpart = (live.participant as? ChatParticipant.TipUser)?.userId,
                                 )
                             )
                         // Raised as dialogs by the view model; they never reach here.
@@ -242,11 +254,9 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     val openUser = { targetId: ID, targetIsOwn: Boolean ->
         val counterpart = (state.participant as? ChatParticipant.TipUser)?.userId
         when {
-            // Your own card lives on the You tab, where scanning it and its deep link
-            // already send you. There is no chat with yourself to open.
-            targetIsOwn -> keyboard.hideIfVisible {
-                navigator.rootNavigator.navigateAll(listOf(AppRoute.Tabs.Menu))
-            }
+            // Your own card lives on You, where scanning it and its deep link already send
+            // you. There is no chat with yourself to open.
+            targetIsOwn -> keyboard.hideIfVisible { navigator.pushOwnProfile() }
             // A link to the person this DM is with has nowhere to go.
             targetId == counterpart -> Unit
             else -> keyboard.hideIfVisible {
@@ -374,7 +384,22 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             }
 
             is ChatAction.OpenUser -> openUser(action.userId, action.isOwn)
-            is ChatAction.OpenUserById -> openUser(action.userId, action.isOwn)
+            is ChatAction.OpenUserById -> {
+                val viewerId = userManager?.accountId
+                // A group's system line names a member: their tray, as the avatar beside a message
+                // opens. Anyone it cannot place, and the viewer, keep the profile this opened.
+                val trayStep = systemUserStep(
+                    subject = state.subject,
+                    participant = viewModel.memberParticipant(action.userId),
+                    userId = action.userId,
+                    viewerId = viewerId,
+                )
+                if (trayStep != null && !action.isOwn) {
+                    keyboard.hideIfVisible { openMemberStep(trayStep) }
+                } else {
+                    openUser(action.userId, action.isOwn || action.userId == viewerId)
+                }
+            }
 
             is ChatAction.OpenMention -> {
                 viewModel.dispatchEvent(ChatViewModel.Event.MentionTapped(action.username))
@@ -441,8 +466,20 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                 // Which profile depends on the subject: a DM's is its counterparty's, and a group
                 // is its own — it has no participant to open one on.
                 keyboard.hideIfVisible {
-                    when (state.subject) {
-                        is ChatSubject.Group -> {
+                    val pending = state.pending
+                    when {
+                        // No chat exists yet, so the profile is the recipient's full one, pushed on
+                        // the root stack as the Profile route (not a step in this flow): Back lands on
+                        // this entry with the draft still in the field.
+                        pending != null -> viewModel.dispatchEvent(
+                            ChatViewModel.Event.OpenScreen(
+                                AppRoute.Messaging.Profile(
+                                    ProfileAddress.ById(pending.recipient),
+                                    ProfileOrigin.PendingDm,
+                                ),
+                            ),
+                        )
+                        state.subject is ChatSubject.Group -> {
                             viewModel.dispatchEvent(ChatViewModel.Event.GroupInfoOpened)
                             navigator.push(ChatStep.GroupProfile)
                         }
@@ -454,15 +491,13 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             is ChatAction.ViewMemberProfile -> {
                 // Resolved in the view model: the profile that drew the picture in the gutter is
                 // the one to open, and the transcript already holds it.
-                // A group's sender opens their sheet; a DM's keeps the full profile.
-                viewModel.memberParticipant(action.userId)?.let {
-                    val step = if (state.subject is ChatSubject.Group) {
-                        memberTapStep(it, ProfileOrigin.Chat, userManager?.accountId)
-                    } else {
-                        ChatStep.Profile(it)
-                    }
-                    keyboard.hideIfVisible { openMemberStep(step) }
-                }
+                // A group's sender opens their tray; a DM's keeps the full profile; a sender the
+                // transcript did not resolve opens nothing (see transcriptAvatarStep).
+                transcriptAvatarStep(
+                    subject = state.subject,
+                    participant = viewModel.memberParticipant(action.userId),
+                    viewerId = userManager?.accountId,
+                )?.let { step -> keyboard.hideIfVisible { openMemberStep(step) } }
             }
 
             is ChatAction.ToggleReaction -> {
@@ -586,10 +621,34 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // recomposes neither the bars nor the transcript.
     val composerInsets = rememberComposerInsets()
 
+    // Freeze the button's root bounds on open. The composer can move or lose the button
+    // altogether as soon as typing starts, before the menu has finished fading out.
+    var moneyButton by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var moneyAnchor by remember { mutableStateOf<Rect?>(null) }
+    var moneyMenuOpen by remember { mutableStateOf(false) }
+    var dropInPlace by remember { mutableStateOf(false) }
+    var keyboardAtOpen by remember { mutableStateOf(false) }
+    val vibrator = LocalVibrator.current
+    LaunchedEffect(viewModel) {
+        viewModel.eventFlow.filterIsInstance<ChatViewModel.Event.ShowMoneyMenu>().collect {
+            if (moneyMenuOpen) {
+                moneyMenuOpen = false
+            } else {
+                moneyAnchor = moneyButton?.takeIf { it.isAttached }
+                    ?.boundsInRoot()?.takeUnless { it.isEmpty } ?: return@collect
+                keyboardAtOpen = keyboard.visible
+                dropInPlace = false
+                moneyMenuOpen = true
+                vibrator.tick()
+            }
+        }
+    }
+
     RequestDeckLayout(modifier = Modifier.fillMaxSize()) {
     CodeScaffold(
         // The expanded request deck raises its cards over the whole screen, the bars included.
         modifier = Modifier
+            .then(if (moneyMenuOpen) Modifier.clearAndSetSemantics {} else Modifier)
             .chatBackdrop(behind = deckExpanded, animationSpec = deckBackdropSpec(deckExpanded)),
         // The list runs the full height and passes under both bars, each of which fades it out
         // against the background at its own edge.
@@ -749,14 +808,22 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
             val behindBackdrop = state.selection != null && state.editing == null
             Box(modifier = Modifier.liftedWithKeyboard(composerInsets)) {
                 Box(modifier = Modifier.chatBackdrop(behind = behindBackdrop)) {
-                    UserControlBottomBar(
-                        state = state,
-                        hazeState = hazeState,
-                        onAction = chatActionHandler,
-                        dispatch = viewModel::dispatchEvent,
-                        topBarHeight = barHeight,
-                        insets = composerInsets,
-                    )
+                    Column {
+                        PendingDmNotDelivered(
+                            visible = state.pending?.failed == true,
+                            onRetry = { viewModel.dispatchEvent(ChatViewModel.Event.SendMessage) },
+                        )
+                        UserControlBottomBar(
+                            state = state,
+                            hazeState = hazeState,
+                            onAction = chatActionHandler,
+                            dispatch = viewModel::dispatchEvent,
+                            topBarHeight = barHeight,
+                            insets = composerInsets,
+                            onMoneyAnchor = { moneyButton = it },
+                            dismissMoneyMenu = { moneyMenuOpen = false },
+                        )
+                    }
                 }
                 if (behindBackdrop) {
                     Box(
@@ -837,7 +904,11 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
                                 // the profile's Share button still opens that one.
                                 val approve = state.chatId?.let { inviteHost.approveOn(it) } == true
                                 keyboard.hideIfVisible {
-                                    navigator.openInvitePeople(invitePeopleTarget(viewerCanInvite, approve))
+                                    // Read as the sheet opens, not as this row was drawn: the
+                                    // waits above can outlast a change to the permission.
+                                    val current = viewModel.stateFlow.value
+                                    val canInvite = inviteHost.mayShareInviteLink(current.chatId, current.viewerState)
+                                    navigator.openInvitePeople(invitePeopleTarget(canInvite, approve))
                                 }
                             }
                         },
@@ -904,7 +975,8 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     val nothingOnTop = chatNothingOnTop(
         rootTopKey = navigator.rootNavigator.currentRouteKey,
         flowTopKey = navigator.currentRouteKey,
-        overlaysShowing = dialogsShowing.isNotEmpty() ||
+        overlaysShowing = moneyMenuOpen ||
+            dialogsShowing.isNotEmpty() ||
             openPhoto != null ||
             sendBackSheet != null ||
             requestPayState.open ||
@@ -918,6 +990,37 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // active-chat claim still set.
     val conversationCovered = navigator.rootNavigator.currentRouteKey !is AppRoute.Messaging.Chat ||
         navigator.currentRouteKey !is ChatStep.Conversation
+    if (moneyAnchor != null && !dropInPlace) {
+        val drop = keyboard.visible != keyboardAtOpen || state.chatInputState.text.isNotEmpty() ||
+            state.stagedPhotos.isNotEmpty() || conversationCovered || !state.sendsToMembers ||
+            state.replacesComposer || state.isReadOnlySpeaker || state.wrongKey
+        LaunchedEffect(drop) {
+            if (drop) {
+                dropInPlace = true
+                moneyMenuOpen = false
+            }
+        }
+    }
+    moneyAnchor?.let { anchor ->
+        MoneyMenuOverlay(
+            anchor = anchor,
+            cashSymbol = state.cashSymbol,
+            isOpen = moneyMenuOpen,
+            dropInPlace = dropInPlace,
+            keyboardUp = keyboardAtOpen,
+            canSend = (state.subject as? ChatSubject.Group)?.mayHaveOthers ?: true,
+            onDismiss = { moneyMenuOpen = false },
+            onReopen = { viewModel.dispatchEvent(ChatViewModel.Event.OnSendCash) },
+            onClosed = { moneyAnchor = null },
+            onPick = { action ->
+                if (moneyMenuOpen) {
+                    dropInPlace = keyboard.visible
+                    moneyMenuOpen = false
+                    keyboard.hideIfVisible { viewModel.dispatchEvent(action.event) }
+                }
+            },
+        )
+    }
     state.chatId?.let { watchedChat ->
         DisposableEffect(watchedChat, conversationCovered) {
             viewModel.setConversationCovered(watchedChat, conversationCovered)
@@ -967,3 +1070,10 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     }
     }
 }
+
+/**
+ * Opens You ([AppRoute.Menu.OwnProfile]) over the chat for a mention or card that leads to the viewer,
+ * so Back returns to the chat. The root navigator ignores a push of the route already on top, so a
+ * second tap does not stack another You.
+ */
+fun CodeNavigator.pushOwnProfile() = rootNavigator.push(AppRoute.Menu.OwnProfile)

@@ -4,12 +4,14 @@ import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.GroupEvents
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.analytics.analyticsId
+import com.flipcash.services.models.GetChatInvitesError
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.Invite
 import com.flipcash.services.models.chat.InviteId
 import com.flipcash.shared.chat.ApproveNewMembersStore
 import com.flipcash.shared.chat.HostInvite
 import com.flipcash.shared.chat.HostInvites
+import com.flipcash.shared.chat.InviteAccess
 import com.flipcash.shared.chat.InviteCreation
 import com.getcode.manager.BottomBarManager
 import com.getcode.util.resources.ResourceHelper
@@ -20,6 +22,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.launch
@@ -75,6 +79,8 @@ class InviteHostSheetViewModelTest {
         every { hostInvites.state } returns MutableStateFlow<Map<ChatId, List<HostInvite>>>(emptyMap())
         coEvery { hostInvites.load(chatId) } returns Result.success(emptyList())
         every { hostInvites.current(chatId) } returns null
+        every { hostInvites.access } returns access
+        coEvery { hostInvites.refreshAccess(chatId) } returns Result.success(true)
     }
 
     @After
@@ -109,6 +115,192 @@ class InviteHostSheetViewModelTest {
 
         assertTrue(model.state.value.approve)
         assertEquals(listOf(true), writes)
+    }
+
+    /** The server's `can_invite` answers, as [HostInvites] holds them. */
+    private val access = MutableStateFlow<Map<ChatId, InviteAccess>>(emptyMap())
+
+    /** A manager at viewer state 5, and the same viewer once the grant is taken away at 6. */
+    private val manager = InviteAccessKey(chatId, localGrant = true, revision = 5)
+    private val demoted = InviteAccessKey(chatId, localGrant = false, revision = 6)
+
+    private fun serverGranted() {
+        access.value = mapOf(chatId to InviteAccess(allowed = true, version = 5))
+    }
+
+    private fun TestScope.effectsOf(model: InviteHostSheetViewModel): Channel<InviteHostSheetViewModel.Effect> {
+        val effects = Channel<InviteHostSheetViewModel.Effect>(Channel.UNLIMITED)
+        backgroundScope.launch { model.effects.collect { effects.send(it) } }
+        runCurrent()
+        return effects
+    }
+
+    private fun Channel<InviteHostSheetViewModel.Effect>.drain(): List<InviteHostSheetViewModel.Effect> =
+        generateSequence { tryReceive().getOrNull() }.toList()
+
+    @Test
+    fun `a permission taken away under the open sheet closes it once and ends its actions`() = runTest {
+        serverGranted()
+        every { hostInvites.current(chatId) } returns readyInvite("https://x/chat/invite#s=old")
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        val effects = effectsOf(model)
+        assertEquals(emptyList<InviteHostSheetViewModel.Effect>(), effects.drain())
+
+        // The chat's viewer state moves to 6 without the grant; the held answer is still the yes at 5.
+        model.onViewer(demoted)
+        runCurrent()
+        assertEquals(listOf(InviteHostSheetViewModel.Effect.Close), effects.drain())
+
+        model.onManageInvites()
+        model.onShare()
+        runCurrent()
+        assertEquals("no invite link, no Manage Invites, no second Close", emptyList<InviteHostSheetViewModel.Effect>(), effects.drain())
+    }
+
+    @Test
+    fun `a refusal anywhere closes the open sheet`() = runTest {
+        serverGranted()
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        val effects = effectsOf(model)
+
+        // Another screen's call came back `DENIED` at this state.
+        access.value = mapOf(chatId to InviteAccess(allowed = false, version = 5))
+        runCurrent()
+        model.onManageInvites()
+
+        assertEquals(listOf(InviteHostSheetViewModel.Effect.Close), effects.drain())
+    }
+
+    @Test
+    fun `the plain link is still shared once the permission is gone`() = runTest {
+        serverGranted()
+        stored.value = true
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(demoted)
+        val effects = effectsOf(model)
+
+        model.onShare()
+        runCurrent()
+
+        assertTrue(InviteHostSheetViewModel.Effect.ShareJoin in effects.drain())
+    }
+
+    @Test
+    fun `the plain link is still shared once the grant goes with no answer held`() = runTest {
+        // Nothing is held for the chat, and GetChat never answers.
+        coEvery { hostInvites.refreshAccess(chatId) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        stored.value = true
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        val effects = effectsOf(model)
+
+        model.onViewer(demoted)
+        runCurrent()
+        model.onShare()
+        runCurrent()
+
+        assertEquals(
+            listOf(InviteHostSheetViewModel.Effect.Close, InviteHostSheetViewModel.Effect.ShareJoin),
+            effects.drain(),
+        )
+    }
+
+    @Test
+    fun `a manager's picks go through as their state moves on`() = runTest {
+        serverGranted()
+        every { hostInvites.current(chatId) } returns readyInvite("https://x/chat/invite#s=old")
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        // A mute moves the version and nothing about inviting.
+        model.onViewer(InviteAccessKey(chatId, localGrant = true, revision = 7))
+        val effects = effectsOf(model)
+
+        model.onManageInvites()
+        model.onShare()
+        runCurrent()
+
+        assertEquals(
+            listOf(InviteHostSheetViewModel.Effect.OpenManageInvites, InviteHostSheetViewModel.Effect.ShareInvite),
+            effects.drain(),
+        )
+        coVerify(exactly = 0) { hostInvites.refreshAccess(any()) }
+    }
+
+    @Test
+    fun `a viewer nothing is known about keeps the sheet and is asked about once`() = runTest {
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(manager)
+        val effects = effectsOf(model)
+
+        model.onManageInvites()
+        runCurrent()
+
+        assertEquals(listOf(InviteHostSheetViewModel.Effect.OpenManageInvites), effects.drain())
+        coVerify(exactly = 1) { hostInvites.refreshAccess(chatId) }
+    }
+
+    @Test
+    fun `a refused load and the state it leaves close the sheet once between them`() = runTest {
+        serverGranted()
+        coEvery { hostInvites.load(chatId) } returns Result.failure(GetChatInvitesError.Denied())
+        every { hostInvites.revokeAccess(chatId, 5) } answers {
+            access.value = mapOf(chatId to InviteAccess(allowed = false, version = 5))
+        }
+        val model = viewModel()
+        model.onViewer(manager)
+
+        model.open(chatId)
+        val effects = effectsOf(model)
+
+        assertEquals(listOf(InviteHostSheetViewModel.Effect.Close), effects.drain())
+    }
+
+    @Test
+    fun `a refused load ends the sheet's invite actions when no answer is held`() = runTest {
+        // The refusal is the first thing heard: the mock's held answers never change.
+        coEvery { hostInvites.load(chatId) } returns Result.failure(GetChatInvitesError.Denied())
+        val model = viewModel()
+        model.onViewer(manager)
+        model.open(chatId)
+        val effects = effectsOf(model)
+        assertEquals(listOf(InviteHostSheetViewModel.Effect.Close), effects.drain())
+        verify { hostInvites.revokeAccess(chatId, 5) }
+
+        model.onManageInvites()
+        model.onShare()
+        runCurrent()
+
+        assertEquals(emptyList<InviteHostSheetViewModel.Effect>(), effects.drain())
+        coVerify(exactly = 0) { hostInvites.currentOrCreate(any()) }
+    }
+
+    @Test
+    fun `a grant with no version closes the open sheet when a newer state takes it away`() = runTest {
+        access.value = mapOf(chatId to InviteAccess(allowed = true))
+        every { hostInvites.current(chatId) } returns readyInvite("https://x/chat/invite#s=old")
+        val model = viewModel()
+        model.open(chatId)
+        model.onViewer(InviteAccessKey(chatId, localGrant = true, revision = 0))
+        val effects = effectsOf(model)
+        assertEquals(emptyList<InviteHostSheetViewModel.Effect>(), effects.drain())
+
+        // The stored state moves to 1 without the grant; the held yes has no version.
+        model.onViewer(InviteAccessKey(chatId, localGrant = false, revision = 1))
+        runCurrent()
+        assertEquals(listOf(InviteHostSheetViewModel.Effect.Close), effects.drain())
+
+        model.onManageInvites()
+        model.onShare()
+        runCurrent()
+        assertEquals(emptyList<InviteHostSheetViewModel.Effect>(), effects.drain())
     }
 
     private fun readyInvite(url: String): HostInvite =

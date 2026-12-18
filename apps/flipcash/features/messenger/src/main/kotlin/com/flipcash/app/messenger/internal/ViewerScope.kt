@@ -52,6 +52,11 @@ internal data class ViewerSlice(
      * compares the deadline to this and a timer bumps it at the deadline.
      */
     val silenceClock: Instant = Clock.System.now(),
+    /**
+     * Whether this device has the chat's row yet. An unmuted viewer with no grants is stored as no
+     * [viewerState] at all, so a null one is only an answer once this is true.
+     */
+    val viewerStateResolved: Boolean = false,
 ) {
     /** The silence a moderator has on the viewer right now, or null once it has lapsed. */
     val silence: SilenceState?
@@ -65,7 +70,10 @@ internal data class ViewerSlice(
 /** The events [ViewerScope] reduces. All three are internal messages; none is a viewer action. */
 internal sealed interface ViewerEvent : ChatViewModel.Event {
     /** This chat's viewer state moved, from the stream or from the viewer's own request. */
-    data class OnViewerStateResolved(val viewerState: ViewerState?) : ViewerEvent
+    data class OnViewerStateResolved(
+        val viewerState: ViewerState?,
+        val loaded: Boolean = viewerState != null,
+    ) : ViewerEvent
 
     /** A timed silence reached its deadline; nothing else says so. */
     data object SilenceLapsed : ViewerEvent
@@ -76,7 +84,11 @@ internal sealed interface ViewerEvent : ChatViewModel.Event {
 
 /** [ViewerScope]'s reducer. Reads the wall clock, as the chat reducer did before the split. */
 internal fun ViewerSlice.reduce(event: ViewerEvent): ViewerSlice = when (event) {
-    is ViewerEvent.OnViewerStateResolved -> copy(viewerState = event.viewerState, silenceClock = Clock.System.now())
+    is ViewerEvent.OnViewerStateResolved -> copy(
+        viewerState = event.viewerState,
+        viewerStateResolved = event.loaded,
+        silenceClock = Clock.System.now(),
+    )
     ViewerEvent.SilenceLapsed -> copy(silenceClock = Clock.System.now())
     ViewerEvent.SilenceLifted -> this
 }
@@ -102,9 +114,9 @@ internal class DefaultViewerScope @Inject constructor(
         chatId
             .distinctUntilChanged()
             .flatMapLatest { chatCoordinator.observeMetadata(it) }
-            .map { it?.metadata?.viewerState }
+            .map { (it != null) to it?.metadata?.viewerState }
             .distinctUntilChanged()
-            .onEach { dispatch(ViewerEvent.OnViewerStateResolved(it)) }
+            .onEach { (loaded, viewerState) -> dispatch(ViewerEvent.OnViewerStateResolved(viewerState, loaded)) }
             .launchIn(scope)
 
         // A timed silence lapses with nothing sent, so the composer comes back on a timer rather

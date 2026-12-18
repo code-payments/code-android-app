@@ -28,6 +28,14 @@ class GroupCardRouteTest {
     }
 
     @Test
+    fun `a restored Group Info card still requires its in-memory handoff`() {
+        val compact = route.copy(fromGroupInfo = true)
+        val saved = Json.encodeToString(AppRoute.Menu.GroupCard.serializer(), compact)
+        assertEquals(compact, Json.decodeFromString(AppRoute.Menu.GroupCard.serializer(), saved))
+        assertEquals(setOf("chatId", "title", "picture", "memberCount", "fromGroupInfo"), Json.parseToJsonElement(saved).jsonObject.keys)
+    }
+
+    @Test
     fun `the saved route holds no link`() {
         val saved = Json.encodeToString(AppRoute.serializer(), route)
 

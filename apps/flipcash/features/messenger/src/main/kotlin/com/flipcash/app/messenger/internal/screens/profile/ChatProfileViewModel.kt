@@ -15,13 +15,9 @@ import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.features.messenger.R
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.chat.E2eePolicy
-import com.flipcash.services.controllers.ChatController
-import com.flipcash.shared.chat.FeaturedGroupsStore
 import com.flipcash.services.controllers.ProfileController
 import com.flipcash.services.models.chat.ChatId
-import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ViewerState
-import com.flipcash.services.models.chat.isMutedAt
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.payments.TipPaymentDelegate
@@ -55,7 +51,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -71,8 +66,6 @@ internal class ChatProfileViewModel @Inject constructor(
     private val tipPaymentDelegate: TipPaymentDelegate,
     private val e2eePolicy: E2eePolicy,
     private val startChattingPayer: StartChattingPayer,
-    private val chatController: ChatController,
-    private val featuredGroupsStore: FeaturedGroupsStore,
     private val analytics: FlipcashAnalytics,
 ) : BaseViewModel<ChatProfileViewModel.State, ChatProfileViewModel.Event>(
     initialState = State(selfId = userManager.accountId),
@@ -83,14 +76,10 @@ internal class ChatProfileViewModel @Inject constructor(
         val participant: ChatParticipant? = null,
         /** What opened the profile. A start-chatting payment from a scanned card is a tip. */
         val origin: ProfileOrigin = ProfileOrigin.Chat,
-        val joinDate: Instant? = null,
         val processingState: LoadingSuccessState = LoadingSuccessState(),
         /** The viewer's own user id, so the screen can tell their own profile from someone else's. */
         val selfId: ID? = null,
-        /**
-         * The participant is the server's whole profile. A chat member or a contact carries only a
-         * name, a username and a photo, so a missing bio or cover means nothing until this is true.
-         */
+        /** Whether the full profile has replaced the cached participant. */
         val isFullProfileLoaded: Boolean = false,
         /**
          * The profile fetch has finished, whether it succeeded or not. The start-chatting fee is a
@@ -103,12 +92,12 @@ internal class ChatProfileViewModel @Inject constructor(
         /** Whether that DM has members, which is what makes it exist. */
         val dmExists: Boolean = false,
         val isBlocked: Boolean = false,
-        val isMuted: Boolean = false,
-        /** What the Muted chip reads its deadline from; it lapses the chip on its own. */
+        /** The first metadata read can resolve to a chat with no viewer state. */
+        val viewerStateResolved: Boolean = false,
         val viewerState: ViewerState? = null,
         /** Null until it has loaded. */
         val fee: Fiat? = null,
-        /** The E2EE footer's claim for the DM, decided by the policy from its metadata. */
+        /** Whether the DM's metadata satisfies the encryption policy. */
         val isEncrypted: Boolean = false,
         /** The token a start-chatting payment would come from. */
         val token: Token? = null,
@@ -126,11 +115,6 @@ internal class ChatProfileViewModel @Inject constructor(
          * and cannot be dismissed until the chat is ready, or the payment fails.
          */
         val paymentInProgress: Boolean = false,
-        /**
-         * The public groups this person features. Empty until the read lands, and after one that
-         * fails: the section hides rather than say the read went wrong.
-         */
-        val featuredGroups: List<ChatMetadata> = emptyList(),
     ) {
         /** Null for your own profile, for anyone but a tip user, and until [profileSettled]. */
         val pinnedAction: ProfilePinnedAction?
@@ -143,19 +127,28 @@ internal class ChatProfileViewModel @Inject constructor(
                     dmExists = dmExists,
                     fee = fee,
                     paid = person.userId in paidRecipients,
+                    // Opened from a pending free chat: its own composer starts the chat, so the
+                    // profile does not offer the paid Start Chatting beside it.
+                    allowStartChatting = origin != ProfileOrigin.PendingDm,
                 )
             }
 
-        val menuItems: List<ChatProfileAction>
-            get() = profileMenuItems(isBlocked = isBlocked, hasDm = dmExists)
+        val muteChatId: ChatId?
+            get() = dmChatId?.takeIf { dmExists && !isBlocked }
+
+        fun menuItems(group: ProfileGroup? = null): List<ChatProfileAction> = profileMenuItems(
+            isBlocked = isBlocked,
+            hasEncryptedDm = dmExists && isEncrypted,
+            group = group,
+            userId = (participant as? ChatParticipant.TipUser)?.userId,
+        )
     }
 
     sealed interface Event {
         /**
          * [isFullProfile] says the participant is the server's whole profile, as a link's lookup
-         * hands over, so its join date is current and there is no need to fetch it again. A
-         * partial participant (a chat member, a contact) renders at once and is fetched. [origin] is
-         * what opened the profile.
+         * hands over. A cached participant renders at once while the full profile loads.
+         * [origin] is what opened the profile.
          */
         data class OnParticipantSet(
             val participant: ChatParticipant,
@@ -164,7 +157,6 @@ internal class ChatProfileViewModel @Inject constructor(
         ) : Event
         /** The fetch for a partial participant failed; the cached one stays. */
         data object ProfileFetchFailed : Event
-        data class JoinDateLoaded(val joinDate: Instant?) : Event
         /** The participant as the server has them, replacing the cached one the screen opened on. */
         data class ProfileLoaded(val participant: ChatParticipant.TipUser) : Event
         data object BlockUser : Event
@@ -176,12 +168,10 @@ internal class ChatProfileViewModel @Inject constructor(
         data class DmExistsChanged(val exists: Boolean) : Event
         data class BlockedChanged(val isBlocked: Boolean) : Event
         data class ChatStateChanged(
-            val isMuted: Boolean,
             val isEncrypted: Boolean,
             val viewerState: ViewerState? = null,
         ) : Event
         data class FeeLoaded(val fee: Fiat?) : Event
-        data class FeaturedGroupsLoaded(val groups: List<ChatMetadata>) : Event
         data class TokenUpdated(val token: Token) : Event
 
         /** The pinned button was tapped; what it does is [State.pinnedAction]'s. */
@@ -221,21 +211,15 @@ internal class ChatProfileViewModel @Inject constructor(
             // this view model) has to fetch. Latest: a fetch for someone the screen has moved on
             // from is dropped rather than landing on the next person.
             .collectLatestIn(viewModelScope) { event ->
-                val (userId, profile) = event.participant as ChatParticipant.TipUser
-                if (event.isFullProfile) {
-                    dispatchEvent(Event.JoinDateLoaded(profile.joinedAt))
-                    return@collectLatestIn
-                }
-                // The participant came from the cache, which carries no join date and may carry a
-                // roster page's blank name. The server profile replaces it whole; the cached one
-                // stays when the fetch fails.
+                if (event.isFullProfile) return@collectLatestIn
+                val userId = (event.participant as ChatParticipant.TipUser).userId
+                // A roster page can carry a blank name. Keep the cached participant if the fetch fails.
                 val fetched = profiles.getProfileForUser(userId).getOrNull()
                 if (fetched != null) {
                     dispatchEvent(Event.ProfileLoaded(ChatParticipant.TipUser(userId, fetched)))
                 } else {
                     dispatchEvent(Event.ProfileFetchFailed)
                 }
-                dispatchEvent(Event.JoinDateLoaded(fetched?.joinedAt ?: profile.joinedAt))
             }
 
         eventFlow
@@ -314,23 +298,6 @@ internal class ChatProfileViewModel @Inject constructor(
             .onEach { dispatchEvent(Event.BlockedChanged(it)) }
             .launchIn(viewModelScope)
 
-        // Keyed on the handle because that is all the read takes, and a cached participant may not
-        // carry one until the full profile replaces it. Latest: groups fetched for someone the
-        // screen has moved on from are dropped.
-        stateFlow
-            .map { (it.participant as? ChatParticipant.TipUser)?.profile?.username?.takeIf { name -> name.isNotBlank() } }
-            .filterNotNull()
-            .distinctUntilChanged()
-            .collectLatestIn(viewModelScope) { username ->
-                dispatchEvent(Event.FeaturedGroupsLoaded(emptyList()))
-                chatController.getFeaturedGroups(username)
-                    .onSuccess {
-                        featuredGroupsStore.remember(it)
-                        dispatchEvent(Event.FeaturedGroupsLoaded(it))
-                        featuredGroupsStore.fetchCovers(it)
-                    }
-            }
-
         // Nullable on purpose: moving to a person with no DM yet has to end the last person's
         // subscriptions, and coming back to one has to start them again.
         val chatIds = stateFlow.map { it.dmChatId }.distinctUntilChanged()
@@ -356,8 +323,6 @@ internal class ChatProfileViewModel @Inject constructor(
                     chatCoordinator.observeMetadata(chatId)
                         .map { membership ->
                             Event.ChatStateChanged(
-                                // Evaluated on emission; a timed mute that lapses has no event of its own.
-                                isMuted = membership?.metadata?.viewerState.isMutedAt(),
                                 isEncrypted = membership?.metadata?.let(e2eePolicy::shouldEncrypt) ?: false,
                                 viewerState = membership?.metadata?.viewerState,
                             )
@@ -405,16 +370,15 @@ internal class ChatProfileViewModel @Inject constructor(
             }
             .launchIn(viewModelScope)
 
-        // Silence and Remove are group moderation, not in the Profile menu list, so they send nothing.
+        // Only the existing person actions have profile menu events.
         eventFlow
             .filterIsInstance<Event.MenuActionPicked>()
             .mapNotNull { event ->
                 when (event.action) {
-                    ChatProfileAction.Mute -> ProfileMenuAction.MUTE
                     ChatProfileAction.Report -> ProfileMenuAction.REPORT
                     ChatProfileAction.Block -> ProfileMenuAction.BLOCK
                     ChatProfileAction.Unblock -> ProfileMenuAction.UNBLOCK
-                    ChatProfileAction.Silence, ChatProfileAction.Remove -> null
+                    ChatProfileAction.Encryption, ChatProfileAction.Silence, ChatProfileAction.Remove -> null
                 }
             }
             .onEach { analytics.track(ProfileEvents.menuAction(it)) }
@@ -522,8 +486,6 @@ internal class ChatProfileViewModel @Inject constructor(
         val updateStateForEvent: (Event) -> ((State) -> State) = { event ->
             when (event) {
                 is Event.OnParticipantSet -> { state -> state.withParticipantSet(event) }
-                is Event.FeaturedGroupsLoaded -> { state -> state.copy(featuredGroups = event.groups) }
-                is Event.JoinDateLoaded -> { state -> state.copy(joinDate = event.joinDate) }
                 is Event.ProfileLoaded -> { state ->
                     // A fetch that lands after the screen moved on is someone else's.
                     if ((state.participant as? ChatParticipant.TipUser)?.userId != event.participant.userId) {
@@ -540,7 +502,7 @@ internal class ChatProfileViewModel @Inject constructor(
                 is Event.BlockedChanged -> { state -> state.copy(isBlocked = event.isBlocked) }
                 is Event.ChatStateChanged -> { state ->
                     state.copy(
-                        isMuted = event.isMuted,
+                        viewerStateResolved = true,
                         isEncrypted = event.isEncrypted,
                         viewerState = event.viewerState,
                     )
@@ -598,7 +560,7 @@ internal class ChatProfileViewModel @Inject constructor(
 
 /**
  * Another person resets everything that was the last one's; the same person again keeps what is
- * known, so the pinned button and bio do not vanish while the background refetch lands.
+ * known, so the pinned button stays visible while the background refetch lands.
  */
 private fun ChatProfileViewModel.State.withParticipantSet(
     event: ChatProfileViewModel.Event.OnParticipantSet,

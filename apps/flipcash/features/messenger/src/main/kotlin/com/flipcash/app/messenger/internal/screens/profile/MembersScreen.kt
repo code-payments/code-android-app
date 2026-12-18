@@ -65,7 +65,7 @@ import androidx.compose.material.icons.outlined.MicOff
 
 /**
  * Node 11210:70 — every member of a private group: the creator pinned first with a Host tag, then
- * the newest joins. Tap opens the person's member sheet (S3).
+ * the newest joins. Tap opens the person's tray.
  *
  * A host gets a trailing swipe on each row they may act on (S1): Restrict, or Lift for a
  * restricted member, and Remove. One row open at a time, as on the chat list. A restricted
@@ -166,7 +166,7 @@ internal fun MembersScreen(viewModel: ChatViewModel) {
                         restriction = if (actions.showsRestriction) restrictionLabel(silence, now) else null,
                         onOpen = {
                             openMemberStep(
-                                memberTapStep(
+                                memberTrayStep(
                                     participant = ChatParticipant.TipUser(member.userId, member.userProfile),
                                     origin = ProfileOrigin.GroupMember,
                                     viewerId = viewerId,
@@ -274,7 +274,7 @@ internal fun MemberSwipeRow(
     val restrictLabel = stringResource(R.string.content_description_restrictMember)
     val liftLabel = stringResource(R.string.content_description_liftRestriction)
     val removeLabel = stringResource(R.string.content_description_removeMember)
-    // Labels drawn under the swipe pills: the member sheet's titles, with Remove
+    // Labels drawn under the swipe pills: the tray's titles, with Remove
     // shortened since the row is already in the group.
     val restrictTitle = stringResource(R.string.action_silenceMemberShort)
     val liftTitle = stringResource(R.string.action_liftRestriction)

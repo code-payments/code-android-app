@@ -5,7 +5,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
+import com.flipcash.app.core.share.SharePreviewImage
 import com.flipcash.app.shareable.Shareable
+import io.mockk.coEvery
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import com.flipcash.shared.shareable.R
 import com.getcode.util.resources.FakeResourceHelper
 import kotlinx.coroutines.test.runTest
@@ -78,6 +84,35 @@ class ShareGroupInviteTest {
         assertEquals("https://app.flipcash.com/chat/abc", sent.getStringExtra(Intent.EXTRA_TEXT))
         assertNull(sent.getStringExtra(Intent.EXTRA_TITLE))
         assertNull(sent.getStringExtra(Intent.EXTRA_SUBJECT))
+    }
+
+    @Test
+    fun `revocation while the thumbnail loads prevents chooser launch`() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        var valid = true
+        mockkObject(SharePreviewImage)
+        try {
+            coEvery { SharePreviewImage.cache(any(), any(), any()) } coAnswers {
+                started.complete(Unit)
+                resume.await()
+                null
+            }
+            val share = launch {
+                controller.present(Shareable.GroupInvite(
+                    url = "https://example.test/invite",
+                    imageUrl = "https://example.test/thumbnail",
+                    canShare = { valid },
+                ))
+            }
+            started.await()
+            valid = false
+            resume.complete(Unit)
+            share.join()
+            assertNull(shadowOf(application).nextStartedActivity)
+        } finally {
+            unmockkObject(SharePreviewImage)
+        }
     }
 
     /** Presents [shareable] and returns the intent the chooser was built around. */

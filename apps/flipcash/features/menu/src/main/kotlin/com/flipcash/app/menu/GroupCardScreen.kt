@@ -53,7 +53,7 @@ fun GroupCardScreen(route: AppRoute.Menu.GroupCard) {
         route = route,
         matrix = viewModel.matrix,
         inviteLink = viewModel.inviteLink,
-        onDownload = viewModel::download,
+        onDownload = if (route.fromGroupInfo && viewModel.matrix == null) null else viewModel::download,
     )
 }
 
@@ -62,7 +62,7 @@ internal fun GroupCardContent(
     route: AppRoute.Menu.GroupCard,
     matrix: QrMatrix?,
     inviteLink: GroupCardLinks.Link?,
-    onDownload: () -> Unit,
+    onDownload: (() -> Unit)?,
 ) {
     val isDark = CodeTheme.colors.isDark
     val cardBackground = if (isDark) TipCardFlattened else CodeTheme.colors.backgroundSecondary

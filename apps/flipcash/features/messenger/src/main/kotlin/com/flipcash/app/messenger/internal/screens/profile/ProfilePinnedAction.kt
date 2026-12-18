@@ -32,11 +32,13 @@ internal fun resolvePinnedAction(
     dmExists: Boolean,
     fee: Fiat?,
     paid: Boolean = false,
+    allowStartChatting: Boolean = true,
 ): ProfilePinnedAction? = when {
     isSelf -> null
     isBlocked -> ProfilePinnedAction.Unblock
     dmExists -> ProfilePinnedAction.OpenChat
     paid -> ProfilePinnedAction.OpeningChat
+    !allowStartChatting -> null
     else -> fee?.let(ProfilePinnedAction::StartChatting)
 }
 
@@ -49,14 +51,14 @@ internal fun ProfilePinnedAction.opensChatUnderneath(dmChatId: ChatId?, chatUnde
 
 /**
  * The rows under another user's profile, in order: the reversible and routine first, the one that
- * ends the conversation last. Muting is the DM's, so it only appears once one exists.
+ * ends the conversation last. Encryption applies only to an encrypted DM.
  *
  * [group] is the group chat the profile sits in, when it sits in one; its Silence and Remove follow
  * as their own section, each only when the viewer holds the grant, and neither on the group's creator.
  */
 internal fun profileMenuItems(
     isBlocked: Boolean,
-    hasDm: Boolean,
+    hasEncryptedDm: Boolean,
     group: ProfileGroup? = null,
     userId: ID? = null,
 ): List<ChatProfileAction> = buildList {
@@ -64,7 +66,7 @@ internal fun profileMenuItems(
         add(ChatProfileAction.Report)
         add(ChatProfileAction.Unblock)
     } else {
-        if (hasDm) add(ChatProfileAction.Mute)
+        if (hasEncryptedDm) add(ChatProfileAction.Encryption)
         add(ChatProfileAction.Report)
         add(ChatProfileAction.Block)
     }

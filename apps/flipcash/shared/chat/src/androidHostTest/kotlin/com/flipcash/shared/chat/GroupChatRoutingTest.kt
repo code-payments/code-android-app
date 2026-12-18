@@ -35,6 +35,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -44,6 +45,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
@@ -204,6 +206,93 @@ class GroupChatRoutingTest {
             coVerify { groupFeedDelegate.applyRosterChanges(chatId, any()) }
             assertEquals(emptyList<ChatMember>(), rosters.state.value[chatId])
         }
+    }
+
+    private fun rosterOf(vararg ids: Byte, version: Long) = Result.success(
+        RosterPage(
+            ids.map { ChatMember(userId = listOf(it), userProfile = UserProfile.Empty, pointers = emptyList()) },
+            RosterSummary(ids.size.toLong(), version),
+            null,
+            hasMore = false,
+        ),
+    )
+
+    private fun countOnly(chat: ChatId, version: Long) = ChatUpdate(
+        chatId = chat,
+        rosterUpdates = listOf(RosterChange.MembershipChanged(RosterSummary(1, version))),
+    )
+
+    @Test
+    fun `a slow roster read for one chat does not hold another chat's change behind it`() = runTest(testDispatchers.dispatcher) {
+        val chatB = ChatId("bb")
+        val rosters = GroupRosters(chatController)
+        coEvery { chatController.getRoster(any(), any()) } returns rosterOf(1, 2, version = 4)
+        rosters.load(chatId)
+        rosters.load(chatB)
+        // Chat A's reread never answers until released.
+        val held = CompletableDeferred<Unit>()
+        coEvery { chatController.getRoster(chatId, any()) } coAnswers { held.await(); rosterOf(1, version = 5) }
+        val heldB = CompletableDeferred<Unit>()
+        coEvery { chatController.getRoster(chatB, any()) } coAnswers { heldB.await(); rosterOf(1, version = 5) }
+
+        loggedIn(rosters) {
+            chatUpdatesChannel.send(countOnly(chatId, 5))
+            chatUpdatesChannel.send(countOnly(chatB, 5))
+            runCurrent()
+
+            // A's read is still out, and B's change has landed regardless: neither is proven.
+            assertNull(rosters.confirmedRoster(chatId))
+            assertNull(rosters.confirmedRoster(chatB))
+            // B's own read runs while A's is still held, so the stream was not parked on A.
+            heldB.complete(Unit)
+            runCurrent()
+            assertNull(rosters.confirmedRoster(chatId))
+            assertEquals(1, rosters.confirmedRoster(chatB)?.size)
+            held.complete(Unit)
+            runCurrent()
+            assertEquals(1, rosters.confirmedRoster(chatId)?.size)
+        }
+    }
+
+    @Test
+    fun `a slow delegate refetch does not hold a chat's proof behind it`() = runTest(testDispatchers.dispatcher) {
+        val rosters = GroupRosters(chatController)
+        coEvery { chatController.getRoster(any(), any()) } returns rosterOf(1, 2, version = 4)
+        rosters.load(chatId)
+        assertEquals(2, rosters.confirmedRoster(chatId)?.size)
+        // The delegate's cached-roster refetch on a version gap is a network read that has not answered.
+        val heldDelegate = CompletableDeferred<Unit>()
+        coEvery { groupFeedDelegate.applyRosterChanges(any(), any()) } coAnswers { heldDelegate.await() }
+
+        loggedIn(rosters) {
+            chatUpdatesChannel.send(countOnly(chatId, 5))
+            runCurrent()
+
+            // The delegate is still out, and the chat is no longer proven.
+            assertNull(rosters.confirmedRoster(chatId))
+            heldDelegate.complete(Unit)
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `a roster read still running at teardown does not fill the next account's rosters`() = runTest(testDispatchers.dispatcher) {
+        val rosters = GroupRosters(chatController)
+        coEvery { chatController.getRoster(chatId, any()) } returns rosterOf(1, 2, version = 4)
+        rosters.load(chatId)
+        val held = CompletableDeferred<Unit>()
+        coEvery { chatController.getRoster(chatId, any()) } coAnswers { held.await(); rosterOf(1, version = 5) }
+
+        loggedIn(rosters) {
+            chatUpdatesChannel.send(countOnly(chatId, 5))
+            runCurrent()
+        }
+        // Teardown has cleared the rosters and cancelled the scope the read ran on.
+        held.complete(Unit)
+        testScheduler.runCurrent()
+
+        assertNull(rosters.state.value[chatId])
+        assertNull(rosters.confirmedRoster(chatId))
     }
 
     @Test

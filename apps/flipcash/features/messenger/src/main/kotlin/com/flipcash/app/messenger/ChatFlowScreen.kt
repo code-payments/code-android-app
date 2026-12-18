@@ -11,6 +11,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.map
+import com.flipcash.app.messenger.internal.screens.profile.PrivateLeaveLandingEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -60,8 +62,17 @@ import com.flipcash.app.messenger.internal.invites.toChoice
 import com.flipcash.app.messenger.internal.invites.InviteLinkActionsViewModel
 import com.flipcash.app.messenger.internal.invites.InviteLinkViewModel
 import com.flipcash.app.messenger.internal.invites.InviteHostSheetContent
+import com.flipcash.app.messenger.internal.invites.InviteHostViewModel
+import com.flipcash.app.messenger.internal.invites.InviteLinkState
+import com.flipcash.app.messenger.internal.invites.groupInfoInvite
+import com.getcode.opencode.model.core.ID
+import com.flipcash.shared.chat.GroupCardLinks
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import com.flipcash.app.messenger.internal.invites.InviteHostSheetViewModel
 import com.flipcash.app.messenger.internal.invites.ManageInvitesScreen
+import com.flipcash.app.messenger.internal.invites.inviteAccessKey
 import com.flipcash.app.messenger.internal.screens.EmojiPickerViewModel
 import com.flipcash.app.messenger.internal.screens.GroupInviteSheet
 import com.flipcash.app.messenger.internal.screens.MessengerScreen
@@ -84,7 +95,7 @@ import com.flipcash.app.messenger.internal.screens.cash.ChatAmountEntryContent
 import com.flipcash.app.messenger.internal.screens.cash.GroupSelectPeopleContent
 import com.flipcash.app.messenger.internal.screens.cash.GroupSendDetailsSheet
 import com.flipcash.app.messenger.internal.screens.cash.GroupSendConfirmSheet
-import com.flipcash.app.messenger.internal.screens.profile.MemberSheetScreen
+import com.flipcash.app.messenger.internal.screens.profile.GroupAvatarTrayScreen
 import com.flipcash.app.messenger.internal.screens.profile.ChatProfileScreen
 import com.flipcash.app.messenger.internal.screens.profile.ChatProfileViewModel
 import com.flipcash.app.messenger.internal.screens.profile.ProfileGroup
@@ -144,6 +155,7 @@ fun ChatFlowScreen(
                 route.jumpToMessageId,
                 route.returnToTitle,
                 linkedAsGroup = route.jumpToMessageId != null && route.isGroupLink,
+                pendingDm = null,
             )
         },
     )
@@ -162,15 +174,80 @@ fun ChatFlowScreen(
         }
     }
 
-    FlowHost<ChatStep, Parcelable>(
+    // Here and not on Group Info: the request can outlast that step.
+    PrivateLeaveLandingEffect(remember(viewModel) { viewModel.stateFlow.map { it.privateLeave } })
+
+    ChatFlowHost(
         initialStack = route.rememberInitialStack(),
+        openKeyboard = route.openKeyboard,
+        resultStateRegistry = resultStateRegistry,
+    )
+}
+
+/**
+ * A DM with someone the viewer has no chat with yet, drawn by the same flow as an ordinary DM.
+ * The view model starts with no chat id: the recipient is the title and profile, the composer is the
+ * ordinary one, and the first send is what creates the chat (see [ChatViewModel.Event.SendMessage]).
+ *
+ * Once that send settles the entry is replaced by the real chat. That happens only while this entry
+ * is the one on screen, so a send that settles during a profile visit neither replaces the profile
+ * nor leaves a composer waiting on a chat that now exists: the swap runs when Back returns here.
+ */
+@Composable
+fun PendingDmFlowScreen(
+    route: AppRoute.Messaging.PendingDm,
+    resultStateRegistry: NavResultStateRegistry,
+) {
+    val navigator = LocalCodeNavigator.current
+    val viewModel = hiltViewModel<ChatViewModel, ChatViewModel.Factory>(
+        creationCallback = { factory ->
+            factory.create(
+                identifier = null,
+                openAtMessageId = null,
+                returnToTitle = null,
+                linkedAsGroup = false,
+                pendingDm = route,
+            )
+        },
+    )
+
+    // Composed only while this entry is on top: a profile pushed over it disposes the effect, and
+    // coming back restarts it with the settled chat id.
+    val startedChatId = remember(viewModel) { viewModel.stateFlow.map { it.pending?.startedChatId } }
+        .collectAsStateWithLifecycle(initialValue = null).value
+    LaunchedEffect(startedChatId) {
+        val chatId = startedChatId ?: return@LaunchedEffect
+        if (navigator.rootNavigator.currentRouteKey is AppRoute.Messaging.PendingDm) {
+            navigator.rootNavigator.replace(
+                AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(chatId), openKeyboard = true),
+            )
+        }
+    }
+
+    ChatFlowHost(
+        initialStack = route.rememberInitialStack(),
+        openKeyboard = true,
+        resultStateRegistry = resultStateRegistry,
+    )
+}
+
+@Composable
+private fun ChatFlowHost(
+    initialStack: List<ChatStep>,
+    openKeyboard: Boolean,
+    resultStateRegistry: NavResultStateRegistry,
+) {
+    val navigator = LocalCodeNavigator.current
+    val keyboard = rememberKeyboardController()
+    FlowHost<ChatStep, Parcelable>(
+        initialStack = initialStack,
         resultStateRegistry = resultStateRegistry,
         // Put the keyboard away before the chat leaves. Every way out of the conversation lands
         // here — the top bar's up control pops the inner navigator, which at the flow root reaches
         // onRootReached, and so does system back — so this is the one place that has to do it.
         // Popping with the IME still up drags the screen behind it out from under the keyboard.
         onExit = { _, _ -> keyboard.hideIfVisible { navigator.pop() } },
-        entryProvider = chatEntryProvider(route.openKeyboard, resultStateRegistry),
+        entryProvider = chatEntryProvider(openKeyboard, resultStateRegistry),
         // ChatStep.AmountEntry and ChatStep.InviteToGroup are Sheets, so the
         // flow needs the sheet strategy to draw them as such; without it the step would fall
         // through to SinglePane and cover the thread. Amount entry
@@ -198,6 +275,18 @@ internal fun chatEntryProvider(
     annotatedEntry<ChatStep.GroupSendAmountEntry> {
         FlowAmountEntryScreen(resultStateRegistry, toMembers = true)
     }
+    annotatedEntry<ChatStep.GroupInfoInvite> { step ->
+        val chat = flowSharedViewModel<ChatViewModel>()
+        GroupInfoInviteSheet(
+            step = step,
+            chat = chat.stateFlow,
+            viewerId = chat::viewerId,
+            viewerIds = chat.viewerIds,
+            host = hiltViewModel(),
+            links = hiltViewModel(),
+            onPlainShare = { chat.dispatchEvent(ChatViewModel.Event.InviteLinkShared) },
+        )
+    }
     annotatedEntry<ChatStep.InviteToGroup> {
         FlowGroupInviteSheet()
     }
@@ -214,7 +303,8 @@ internal fun chatEntryProvider(
         FlowInviteLinkActionsSheet(step.inviteIdHex)
     }
     annotatedEntry<ChatStep.ManageInvites> {
-        ManageInvitesScreen(flowSharedViewModel<ChatViewModel>().stateFlow.collectAsStateWithLifecycle().value.chatId)
+        val chat by flowSharedViewModel<ChatViewModel>().stateFlow.collectAsStateWithLifecycle()
+        ManageInvitesScreen(chat.chatId, chat.inviteAccessKey())
     }
     annotatedEntry<ChatStep.ShareMessage> { step ->
         FlowShareMessageSheet(step.messageId)
@@ -223,8 +313,8 @@ internal fun chatEntryProvider(
     annotatedEntry<ChatStep.Profile> { step ->
         FlowChatProfileScreen(step.contact, step.origin)
     }
-    annotatedEntry<ChatStep.MemberSheet> { step ->
-        MemberSheetScreen(step.contact, step.origin)
+    annotatedEntry<ChatStep.GroupAvatarTray> { step ->
+        GroupAvatarTrayScreen(step.contact, step.origin)
     }
     annotatedEntry<ChatStep.GroupProfile> {
         FlowGroupProfileScreen()
@@ -556,6 +646,85 @@ private fun FlowGroupSelectPeople(viewModel: ChatViewModel, onSendComplete: () -
     }
 }
 
+/** Keep the role fixed while the sheet is up. Losing access never switches the URL to a join request. */
+@Composable
+internal fun GroupInfoInviteSheet(
+    step: ChatStep.GroupInfoInvite,
+    chat: StateFlow<ChatViewModel.State>,
+    viewerId: () -> ID?,
+    host: InviteHostViewModel,
+    links: InviteLinkViewModel,
+    viewerIds: Flow<ID?>,
+    onPlainShare: () -> Unit,
+) {
+    val state by chat.collectAsStateWithLifecycle()
+    val navigator = LocalCodeNavigator.current
+    val keyboard = rememberKeyboardController()
+    val dismiss = LocalBottomSheetDismissDispatcher.current
+    val scope = rememberCoroutineScope()
+    val viewer = remember { viewerId() }
+    val key = state.inviteAccessKey()?.takeIf { state.groupInfoInvite(viewer) == step }
+    var link by remember(step, key) { mutableStateOf<InviteLinkState>(InviteLinkState.Loading) }
+
+    // Read the chat again even before Compose has delivered a viewer change to the sheet.
+    fun authorized(): Boolean {
+        val now = chat.value
+        return key != null && viewerId() == viewer &&
+            now.groupInfoInvite(viewer) == step && now.inviteAccessKey() == key &&
+            (!step.isCreator || host.isAuthorized(key))
+    }
+
+    // The card observes these same sources independently while it covers the tray.
+    fun current(ready: InviteLinkState.Ready): Boolean = authorized() &&
+        if (step.isCreator) links.isCurrent(step.chatId, viewer, ready) else chat.value.shareableGroupInviteUrl == ready.url
+
+    fun usable(ready: InviteLinkState.Ready): Boolean = scope.isActive && link === ready && current(ready)
+
+    suspend fun awaitLoss(ready: InviteLinkState.Ready) {
+        links.awaitGroupInfoLinkLoss(ready, chat, viewerIds, host.answeredFor) { current(ready) }
+    }
+
+    LaunchedEffect(step, key) {
+        link = when {
+            key == null -> InviteLinkState.None
+            !step.isCreator -> state.shareableGroupInviteUrl?.let { InviteLinkState.Ready(it, null, 0, 0) }
+                ?: InviteLinkState.None
+            !host.confirmGroupInfoAccess(key) -> InviteLinkState.None
+            else -> links.loadGroupInfoLink(key, viewer, ::authorized)
+        }
+        val ready = link as? InviteLinkState.Ready ?: return@LaunchedEffect
+        awaitLoss(ready)
+        link = InviteLinkState.None
+    }
+
+    val group = state.subject as? ChatSubject.Group
+    val ready = link as? InviteLinkState.Ready
+    GroupInviteSheet(
+        inviteUrl = ready?.url,
+        subject = if (!step.isCreator && ready != null) {
+            ShareToChatsSubject.Group(group)
+        } else {
+            ShareToChatsSubject.GroupInviteLink(group, link)
+        },
+        canUseLink = { ready != null && usable(ready) },
+        onCopy = { if (ready != null) links.copyGroupInfoLink(step.chatId, ready, step.isCreator) },
+        onShare = { if (!step.isCreator) onPlainShare() },
+        onShowCard = {
+            keyboard.hideIfVisible {
+                if (group != null && ready != null && usable(ready)) {
+                    val access = GroupCardLinks.Access(
+                        canUse = { current(ready) },
+                        awaitLoss = { awaitLoss(ready) },
+                    )
+                    links.handOverGroupInfoCard(step.chatId, ready, step.isCreator, access)
+                    navigator.push(group.cardRoute().copy(fromGroupInfo = true))
+                }
+            }
+        },
+        onDismiss = dismiss,
+    )
+}
+
 /**
  * The invite sheet, on the conversation's own view model.
  *
@@ -613,20 +782,25 @@ private fun FlowInviteLinkSheet(inviteIdHex: String?) {
     val navigator = LocalCodeNavigator.current
     val flowNavigator = rememberFlowNavigator<ChatStep, Parcelable>()
 
+    // Bound before the link loads, so a link held in memory is not shown to a viewer who lost it.
+    val accessKey = state.inviteAccessKey()
+    LaunchedEffect(linkViewModel, accessKey) { linkViewModel.onViewer(accessKey) }
     LaunchedEffect(linkViewModel, state.chatId, inviteIdHex) {
         state.chatId?.let { linkViewModel.open(it, inviteIdHex) }
     }
+    // Read at each tap: the effect above gives the sheet a change a frame after the chat has it.
+    val viewerNow = { viewModel.stateFlow.value.inviteAccessKey() }
 
     GroupInviteSheet(
         inviteUrl = null,
         subject = ShareToChatsSubject.GroupInviteLink(state.subject as? ChatSubject.Group, link.link),
-        onShare = linkViewModel::onShare,
-        onCopy = linkViewModel::onCopy,
+        onShare = { linkViewModel.onShare(viewerNow()) },
+        onCopy = { linkViewModel.onCopy(viewerNow()) },
         onDismiss = dismissSheet,
         // The card is drawn over this sheet and encodes its invite link, handed over in memory.
         onShowCard = (state.subject as? ChatSubject.Group)?.let { group ->
             {
-                if (linkViewModel.handOverCard()) keyboard.hideIfVisible {
+                if (linkViewModel.handOverCard(viewerNow())) keyboard.hideIfVisible {
                     navigator.push(group.cardRoute())
                 }
             }
@@ -642,7 +816,10 @@ private fun FlowInviteLinkSheet(inviteIdHex: String?) {
                 // 1c's offer: revoke a link there to make room for another.
                 InviteLinkViewModel.Effect.OpenManageInvites -> {
                     dismissSheet()
-                    flowNavigator.navigateTo(ChatStep.ManageInvites)
+                    // Offered to a viewer who could invite; opened only if that is not known to have changed.
+                    if (!linkViewModel.isDenied(viewModel.stateFlow.value.inviteAccessKey())) {
+                        flowNavigator.navigateTo(ChatStep.ManageInvites)
+                    }
                 }
                 InviteLinkViewModel.Effect.Close -> dismissSheet()
                 else -> Unit
@@ -665,6 +842,9 @@ private fun FlowInviteHostSheet() {
     val resultBack = resultBackNavigator<InviteHostAction>(exit = dismissSheet)
     val group = state.subject as? ChatSubject.Group
 
+    // Bound before the links load, so a `DENIED` is recorded against the state it was refused under.
+    val accessKey = state.inviteAccessKey()
+    LaunchedEffect(hostViewModel, accessKey) { hostViewModel.onViewer(accessKey) }
     LaunchedEffect(hostViewModel, state.chatId) {
         state.chatId?.let(hostViewModel::open)
     }
@@ -787,8 +967,9 @@ private fun FlowChatProfileScreen(participant: ChatParticipant, origin: ProfileO
     val rosterFailed by memberModeration.rosterFailed.collectAsStateWithLifecycle()
     val groupChatId = chatState.chatId
     val groupIsPrivate = (chatState.subject as? ChatSubject.Group)?.isPrivate == true
-    LaunchedEffect(groupChatId, groupIsPrivate) {
-        if (groupChatId != null && groupIsPrivate) memberModeration.ensureRoster(groupChatId)
+    val rosterConfirmed = groupChatId != null && rosters[groupChatId] != null
+    LaunchedEffect(groupChatId, groupIsPrivate, rosterConfirmed) {
+        if (groupChatId != null && groupIsPrivate && !rosterConfirmed) memberModeration.ensureRoster(groupChatId)
     }
     // Only a profile opened from the chat itself has that chat underneath; a member's portrait in
     // a group is ProfileOrigin.Chat too, but its DM is not the group.

@@ -62,6 +62,11 @@ object ChatAnimations {
     const val fromTypingTextFadeMs = 155
     const val fromTypingDotsFadeMs = 80
 
+    // Money menu: iOS .spring(duration: 0.27, bounce: 0.15) in, 0.20 with no bounce out.
+    val moneyMenuEnter: SpringSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 542f)
+    val moneyMenuExit: SpringSpec<Float> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 987f)
+    val moneyMenuDropFade: TweenSpec<Float> = tween(150, easing = EaseOut)
+
     // Action bar <-> composer swap — scale from 0.95 + opacity.
     val composerSwap: SpringSpec<Float> = spring(dampingRatio = 0.69f, stiffness = Spring.StiffnessHigh)
 

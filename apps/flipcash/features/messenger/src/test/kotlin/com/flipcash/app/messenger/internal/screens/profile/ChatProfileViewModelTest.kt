@@ -14,14 +14,15 @@ import com.flipcash.app.featureflags.FeatureFlagController
 import com.flipcash.libs.coroutines.TestDispatcherProvider
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
 import com.flipcash.services.chat.E2eePolicy
-import com.flipcash.services.controllers.ChatController
 import com.flipcash.services.controllers.ProfileController
 import com.flipcash.services.models.chat.ChatMetadata
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
+import com.flipcash.services.models.chat.MuteState
+import com.flipcash.services.models.chat.ViewerState
 import com.flipcash.shared.chat.ChatCoordinator
-import com.flipcash.shared.chat.FeaturedGroupsStore
+import com.flipcash.shared.chat.ChatMembership
 import com.flipcash.shared.payments.TipPaymentDelegate
 import com.getcode.opencode.model.financial.Fiat
 import app.cash.turbine.test
@@ -51,7 +52,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlin.time.Instant
 
-/** Where a person's profile gets its name and join date from. */
+/** A person's profile, DM state and actions. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatProfileViewModelTest {
 
@@ -63,13 +64,7 @@ class ChatProfileViewModelTest {
     private val serverJoin = Instant.fromEpochSeconds(1_710_000_000)
 
     private val profiles = mockk<ProfileController>()
-    private val featuredGroupsStore = FeaturedGroupsStore(
-        mockk { coEvery { getChat(any(), any()) } returns Result.failure(Throwable("not stubbed")) }
-    )
-
-    private val chatController = mockk<ChatController> {
-        coEvery { getFeaturedGroups(any()) } returns Result.success(emptyList())
-    }
+    private val e2eePolicy = mockk<E2eePolicy>()
     private val userManager = mockk<UserManager> { every { accountId } returns List(16) { 1 } }
 
     private val dmChatId = ChatId(ByteArray(32) { 7 })
@@ -105,10 +100,8 @@ class ChatProfileViewModelTest {
         resources = mockk<ResourceHelper>(relaxed = true),
         chatCoordinator = chatCoordinator,
         tipPaymentDelegate = tipPaymentDelegate,
-        e2eePolicy = mockk<E2eePolicy>(relaxed = true),
+        e2eePolicy = e2eePolicy,
         startChattingPayer = payer,
-        chatController = chatController,
-        featuredGroupsStore = featuredGroupsStore,
         analytics = analytics,
     )
 
@@ -133,14 +126,14 @@ class ChatProfileViewModelTest {
     )
 
     @Test
-    fun `a chat's cached participant fetches the join date`() = runTest {
+    fun `a chat's cached participant is refreshed once`() = runTest {
         coEvery { profiles.getProfileForUser(theirId) } returns
             Result.success(participant(serverJoin).profile)
         val model = viewModel()
 
         model.dispatchEvent(ChatProfileViewModel.Event.OnParticipantSet(participant(cachedJoin)))
 
-        assertEquals(serverJoin, model.stateFlow.value.joinDate)
+        assertEquals(serverJoin, (model.stateFlow.value.participant as ChatParticipant.TipUser).profile.joinedAt)
         coVerify(exactly = 1) { profiles.getProfileForUser(theirId) }
     }
 
@@ -157,37 +150,46 @@ class ChatProfileViewModelTest {
         assertEquals("Sally", model.stateFlow.value.participant?.name)
     }
 
-    private fun featured(hex: String) = ChatMetadata(
-        chatId = ChatId(hex),
-        type = ChatType.GROUP,
-        members = emptyList(),
-        lastMessage = null,
-        lastActivity = Instant.fromEpochSeconds(0),
-    )
-
     @Test
-    fun `a person's featured groups are read by their handle`() = runTest {
-        coEvery { profiles.getProfileForUser(theirId) } returns
-            Result.success(participant(serverJoin).profile)
-        val groups = listOf(featured("aa"), featured("bb"))
-        coEvery { chatController.getFeaturedGroups("sally_streamer") } returns Result.success(groups)
+    fun `only an existing unblocked DM offers mute and only an encrypted one offers encryption`() = runTest {
+        val deadline = MuteState.Until(Instant.fromEpochSeconds(2_000_000_000))
+        val dm = ChatMetadata(
+            chatId = dmChatId,
+            type = ChatType.TIP_DM,
+            members = emptyList(),
+            lastMessage = null,
+            lastActivity = serverJoin,
+            viewerState = ViewerState(mute = deadline),
+        )
+        val metadata = MutableStateFlow(ChatMembership(dm, isMember = true))
+        every { chatCoordinator.observeMetadata(dmChatId) } returns metadata
+        every { e2eePolicy.shouldEncrypt(dm) } returns true
         val model = viewModel()
+        openFull(model)
 
-        model.dispatchEvent(ChatProfileViewModel.Event.OnParticipantSet(participant(cachedJoin)))
+        // The id and metadata can arrive before membership confirms the DM.
+        val basic = listOf(ChatProfileAction.Report, ChatProfileAction.Block)
+        assertNull(model.stateFlow.value.muteChatId)
+        assertEquals(basic, model.stateFlow.value.menuItems())
 
-        assertEquals(groups, model.stateFlow.value.featuredGroups)
-    }
+        members.value = listOf(mockk<ChatMember>())
+        assertEquals(dmChatId, model.stateFlow.value.muteChatId)
+        assertTrue(model.stateFlow.value.viewerStateResolved)
+        assertEquals(deadline, model.stateFlow.value.viewerState?.mute)
+        assertEquals(listOf(ChatProfileAction.Encryption) + basic, model.stateFlow.value.menuItems())
 
-    @Test
-    fun `a failed featured groups read leaves the section hidden`() = runTest {
-        coEvery { profiles.getProfileForUser(theirId) } returns
-            Result.success(participant(serverJoin).profile)
-        coEvery { chatController.getFeaturedGroups(any()) } returns Result.failure(Exception("offline"))
-        val model = viewModel()
+        blocked.value = true
+        assertNull(model.stateFlow.value.muteChatId)
+        assertEquals(listOf(ChatProfileAction.Report, ChatProfileAction.Unblock), model.stateFlow.value.menuItems())
 
-        model.dispatchEvent(ChatProfileViewModel.Event.OnParticipantSet(participant(cachedJoin)))
-
-        assertEquals(emptyList(), model.stateFlow.value.featuredGroups)
+        blocked.value = false
+        val unmuted = dm.copy(viewerState = null)
+        every { e2eePolicy.shouldEncrypt(unmuted) } returns false
+        metadata.value = ChatMembership(unmuted, isMember = true)
+        assertEquals(dmChatId, model.stateFlow.value.muteChatId)
+        assertNull(model.stateFlow.value.viewerState)
+        assertTrue(model.stateFlow.value.viewerStateResolved)
+        assertEquals(basic, model.stateFlow.value.menuItems())
     }
 
     @Test
@@ -200,7 +202,7 @@ class ChatProfileViewModelTest {
         )
 
         assertEquals("Cached", model.stateFlow.value.participant?.name)
-        assertEquals(cachedJoin, model.stateFlow.value.joinDate)
+        assertEquals(cachedJoin, (model.stateFlow.value.participant as ChatParticipant.TipUser).profile.joinedAt)
     }
 
     @Test
@@ -211,7 +213,7 @@ class ChatProfileViewModelTest {
             ChatProfileViewModel.Event.OnParticipantSet(participant(serverJoin), isFullProfile = true)
         )
 
-        assertEquals(serverJoin, model.stateFlow.value.joinDate)
+        assertEquals(serverJoin, (model.stateFlow.value.participant as ChatParticipant.TipUser).profile.joinedAt)
         coVerify(exactly = 0) { profiles.getProfileForUser(any()) }
     }
 
@@ -550,13 +552,13 @@ class ChatProfileViewModelTest {
         val dirty = ChatProfileViewModel.State(
             selfId = List(16) { 1 },
             participant = participant(serverJoin),
-            joinDate = serverJoin,
             isFullProfileLoaded = true,
             profileSettled = true,
             dmChatId = dmChatId,
             dmExists = true,
             isBlocked = true,
-            isMuted = true,
+            viewerStateResolved = true,
+            viewerState = ViewerState(mute = MuteState.Forever),
             fee = Fiat(1, CurrencyCode.USD),
             isEncrypted = true,
             paymentSheetVisible = true,
@@ -569,13 +571,13 @@ class ChatProfileViewModelTest {
         )
 
         assertEquals(otherId, (next.participant as ChatParticipant.TipUser).userId)
-        assertNull(next.joinDate)
         assertFalse(next.isFullProfileLoaded)
         assertFalse(next.profileSettled)
         assertNull(next.dmChatId)
         assertFalse(next.dmExists)
         assertFalse(next.isBlocked)
-        assertFalse(next.isMuted)
+        assertFalse(next.viewerStateResolved)
+        assertNull(next.viewerState)
         assertNull(next.fee)
         assertFalse(next.isEncrypted)
         assertFalse(next.paymentSheetVisible)
@@ -602,7 +604,6 @@ class ChatProfileViewModelTest {
     fun `opening the same person again keeps the profile settled`() {
         val settled = ChatProfileViewModel.State(
             participant = participant(serverJoin),
-            joinDate = serverJoin,
             isFullProfileLoaded = true,
             profileSettled = true,
             dmExists = true,
@@ -616,7 +617,6 @@ class ChatProfileViewModelTest {
 
         assertTrue(next.isFullProfileLoaded)
         assertTrue(next.profileSettled)
-        assertEquals(serverJoin, next.joinDate)
         assertTrue(next.dmExists)
         // The server's profile is not swapped back for the cached one the host handed over.
         assertEquals(serverJoin, (next.participant as ChatParticipant.TipUser).profile.joinedAt)
@@ -701,12 +701,11 @@ class ChatProfileViewModelTest {
     }
 
     @Test
-    fun `menu Mute, Report, Block and Unblock each send Menu Action`() = runTest {
+    fun `menu Report, Block and Unblock each send Menu Action`() = runTest {
         val model = viewModel()
         openFull(model)
 
         listOf(
-            ChatProfileAction.Mute,
             ChatProfileAction.Report,
             ChatProfileAction.Block,
             ChatProfileAction.Unblock,
@@ -714,7 +713,6 @@ class ChatProfileViewModelTest {
 
         assertEquals(
             listOf<AnalyticsEvent>(
-                ProfileEvents.menuAction(ProfileMenuAction.MUTE),
                 ProfileEvents.menuAction(ProfileMenuAction.REPORT),
                 ProfileEvents.menuAction(ProfileMenuAction.BLOCK),
                 ProfileEvents.menuAction(ProfileMenuAction.UNBLOCK),
@@ -724,10 +722,11 @@ class ChatProfileViewModelTest {
     }
 
     @Test
-    fun `menu Silence and Remove send nothing`() = runTest {
+    fun `menu Encryption, Silence and Remove send nothing`() = runTest {
         val model = viewModel()
         openFull(model)
 
+        model.dispatchEvent(ChatProfileViewModel.Event.MenuActionPicked(ChatProfileAction.Encryption))
         model.dispatchEvent(ChatProfileViewModel.Event.MenuActionPicked(ChatProfileAction.Silence))
         model.dispatchEvent(ChatProfileViewModel.Event.MenuActionPicked(ChatProfileAction.Remove))
 

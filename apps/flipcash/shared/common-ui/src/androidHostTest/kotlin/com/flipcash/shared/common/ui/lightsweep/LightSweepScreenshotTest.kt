@@ -29,7 +29,6 @@ import com.flipcash.shared.common.ui.profile.BalanceRequirementsCard
 import com.flipcash.shared.common.ui.profile.CameraBadge
 import com.flipcash.shared.common.ui.profile.FieldCard
 import com.flipcash.shared.common.ui.profile.ProfileActionButton
-import com.flipcash.shared.common.ui.profile.ProfileStatsCard
 import com.getcode.animation.LocalSharedTransitionScope
 import com.getcode.theme.CodeTheme
 import java.io.File
@@ -123,7 +122,6 @@ class LightSweepScreenshotTest {
                 )
                 CameraBadge()
             }
-            ProfileStatsCard(minimumToChat = "$1.00", joined = "Jan 2026")
             BalanceRequirementsCard(join = "$10 of NYC", chat = "$25 of NYC", yourBalance = "$4.50 of NYC")
             FieldCard(title = "Name", value = "Aiden", placeholder = "Add a name", onClick = {})
         }

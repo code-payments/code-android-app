@@ -265,8 +265,18 @@ class RealChatCoordinator @Inject constructor(
                     is EventStreamDelegate.Event.LoadMessages ->
                         newestPage(event.chatId)
                     is EventStreamDelegate.Event.RosterChanged -> {
+                        // Proof first: `apply` does not suspend, and the delegate below can (it
+                        // refetches the cached roster on a version gap), so a chat's proof must
+                        // not wait behind it. The read `apply` asks for runs off this loop, so a
+                        // slow one for this chat does not hold the next chat's change either.
+                        // `scope` ends with the session, and `clear` stops a read that is still
+                        // running from filling the next account's rosters.
+                        val reread = rosterUpdates.apply(event.chatId, event.changes)
                         groupFeedDelegate.applyRosterChanges(event.chatId, event.changes)
-                        rosterUpdates.apply(event.chatId, event.changes)
+                        if (reread) {
+                            val chatId = event.chatId
+                            scope.launch { rosterUpdates.refresh(chatId) }
+                        }
                     }
                     is EventStreamDelegate.Event.LobbyChanged ->
                         lobbyUpdates.apply(event.chatId, event.updates)

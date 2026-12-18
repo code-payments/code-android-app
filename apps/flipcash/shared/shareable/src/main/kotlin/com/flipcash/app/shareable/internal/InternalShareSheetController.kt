@@ -422,7 +422,7 @@ internal class InternalShareSheetController(
             if (preview != null) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 
-        context.startActivity(share)
+        if (shareable.canShare?.invoke() != false) context.startActivity(share)
     }
 
     private fun shareProfile(shareable: Shareable.Profile) {
@@ -491,7 +491,7 @@ internal class InternalShareSheetController(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 
-        context.startActivity(share)
+        if (shareable.canShare?.invoke() != false) context.startActivity(share)
     }
 
     override fun reset(setChecked: Boolean) {

@@ -5,7 +5,10 @@ import com.flipcash.shared.chat.PaymentRequests
 import android.content.ClipboardManager
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.RecordingAnalytics
+import com.flipcash.app.blocklist.BlocklistCoordinator
+import com.flipcash.services.controllers.BlocklistController
 import com.flipcash.app.contacts.ContactCoordinator
+import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.toast.SystemToastController
 import com.flipcash.app.messenger.internal.link.ComposerLinkPreview
@@ -84,6 +87,8 @@ internal fun chatViewModel(
     emojiCatalogLoader: EmojiCatalogLoader = mockk(relaxed = true),
     toastController: SystemToastController = mockk(relaxed = true),
     userProfileDataSource: UserProfileDataSource = mockk(relaxed = true),
+    blocklist: BlocklistCoordinator = mockk(relaxed = true),
+    blocklistController: BlocklistController = mockk(relaxed = true),
     rosterSearch: RosterSearchSource = mockk(relaxed = true),
     featuredGroups: FeaturedGroupsStore = FeaturedGroupsStore(mockk(relaxed = true)),
     lobbyRequests: LobbyRequests = mockk(relaxed = true),
@@ -92,6 +97,7 @@ internal fun chatViewModel(
     viewer: DefaultViewerScope = DefaultViewerScope(chatCoordinator),
     linkCardMemory: LinkCardMemory? = null,
     composerLinkPreview: ComposerLinkPreview? = null,
+    pendingDm: AppRoute.Messaging.PendingDm? = null,
 ): ChatViewModel = ChatViewModel(
     identifier = identifier,
     chatCoordinator = chatCoordinator,
@@ -122,6 +128,8 @@ internal fun chatViewModel(
     reactionEmojiCache = ReactionEmojiCache(emojiCatalogLoader, probe = { true }, dispatcher = dispatcher),
     toastController = toastController,
     userProfileDataSource = userProfileDataSource,
+    blocklist = blocklist,
+    blocklistController = blocklistController,
     rosterSearch = rosterSearch,
     featuredGroups = featuredGroups,
     lobbyRequests = lobbyRequests,
@@ -131,4 +139,5 @@ internal fun chatViewModel(
     viewer = viewer,
     linkCardMemory = linkCardMemory,
     composerLinkPreview = composerLinkPreview,
+    pendingDm = pendingDm,
 )

@@ -115,4 +115,37 @@ class OffBarTabsTest {
 
         assertEquals(listOf<NavKey>(AppRoute.Tabs.Chats), stack())
     }
+
+    @Test
+    fun `You pushed from the Money avatar pops back to Money`() {
+        show(AppRoute.Tabs.Wallet)
+        push(AppRoute.Menu.OwnProfile)
+
+        assertFalse(offBarTabs.takesSystemBack)
+        offBarTabs.close()
+
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Wallet), stack())
+    }
+
+    @Test
+    fun `You opened as the whole stack closes back to the last bar tab`() {
+        show(AppRoute.Tabs.Wallet)
+        show(AppRoute.Menu.OwnProfile)
+
+        assertTrue(offBarTabs.takesSystemBack)
+        offBarTabs.close()
+
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Wallet), stack())
+    }
+
+    @Test
+    fun `a Settings category opened from You pops back to You`() {
+        show(AppRoute.Tabs.Wallet)
+        push(AppRoute.Menu.OwnProfile)
+        push(AppRoute.Menu.SettingsPrivacy)
+
+        navigator.navigateBack()
+
+        assertEquals(listOf<NavKey>(AppRoute.Tabs.Wallet, AppRoute.Menu.OwnProfile), stack())
+    }
 }

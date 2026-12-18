@@ -45,6 +45,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.flipcash.core.R as CoreR
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,6 +64,9 @@ import com.getcode.ui.core.addIf
  */
 internal val CondensedSymbolFontSize = 22.sp
 
+/** Alpha of a composer control kept on screen but disabled because its chat does not exist yet. */
+internal const val PendingAccessoryAlpha = 0.4f
+
 /** The composer's Send Cash button. */
 internal const val SendCashButtonTag = "chat_send_cash_button"
 
@@ -68,6 +74,8 @@ internal const val SendCashButtonTag = "chat_send_cash_button"
 internal fun RowScope.SendCashButton(
     state: ChatViewModel.State,
     onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     // Beside a composer the button is always the condensed (dark, symbol-only) "$". It used to expand
     // to a white "Send $" whenever the composer was empty, which flashed as text came and went.
@@ -138,17 +146,20 @@ internal fun RowScope.SendCashButton(
 
     val shape = if (canType) CircleShape else CodeTheme.shapes.small
 
+    val sendCash = stringResource(CoreR.string.action_sendCash)
     Row(
-        modifier = Modifier
+        modifier = modifier
+            .semantics { if (isTyping) contentDescription = sendCash }
             .addIf(!canType) { Modifier.weight(1f) }
             .testTag(SendCashButtonTag)
             // Match the chat input's single-line height (~54dp; driven by its trailing send-icon
             // stack). Equal min width keeps the collapsed "$" state a square with even padding
             // instead of a short rectangle; the expanded "Send $" content grows past it.
             .defaultMinSize(minWidth = ChatInputDefaults.OutsideSize, minHeight = ChatInputDefaults.OutsideSize)
+            .graphicsLayer { alpha = if (enabled) 1f else PendingAccessoryAlpha }
             .clip(shape)
             .background(backgroundColor, shape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(
                 horizontal = CodeTheme.dimens.staticGrid.x3,
                 vertical = CodeTheme.dimens.staticGrid.x2,
@@ -182,22 +193,32 @@ internal fun RowScope.SendCashButton(
         // glyph's, eased in with the font size so the expanded "Send $" keeps one baseline.
         val condensedFraction = ((symbolFontSize - expandedSymbolSize) / (CondensedSymbolFontSize.value - expandedSymbolSize))
             .coerceIn(0f, 1f)
-        var inkOffset by remember { mutableFloatStateOf(0f) }
-        val fontFamilyResolver = LocalFontFamilyResolver.current
-        Text(
-            modifier = Modifier.graphicsLayer { translationY = inkOffset * condensedFraction },
-            text = state.cashSymbol,
-            color = contentColor,
-            // Base style stays textMedium; the animated fontSize carries it up to textLarge in
-            // the condensed state so the symbol matches the "Send " prefix when expanded.
-            style = CodeTheme.typography.textMedium.copy(fontSize = symbolFontSize.sp),
-            maxLines = 1,
-            softWrap = false,
-            onTextLayout = { layout ->
-                inkOffset = layout.glyphCenterOffset(fontFamilyResolver)
-            },
-        )
+        CashSymbol(state.cashSymbol, contentColor, symbolFontSize, condensedFraction)
     }
+}
+
+@Composable
+internal fun CashSymbol(
+    symbol: String,
+    contentColor: Color,
+    symbolFontSize: Float,
+    condensedFraction: Float,
+) {
+    var inkOffset by remember { mutableFloatStateOf(0f) }
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    Text(
+        modifier = Modifier.graphicsLayer { translationY = inkOffset * condensedFraction },
+        text = symbol,
+        color = contentColor,
+        // Base style stays textMedium; the animated fontSize carries it up to textLarge in
+        // the condensed state so the symbol matches the "Send " prefix when expanded.
+        style = CodeTheme.typography.textMedium.copy(fontSize = symbolFontSize.sp),
+        maxLines = 1,
+        softWrap = false,
+        onTextLayout = { layout ->
+            inkOffset = layout.glyphCenterOffset(fontFamilyResolver)
+        },
+    )
 }
 
 /**

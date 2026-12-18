@@ -8,12 +8,12 @@ import com.flipcash.app.contacts.ContactCoordinator
 import com.flipcash.app.core.extensions.setText
 import com.flipcash.app.core.tipping.TipCardOwner
 import com.flipcash.app.core.util.Linkify
+import com.flipcash.app.myaccount.internal.settings.ContactUnlinkActions
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.core.R
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.controllers.ContactVerificationController
 import com.flipcash.services.controllers.ProfileController
-import com.flipcash.services.models.ContactMethod
 import com.flipcash.services.models.SocialAccount
 import com.flipcash.services.models.VerifiableContactMethod
 import com.flipcash.services.models.chat.MediaItem
@@ -109,6 +109,13 @@ internal class UserProfileViewModel @Inject constructor(
         data object CopyTipCardLink : Event
     }
 
+    private val unlinkActions = ContactUnlinkActions(
+        userManager = userManager,
+        contactController = contactController,
+        resources = resources,
+        scope = viewModelScope,
+    )
+
     init {
         combine(
             userManager.state,
@@ -143,41 +150,17 @@ internal class UserProfileViewModel @Inject constructor(
             )
         }.launchIn(viewModelScope)
 
+        // Unlink Email and Unlink Phone live on Advanced's Developer group now; these events run the
+        // same confirmation there, so nothing that still sends them keeps a second copy of the flow.
         eventFlow
             .filterIsInstance<Event.UnlinkPhoneClicked>()
-            .onEach {
-                BottomBarManager.showAlert(
-                    title = resources.getString(R.string.prompt_title_unlinkPhone),
-                    message = resources.getString(R.string.prompt_description_unlinkPhone),
-                    actions = listOf(
-                        BottomBarAction(resources.getString(R.string.action_unlinkPhone)) {
-                            viewModelScope.launch {
-                                delay(150.milliseconds)
-                                unlinkPhone()
-                            }
-                        }
-                    ),
-                    showCancel = true,
-                )
-            }.launchIn(viewModelScope)
+            .onEach { unlinkActions.confirmUnlinkPhone() }
+            .launchIn(viewModelScope)
 
         eventFlow
             .filterIsInstance<Event.UnlinkEmailClicked>()
-            .onEach {
-                BottomBarManager.showAlert(
-                    title = resources.getString(R.string.prompt_title_unlinkEmail),
-                    message = resources.getString(R.string.prompt_description_unlinkEmail),
-                    actions = listOf(
-                        BottomBarAction(resources.getString(R.string.action_unlinkEmail)) {
-                            viewModelScope.launch {
-                                delay(150.milliseconds)
-                                unlinkEmail()
-                            }
-                        }
-                    ),
-                    showCancel = true,
-                )
-            }.launchIn(viewModelScope)
+            .onEach { unlinkActions.confirmUnlinkEmail() }
+            .launchIn(viewModelScope)
 
         eventFlow
             .filterIsInstance<Event.UnlinkSocialAccountClicked>()
@@ -267,48 +250,6 @@ internal class UserProfileViewModel @Inject constructor(
                     label = resources.getString(R.string.title_clipboardLabelTipCardLink)
                 )
             }.launchIn(viewModelScope)
-    }
-
-    private suspend fun unlinkPhone() {
-        val phone = userManager.profile?.verifiedPhoneNumber ?: return
-        contactController.unlink(ContactMethod.Phone(phone))
-            .onFailure {
-                BottomBarManager.showError(
-                    title = resources.getString(R.string.error_title_failedToUnlinkPhone),
-                    message = resources.getString(R.string.error_description_failedToUnlinkPhone),
-                )
-            }.onSuccess {
-                BottomBarManager.showSuccess(
-                    title = resources.getString(R.string.prompt_title_phoneUnlinked),
-                    message = resources.getString(R.string.prompt_description_phoneUnlinked),
-                )
-            }
-    }
-
-    private suspend fun unlinkEmail() {
-        val emailMethod = userManager.profile?.email ?: return
-        val (email, isVerified) = emailMethod
-        if (!isVerified) {
-            contactController.removeLocalUnverified(ContactMethod.Email(email))
-            BottomBarManager.showSuccess(
-                title = resources.getString(R.string.prompt_title_emailUnlinked),
-                message = resources.getString(R.string.prompt_description_emailUnlinked),
-            )
-            return
-        }
-
-        contactController.unlink(ContactMethod.Email(email))
-            .onFailure {
-                BottomBarManager.showError(
-                    title = resources.getString(R.string.error_title_failedToUnlinkEmail),
-                    message = resources.getString(R.string.error_description_failedToUnlinkEmail),
-                )
-            }.onSuccess {
-                BottomBarManager.showSuccess(
-                    title = resources.getString(R.string.prompt_title_emailUnlinked),
-                    message = resources.getString(R.string.prompt_description_emailUnlinked),
-                )
-            }
     }
 
     private suspend fun unlinkSocialAccount(account: SocialAccount.TwitterX) {

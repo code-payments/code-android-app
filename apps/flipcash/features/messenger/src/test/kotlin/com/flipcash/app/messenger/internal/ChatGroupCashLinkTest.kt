@@ -13,6 +13,7 @@ import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.analytics.analytics
 import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.contacts.ContactCoordinator
+import com.flipcash.app.messenger.internal.screens.components.MoneyMenuAction
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.contacts.DeviceContact
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
@@ -245,21 +246,43 @@ class ChatGroupCashLinkTest {
         vm.dispatchEvent(ChatViewModel.Event.OnSendCash)
         advanceUntilIdle()
 
-        val sheet = BottomBarManager.messages.value.single()
-        val actions = sheet.actions
-        // The spec's sheet is two rows: no title, no X and no Dismiss, still dismissible.
-        assertEquals("", sheet.title)
-        assertFalse(sheet.showClose)
-        assertTrue(sheet.isDismissible)
-        assertEquals(listOf("money_action_request", "money_action_send"), actions.map { it.testTag })
+        assertTrue(ChatViewModel.Event.ShowMoneyMenu in events)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
         assertTrue(events.none { it is ChatViewModel.Event.NavigateToAmountEntry })
 
-        actions.first { it.testTag == "money_action_request" }.onClick()
+        vm.dispatchEvent(MoneyMenuAction.Request.event)
         advanceUntilIdle()
 
         assertTrue(ChatViewModel.Event.NavigateToRequestMoney in events)
         // Asking for money spends nothing, so it skips the balance gate.
         coVerify(exactly = 0) { startChattingPayer.mayProceed(any(), any()) }
+    }
+
+    @Test
+    fun `private group Send stops at the balance gate when declined`() = runTest(mainCoroutineRule.dispatcher) {
+        coEvery { startChattingPayer.mayProceed(any(), any()) } returns false
+        val vm = createViewModel()
+        val events = recordEvents(vm)
+        vm.openGroup(isPrivate = true)
+        vm.dispatchEvent(ChatViewModel.Event.OnSendCash)
+        advanceUntilIdle()
+        vm.dispatchEvent(MoneyMenuAction.Send.event)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { startChattingPayer.mayProceed(any(), any()) }
+        assertTrue(events.none { it is ChatViewModel.Event.NavigateToAmountEntry })
+    }
+
+    @Test
+    fun `contact cash opens amount entry directly`() = runTest(mainCoroutineRule.dispatcher) {
+        val vm = createViewModel()
+        val events = recordEvents(vm)
+        vm.openContactChat()
+        vm.dispatchEvent(ChatViewModel.Event.OnSendCash)
+        advanceUntilIdle()
+
+        assertFalse(ChatViewModel.Event.ShowMoneyMenu in events)
+        assertTrue(ChatViewModel.Event.NavigateToAmountEntry(toMembers = false) in events)
     }
 
     @Test
@@ -382,10 +405,8 @@ class ChatGroupCashLinkTest {
         vm.dispatchEvent(ChatViewModel.Event.TokenUpdated(token))
         vm.dispatchEvent(ChatViewModel.Event.OnSendCash)
         advanceUntilIdle()
-        // A private group's cash button asks Send Money or Request Money first.
-        BottomBarManager.messages.value.firstOrNull()?.let { sheet ->
-            sheet.actions.first { it.testTag == "money_action_send" }.onClick()
-            BottomBarManager.clear()
+        if (vm.stateFlow.value.sendsToMembers) {
+            vm.dispatchEvent(MoneyMenuAction.Send.event)
             advanceUntilIdle()
         }
         vm.amountDelegate.onCurrencyChanged(Currency(code = "USD", name = "US Dollar"))

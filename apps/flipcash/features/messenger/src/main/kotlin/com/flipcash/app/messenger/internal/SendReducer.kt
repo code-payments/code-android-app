@@ -9,7 +9,9 @@ import com.getcode.view.LoadingSuccessState
 /** Sending: the message and group-send flows, resolve outcomes, and the cash-link taps. Only the events [stateReducer] routes here arrive; any other is a routing bug. */
 internal fun reduceSend(event: Event, lifetime: UnreadDividerLifetime): (State) -> State =
     when (event) {
-        Event.OnSendCash -> { state -> state }
+        Event.OnSendCash,
+        Event.ShowMoneyMenu,
+        Event.OnMoneyMenuSend -> { state -> state }
         Event.OnStartMessageInput -> { state -> state.copy(messageInputRequested = true) }
         Event.OnStopMessageInput -> { state -> state }
         Event.OnMessageInputConsumed -> { state -> state.copy(messageInputRequested = false) }

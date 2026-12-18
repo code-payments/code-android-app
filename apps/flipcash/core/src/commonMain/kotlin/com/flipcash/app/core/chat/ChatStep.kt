@@ -9,6 +9,7 @@ import com.getcode.navigation.HalfSheet
 import com.getcode.navigation.Sheet
 import com.getcode.navigation.WrapContentSheet
 import com.getcode.navigation.flow.FlowStep
+import com.getcode.navigation.flow.LegacyFlowStep
 import com.getcode.navigation.results.NavigationRetVal
 import com.getcode.libs.parcelable.Parcelize
 import kotlinx.serialization.Serializable
@@ -108,6 +109,11 @@ sealed interface ChatStep : FlowStep, Parcelable {
         Sheet,
         WrapContentSheet
 
+    /** Joined private Group Info pins the group and role, never the invite URL or permission. */
+    @Parcelize
+    @Serializable
+    data class GroupInfoInvite(val chatId: ChatId, val isCreator: Boolean) : ChatStep, Sheet, WrapContentSheet
+
     /**
      * Frames 1b, 1f: a private group's invite link, in the share-to-chats sheet. [inviteIdHex] null
      * is the sheet's current link, which the first Share or Copy tap makes when there is none;
@@ -192,17 +198,36 @@ sealed interface ChatStep : FlowStep, Parcelable {
     ): ChatStep
 
     /**
-     * A group member's sheet (S3–S5), opened in place of [Profile] by their picture in the group
-     * profile's grids, their Members row, or their avatar in the transcript. View Profile pushes
-     * [Profile] with [origin], the one the tap would have pushed it with; hosts also get the
-     * group's Restrict and Remove here. Short and fixed, so it wraps its content.
+     * Node 16177:2162 — the tray every tap on a member opens: a group transcript's avatar, a
+     * mention in a group or a DM, and a member's picture or row on Group Info, public or private.
+     * The member's face, name and handle, one capsule (Message when another DM exists or the
+     * private group confirms both people, otherwise View Profile, which opens the full profile with
+     * [origin]), and a ⋯ with Report, or a host's Restrict, Lift Restriction and Remove from Group.
+     * It starts no payment, has no Block or Unblock, and its ⋯ has no View Profile. The viewer's
+     * own picture never opens it: that one is [Profile].
+     */
+    @Parcelize
+    @Serializable
+    data class GroupAvatarTray(
+        val contact: ChatParticipant,
+        val origin: ProfileOrigin,
+    ) : ChatStep, Sheet, WrapContentSheet
+
+    /**
+     * The member sheet that the group avatar tray replaced. Decode-only: a task saved by an older
+     * build can hold it in its flow's back stack, and a deleted class cannot be unmarshalled. It
+     * has no entry and nothing pushes it; the flow restore swaps it for the tray (see
+     * [LegacyFlowStep]). Keep the class name and fields as they were.
      */
     @Parcelize
     @Serializable
     data class MemberSheet(
         val contact: ChatParticipant,
         val origin: ProfileOrigin,
-    ) : ChatStep, Sheet, WrapContentSheet
+    ) : ChatStep, LegacyFlowStep {
+        override fun migrated(): FlowStep? = (contact as? ChatParticipant.TipUser)
+            ?.let { GroupAvatarTray(contact = it, origin = origin) }
+    }
 
     /**
      * The group's own profile — the counterpart of [Profile] for a chat that has no counterparty.
@@ -449,7 +474,13 @@ enum class ProfileOrigin {
     Transaction,
 
     /** The Community Leader row on Currency Info. Blocking pops back to the currency, like [Link]. */
-    CommunityLeader;
+    CommunityLeader,
+
+    /**
+     * The top bar of a DM that has not started yet. That chat's own composer starts it for free, so
+     * the profile leaves off the paid Start Chatting. Blocking pops back to the pending chat.
+     */
+    PendingDm;
 
     /** Whether blocking from here leaves the stack to the chat list rather than popping one entry. */
     val resetsToChatsAfterBlock: Boolean

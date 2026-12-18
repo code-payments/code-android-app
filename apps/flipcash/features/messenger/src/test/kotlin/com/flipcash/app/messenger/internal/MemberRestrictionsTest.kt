@@ -29,7 +29,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 
 /**
- * The member sheet and Members swipe read who is restricted once per flow, then follow the host's
+ * The member tray and Members swipe read who is restricted once per flow, then follow the host's
  * own Restrict and Lift writes, wherever they were made, without reading again.
  */
 @OptIn(ExperimentalCoroutinesApi::class)

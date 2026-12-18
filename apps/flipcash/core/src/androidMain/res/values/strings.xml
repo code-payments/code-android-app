@@ -504,6 +504,7 @@
     <string name="subtitle_youPay">You Pay</string>
     <string name="subtitle_youReceive">You Receive</string>
 
+    <string name="action_request">Request</string>
     <string name="action_send">Send</string>
     <string name="title_transactionHistory">Transaction History</string>
     <string name="action_viewTransactionHistory">Transaction History</string>
@@ -1021,7 +1022,7 @@
     <string name="title_menuSection_inGroup">In %1$s</string>
     <string name="subtitle_notInGroup">%1$s isn\'t in this group.</string>
     <string name="subtitle_membershipCheckFailed">Couldn\'t check whether %1$s is in this group.</string>
-    <!-- The host's shortcuts: a trailing swipe on a Members row and the member sheet opened by
+    <!-- The host's shortcuts: a trailing swipe on a Members row and the member tray opened by
          tapping someone's picture. The time left is cut to its two largest units, rounded down. -->
     <string name="action_viewProfile">View Profile</string>
     <string name="action_liftRestriction">Lift Restriction</string>
@@ -1619,6 +1620,7 @@
          calls the same thing a Group everywhere else (see hint_groupName). -->
     <string name="title_editGroup">Edit Group</string>
     <string name="label_editGroupName">Group name</string>
+    <string name="label_editJoinedGroupName">Name</string>
     <string name="placeholder_editGroupName">Add a name</string>
     <string name="label_editGroupDescription">Description</string>
     <string name="placeholder_editGroupDescription">Add a description</string>
@@ -1953,6 +1955,12 @@
     <string name="action_editProfile">Edit Profile</string>
     <string name="action_completeYourProfile">Complete Your Profile</string>
     <string name="action_changePhoto">Change photo</string>
+    <string name="action_changePhotoTitle">Change Photo</string>
+    <string name="action_addPhoto">Add Photo</string>
+    <string name="label_you">You</string>
+    <string name="label_muteUntilShort">Until %1$s</string>
+    <string name="title_reportGroup">Report Group</string>
+    <string name="prompt_description_leavePrivateGroup">You’ll lose access to the conversation. To rejoin, you’ll need to request again and wait for the host to approve</string>
     <string name="action_addProfilePhoto">Add profile photo</string>
     <string name="label_editProfileName">Name</string>
     <string name="placeholder_editProfileName">Add a name</string>
@@ -2446,4 +2454,27 @@
     <string name="label_publicGroupHostedBy">Hosted by</string>
     <string name="label_publicGroupHostedByName">Hosted by %1$s</string>
     <string name="action_publicGroupSeeChatters">See everyone chatting</string>
+
+    <!-- You and Settings pages (simplify My Profile). New keys, so shipped screens keep their copy
+         until each slice switches to these. -->
+    <string name="action_youShareProfile">Share Profile</string>
+    <string name="title_addProfilePhoto">Add a Profile Photo</string>
+    <string name="subtitle_addProfilePhoto">So people know it’s you</string>
+    <string name="label_minimumToChat">Minimum to Chat</string>
+    <string name="description_profileLinkFooter">Your profile link is flipcash.com/%1$s</string>
+    <string name="description_minimumToChatFooter">What someone has to send you to start a chat. You can send it back.</string>
+    <string name="title_settingsHelp">Help</string>
+    <string name="title_blockedPeople">Blocked People</string>
+    <string name="action_manageInSystemSettings">Manage in System Settings</string>
+    <string name="description_notificationTestFooter">The test goes to every phone signed in to this account.</string>
+    <string name="action_contactSupport">Contact Support</string>
+    <string name="action_shareAppLogs">Share App Logs</string>
+    <string name="label_supportEmail" translatable="false">support@flipcash.com</string>
+    <string name="description_chatCashBillSetting">Show the bill when someone sends you cash in an open chat</string>
+    <string name="title_developerFlags">Developer Flags</string>
+    <string name="prompt_title_logOutConfirm">Are You Sure You Want To Log Out?</string>
+    <string name="prompt_description_logOutConfirm">You can get into this account using your Access Key</string>
+    <string name="prompt_title_unlinkEmailConfirm">Unlink Email?</string>
+    <string name="prompt_description_unlinkEmailConfirm">This will unlink the email from your account.</string>
+    <string name="action_permanentlyDeleteAccount">Permanently Delete Account</string>
 </resources>

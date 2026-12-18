@@ -127,6 +127,35 @@ class ViewerScopeTest {
     }
 
     @Test
+    fun `a chat this device holds with no viewer state is resolved`() = runTest(UnconfinedTestDispatcher()) {
+        val metadata = MutableStateFlow<ChatMembership?>(null)
+        val coordinator = mockk<ChatCoordinator>(relaxed = true) {
+            every { observeMetadata(chatId) } returns metadata
+        }
+        val harness = Harness(this, coordinator, MutableStateFlow(chatId))
+        assertFalse(harness.slice.value.viewerStateResolved)
+
+        metadata.value = membership(null)
+
+        assertNull(harness.slice.value.viewerState)
+        assertTrue(harness.slice.value.viewerStateResolved)
+    }
+
+    @Test
+    fun `unmuting back to no viewer state stays resolved`() = runTest(UnconfinedTestDispatcher()) {
+        val metadata = MutableStateFlow<ChatMembership?>(membership(muted))
+        val coordinator = mockk<ChatCoordinator>(relaxed = true) {
+            every { observeMetadata(chatId) } returns metadata
+        }
+        val harness = Harness(this, coordinator, MutableStateFlow(chatId))
+
+        metadata.value = membership(null)
+
+        assertNull(harness.slice.value.viewerState)
+        assertTrue(harness.slice.value.viewerStateResolved)
+    }
+
+    @Test
     fun `a host lifting a silence is one lift`() = runTest(UnconfinedTestDispatcher()) {
         val metadata = MutableStateFlow(membership(silenced(SilenceState.Forever)))
         val coordinator = mockk<ChatCoordinator>(relaxed = true) {

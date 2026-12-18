@@ -133,6 +133,8 @@ internal fun UserControlBottomBar(
     dispatch: (ChatViewModel.Event) -> Unit,
     topBarHeight: Dp = 0.dp,
     insets: ComposerInsets = rememberComposerInsets(),
+    onMoneyAnchor: (LayoutCoordinates) -> Unit = {},
+    dismissMoneyMenu: () -> Unit = {},
 ) {
     if (state.isAnonymous) {
         DeactivatedChatBottomBar()
@@ -426,9 +428,17 @@ internal fun UserControlBottomBar(
                             Row {
                                 SendCashButton(
                                     state = state,
+                                    modifier = Modifier.onGloballyPositioned(onMoneyAnchor),
+                                    // Same button as an ordinary DM. A pending DM pays through the same
+                                    // flow; its chat is resolved only when the amount is confirmed. It is
+                                    // held only while that first send is already running.
+                                    enabled = state.pending?.takesFirstContent != false,
                                     onClick = {
-                                        keyboard.hideIfVisible {
+                                        if (state.sendsToMembers && state.pending == null) {
+                                            if (attachPhase == AttachPhase.Menu) attachPhase = AttachPhase.Collapsed
                                             dispatch(ChatViewModel.Event.OnSendCash)
+                                        } else {
+                                            keyboard.hideIfVisible { dispatch(ChatViewModel.Event.OnSendCash) }
                                         }
                                     }
                                 )
@@ -459,7 +469,9 @@ internal fun UserControlBottomBar(
                                                 is ChatMediaUploadState.Uploading -> ComposerPhotoChipState.Uploading
                                                 is ChatMediaUploadState.Processing,
                                                 is ChatMediaUploadState.Uploaded -> ComposerPhotoChipState.Uploaded
-                                                is ChatMediaUploadState.Preparing, null -> ComposerPhotoChipState.Preparing
+                                                is ChatMediaUploadState.Preparing -> ComposerPhotoChipState.Preparing
+                                                // A pending DM's photos are local until Send, with no upload to wait on.
+                                                null -> if (state.pending != null) ComposerPhotoChipState.Uploaded else ComposerPhotoChipState.Preparing
                                             },
                                         )
                                     }
@@ -472,6 +484,9 @@ internal fun UserControlBottomBar(
                                     outside = if (state.editing != null) cancelEdit else null,
                                     trailingOutside = if (state.editing == null) sendCash else null,
                                     focusRequester = focusRequester,
+                                    // A first send in flight (or done) locks the field, so text typed while the
+                                    // chat starts is not cleared by the send; a failed start stays editable.
+                                    enabled = state.pending?.locked != true,
                                     hint = stringResource(
                                         if (state.replyingTo != null) R.string.hint_chatReply
                                         else R.string.hint_chatMessage
@@ -479,7 +494,10 @@ internal fun UserControlBottomBar(
                                     state = state.chatInputState,
                                     hasAttachments = chips.isNotEmpty(),
                                     sendEnabled = !state.hasFailedPhoto,
-                                    leading = if (state.editing == null && state.chatId != null) {
+                                    // A pending DM draws the same "+". Its photos stay on the device until
+                                    // Send, which resolves or starts the chat; it is held only while that
+                                    // first send runs.
+                                    leading = if (state.editing == null && (state.chatId != null || state.pending != null)) {
                                         {
                                             Box {
                                                 Box(
@@ -491,14 +509,15 @@ internal fun UserControlBottomBar(
                                                         .onGloballyPositioned { plusCoordinates = it }
                                                         .graphicsLayer {
                                                             val p = plusPresence.value
-                                                            alpha = p.coerceIn(0f, 1f)
+                                                            alpha = p.coerceIn(0f, 1f) * if (state.pending?.takesFirstContent != false) 1f else PendingAccessoryAlpha
                                                             val scale = lerp(ChatAnimations.reactionEnterScale, 1f, p)
                                                             scaleX = scale
                                                             scaleY = scale
                                                         }
                                                         .clip(CircleShape)
                                                         .background(CodeTheme.colors.fillSubtle, CircleShape)
-                                                        .clickable {
+                                                        .clickable(enabled = state.pending?.takesFirstContent != false) {
+                                                            dismissMoneyMenu()
                                                             attachPhase = if (attachPhase == AttachPhase.Menu) {
                                                                 AttachPhase.Collapsed
                                                             } else {
@@ -791,6 +810,24 @@ internal class ComposerInsets(
      */
     fun Density.coveredPx(barHeight: Int): Int = barHeight + liftPx()
 
+    /**
+     * How far the composer row's bottom edge sits above the bottom of the screen, less the bar's own
+     * vertical padding, for a screen that pads the row instead of lifting a fixed-height bar (the
+     * pending DM). It is where the chat's composer rests: the navigation bar's inset less the
+     * [restDrop] it sinks into with the keyboard down, and the keyboard's own height with it up,
+     * following the keyboard frame by frame. Read while laying out.
+     */
+    fun Density.composerBottomPx(): Int {
+        val navigation = navigation.getBottom(this)
+        val restDrop = restDropPx(true)
+        return navigation - restDrop + composerLiftPx(
+            ime = ime.getBottom(this),
+            navigation = navigation,
+            restDrop = restDrop,
+            drop = dropPx(true),
+        )
+    }
+
     /** The keyboard's height right now, in px. */
     fun Density.keyboardPx(): Int = ime.getBottom(this)
 
@@ -849,6 +886,16 @@ internal fun Modifier.liftedWithKeyboard(insets: ComposerInsets): Modifier =
         val placeable = measurable.measure(constraints)
         layout(placeable.width, placeable.height) {
             placeable.place(0, -with(insets) { liftPx() })
+        }
+    }
+
+/** Bottom padding of [ComposerInsets.composerBottomPx], resolved while laying out. */
+internal fun Modifier.composerBottomClearance(insets: ComposerInsets): Modifier =
+    layout { measurable, constraints ->
+        val bottom = with(insets) { composerBottomPx() }
+        val placeable = measurable.measure(constraints.offset(vertical = -bottom))
+        layout(placeable.width, (placeable.height + bottom).coerceIn(constraints.minHeight, constraints.maxHeight)) {
+            placeable.place(0, 0)
         }
     }
 

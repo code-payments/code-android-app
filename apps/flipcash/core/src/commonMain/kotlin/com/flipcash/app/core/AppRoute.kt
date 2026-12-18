@@ -358,6 +358,34 @@ sealed interface AppRoute : NavKey, Parcelable {
         @Serializable
         data object Settings : Menu
 
+        /**
+         * You, pushed from the Money tab's avatar: profile header, Edit Profile and Share Profile,
+         * then the Settings rows that open the five pages below and the version card. Unlike
+         * [Tabs.Menu] it is a pushed page with a back arrow, not a tab.
+         */
+        @Serializable
+        data object OwnProfile : Menu
+
+        /** Settings › Account: Access Key, Account Info, Switch Accounts, Log Out, Delete Account. */
+        @Serializable
+        data object SettingsAccount : Menu
+
+        /** Settings › Privacy: Blocked People, and Trusted Websites behind its flag. */
+        @Serializable
+        data object SettingsPrivacy : Menu
+
+        /** Settings › Notifications: the notification status check, opened from You. */
+        @Serializable
+        data object SettingsNotifications : Menu
+
+        /** Settings › Help: Contact Support, Share App Logs, Terms of Service, Privacy Policy. */
+        @Serializable
+        data object SettingsHelp : Menu
+
+        /** Settings › Advanced: Chat Cash Bill, the other beta toggles and the Developer group. */
+        @Serializable
+        data object SettingsAdvanced : Menu
+
         /** Your cover, photo, name, handle, bio and minimum to chat, each opening its editor. */
         @Serializable
         data object EditProfile : Menu
@@ -399,6 +427,8 @@ sealed interface AppRoute : NavKey, Parcelable {
             val title: String?,
             val picture: com.flipcash.services.models.chat.MediaItem?,
             val memberCount: Long,
+            // A restored Group Info card must wait for a new handoff. Never save the URL.
+            val fromGroupInfo: Boolean = false,
         ) : Menu, com.getcode.navigation.FullscreenOverlay
 
         @Serializable
@@ -460,6 +490,9 @@ sealed interface AppRoute : NavKey, Parcelable {
          * nothing is created on the server until they send. The first send starts the DM through
          * `StartChat` ([rosterProof] is the request's chat, the private group both belong to, which
          * keeps the start free of the tip fee) and then sends [draft]'s text.
+         *
+         * It is drawn by the ordinary conversation, with this route seeding it instead of a chat
+         * id, so it is a flow whose only step is [ChatStep.Conversation].
          */
         @Serializable
         @Parcelize
@@ -468,7 +501,17 @@ sealed interface AppRoute : NavKey, Parcelable {
             val recipientName: String,
             val rosterProof: ChatId,
             val draft: String,
-        ) : Messaging
+            /**
+             * Whether the group avatar tray opened this DM, which is what lets its composer send
+             * cash and photos as the first content. Pay Another Way leaves it false and stays a
+             * text-only composer. Set by the opener, never read from the composer's text; a route
+             * saved without it reads false.
+             */
+            val fromTray: Boolean = false,
+        ) : Messaging, FlowRoute {
+            override val initialStack: List<NavKey>
+                get() = listOf(ChatStep.Conversation)
+        }
 
         /**
          * A group invite link opened by the joiner (nodes 12846:59 to 12846:259). [secret] is the

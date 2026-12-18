@@ -6,6 +6,7 @@ import com.getcode.util.resources.ic_central_airplane
 import com.getcode.util.resources.ic_central_archive
 import com.getcode.util.resources.ic_central_arrow_box_left
 import com.getcode.util.resources.ic_central_arrow_down
+import com.getcode.util.resources.ic_central_arrow_down_left
 import com.getcode.util.resources.ic_central_arrow_inbox
 import com.getcode.util.resources.ic_central_arrow_left
 import com.getcode.util.resources.ic_central_arrow_right
@@ -14,6 +15,7 @@ import com.getcode.util.resources.ic_central_arrow_share_left
 import com.getcode.util.resources.ic_central_arrow_share_left_filled
 import com.getcode.util.resources.ic_central_arrow_share_right
 import com.getcode.util.resources.ic_central_arrow_up
+import com.getcode.util.resources.ic_central_arrow_up_right
 import com.getcode.util.resources.ic_central_arrow_up_wall
 import com.getcode.util.resources.ic_central_arrow_wall_down
 import com.getcode.util.resources.ic_central_arrows_repeat
@@ -107,6 +109,7 @@ enum class CentralIcon(
     archive("central/Archive", Res.drawable.ic_central_archive),
     arrowBoxLeft("central/ArrowBoxLeft", Res.drawable.ic_central_arrow_box_left),
     arrowDown("central/ArrowDown", Res.drawable.ic_central_arrow_down),
+    arrowDownLeft("central/ArrowDownLeft", Res.drawable.ic_central_arrow_down_left),
     arrowInbox("central/ArrowInbox", Res.drawable.ic_central_arrow_inbox),
     arrowLeft("central/ArrowLeft", Res.drawable.ic_central_arrow_left),
     arrowRight("central/ArrowRight", Res.drawable.ic_central_arrow_right),
@@ -115,6 +118,7 @@ enum class CentralIcon(
     arrowShareLeftFilled("central/ArrowShareLeftFilled", Res.drawable.ic_central_arrow_share_left_filled),
     arrowShareRight("central/ArrowShareRight", Res.drawable.ic_central_arrow_share_right),
     arrowUp("central/ArrowUp", Res.drawable.ic_central_arrow_up),
+    arrowUpRight("central/ArrowUpRight", Res.drawable.ic_central_arrow_up_right),
     arrowUpWall("central/ArrowUpWall", Res.drawable.ic_central_arrow_up_wall),
     arrowWallDown("central/ArrowWallDown", Res.drawable.ic_central_arrow_wall_down),
     arrowsRepeat("central/ArrowsRepeat", Res.drawable.ic_central_arrows_repeat),

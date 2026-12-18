@@ -56,7 +56,7 @@ import com.flipcash.app.messenger.CurrencySendScreen
 import com.flipcash.app.messenger.internal.screens.profile.GroupInviteScreen
 import com.flipcash.app.messenger.E2eeLearnMoreScreen
 import com.flipcash.app.messenger.MuteChatScreen
-import com.flipcash.app.messenger.PendingDmScreen
+import com.flipcash.app.messenger.PendingDmFlowScreen
 import com.flipcash.app.messenger.MuteChatsScreen
 import com.flipcash.app.messenger.SilenceUserScreen
 import com.flipcash.app.messenger.ProfileScreen
@@ -77,6 +77,11 @@ import com.flipcash.app.myaccount.BlocklistScreen
 import com.flipcash.app.myaccount.UserProfileScreen
 import com.flipcash.app.myaccount.EditProfileScreen
 import com.flipcash.app.myaccount.SettingsScreen
+import com.flipcash.app.myaccount.OwnProfileVersionCard
+import com.flipcash.app.myaccount.SettingsAccountScreen
+import com.flipcash.app.myaccount.SettingsAdvancedScreen
+import com.flipcash.app.myaccount.SettingsHelpScreen
+import com.flipcash.app.myaccount.SettingsPrivacyScreen
 import com.flipcash.app.myaccount.TrustedWebsitesScreen
 import com.flipcash.app.scanner.ScannerScreen
 import com.flipcash.app.shareapp.ShareAppScreen
@@ -156,7 +161,19 @@ internal fun appEntryProvider(
     }
     annotatedEntry<AppRoute.Tabs.Chats> { ChatsScreen() }
     annotatedEntry<AppRoute.Tabs.Menu> {
-        MenuScreen(onClose = offBarTabs?.closeFor(AppRoute.Tabs.Menu))
+        MenuScreen(
+            onClose = offBarTabs?.closeFor(AppRoute.Tabs.Menu),
+            versionCard = { pinned, haze -> OwnProfileVersionCard(pinnedSlot = pinned, hazeState = haze) },
+        )
+    }
+    // You pushed over Money (the Money avatar, or a link to your own profile). Back pops to what
+    // opened it; opened as the whole stack, it closes to the last bar tab.
+    annotatedEntry<AppRoute.Menu.OwnProfile> {
+        val navigator = LocalCodeNavigator.current
+        MenuScreen(
+            onClose = offBarTabs?.closeForPushed() ?: { navigator.pop() },
+            versionCard = { pinned, haze -> OwnProfileVersionCard(pinnedSlot = pinned, hazeState = haze) },
+        )
     }
 
     // Sheets (inner content — wrapped in Main.Sheet by navigateTo())
@@ -182,7 +199,9 @@ internal fun appEntryProvider(
     annotatedEntry<AppRoute.Messaging.GroupInvite> { key -> GroupInviteScreen(key.secret, key.source) }
     annotatedEntry<AppRoute.Messaging.Profile> { key -> ProfileScreen(key.address, key.origin) }
     annotatedEntry<AppRoute.Messaging.NewChat> { NewChatScreen() }
-    annotatedEntry<AppRoute.Messaging.PendingDm> { key -> PendingDmScreen(key) }
+    annotatedEntry<AppRoute.Messaging.PendingDm> { key ->
+        PendingDmFlowScreen(route = key, resultStateRegistry = resultStateRegistry)
+    }
     annotatedEntry<AppRoute.Messaging.ArchivedChats> { ArchivedChatsScreen() }
     annotatedEntry<AppRoute.Messaging.Search> {
         // The field grows out of the nav bar's search button as the keyboard rises; see SearchMorph.
@@ -257,6 +276,12 @@ internal fun appEntryProvider(
     annotatedEntry<AppRoute.Menu.DesignPlayground> { DesignPlaygroundScreen() }
     annotatedEntry<AppRoute.Menu.UserProfile> { UserProfileScreen() }
     annotatedEntry<AppRoute.Menu.Settings> { SettingsScreen() }
+    // You's five Settings categories.
+    annotatedEntry<AppRoute.Menu.SettingsAccount> { SettingsAccountScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsPrivacy> { SettingsPrivacyScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsNotifications> { NotificationStatusScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsHelp> { SettingsHelpScreen() }
+    annotatedEntry<AppRoute.Menu.SettingsAdvanced> { SettingsAdvancedScreen() }
     annotatedEntry<AppRoute.Menu.EditProfile> { EditProfileScreen() }
     annotatedEntry<AppRoute.Menu.ProfileCard> { key -> ProfileCardScreen(key) }
     annotatedEntry<AppRoute.Menu.GroupCard> { key -> GroupCardScreen(key) }

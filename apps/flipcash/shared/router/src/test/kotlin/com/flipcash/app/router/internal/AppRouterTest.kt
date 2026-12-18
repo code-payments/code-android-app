@@ -42,6 +42,9 @@ class AppRouterTest {
 
     private companion object {
         const val MINT = "So11111111111111111111111111111111111111112"
+
+        /** You pushed over Money's root: where every link to the signed-in account lands. */
+        val ownProfileRoutes: List<AppRoute> = listOf(AppRoute.Tabs.Wallet, AppRoute.Menu.OwnProfile)
     }
 
     private var authState: AuthState = AuthState.Ready
@@ -254,13 +257,15 @@ class AppRouterTest {
     }
 
     @Test
-    fun `dispatch returns Navigate to menu tab for a myaccount verify deeplink`() {
+    fun `dispatch returns Navigate through You and Account for a myaccount verify deeplink`() {
         loggedIn()
         val action = router.dispatch(DeepLink(verifyUrl("myaccount")))
         assertIs<DeeplinkAction.Navigate>(action)
-        assertEquals(AppRoute.Tabs.Menu, action.routes[0])
-        assertIs<AppRoute.Menu.Settings>(action.routes[1])
-        assertIs<AppRoute.Verification>(action.routes[2])
+        assertEquals(
+            ownProfileRoutes + AppRoute.Menu.SettingsAccount,
+            action.routes.dropLast(1),
+        )
+        assertIs<AppRoute.Verification>(action.routes.last())
     }
 
     @Test
@@ -419,16 +424,16 @@ class AppRouterTest {
     }
 
     @Test
-    fun `dispatch routes your own tip card deeplink to the You tab`() {
+    fun `dispatch routes your own tip card deeplink to You over Money`() {
         loggedIn()
         val userId = "11111111-1111-1111-1111-111111111111"
         currentUserId = UUID.fromString(userId).bytes
 
         val action = router.dispatch(DeepLink("https://app.flipcash.com/tip/$userId"))
 
-        // Tipping yourself is a payment no-op, so the link lands on the You tab instead.
+        // Tipping yourself is a payment no-op, so the link lands on You instead.
         assertIs<DeeplinkAction.Navigate>(action)
-        assertEquals(listOf(AppRoute.Tabs.Menu), action.routes)
+        assertEquals(ownProfileRoutes, action.routes)
     }
 
     @Test
@@ -761,7 +766,7 @@ class AppRouterTest {
     }
 
     @Test
-    fun `dispatch routes your own id link to the You tab`() {
+    fun `dispatch routes your own id link to You over Money`() {
         loggedIn()
         val userId = "11111111-1111-1111-1111-111111111111"
         currentUserId = UUID.fromString(userId).bytes
@@ -769,7 +774,7 @@ class AppRouterTest {
         val action = router.dispatch(DeepLink("https://flipcash.com/$userId"))
 
         assertIs<DeeplinkAction.Navigate>(action)
-        assertEquals(AppRoute.Tabs.Menu, action.routes.single())
+        assertEquals(ownProfileRoutes, action.routes)
     }
 
     // UUID.fromString would take these; the regex doesn't. A shape the app doesn't claim goes back
@@ -830,15 +835,15 @@ class AppRouterTest {
         assertIs<DeeplinkAction.PresentTipCard>(action)
     }
 
-    // Your own handle diverts to the You tab, as your own tip card link does: there is no DM with
-    // yourself, and the You tab is the surface that shows you.
+    // Your own handle diverts to You, as your own tip card link does: there is no DM with
+    // yourself, and You is the page that shows you.
     @Test
-    fun `dispatch routes your own vanity profile link to the You tab`() {
+    fun `dispatch routes your own vanity profile link to You over Money`() {
         loggedIn()
         currentUsername = "sally_streamer"
         val action = router.dispatch(DeepLink(Linkify.tipcard(TipCardOwner.ByUsername("sally_streamer"))))
         assertIs<DeeplinkAction.Navigate>(action)
-        assertEquals(AppRoute.Tabs.Menu, action.routes.single())
+        assertEquals(ownProfileRoutes, action.routes)
     }
 
     // A link can be typed or pasted in any case; handles are lowercase on the wire.
@@ -848,7 +853,7 @@ class AppRouterTest {
         currentUsername = "sally_streamer"
         val action = router.dispatch(DeepLink("https://flipcash.com/Sally_Streamer"))
         assertIs<DeeplinkAction.Navigate>(action)
-        assertEquals(AppRoute.Tabs.Menu, action.routes.single())
+        assertEquals(ownProfileRoutes, action.routes)
     }
 
     @Test
@@ -898,10 +903,11 @@ class AppRouterTest {
 
         val action = router.dispatch(DeepLink(url))
         assertIs<DeeplinkAction.Navigate>(action)
-        assertEquals(3, action.routes.size)
-        assertIs<AppRoute.Tabs.Menu>(action.routes[0])
-        assertIs<AppRoute.Menu.Settings>(action.routes[1])
-        val verification = action.routes[2]
+        assertEquals(4, action.routes.size)
+        assertEquals(AppRoute.Tabs.Wallet, action.routes[0])
+        assertEquals(AppRoute.Menu.OwnProfile, action.routes[1])
+        assertEquals(AppRoute.Menu.SettingsAccount, action.routes[2])
+        val verification = action.routes[3]
         assertIs<AppRoute.Verification>(verification)
         assertEquals("test@example.com", verification.email)
         assertEquals("123456", verification.emailVerificationCode)
@@ -1403,14 +1409,15 @@ class AppRouterTest {
     @Test
     fun `tab links open the matching tab over https and flipcash`() {
         val expected = mapOf(
-            "scan" to AppRoute.Tabs.Scanner,
-            "chats" to AppRoute.Tabs.Chats,
-            "wallet" to AppRoute.Tabs.Wallet,
-            "you" to AppRoute.Tabs.Menu,
+            "scan" to listOf(AppRoute.Tabs.Scanner),
+            "chats" to listOf(AppRoute.Tabs.Chats),
+            "wallet" to listOf(AppRoute.Tabs.Wallet),
+            // You is a page pushed over Money now, not a tab of its own.
+            "you" to ownProfileRoutes,
         )
-        expected.forEach { (name, route) ->
+        expected.forEach { (name, routes) ->
             listOf("https://app.flipcash.com/tab/$name", "flipcash://tab/$name").forEach { url ->
-                assertEquals(DeeplinkAction.Navigate(listOf(route)), tabAction(url), url)
+                assertEquals(DeeplinkAction.Navigate(routes), tabAction(url), url)
             }
         }
     }
@@ -1422,7 +1429,7 @@ class AppRouterTest {
             tabAction("https://app.flipcash.com/tab/SCAN"),
         )
         assertEquals(
-            DeeplinkAction.Navigate(listOf(AppRoute.Tabs.Menu)),
+            DeeplinkAction.Navigate(ownProfileRoutes),
             tabAction("flipcash://tab/You"),
         )
     }

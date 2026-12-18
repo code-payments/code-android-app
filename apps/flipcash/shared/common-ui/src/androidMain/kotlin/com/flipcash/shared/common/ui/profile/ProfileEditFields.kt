@@ -21,6 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -29,9 +32,11 @@ import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.MediaItem
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.FlipcashIcon
 import com.getcode.ui.components.ListRowDefaults
 import com.getcode.ui.components.glass.floatingGlass
 import dev.chrisbanes.haze.hazeSource
+import com.getcode.util.resources.icons.CentralIcon
 import dev.chrisbanes.haze.rememberHazeState
 
 /** The cover's height on an edit screen, carried from iOS. */
@@ -44,6 +49,16 @@ private val BadgeSize = 28.dp
 private val BadgeIconSize = 16.dp
 private val BadgeOffsetX = 6.dp
 private val BadgeOffsetY = 2.dp
+
+/** The avatar's diameter on Edit Profile (frames 1.3 and 1.3b). */
+val ProfilePhotoSize = 112.dp
+
+private val PhotoBadgeSize = 36.dp
+private val PhotoBadgeIconSize = 18.dp
+private val PhotoBadgeBorder = 3.dp
+
+/** How far the photo badge reaches past the avatar's bottom-end edge. */
+private val PhotoBadgeOverhang = 2.dp
 
 /**
  * The cover card with the avatar hanging off its bottom edge, half over it, as the edit screens
@@ -196,5 +211,61 @@ fun FieldCard(
             )
         }
         ListRowDefaults.Chevron()
+    }
+}
+
+/**
+ * The centred avatar on Edit Profile, with a pencil badge over a photo and a camera badge without
+ * one. The avatar and badge are one control: a tap goes to [onClick], and [contentDescription]
+ * names it ("Change photo" or "Add profile photo").
+ */
+@Composable
+fun ProfilePhotoEditor(
+    avatar: MediaItem?,
+    displayName: String,
+    access: BlobAccessContext,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = ProfilePhotoSize,
+) {
+    Box(
+        modifier = modifier
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { this.contentDescription = contentDescription },
+    ) {
+        ContactAvatar(
+            image = avatar,
+            displayName = displayName,
+            access = access,
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape),
+        )
+        PhotoBadge(
+            hasPhoto = avatar != null,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = PhotoBadgeOverhang, y = PhotoBadgeOverhang),
+        )
+    }
+}
+
+/** The Edit Profile avatar's badge: a pencil with a photo, a camera without one. */
+@Composable
+private fun PhotoBadge(hasPhoto: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(PhotoBadgeSize)
+            .clip(CircleShape)
+            .background(CodeTheme.colors.backgroundSecondary)
+            .border(PhotoBadgeBorder, CodeTheme.colors.backgroundMain, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        FlipcashIcon(
+            icon = if (hasPhoto) CentralIcon.pencil2 else CentralIcon.camera1,
+            size = PhotoBadgeIconSize,
+            tint = CodeTheme.colors.textMain,
+        )
     }
 }

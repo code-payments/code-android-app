@@ -75,33 +75,34 @@ class ProfileActionsTest {
     @Test
     fun `blocked menu is report then unblock, with or without a DM`() {
         val expected = listOf(ChatProfileAction.Report, ChatProfileAction.Unblock)
-        assertEquals(expected, profileMenuItems(isBlocked = true, hasDm = true))
-        assertEquals(expected, profileMenuItems(isBlocked = true, hasDm = false))
+        assertEquals(expected, profileMenuItems(isBlocked = true, hasEncryptedDm = true))
+        assertEquals(expected, profileMenuItems(isBlocked = true, hasEncryptedDm = false))
     }
 
     @Test
-    fun `menu with a DM leads with mute`() {
+    fun `an encrypted DM leads with Encryption and has no Mute row`() {
         assertEquals(
-            listOf(ChatProfileAction.Mute, ChatProfileAction.Report, ChatProfileAction.Block),
-            profileMenuItems(isBlocked = false, hasDm = true),
+            listOf(ChatProfileAction.Encryption, ChatProfileAction.Report, ChatProfileAction.Block),
+            profileMenuItems(isBlocked = false, hasEncryptedDm = true),
         )
     }
 
     @Test
-    fun `menu without a DM has no mute`() {
+    fun `without an encrypted DM the menu has only Report and Block`() {
         assertEquals(
             listOf(ChatProfileAction.Report, ChatProfileAction.Block),
-            profileMenuItems(isBlocked = false, hasDm = false),
+            profileMenuItems(isBlocked = false, hasEncryptedDm = false),
         )
     }
 
     @Test
-    fun `report, block and remove are destructive, restrict, mute and unblock are not`() {
+    fun `report, block and remove are destructive, restrict, encryption and unblock are not`() {
         assertTrue(ChatProfileAction.Report.isDestructive)
         assertTrue(ChatProfileAction.Block.isDestructive)
         assertTrue(ChatProfileAction.Remove.isDestructive)
         assertFalse(ChatProfileAction.Silence.isDestructive)
-        assertFalse(ChatProfileAction.Mute.isDestructive)
+        assertFalse(ChatProfileAction.Encryption.isDestructive)
+        assertEquals(R.string.title_encryption, ChatProfileAction.Encryption.labelRes())
         assertFalse(ChatProfileAction.Unblock.isDestructive)
     }
 
@@ -113,7 +114,7 @@ class ProfileActionsTest {
                 ChatProfileAction.Report, ChatProfileAction.Block,
                 ChatProfileAction.Silence, ChatProfileAction.Remove,
             ),
-            profileMenuItems(isBlocked = false, hasDm = false, group = group, userId = member),
+            profileMenuItems(isBlocked = false, hasEncryptedDm = false, group = group, userId = member),
         )
     }
 

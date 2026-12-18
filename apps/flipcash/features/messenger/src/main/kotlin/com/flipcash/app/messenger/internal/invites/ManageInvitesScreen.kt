@@ -70,22 +70,24 @@ import kotlinx.coroutines.launch
 
 /**
  * Frames 2a to 2e: the host's invite links, Active then Inactive, with New Link and a row menu.
- * A pushed step of the chat flow, reached from the invite sheet and the profile's overflow menu.
+ * A pushed step of the chat flow, reached from the invite sheet.
  */
 @Composable
-internal fun ManageInvitesScreen(chatId: ChatId?) {
+internal fun ManageInvitesScreen(chatId: ChatId?, viewer: InviteAccessKey?) {
     val viewModel = hiltViewModel<ManageInvitesViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val flowNavigator = rememberFlowNavigator<ChatStep, Parcelable>()
     val navigator = LocalCodeNavigator.current
 
+    // Bound before the list loads, so a `DENIED` is recorded against the state it was refused under.
+    LaunchedEffect(viewModel, viewer) { viewModel.onViewer(viewer) }
     LaunchedEffect(chatId) { chatId?.let(viewModel::open) }
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                // Back to the profile that opened this.
-                ManageInvitesViewModel.Effect.LostAccess -> flowNavigator.back()
+                // Back to the profile that opened this, with any sheet this list has up.
+                ManageInvitesViewModel.Effect.LostAccess -> navigator.leaveManageInvites()
             }
         }
     }
@@ -100,7 +102,8 @@ internal fun ManageInvitesScreen(chatId: ChatId?) {
             ) { result ->
                 if (result !is NavResultOrCanceled.ReturnValue) return@navigateForResult
                 when (result.value) {
-                    InviteLinkAction.Share -> navigator.openInviteLinkShare(invite.invite.id.toHex())
+                    // The row's sheet can sit open while the permission goes.
+                    InviteLinkAction.Share -> if (viewModel.mayAct()) navigator.openInviteLinkShare(invite.invite.id.toHex())
                     InviteLinkAction.Revoke -> viewModel.confirmRevoke(invite)
                 }
             }
@@ -108,7 +111,7 @@ internal fun ManageInvitesScreen(chatId: ChatId?) {
         onNewLink = {
             // The settings sheet is a step of its own and closes on Create Link; this screen makes
             // the link and shows the creating state.
-            navigator.navigateForResult<NewInviteLinkChoice>(ChatStep.NewInviteLink) { result ->
+            if (viewModel.mayAct()) navigator.navigateForResult<NewInviteLinkChoice>(ChatStep.NewInviteLink) { result ->
                 if (result is NavResultOrCanceled.ReturnValue) viewModel.create(result.value.toSettings())
             }
         },
