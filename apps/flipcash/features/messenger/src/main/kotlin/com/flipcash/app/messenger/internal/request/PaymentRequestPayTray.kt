@@ -1,5 +1,6 @@
 package com.flipcash.app.messenger.internal.request
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.flipcash.app.tokens.CollectionFundingFormatter
 import com.flipcash.app.tokens.CollectionFundingLine
 import com.flipcash.app.tokens.CollectionFundingPlan
@@ -337,5 +338,17 @@ internal val PaymentRequestPayTrayPage.holdsTray: Boolean
 internal fun PaymentRequestPayTrayPage.announcement(payee: String, resources: ResourceHelper): String? = when (this) {
     PaymentRequestPayTrayPage.Finishing -> resources.getString(R.string.title_payTrayPaying, payee)
     PaymentRequestPayTrayPage.Paid -> resources.getString(R.string.announce_payTrayPaid)
+    else -> null
+}
+
+/**
+ * The haptic for the tray moving from [from] to [to]: the success tick as the ring lands on Paid
+ * (R19), the error buzz as the Retry page takes over (R21). Staying on a page, or leaving one, is
+ * silent, so a recomposition or a Retry that stays up never repeats it.
+ */
+internal fun payTrayHaptic(from: PaymentRequestPayTrayPage?, to: PaymentRequestPayTrayPage?): HapticFeedbackType? = when {
+    to == from -> null
+    to == PaymentRequestPayTrayPage.Paid -> HapticFeedbackType.Confirm
+    to is PaymentRequestPayTrayPage.Retry && from !is PaymentRequestPayTrayPage.Retry -> HapticFeedbackType.Reject
     else -> null
 }

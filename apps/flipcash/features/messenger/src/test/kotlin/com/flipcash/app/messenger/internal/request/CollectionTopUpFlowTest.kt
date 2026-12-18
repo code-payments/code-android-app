@@ -2094,6 +2094,98 @@ class CollectionTopUpFlowTest {
         assertEquals(0, paid)
     }
 
+    @Test
+    fun `a Dollars top-up's safe claim does not carry to a payment in another currency`() {
+        useMoonyCase()
+        holdsMoony = true
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        var calls = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            calls++
+            if (calls == 1) {
+                // The top-up landed, then the payment came up short; Dollars are plentiful after.
+                dollarsMicros = 10_000_000L
+                Result.failure(CollectionFundingError.Short(planIn(Token.usdf)))
+            } else {
+                Result.failure(SubmitIntentError.Denied(listOf("denied")))
+            }
+        }
+        val f = openTray()
+        f.pickCollectionCurrency(Mint.usdf)
+        f.onAddAndPay()
+        assertEquals(1, calls, "the Dollars landed and the first payment came up short")
+        assertNull(f.state.value.topUpSafe)
+
+        f.pickCollectionCurrency(MOONY.address)
+        f.tryAgain()
+
+        assertEquals(2, calls)
+        assertNull(f.state.value.topUpSafe, "a refusal in Moony says nothing about the Dollars")
+    }
+
+    @Test
+    fun `a swipe the tray blocks clears the retry page it was swiped from`() {
+        useCase("s8-short-over-min")
+        coEvery { payments.pay(any(), any(), any(), any()) } returns
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpSafe)
+
+        overLimit()
+        f.confirm()
+
+        assertNull(f.state.value.topUpSafe, "the Pay page shows the block, not a dead Retry swipe")
+        assertNull(f.state.value.topUpPending)
+        assertTrue(f.state.value.overLimit)
+    }
+
+    @Test
+    fun `the currency pill does nothing while the tray's payment is under way`() {
+        useMoonyCase()
+        holdsMoony = true
+        val submitted = CompletableDeferred<Unit>()
+        coEvery { payments.pay(any(), any(), any(), any()) } coAnswers {
+            submitted.await()
+            Result.success(Unit)
+        }
+        val f = openTray()
+        f.pickCollectionCurrency(Mint.usdf)
+        f.onAddAndPay()
+        assertTrue(f.state.value.progress.loading)
+        val before = f.token.value
+
+        f.pickCollectionCurrency(MOONY.address)
+
+        assertEquals(before, f.token.value)
+        submitted.complete(Unit)
+    }
+
+    @Test
+    fun `the tray holds its Paid page for 500 ms, not the second the sheets hold`() {
+        useCase("s3-sufficient-dollars")
+        val f = openTray()
+
+        f.confirm()
+        assertTrue(f.state.value.progress.success, "paid")
+        assertTrue(f.state.value.open)
+
+        val deadline = System.nanoTime() + 900_000_000L
+        while (f.state.value.open && System.nanoTime() < deadline) Thread.sleep(25)
+        assertFalse(f.state.value.open, "the tray closed within 900 ms of Paid")
+    }
+
+    @Test
+    fun `Deposit USDC from an Add Money page the balances now cover refreshes them instead of doing nothing`() {
+        useCase("s3-sufficient-dollars")
+        val f = openTray()
+
+        f.depositUsdcFromTray()
+
+        assertTrue(screens.isEmpty(), "no deposit screen opens")
+        coVerify { tokenCoordinator.update() }
+    }
+
     private companion object {
         const val FIXTURE = "../../shared/tokens/src/androidHostTest/resources/collection_funding.json"
         const val DOLLARS = "dollars"

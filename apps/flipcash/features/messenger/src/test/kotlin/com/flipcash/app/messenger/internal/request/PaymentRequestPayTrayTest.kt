@@ -4,6 +4,7 @@ import com.flipcash.app.tokens.CollectionFundingFormatter
 import com.flipcash.app.tokens.FundingBalance
 import com.flipcash.app.tokens.ResourceCollectionFundingStrings
 import com.flipcash.app.tokens.planCollectionFunding
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.ui.components.SwipeCommit
@@ -322,6 +323,17 @@ class PaymentRequestPayTrayTest {
         val ninety = Fiat(quarks = 90_000_000L, currencyCode = CurrencyCode.USD)
         assertEquals("$90.00", ninety.trayAmountText())
         assertEquals("$12.34", Fiat(quarks = 12_340_000L, currencyCode = CurrencyCode.USD).trayAmountText())
+    }
+
+    @Test
+    fun `the tray buzzes once on entering Paid or Retry and is silent otherwise`() {
+        val retry = PaymentRequestPayTrayPage.Retry("$5.00", DOLLARS)
+        assertEquals(HapticFeedbackType.Confirm, payTrayHaptic(PaymentRequestPayTrayPage.Finishing, PaymentRequestPayTrayPage.Paid))
+        assertEquals(HapticFeedbackType.Reject, payTrayHaptic(PaymentRequestPayTrayPage.Pay, retry))
+        assertNull(payTrayHaptic(PaymentRequestPayTrayPage.Paid, PaymentRequestPayTrayPage.Paid))
+        assertNull(payTrayHaptic(retry, retry), "a Retry that stays up does not buzz again")
+        assertNull(payTrayHaptic(retry, PaymentRequestPayTrayPage.Pay))
+        assertNull(payTrayHaptic(null, PaymentRequestPayTrayPage.Pay))
     }
 
     private companion object {

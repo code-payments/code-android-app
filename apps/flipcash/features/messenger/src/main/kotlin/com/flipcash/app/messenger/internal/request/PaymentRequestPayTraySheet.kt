@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -197,7 +198,9 @@ private fun PayTrayFrameSheet(
         isRunning = pay.finishing,
         topUpStillOnItsWay = pay.topUpPending,
         topUpSafe = pay.topUpSafe,
-        dollarsName = frame.funding?.dollarsName.orEmpty(),
+        // Dollars is the one balance a top-up lands in, so the Retry title still reads whole
+        // when the funding plan is gone.
+        dollarsName = frame.funding?.dollarsName ?: resources.getString(R.string.displayName_dollars),
     )
     val locked = shown?.holdsTray == true || pay.progress.loading
     val currentHolds by rememberUpdatedState(locked)
@@ -218,6 +221,15 @@ private fun PayTrayFrameSheet(
 
     val creator = frame.members[pay.creator]
     val payee = firstName(memberName(creator, resources.getString(R.string.title_unnamedUser)))
+
+    // The success haptic as the ring lands on Paid (R19), the failure haptic as the Retry page
+    // takes over (R21), as iOS fires them from the tray view on the same two pages.
+    val haptics = LocalHapticFeedback.current
+    var heard by remember { mutableStateOf<PaymentRequestPayTrayPage?>(null) }
+    LaunchedEffect(shown) {
+        payTrayHaptic(heard, shown)?.let(haptics::performHapticFeedback)
+        heard = shown
+    }
 
     // TalkBack hears "Paying Sam" as the ring starts, then "Paid. Payment sent."
     val view = LocalView.current

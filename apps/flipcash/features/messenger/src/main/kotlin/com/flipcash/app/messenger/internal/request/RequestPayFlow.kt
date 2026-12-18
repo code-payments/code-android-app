@@ -60,6 +60,7 @@ import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.util.resources.ResourceHelper
 import com.getcode.view.LoadingSuccessState
+import com.getcode.view.PaymentSuccessHoldDuration
 import com.getcode.view.holdPaymentSuccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -82,6 +83,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -137,7 +139,7 @@ internal class RequestPayFlow(
      * Pay Another Way on a DM request: the draft goes in that chat's composer. No chat is opened or
      * created, since the request already lives in the DM with the requester.
      */
-    private val composeDraft: (String) -> Unit = {},
+    private val composeDraft: (String) -> Unit,
     /** Resolves private group vs community for a group payment request's `Chat` analytics property. */
     private val chatKind: suspend (ChatId) -> ChatKind = { ChatKind.PRIVATE_GROUP },
     /**
@@ -597,8 +599,12 @@ internal class RequestPayFlow(
         val purpose = when (val offer = payments.collectionDepositOffer(pending.amount, token)) {
             is DepositOffer.Suggested -> offer.purpose
             is DepositOffer.Unavailable -> offer.purpose
-            // The balances cover it after all: the Pay page swipes instead.
-            is DepositOffer.Covered -> return
+            // The balances cover it after all, so the page on screen is stale: refresh them, and the
+            // plan moves the tray to the Pay page, which swipes. Never a tap that does nothing.
+            is DepositOffer.Covered -> {
+                scope.launch { tokenCoordinator.update() }
+                return
+            }
         }
         dismiss()
         openScreen(AppRoute.Transfers.DepositUsdc(purpose))
@@ -647,6 +653,9 @@ internal class RequestPayFlow(
         val tray = _state.value.tray
         // The token or the balance can change while the sheet is up; the modal shows over it.
         payBlock(pending.amount, token, funding)?.let { blocked ->
+            // A swipe that goes nowhere must still show it did: the Retry page and the pending
+            // page give way to the Pay page, where the block reads.
+            clearTrayNotices()
             if (blocked == PayBlock.OverSendLimit && trayOverLimit()) return
             present(blocked)
             return
@@ -705,6 +714,7 @@ internal class RequestPayFlow(
                 // Outside the caller's lock, so the hold doesn't keep another screen's Pay waiting.
                 scope.launch {
                     holdPaymentSuccess(
+                        hold = if (_state.value.tray) TRAY_PAID_HOLD else PaymentSuccessHoldDuration,
                         show = {
                             _state.update { it.copy(progress = LoadingSuccessState(success = true), finishing = false) }
                         },
@@ -729,7 +739,7 @@ internal class RequestPayFlow(
                 } else if (retries > 0 && cause.retriesAfterTopUp) {
                     retryAfterTopUp(pending, token, owner, retries, cause)
                 } else {
-                    afterFailedPayment(pending, cause)
+                    afterFailedPayment(pending, token, cause)
                 }
             }
     }
@@ -750,9 +760,9 @@ internal class RequestPayFlow(
         cause: Throwable,
     ) {
         delay(payRetryInterval)
-        val viewer = viewerId ?: return afterFailedPayment(pending, cause)
+        val viewer = viewerId ?: return afterFailedPayment(pending, token, cause)
         when (val found = payments.prepare(pending.request.id, viewer).getOrNull()) {
-            null -> afterFailedPayment(pending, cause)
+            null -> afterFailedPayment(pending, token, cause)
             is ShareToPay.Ready -> {
                 ready = found
                 _state.update { it.copy(amount = found.amount, creator = found.request.creator) }
@@ -784,6 +794,8 @@ internal class RequestPayFlow(
             if (!trayOverLimit()) present(PayBlock.OverSendLimit)
             return
         }
+        // A top-up landed earlier no longer vouches for this attempt.
+        clearLandedTopUp()
         _state.update { it.copy(progress = LoadingSuccessState(loading = true)) }
         launchDirectPayment {
             val token = token ?: this@RequestPayFlow.token.filterNotNull().first()
@@ -1235,7 +1247,12 @@ internal class RequestPayFlow(
      * the wallet's selected token and the last paid currency stay as they were.
      */
     fun pickCollectionCurrency(mint: Mint) {
-        if (!_state.value.funding) return
+        val now = _state.value
+        // Not while a top-up or the payment is under way: the page stays live behind the ring, and
+        // a pick would replan the currency that is being paid. A pick also retires the last top-up's
+        // "safe in your Dollars" claim, which names Dollars only.
+        if (!now.funding || !now.progress.isIdle || now.finishing) return
+        clearLandedTopUp()
         collectionPick.value = mint
     }
 
@@ -1251,7 +1268,7 @@ internal class RequestPayFlow(
      * The sheet stays up for the retry, even on a payment the Request screen's top-up started: it
      * is no longer [State.direct], so a stop from this sheet leaves it up.
      */
-    private suspend fun afterFailedPayment(pending: ShareToPay.Ready, cause: Throwable) {
+    private suspend fun afterFailedPayment(pending: ShareToPay.Ready, token: Token, cause: Throwable) {
         analytics.track(sentCash(AnalyticsState.FAILURE, pending, cause.analytics))
         paymentRequestPaid(AnalyticsState.FAILURE, pending, resolveChatKind(pending.request), cause.analytics)
             ?.let(analytics::track)
@@ -1267,7 +1284,11 @@ internal class RequestPayFlow(
             }
             return
         }
-        val safe = landedTopUp?.takeIf { _state.value.tray && !landedTopUpMayBeSpent && cause.isRefusal }
+        // "Safe in your Dollars" holds only for a payment made in Dollars: another currency's payment
+        // may have spent from elsewhere.
+        val safe = landedTopUp?.takeIf {
+            _state.value.tray && !landedTopUpMayBeSpent && cause.isRefusal && token.address == Mint.usdf
+        }
         clearLandedTopUp()
         if (!showRefetched(payments.prepare(pending.request.id, viewer).getOrNull())) return
         // The retry page takes the place of the failure's alert (R21).
@@ -1562,6 +1583,9 @@ private val Throwable.isRefusal: Boolean
 
 /** How many more times a payment that failed after a top-up landed is sent before the sheet asks for a swipe. */
 internal const val PAY_RETRIES_AFTER_TOP_UP = 3
+
+/** How long the tray's Paid page holds before it closes into the ticket (R19); iOS holds 500 ms. */
+internal val TRAY_PAID_HOLD = 500.milliseconds
 
 /**
  * Whether a payment that failed after a top-up is worth sending again unasked. Not one the server

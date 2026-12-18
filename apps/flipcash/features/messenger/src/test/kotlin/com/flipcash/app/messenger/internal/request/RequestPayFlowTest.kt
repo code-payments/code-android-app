@@ -148,6 +148,7 @@ class RequestPayFlowTest {
         onNothingToPay = { nothingToPay++ },
         onPaid = { paid++ },
         chatKind = chatKind,
+        composeDraft = {},
     ).also { f -> flowScope.launch { f.token.collect {} } }
 
     @Test
