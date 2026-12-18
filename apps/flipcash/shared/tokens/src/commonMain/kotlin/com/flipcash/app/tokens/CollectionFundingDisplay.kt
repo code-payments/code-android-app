@@ -63,6 +63,10 @@ class CollectionFundingFormatter(
     /** [micros] rounded half-up to the minor unit: "$9.51" for 9_505_000. */
     fun amount(micros: Long): String = minorUnits(roundedMinorUnits(micros, minorDigits))
 
+    /** [micros] rounded up to the minor unit, so a shortfall never reads less than is missing. */
+    fun amountRoundedUp(micros: Long): String =
+        minorUnits(ceilDiv(micros.coerceAtLeast(0), minorUnitMicros(minorDigits)))
+
     /** The modal's fee line, without the info affordance after it, or null when there is none. */
     fun modalFee(feeMicros: Long, conversion: Boolean): String? =
         when (conversionFeeKind(feeMicros, conversion, minorDigits)) {
