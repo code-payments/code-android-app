@@ -285,17 +285,18 @@ class CollectionPaymentDetailsTest {
      */
     private fun assertDrawsShort(name: String) {
         val display = case(name).getJSONObject("display")
+        val (shortBy, addButton) = SHEET_SHORT_COPY.getValue(name)
         val ui = ui(case(name))
-        assertEquals(display.getString("short_by"), ui.short?.shortBy)
-        assertEquals(display.getString("add_button"), ui.short?.addButton)
+        assertEquals(shortBy, ui.short?.shortBy)
+        assertEquals(addButton, ui.short?.addButton)
         assertEquals(display.optString("modal_fee").takeIf { !display.isNull("modal_fee") }, ui.modalFee)
 
         var taps = 0
         showSheet(ui, onAddAndPay = { taps++ })
-        composeTestRule.onNodeWithText(display.getString("short_by")).assertExists()
+        composeTestRule.onNodeWithText(shortBy).assertExists()
         composeTestRule.onNodeWithText(FOOTNOTE).assertExists()
         composeTestRule.onNodeWithTag("request_pay_add").assertExists()
-        composeTestRule.onNodeWithText(display.getString("add_button")).performClick()
+        composeTestRule.onNodeWithText(addButton).performClick()
         composeTestRule.waitForIdle()
         assertEquals(1, taps)
         if (ui.modalFee == null) {
@@ -358,7 +359,7 @@ class CollectionPaymentDetailsTest {
         composeTestRule.onNodeWithTag(PAYMENT_DETAILS_SHEET_TAG).assertDoesNotExist()
 
         // On the line's text, not the ⓘ: the whole line takes the tap.
-        composeTestRule.onNodeWithText(display.getString("short_by")).performClick()
+        composeTestRule.onNodeWithText(SHEET_SHORT_COPY.getValue("s7-short-under-min").first).performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag(PAYMENT_DETAILS_SHEET_TAG).assertExists()
@@ -789,5 +790,18 @@ class CollectionPaymentDetailsTest {
     private companion object {
         const val FIXTURE = "../../shared/tokens/src/androidHostTest/resources/collection_funding.json"
         const val FOOTNOTE = "The minimum you can add with Google Pay is $5."
+
+        /**
+         * The pay sheet's short line and button for the short cases, as the fixture drew them before
+         * the Pay tray redesign replaced `add_button` with the funding line and lowercased "short".
+         * The sheet still draws this copy until the Pay tray replaces it, and this test goes with it.
+         */
+        val SHEET_SHORT_COPY = mapOf(
+            "s1-no-balance" to ("You’re $10.00 Short" to "Add $10.00 and Pay $10.00"),
+            "s2-min-top-up" to ("You’re $2.00 Short" to "Add $5.00 and Pay $2.00"),
+            "s4-add-then-pay" to ("You’re $4.00 Short" to "Add $5.00 and Pay $10.00"),
+            "s7-short-under-min" to ("You’re $2.04 Short" to "Add $5.00 and Pay $11.00"),
+            "s8-short-over-min" to ("You’re $12.04 Short" to "Add $12.04 and Pay $21.00"),
+        )
     }
 }

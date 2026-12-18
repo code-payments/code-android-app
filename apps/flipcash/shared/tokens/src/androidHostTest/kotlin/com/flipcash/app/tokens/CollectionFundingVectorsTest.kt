@@ -113,8 +113,17 @@ class CollectionFundingVectorsTest {
             val currencyNames = balances.associate { it.string("id") to it.string("name") } + (DOLLARS to "Dollars")
             val display = formatter.display(plan, input.long("amount_micros")) { currencyNames[it] ?: it }
             val want = case.obj("display")
-            failures.check(name, "short_by", want.stringOrNull("short_by"), display.shortBy)
-            failures.check(name, "add_button", want.stringOrNull("add_button"), display.addButton)
+            // `short_by`, `funding_line`, `funding_spoken` and `short_spoken` are the Pay tray's
+            // [CollectionFundingLine], asserted once the funding display slice builds it. Until then
+            // the keys are read, so a fixture without them fails, and their shape is checked.
+            val fundingLine = want.array("funding_line").map { it.jsonPrimitive.content }
+            failures.check(name, "funding_line has at most two lines", true, fundingLine.size <= 2)
+            want.string("funding_spoken")
+            want.getValue("short_spoken").jsonPrimitive.contentOrNull
+            want.getValue("short_by").jsonPrimitive.contentOrNull
+            val slot = CollectionFundingSlot.fromWire(want.string("slot"))
+            failures.check(name, "slot", slot, formatter.fundingLine(plan, emptyList(), input.long("min_top_up_micros")) { it }.slot)
+            failures.check(name, "pay_button iff a top-up", plan.topUpMicros > 0, slot == CollectionFundingSlot.PayButton)
             failures.check(name, "top_up", want.stringOrNull("top_up"), display.topUp)
             failures.check(name, "modal_fee", want.stringOrNull("modal_fee"), display.modalFee)
             val details = want.obj("details")

@@ -127,6 +127,27 @@ class CollectionFundingFormatter(
     private fun minorUnits(units: Long): String =
         Fiat(quarks = units * minorUnitMicros(minorDigits), currencyCode = currency)
             .formatted(Fiat.FormattingRule.Length(minorDigits))
+
+    /**
+     * The funding line for [plan], over the [balances] the planner read, with the minimum top-up the
+     * rail allows and each balance's name from [nameOf].
+     *
+     * Stub: returns no lines, and only the slot. The funding display slice builds the sentences from
+     * the [CollectionFundingStrings] funding-line members.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun fundingLine(
+        plan: CollectionFundingPlan,
+        balances: List<FundingBalance>,
+        minimumTopUpMicros: Long,
+        nameOf: (String) -> String,
+    ): CollectionFundingLine = CollectionFundingLine(
+        lines = emptyList(),
+        slot = if (plan.topUpMicros > 0) CollectionFundingSlot.PayButton else CollectionFundingSlot.SwipeToPay,
+        shortBy = null,
+        spoken = "",
+        shortSpoken = null,
+    )
 }
 
 /**
@@ -163,6 +184,82 @@ interface CollectionFundingStrings {
 
     /** "$5.00 from Google Pay". */
     fun fromTopUp(amount: String, source: String): String
+
+    // The Pay tray's funding line (vectors' `display.funding_line`). A fee reaches these as
+    // [feeUnderMinor] / [feeApprox] / plain amount text, as the details' fee lines take it.
+
+    /** "no fee", after one balance. */
+    val noFee: String
+
+    /** "~$0.51 fee", from the fee text. */
+    fun fee(fee: String): String
+
+    /** "no fees", after several balances. */
+    val noFees: String
+
+    /** "~$0.03 in fees", from the summed fee text. */
+    fun inFees(fees: String): String
+
+    /** "Uses $7.90 of your Jeffy (~$0.08 fee)", from the amount sold, the name and the fee part. */
+    fun usesOf(amount: String, name: String, fee: String): String
+
+    /** "Uses all your Jeffy (~$0.04 fee)", from the name and the fee part. */
+    fun usesAll(name: String, fee: String): String
+
+    /** "Uses 2 other balances (~$0.03 in fees)", from the count and the fees part. */
+    fun usesOtherBalances(count: Int, fees: String): String
+
+    /** "Google Pay adds $7.90", from the rail's name and the top-up. */
+    fun railAdds(rail: String, amount: String): String
+
+    /** "Google Pay adds $5.00, the minimum", from the rail's name and the top-up. */
+    fun railAddsMinimum(rail: String, amount: String): String
+
+    // The same line for the screen reader (`display.funding_spoken`), and the short note
+    // (`display.short_spoken`). US dollar amounts reach these spelled out by [spokenDollars] and
+    // [spokenCents]; any other currency as shown.
+
+    /** "7 dollars", "1 dollar". */
+    fun spokenDollars(count: Long): String
+
+    /** "90 cents", "1 cent". */
+    fun spokenCents(count: Long): String
+
+    /** "about 2 cents", for a rounded fee. */
+    fun spokenAbout(amount: String): String
+
+    /** "less than 1 cent", for a fee under half the minor unit. */
+    fun spokenLessThan(amount: String): String
+
+    /** "no fee", after one balance. */
+    val spokenNoFee: String
+
+    /** "fee of about 2 cents", from the spoken fee. */
+    fun spokenFee(fee: String): String
+
+    /** "no fees", after several balances. */
+    val spokenNoFees: String
+
+    /** "about 3 cents in fees", from the spoken summed fee. */
+    fun spokenInFees(fees: String): String
+
+    /** "Uses 2 dollars 53 cents of your Jeffy, fee of about 3 cents." */
+    fun spokenUsesOf(amount: String, name: String, fee: String): String
+
+    /** "Uses all your Jeffy, fee of 2 cents." */
+    fun spokenUsesAll(name: String, fee: String): String
+
+    /** "Uses 2 other balances, about 3 cents in fees." */
+    fun spokenUsesOtherBalances(count: Int, fees: String): String
+
+    /** "Google Pay adds 7 dollars 90 cents." */
+    fun spokenRailAdds(rail: String, amount: String): String
+
+    /** "Google Pay adds 5 dollars, the minimum." */
+    fun spokenRailAddsMinimum(rail: String, amount: String): String
+
+    /** "You’re 7 dollars 90 cents short.", from the spoken shortfall rounded up. */
+    fun spokenShortBy(shortfall: String): String
 }
 
 /**
