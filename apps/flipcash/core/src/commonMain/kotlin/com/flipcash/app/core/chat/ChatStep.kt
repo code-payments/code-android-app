@@ -350,6 +350,18 @@ sealed interface ChatStep : FlowStep, Parcelable {
     ) : ChatStep, Sheet, FullscreenSheet
 
     /**
+     * The request creation tray: Request Amount, then What's It For? in a group, then New Request
+     * with its swipe. A tip DM ([counterpartName] set) skips the title. Opened from the chat's
+     * request button; the Split flow stays on [RequestMoney].
+     */
+    @Parcelize
+    @Serializable
+    data class RequestCreate(
+        val chatId: ChatId,
+        val counterpartName: String? = null,
+    ) : ChatStep, Sheet, com.getcode.navigation.TraySheet
+
+    /**
      * Frames 09, 11, 24 and 35 — one payment request in [chatId]. [requestId] is the request's id
      * in base58, so the step stays a plain parcelable. A full sheet like [RequestMoney], closed
      * only from its app bar; `ChatFlowScreen` turns the drag-to-dismiss off. [pay] opens it

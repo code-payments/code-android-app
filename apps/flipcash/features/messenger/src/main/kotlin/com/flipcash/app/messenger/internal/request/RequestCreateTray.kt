@@ -1,0 +1,310 @@
+package com.flipcash.app.messenger.internal.request
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flipcash.analytics.ChatKind
+import com.flipcash.features.messenger.R
+import com.flipcash.services.models.chat.ChatId
+import com.flipcash.shared.amountentry.AmountEntryTrayContent
+import com.flipcash.shared.chat.ui.ChatStyle
+import com.flipcash.shared.chat.ui.request.PaymentRequestTicket
+import com.flipcash.shared.chat.ui.request.PaymentRequestTicketCard
+import com.getcode.opencode.model.core.ID
+import com.getcode.opencode.model.financial.Fiat
+import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.SwipeControlFailure
+import com.getcode.ui.components.tray.TrayAction
+import com.getcode.ui.components.tray.TrayPage
+import com.getcode.ui.components.tray.TrayStack
+import com.getcode.ui.components.tray.rememberTrayFlow
+
+/** The creation tray's pages: a tip DM skips [Title]. */
+internal enum class RequestCreateStep {
+    Amount,
+    Title,
+    Review;
+
+    fun next(asksForTitle: Boolean): RequestCreateStep? = when (this) {
+        Amount -> if (asksForTitle) Title else Review
+        Title -> Review
+        Review -> null
+    }
+}
+
+/**
+ * The request creation tray (iOS `PaymentRequestCreateTray`): Request Amount, What's It For? in a
+ * private group, then New Request with the draft ticket and Swipe to Request. One Create per
+ * completed swipe; a failure returns the thumb and shows its copy under the ticket, keeping every
+ * field. The swipe's check, then [onClose], is the only way out after a send.
+ */
+@Composable
+internal fun RequestCreateTray(
+    chatId: ChatId,
+    counterpartName: String?,
+    chatKind: ChatKind,
+    onRetryRequestMessage: ((ChatId, ID, String) -> Unit)?,
+    onClose: () -> Unit,
+) {
+    val viewModel = hiltViewModel<RequestMoneyViewModel>()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(chatId) {
+        viewModel.open(
+            chatId = chatId,
+            collections = true,
+            counterpartName = counterpartName,
+            chatKind = chatKind,
+            onRetryMessage = onRetryRequestMessage,
+        )
+    }
+    val config by viewModel.amountDelegate.config.collectAsStateWithLifecycle()
+    val keypad by viewModel.amountDelegate.state.collectAsStateWithLifecycle()
+    val amount = remember(keypad.enteredAmount, keypad.currency) { viewModel.enteredAmount() }
+    val asksForTitle = state.asksForTitle
+
+    val flow = rememberTrayFlow(root = RequestCreateStep.Amount)
+    val keyboard = LocalSoftwareKeyboardController.current
+    var error by remember { mutableStateOf<RequestMoneyViewModel.ErrorCopy?>(null) }
+    // Leaving the review page clears its error, as on iOS.
+    LaunchedEffect(flow.current) { if (flow.current != RequestCreateStep.Review) error = null }
+
+    fun advance(from: RequestCreateStep) {
+        val next = from.next(asksForTitle) ?: return
+        if (next == RequestCreateStep.Review) {
+            if (!viewModel.reviewCollection()) return
+            keyboard?.hide()
+        }
+        flow.push(next)
+    }
+
+    val nextLabel = stringResource(R.string.action_next)
+    val swipeLabel = stringResource(R.string.action_swipeToRequest)
+    val amountTitle = stringResource(R.string.title_requestAmount)
+    val titleTitle = stringResource(R.string.title_whatsItFor)
+    val reviewTitle = stringResource(R.string.title_newRequest)
+
+    TrayStack(
+        flow = flow,
+        onClose = onClose,
+        headerTitle = { step ->
+            when (step) {
+                RequestCreateStep.Amount -> amountTitle
+                RequestCreateStep.Title -> titleTitle
+                RequestCreateStep.Review -> reviewTitle
+            }
+        },
+        actions = { step ->
+            when (step) {
+                RequestCreateStep.Amount -> listOf(
+                    TrayAction(title = nextLabel, enabled = config.canConfirm, testTag = RequestCreateNextTag) {
+                        advance(step)
+                    },
+                )
+                RequestCreateStep.Title -> listOf(
+                    TrayAction(title = nextLabel, enabled = state.canContinueFromTitle, testTag = RequestCreateNextTag) {
+                        advance(step)
+                    },
+                )
+                RequestCreateStep.Review -> listOf(
+                    TrayAction.swipe(
+                        title = swipeLabel,
+                        enabled = amount != null && state.canContinueFromTitle,
+                        testTag = RequestCreateSwipeTag,
+                        action = {
+                            error = null
+                            when (val outcome = viewModel.sendFromTray()) {
+                                RequestMoneyViewModel.CreateOutcome.Sent -> Unit
+                                is RequestMoneyViewModel.CreateOutcome.Failed -> {
+                                    error = outcome.copy
+                                    throw SwipeControlFailure()
+                                }
+                                // Nothing went out: the thumb returns without a cross.
+                                RequestMoneyViewModel.CreateOutcome.Skipped -> throw IllegalStateException("request not sent")
+                            }
+                        },
+                        completion = { flow.finish(onClose) },
+                    ),
+                )
+            }
+        },
+    ) { step ->
+        when (step) {
+            RequestCreateStep.Amount -> TrayPage(title = null) {
+                AmountEntryTrayContent(
+                    controller = viewModel.amountDelegate,
+                    caption = if (asksForTitle) stringResource(R.string.label_perPerson) else null,
+                )
+            }
+            RequestCreateStep.Title -> TrayPage(title = null) {
+                RequestTitleCard(
+                    amount = amount,
+                    title = state.collectionTitle,
+                    onTitleChange = viewModel::collectionTitleChanged,
+                    onDone = { if (state.canContinueFromTitle) advance(step) },
+                )
+            }
+            RequestCreateStep.Review -> TrayPage(title = null) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val draft = state.collection
+                    if (draft != null) {
+                        PaymentRequestTicketCard(
+                            ticket = draftTicket(draft.amount, draft.title, dm = counterpartName != null),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    error?.let { RequestCreateError(it) }
+                }
+            }
+        }
+    }
+}
+
+/** The ticket's top half with the title typed into it (iOS `PaymentRequestTitleCard`). */
+@Composable
+private fun RequestTitleCard(
+    amount: Fiat?,
+    title: String,
+    onTitleChange: (String) -> Unit,
+    onDone: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val titleStyle = CodeTheme.typography.textLarge.copy(
+        fontSize = 17.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = CodeTheme.colors.textMain,
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CodeTheme.colors.chat.cardFill, ChatStyle.cardShape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.label_paymentRequest_card),
+            style = CodeTheme.typography.textSmall,
+            color = CodeTheme.colors.textSecondary,
+        )
+        Text(
+            text = amount?.let { stringResource(R.string.label_requestEachAmount, it.ticketAmount()) }.orEmpty(),
+            style = CodeTheme.typography.displaySmall,
+            color = CodeTheme.colors.textMain,
+        )
+        val placeholder = stringResource(R.string.title_whatsItFor)
+        BasicTextField(
+            value = title,
+            onValueChange = { onTitleChange(cappedTitle(it)) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focus)
+                .testTag(RequestCreateTitleFieldTag),
+            textStyle = titleStyle,
+            cursorBrush = SolidColor(CodeTheme.colors.textMain),
+            minLines = 1,
+            maxLines = 2,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { onDone() }),
+            decorationBox = { field ->
+                Box {
+                    if (title.isEmpty()) {
+                        Text(text = placeholder, style = titleStyle, color = CodeTheme.colors.textSecondary)
+                    }
+                    field()
+                }
+            },
+        )
+    }
+}
+
+/** A failed send's copy under the ticket, in place of the alert the full-screen flow shows. */
+@Composable
+private fun RequestCreateError(copy: RequestMoneyViewModel.ErrorCopy) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(RequestCreateErrorTag)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Text(text = copy.title, style = CodeTheme.typography.textMedium, color = CodeTheme.colors.textError)
+        Spacer(Modifier.height(2.dp))
+        Text(text = copy.message, style = CodeTheme.typography.textSmall, color = CodeTheme.colors.textError)
+    }
+}
+
+/** The draft the review page shows: nobody has paid, and a group's collection holds nothing yet. */
+@Composable
+private fun draftTicket(amount: Fiat, title: String?, dm: Boolean): PaymentRequestTicket =
+    if (dm) {
+        PaymentRequestTicket(
+            audience = PaymentRequestTicket.Audience.Dm,
+            headline = PaymentRequestTicket.Headline.Amount(amount.ticketAmount()),
+            title = null,
+            from = stringResource(R.string.label_requestTicket_fromYou),
+            status = PaymentRequestTicket.Status.Dm(isPaid = false),
+            action = PaymentRequestTicket.Action.None,
+        )
+    } else {
+        PaymentRequestTicket(
+            audience = PaymentRequestTicket.Audience.Group,
+            headline = PaymentRequestTicket.Headline.Amount(
+                stringResource(R.string.label_requestEachAmount, amount.ticketAmount()),
+            ),
+            title = title,
+            from = stringResource(R.string.label_requestTicket_fromGroupYou),
+            status = PaymentRequestTicket.Status.Group(paidCount = 0, paidPayers = emptyList()),
+            action = PaymentRequestTicket.Action.Collected(
+                total = Fiat(quarks = 0, currencyCode = amount.currencyCode).ticketAmount(),
+            ),
+        )
+    }
+
+/** Two decimals always, as the ticket in the chat reads. */
+private fun Fiat.ticketAmount(): String = formatted(Fiat.FormattingRule.None)
+
+/** No line breaks, and at most [RequestMoneyViewModel.MAX_TITLE] scalars, as on iOS. */
+internal fun cappedTitle(input: String): String {
+    val flat = input.replace("\r", "").replace("\n", "")
+    val scalars = flat.codePointCount(0, flat.length)
+    if (scalars <= RequestMoneyViewModel.MAX_TITLE) return flat
+    return flat.substring(0, flat.offsetByCodePoints(0, RequestMoneyViewModel.MAX_TITLE))
+}
+
+internal const val RequestCreateNextTag = "request_create_next"
+internal const val RequestCreateSwipeTag = "request_create_swipe"
+internal const val RequestCreateTitleFieldTag = "request_create_title"
+internal const val RequestCreateErrorTag = "request_create_error"

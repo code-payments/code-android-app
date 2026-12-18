@@ -37,6 +37,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -475,10 +476,12 @@ class RequestMoneyCollectionTest {
         return vm
     }
 
-    private fun assertNetworkAlertShown() {
+    // A failure on this device (no title, no seal) is not a network failure, so it shows the
+    // generic error as iOS does, not the no-internet alert.
+    private fun assertGenericErrorShown() {
         val shown = BottomBarManager.messages.value.single()
-        assertEquals("string ${com.flipcash.core.R.string.error_title_noInternet}", shown.title)
-        assertEquals("string ${com.flipcash.core.R.string.error_description_noInternet}", shown.subtitle)
+        assertEquals("string ${com.flipcash.core.R.string.error_title_generic}", shown.title)
+        assertEquals("string ${com.flipcash.core.R.string.error_description_generic}", shown.subtitle)
     }
 
     private fun assertNothingSent() {
@@ -531,7 +534,7 @@ class RequestMoneyCollectionTest {
     }
 
     @Test
-    fun `a group collection with no usable title fails before create, never sends plaintext and is not Sent`() {
+    fun `a group collection with no usable title fails before create with the generic error, never sends plaintext and is not Sent`() {
         listOf("", "   \n", "a".repeat(101)).forEach { title ->
             io.mockk.clearMocks(requests, chatCoordinator, answers = false, recordedCalls = true)
             sealCalls.clear()
@@ -545,12 +548,12 @@ class RequestMoneyCollectionTest {
             assertEquals(emptyList(), sealCalls)
             assertFalse(vm.state.value.sendProgress.success)
             assertFalse(vm.state.value.sendProgress.loading)
-            assertNetworkAlertShown()
+            assertGenericErrorShown()
         }
     }
 
     @Test
-    fun `a seal that fails sends nothing and is not Sent, and the next send seals again`() {
+    fun `a seal that fails sends nothing, shows the generic error and is not Sent, and the next send seals again`() {
         coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } returns
             Result.failure(java.io.IOException("key unavailable"))
         val vm = groupVm()
@@ -561,7 +564,7 @@ class RequestMoneyCollectionTest {
         assertNothingSent()
         assertFalse(vm.state.value.sendProgress.success)
         assertFalse(vm.state.value.sendProgress.loading)
-        assertNetworkAlertShown()
+        assertGenericErrorShown()
         assertEquals(null, vm.state.value.collection?.sealed)
 
         coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } answers {
@@ -645,7 +648,7 @@ class RequestMoneyCollectionTest {
     }
 
     @Test
-    fun `a title edited while the seal is in flight is not stored under the new key, and nothing is created for the old one`() {
+    fun `a title or amount edited while the seal is in flight is ignored, and the send goes out as confirmed`() {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } coAnswers {
             sealCalls += SealCall(arg(0), arg(1), arg(2), arg(3))
@@ -654,31 +657,25 @@ class RequestMoneyCollectionTest {
         }
         val vm = groupVm()
         vm.enter(10)
+        val confirmed = vm.state.value.collection!!
         vm.send()
         assertEquals(true, vm.state.value.sendProgress.loading)
 
         // The creator edits the title and presses Next again while the first seal is still pending.
         vm.collectionTitleChanged("Lunch")
-        vm.enter(10)
-        val rekeyed = vm.state.value.collection!!
+        vm.enter(20)
+        assertEquals("Dinner", vm.state.value.collectionTitle)
+        assertContentEquals(confirmed.idempotencyKey.bytes, vm.state.value.collection!!.idempotencyKey.bytes)
         gate.complete(Unit)
 
-        assertNothingSent()
-        assertEquals(null, vm.state.value.collection?.sealed)
-        assertContentEquals(rekeyed.idempotencyKey.bytes, vm.state.value.collection!!.idempotencyKey.bytes)
-        assertFalse(vm.state.value.sendProgress.loading)
-        assertFalse(vm.state.value.sendProgress.success)
-
-        // Sending the new draft seals and sends the new title, under the new key.
-        vm.send()
-
-        assertEquals("Lunch", sent.single().sealedTitle())
-        assertContentEquals(rekeyed.idempotencyKey.bytes, keys.single().bytes)
-        assertEquals(listOf("Dinner", "Lunch"), sealCalls.map { it.title })
+        assertEquals("Dinner", sent.single().sealedTitle())
+        assertEquals(ten, sent.single().let { (it as NewCollectionRequest).amount })
+        assertContentEquals(confirmed.idempotencyKey.bytes, keys.single().bytes)
+        assertEquals(listOf("Dinner"), sealCalls.map { it.title })
     }
 
     @Test
-    fun `a request created while the draft was re-keyed does not become the new draft's created id`() {
+    fun `an edit while Create is in flight is ignored, so the created id lands on the draft it was for`() {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         coEvery { requests.create(capture(sent), capture(keys)) } coAnswers {
             gate.await()
@@ -692,8 +689,7 @@ class RequestMoneyCollectionTest {
         vm.enter(10)
         gate.complete(Unit)
 
-        assertEquals(null, vm.state.value.collection?.createdRequestId)
-        // The first request is live whatever happened to the draft, so its message still goes out.
+        assertEquals(createdId, vm.state.value.collection?.createdRequestId)
         coVerify(exactly = 1) { chatCoordinator.sendPaymentRequest(chatId, createdId) }
     }
 
@@ -745,5 +741,157 @@ class RequestMoneyCollectionTest {
         assertEquals(listOf<NewPaymentRequest>(NewDmCollectionRequest(chatId, ten)), sent)
         assertEquals(emptyList(), sealCalls)
         assertEquals(null, vm.state.value.collection?.title)
+    }
+
+    // The creation tray: the keypad and title field feed the swipe directly, with no confirm sheet.
+
+    private fun RequestMoneyViewModel.key(amount: Int) {
+        amountDelegate.reset()
+        amount.toString().forEach { amountDelegate.onNumber(it.digitToInt()) }
+    }
+
+    @Test
+    fun `the tray sends the title as it stands at the swipe, under a new key when it changed after review`() = kotlinx.coroutines.test.runTest {
+        val vm = groupVm("Dinner")
+        vm.key(10)
+        assertEquals(true, vm.reviewCollection())
+        val reviewed = vm.state.value.collection!!.idempotencyKey
+
+        vm.collectionTitleChanged("Lunch")
+        val outcome = vm.sendFromTray()
+
+        assertEquals(RequestMoneyViewModel.CreateOutcome.Sent, outcome)
+        assertEquals(listOf("Lunch"), sent.map { it.sealedTitle() })
+        assertEquals(listOf("Lunch"), sealCalls.map { it.title })
+        assertFalse(reviewed.bytes.contentEquals(keys.single().bytes))
+        coVerify(exactly = 1) { chatCoordinator.sendPaymentRequest(chatId, createdId) }
+    }
+
+    @Test
+    fun `a tray retry with nothing changed keeps the key and the seal`() = kotlinx.coroutines.test.runTest {
+        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.failure(IllegalStateException("offline"))
+        val vm = groupVm()
+        vm.key(10)
+
+        vm.sendFromTray()
+        vm.sendFromTray()
+
+        assertEquals(2, sent.size)
+        assertEquals(1, sealCalls.size)
+        assertEquals(1, keys.map { it.bytes.toList() }.distinct().size)
+    }
+
+    @Test
+    fun `edits while a tray send is in flight are ignored, and a second swipe does not send twice`() = kotlinx.coroutines.test.runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } coAnswers {
+            sealCalls += SealCall(arg(0), arg(1), arg(2), arg(3))
+            gate.await()
+            Result.success(sealed(arg(2), nonce = ++nonceCounter))
+        }
+        val vm = groupVm("Dinner")
+        vm.key(10)
+
+        val first = backgroundScope.async(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { vm.sendFromTray() }
+        assertEquals(true, vm.state.value.sendProgress.loading)
+        vm.collectionTitleChanged("Lunch")
+        vm.amountEntered()
+        assertFalse(vm.reviewCollection())
+        assertEquals(RequestMoneyViewModel.CreateOutcome.Skipped, vm.sendFromTray())
+        gate.complete(Unit)
+
+        assertEquals(RequestMoneyViewModel.CreateOutcome.Sent, first.await())
+        assertEquals("Dinner", vm.state.value.collectionTitle)
+        assertEquals(RequestMoneyViewModel.Sheet.None, vm.state.value.sheet)
+        assertEquals(listOf("Dinner"), sent.map { it.sealedTitle() })
+        assertEquals(1, sealCalls.size)
+    }
+
+    @Test
+    fun `a tray seal failure comes back as generic copy with no alert, keeping the amount and title`() = kotlinx.coroutines.test.runTest {
+        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } returns
+            Result.failure(java.io.IOException("key unavailable"))
+        val vm = groupVm("Dinner")
+        vm.key(10)
+
+        val outcome = vm.sendFromTray()
+
+        assertEquals(
+            RequestMoneyViewModel.CreateOutcome.Failed(
+                RequestMoneyViewModel.ErrorCopy(
+                    "string ${com.flipcash.core.R.string.error_title_generic}",
+                    "string ${com.flipcash.core.R.string.error_description_generic}",
+                ),
+            ),
+            outcome,
+        )
+        assertNothingSent()
+        assertEquals(emptyList(), BottomBarManager.messages.value)
+        assertFalse(vm.state.value.sendProgress.loading)
+        assertEquals("Dinner", vm.state.value.collectionTitle)
+        assertEquals(ten, vm.enteredAmount())
+    }
+
+    @Test
+    fun `a tray network failure comes back as the no-internet copy with no alert`() = kotlinx.coroutines.test.runTest {
+        coEvery { requests.create(any(), any()) } returns Result.failure(IllegalStateException("offline"))
+        val vm = groupVm()
+        vm.key(10)
+
+        val outcome = vm.sendFromTray()
+
+        assertEquals(
+            RequestMoneyViewModel.CreateOutcome.Failed(
+                RequestMoneyViewModel.ErrorCopy(
+                    "string ${com.flipcash.core.R.string.error_title_noInternet}",
+                    "string ${com.flipcash.core.R.string.error_description_noInternet}",
+                ),
+            ),
+            outcome,
+        )
+        assertEquals(emptyList(), BottomBarManager.messages.value)
+        coVerify(exactly = 0) { chatCoordinator.sendPaymentRequest(any(), any()) }
+    }
+
+    @Test
+    fun `the tray sends nothing at zero or with a blank group title`() = kotlinx.coroutines.test.runTest {
+        val vm = groupVm("   ")
+        vm.key(10)
+        assertEquals(RequestMoneyViewModel.CreateOutcome.Skipped, vm.sendFromTray())
+
+        vm.collectionTitleChanged("Dinner")
+        vm.amountDelegate.reset()
+        assertEquals(RequestMoneyViewModel.CreateOutcome.Skipped, vm.sendFromTray())
+
+        assertNothingSent()
+        assertEquals(emptyList(), sealCalls)
+    }
+
+    @Test
+    fun `a tip DM tray send creates the dm arm with no text`() = kotlinx.coroutines.test.runTest {
+        val vm = viewModel()
+        vm.open(chatId, counterpartName = "Sam")
+        vm.key(10)
+
+        assertEquals(RequestMoneyViewModel.CreateOutcome.Sent, vm.sendFromTray())
+
+        assertEquals(listOf<NewPaymentRequest>(NewDmCollectionRequest(chatId, ten)), sent)
+        assertEquals(emptyList(), sealCalls)
+    }
+
+    @Test
+    fun `the tray steps are Amount, Title, Review for a group and Amount, Review for a tip DM`() {
+        assertEquals(RequestCreateStep.Title, RequestCreateStep.Amount.next(asksForTitle = true))
+        assertEquals(RequestCreateStep.Review, RequestCreateStep.Title.next(asksForTitle = true))
+        assertEquals(RequestCreateStep.Review, RequestCreateStep.Amount.next(asksForTitle = false))
+        assertEquals(null, RequestCreateStep.Review.next(asksForTitle = true))
+    }
+
+    @Test
+    fun `the title field drops line breaks and stops at 100 scalars`() {
+        assertEquals("Dinner out", cappedTitle("Dinner\r\n out"))
+        assertEquals("a".repeat(100), cappedTitle("a".repeat(120)))
+        val emoji = "\uD83C\uDF55"
+        assertEquals(emoji.repeat(100), cappedTitle(emoji.repeat(101)))
     }
 }

@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.flow.map
 import com.flipcash.app.messenger.internal.screens.profile.PrivateLeaveLandingEffect
 import androidx.compose.runtime.getValue
@@ -32,6 +33,8 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import com.flipcash.analytics.ChatKind
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.navigation.LocalNavBarShell
+import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ChatParticipant
@@ -83,6 +86,7 @@ import com.flipcash.app.messenger.internal.screens.ShareToChatsSubject
 import com.flipcash.app.messenger.internal.screens.openGroupInvite
 import com.flipcash.app.messenger.internal.request.ChatRequestsViewModel
 import com.flipcash.app.messenger.internal.request.RequestDetailsScreen
+import com.flipcash.app.messenger.internal.request.RequestCreateTray
 import com.flipcash.app.messenger.internal.request.RequestMoneyScreen
 import com.flipcash.app.messenger.internal.screens.boost.ReactionBoostAmountViewModel
 import com.flipcash.app.messenger.internal.screens.boost.ReactionBoostCurrencySheet
@@ -380,6 +384,22 @@ internal fun chatEntryProvider(
         )
     }
 
+    annotatedEntry<ChatStep.RequestCreate> { step ->
+        val dismissSheet = LocalBottomSheetDismissDispatcher.current
+        val chatViewModel = flowSharedViewModel<ChatViewModel>()
+        val chatKind = when (val subject = chatViewModel.stateFlow.value.subject) {
+            is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
+            else -> ChatKind.DM
+        }
+        RequestCreateTray(
+            chatId = step.chatId,
+            counterpartName = step.counterpartName,
+            chatKind = chatKind,
+            onRetryRequestMessage = chatViewModel::retryPaymentRequestMessage,
+            onClose = { dismissSheet() },
+        )
+    }
+
     annotatedEntry<ChatStep.RequestMoney> { step ->
         val navigator = LocalCodeNavigator.current
         val dismissSheet = LocalBottomSheetDismissDispatcher.current
@@ -512,6 +532,9 @@ private fun FlowConversationScreen(
             .collect { toastScope.launch { toasts.show(liftedMessage) } }
     }
 
+    // Group Money's flag: a group's request is the creation tray. A tip DM's always is; without
+    // the flag a group keeps the Split flow.
+    val groupMoney by rememberUpdatedState(LocalNavBarShell.current == NavBarShell.GroupMoney)
     LaunchedEffect(viewModel) {
         viewModel.eventFlow
             .filterIsInstance<ChatViewModel.Event.NavigateToRequestMoney>()
@@ -520,7 +543,9 @@ private fun FlowConversationScreen(
                 // A tip DM carries its counterpart's name into the flow; a group has none.
                 val counterpart = viewModel.dmCounterpartFirstName()
                     .takeIf { viewModel.stateFlow.value.offersDmRequest }
-                keyboard.hideIfVisible { navigator.push(ChatStep.RequestMoney(chatId, counterpart)) }
+                val step = if (counterpart != null || groupMoney) ChatStep.RequestCreate(chatId, counterpart)
+                else ChatStep.RequestMoney(chatId, counterpart)
+                keyboard.hideIfVisible { navigator.push(step) }
             }
     }
 

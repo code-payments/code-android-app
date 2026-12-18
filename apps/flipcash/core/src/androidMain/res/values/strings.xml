@@ -1177,6 +1177,9 @@
     <string name="subtitle_requestMoney_dm">Ask %1$s to pay you</string>
     <string name="subtitle_sendMoney_dm">Send money to %1$s</string>
     <string name="title_requestAmount">Request Amount</string>
+    <string name="title_whatsItFor">What\'s It For?</string>
+    <string name="label_perPerson">Per person</string>
+    <string name="action_swipeToRequest">Swipe to Request</string>
     <string name="title_requestConfirm_dm">Request %1$s from %2$s?</string>
     <string name="error_description_requestDenied_dm">You can\'t request money in this chat.</string>
     <string name="label_requestNoPayments">No payments yet</string>
