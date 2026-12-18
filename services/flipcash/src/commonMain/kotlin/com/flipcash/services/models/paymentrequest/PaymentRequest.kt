@@ -42,6 +42,29 @@ data class PaymentRequest(
 
     val split: Split? get() = (kind as? Kind.GroupSplit)?.split
 
+    /**
+     * The creator's text on a group request: a split's title, or a group collection's. A DM
+     * collection carries none, so it reads null, as does an arm the app does not know.
+     */
+    val text: PaymentRequestText?
+        get() = when (val kind = kind) {
+            is Kind.GroupSplit -> kind.split.text
+            is Kind.GroupCollection -> kind.collection.text
+            is Kind.DmCollection, Kind.Unsupported -> null
+        }
+
+    /**
+     * This request with its group text replaced by [text], opened from [sealed]. A DM collection and
+     * an unknown arm have no text and come back unchanged.
+     */
+    fun withText(text: PaymentRequestText, sealed: PaymentRequestText.Encrypted?): PaymentRequest =
+        when (val kind = kind) {
+            is Kind.GroupSplit -> copy(kind = kind.copy(split = kind.split.copy(text = text, sealedText = sealed)))
+            is Kind.GroupCollection ->
+                copy(kind = kind.copy(collection = kind.collection.copy(text = text, sealedText = sealed)))
+            is Kind.DmCollection, Kind.Unsupported -> this
+        }
+
     /** A collection's terms, in a group chat or a DM. */
     val collection: PaymentCollection?
         get() = when (val kind = kind) {
@@ -312,12 +335,13 @@ data class NewSplitRequest(
 
 /**
  * What a creator sends to open a collection in a private group: any member but the creator pays
- * [amount] once, in its currency. [text] is the optional title, already sealed under the group's
- * chat key, as on [NewSplitRequest]. It carries no deadline, so it stays open until the creator
- * closes it. [amount] is a whole number, at least one, of the currency's smallest unit.
+ * [amount] once, in its currency. [text] is the title, already sealed under the group's chat key,
+ * as on [NewSplitRequest]; it goes on the wire as `Collection.encrypted` and never as plaintext.
+ * It carries no deadline, so it stays open until the creator closes it. [amount] is a whole
+ * number, at least one, of the currency's smallest unit.
  *
- * [text] is not sent yet: the request-flow slice that adds the title step wires it to the wire
- * request. Until then every caller leaves it null.
+ * The request flow always sets [text] for a group; it stays nullable so the wire mapping can
+ * still express a collection with none.
  */
 data class NewCollectionRequest(
     override val chatId: ChatId,

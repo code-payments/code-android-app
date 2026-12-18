@@ -18,6 +18,7 @@ import com.flipcash.services.models.paymentrequest.NewCollectionRequest
 import com.flipcash.services.models.paymentrequest.NewDmCollectionRequest
 import com.flipcash.services.models.paymentrequest.NewPaymentRequest
 import com.flipcash.services.models.paymentrequest.NewSplitRequest
+import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.GroupRosters
@@ -66,6 +67,20 @@ class RequestMoneyCollectionTest {
     private val rosters = mockk<GroupRosters>(relaxed = true)
     private val resources = mockk<ResourceHelper>(relaxed = true)
 
+    private data class SealCall(val chatId: ChatId, val creator: ID, val title: String, val description: String)
+
+    private val sealCalls = mutableListOf<SealCall>()
+    private var nonceCounter = 0
+
+    // The "ciphertext" is the title's UTF-8, so a test reads which title a request carries.
+    private fun sealed(title: String, nonce: Int) =
+        PaymentRequestText.Encrypted(1, byteArrayOf(nonce.toByte()), title.toByteArray())
+
+    private fun NewPaymentRequest.sealedTitle(): String? =
+        (this as NewCollectionRequest).text?.ciphertext?.decodeToString()
+
+    private fun NewPaymentRequest.nonce(): Int = (this as NewCollectionRequest).text!!.nonce.single().toInt()
+
     private val sent = mutableListOf<NewPaymentRequest>()
     private val keys = mutableListOf<IdempotencyKey>()
 
@@ -79,11 +94,16 @@ class RequestMoneyCollectionTest {
         every { exchange.preferredRate } returns Rate.oneToOne
         every { exchange.observePreferredRate() } returns emptyFlow()
         every { exchange.getCurrency(any()) } returns Currency(code = "USD", name = "US Dollar", symbol = "$")
-        every { resources.getString(any<Int>()) } returns "text"
-        every { resources.getString(any<Int>(), *anyVararg()) } returns "text"
+        BottomBarManager.clear()
+        every { resources.getString(any<Int>()) } answers { "string ${arg<Int>(0)}" }
+        every { resources.getString(any<Int>(), *anyVararg()) } answers { "string ${arg<Int>(0)}" }
         every { rosters.state } returns MutableStateFlow(mapOf(chatId to listOf(member(1), member(2), member(3))))
         coEvery { requests.resolvedPage(any(), any()) } returns Result.failure(IllegalStateException("no history"))
-        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } returns Result.success(mockk(relaxed = true))
+        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } answers {
+            sealCalls += SealCall(arg(0), arg(1), arg(2), arg(3))
+            // A fresh nonce per call, like the real seal, so a reused seal is told from a re-seal.
+            Result.success(sealed(arg(2), nonce = ++nonceCounter))
+        }
         coEvery { requests.create(capture(sent), capture(keys)) } returns Result.success(
             mockk<PaymentRequest>(relaxed = true) { every { id } returns createdId }
         )
@@ -113,6 +133,8 @@ class RequestMoneyCollectionTest {
         val vm = viewModel()
 
         vm.open(chatId, collections = true)
+
+        vm.collectionTitleChanged("Dinner")
         assertEquals(RequestMoneyViewModel.Stage.Amount, vm.state.value.stage)
         assertEquals(listOf<RequestStep>(RequestStep.Amount), stackFor(vm.state.value.stage, collections = true))
 
@@ -126,6 +148,7 @@ class RequestMoneyCollectionTest {
     fun `zero stays on Amount Per Person`() {
         val vm = viewModel()
         vm.open(chatId, collections = true)
+        vm.collectionTitleChanged("Dinner")
 
         vm.amountEntered()
 
@@ -133,15 +156,20 @@ class RequestMoneyCollectionTest {
     }
 
     @Test
-    fun `Send Request creates a collection of the amount entered, with no text, deadline or people`() {
+    fun `Send Request creates a collection of the amount entered and its sealed title, with no deadline or people`() {
         val vm = viewModel()
         vm.open(chatId, collections = true)
+        vm.collectionTitleChanged("Dinner")
         vm.enter(10)
 
         vm.send()
 
-        assertEquals(listOf<NewPaymentRequest>(NewCollectionRequest(chatId, ten)), sent)
-        coVerify(exactly = 0) { crypto.sealPaymentRequestText(any(), any(), any(), any()) }
+        val request = sent.single() as NewCollectionRequest
+        assertEquals(chatId, request.chatId)
+        assertEquals(ten, request.amount)
+        assertEquals("Dinner", request.sealedTitle())
+        // Sealed as the viewer, under the chat, with no description.
+        assertEquals(listOf(SealCall(chatId, viewer, "Dinner", "")), sealCalls)
         coVerify(exactly = 1) { chatCoordinator.sendPaymentRequest(chatId, any()) }
         assertEquals(
             listOf(
@@ -163,6 +191,7 @@ class RequestMoneyCollectionTest {
     fun `Send Request in a community group reports Chat Community`() {
         val vm = viewModel()
         vm.open(chatId, collections = true, chatKind = ChatKind.COMMUNITY)
+        vm.collectionTitleChanged("Dinner")
         vm.enter(10)
 
         vm.send()
@@ -200,6 +229,7 @@ class RequestMoneyCollectionTest {
     fun `back from the confirm sheet keeps Amount, and back from Amount leaves the flow`() {
         val vm = viewModel()
         vm.open(chatId, collections = true)
+        vm.collectionTitleChanged("Dinner")
         vm.enter(10)
 
         assertEquals(true, vm.back())
@@ -213,6 +243,7 @@ class RequestMoneyCollectionTest {
         coEvery { requests.create(capture(sent), capture(keys)) } returns Result.failure(IllegalStateException("offline"))
         val vm = viewModel()
         vm.open(chatId, collections = true)
+        vm.collectionTitleChanged("Dinner")
 
         vm.enter(10)
         vm.send()
@@ -229,6 +260,7 @@ class RequestMoneyCollectionTest {
     fun `a retry after the message failed sends the message again without creating again`() {
         val vm = viewModel()
         vm.open(chatId, collections = true)
+        vm.collectionTitleChanged("Dinner")
         vm.enter(10)
 
         vm.send()
@@ -273,7 +305,7 @@ class RequestMoneyCollectionTest {
         vm.send()
 
         assertEquals(listOf<NewPaymentRequest>(NewDmCollectionRequest(chatId, ten)), sent)
-        coVerify(exactly = 0) { crypto.sealPaymentRequestText(any(), any(), any(), any()) }
+        assertEquals(emptyList(), sealCalls)
         coVerify(exactly = 1) { chatCoordinator.sendPaymentRequest(chatId, any()) }
         assertEquals(
             listOf(
@@ -413,6 +445,7 @@ class RequestMoneyCollectionTest {
         coEvery { requests.create(any(), any()) } returns Result.failure(error)
         val vm = viewModel()
         vm.open(chatId, collections = true)
+        vm.collectionTitleChanged("Dinner")
         vm.enter(10)
         vm.send()
 
@@ -431,5 +464,286 @@ class RequestMoneyCollectionTest {
             ),
             analytics.events,
         )
+    }
+
+    // Slice 1: a group collection's title, sealed with the chat key.
+
+    private fun groupVm(title: String = "Dinner"): RequestMoneyViewModel {
+        val vm = viewModel()
+        vm.open(chatId, collections = true)
+        vm.collectionTitleChanged(title)
+        return vm
+    }
+
+    private fun assertNetworkAlertShown() {
+        val shown = BottomBarManager.messages.value.single()
+        assertEquals("string ${com.flipcash.core.R.string.error_title_noInternet}", shown.title)
+        assertEquals("string ${com.flipcash.core.R.string.error_description_noInternet}", shown.subtitle)
+    }
+
+    private fun assertNothingSent() {
+        coVerify(exactly = 0) { requests.create(any(), any()) }
+        coVerify(exactly = 0) { chatCoordinator.sendPaymentRequest(any(), any()) }
+    }
+
+    @Test
+    fun `the title is trimmed, never prefilled, and at most 100 scalars`() {
+        assertEquals(null, CollectionTitle.validated(""))
+        assertEquals(null, CollectionTitle.validated(" \n\t "))
+        assertEquals("Dinner", CollectionTitle.validated("  Dinner \n"))
+        assertEquals("a".repeat(100), CollectionTitle.validated("a".repeat(100)))
+        assertEquals(null, CollectionTitle.validated("a".repeat(101)))
+        // The limit counts scalars, as the contract does: 100 emoji are 200 UTF-16 units.
+        assertEquals("\uD83C\uDF55".repeat(100), CollectionTitle.validated("\uD83C\uDF55".repeat(100)))
+        assertEquals(null, CollectionTitle.validated("\uD83C\uDF55".repeat(101)))
+        // Whitespace around the title doesn't count toward it.
+        assertEquals("a".repeat(100), CollectionTitle.validated("  " + "a".repeat(100) + "  "))
+    }
+
+    @Test
+    fun `a group asks for a title, empty to begin with, and a tip DM does not`() {
+        val group = viewModel()
+        group.open(chatId, collections = true)
+        assertEquals(true, group.state.value.asksForTitle)
+        assertEquals("", group.state.value.collectionTitle)
+        assertFalse(group.state.value.canContinueFromTitle)
+        group.collectionTitleChanged("   ")
+        assertFalse(group.state.value.canContinueFromTitle)
+        group.collectionTitleChanged(" Dinner ")
+        assertEquals(true, group.state.value.canContinueFromTitle)
+        assertEquals("Dinner", group.state.value.validCollectionTitle)
+
+        val dm = viewModel()
+        dm.open(chatId, counterpartName = "Sam")
+        assertFalse(dm.state.value.asksForTitle)
+        assertEquals(true, dm.state.value.canContinueFromTitle)
+    }
+
+    @Test
+    fun `the title sent is the trimmed one`() {
+        val vm = groupVm()
+        vm.collectionTitleChanged("  Dinner \n")
+        vm.enter(10)
+
+        vm.send()
+
+        assertEquals("Dinner", sent.single().sealedTitle())
+    }
+
+    @Test
+    fun `a group collection with no usable title fails before create, never sends plaintext and is not Sent`() {
+        listOf("", "   \n", "a".repeat(101)).forEach { title ->
+            io.mockk.clearMocks(requests, chatCoordinator, answers = false, recordedCalls = true)
+            sealCalls.clear()
+            BottomBarManager.clear()
+            val vm = groupVm(title)
+            vm.enter(10)
+
+            vm.send()
+
+            assertNothingSent()
+            assertEquals(emptyList(), sealCalls)
+            assertFalse(vm.state.value.sendProgress.success)
+            assertFalse(vm.state.value.sendProgress.loading)
+            assertNetworkAlertShown()
+        }
+    }
+
+    @Test
+    fun `a seal that fails sends nothing and is not Sent, and the next send seals again`() {
+        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } returns
+            Result.failure(java.io.IOException("key unavailable"))
+        val vm = groupVm()
+        vm.enter(10)
+
+        vm.send()
+
+        assertNothingSent()
+        assertFalse(vm.state.value.sendProgress.success)
+        assertFalse(vm.state.value.sendProgress.loading)
+        assertNetworkAlertShown()
+        assertEquals(null, vm.state.value.collection?.sealed)
+
+        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } answers {
+            Result.success(sealed(arg(2), nonce = ++nonceCounter))
+        }
+        BottomBarManager.clear()
+        vm.enter(10)
+        vm.send()
+
+        assertEquals("Dinner", sent.single().sealedTitle())
+        assertEquals(true, vm.state.value.sendProgress.success)
+    }
+
+    @Test
+    fun `a retry under the same key seals once and sends the same nonce and ciphertext`() {
+        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.failure(IllegalStateException("offline"))
+        val vm = groupVm()
+
+        repeat(3) {
+            vm.enter(10)
+            vm.send()
+        }
+
+        assertEquals(3, sent.size)
+        assertEquals(1, sealCalls.size)
+        val first = (sent[0] as NewCollectionRequest).text!!
+        sent.forEach { request ->
+            val text = (request as NewCollectionRequest).text!!
+            assertContentEquals(first.nonce, text.nonce)
+            assertContentEquals(first.ciphertext, text.ciphertext)
+        }
+        assertEquals(1, keys.map { it.bytes.toList() }.distinct().size)
+    }
+
+    @Test
+    fun `a title edited between sends mints a new key and seals the new title, not the cached one`() {
+        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.failure(IllegalStateException("offline"))
+        val vm = groupVm()
+        vm.enter(10)
+        vm.send()
+
+        vm.collectionTitleChanged("Lunch")
+        vm.enter(10)
+        vm.send()
+
+        assertEquals(listOf("Dinner", "Lunch"), sent.map { it.sealedTitle() })
+        assertEquals(listOf("Dinner", "Lunch"), sealCalls.map { it.title })
+        assertFalse(keys[0].bytes.contentEquals(keys[1].bytes))
+        assertFalse(sent[0].nonce() == sent[1].nonce())
+    }
+
+    @Test
+    fun `an edited title drops the created request id, so the new request is created`() {
+        val vm = groupVm()
+        vm.enter(10)
+        vm.send()
+        assertEquals(createdId, vm.state.value.collection?.createdRequestId)
+
+        vm.collectionTitleChanged("Lunch")
+        vm.enter(10)
+        assertEquals(null, vm.state.value.collection?.createdRequestId)
+        vm.send()
+
+        coVerify(exactly = 2) { requests.create(any(), any()) }
+        assertEquals(listOf("Dinner", "Lunch"), sent.map { it.sealedTitle() })
+    }
+
+    @Test
+    fun `an unchanged title keeps the key and the seal across Next`() {
+        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.failure(IllegalStateException("offline"))
+        val vm = groupVm()
+        vm.enter(10)
+        vm.send()
+
+        vm.collectionTitleChanged(" Dinner ")
+        vm.enter(10)
+        vm.send()
+
+        assertEquals(1, sealCalls.size)
+        assertContentEquals(keys[0].bytes, keys[1].bytes)
+    }
+
+    @Test
+    fun `a title edited while the seal is in flight is not stored under the new key, and nothing is created for the old one`() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } coAnswers {
+            sealCalls += SealCall(arg(0), arg(1), arg(2), arg(3))
+            gate.await()
+            Result.success(sealed(arg(2), nonce = ++nonceCounter))
+        }
+        val vm = groupVm()
+        vm.enter(10)
+        vm.send()
+        assertEquals(true, vm.state.value.sendProgress.loading)
+
+        // The creator edits the title and presses Next again while the first seal is still pending.
+        vm.collectionTitleChanged("Lunch")
+        vm.enter(10)
+        val rekeyed = vm.state.value.collection!!
+        gate.complete(Unit)
+
+        assertNothingSent()
+        assertEquals(null, vm.state.value.collection?.sealed)
+        assertContentEquals(rekeyed.idempotencyKey.bytes, vm.state.value.collection!!.idempotencyKey.bytes)
+        assertFalse(vm.state.value.sendProgress.loading)
+        assertFalse(vm.state.value.sendProgress.success)
+
+        // Sending the new draft seals and sends the new title, under the new key.
+        vm.send()
+
+        assertEquals("Lunch", sent.single().sealedTitle())
+        assertContentEquals(rekeyed.idempotencyKey.bytes, keys.single().bytes)
+        assertEquals(listOf("Dinner", "Lunch"), sealCalls.map { it.title })
+    }
+
+    @Test
+    fun `a request created while the draft was re-keyed does not become the new draft's created id`() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { requests.create(capture(sent), capture(keys)) } coAnswers {
+            gate.await()
+            Result.success(mockk<PaymentRequest>(relaxed = true) { every { id } returns createdId })
+        }
+        val vm = groupVm()
+        vm.enter(10)
+        vm.send()
+
+        vm.collectionTitleChanged("Lunch")
+        vm.enter(10)
+        gate.complete(Unit)
+
+        assertEquals(null, vm.state.value.collection?.createdRequestId)
+        // The first request is live whatever happened to the draft, so its message still goes out.
+        coVerify(exactly = 1) { chatCoordinator.sendPaymentRequest(chatId, createdId) }
+    }
+
+    @Test
+    fun `a second Send while the first is sealing does not seal or create twice`() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } coAnswers {
+            sealCalls += SealCall(arg(0), arg(1), arg(2), arg(3))
+            gate.await()
+            Result.success(sealed(arg(2), nonce = ++nonceCounter))
+        }
+        val vm = groupVm()
+        vm.enter(10)
+
+        vm.send()
+        vm.send()
+        gate.complete(Unit)
+
+        assertEquals(1, sealCalls.size)
+        coVerify(exactly = 1) { requests.create(any(), any()) }
+    }
+
+    @Test
+    fun `a moderated title shows Can't Send Request with the generic copy and is not Sent`() {
+        coEvery { requests.create(any(), any()) } returns Result.failure(
+            CreatePaymentRequestError.TextModerated(com.flipcash.services.models.ModerationResult.FlaggedCategory.NSFW),
+        )
+        val vm = groupVm()
+        vm.enter(10)
+
+        vm.send()
+
+        val shown = BottomBarManager.messages.value.single()
+        assertEquals("string ${R.string.error_title_cantSendRequest}", shown.title)
+        assertEquals("string ${R.string.error_description_generic}", shown.subtitle)
+        coVerify(exactly = 0) { chatCoordinator.sendPaymentRequest(any(), any()) }
+        assertFalse(vm.state.value.sendProgress.success)
+    }
+
+    @Test
+    fun `a tip DM sends no text and never seals, whatever the title field holds`() {
+        val vm = viewModel()
+        vm.open(chatId, counterpartName = "Sam")
+        vm.collectionTitleChanged("Dinner")
+        vm.enter(10)
+
+        vm.send()
+
+        assertEquals(listOf<NewPaymentRequest>(NewDmCollectionRequest(chatId, ten)), sent)
+        assertEquals(emptyList(), sealCalls)
+        assertEquals(null, vm.state.value.collection?.title)
     }
 }

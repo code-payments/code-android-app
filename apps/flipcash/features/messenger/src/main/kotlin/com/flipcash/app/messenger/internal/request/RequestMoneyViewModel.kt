@@ -20,6 +20,7 @@ import com.flipcash.services.models.chat.IdempotencyKey
 import com.flipcash.services.models.paymentrequest.NewCollectionRequest
 import com.flipcash.services.models.paymentrequest.NewDmCollectionRequest
 import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.amountentry.AmountEntryDelegate
 import com.flipcash.shared.amountentry.AmountEntryLabel
@@ -98,22 +99,43 @@ internal class RequestMoneyViewModel @Inject constructor(
          */
         val counterpartName: String? = null,
         val collection: CollectionDraft? = null,
+        /** What the creator has typed as a group collection's title. Never prefilled. */
+        val collectionTitle: String = "",
         val sendProgress: LoadingSuccessState = LoadingSuccessState(),
         val previousToken: PagingToken? = null,
         val previousEnd: Boolean = false,
         val loadingPrevious: Boolean = false,
-    )
+    ) {
+        /** A group collection is titled; a tip DM's sends no text. */
+        val asksForTitle: Boolean get() = collections && counterpartName == null
+
+        /** [collectionTitle] trimmed, or null when it is blank or over the limit. */
+        val validCollectionTitle: String? get() = CollectionTitle.validated(collectionTitle)
+
+        val canContinueFromTitle: Boolean get() = !asksForTitle || validCollectionTitle != null
+    }
 
     /**
-     * A collection on its way to the confirm sheet. [idempotencyKey] is kept while the amount is, so
-     * a retry after a failed Create reuses it; [createdRequestId] is set once Create succeeds, so a
-     * retry only resends the message.
+     * A collection on its way to the confirm sheet. [idempotencyKey] is kept while the amount and
+     * [title] are, so a retry after a failed Create reuses it and the same sealed bytes; either
+     * changing mints a new key and drops [sealed]. [createdRequestId] is set once Create succeeds,
+     * so a retry only resends the message.
+     *
+     * @param title the validated title a group's collection is sealed from; null for a tip DM, which
+     *   sends no text.
+     * @param sealed the title's seal under [KeyedSeal.key]. A seal draws a fresh nonce, so it is
+     *   reused only under the same key: the server dedupes a retry by key and expects the same text.
      */
     data class CollectionDraft(
         val amount: Fiat,
         val idempotencyKey: IdempotencyKey,
+        val title: String? = null,
+        val sealed: KeyedSeal? = null,
         val createdRequestId: ID? = null,
     )
+
+    /** A sealed title and the idempotency key it was sealed for. */
+    data class KeyedSeal(val key: IdempotencyKey, val text: PaymentRequestText.Encrypted)
 
     sealed interface Effect {
         /** The request is out (or its message is queued to retry from the chat): back to the chat. */
@@ -294,11 +316,22 @@ internal class RequestMoneyViewModel @Inject constructor(
         }
     }
 
-    /** A collection's Next: the confirm sheet, keeping the idempotency key while the amount is unchanged. */
+    /** The title field of a group collection. Nothing is sealed or re-keyed until Next. */
+    fun collectionTitleChanged(title: String) = _state.update { it.copy(collectionTitle = title) }
+
+    /**
+     * A collection's Next: the confirm sheet, keeping the idempotency key (and the seal made under
+     * it) while the amount and title are unchanged. Either changing mints a new key, because the
+     * server dedupes a retry by key and would answer a different request with the first one.
+     */
     private fun confirmCollection(amount: Fiat) {
         _state.update { s ->
-            val held = s.collection?.takeIf { it.amount == amount }
-            s.copy(sheet = Sheet.Confirm, collection = held ?: CollectionDraft(amount, IdempotencyKey.random()))
+            val title = if (s.asksForTitle) s.validCollectionTitle else null
+            val held = s.collection?.takeIf { it.amount == amount && it.title == title }
+            s.copy(
+                sheet = Sheet.Confirm,
+                collection = held ?: CollectionDraft(amount, IdempotencyKey.random(), title = title),
+            )
         }
     }
 
@@ -359,7 +392,11 @@ internal class RequestMoneyViewModel @Inject constructor(
         }
     }
 
-    /** A collection's Send Request: Create with the amount entered and nothing else, then the widget message. */
+    /**
+     * A collection's Send Request: Create with the amount entered and, for a group, its sealed
+     * title, then the widget message. A group collection never goes out without its title sealed:
+     * no valid title or no seal fails before Create, and plaintext is never a fallback.
+     */
     private fun sendCollection() {
         val s = _state.value
         val chatId = s.chatId ?: return
@@ -367,14 +404,24 @@ internal class RequestMoneyViewModel @Inject constructor(
         if (s.sendProgress.loading) return
         _state.update { it.copy(sendProgress = LoadingSuccessState(loading = true)) }
         viewModelScope.launch {
+            val key = collection.idempotencyKey
             val requestId = collection.createdRequestId ?: run {
                 // A DM request asks the one person on the other end; a group's asks nobody in advance.
                 val dm = s.counterpartName != null
                 val payerCount = if (dm) DM_PAYER_COUNT else COLLECTION_PAYER_COUNT
                 val totalAmount = if (dm) collection.amount else null
+                val text = if (dm) null else {
+                    when (val sealed = sealedTitle(chatId, collection)) {
+                        is TitleSeal.Ready -> sealed.text
+                        is TitleSeal.Failed -> return@launch failed(sealed.cause, chatId, payerCount, totalAmount)
+                        // Amount or title changed while sealing: this send is for a draft that no
+                        // longer exists, so nothing is created. The creator confirms the new one.
+                        TitleSeal.Stale -> return@launch _state.update { it.copy(sendProgress = LoadingSuccessState()) }
+                    }
+                }
                 val request = if (dm) NewDmCollectionRequest(chatId, collection.amount)
-                else NewCollectionRequest(chatId, collection.amount)
-                val created = requests.create(request, collection.idempotencyKey)
+                else NewCollectionRequest(chatId, collection.amount, text)
+                val created = requests.create(request, key)
                     .getOrElse { return@launch failed(it, chatId, payerCount, totalAmount) }
                 // A DM request has one payer, so its total is the amount entered; an open group
                 // collection has no total and omits the field.
@@ -391,9 +438,42 @@ internal class RequestMoneyViewModel @Inject constructor(
                 )
                 created.id
             }
-            _state.update { it.copy(collection = it.collection?.copy(createdRequestId = requestId)) }
+            // Only the draft this send was for takes the id; one re-keyed meanwhile is a new request.
+            _state.update { st ->
+                val held = st.collection
+                if (held?.idempotencyKey == key) st.copy(collection = held.copy(createdRequestId = requestId, sealed = null)) else st
+            }
             sendMessage(chatId, requestId)
         }
+    }
+
+    private sealed interface TitleSeal {
+        data class Ready(val text: PaymentRequestText.Encrypted) : TitleSeal
+        data class Failed(val cause: Throwable) : TitleSeal
+        data object Stale : TitleSeal
+    }
+
+    /**
+     * [collection]'s title sealed with the chat key. Reuses the seal held for the same idempotency
+     * key, since a seal draws a fresh nonce and a retry under one key must send the same bytes.
+     */
+    private suspend fun sealedTitle(chatId: ChatId, collection: CollectionDraft): TitleSeal {
+        val key = collection.idempotencyKey
+        collection.sealed?.takeIf { it.key == key }?.let { return TitleSeal.Ready(it.text) }
+        val title = collection.title
+            ?: return TitleSeal.Failed(IllegalStateException("group collection has no valid title"))
+        val viewerId = userManager.accountId
+            ?: return TitleSeal.Failed(IllegalStateException("no signed-in account to seal as"))
+        val sealed = crypto.sealPaymentRequestText(chatId, viewerId, title, "")
+            .getOrElse { return TitleSeal.Failed(it) }
+        // The seal suspended: store it only under the key it was made for.
+        var stored = false
+        _state.update { st ->
+            val held = st.collection
+            stored = held?.idempotencyKey == key
+            if (stored && held != null) st.copy(collection = held.copy(sealed = KeyedSeal(key, sealed))) else st
+        }
+        return if (stored) TitleSeal.Ready(sealed) else TitleSeal.Stale
     }
 
     private suspend fun sendMessage(chatId: ChatId, requestId: ID) {
@@ -451,6 +531,8 @@ internal class RequestMoneyViewModel @Inject constructor(
             // amount to the currency's decimals: these results are unreachable there, so they are the
             // generic error, as on iOS, rather than the group copy for a deadline or a roster.
             dm && error.isUnreachableForDm() -> return showGenericError(error, chatId)
+            // The title or name failed moderation: "Can't Send Request", with no category named.
+            error is CreatePaymentRequestError.TextModerated -> R.string.error_description_generic
             error is CreatePaymentRequestError.InvalidEndsAt -> R.string.error_description_requestEndsAt
             error is CreatePaymentRequestError.InvalidShares -> {
                 // Select People lists only the reloaded roster, so a member who left can't be

@@ -147,7 +147,8 @@ class PaymentRequests @Inject constructor(
         if (stored != null) withTimeoutOrNull(HYDRATE_WAIT) { stored.join() }
         launch {
             stored?.join()
-            openHeld { it.chatId == chatId }
+            // A group collection's sealed title opens too, though only splits are listed here.
+            openHeld { it.groupChatId == chatId }
         }
         requests.map { all -> all.values.filter { it.chatId == chatId } }.distinctUntilChanged().collect { send(it) }
     }
@@ -452,10 +453,10 @@ class PaymentRequests @Inject constructor(
                 if (stored != null) {
                     mergeUnder(epoch, chatId, stored)
                     coroutineScope {
-                        stored.filter { it.split?.text is PaymentRequestText.Encrypted }.forEach { request ->
+                        stored.filter { it.text is PaymentRequestText.Encrypted }.forEach { request ->
                             launch {
                                 val opened = open(request, localOnly = true)
-                                if (opened.split?.text !is PaymentRequestText.Encrypted) {
+                                if (opened.text !is PaymentRequestText.Encrypted) {
                                     requests.update { held -> mergeIfHeld(held, opened) }
                                 }
                             }
@@ -489,7 +490,7 @@ class PaymentRequests @Inject constructor(
      * couldn't open is open before the chat is. Offline it waits for a connection.
      */
     suspend fun openSealed(chatId: ChatId) {
-        withContext(dispatchers.IO) { openHeld { it.chatId == chatId } }
+        withContext(dispatchers.IO) { openHeld { it.groupChatId == chatId } }
     }
 
     /**
@@ -497,9 +498,9 @@ class PaymentRequests @Inject constructor(
      * fetched stays sealed; a copy that arrived meanwhile wins by [merge]'s rules.
      */
     private suspend fun openHeld(which: (PaymentRequest) -> Boolean) {
-        val sealed = requests.value.values.filter { which(it) && it.split?.text is PaymentRequestText.Encrypted }
+        val sealed = requests.value.values.filter { which(it) && it.text is PaymentRequestText.Encrypted }
         if (sealed.isEmpty()) return
-        val opened = sealed.map { open(it) }.filter { it.split?.text !is PaymentRequestText.Encrypted }
+        val opened = sealed.map { open(it) }.filter { it.text !is PaymentRequestText.Encrypted }
         requests.update { held -> opened.fold(held, ::mergeIfHeld) }
     }
 
@@ -528,13 +529,18 @@ class PaymentRequests @Inject constructor(
     }
 
     private suspend fun open(request: PaymentRequest, localOnly: Boolean = false): PaymentRequest {
-        val kind = request.kind as? PaymentRequest.Kind.GroupSplit ?: return request
-        val sealed = kind.split.text as? PaymentRequestText.Encrypted ?: return request
+        // A group split or collection carries text; a DM collection and an unknown arm carry none.
+        val chatId = when (val kind = request.kind) {
+            is PaymentRequest.Kind.GroupSplit -> kind.chatId
+            is PaymentRequest.Kind.GroupCollection -> kind.chatId
+            is PaymentRequest.Kind.DmCollection, PaymentRequest.Kind.Unsupported -> return request
+        }
+        val sealed = request.text as? PaymentRequestText.Encrypted ?: return request
         // A key that can't be fetched yet leaves the text sealed; a later fetch opens it.
-        val text = crypto.openPaymentRequestText(kind.chatId, request.creator, sealed, localOnly)
+        val text = crypto.openPaymentRequestText(chatId, request.creator, sealed, localOnly)
             .getOrElse { return request }
         // The sealed form rides along so storage keeps the text as received.
-        return request.copy(kind = kind.copy(split = kind.split.copy(text = text, sealedText = sealed)))
+        return request.withText(text, sealed)
     }
 
     /** [requests] after an update, and whether the request must be refetched to reconcile it. */
@@ -604,8 +610,8 @@ class PaymentRequests @Inject constructor(
             val current = held[incoming.id]
             val sealedOverOpened = current != null &&
                 current.version == incoming.version &&
-                incoming.split?.text is PaymentRequestText.Encrypted &&
-                current.split?.text !is PaymentRequestText.Encrypted
+                incoming.text is PaymentRequestText.Encrypted &&
+                current.text !is PaymentRequestText.Encrypted
             if (sealedOverOpened) return held
             return held + (incoming.id to newerOf(current, incoming))
         }
