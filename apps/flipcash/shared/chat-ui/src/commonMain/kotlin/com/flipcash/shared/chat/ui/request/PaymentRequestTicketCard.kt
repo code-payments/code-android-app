@@ -226,7 +226,10 @@ private fun TicketFoot(
                 text = action.label,
                 size = FlipcashButtonSize.Compact,
                 enabled = onPay != null,
-                modifier = Modifier.fillMaxWidth().testTag(PAYMENT_REQUEST_TICKET_PAY_TAG),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(PAYMENT_REQUEST_TICKET_PAY_TAG)
+                    .semantics(mergeDescendants = true) { role = Role.Button },
                 onClick = { onPay?.invoke() },
             )
             is PaymentRequestTicket.Action.Paid -> {

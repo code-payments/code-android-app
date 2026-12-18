@@ -553,6 +553,8 @@ private fun CurrencyPill(
                 .clip(CircleShape)
                 .background(CodeTheme.colors.textMain.copy(alpha = 0.1f))
                 .clickable(role = Role.Button) { open = true }
+                // Role rides the node that carries the click, so TalkBack and UI Automator see a button.
+                .semantics(mergeDescendants = true) { role = Role.Button }
                 .padding(horizontal = 14.dp)
                 .testTag(PAY_TRAY_PILL_TAG),
         ) {
@@ -562,7 +564,10 @@ private fun CurrencyPill(
             expanded = open,
             onDismissRequest = { open = false },
             shape = RoundedCornerShape(16.dp),
-            containerColor = CodeTheme.colors.surfaceVariant,
+            // Opaque tonal container, the one the other tray popups use, so ticket text behind never shows through.
+            containerColor = CodeTheme.colors.surfaceContainerHigh,
+            // A long balance list scrolls inside the popup instead of filling the screen.
+            modifier = Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.6f),
         ) {
             Text(
                 text = header,

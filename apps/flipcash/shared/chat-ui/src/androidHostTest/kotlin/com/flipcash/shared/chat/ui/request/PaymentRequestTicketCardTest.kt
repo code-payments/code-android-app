@@ -95,7 +95,9 @@ class PaymentRequestTicketCardTest {
         assertTrue(pay.action())
         assertEquals(1, paid)
 
-        composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_PAY_TAG, useUnmergedTree = true).performClick()
+        val payButton = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_PAY_TAG, useUnmergedTree = true)
+        assertEquals(Role.Button, payButton.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Role))
+        payButton.performClick()
         assertEquals(2, paid)
     }
 
