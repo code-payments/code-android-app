@@ -48,6 +48,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -136,6 +137,8 @@ internal fun MoneyMenuOverlay(
         if (!isOpen) onClosed()
     }
     val progress = { expansion.value.coerceIn(0f, 1f) }
+    val fadeStart = 0.6f
+    val rowsAlpha = { ((progress() - fadeStart) / (1f - fadeStart)).coerceIn(0f, 1f) }
     val scrim = CodeTheme.colors.scrim.copy(alpha = BACKDROP_DIM)
     Box(
         Modifier.fillMaxSize()
@@ -192,7 +195,7 @@ internal fun MoneyMenuOverlay(
                 isTraversalGroup = true
                 paneTitle = title
             } else Modifier.clearAndSetSemantics {})
-            // Only the clip changes size. The rows keep their final line breaks and touch targets.
+            // Measure once at the final width so labels keep their line breaks throughout the morph.
             .layout { measurable, constraints ->
                 val content = measurable.measure(constraints)
                 val p = progress()
@@ -208,9 +211,17 @@ internal fun MoneyMenuOverlay(
             canSend = canSend,
             requestModifier = Modifier.focusRequester(requestFocus),
             onPick = { action ->
-                if (isOpen && (reducedMotion || progress() >= 0.6f)) onPick(action)
+                if (isOpen && opacity.value > 0f && rowsAlpha() >= 1f / 3f) onPick(action)
             },
-            modifier = Modifier.graphicsLayer { alpha = ((progress() - 0.4f) / 0.6f).coerceIn(0f, 1f) },
+            modifier = Modifier.graphicsLayer {
+                // Fit both rows inside the clip from the same bottom corner, even on reversal.
+                val fit = minOf(anchor.width / size.width, anchor.height / size.height, 1f)
+                val scale = lerp(fit, 1f, progress())
+                transformOrigin = TransformOrigin(if (rtl) 0f else 1f, 1f)
+                scaleX = scale
+                scaleY = scale
+                alpha = rowsAlpha()
+            },
         )
         // The opaque surface covers the real button throughout the morph. Reuse its centred
         // glyph at the same bounds until the rows take over, including on a reversed spring.

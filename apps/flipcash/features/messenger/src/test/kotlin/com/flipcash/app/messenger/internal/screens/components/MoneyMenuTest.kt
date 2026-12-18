@@ -31,6 +31,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.util.lerp
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ChatStep
@@ -146,7 +147,19 @@ class MoneyMenuTest {
         show(typing = true)
         fun frames(): List<Rect> = List(32) {
             compose.mainClock.advanceTimeByFrame()
-            panel
+            val frame = panel
+            // Keep both rows inside the moving clip, including during dismissal when
+            // the panel clears its descendants from the merged accessibility tree.
+            if (frame.width > button.width) {
+                for (action in MoneyMenuAction.entries) {
+                    val row = compose.onNodeWithTag(action.tag, useUnmergedTree = true)
+                        .fetchSemanticsNode().boundsInRoot
+                    assertTrue(row.left > frame.left && row.top > frame.top &&
+                        row.right < frame.right && row.bottom < frame.bottom && !row.isEmpty,
+                        "$action clipped at $row in $frame")
+                }
+            }
+            frame
         }.distinct()
 
         assertEquals(button, panel)
@@ -194,6 +207,10 @@ class MoneyMenuTest {
         compose.onRoot().performTouchInput { click(button.center) }
         assertTrue(picks.isEmpty())
         assertTrue(open)
+        // Tap again just as the rows start fading in.
+        compose.mainClock.advanceTimeUntil(500) { panel.width >= lerp(button.width, expanded.width, 0.6f) }
+        send.performTouchInput { click() }
+        assertTrue(picks.isEmpty())
         compose.mainClock.advanceTimeBy(500)
         compose.runOnIdle { open = false }
         compose.waitForIdle()
