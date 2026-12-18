@@ -227,7 +227,8 @@ private fun PayTrayFrameSheet(
     // The success haptic as the ring lands on Paid (R19), the failure haptic as the Retry page
     // takes over (R21), as iOS fires them from the tray view on the same two pages.
     val haptics = LocalHapticFeedback.current
-    var heard by remember { mutableStateOf<PaymentRequestPayTrayPage?>(null) }
+    // Seeded with the first page shown, so a first show or a rotation is silent; a later null -> Retry is not.
+    var heard by remember { mutableStateOf(shown) }
     LaunchedEffect(shown) {
         payTrayHaptic(heard, shown)?.let(haptics::performHapticFeedback)
         heard = shown

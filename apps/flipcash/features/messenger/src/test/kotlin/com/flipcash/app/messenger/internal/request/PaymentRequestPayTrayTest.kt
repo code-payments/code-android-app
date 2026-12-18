@@ -334,8 +334,23 @@ class PaymentRequestPayTrayTest {
         assertNull(payTrayHaptic(retry, retry), "a Retry that stays up does not buzz again")
         assertNull(payTrayHaptic(retry, PaymentRequestPayTrayPage.Pay))
         assertNull(payTrayHaptic(null, PaymentRequestPayTrayPage.Pay))
-        assertNull(payTrayHaptic(null, PaymentRequestPayTrayPage.Paid), "a rotation into Paid is not a change")
-        assertNull(payTrayHaptic(null, retry), "a rotation into Retry is not a change")
+        // The sheet's `shown` is null on the plain Pay page, so a refusal arrives as null -> Retry.
+        assertEquals(HapticFeedbackType.Reject, payTrayHaptic(null, retry), "a refusal from the Pay page buzzes")
+        assertEquals(HapticFeedbackType.Confirm, payTrayHaptic(null, PaymentRequestPayTrayPage.Paid), "a payment landing from the Pay page ticks")
+    }
+
+    @Test
+    fun `the first composition at any page is silent`() {
+        // The sheet seeds what it last heard with the first page shown, so a first show or a
+        // rotation reads as to == from.
+        val pages = listOf(
+            null,
+            PaymentRequestPayTrayPage.Pay,
+            PaymentRequestPayTrayPage.Finishing,
+            PaymentRequestPayTrayPage.Paid,
+            PaymentRequestPayTrayPage.Retry("$5.00", DOLLARS),
+        )
+        pages.forEach { first -> assertNull(payTrayHaptic(first, first), "first shown $first") }
     }
 
     private companion object {
