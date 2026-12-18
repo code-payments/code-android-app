@@ -94,7 +94,7 @@ import com.flipcash.app.messenger.internal.screens.cash.ChatAmountEntryContent
 import com.flipcash.app.messenger.internal.screens.cash.GroupSelectPeopleContent
 import com.flipcash.app.messenger.internal.screens.cash.GroupSendDetailsSheet
 import com.flipcash.app.messenger.internal.screens.cash.GroupSendConfirmSheet
-import com.flipcash.app.messenger.internal.screens.profile.MemberSheetScreen
+import com.flipcash.app.messenger.internal.screens.profile.GroupAvatarTrayScreen
 import com.flipcash.app.messenger.internal.screens.profile.ChatProfileScreen
 import com.flipcash.app.messenger.internal.screens.profile.ChatProfileViewModel
 import com.flipcash.app.messenger.internal.screens.profile.ProfileGroup
@@ -154,6 +154,7 @@ fun ChatFlowScreen(
                 route.jumpToMessageId,
                 route.returnToTitle,
                 linkedAsGroup = route.jumpToMessageId != null && route.isGroupLink,
+                pendingDm = null,
             )
         },
     )
@@ -175,15 +176,77 @@ fun ChatFlowScreen(
     // Here and not on Group Info: the request can outlast that step.
     PrivateLeaveLandingEffect(remember(viewModel) { viewModel.stateFlow.map { it.privateLeave } })
 
-    FlowHost<ChatStep, Parcelable>(
+    ChatFlowHost(
         initialStack = route.rememberInitialStack(),
+        openKeyboard = route.openKeyboard,
+        resultStateRegistry = resultStateRegistry,
+    )
+}
+
+/**
+ * A DM with someone the viewer has no chat with yet, drawn by the same flow as an ordinary DM.
+ * The view model starts with no chat id: the recipient is the title and profile, the composer is the
+ * ordinary one, and the first send is what creates the chat (see [ChatViewModel.Event.SendMessage]).
+ *
+ * Once that send settles the entry is replaced by the real chat. That happens only while this entry
+ * is the one on screen, so a send that settles during a profile visit neither replaces the profile
+ * nor leaves a composer waiting on a chat that now exists: the swap runs when Back returns here.
+ */
+@Composable
+fun PendingDmFlowScreen(
+    route: AppRoute.Messaging.PendingDm,
+    resultStateRegistry: NavResultStateRegistry,
+) {
+    val navigator = LocalCodeNavigator.current
+    val viewModel = hiltViewModel<ChatViewModel, ChatViewModel.Factory>(
+        creationCallback = { factory ->
+            factory.create(
+                identifier = null,
+                openAtMessageId = null,
+                returnToTitle = null,
+                linkedAsGroup = false,
+                pendingDm = route,
+            )
+        },
+    )
+
+    // Composed only while this entry is on top: a profile pushed over it disposes the effect, and
+    // coming back restarts it with the settled chat id.
+    val startedChatId = remember(viewModel) { viewModel.stateFlow.map { it.pending?.startedChatId } }
+        .collectAsStateWithLifecycle(initialValue = null).value
+    LaunchedEffect(startedChatId) {
+        val chatId = startedChatId ?: return@LaunchedEffect
+        if (navigator.rootNavigator.currentRouteKey is AppRoute.Messaging.PendingDm) {
+            navigator.rootNavigator.replace(
+                AppRoute.Messaging.Chat(ChatIdentifier.ByChatId(chatId), openKeyboard = true),
+            )
+        }
+    }
+
+    ChatFlowHost(
+        initialStack = route.rememberInitialStack(),
+        openKeyboard = true,
+        resultStateRegistry = resultStateRegistry,
+    )
+}
+
+@Composable
+private fun ChatFlowHost(
+    initialStack: List<ChatStep>,
+    openKeyboard: Boolean,
+    resultStateRegistry: NavResultStateRegistry,
+) {
+    val navigator = LocalCodeNavigator.current
+    val keyboard = rememberKeyboardController()
+    FlowHost<ChatStep, Parcelable>(
+        initialStack = initialStack,
         resultStateRegistry = resultStateRegistry,
         // Put the keyboard away before the chat leaves. Every way out of the conversation lands
         // here — the top bar's up control pops the inner navigator, which at the flow root reaches
         // onRootReached, and so does system back — so this is the one place that has to do it.
         // Popping with the IME still up drags the screen behind it out from under the keyboard.
         onExit = { _, _ -> keyboard.hideIfVisible { navigator.pop() } },
-        entryProvider = chatEntryProvider(route.openKeyboard, resultStateRegistry),
+        entryProvider = chatEntryProvider(openKeyboard, resultStateRegistry),
         // ChatStep.AmountEntry and ChatStep.InviteToGroup are Sheets, so the
         // flow needs the sheet strategy to draw them as such; without it the step would fall
         // through to SinglePane and cover the thread. Amount entry
@@ -249,8 +312,8 @@ internal fun chatEntryProvider(
     annotatedEntry<ChatStep.Profile> { step ->
         FlowChatProfileScreen(step.contact, step.origin)
     }
-    annotatedEntry<ChatStep.MemberSheet> { step ->
-        MemberSheetScreen(step.contact, step.origin)
+    annotatedEntry<ChatStep.GroupAvatarTray> { step ->
+        GroupAvatarTrayScreen(step.contact, step.origin)
     }
     annotatedEntry<ChatStep.GroupProfile> {
         FlowGroupProfileScreen()
@@ -898,8 +961,9 @@ private fun FlowChatProfileScreen(participant: ChatParticipant, origin: ProfileO
     val rosterFailed by memberModeration.rosterFailed.collectAsStateWithLifecycle()
     val groupChatId = chatState.chatId
     val groupIsPrivate = (chatState.subject as? ChatSubject.Group)?.isPrivate == true
-    LaunchedEffect(groupChatId, groupIsPrivate) {
-        if (groupChatId != null && groupIsPrivate) memberModeration.ensureRoster(groupChatId)
+    val rosterConfirmed = groupChatId != null && rosters[groupChatId] != null
+    LaunchedEffect(groupChatId, groupIsPrivate, rosterConfirmed) {
+        if (groupChatId != null && groupIsPrivate && !rosterConfirmed) memberModeration.ensureRoster(groupChatId)
     }
     // Only a profile opened from the chat itself has that chat underneath; a member's portrait in
     // a group is ProfileOrigin.Chat too, but its DM is not the group.

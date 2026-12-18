@@ -10,6 +10,7 @@ import com.flipcash.shared.chat.GroupRosters
 import com.getcode.manager.BottomBarManager
 import com.getcode.util.resources.ResourceHelper
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -85,5 +86,30 @@ class MemberModerationAnalyticsTest {
         viewModel().confirmRemove(chatId, userId, "Ada", "Group")
 
         assertTrue(analytics.events.isEmpty())
+    }
+
+    @Test
+    fun `a confirm after the grant or the roster lapsed bans no one`() {
+        coEvery { chatController.banUser(chatId, userId) } returns Result.success(Unit)
+
+        viewModel().apply {
+            confirmRemove(chatId, userId, "Ada", "Group", stillAllowed = { false })
+            BottomBarManager.messages.value.single().actions.single().onClick()
+        }
+
+        coVerify(exactly = 0) { chatController.banUser(any(), any()) }
+        assertTrue(analytics.events.isEmpty())
+    }
+
+    @Test
+    fun `a confirm that is still allowed bans`() {
+        coEvery { chatController.banUser(chatId, userId) } returns Result.success(Unit)
+
+        viewModel().apply {
+            confirmRemove(chatId, userId, "Ada", "Group", stillAllowed = { true })
+            BottomBarManager.messages.value.single().actions.single().onClick()
+        }
+
+        coVerify(exactly = 1) { chatController.banUser(chatId, userId) }
     }
 }

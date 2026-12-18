@@ -45,6 +45,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +90,9 @@ import com.getcode.ui.utils.rememberKeyboardController
 import com.getcode.util.resources.icons.CentralIcon
 import com.getcode.util.vibration.LocalVibrator
 import kotlin.time.Instant
+
+/** Resource id of a group transcript's other-member avatar; UI automation matches it by index. */
+internal const val TranscriptAvatarTag = "transcript_member_avatar"
 
 /**
  * One row of the transcript: a date separator, or a bubble with the receipt label that can sit under
@@ -420,6 +424,9 @@ internal fun MessageRow(
                                             .clip(CircleShape)
                                             // A hairline ring, so a dark photo still reads as a circle.
                                             .border(ChatStyle.avatarStrokeWidth, CodeTheme.colors.chat.avatarStroke, CircleShape)
+                                            // A selector for UI automation: every run's avatar carries it, so a
+                                            // driver matches by id and index rather than a screen position.
+                                            .testTag(TranscriptAvatarTag)
                                             // The picture is the only handle the transcript gives on
                                             // the person behind a bubble. Inert while the backdrop is
                                             // up, like every other target on the row.

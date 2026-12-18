@@ -61,6 +61,9 @@ import com.getcode.ui.core.addIf
  */
 internal val CondensedSymbolFontSize = 22.sp
 
+/** Alpha of a composer control kept on screen but disabled because its chat does not exist yet. */
+internal const val PendingAccessoryAlpha = 0.4f
+
 /** The composer's Send Cash button. */
 internal const val SendCashButtonTag = "chat_send_cash_button"
 
@@ -68,6 +71,7 @@ internal const val SendCashButtonTag = "chat_send_cash_button"
 internal fun RowScope.SendCashButton(
     state: ChatViewModel.State,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     // Beside a composer the button is always the condensed (dark, symbol-only) "$". It used to expand
     // to a white "Send $" whenever the composer was empty, which flashed as text came and went.
@@ -146,9 +150,10 @@ internal fun RowScope.SendCashButton(
             // stack). Equal min width keeps the collapsed "$" state a square with even padding
             // instead of a short rectangle; the expanded "Send $" content grows past it.
             .defaultMinSize(minWidth = ChatInputDefaults.OutsideSize, minHeight = ChatInputDefaults.OutsideSize)
+            .graphicsLayer { alpha = if (enabled) 1f else PendingAccessoryAlpha }
             .clip(shape)
             .background(backgroundColor, shape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(
                 horizontal = CodeTheme.dimens.staticGrid.x3,
                 vertical = CodeTheme.dimens.staticGrid.x2,

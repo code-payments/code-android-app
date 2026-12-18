@@ -149,6 +149,8 @@ import com.flipcash.shared.chat.models.ChatListItem
 import com.flipcash.shared.chat.models.paysRequestShare
 import com.flipcash.shared.chat.PaymentRequests
 import com.getcode.utils.base58
+import com.flipcash.app.messenger.internal.request.CoordinatorDmStarting
+import com.flipcash.app.messenger.internal.request.PendingDmStart
 import com.flipcash.app.messenger.internal.request.RequestEvent
 import com.flipcash.app.messenger.internal.request.counterpartFirstName
 import com.flipcash.app.messenger.internal.request.eventsBetween
@@ -273,6 +275,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 data class TypingConstraints(
@@ -306,6 +309,12 @@ internal class ChatViewModel @AssistedInject constructor(
      * See [State.linkedAsGroup].
      */
     @Assisted private val linkedAsGroup: Boolean = false,
+    /**
+     * The DM that exists only on this device, when this conversation draws one. It takes the place
+     * of [identifier], which stays null: there is no chat id until the first send starts the chat
+     * (see [State.pending]).
+     */
+    @Assisted private val pendingDm: AppRoute.Messaging.PendingDm? = null,
     private val chatCoordinator: ChatCoordinator,
     private val wrongKeyChats: WrongKeyChats,
     private val mediaUploads: ChatMediaUploads,
@@ -354,7 +363,7 @@ internal class ChatViewModel @AssistedInject constructor(
         openingAtMessage = openAtMessageId != null,
         returnToTitle = returnToTitle,
         linkedAsGroup = linkedAsGroup,
-    ),
+    ).let { if (pendingDm != null) it.seededFor(pendingDm) else it },
     updateStateForEvent = updateStateForEvent,
     defaultDispatcher = dispatchers.Default,
 ), ViewerScope by viewer {
@@ -406,6 +415,11 @@ internal class ChatViewModel @AssistedInject constructor(
         val separatorConfig: SeparatorConfig = SeparatorConfig.Continuous(),
         val chatId: ChatId? = null,
         val subject: ChatSubject? = null,
+        /**
+         * Set when this conversation draws a DM that exists only on this device: [chatId] stays
+         * null and everything that needs a chat waits for the first send to start one.
+         */
+        val pending: PendingDmState? = null,
         /** [ViewerScope]'s slice: viewer state and the clock a timed silence is read against. */
         val viewer: ViewerSlice = ViewerSlice(),
         /** The chat's pins, read on open and again whenever the stored summary moves past them. */
@@ -933,7 +947,7 @@ internal class ChatViewModel @AssistedInject constructor(
 
         /** Whether the send control does anything: text or a photo to send, and no failed photo. */
         fun canSendComposer(hasText: Boolean): Boolean =
-            (hasText || composerPhotos.isNotEmpty()) && !hasFailedPhoto
+            (hasText || composerPhotos.isNotEmpty()) && !hasFailedPhoto && pending?.locked != true
 
         /**
          * What a tap on a cash card in this transcript does.
@@ -1136,6 +1150,14 @@ internal class ChatViewModel @AssistedInject constructor(
         data object OnSendCash: Event
         data object OnStartMessageInput: Event
         data object OnStopMessageInput: Event
+        /**
+         * The pending DM's first send moved: [phase] is where its `StartChat` is, and
+         * [startedChatId] the chat once it exists. See [State.pending].
+         */
+        data class PendingDmChanged(
+            val phase: PendingDmStart.State,
+            val startedChatId: ChatId? = null,
+        ): Event
         data object OnMessageInputConsumed: Event
         data class TypistsUpdated(val typists: Set<ActiveTypist>) : Event
         data class TypingAvatarsUpdated(val avatars: List<TypingAvatar>) : Event
@@ -1683,6 +1705,56 @@ internal class ChatViewModel @AssistedInject constructor(
     fun memberParticipant(userId: ID): ChatParticipant.TipUser? =
         senderProfiles.value?.get(userId.hexEncodedString())
             ?.let { ChatParticipant.TipUser(userId, it) }
+
+    /**
+     * The one `StartChat` of a pending DM; its idempotency key is minted once, so a retry after a
+     * lost response gets the chat the first attempt made.
+     */
+    private val pendingStart: PendingDmStart? = pendingDm?.let(::PendingDmStart)
+
+    /**
+     * Brings a pending DM's header up to the recipient's real profile, from the identity-keyed
+     * cache every other conversation draws its avatars from. The seed already names them; this is
+     * what puts their photo in, and until it lands (or when they have none) the avatar shows the
+     * standard silhouette an ordinary DM shows for a recipient without a photo.
+     */
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun initPendingDm(dm: AppRoute.Messaging.PendingDm) {
+        val recipientHex = dm.recipient.hexEncodedString()
+        chatCoordinator.requestSenderProfile(dm.recipient)
+        chatCoordinator.observeSenderProfiles()
+            .onStart { chatCoordinator.currentSenderProfiles()?.let { emit(it) } }
+            .mapNotNull { it[recipientHex] }
+            .distinctUntilChanged()
+            .onEach { dispatchEvent(Event.OnTipUserResolved(dm.recipient, it)) }
+            .launchIn(viewModelScope)
+        pendingStart?.state
+            ?.onEach { dispatchEvent(Event.PendingDmChanged(it)) }
+            ?.launchIn(viewModelScope)
+    }
+
+    /**
+     * The first send of a pending DM: start the chat, then send the composer's text into it.
+     *
+     * The composer keeps its text until the chat exists, so a failed start leaves it to retry.
+     * Past that point the text is the message's, and a refusal there is the transcript's "not
+     * sent" row in the chat the route is replaced with. The work outlives this screen, as it
+     * did before the conversation drew it: leaving mid-start must not drop a send the viewer made.
+     */
+    private fun sendPendingDm() {
+        val start = pendingStart ?: return
+        val text = stateFlow.value.chatInputState.text.toString().trim()
+        if (text.isEmpty() || stateFlow.value.pending?.locked == true) return
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                val chatId = start.start(CoordinatorDmStarting(chatCoordinator)) ?: return@withContext
+                stateFlow.value.chatInputState.setTextAndPlaceCursorAtEnd("")
+                chatCoordinator.sendMessage(chatId, text, retryableIfDenied = true)
+                    .onFailure { trace("message failed to send - ${it.localizedMessage}") }
+                dispatchEvent(Event.PendingDmChanged(PendingDmStart.State.Started, startedChatId = chatId))
+            }
+        }
+    }
 
     /**
      * Opens the chat [identifier] names, from [init], so the state the screen first reads already
@@ -2354,6 +2426,8 @@ internal class ChatViewModel @AssistedInject constructor(
             initMentionPicker()
             initMessageActionHandlers()
         }
+
+        pendingDm?.let(::initPendingDm)
 
         // Last, so the open handler is already collecting when the event goes out.
         identifier?.let(::openChat)
@@ -4101,6 +4175,11 @@ internal class ChatViewModel @AssistedInject constructor(
         // Send text message
         eventFlow.filterIsInstance<Event.SendMessage>()
             .onEach {
+                // A DM with no chat yet sends through its own path: the first send creates it.
+                if (stateFlow.value.pending != null) {
+                    sendPendingDm()
+                    return@onEach
+                }
                 val textToSend = stateFlow.value.chatInputState.text.toString()
                 val chatId = stateFlow.value.chatId ?: return@onEach
                 val photos = stateFlow.value.composerPhotos
@@ -4202,6 +4281,9 @@ internal class ChatViewModel @AssistedInject constructor(
             // Contact DMs and tip DMs send to whichever participant backs the chat; a group has no
             // participant and sends a cash link instead. The final send branches on that type (see
             // Event.OnSendRequested).
+            // A DM that exists only on this device has no chat to pay inside: the cash button is
+            // not drawn for it, and a stray event does nothing here.
+            .filter { stateFlow.value.pending == null }
             .filter { stateFlow.value.participant != null || stateFlow.value.chatType == ChatType.GROUP }
             .onEach {
                 // A private group can also ask its members for money, so the button offers both.
@@ -5000,6 +5082,7 @@ internal class ChatViewModel @AssistedInject constructor(
             openAtMessageId: Long?,
             returnToTitle: String?,
             linkedAsGroup: Boolean,
+            pendingDm: AppRoute.Messaging.PendingDm?,
         ): ChatViewModel
     }
 
@@ -5091,6 +5174,14 @@ internal class ChatViewModel @AssistedInject constructor(
                 is Event.ChatDeactivated,
                 is Event.MessagePolicyChanged -> reduceChatOpen(event)
                 is ViewerEvent -> { state -> state.copy(viewer = state.viewer.reduce(event)) }
+                is Event.PendingDmChanged -> { state ->
+                    state.copy(
+                        pending = state.pending?.copy(
+                            phase = event.phase,
+                            startedChatId = event.startedChatId ?: state.pending.startedChatId,
+                        ),
+                    )
+                }
                 is Event.PinsRead,
                 is Event.PinnedCopiesStored,
                 is Event.PinSummaryChanged,

@@ -214,8 +214,10 @@ private fun <S : FlowStep, R : Parcelable> FlowHostImpl(
         saver = listSaver(
             save = { it.toList() },
             restore = { saved ->
-                NavBackStack<NavKey>(saved.first()).apply {
-                    saved.drop(1).forEach { add(it) }
+                // A step an older build saved and this one dropped is swapped for its stand-in.
+                val steps = migrateRestoredStack(saved).ifEmpty { initialStack.map { it as NavKey } }
+                NavBackStack<NavKey>(steps.first()).apply {
+                    steps.drop(1).forEach { add(it) }
                 }
             }
         )

@@ -19,7 +19,7 @@ class ProfileOriginTest {
 
         assertEquals(
             setOf(ProfileOrigin.Chat, ProfileOrigin.Mention, ProfileOrigin.GroupMember, ProfileOrigin.Link, ProfileOrigin.Transaction,
-                ProfileOrigin.CommunityLeader),
+                ProfileOrigin.CommunityLeader, ProfileOrigin.PendingDm),
             pops.toSet(),
         )
         pops.forEach { assertFalse(it.resetsToChatsAfterBlock, "$it") }

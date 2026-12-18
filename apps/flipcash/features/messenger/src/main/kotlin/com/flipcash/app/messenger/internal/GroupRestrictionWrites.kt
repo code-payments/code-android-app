@@ -11,7 +11,7 @@ import javax.inject.Singleton
 
 /**
  * Restrictions the host has just set or lifted, from whichever screen did it: the duration sheet,
- * the member sheet, a Members swipe or the Restricted list.
+ * the member tray, a Members swipe or the Restricted list.
  *
  * The restricted-users index trails writes, so a screen that shows a member's restriction applies
  * these on top of its last read rather than reading again. Holds nothing itself, so there is no

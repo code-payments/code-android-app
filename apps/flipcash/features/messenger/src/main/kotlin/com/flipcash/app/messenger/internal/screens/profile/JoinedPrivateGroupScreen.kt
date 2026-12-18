@@ -282,7 +282,7 @@ internal fun JoinedPrivateGroupScreen(
                                         }
                                     } else {
                                         onOpenMember(
-                                            memberTapStep(
+                                            memberTrayStep(
                                                 participant = ChatParticipant.TipUser(member.userId, member.userProfile),
                                                 origin = ProfileOrigin.GroupMember,
                                                 viewerId = viewerId,

@@ -22,7 +22,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
-/** Where a tapped @mention leads in a group transcript, from the handle lookup to the sheet. */
+/** Where a tapped @mention leads, in a group or a DM, from the handle lookup to the tray. */
 class MentionRoutingTest {
 
     private val viewer: ID = listOf(1)
@@ -39,8 +39,12 @@ class MentionRoutingTest {
         )
     )
 
-    private fun route(lookup: Result<LinkCard.User.State.Resolved>, inGroup: Boolean = true): Any {
-        val destination = mentionDestination("sam", lookup, counterpart = null)
+    private fun route(
+        lookup: Result<LinkCard.User.State.Resolved>,
+        inGroup: Boolean = true,
+        counterpart: ID? = null,
+    ): Any {
+        val destination = mentionDestination("sam", lookup, counterpart = counterpart)
         return if (destination is MentionDestination.Profile) {
             mentionStep(destination, inGroup, viewer)
         } else {
@@ -56,9 +60,9 @@ class MentionRoutingTest {
     )
 
     @Test
-    fun `a mention of another member opens their sheet with the avatar's origin`() {
+    fun `a mention of another member opens their tray with the avatar's origin`() {
         val step = route(found(member))
-        assertIs<ChatStep.MemberSheet>(step)
+        assertIs<ChatStep.GroupAvatarTray>(step)
         assertEquals(member, (step.contact as ChatParticipant.TipUser).userId)
         assertEquals(ProfileOrigin.Chat, step.origin)
     }
@@ -69,10 +73,23 @@ class MentionRoutingTest {
     }
 
     @Test
-    fun `a mention in a DM keeps the full profile`() {
-        val step = route(found(member), inGroup = false)
-        assertIs<ChatStep.Profile>(step)
+    fun `a mention in a DM of someone else opens the tray as a mention`() {
+        val step = route(found(member), inGroup = false, counterpart = creator)
+        assertIs<ChatStep.GroupAvatarTray>(step)
+        assertEquals(member, (step.contact as ChatParticipant.TipUser).userId)
         assertEquals(ProfileOrigin.Mention, step.origin)
+    }
+
+    @Test
+    fun `a mention in a DM of its own counterpart opens the tray with the direct message origin`() {
+        val step = route(found(member), inGroup = false, counterpart = member)
+        assertIs<ChatStep.GroupAvatarTray>(step)
+        assertEquals(ProfileOrigin.Chat, step.origin)
+    }
+
+    @Test
+    fun `a mention of yourself in a DM is still your own tip card`() {
+        assertEquals(MentionDestination.OwnTipCard, route(found(viewer, isOwn = true), inGroup = false, counterpart = member))
     }
 
     @Test
@@ -94,8 +111,8 @@ class MentionRoutingTest {
         memberActions(viewer, member, creator, true, true, true, null, now, check)
 
     @Test
-    fun `a former member's sheet is a mention of someone off the roster`() {
-        assertIs<ChatStep.MemberSheet>(route(found(former)))
+    fun `a former member's tray is a mention of someone off the roster`() {
+        assertIs<ChatStep.GroupAvatarTray>(route(found(former)))
         assertEquals(MembershipCheck.NotMember, check(roster(creator, viewer, member), user = former))
     }
 
