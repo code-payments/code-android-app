@@ -71,7 +71,6 @@ import com.flipcash.app.messenger.internal.ChatSubject
 import com.flipcash.app.messenger.internal.ChatViewModel
 import com.flipcash.app.messenger.internal.MemberModerationViewModel
 import com.flipcash.app.messenger.internal.MuteChatViewModel
-import com.flipcash.app.messenger.internal.PrivateLeave
 import com.flipcash.app.messenger.internal.memberActions
 import com.flipcash.app.messenger.internal.rememberSilenceDeadline
 import com.flipcash.app.messenger.internal.screens.components.ChatSubjectAvatar
@@ -340,6 +339,24 @@ internal fun JoinedPrivateGroupScreen(
 
 @Composable
 internal fun JoinedGroupHeader(group: ChatSubject.Group) {
+    ProfileIdentityHeader(
+        title = group.title,
+        subtitle = pluralStringResource(
+            R.plurals.subtitle_memberCount,
+            group.memberCount.toInt(),
+            group.memberCount.toString(),
+        ),
+    ) { modifier ->
+        ChatSubjectAvatar(subject = group, modifier = modifier)
+    }
+}
+
+@Composable
+internal fun ProfileIdentityHeader(
+    title: String,
+    subtitle: String?,
+    avatar: @Composable (Modifier) -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -347,33 +364,30 @@ internal fun JoinedGroupHeader(group: ChatSubject.Group) {
             .padding(horizontal = CodeTheme.dimens.inset),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ChatSubjectAvatar(
-            subject = group,
-            modifier = Modifier
+        avatar(
+            Modifier
                 .size(88.dp)
                 .clip(CircleShape)
                 .border(3.dp, CodeTheme.colors.backgroundRow, CircleShape),
         )
         Spacer(Modifier.height(14.dp))
         Text(
-            text = group.title,
+            text = title,
             style = CodeTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
             color = CodeTheme.colors.textMain,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = pluralStringResource(
-                R.plurals.subtitle_memberCount,
-                group.memberCount.toInt(),
-                group.memberCount.toString(),
-            ),
-            style = CodeTheme.typography.textSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-            color = CodeTheme.colors.textSecondary,
-            textAlign = TextAlign.Center,
-        )
+        if (subtitle != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                style = CodeTheme.typography.textSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                color = CodeTheme.colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -393,38 +407,15 @@ internal fun JoinedGroupActions(
     onEdit: () -> Unit,
     resolved: Boolean = viewerState != null,
 ) {
-    val muted = rememberIsMuted(viewerState)
-    val until = (viewerState?.mute as? MuteState.Until)?.until
-    val deadline = until?.takeIf { muted }?.let { rememberSilenceDeadline(it) }
-    val label = when {
-        !muted -> stringResource(R.string.action_mute)
-        deadline != null -> stringResource(R.string.label_muteUntilShort, deadline)
-        else -> stringResource(R.string.label_muted)
-    }
-    val description = deadline?.let { stringResource(R.string.label_mutedUntil, it) } ?: label
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 36.dp),
-        horizontalArrangement = Arrangement.spacedBy(ActionColumnGap, Alignment.CenterHorizontally),
-    ) {
-        // Keyed on whether the viewer's state has answered, so the first answer is drawn as it is.
-        // Without it a muted group fades in from Mute; a later mute or unmute still crossfades.
-        key(resolved) {
-            JoinedActionColumn(
-                icon = CentralIcon.bell2Off,
-                label = label,
-                description = description,
-                selected = muted,
-                onClickLabel = if (muted) stringResource(R.string.action_unmute) else null,
-                amber = muted,
-                // Holds its place until then, so Edit doesn't move when it does.
-                visible = resolved,
-                enabled = !muteWorking,
-                tag = "group-info-mute",
-                onClick = if (muted) onUnmute else onMute,
-            )
-        }
+    ProfileActionRow {
+        ProfileMuteAction(
+            viewerState = viewerState,
+            resolved = resolved,
+            muteWorking = muteWorking,
+            tag = "group-info-mute",
+            onMute = onMute,
+            onUnmute = onUnmute,
+        )
         if (canEdit) {
             JoinedActionColumn(
                 icon = CentralIcon.pencil2,
@@ -437,7 +428,58 @@ internal fun JoinedGroupActions(
 }
 
 @Composable
-private fun JoinedActionColumn(
+internal fun ProfileActionRow(content: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 36.dp),
+        horizontalArrangement = Arrangement.spacedBy(ActionColumnGap, Alignment.CenterHorizontally),
+    ) {
+        content()
+    }
+}
+
+@Composable
+internal fun ProfileMuteAction(
+    viewerState: ViewerState?,
+    resolved: Boolean,
+    muteWorking: Boolean,
+    tag: String,
+    onMute: () -> Unit,
+    onUnmute: () -> Unit,
+    wrapLabel: Boolean = false,
+) {
+    val muted = rememberIsMuted(viewerState)
+    val until = (viewerState?.mute as? MuteState.Until)?.until
+    val deadline = until?.takeIf { muted }?.let { rememberSilenceDeadline(it) }
+    val label = when {
+        !muted -> stringResource(R.string.action_mute)
+        deadline != null -> stringResource(R.string.label_muteUntilShort, deadline)
+        else -> stringResource(R.string.label_muted)
+    }
+    val description = deadline?.let { stringResource(R.string.label_mutedUntil, it) } ?: label
+    // Keyed on whether the viewer's state has answered, so the first answer is drawn as it is.
+    // A muted chat starts amber. Only subsequent changes crossfade.
+    key(resolved) {
+        JoinedActionColumn(
+            icon = CentralIcon.bell2Off,
+            label = label,
+            description = description,
+            selected = muted,
+            onClickLabel = if (muted) stringResource(R.string.action_unmute) else null,
+            amber = muted,
+            // Holds its place until then, so the next action doesn't move.
+            visible = resolved,
+            enabled = !muteWorking,
+            tag = tag,
+            wrapLabel = wrapLabel,
+            onClick = if (muted) onUnmute else onMute,
+        )
+    }
+}
+
+@Composable
+internal fun JoinedActionColumn(
     icon: CentralIcon,
     label: String,
     tag: String,
@@ -448,6 +490,7 @@ private fun JoinedActionColumn(
     amber: Boolean = false,
     visible: Boolean = true,
     enabled: Boolean = true,
+    wrapLabel: Boolean = false,
 ) {
     val reduced = rememberReducedMotion()
     val interactions = remember { MutableInteractionSource() }
@@ -501,8 +544,8 @@ private fun JoinedActionColumn(
         }
         Spacer(Modifier.height(8.dp))
         val labelStyle = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.Medium)
-        // Opacity only. Both labels are one line, centred on the column in the same fixed width, so
-        // the swap moves nothing.
+        // Group Info keeps its single line. Beside Share, let long deadlines wrap within
+        // the column and half the gap on each side, even at the largest font scale.
         Crossfade(
             targetState = label to amber,
             animationSpec = if (reduced) snap() else tween(MuteFadeMillis),
@@ -510,15 +553,15 @@ private fun JoinedActionColumn(
         ) { (text, warm) ->
             Text(
                 modifier = Modifier
-                    .requiredWidth(ActionLabelWidth)
+                    .requiredWidth(if (wrapLabel) ActionColumnWidth + ActionColumnGap else ActionLabelWidth)
                     .clearAndSetSemantics { },
                 text = text,
                 style = labelStyle,
                 color = if (warm) CodeTheme.colors.warning else CodeTheme.colors.textMain,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
-                autoSize = TextAutoSize.StepBased(
+                maxLines = if (wrapLabel) Int.MAX_VALUE else 1,
+                softWrap = wrapLabel,
+                autoSize = if (wrapLabel) null else TextAutoSize.StepBased(
                     minFontSize = labelStyle.fontSize * 0.7f,
                     maxFontSize = labelStyle.fontSize,
                 ),

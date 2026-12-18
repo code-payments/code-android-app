@@ -3,6 +3,7 @@ package com.flipcash.app.messenger.internal.screens.profile
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.core.chat.ChatParticipant
 import com.flipcash.app.core.chat.ProfileAddress
+import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.libs.coroutines.TestDispatcherProvider
 import com.flipcash.services.controllers.ProfileController
 import com.flipcash.services.models.GetUserProfileError
@@ -103,6 +104,22 @@ class ProfileViewModelTest {
 
         assertEquals(ChatParticipant.TipUser(theirId, profile()), model.stateFlow.value.participant)
         assertTrue(barTitles().isEmpty())
+    }
+
+    @Test
+    fun `a link lookup alone does not offer DM actions`() = runTest(mainCoroutineRule.dispatcher) {
+        coEvery { profiles.getProfileForUser(theirId) } returns Result.success(profile())
+        val lookup = viewModel()
+        load(lookup, ProfileAddress.ById(theirId))
+
+        val event = ChatProfileViewModel.Event.OnParticipantSet(
+            participant = requireNotNull(lookup.stateFlow.value.participant),
+            isFullProfile = true,
+            origin = ProfileOrigin.Link,
+        )
+        val state = ChatProfileViewModel.updateStateForEvent(event)(ChatProfileViewModel.State())
+        assertNull(state.muteChatId)
+        assertEquals(listOf(ChatProfileAction.Report, ChatProfileAction.Block), state.menuItems())
     }
 
     @Test
