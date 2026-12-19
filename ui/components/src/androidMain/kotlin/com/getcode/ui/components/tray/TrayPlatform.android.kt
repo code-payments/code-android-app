@@ -140,5 +140,6 @@ internal actual fun TraySwipeControl(
         failureTrigger = if (retry != null) commit.failures else 0,
         label = label,
         accessibilityLabel = accessibilityLabel.takeUnless { commit.offersRetry && retry != null },
+        seat = TrayMotion.Seat,
     )
 }

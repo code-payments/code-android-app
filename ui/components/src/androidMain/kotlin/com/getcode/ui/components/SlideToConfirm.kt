@@ -265,6 +265,11 @@ fun SlideToConfirm(
     isWashed: Boolean = false,
     failureTrigger: Int = 0,
     onProgress: ((Float) -> Unit)? = null,
+    /**
+     * How the thumb seats at the end once a commit parks it; null seats on the snap-back spring, as
+     * the control always has. The request tray seats on 0.2 s so the commit reads as a click.
+     */
+    seat: DurationBounce? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -283,6 +288,7 @@ fun SlideToConfirm(
 
     val state = remember { AnchoredDraggableState(initialValue = SlideAnchor.Start) }
     val snapSpec = remember(reduceMotion) { SwipeMetrics.SnapBack.spec<Float>(reduceMotion) }
+    val seatSpec = remember(reduceMotion, seat) { seat?.spec<Float>(reduceMotion) ?: snapSpec }
     val decay = remember(density) { splineBasedDecay<Float>(density) }
     val minimumFling = with(density) { SwipeMetrics.VelocityAssistMinimum.toPx() }
 
@@ -382,7 +388,7 @@ fun SlideToConfirm(
                 thumbFade.animateTo(1f, half)
             }
         } else {
-            state.animateTo(target, snapSpec)
+            state.animateTo(target, if (parked) seatSpec else snapSpec)
         }
         if (!parked) thumbHome = true
     }

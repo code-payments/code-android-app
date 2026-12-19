@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.getcode.theme.DurationBounce
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
@@ -27,6 +28,9 @@ import kotlin.math.sign
  * (#1929).
  */
 object TrayMotion {
+
+    /** The swipe thumb seating at the end on a commit: 0.2 s, bounce 0 (request send, R5 2a). */
+    val Seat = DurationBounce(duration = 0.2f, bounce = 0f)
 
     /** How far a page travels along the X axis on a change of step: M3's shared-axis distance. */
     val SharedAxisDistance: Dp = 30.dp
