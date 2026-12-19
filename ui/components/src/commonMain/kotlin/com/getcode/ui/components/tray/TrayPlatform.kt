@@ -57,6 +57,9 @@ internal interface TrayKeyboard {
     /** The lift a keyboard that is about to show should reach: what the last one did, or a guess short of it. */
     val expectedLift: Int
 
+    /** The lifts a keyboard about to show may reach: one lift once a real keyboard has shown, a span before. */
+    val expectedLiftRange: IntRange get() = expectedLift..expectedLift
+
     /**
      * Where the card says it wants its lift to be, ahead of a keyboard it has asked for. The sheet
      * lifts the card by the taller of this and [lift], reading it on every frame.

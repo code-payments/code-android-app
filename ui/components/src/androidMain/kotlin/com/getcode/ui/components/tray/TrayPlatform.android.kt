@@ -80,6 +80,7 @@ private class SheetTrayKeyboard(private val sheet: TraySheetKeyboard) : TrayKeyb
     override val targetLift: Int get() = sheet.targetLift
     override val lift: Int get() = sheet.lift
     override val expectedLift: Int get() = sheet.expectedLift
+    override val expectedLiftRange: IntRange get() = sheet.expectedLiftRange
     override var anticipatedLift: () -> Int
         get() = sheet.anticipatedLift
         set(value) {

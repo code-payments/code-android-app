@@ -867,6 +867,9 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
     private val anticipated = Animatable(0f)
     private var anticipatedGoal by mutableFloatStateOf(0f)
 
+    /** Where the lift spring last started from; it stays between this and [anticipatedGoal], whichever way it runs. */
+    private var anticipatedFrom by mutableFloatStateOf(0f)
+
     /** The surface's height when the card began anticipating: the step moves it only toward the target. */
     private var surfaceBefore by mutableFloatStateOf(0f)
 
@@ -891,9 +894,15 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
 
     private val noLift: () -> Int = { 0 }
 
-    /** Never above its goal, which the spring may overshoot, so the top edge never turns back. */
+    /**
+     * Never past its goal, which the spring may overshoot, so the top edge never turns back. A
+     * retarget to a lower goal runs down to it and no further, as one to a higher goal runs up.
+     */
     private fun anticipatedLiftPx(): Int =
-        if (!anticipating) 0 else anticipated.value.coerceIn(0f, anticipatedGoal.coerceAtLeast(0f)).roundToInt()
+        if (!anticipating) 0 else {
+            val goal = anticipatedGoal.coerceAtLeast(0f)
+            anticipated.value.coerceIn(minOf(anticipatedFrom, goal), maxOf(anticipatedFrom, goal)).roundToInt()
+        }
 
     private val awaitingKeyboard: Boolean get() = awaited?.restingLift == keyboard.targetLift && !keyboardMoving
 
@@ -935,7 +944,8 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
     fun anticipateKeyboard() {
         if (keyboard === TrayKeyboard.None || keyboardMoving || anticipating) return
         surfaceBefore = surface.value
-        anticipatedGoal = keyboard.expectedLift.toFloat()
+        anticipatedFrom = anticipated.value
+        anticipatedGoal = keyboard.expectedLift.coerceIn(keyboard.expectedLiftRange).toFloat()
         measuredForStep = false
         lastIncomingPage = null
         anticipating = true
@@ -1006,6 +1016,7 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
                         anticipating -> {
                             // Not before the card has measured for the step: both start on its height.
                             snapshotFlow { measuredForStep }.first { it }
+                            settleGoal(next)
                             coroutineScope {
                                 // The lift springs to the expected one in the frame the step starts. The
                                 // keyboard's own, when it differs, retargets the spring; when it is the
@@ -1017,6 +1028,7 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
                                     snapshotFlow { keyboard.targetLift }
                                         .filter { it > 0 && it.toFloat() != anticipatedGoal }
                                         .collectLatest { real ->
+                                            anticipatedFrom = anticipated.value
                                             anticipatedGoal = real.toFloat()
                                             anticipated.animateTo(anticipatedGoal, spec)
                                         }
@@ -1051,6 +1063,20 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
         } finally {
             if (keyboard.anticipatedLift === lift) keyboard.anticipatedLift = noLift
         }
+    }
+
+    /**
+     * Picks the lift the card raises itself to when the keyboard's is not yet known (its range is
+     * a span): the one that cancels the surface's shrink toward [next], held within the span. The
+     * card's top then starts moving the way the keyboard will take it, whatever it reaches, and
+     * the real lift only carries it on, where a guess either side of the real one would have taken
+     * it past and turned it back.
+     */
+    private fun settleGoal(next: Int) {
+        val range = keyboard.expectedLiftRange
+        if (range.first >= range.last) return
+        val cancelling = surfaceBefore.roundToInt() - next + keyboard.targetLift
+        anticipatedGoal = cancelling.coerceIn(range).toFloat()
     }
 
     /**

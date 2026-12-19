@@ -409,29 +409,43 @@ class TrayKeyboardRideTest {
     }
 
     /**
-     * The expected lift is a guess on the keyboard's first show of a process (the last real one is
-     * kept after that). A short guess costs a correction when the real keyboard arrives: the top
-     * dips below where it settles by no more than the guess was short by, then comes up to rest
-     * under the keyboard. The card never ends anywhere but where the keyboard puts it.
+     * The expected lift is a guess on the keyboard's first ever show (the last real one is kept
+     * after that). A guess that stops the card short of, or past, where the keyboard puts it makes
+     * the card turn back when the real lift arrives. The guess the card raises itself to is the one
+     * that cannot: the lift that cancels the surface's shrink, held within the range a keyboard
+     * may reach, so the top is already moving the way the keyboard will take it.
      */
     @Test
-    fun `a keyboard that lifts higher than expected corrects the card by no more than the miss`() {
-        val miss = 120
-        keyboard.expectedLift = LIFT - miss
+    fun `a first show that guesses the lift short moves the card's top one way only`() = coldFirstShow(LIFT - 100)
+
+    @Test
+    fun `a first show that guesses the lift long moves the card's top one way only`() = coldFirstShow(LIFT + 100)
+
+    private fun coldFirstShow(guess: Int) {
+        keyboard.showLatency = COLD_SHOW_MILLIS
         show()
+        keyboard.expectedLift = guess
+        keyboard.expectedLiftRange = (containerHeight * 0.28f).toInt()..(containerHeight * 0.42f).toInt()
 
         go { flow.push(Step.Title) }
         val samples = millis(2_000)
 
-        val rest = restingTop(TITLE_CARD, LIFT)
-        assertEquals(rest, samples.last().top)
-        assertTrue(
-            samples.all { it.top <= rest + miss },
-            "The card dipped more than $miss px below its rest at $rest:\n${samples.joinToString("\n")}",
-        )
-        assertEquals(samples.dropWhile { it.top != samples.maxOf { s -> s.top } }.map { it.top }.sortedDescending(),
-            samples.dropWhile { it.top != samples.maxOf { s -> s.top } }.map { it.top },
-            "After the dip the top should only rise:\n${samples.joinToString("\n")}")
+        assertEquals(restingTop(TITLE_CARD, LIFT), samples.last().top)
+        val reversal = samples.maxReversal()
+        assertTrue(reversal <= 2, "The top turned back by $reversal px:\n${samples.joinToString("\n")}")
+    }
+
+    /** The most the top turned back against the way it was going overall, in pixels. */
+    private fun List<Sample>.maxReversal(): Int {
+        val tops = map { it.top }
+        val down = tops.last() >= tops.first()
+        var extreme = tops.first()
+        var worst = 0
+        for (top in tops) {
+            if (down) { extreme = maxOf(extreme, top); worst = maxOf(worst, extreme - top) }
+            else { extreme = minOf(extreme, top); worst = maxOf(worst, top - extreme) }
+        }
+        return worst
     }
 
     @Test
@@ -458,6 +472,7 @@ class TrayKeyboardRideTest {
         override var lift by mutableIntStateOf(0)
         override var fitsItself by mutableStateOf(false)
         override var expectedLift: Int = LIFT
+        override var expectedLiftRange: IntRange = LIFT..LIFT
         override var anticipatedLift: () -> Int = { 0 }
 
         var showLatency = WARM_SHOW_MILLIS
