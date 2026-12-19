@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -88,6 +89,10 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.coroutines.cancellation.CancellationException
@@ -609,6 +614,13 @@ internal fun TrayCard(
     val corners = MaterialTheme.shapes.extraLarge
 
     val navigationBars = WindowInsets.navigationBars
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    remember(resize, ime, navigationBars, density) {
+        // Read only in draw and placement, never in measure (#1929), so the keyboard's frames
+        // never re-measure the card.
+        resize.imeLift = { (ime.getBottom(density) - navigationBars.getBottom(density)).coerceAtLeast(0).toFloat() }
+    }
     val surface = CodeTheme.colors.backgroundSecondary
     // iOS's darkness is tuned for the dark card only; on the light card it reads as grey mud.
     val darkness = CodeTheme.colors.scrim
@@ -620,7 +632,11 @@ internal fun TrayCard(
     Layout(
         contents = listOf(
             header,
-            { Box(Modifier.verticalScroll(pageScroll)) { page() } },
+            {
+                CompositionLocalProvider(LocalTrayResize provides resize) {
+                    Box(Modifier.verticalScroll(pageScroll)) { page() }
+                }
+            },
             actions ?: {},
         ),
         modifier = modifier
@@ -770,6 +786,32 @@ internal class TrayResizeState {
     private val surface = Animatable(0f)
 
     /**
+     * The keyboard's lift in pixels, set by [TrayCard]. Read in draw and placement only: a read in
+     * measure would re-measure the card on every frame of the keyboard's animation (#1929).
+     */
+    var imeLift: () -> Float = { 0f }
+
+    /** Set by a page that raises the keyboard as it enters; the next resize consumes it. */
+    private var keyboardCue by mutableStateOf(false)
+    private var cueGeneration by mutableIntStateOf(0)
+
+    /** The shrink the keyboard is coming for, while the card waits on it. */
+    private var rise: KeyboardRise? by mutableStateOf(null)
+
+    private class KeyboardRise(val from: Float, val lift: Float)
+
+    /**
+     * A page entering with the keyboard calls this before its card resizes. The keyboard starts
+     * about 0.17 s after the step does, so a card that shrinks at once drops, then the lift raises
+     * it again. The resize then holds the surface at [KeyboardRise.from] less the keyboard's lift so
+     * far, so the card's top edge only ever rises.
+     */
+    fun expectKeyboard() {
+        keyboardCue = true
+        cueGeneration++
+    }
+
+    /**
      * Records [height] from the card's measure. The comparison doesn't observe [target], so the
      * measure that writes it never re-runs for it.
      */
@@ -782,11 +824,39 @@ internal class TrayResizeState {
      * expressive spring overshoots a grow; the card's bounds stop the surface there, so its top
      * edge (and the header riding it) never leaves them.
      */
-    fun surfaceHeight(): Float =
-        if (started) surface.value.coerceAtMost(maxOf(held, target).toFloat()) else target.toFloat()
+    fun surfaceHeight(): Float {
+        if (!started) return target.toFloat()
+        val rise = rise
+        val drawn = if (rise == null) surface.value else maxOf(surface.value, rise.from - (imeLift() - rise.lift))
+        return drawn.coerceAtMost(maxOf(held, target).toFloat())
+    }
+
+    /**
+     * Returns once the keyboard has done what it is going to for [rise]: covered the whole shrink, or
+     * started and then stopped moving. A keyboard that never starts (a hardware one) times out.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun awaitKeyboard(rise: KeyboardRise, needed: Float) {
+        val started = withTimeoutOrNull(TrayMotion.KEYBOARD_GRACE_MILLIS) {
+            snapshotFlow { imeLift() - rise.lift }.first { it != 0f }
+        } != null
+        if (!started) return
+        snapshotFlow { imeLift() - rise.lift }
+            .mapLatest { moved -> if (moved < needed) delay(TrayMotion.KEYBOARD_SETTLE_MILLIS) }
+            .first()
+    }
 
     /** Springs the surface to each new target on [spec]; the held height drops only once a shrink settles. */
-    suspend fun run(spec: FiniteAnimationSpec<Float>) {
+    suspend fun run(spec: FiniteAnimationSpec<Float>) = coroutineScope {
+        // A cue the next resize never takes (the page kept its size) must not clamp a later one.
+        launch {
+            snapshotFlow { cueGeneration }.collectLatest {
+                if (keyboardCue) {
+                    delay(TrayMotion.KEYBOARD_CUE_MILLIS)
+                    keyboardCue = false
+                }
+            }
+        }
         snapshotFlow { target }
             .filter { it > 0 }
             .collectLatest { next ->
@@ -796,8 +866,29 @@ internal class TrayResizeState {
                     started = true
                     return@collectLatest
                 }
+                val cued = keyboardCue
+                keyboardCue = false
+                // Take over from what is drawn now, a clamp a newer step interrupts included.
+                val from = surfaceHeight()
+                if (rise != null) surface.snapTo(from)
+                rise = if (cued && from > next) KeyboardRise(from, imeLift()) else null
                 held = maxOf(held, next)
-                surface.animateTo(next.toFloat(), spec)
+                val r = rise
+                if (r == null) {
+                    surface.animateTo(next.toFloat(), spec)
+                } else {
+                    // The spring runs under the clamp while the keyboard comes, so the card's top
+                    // only rises; whatever the keyboard leaves of the shrink then eases down.
+                    coroutineScope {
+                        val spring = launch { surface.animateTo(next.toFloat(), spec) }
+                        awaitKeyboard(r, needed = r.from - next)
+                        val now = surfaceHeight()
+                        rise = null
+                        spring.cancelAndJoin()
+                        surface.snapTo(now)
+                    }
+                    surface.animateTo(next.toFloat(), spec)
+                }
                 held = next
             }
     }
@@ -805,6 +896,9 @@ internal class TrayResizeState {
 
 @Composable
 internal fun rememberTrayResizeState(): TrayResizeState = remember { TrayResizeState() }
+
+/** The resize state of the card a page sits in, for [TrayPage]'s keyboard cue; null outside a card. */
+internal val LocalTrayResize = staticCompositionLocalOf<TrayResizeState?> { null }
 
 /** Whether going from [initial] to [target] is a step back: [initial] has left the path, or [target] sits before it. */
 internal fun <Step : Any> TrayFlow<Step>.isBack(initial: Step, target: Step): Boolean {
