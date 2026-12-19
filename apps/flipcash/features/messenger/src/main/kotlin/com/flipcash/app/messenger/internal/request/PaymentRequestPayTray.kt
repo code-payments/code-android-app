@@ -106,6 +106,8 @@ internal data class PaymentRequestPayCurrencyRow(
      */
     val cost: String?,
     val isSelected: Boolean,
+    /** The currency's coin image, as the token cache holds it; null draws the placeholder. */
+    val image: Any? = null,
 ) {
     /** The row's second line: "$82.10 · no fee". */
     val detail: String get() = if (cost == null) balance else "$balance · $cost"
@@ -124,6 +126,8 @@ internal data class PaymentRequestPayTrayContent(
      * holds only Dollars or nothing.
      */
     val pill: String?,
+    /** The pill's coin image; null with [pill], and for a currency the cache has no image of. */
+    val pillImage: Any? = null,
     /** The funding line; null while the plan loads. */
     val funding: CollectionFundingLine?,
     /** The currency menu's rows; empty when the pill is hidden. */
@@ -172,6 +176,7 @@ internal fun payTrayContent(
             amount = amount,
             note = note,
             pill = pill,
+            pillImage = funding?.takeIf { pill != null }?.let { it.imageOf(it.plan.payingCurrency) },
             funding = line,
             currencies = currencies,
             slot = slot,
@@ -206,6 +211,8 @@ internal class PaymentRequestPayFunding(
     val dollarsId: String,
     val nameOf: (String) -> String,
     val formatter: CollectionFundingFormatter,
+    /** A currency's coin image; the default has none, so a row draws the placeholder. */
+    val imageOf: (String) -> Any? = { null },
 ) {
     /** The funding line under the amount. */
     val line: CollectionFundingLine by lazy {
@@ -235,6 +242,7 @@ internal class PaymentRequestPayFunding(
                 balance = formatter.amount(held[id] ?: 0L),
                 cost = cost(id),
                 isSelected = id == plan.payingCurrency,
+                image = imageOf(id),
             )
         }
     }

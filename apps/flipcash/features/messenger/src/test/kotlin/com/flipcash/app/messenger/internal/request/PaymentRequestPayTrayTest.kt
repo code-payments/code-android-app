@@ -173,6 +173,33 @@ class PaymentRequestPayTrayTest {
     }
 
     @Test
+    fun `each menu row and the pill carry their currency's coin image`() {
+        val base = funding(balances = listOf(Balance(DOLLARS, "Dollars", 8_000_000), Balance(JEFFY, "Jeffy", 6_000_000, 100)))
+        val withImages = PaymentRequestPayFunding(
+            plan = base.plan,
+            amountMicros = base.amountMicros,
+            balances = base.balances,
+            minimumTopUpMicros = MINIMUM,
+            dollarsId = DOLLARS,
+            nameOf = base.nameOf,
+            formatter = formatter,
+            imageOf = { "https://img/$it" },
+        )
+        val content = content(withImages)
+
+        assertEquals(listOf("https://img/$DOLLARS", "https://img/$JEFFY"), content.currencies.map { it.image })
+        assertEquals("https://img/${base.plan.payingCurrency}", content.pillImage)
+    }
+
+    @Test
+    fun `without images the rows and the pill draw the placeholder`() {
+        val content = content(funding(balances = listOf(Balance(DOLLARS, "Dollars", 8_000_000), Balance(JEFFY, "Jeffy", 6_000_000, 100))))
+
+        assertTrue(content.currencies.all { it.image == null })
+        assertNull(content.pillImage)
+    }
+
+    @Test
     fun `the selected row's cost is the plan's own, so it agrees with the line`() {
         val funding = funding(balances = listOf(Balance(DOLLARS, "Dollars", 6_000_000)))
         val selected = funding.currencyRows.single { it.isSelected }

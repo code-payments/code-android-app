@@ -339,6 +339,7 @@ internal class RequestPayFlow(
                 topUpSourceName = resources.getString(R.string.label_topUpSourceGooglePay),
                 strings = ResourceCollectionFundingStrings(resources),
             ),
+            imageOf = { id -> known[id]?.imageUrl },
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
 

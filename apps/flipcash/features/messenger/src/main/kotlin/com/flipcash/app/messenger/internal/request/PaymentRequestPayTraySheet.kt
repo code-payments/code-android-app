@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.flipcash.app.core.ui.TokenIcon
 import com.flipcash.app.core.ui.inDisplayCurrency
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatMember
@@ -460,16 +461,17 @@ private fun PayPage(
 ) {
     TrayPage(title = content.title) {
         Column {
+            Text(
+                text = content.amount,
+                style = CodeTheme.typography.displayMedium,
+                color = CodeTheme.colors.textMain,
+                modifier = Modifier.semantics {
+                    funding?.spokenAmount?.let { contentDescription = it }
+                },
+            )
+            // The pill trails the note, on its row (node 16454:15792), not centred against the amount.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = content.amount,
-                        style = CodeTheme.typography.displayMedium,
-                        color = CodeTheme.colors.textMain,
-                        modifier = Modifier.semantics {
-                            funding?.spokenAmount?.let { contentDescription = it }
-                        },
-                    )
+                Box(Modifier.weight(1f)) {
                     content.note?.let { note ->
                         val spoken = (content.funding ?: funding?.line)?.shortSpoken
                         Text(
@@ -491,6 +493,7 @@ private fun PayPage(
                 content.pill?.let { pill ->
                     CurrencyPill(
                         name = pill,
+                        image = content.pillImage,
                         header = resources.getString(R.string.title_payTrayCurrencyMenu, payee),
                         rows = content.currencies,
                         onPick = onPickCurrency,
@@ -545,6 +548,7 @@ private fun PayPage(
 @Composable
 private fun CurrencyPill(
     name: String,
+    image: Any?,
     header: String,
     rows: List<PaymentRequestPayCurrencyRow>,
     onPick: (String) -> Unit,
@@ -554,16 +558,23 @@ private fun CurrencyPill(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .height(36.dp)
                 .clip(CircleShape)
-                .background(CodeTheme.colors.textMain.copy(alpha = 0.1f))
+                .background(CodeTheme.colors.backgroundRow)
                 .clickable(role = Role.Button) { open = true }
                 // Role rides the node that carries the click, so TalkBack and UI Automator see a button.
                 .semantics(mergeDescendants = true) { role = Role.Button }
-                .padding(horizontal = 14.dp)
+                .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
                 .testTag(PAY_TRAY_PILL_TAG),
         ) {
-            Text(text = name, style = CodeTheme.typography.textSmall, color = CodeTheme.colors.textMain)
+            TokenIcon(image = image, modifier = Modifier.size(PillCoinSize))
+            Spacer(Modifier.width(8.dp))
+            Text(text = name, style = CodeTheme.typography.textMedium, color = CodeTheme.colors.textMain)
+            Spacer(Modifier.width(6.dp))
+            FlipcashIcon(
+                CentralIcon.chevronDownMedium,
+                size = PillChevronSize,
+                tint = CodeTheme.colors.textSecondary,
+            )
         }
         DropdownMenu(
             expanded = open,
@@ -578,21 +589,26 @@ private fun CurrencyPill(
                 text = header,
                 style = CodeTheme.typography.textSmall,
                 color = CodeTheme.colors.textSecondary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                // Starts where the row text does, past the check's column.
+                modifier = Modifier.padding(start = 16.dp + MenuCheckSlot, end = 16.dp, top = 8.dp, bottom = 8.dp),
             )
             rows.forEach { row ->
                 DropdownMenuItem(
+                    // The check holds its column on every row, so the names line up.
+                    leadingIcon = {
+                        Box(Modifier.width(MenuCheckSlot)) {
+                            if (row.isSelected) {
+                                FlipcashIcon(CentralIcon.checkmark1, size = 20.dp, tint = CodeTheme.colors.textMain)
+                            }
+                        }
+                    },
                     text = {
                         Column {
                             Text(row.name, style = CodeTheme.typography.textMedium, color = CodeTheme.colors.textMain)
                             Text(row.detail, style = CodeTheme.typography.textSmall, color = CodeTheme.colors.textSecondary)
                         }
                     },
-                    trailingIcon = if (row.isSelected) {
-                        { FlipcashIcon(CentralIcon.checkmark1, size = 20.dp, tint = CodeTheme.colors.textMain) }
-                    } else {
-                        null
-                    },
+                    trailingIcon = { TokenIcon(image = row.image, modifier = Modifier.size(MenuCoinSize)) },
                     onClick = {
                         open = false
                         onPick(row.id)
@@ -602,6 +618,11 @@ private fun CurrencyPill(
         }
     }
 }
+
+private val PillCoinSize = 18.dp
+private val PillChevronSize = 12.dp
+private val MenuCoinSize = 28.dp
+private val MenuCheckSlot = 28.dp
 
 /** A row of the Add Money page: an icon, then a title over its subtitle. */
 @Composable
