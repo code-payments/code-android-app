@@ -44,9 +44,9 @@ data class PaymentRequestTicket(
     val title: String?,
     /**
      * "From Sam · anyone in the group" or "From you · anyone in the group" in a group; "From Sam"
-     * or "From you" in a DM.
+     * or "From you" in a DM. Null on a draft under review, which has no byline yet.
      */
-    val from: String,
+    val from: String?,
     val status: Status,
     val action: Action,
 ) {
@@ -228,7 +228,7 @@ fun PaymentRequestTicket.spokenText(): String {
         stringResource(Res.string.label_paymentRequest_card),
         headline.text(),
         title.orEmpty(),
-        from,
+        from.orEmpty(),
         status.text(),
         action,
     ).filter { it.isNotEmpty() }.joinToString(", ")

@@ -20,7 +20,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.theme.FlipcashTheme
@@ -121,6 +126,80 @@ class PaymentRequestTicketCardTest {
         val spoken = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode().config
             .getOrNull(SemanticsProperties.ContentDescription).orEmpty().single()
         assertFalse("Sealed placeholder" in spoken, spoken)
+    }
+
+    @Test
+    fun `Request and the amount share one row with the amount trailing`() {
+        show { PaymentRequestTicketCard(payable, Modifier.width(300.dp), onPay = {}) }
+        val label = bounds("Request")
+        val amount = bounds("$46.60 each")
+        assertTrue(kotlin.math.abs(label.center.y - amount.center.y) < 4f, "label $label amount $amount")
+        assertTrue(label.left < amount.left, "label $label amount $amount")
+        assertTrue(amount.right > label.right, "label $label amount $amount")
+    }
+
+    @Test
+    fun `the title is 24 SemiBold on a 29 line below the top row`() {
+        show { PaymentRequestTicketCard(payable, Modifier.width(300.dp), onPay = {}) }
+        val style = styleOf("Lift tickets")
+        assertEquals(24.sp, style.fontSize)
+        assertEquals(FontWeight.SemiBold, style.fontWeight)
+        assertEquals(29.sp, style.lineHeight)
+        assertTrue(bounds("Lift tickets").top >= bounds("Request").bottom)
+    }
+
+    @Test
+    fun `Collected and its total share one row with the total trailing`() {
+        val collected = payable.copy(action = PaymentRequestTicket.Action.Collected("$93.20"))
+        show { PaymentRequestTicketCard(collected, Modifier.width(300.dp), onPay = {}) }
+        val label = bounds("Collected")
+        val total = bounds("$93.20")
+        assertTrue(kotlin.math.abs(label.center.y - total.center.y) < 4f, "label $label total $total")
+        assertTrue(total.left >= label.right, "label $label total $total")
+        assertEquals(14.sp, styleOf("Collected").fontSize)
+        assertEquals(FontWeight.Normal, styleOf("Collected").fontWeight)
+        assertEquals(14.sp, styleOf("$93.20").fontSize)
+        assertEquals(FontWeight.SemiBold, styleOf("$93.20").fontWeight)
+    }
+
+    @Test
+    fun `a draft with no byline draws and speaks no From line`() {
+        val draft = payable.copy(from = null, action = PaymentRequestTicket.Action.Collected("$0.00"))
+        show { PaymentRequestTicketCard(draft, Modifier.width(300.dp), onPay = {}) }
+        composeRule.onAllNodesWithText("From", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        val spoken = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode().config
+            .getOrNull(SemanticsProperties.ContentDescription).orEmpty().single()
+        assertEquals("Request, $46.60 each, Lift tickets, Nobody's paid yet, Collected $0.00", spoken)
+    }
+
+    @Test
+    fun `a thread ticket's From line is 13 Regular under the title`() {
+        show { PaymentRequestTicketCard(payable, Modifier.width(300.dp), onPay = {}) }
+        val style = styleOf("From Sam · anyone in the group")
+        assertEquals(13.sp, style.fontSize)
+        assertEquals(FontWeight.Normal, style.fontWeight)
+        assertTrue(bounds("From Sam · anyone in the group").top >= bounds("Lift tickets").bottom)
+    }
+
+    @Test
+    fun `a long amount keeps one line and the label yields`() {
+        val long = payable.copy(headline = PaymentRequestTicket.Headline.Amount("$1,234,567,890.12 each"))
+        show { PaymentRequestTicketCard(long, Modifier.width(300.dp), onPay = {}) }
+        val amount = bounds("$1,234,567,890.12 each")
+        val card = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode().boundsInRoot
+        assertTrue(amount.right <= card.right, "amount $amount card $card")
+        assertTrue(amount.bottom - amount.top < 40f * composeRule.density.density, "amount wrapped: $amount")
+    }
+
+    private fun bounds(text: String): androidx.compose.ui.geometry.Rect =
+        composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+    private fun styleOf(text: String): androidx.compose.ui.text.TextStyle {
+        composeRule.waitForIdle()
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+            .config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+        return layouts.single().layoutInput.style
     }
 
     @Test

@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -74,18 +75,55 @@ const val PAYMENT_REQUEST_TICKET_TAG = "payment-request-ticket"
 const val PAYMENT_REQUEST_TICKET_PAY_TAG = "payment-request-ticket-pay"
 
 /** Node 12254:1929's ticket: the notch radius, the inset of everything, and the most faces drawn. */
-internal object PaymentRequestTicketDefaults {
+object PaymentRequestTicketDefaults {
     val NotchRadius: Dp = 10.dp
     val Padding: Dp = 16.dp
     val FaceSize: Dp = 24.dp
     const val MAX_FACES = 5
+
+    /** The gap between the head's rows (node 16439:18980's band gap). */
+    val HeadGap: Dp = 6.dp
+}
+
+/** The ticket's type, from nodes 16439:18980, 16439:18986 and 15890:15002. */
+object PaymentRequestTicketType {
+    /** "Request": 13 Semibold. */
+    val label: TextStyle
+        @Composable get() = CodeTheme.typography.textSmall.copy(fontSize = 13.sp, lineHeight = 16.sp)
+
+    /** The amount or "Closed", on the label's row: 17 Semibold. */
+    val headline: TextStyle
+        @Composable get() = CodeTheme.typography.textSmall.copy(fontSize = 17.sp, lineHeight = 22.sp)
+
+    /** The title, the card's hero: 24 Semibold on a 29 line, the tray's title scale. */
+    val title: TextStyle
+        @Composable get() = CodeTheme.typography.displaySmall.copy(lineHeight = 29.sp)
+
+    /** "From Sam · anyone in the group": 13 Regular. */
+    val from: TextStyle
+        @Composable get() = CodeTheme.typography.textSmall.copy(
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Normal,
+            lineHeight = 16.sp,
+        )
+
+    /** "Collected", on the foot's row: 14 Regular. */
+    val collectedLabel: TextStyle
+        @Composable get() = CodeTheme.typography.textSmall.copy(fontWeight = FontWeight.Normal)
+
+    /** The collected total, trailing: 14 Semibold. */
+    val collectedTotal: TextStyle
+        @Composable get() = CodeTheme.typography.textSmall
 }
 
 /**
  * The ticket card for a collection in a private group or a tip DM: one fill with a notch cut from
- * each side at a dashed perforation. Above it the "Request" label, the amount (or "Closed" in
- * green), the title and the From line; below it the paid faces with the status, and the action.
+ * each side at a dashed perforation. Above it the "Request" label with the amount (or "Closed" in
+ * green) trailing on the same row, the title and the From line when there is one; below it the paid faces with the status, and the action.
  * Mirrors iOS `PaymentRequestTicketView`.
+ *
+ * [fill] is the card's colour: the chat's card fill by default, and a tray passes its own when the
+ * default would vanish into the tray's surface.
  *
  * [sealedTitle] stands in for a title that hasn't been opened yet: drawn redacted, never spoken.
  * [onClick] opens the request's details; [onPay] is the Pay button's, and with it null the button
@@ -98,6 +136,7 @@ fun PaymentRequestTicketCard(
     modifier: Modifier = Modifier,
     sealedTitle: String? = null,
     profileOf: (ID) -> UserProfile? = { null },
+    fill: Color = CodeTheme.colors.chat.cardFill,
     onClick: (() -> Unit)? = null,
     onPay: (() -> Unit)? = null,
 ) {
@@ -117,7 +156,7 @@ fun PaymentRequestTicketCard(
         modifier = modifier
             .testTag(PAYMENT_REQUEST_TICKET_TAG)
             .clip(shape)
-            .background(CodeTheme.colors.chat.cardFill, shape)
+            .background(fill, shape)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics(mergeDescendants = true) {
                 contentDescription = spoken
@@ -152,23 +191,31 @@ fun PaymentRequestTicketCard(
 private fun TicketHead(ticket: PaymentRequestTicket, sealedTitle: String?, modifier: Modifier) {
     Column(
         modifier = modifier.fillMaxWidth().clearAndSetSemantics {},
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(PaymentRequestTicketDefaults.HeadGap),
     ) {
-        Text(
-            text = stringResource(Res.string.label_paymentRequest_card),
-            style = CodeTheme.typography.textSmall,
-            color = CodeTheme.colors.textSecondary,
-        )
-        Text(
-            text = ticket.headline.text(),
-            style = CodeTheme.typography.displaySmall,
-            color = if (ticket.headline == PaymentRequestTicket.Headline.Closed) {
-                CodeTheme.colors.success
-            } else {
-                CodeTheme.colors.textMain
-            },
-        )
-        val titleStyle = CodeTheme.typography.textLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        // One split row: "Request" yields to the headline, so a long amount or a large font scale
+        // never wraps the label or pushes the amount off the card.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(Res.string.label_paymentRequest_card),
+                style = PaymentRequestTicketType.label,
+                color = CodeTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = ticket.headline.text(),
+                style = PaymentRequestTicketType.headline,
+                color = if (ticket.headline == PaymentRequestTicket.Headline.Closed) {
+                    CodeTheme.colors.success
+                } else {
+                    CodeTheme.colors.textMain
+                },
+                maxLines = 1,
+            )
+        }
+        val titleStyle = PaymentRequestTicketType.title
         when {
             ticket.title != null -> Text(
                 text = ticket.title,
@@ -186,12 +233,14 @@ private fun TicketHead(ticket: PaymentRequestTicket, sealedTitle: String?, modif
                 modifier = Modifier.shimmer(RoundedCornerShape(4.dp)),
             )
         }
-        Text(
-            text = ticket.from,
-            style = CodeTheme.typography.caption,
-            color = CodeTheme.colors.textSecondary,
-            modifier = Modifier.padding(top = 2.dp),
-        )
+        // The byline belongs to a ticket in a thread: a draft being reviewed has none.
+        if (ticket.from != null) {
+            Text(
+                text = ticket.from,
+                style = PaymentRequestTicketType.from,
+                color = CodeTheme.colors.textSecondary,
+            )
+        }
     }
 }
 
@@ -252,19 +301,21 @@ private fun TicketFoot(
                     )
                 }
             }
-            is PaymentRequestTicket.Action.Collected -> Column(
-                modifier = Modifier.clearAndSetSemantics {},
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            is PaymentRequestTicket.Action.Collected -> Row(
+                modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(Res.string.label_requestTicket_collected),
-                    style = CodeTheme.typography.textSmall,
+                    style = PaymentRequestTicketType.collectedLabel,
                     color = CodeTheme.colors.textSecondary,
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = action.total,
-                    style = CodeTheme.typography.textLarge,
+                    style = PaymentRequestTicketType.collectedTotal,
                     color = CodeTheme.colors.textMain,
+                    maxLines = 1,
                 )
             }
             PaymentRequestTicket.Action.None -> Unit
