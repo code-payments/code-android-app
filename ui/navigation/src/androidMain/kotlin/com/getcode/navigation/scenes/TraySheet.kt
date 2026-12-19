@@ -18,8 +18,13 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -27,9 +32,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -57,6 +64,61 @@ val LocalTraySheetDismissLock = staticCompositionLocalOf<((Boolean) -> Unit)?> {
  * entries.
  */
 val LocalTraySheetCycle = staticCompositionLocalOf<(suspend (swap: () -> Unit) -> Unit)?> { null }
+
+/**
+ * The keyboard under a tray's sheet, in pixels of lift: how far [TraySheetLayer] raises the card
+ * for it. Provided by `InWindowTraySheet` and tray-backed `ModalBottomSheetSceneStrategy` entries,
+ * so a card can resize with the keyboard instead of beside it.
+ */
+@Stable
+interface TraySheetKeyboard {
+
+    /**
+     * The lift the keyboard's current show or hide started from; equal to [targetLift] while the
+     * keyboard is at rest. Changes once per show or hide, so a measure may read it.
+     */
+    val sourceLift: Int
+
+    /** The lift the keyboard is heading to, or rests at. Changes once per show or hide. */
+    val targetLift: Int
+
+    /** The lift right now. It changes on every frame of a show or hide: never read it in a measure. */
+    val lift: Int
+
+    /**
+     * Set by content that keeps its own top below the status bar while it is lifted. The layer
+     * then measures it at the height it may have with the keyboard away, however far the keyboard
+     * is up, and the content caps what it shows by [targetLift] and [lift] itself.
+     */
+    var fitsItself: Boolean
+}
+
+/** The enclosing tray sheet's keyboard, or null outside a tray sheet. */
+val LocalTraySheetKeyboard = staticCompositionLocalOf<TraySheetKeyboard?> { null }
+
+private class WindowTraySheetKeyboard(
+    private val ime: WindowInsets,
+    private val imeSource: WindowInsets,
+    private val imeTarget: WindowInsets,
+    private val navigation: WindowInsets,
+    private val density: Density,
+) : TraySheetKeyboard {
+    override val sourceLift: Int get() = lift(imeSource)
+    override val targetLift: Int get() = lift(imeTarget)
+    override val lift: Int get() = lift(ime)
+    override var fitsItself: Boolean by mutableStateOf(false)
+
+    // The card's navigation bar strip stays behind the keyboard, so the bar's height is no lift.
+    private fun lift(keyboard: WindowInsets): Int =
+        (keyboard.getBottom(density) - navigation.getBottom(density)).coerceAtLeast(0)
+}
+
+/**
+ * The keyboard lift [TraySheetLayer] takes off its content's height. Content that fits itself gets
+ * none taken off. For the rest it is the taller end of a show or hide, so the content shrinks
+ * before the keyboard arrives and grows back only once it has gone.
+ */
+internal fun TraySheetKeyboard.cappedLift(): Int = if (fitsItself) 0 else maxOf(sourceLift, targetLift)
 
 /**
  * The hosts' side of [LocalTraySheetCycle]: slides this sheet down, runs [swap] while it is
@@ -116,7 +178,9 @@ object TraySheetDefaults {
  * keyboard. The card is capped so that, lifted, its top still sits [TraySheetDefaults.TopInset]
  * below the status bar; the cap reads the keyboard's height at
  * the ends of its animation only, so it changes once per show or hide, and a card taller than it
- * scrolls its page. A tap beside the card calls [onTapOutside]; one on the card never does.
+ * scrolls its page. Content that sets [TraySheetKeyboard.fitsItself] on [LocalTraySheetKeyboard]
+ * is capped as if the keyboard were away, and keeps its top below the status bar itself.
+ * A tap beside the card calls [onTapOutside]; one on the card never does.
  * [onDismiss] is the card's accessibility dismiss action, for TalkBack, Switch Access and Voice
  * Access; it returns whether the tray started closing.
  */
@@ -133,6 +197,10 @@ internal fun TraySheetLayer(
     val imeSource = WindowInsets.imeAnimationSource
     val imeTarget = WindowInsets.imeAnimationTarget
     val navigation = WindowInsets.navigationBars
+    val density = LocalDensity.current
+    val keyboard: TraySheetKeyboard = remember(ime, imeSource, imeTarget, navigation, density) {
+        WindowTraySheetKeyboard(ime, imeSource, imeTarget, navigation, density)
+    }
     val sideInsets = navigation.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
     val statusBars = WindowInsets.statusBars
     val containerHeight = LocalWindowInfo.current.containerSize.height
@@ -140,9 +208,7 @@ internal fun TraySheetLayer(
         modifier = with(wrapContent) { Modifier.fillMaxWidth().content(alignBottom = true) }
             .pointerInput(Unit) { detectTapGestures { currentOnTapOutside?.invoke() } }
             .windowInsetsPadding(sideInsets)
-            .offset {
-                IntOffset(0, -(ime.getBottom(this) - navigation.getBottom(this)).coerceAtLeast(0))
-            },
+            .offset { IntOffset(0, -keyboard.lift) },
         contentAlignment = Alignment.BottomCenter,
     ) {
         Box(
@@ -150,11 +216,10 @@ internal fun TraySheetLayer(
                 .widthIn(max = TraySheetDefaults.MaxWidth)
                 .fillMaxWidth()
                 .layout { measurable, constraints ->
-                    val keyboard = maxOf(imeSource.getBottom(this), imeTarget.getBottom(this))
                     val cap = trayCardMaxHeight(
                         containerHeight = containerHeight,
                         statusBarsTop = statusBars.getTop(this),
-                        keyboardLift = (keyboard - navigation.getBottom(this)).coerceAtLeast(0),
+                        keyboardLift = keyboard.cappedLift(),
                         topInset = TraySheetDefaults.TopInset.roundToPx(),
                     )
                     val maxHeight = minOf(constraints.maxHeight, cap).coerceAtLeast(constraints.minHeight)
@@ -167,7 +232,7 @@ internal fun TraySheetLayer(
                     if (onDismiss != null) Modifier.semantics { dismiss { onDismiss() } } else Modifier
                 ),
         ) {
-            content()
+            CompositionLocalProvider(LocalTraySheetKeyboard provides keyboard, content = content)
         }
     }
 }

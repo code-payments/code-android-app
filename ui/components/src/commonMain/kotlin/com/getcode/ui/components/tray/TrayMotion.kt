@@ -43,6 +43,13 @@ object TrayMotion {
     const val RESIZE_SETTLE_MILLIS: Long = 350L
 
     /**
+     * How long a card waits for the keyboard to start showing or hiding after a change of step that
+     * should move it, before it resizes on its spring instead. On an emulator the keyboard
+     * started to show 433 ms after the step the first time, and 116 ms after it later.
+     */
+    const val KEYBOARD_WAIT_MILLIS: Long = 650L
+
+    /**
      * A change of step, M3's shared-axis X: going forward the new page slides in from the end while
      * the old one leaves toward the start, and going back ([isBack]) the other way; both fade as they
      * go. With [reducedMotion] only the fade is left. The region takes the new page's height at once:

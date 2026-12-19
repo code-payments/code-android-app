@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
@@ -104,6 +105,12 @@ import kotlin.math.roundToInt
  * stay put. A predictive back gesture scrubs that transition back toward the previous step:
  * letting go finishes it, cancelling it springs the page back.
  *
+ * Say which steps' pages bring the keyboard up with [showsKeyboard] (a page that focuses a field as
+ * it appears). In a tray sheet, a step to such a page holds the card's height until the keyboard
+ * starts to show, and a step from one to a page without it hides the keyboard at once; either way
+ * the card then resizes on the keyboard's progress, so its top edge moves once, with the keyboard.
+ * A keyboard that has not started within [TrayMotion.KEYBOARD_WAIT_MILLIS] is not waited for.
+ *
  * This is the card alone. Present it with a tray host: a route marked `TraySheet`, or
  * `InWindowTraySheet`. A page taller than the screen allows scrolls between the header and actions.
  * When the flow moves on to a queued tray, the host's sheet slides off with the finished tray and
@@ -120,6 +127,7 @@ fun <Step : Any> TrayStack(
     modifier: Modifier = Modifier,
     icon: (Step) -> TrayIcon? = { null },
     headerTitle: (Step) -> String? = { null },
+    showsKeyboard: (Step) -> Boolean = { false },
     style: TrayStyle = TrayStyle.Standard,
     page: @Composable (Step) -> Unit,
 ) {
@@ -131,7 +139,7 @@ fun <Step : Any> TrayStack(
             canGoBack = flow.canGoBack, movedOn = false, interactive = true,
             close = { flow.close(it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, page = page, onSendHoldsTrayChanged = {},
+            style = style, showsKeyboard = showsKeyboard, page = page, onSendHoldsTrayChanged = {},
         )
         return
     }
@@ -184,12 +192,15 @@ fun <Step : Any> TrayStack(
             interactive = !handOff.isCycling && (!advancing || handOff.isHeldBySend),
             close = { handOff.close(flow, it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, page = page, onSendHoldsTrayChanged = { handOff.isHeldBySend = it },
+            style = style, showsKeyboard = showsKeyboard, page = page, onSendHoldsTrayChanged = { handOff.isHeldBySend = it },
         )
     }
 }
 
 private class LastPresentedStep<Step : Any>(var step: Step, var canGoBack: Boolean)
+
+/** The step last seen by the stack's keyboard cue, and whether its page showed the keyboard. */
+private class TrayKeyboardCue(var step: Any, var wantedKeyboard: Boolean)
 
 @Composable
 private fun <Step : Any> TrayStackContent(
@@ -206,11 +217,33 @@ private fun <Step : Any> TrayStackContent(
     icon: (Step) -> TrayIcon?,
     headerTitle: (Step) -> String?,
     style: TrayStyle,
+    showsKeyboard: (Step) -> Boolean,
     page: @Composable (Step) -> Unit,
     onSendHoldsTrayChanged: (Boolean) -> Unit,
 ) {
     val reducesMotion = rememberTrayReducesMotion()
     val stepIdentity = TrayStepIdentity(generation = generation, step = step)
+
+    // A step to or from a page that shows the keyboard: the card resizes with the keyboard, not
+    // ahead of it. Leaving such a page sends the keyboard away now, where the page's field losing
+    // focus would only do it once the page has gone.
+    val resize = rememberTrayResizeState()
+    val softwareKeyboard = LocalSoftwareKeyboardController.current
+    val wantsKeyboard = showsKeyboard(step)
+    val keyboardCue = remember { TrayKeyboardCue(stepIdentity, wantsKeyboard) }
+    SideEffect {
+        if (keyboardCue.step != stepIdentity) {
+            val isUp = resize.keyboardLift > 0
+            if (wantsKeyboard && !isUp) {
+                resize.awaitKeyboard()
+            } else if (keyboardCue.wantedKeyboard && !wantsKeyboard && isUp) {
+                resize.awaitKeyboard()
+                softwareKeyboard?.hide()
+            }
+            keyboardCue.step = stepIdentity
+            keyboardCue.wantedKeyboard = wantsKeyboard
+        }
+    }
     val stepActions = actions(step)
     val header = HeaderContent(generation = generation, icon = icon(step), title = headerTitle(step))
 
@@ -307,6 +340,7 @@ private fun <Step : Any> TrayStackContent(
 
     TrayCard(
         style = style,
+        resize = resize,
         modifier = modifier
             .then(
                 if (isSettling) {
@@ -594,6 +628,10 @@ private fun <Step : Any> TrayHeader(
  * drawn bottom-aligned in that size at the animated height; the header rides its top edge, the
  * actions sit on its bottom, and the page between them is clipped to it. The surface runs down
  * behind the navigation bar, edge to edge; the contents keep above it.
+ *
+ * In a tray sheet the keyboard lifts the card. The card leaves the keyboard's resting height out of
+ * what its page may take, and while the keyboard shows or hides the surface resizes on the
+ * keyboard's progress instead of the spring (see [TrayResizeState]), so the top edge moves once.
  */
 @Composable
 internal fun TrayCard(
@@ -674,8 +712,10 @@ private class TrayCardMeasurePolicy(
         val actionsGap = if (actionsHeight > 0) TrayMetrics.ContentToActions.roundToPx() else 0
         val fixed = padding + headerHeight + iconToTitle + actionsGap + actionsHeight + bottom
 
+        // The keyboard's resting lift, not its live one: it changes once per show or hide, so the
+        // card measures once for it and never on the frames between.
         val pageMax = if (constraints.hasBoundedHeight) {
-            (constraints.maxHeight - fixed).coerceAtLeast(0)
+            (constraints.maxHeight - resize.keyboardLift - fixed).coerceAtLeast(0)
         } else {
             Constraints.Infinity
         }
@@ -683,7 +723,7 @@ private class TrayCardMeasurePolicy(
         val pageHeight = page.maxOfOrNull { it.height } ?: 0
 
         val target = fixed + pageHeight
-        resize.record(target)
+        resize.record(target, tallest = if (constraints.hasBoundedHeight) constraints.maxHeight else Int.MAX_VALUE)
         val height = constraints.constrainHeight(maxOf(resize.held, target))
 
         return layout(width, height) {
@@ -753,10 +793,15 @@ private class TraySurfaceShape(private val corners: CornerBasedShape, private va
 
 /**
  * The card's heights: the [target] it measures at, the [held] height it reports (never below a
- * height the spring is still leaving), and the animated surface height.
+ * height the surface is still leaving), and the surface's drawn height.
+ *
+ * The surface springs to a new target, except around the [keyboard]. While the keyboard shows or
+ * hides, the surface goes from the height it had to the target on the keyboard's own progress, so
+ * the top edge (the sheet's lift plus this height) makes one move with the keyboard. A step that is
+ * about to show or hide it ([awaitKeyboard]) holds the surface until the keyboard starts.
  */
 @Stable
-internal class TrayResizeState {
+internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard.None) {
 
     /** The card's natural height, recorded by its measure. */
     var target: Int by mutableIntStateOf(0)
@@ -766,30 +811,93 @@ internal class TrayResizeState {
     var held: Int by mutableIntStateOf(0)
         private set
 
+    /** The lift the keyboard rests at or is heading to: what the card's measure leaves it room for. */
+    val keyboardLift: Int get() = keyboard.targetLift
+
     private var started by mutableStateOf(false)
     private val surface = Animatable(0f)
 
+    /** The tallest the card's measure allowed it. Lifted, the surface stays as far inside it. */
+    private var tallest by mutableIntStateOf(Int.MAX_VALUE)
+
+    /** The lift the keyboard rested at when a step asked the surface to wait for it to move. */
+    private var awaited: AwaitedKeyboard? by mutableStateOf(null)
+
+    /** Set while the surface has followed the keyboard and the spring has yet to catch up with it. */
+    private var followedKeyboard by mutableStateOf(false)
+
+    private val keyboardMoving: Boolean get() = keyboard.sourceLift != keyboard.targetLift
+
+    private val awaitingKeyboard: Boolean get() = awaited?.restingLift == keyboard.targetLift && !keyboardMoving
+
     /**
-     * Records [height] from the card's measure. The comparison doesn't observe [target], so the
-     * measure that writes it never re-runs for it.
+     * Records [height] and the [tallest] the card may be from its measure. The comparisons don't
+     * observe either, so the measure that writes them never re-runs for them.
      */
-    fun record(height: Int) {
-        if (Snapshot.withoutReadObservation { target } != height) target = height
+    fun record(height: Int, tallest: Int = Int.MAX_VALUE) {
+        Snapshot.withoutReadObservation {
+            if (target != height) target = height
+            if (this.tallest != tallest) this.tallest = tallest
+        }
     }
 
     /**
-     * The surface's drawn height: the spring's value, or the target before the first settle. The
-     * expressive spring overshoots a grow; the card's bounds stop the surface there, so its top
-     * edge (and the header riding it) never leaves them.
+     * Holds the surface at its height until the keyboard starts to show or hide, for a change of
+     * step that brings it up or sends it away: the keyboard starts some frames after the step does,
+     * and a surface that resized ahead of it would move the top edge twice. With no keyboard moving
+     * within [TrayMotion.KEYBOARD_WAIT_MILLIS] the surface springs after all. Nothing to wait for
+     * outside a sheet.
      */
-    fun surfaceHeight(): Float =
-        if (started) surface.value.coerceAtMost(maxOf(held, target).toFloat()) else target.toFloat()
+    fun awaitKeyboard() {
+        if (keyboard === TrayKeyboard.None || keyboardMoving) return
+        awaited = AwaitedKeyboard(restingLift = keyboard.targetLift)
+    }
 
-    /** Springs the surface to each new target on [spec]; the held height drops only once a shrink settles. */
-    suspend fun run(spec: FiniteAnimationSpec<Float>) {
-        snapshotFlow { target }
-            .filter { it > 0 }
-            .collectLatest { next ->
+    /**
+     * The surface's drawn height. While the keyboard moves, it is as far from the height the move
+     * found it at to the target as the keyboard is through its move; otherwise the spring's value,
+     * or the target before the first settle.
+     *
+     * The expressive spring overshoots a grow; the card's bounds stop the surface there, so its top
+     * edge (and the header riding it) never leaves them. Lifted by the keyboard it stops short of
+     * the bounds by that lift, which keeps the top edge where the sheet's cap put it.
+     *
+     * Reads the keyboard's live lift: for placement and drawing, never a measure.
+     */
+    fun surfaceHeight(): Float {
+        val target = target.toFloat()
+        if (!started) return target
+        val from = keyboard.sourceLift
+        val to = keyboard.targetLift
+        val height = when {
+            from != to -> {
+                val progress = ((keyboard.lift - from).toFloat() / (to - from)).coerceIn(0f, 1f)
+                surface.value + (target - surface.value) * progress
+            }
+            followedKeyboard -> target
+            else -> surface.value
+        }
+        val bounds = maxOf(held, this.target)
+        val room = if (tallest == Int.MAX_VALUE) bounds else tallest - keyboard.lift
+        return height.coerceAtMost(minOf(bounds, room).toFloat())
+    }
+
+    /**
+     * Springs the surface to each new target on [spec], or leaves it to the keyboard while that
+     * moves or is awaited; the held height drops only once a shrink has settled.
+     */
+    suspend fun run(spec: FiniteAnimationSpec<Float>): Unit = coroutineScope {
+        launch {
+            snapshotFlow { awaited }.collectLatest { waiting ->
+                if (waiting != null) {
+                    delay(TrayMotion.KEYBOARD_WAIT_MILLIS)
+                    if (awaited === waiting) awaited = null
+                }
+            }
+        }
+        snapshotFlow { Resize(target, keyboardMoving, awaitingKeyboard) }
+            .filter { it.target > 0 }
+            .collectLatest { (next, keyboardMoving, awaitingKeyboard) ->
                 if (!started) {
                     surface.snapTo(next.toFloat())
                     held = next
@@ -797,14 +905,37 @@ internal class TrayResizeState {
                     return@collectLatest
                 }
                 held = maxOf(held, next)
-                surface.animateTo(next.toFloat(), spec)
-                held = next
+                when {
+                    // Cancelling the spring left the surface where the keyboard found it: it goes
+                    // from there to the target on the keyboard's progress (surfaceHeight).
+                    keyboardMoving -> {
+                        awaited = null
+                        followedKeyboard = true
+                    }
+                    followedKeyboard -> {
+                        surface.snapTo(next.toFloat())
+                        held = next
+                        followedKeyboard = false
+                    }
+                    awaitingKeyboard -> Unit
+                    else -> {
+                        surface.animateTo(next.toFloat(), spec)
+                        held = next
+                    }
+                }
             }
     }
+
+    private class AwaitedKeyboard(val restingLift: Int)
+
+    private data class Resize(val target: Int, val keyboardMoving: Boolean, val awaitingKeyboard: Boolean)
 }
 
 @Composable
-internal fun rememberTrayResizeState(): TrayResizeState = remember { TrayResizeState() }
+internal fun rememberTrayResizeState(): TrayResizeState {
+    val keyboard = rememberTrayKeyboard()
+    return remember(keyboard) { TrayResizeState(keyboard) }
+}
 
 /** Whether going from [initial] to [target] is a step back: [initial] has left the path, or [target] sits before it. */
 internal fun <Step : Any> TrayFlow<Step>.isBack(initial: Step, target: Step): Boolean {

@@ -130,6 +130,7 @@ internal fun RequestCreateTray(
     TrayStack(
         flow = flow,
         onClose = onClose,
+        showsKeyboard = { step -> step == RequestCreateStep.Title },
         headerTitle = { step ->
             when (step) {
                 RequestCreateStep.Amount -> amountTitle
