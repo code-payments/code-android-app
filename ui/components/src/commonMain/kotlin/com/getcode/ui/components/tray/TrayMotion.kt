@@ -42,18 +42,6 @@ object TrayMotion {
      */
     const val RESIZE_SETTLE_MILLIS: Long = 350L
 
-    /** How long a page's keyboard cue waits for the resize it belongs to before it lapses. */
-    const val KEYBOARD_CUE_MILLIS: Long = 1_000L
-
-    /**
-     * How long a resize that waits on the keyboard holds for it to start moving. The keyboard
-     * starts about 0.17 s after the step; past this, none is coming and the card eases down.
-     */
-    const val KEYBOARD_GRACE_MILLIS: Long = 400L
-
-    /** How long the keyboard's lift must hold still before the resize takes it as arrived. */
-    const val KEYBOARD_SETTLE_MILLIS: Long = 80L
-
     /**
      * A change of step, M3's shared-axis X: going forward the new page slides in from the end while
      * the old one leaves toward the start, and going back ([isBack]) the other way; both fade as they

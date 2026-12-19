@@ -189,7 +189,7 @@ internal fun RequestCreateTray(
                     caption = if (asksForTitle) stringResource(R.string.label_perPerson) else null,
                 )
             }
-            RequestCreateStep.Title -> TrayPage(title = null, showsKeyboard = true) {
+            RequestCreateStep.Title -> TrayPage(title = null) {
                 RequestTitleCard(
                     amount = amount,
                     title = state.collectionTitle,
