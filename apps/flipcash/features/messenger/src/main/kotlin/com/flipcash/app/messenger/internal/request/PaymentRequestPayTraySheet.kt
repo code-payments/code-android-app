@@ -1,9 +1,11 @@
 package com.flipcash.app.messenger.internal.request
 
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -44,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -62,6 +65,7 @@ import com.flipcash.services.models.chat.ChatMember
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.DurationBounce
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.util.resources.icons.CentralIcon
 import com.getcode.ui.components.tray.TrayAction
@@ -80,6 +84,7 @@ import com.google.pay.button.PayButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 internal const val PAY_TRAY_SWIPE_TAG = "pay-tray-swipe"
 internal const val PAY_TRAY_PILL_TAG = "pay-tray-pill"
@@ -611,9 +616,25 @@ private fun AddMoneyRow(title: String, subtitle: String, icon: CentralIcon, onCl
     }
 }
 
+/** The finishing ring's geometry and motion (node 16224:73781): one place for the numbers. */
+internal object PayRingMotion {
+    const val RingDp = 104
+    const val StrokeDp = 3
+    const val ArcSweep = 300f
+    const val ClosedSweep = 360f
+
+    /** The green close and the check badge settle on the delivered spring (0.40 s, bounce 0.12). */
+    val Close = DurationBounce(duration = 0.40f, bounce = 0.12f)
+
+    /** The arc's sweep: the paying 300 degrees, closing to the full circle once paid. */
+    fun sweep(paid: Boolean, closeProgress: Float): Float =
+        if (paid) ArcSweep + (ClosedSweep - ArcSweep) * closeProgress else ArcSweep
+}
+
 /**
- * The requester's avatar inside the ring: a quarter arc turning while the payment runs, a full
- * circle with a check once paid. Hidden from TalkBack, which hears the page's title instead.
+ * The requester's avatar inside the ring: a 300 degree arc turning while the payment runs, closing
+ * to a full green circle with a check badge once paid. Under Remove animations the arc holds still
+ * and the close and badge snap. Hidden from TalkBack, which hears the page's title instead.
  */
 @Composable
 private fun PayRing(creator: ChatMember?, paid: Boolean) {
@@ -630,6 +651,23 @@ private fun PayRing(creator: ChatMember?, paid: Boolean) {
         )
         angle
     }
+    // The Paid page is a fresh ring, so both springs start from the paying look and run once.
+    val close = remember { Animatable(0f) }
+    val badge = remember { Animatable(0f) }
+    LaunchedEffect(paid, reduceMotion) {
+        when {
+            !paid -> Unit
+            reduceMotion -> {
+                close.snapTo(1f)
+                badge.snapTo(1f)
+            }
+            else -> {
+                val spec = spring<Float>(PayRingMotion.Close.dampingRatio, PayRingMotion.Close.stiffness)
+                launch { close.animateTo(1f, spec) }
+                launch { badge.animateTo(1f, spec) }
+            }
+        }
+    }
     val track = CodeTheme.colors.textMain.copy(alpha = 0.1f)
     val arc = if (paid) CodeTheme.colors.textSuccess else CodeTheme.colors.textMain
     Box(
@@ -640,13 +678,14 @@ private fun PayRing(creator: ChatMember?, paid: Boolean) {
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(104.dp).rotate(spin)) {
-                val stroke = 3.dp.toPx()
+        Box(Modifier.size(PayRingMotion.RingDp.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(PayRingMotion.RingDp.dp).rotate(spin)) {
+                val stroke = PayRingMotion.StrokeDp.dp.toPx()
                 val inset = stroke / 2
                 val arcSize = Size(size.width - stroke, size.height - stroke)
                 drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
-                drawArc(arc, -90f, if (paid) 360f else 90f, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
+                val sweep = PayRingMotion.sweep(paid, close.value)
+                drawArc(arc, -90f, sweep, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
             }
             MemberAvatar(creator, Modifier.size(84.dp))
             if (paid) {
@@ -654,6 +693,10 @@ private fun PayRing(creator: ChatMember?, paid: Boolean) {
                     Modifier
                         .offset(34.dp, 34.dp)
                         .size(28.dp)
+                        .graphicsLayer {
+                            scaleX = badge.value
+                            scaleY = badge.value
+                        }
                         .clip(CircleShape)
                         .background(CodeTheme.colors.textSuccess),
                     contentAlignment = Alignment.Center,
