@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,21 +32,23 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.analytics.ChatKind
 import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.amountentry.AmountEntryTrayContent
-import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.shared.chat.ui.request.PaymentRequestTicket
 import com.flipcash.shared.chat.ui.request.LocalRequestSendFlight
 import com.flipcash.shared.chat.ui.request.PaymentRequestTicketCard
+import com.flipcash.shared.chat.ui.request.PaymentRequestTicketDefaults
+import com.flipcash.shared.chat.ui.request.PaymentRequestTicketType
 import com.flipcash.shared.chat.ui.request.RequestSendFlight
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
@@ -201,6 +204,9 @@ internal fun RequestCreateTray(
                         val ticket = draftTicket(draft.amount, draft.title, dm = counterpartName != null)
                         PaymentRequestTicketCard(
                             ticket = ticket,
+                            // The chat's card fill is the tray's own surface in the light theme, so
+                            // the draft takes the tray's row fill to stand out from it.
+                            fill = CodeTheme.colors.backgroundRow,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .onGloballyPositioned { handoff.sourceChanged(ticket, it.boundsInWindow()) }
@@ -241,6 +247,9 @@ internal class ReviewTicketHandoff {
     }
 }
 
+/** Node 16439:18980's band: radius 22. */
+private val TitleBandRadius = 22.dp
+
 /** The ticket's top half with the title typed into it (iOS `PaymentRequestTitleCard`). */
 @Composable
 private fun RequestTitleCard(
@@ -251,28 +260,31 @@ private fun RequestTitleCard(
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val titleStyle = CodeTheme.typography.textLarge.copy(
-        fontSize = 17.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = CodeTheme.colors.textMain,
-    )
+    // The ticket's own title scale, so the typed title is the one the ticket draws.
+    val titleStyle = PaymentRequestTicketType.title.copy(color = CodeTheme.colors.textMain)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CodeTheme.colors.chat.cardFill, ChatStyle.cardShape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .background(CodeTheme.colors.backgroundRow, RoundedCornerShape(TitleBandRadius))
+            .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(PaymentRequestTicketDefaults.HeadGap),
     ) {
-        Text(
-            text = stringResource(R.string.label_paymentRequest_card),
-            style = CodeTheme.typography.textSmall,
-            color = CodeTheme.colors.textSecondary,
-        )
-        Text(
-            text = amount?.let { stringResource(R.string.label_requestEachAmount, it.ticketAmount()) }.orEmpty(),
-            style = CodeTheme.typography.displaySmall,
-            color = CodeTheme.colors.textMain,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.label_paymentRequest_card),
+                style = PaymentRequestTicketType.label,
+                color = CodeTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = amount?.let { stringResource(R.string.label_requestEachAmount, it.ticketAmount()) }.orEmpty(),
+                style = PaymentRequestTicketType.headline,
+                color = CodeTheme.colors.textMain,
+                maxLines = 1,
+            )
+        }
         val placeholder = stringResource(R.string.title_whatsItFor)
         BasicTextField(
             value = title,
@@ -325,7 +337,7 @@ private fun draftTicket(amount: Fiat, title: String?, dm: Boolean): PaymentReque
             audience = PaymentRequestTicket.Audience.Dm,
             headline = PaymentRequestTicket.Headline.Amount(amount.ticketAmount()),
             title = null,
-            from = stringResource(R.string.label_requestTicket_fromYou),
+            from = null,
             status = PaymentRequestTicket.Status.Dm(isPaid = false),
             action = PaymentRequestTicket.Action.None,
         )
@@ -336,7 +348,7 @@ private fun draftTicket(amount: Fiat, title: String?, dm: Boolean): PaymentReque
                 stringResource(R.string.label_requestEachAmount, amount.ticketAmount()),
             ),
             title = title,
-            from = stringResource(R.string.label_requestTicket_fromGroupYou),
+            from = null,
             status = PaymentRequestTicket.Status.Group(paidCount = 0, paidPayers = emptyList()),
             action = PaymentRequestTicket.Action.Collected(
                 total = Fiat(quarks = 0, currencyCode = amount.currencyCode).ticketAmount(),
