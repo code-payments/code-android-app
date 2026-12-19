@@ -1,7 +1,9 @@
 package com.flipcash.shared.chat.ui.request
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -31,6 +33,7 @@ import com.getcode.opencode.model.core.ID
 import com.getcode.theme.DurationBounce
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
@@ -55,6 +58,12 @@ object RequestSendFlightMotion {
 
     /** How long a landed row may take to report its slot before the flight lands where it is. */
     const val SlotWaitMillis = 600L
+
+    /**
+     * The byline's row opens over this long from the first frame of the lift, so it is fully open before
+     * the settle and the landing swap has nothing left to move. Linear, so no frame moves it by much.
+     */
+    const val BylineRevealMillis = 400
 }
 
 /** Where the flight is. */
@@ -209,6 +218,7 @@ fun RequestSendFlightOverlay(
 ) {
     val lift = remember { Animatable(0f) }
     val settle = remember { Animatable(0f) }
+    val bylineReveal = remember { Animatable(0f) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
 
@@ -216,6 +226,7 @@ fun RequestSendFlightOverlay(
         if (flight.phase == FlightPhase.Idle) return@LaunchedEffect
         lift.snapTo(0f)
         settle.snapTo(0f)
+        bylineReveal.snapTo(0f)
         if (flight.phase == FlightPhase.Fading || reduceMotion) {
             // The hand-driven clock, as the Pay tray's ring uses under Remove animations.
             var start = -1L
@@ -229,6 +240,13 @@ fun RequestSendFlightOverlay(
             return@LaunchedEffect
         }
         val liftSpec = RequestSendFlightMotion.Lift
+        // The byline's space opens with the lift, beside it, not with the settle.
+        launch {
+            bylineReveal.animateTo(
+                1f,
+                tween(RequestSendFlightMotion.BylineRevealMillis, easing = LinearEasing),
+            )
+        }
         lift.animateTo(1f, spring(liftSpec.dampingRatio, liftSpec.stiffness))
         withTimeoutOrNull(RequestSendFlightMotion.SlotWaitMillis) {
             while (!flight.beginSettle()) withFrameNanos { }
@@ -253,8 +271,9 @@ fun RequestSendFlightOverlay(
         if (flying && ticket != null) {
             val from = flight.source
             val to = flight.slot ?: from
-            // The ticket that lands, byline and all: the byline's space opens with the settle, so the
-            // ticket is already the row's height when it swaps in, and nothing below the head jumps.
+            // The ticket that lands, byline and all: the byline's space opens with the lift, so the
+            // ticket is already the row's height before the settle and when it swaps in, and nothing
+            // below the head moves while it lands.
             ticketContent(
                 ticket.asSent(),
                 Modifier
@@ -280,7 +299,7 @@ fun RequestSendFlightOverlay(
                         shape = ChatStyle.cardShape
                         clip = false
                     },
-                settle.value,
+                bylineReveal.value,
             )
         }
     }

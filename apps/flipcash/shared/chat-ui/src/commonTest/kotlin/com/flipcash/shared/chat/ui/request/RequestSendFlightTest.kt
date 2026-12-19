@@ -168,4 +168,22 @@ class RequestSendFlightTest {
         assertTrue(flightScale(lift = 1f, settle = 1.05f) >= 0.99f)
         assertEquals(0f, flightShadowAlpha(lift = 1f, settle = 1.05f))
     }
+
+    @Test
+    fun theBylineOpensGentlyAndIsDoneBeforeTheTicketCanLand() {
+        // The byline's row (about 20 dp) opens while the ticket lifts, never during the settle, so the
+        // rows under the title move at most a dp a frame and the landing swap has nothing left to move.
+        val bylineRowDp = 20f
+        val frameMillis = 1_000f / 60f
+        assertTrue(
+            bylineRowDp * frameMillis / RequestSendFlightMotion.BylineRevealMillis <= 1f,
+            "the byline row opens faster than 1 dp a frame",
+        )
+        val earliestLandingMillis =
+            (RequestSendFlightMotion.Lift.duration + RequestSendFlightMotion.Settle.duration) * 1_000f
+        assertTrue(
+            RequestSendFlightMotion.BylineRevealMillis <= earliestLandingMillis,
+            "the byline is still opening when the row swaps in",
+        )
+    }
 }
