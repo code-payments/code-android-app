@@ -26,6 +26,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -140,6 +144,7 @@ fun PaymentRequestTicketCard(
     fill: Color = CodeTheme.colors.chat.cardFill,
     onClick: (() -> Unit)? = null,
     onPay: (() -> Unit)? = null,
+    bylineReveal: Float = 1f,
 ) {
     val density = LocalDensity.current
     var perforationY by remember { mutableFloatStateOf(0f) }
@@ -170,6 +175,7 @@ fun PaymentRequestTicketCard(
         TicketHead(
             ticket = ticket,
             sealedTitle = sealedTitle,
+            bylineReveal = bylineReveal,
             modifier = Modifier
                 .padding(PaymentRequestTicketDefaults.Padding)
                 .onSizeChanged { size ->
@@ -189,11 +195,16 @@ fun PaymentRequestTicketCard(
 }
 
 @Composable
-private fun TicketHead(ticket: PaymentRequestTicket, sealedTitle: String?, modifier: Modifier) {
-    Column(
-        modifier = modifier.fillMaxWidth().clearAndSetSemantics {},
-        verticalArrangement = Arrangement.spacedBy(PaymentRequestTicketDefaults.HeadGap),
-    ) {
+private fun TicketHead(
+    ticket: PaymentRequestTicket,
+    sealedTitle: String?,
+    bylineReveal: Float,
+    modifier: Modifier,
+) {
+    // Each line below the top row carries its own gap above it, so the byline's gap can grow with
+    // the line itself (see [revealed]); a spaced Column would hold the gap open at zero height.
+    val gap = PaymentRequestTicketDefaults.HeadGap
+    Column(modifier = modifier.fillMaxWidth().clearAndSetSemantics {}) {
         // One split row: "Request" yields to the headline, so a long amount or a large font scale
         // never wraps the label or pushes the amount off the card.
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -224,6 +235,7 @@ private fun TicketHead(ticket: PaymentRequestTicket, sealedTitle: String?, modif
                 color = CodeTheme.colors.textMain,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = gap),
             )
             // Transparent glyphs keep the sealed title's shape; only the shimmer behind them shows.
             sealedTitle != null -> Text(
@@ -231,7 +243,7 @@ private fun TicketHead(ticket: PaymentRequestTicket, sealedTitle: String?, modif
                 style = titleStyle,
                 color = Color.Transparent, // colour-literal: hides the sealed title's glyphs behind the shimmer
                 maxLines = 2,
-                modifier = Modifier.shimmer(RoundedCornerShape(4.dp)),
+                modifier = Modifier.padding(top = gap).shimmer(RoundedCornerShape(4.dp)),
             )
         }
         // The byline belongs to a ticket in a thread: a draft being reviewed has none.
@@ -240,9 +252,29 @@ private fun TicketHead(ticket: PaymentRequestTicket, sealedTitle: String?, modif
                 text = ticket.from,
                 style = PaymentRequestTicketType.from,
                 color = CodeTheme.colors.textSecondary,
+                modifier = Modifier.revealed(bylineReveal, gap),
             )
         }
     }
+}
+
+/**
+ * Opens this line, and the [gap] above it, [reveal] of the way (0 to 1), for the send flight: the
+ * draft grows into the thread's ticket, which has a byline the draft lacked. The line is measured
+ * and drawn at its final width and place, top-down, and only the space it takes and its alpha
+ * change, so the text never re-wraps or slides while the lines below make room.
+ */
+private fun Modifier.revealed(reveal: Float, gap: Dp): Modifier {
+    val open = reveal.coerceIn(0f, 1f)
+    if (open >= 1f) return padding(top = gap)
+    return layout { measurable, constraints ->
+        val gapPx = gap.roundToPx()
+        val placeable = measurable.measure(constraints)
+        val height = ((gapPx + placeable.height) * open).roundToInt()
+        layout(placeable.width, height) { placeable.place(0, gapPx) }
+    }
+        .clipToBounds()
+        .graphicsLayer { alpha = open }
 }
 
 @Composable

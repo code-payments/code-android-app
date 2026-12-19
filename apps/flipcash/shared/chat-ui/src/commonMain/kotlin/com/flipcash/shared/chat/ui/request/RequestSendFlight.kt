@@ -203,8 +203,8 @@ fun RequestSendFlightOverlay(
     flight: RequestSendFlight,
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
-    ticketContent: @Composable (PaymentRequestTicket, Modifier) -> Unit = { ticket, m ->
-        PaymentRequestTicketCard(ticket = ticket, modifier = m)
+    ticketContent: @Composable (PaymentRequestTicket, Modifier, Float) -> Unit = { ticket, m, byline ->
+        PaymentRequestTicketCard(ticket = ticket, modifier = m, bylineReveal = byline)
     },
 ) {
     val lift = remember { Animatable(0f) }
@@ -253,8 +253,10 @@ fun RequestSendFlightOverlay(
         if (flying && ticket != null) {
             val from = flight.source
             val to = flight.slot ?: from
+            // The ticket that lands, byline and all: the byline's space opens with the settle, so the
+            // ticket is already the row's height when it swaps in, and nothing below the head jumps.
             ticketContent(
-                ticket,
+                ticket.asSent(),
                 Modifier
                     .offset {
                         val t = settle.value
@@ -278,6 +280,7 @@ fun RequestSendFlightOverlay(
                         shape = ChatStyle.cardShape
                         clip = false
                     },
+                settle.value,
             )
         }
     }

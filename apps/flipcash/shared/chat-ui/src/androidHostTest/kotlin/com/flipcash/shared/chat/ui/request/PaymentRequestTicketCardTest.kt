@@ -14,6 +14,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -21,6 +24,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -178,6 +182,80 @@ class PaymentRequestTicketCardTest {
         assertEquals(13.sp, style.fontSize)
         assertEquals(FontWeight.Normal, style.fontWeight)
         assertTrue(bounds("From Sam · anyone in the group").top >= bounds("Lift tickets").bottom)
+    }
+
+    /** The draft beside the same ticket with its byline [reveal]ed, as the send flight draws them. */
+    private fun showReveal(reveal: () -> Float) =
+        show {
+            PaymentRequestTicketCard(payable.copy(from = null), Modifier.width(300.dp), onPay = {})
+            PaymentRequestTicketCard(payable, Modifier.width(300.dp), onPay = {}, bylineReveal = reveal())
+        }
+
+    private fun heights(): Pair<Int, Int> {
+        composeRule.waitForIdle()
+        val cards = composeRule.onAllNodesWithTag(PAYMENT_REQUEST_TICKET_TAG)
+        return cards[0].fetchSemanticsNode().size.height to cards[1].fetchSemanticsNode().size.height
+    }
+
+    @Test
+    fun `a byline opened none of the way leaves the ticket as tall as the draft and full as the sent one`() {
+        var reveal by mutableFloatStateOf(0f)
+        showReveal { reveal }
+        val (draft, closed) = heights()
+        assertEquals(draft, closed, "closed byline must take no space, gap included")
+        reveal = 1f
+        val (_, open) = heights()
+        assertTrue(open > draft, "open $open draft $draft")
+        var last = closed
+        for (step in listOf(0.25f, 0.5f, 0.75f, 1f)) {
+            reveal = step
+            val (_, now) = heights()
+            assertTrue(now >= last, "height must only grow: $last then $now at $step")
+            last = now
+        }
+        assertEquals(open, last)
+    }
+
+    @Test
+    fun `opening the byline moves no text above it and puts none of its own sideways`() {
+        var reveal by mutableFloatStateOf(0f)
+        showReveal { reveal }
+        composeRule.waitForIdle()
+        val title = composeRule.onAllNodesWithText("Lift tickets", useUnmergedTree = true)[1]
+        val byline = composeRule.onAllNodesWithText("From Sam · anyone in the group", useUnmergedTree = true)[0]
+        val top = title.fetchSemanticsNode().boundsInRoot
+        val line = byline.fetchSemanticsNode().boundsInRoot
+        for (step in listOf(0.2f, 0.4f, 0.6f, 0.8f, 1f)) {
+            reveal = step
+            composeRule.waitForIdle()
+            val title = composeRule.onAllNodesWithText("Lift tickets", useUnmergedTree = true)[1]
+                .fetchSemanticsNode().boundsInRoot
+            val now = composeRule.onAllNodesWithText("From Sam · anyone in the group", useUnmergedTree = true)[0]
+                .fetchSemanticsNode().boundsInRoot
+            assertEquals(top.top, title.top, "title moved at $step")
+            assertEquals(top.left, title.left, "title slid at $step")
+            assertEquals(line.left, now.left, "byline slid at $step")
+            assertEquals(line.top, now.top, "byline dropped at $step")
+            assertEquals(line.width, now.width, "byline re-wrapped at $step")
+        }
+    }
+
+    @Test
+    fun `the foot keeps its distance from the bottom while the byline opens`() {
+        var reveal by mutableFloatStateOf(0f)
+        showReveal { reveal }
+        fun footGap(): Float {
+            composeRule.waitForIdle()
+            val card = composeRule.onAllNodesWithTag(PAYMENT_REQUEST_TICKET_TAG)[1].fetchSemanticsNode().boundsInRoot
+            val foot = composeRule.onAllNodesWithText("Nobody's paid yet", useUnmergedTree = true)[1]
+                .fetchSemanticsNode().boundsInRoot
+            return card.bottom - foot.top
+        }
+        val closed = footGap()
+        for (step in listOf(0.3f, 0.6f, 1f)) {
+            reveal = step
+            assertEquals(closed, footGap(), "the foot slid against the card's bottom at $step")
+        }
     }
 
     @Test

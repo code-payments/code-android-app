@@ -3,7 +3,9 @@ package com.flipcash.app.messenger.internal.screens.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,6 +85,7 @@ import com.flipcash.shared.chat.ui.messageTimeOfDay
 import com.getcode.ui.core.drawnMarker
 import com.flipcash.shared.chat.ui.rememberRendersBare
 import com.flipcash.shared.chat.ui.request.LocalRequestSendFlight
+import com.flipcash.shared.chat.ui.request.RequestSendFlightMotion
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.FlipcashIcon
@@ -175,7 +178,15 @@ internal fun MessageRow(
     val flyingRequestId = ((item as? ChatListItem.ContentBubble)?.content as? MessageContent.Widget)
         ?.let { it.widget as? WidgetContent.PaymentRequest }?.id
     val labelHeld = flyingRequestId != null && sendFlight?.holdsLabel(flyingRequestId) == true
-    val showReceipt = item is ChatListItem.ContentBubble && carriesReceipt(index) && !labelHeld
+    // The held label keeps its line in the row, drawn clear: the row is as tall as it will end up
+    // before the flight measures its slot, and "Delivered" fades in on landing instead of opening
+    // a line that pushes the ticket up.
+    val showReceipt = item is ChatListItem.ContentBubble && carriesReceipt(index)
+    val receiptAlpha by animateFloatAsState(
+        targetValue = if (labelHeld) 0f else 1f,
+        animationSpec = tween(durationMillis = RequestSendFlightMotion.LandedFadeMillis, easing = LinearEasing),
+        label = "receiptHold",
+    )
     val receiptAbove = index + 1 < messages.itemCount && carriesReceipt(index + 1)
     // Animated so the gap closes with the line leaving it, instead of snapping a frame ahead of it.
     val bottomSpacing by animateDpAsState(
@@ -624,13 +635,15 @@ internal fun MessageRow(
                                     exit = ChatAnimations.receiptExit,
                                 ) {
                                     if (effectiveStatus != null) {
-                                        ReceiptLabel(
-                                            status = effectiveStatus,
-                                            readPointer = otherReadPointer,
-                                            onRetryFailed = if (effectiveStatus == ReceiptStatus.FAILED) {
-                                                { onAction(ChatAction.RetryMessage(item)) }
-                                            } else null,
-                                        )
+                                        Box(Modifier.graphicsLayer { alpha = receiptAlpha }) {
+                                            ReceiptLabel(
+                                                status = effectiveStatus,
+                                                readPointer = otherReadPointer,
+                                                onRetryFailed = if (effectiveStatus == ReceiptStatus.FAILED) {
+                                                    { onAction(ChatAction.RetryMessage(item)) }
+                                                } else null,
+                                            )
+                                        }
                                     }
                                 }
                             }

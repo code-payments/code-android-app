@@ -172,6 +172,23 @@ fun PaymentRequest.ticket(
 }
 
 /**
+ * The draft as the thread will draw it once sent: the byline the creator's own ticket reads, and the
+ * title trimmed as [ticket] trims it. The send flight draws this, so the ticket that lands has the
+ * lines of the row it lands in, and only the byline's space still has to open.
+ */
+@Composable
+fun PaymentRequestTicket.asSent(): PaymentRequestTicket {
+    val line = from ?: stringResource(
+        if (audience == PaymentRequestTicket.Audience.Dm) {
+            Res.string.label_requestTicket_fromYou
+        } else {
+            Res.string.label_requestTicket_fromGroupYou
+        },
+    )
+    return copy(from = line, title = title?.trim()?.takeIf { it.isNotEmpty() })
+}
+
+/**
  * The viewer's payer row in a request whose paid payers are [paid]: their paid row, an unpaid row
  * once a read of the list has answered without them, or null until one has.
  */
