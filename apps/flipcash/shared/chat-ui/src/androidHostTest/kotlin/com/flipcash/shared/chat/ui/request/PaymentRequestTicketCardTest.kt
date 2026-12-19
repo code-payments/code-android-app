@@ -191,6 +191,27 @@ class PaymentRequestTicketCardTest {
         assertTrue(amount.bottom - amount.top < 40f * composeRule.density.density, "amount wrapped: $amount")
     }
 
+    @Test
+    fun `the paid count trails the faces and a lone status leads`() {
+        val withFaces = payable.copy(
+            status = PaymentRequestTicket.Status.Group(paidCount = 2, paidPayers = listOf(List(16) { 2 }, List(16) { 3 })),
+        )
+        show { PaymentRequestTicketCard(withFaces, Modifier.width(300.dp), onPay = {}) }
+        val card = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode().boundsInRoot
+        val count = bounds("2 paid")
+        val pad = 16f * composeRule.density.density
+        assertTrue(count.right >= card.right - pad - 1f, "count $count card $card")
+    }
+
+    @Test
+    fun `nobody paid yet leads the foot`() {
+        show { PaymentRequestTicketCard(payable, Modifier.width(300.dp), onPay = {}) }
+        val card = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode().boundsInRoot
+        val status = bounds("Nobody's paid yet")
+        val pad = 16f * composeRule.density.density
+        assertTrue(status.left <= card.left + pad + 1f, "status $status card $card")
+    }
+
     private fun bounds(text: String): androidx.compose.ui.geometry.Rect =
         composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 

@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -256,18 +257,22 @@ private fun TicketFoot(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
-            modifier = Modifier.clearAndSetSemantics {},
+            modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val status = ticket.status
-            if (status is PaymentRequestTicket.Status.Group && status.paidPayers.isNotEmpty()) {
+            val hasFaces = status is PaymentRequestTicket.Status.Group && status.paidPayers.isNotEmpty()
+            if (status is PaymentRequestTicket.Status.Group && hasFaces) {
                 PaidFaces(status.paidPayers.take(PaymentRequestTicketDefaults.MAX_FACES), profileOf)
             }
             Text(
                 text = status.text(),
-                style = CodeTheme.typography.textSmall,
+                style = PaymentRequestTicketType.collectedLabel,
                 color = CodeTheme.colors.textSecondary,
+                // With faces the count trails them; alone it leads the row.
+                modifier = if (hasFaces) Modifier.weight(1f) else Modifier,
+                textAlign = if (hasFaces) TextAlign.End else TextAlign.Start,
             )
         }
         when (val action = ticket.action) {
