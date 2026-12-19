@@ -174,6 +174,15 @@ class TrayKeyboardRideTest {
         Sample(clock, cardTop, keyboard.lift, actionTop - pageBottom, keyboard.anticipatedLift())
     }
 
+    /** One frame that takes [duration] to produce, as a cold compose does. */
+    private fun jankFrame(duration: Long): List<Sample> {
+        keyboard.tick(clock)
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeBy(duration)
+        clock += duration
+        return listOf(Sample(clock, cardTop, keyboard.lift, actionTop - pageBottom, keyboard.anticipatedLift()))
+    }
+
     private fun millis(duration: Long): List<Sample> = frames((duration / FRAME_MILLIS).toInt())
 
     /** Past every spring and keyboard move. */
@@ -274,6 +283,25 @@ class TrayKeyboardRideTest {
         val samples = millis(1_500)
 
         assertCardClosesAtOnce(samples)
+        assertOneMove(samples, from = restingTop(AMOUNT_CARD), to = restingTop(TITLE_CARD, LIFT))
+    }
+
+    /**
+     * The step's first frame composes the next page, and on a cold device it runs long (65 ms in the
+     * trace). The container still has the leaving page's size for that frame, and the springs, which
+     * run on the frame clock, are a quarter through by the next. A card that took the container's
+     * size for its target sends its surface toward the wrong height and its lift toward its own,
+     * and the top edge, their difference, climbs above where it started, then drops.
+     */
+    @Test
+    fun `a long first frame of the step does not lift the card ahead of its surface`() {
+        keyboard.showLatency = WARM_SHOW_MILLIS
+        show()
+
+        go { flow.push(Step.Title) }
+        val long = jankFrame(JANK_MILLIS)
+        val samples = long + millis(1_500)
+
         assertOneMove(samples, from = restingTop(AMOUNT_CARD), to = restingTop(TITLE_CARD, LIFT))
     }
 
@@ -484,6 +512,8 @@ class TrayKeyboardRideTest {
         const val AMOUNT_CARD = 1681
         const val TITLE_CARD = 746
         const val REVIEW_CARD = 974
+
+        const val JANK_MILLIS = 64L
         const val LIFT = 820
 
         /** The status bar and the gap the card keeps below it. */

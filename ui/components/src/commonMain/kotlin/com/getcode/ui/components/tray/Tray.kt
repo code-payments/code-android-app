@@ -64,6 +64,7 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -401,7 +402,17 @@ private fun <Step : Any> TrayStackContent(
                         TrayPageTitle(titles, shown, screenReaderOn)
                     }
                     CompositionLocalProvider(LocalTrayPageTitle provides pageTitle) {
-                        Box(Modifier.fillMaxWidth()) { page(shown.step) }
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    // Only the page the card is going to show: the container's own size
+                                    // is the leaving page's for the first frame of a step.
+                                    if (shown == transition.targetState) resize.recordIncomingPage(placeable.height)
+                                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                                },
+                        ) { page(shown.step) }
                     }
                 }
             }
@@ -723,7 +734,9 @@ private class TrayCardMeasurePolicy(
             Constraints.Infinity
         }
         val page = pageSlot.map { it.measure(inner.copy(maxHeight = pageMax)) }
-        val pageHeight = page.maxOfOrNull { it.height } ?: 0
+        // The page the card is heading to, not the container's size: for the first frame of a step
+        // that is still the leaving page's, which would send the surface to the wrong height.
+        val pageHeight = resize.incomingPage?.coerceAtMost(pageMax) ?: page.maxOfOrNull { it.height } ?: 0
 
         val target = fixed + pageHeight
         resize.record(target, tallest = if (constraints.hasBoundedHeight) constraints.maxHeight else Int.MAX_VALUE)
@@ -842,6 +855,14 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
     /** Set from a step to a keyboard page until the keyboard has come up under the card. */
     private var anticipating by mutableStateOf(false)
 
+    /**
+     * Set once the page the step is heading to has measured. Until then the target is the leaving
+     * page's, clamped by the keyboard that is about to rise: a surface that sprang toward it would
+     * run for the first frames at a fraction of the wrong distance, while the lift ran at the same
+     * fraction of the right one, and the card's top would rise before it settled.
+     */
+    private var measuredForStep by mutableStateOf(false)
+
     /** The lift the card has raised itself by ahead of the keyboard, springing to [anticipatedGoal]. */
     private val anticipated = Animatable(0f)
     private var anticipatedGoal by mutableFloatStateOf(0f)
@@ -850,6 +871,23 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
     private var surfaceBefore by mutableFloatStateOf(0f)
 
     private val keyboardMoving: Boolean get() = keyboard.sourceLift != keyboard.targetLift
+
+    /**
+     * The height the page the card is heading to last measured at, or null before it has. Plain, not
+     * state: it is written inside the measure that reads it, which a clean page's cached measure
+     * skips, so it must stay what the page last measured.
+     */
+    private var lastIncomingPage: Int? = null
+
+    /** The incoming page's height while a step to a keyboard page anticipates; otherwise null, and every page counts (a back scrub measures both). */
+    val incomingPage: Int? get() = if (anticipating) lastIncomingPage else null
+
+    fun recordIncomingPage(height: Int) {
+        lastIncomingPage = height
+        Snapshot.withoutReadObservation {
+            if (anticipating && !measuredForStep) measuredForStep = true
+        }
+    }
 
     private val noLift: () -> Int = { 0 }
 
@@ -898,6 +936,8 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
         if (keyboard === TrayKeyboard.None || keyboardMoving || anticipating) return
         surfaceBefore = surface.value
         anticipatedGoal = keyboard.expectedLift.toFloat()
+        measuredForStep = false
+        lastIncomingPage = null
         anticipating = true
     }
 
@@ -964,6 +1004,8 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
                         // keyboard has come up under the card, so a keyboard whose lift is not the
                         // one expected can move the card the rest of the way (watchAnticipation).
                         anticipating -> {
+                            // Not before the card has measured for the step: both start on its height.
+                            snapshotFlow { measuredForStep }.first { it }
                             coroutineScope {
                                 // The lift springs to the expected one in the frame the step starts. The
                                 // keyboard's own, when it differs, retargets the spring; when it is the
