@@ -67,7 +67,8 @@ internal fun shouldShowReceiptLabel(
     messages: LazyPagingItems<ChatListItem>,
     otherReadPointer: MessagePointer?,
     settlingKey: Any? = null,
-): Boolean = shouldShowReceiptLabel(index, item, messages::peek, otherReadPointer, settlingKey)
+    releaseAtInsertion: Boolean = false,
+): Boolean = shouldShowReceiptLabel(index, item, messages::peek, otherReadPointer, settlingKey, releaseAtInsertion)
 
 /**
  * Whether [item] carries a status line, following iOS: the viewer's newest confirmed send shows
@@ -79,6 +80,9 @@ internal fun shouldShowReceiptLabel(
  * it stays put, so the receipt moves down in one step when the hold releases rather than dropping
  * at confirmation and reappearing a beat later.
  *
+ * With [releaseAtInsertion] (animations off) a newer request that holds a line takes it from this
+ * row at once instead of at the hold's release; see [reservesReceiptLine].
+ *
  * Rows are newest first, as the reversed transcript holds them: [peek] of `index - 1` is newer.
  */
 internal fun shouldShowReceiptLabel(
@@ -87,6 +91,7 @@ internal fun shouldShowReceiptLabel(
     peek: (Int) -> ChatListItem?,
     otherReadPointer: MessagePointer?,
     settlingKey: Any? = null,
+    releaseAtInsertion: Boolean = false,
 ): Boolean {
     if (!item.carriesReceipt) return false
     // A split message's receipt goes under its last row only; the rows above share its status.
@@ -98,6 +103,13 @@ internal fun shouldShowReceiptLabel(
     // Walking toward the newest: it keeps its line while nothing newer takes it -- no newer send
     // at all, or, for a read one, only newer sends that are delivered.
     for (i in index - 1 downTo 0) {
+        // With animations off the hold would release in one frame, later, dropping every older row
+        // by the line's height. A request that holds a line takes it from the row above at once, in
+        // the frame it lands, when the stack is already moving.
+        if (releaseAtInsertion) {
+            val holder = peek(i) as? ChatListItem.ContentBubble
+            if (holder != null && reservesReceiptLine(holder, settlingKey)) return false
+        }
         val newer = peek(i)?.confirmedStatus(otherReadPointer, settlingKey) ?: continue
         if (newer == ReceiptStatus.READ || confirmed != ReceiptStatus.READ) return false
     }

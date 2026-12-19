@@ -81,6 +81,7 @@ import com.flipcash.shared.chat.ui.ReactionPillRow
 import com.flipcash.shared.chat.ui.SenderGutterWidth
 import com.flipcash.shared.chat.ui.bubbleMaxWidth
 import com.flipcash.shared.chat.ui.bubblePositionOf
+import com.flipcash.shared.chat.ui.media.rememberReducedMotion
 import com.flipcash.shared.chat.ui.messageTimeOfDay
 import com.getcode.ui.core.drawnMarker
 import com.flipcash.shared.chat.ui.rememberRendersBare
@@ -153,9 +154,12 @@ internal fun MessageRow(
     val keyboard = rememberKeyboardController()
     // A status line sits between its bubble and the next, so it ends the bubble run there: the
     // two keep their round corners and the normal gap until the line moves on (iOS #908).
+    // With animations off the line trades rows in a single frame, so it trades the frame the request
+    // lands in rather than a beat later, when the older rows would drop on their own.
+    val reducedMotion = rememberReducedMotion()
     fun carriesReceipt(at: Int): Boolean {
         val bubble = messages.peek(at) as? ChatListItem.ContentBubble ?: return false
-        return shouldShowReceiptLabel(at, bubble, messages, otherReadPointer, settlingKey)
+        return shouldShowReceiptLabel(at, bubble, messages, otherReadPointer, settlingKey, reducedMotion)
     }
     // Photos sent together are separate rows that draw as one card stack: the first row draws the
     // cards, the rows between draw nothing, and the last draws the caption and receipt. Walked from

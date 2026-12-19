@@ -47,8 +47,9 @@ class ReceiptHandoffTest {
         rows: List<ChatListItem.ContentBubble>,
         settlingKey: Any? = null,
         read: MessagePointer? = null,
+        releaseAtInsertion: Boolean = false,
     ): List<Boolean> = rows.indices.map { i ->
-        shouldShowReceiptLabel(i, rows[i], { rows.getOrNull(it) }, read, settlingKey)
+        shouldShowReceiptLabel(i, rows[i], { rows.getOrNull(it) }, read, settlingKey, releaseAtInsertion)
     }
 
     @Test
@@ -179,5 +180,46 @@ class ReceiptHandoffTest {
     fun `a text send or someone else's request holds no line`() {
         assertFalse(reservesReceiptLine(mine(0, ReceiptStatus.SENDING, clientId = "c2"), settlingKey = null))
         assertFalse(reservesReceiptLine(request(0, ReceiptStatus.SENDING, fromSelf = false), settlingKey = null))
+    }
+
+    // With animations off, the line above collapses in a single frame. Left to the hold, that frame
+    // comes a beat after the request lands and drops every older row by the line's height, so the
+    // line leaves in the frame the row arrives in, when the stack is already moving.
+
+    @Test
+    fun `with animations off a request still sending takes the line off the row above at once`() {
+        val send = request(0, ReceiptStatus.SENDING, clientId = "c2")
+        val older = mine(1, ReceiptStatus.SENT)
+        val rows = listOf<ChatListItem.ContentBubble>(send, older)
+        assertEquals(listOf(false, false), shown(rows, settlingKey = null, releaseAtInsertion = true))
+        assertEquals(listOf(false, false), shown(rows, settlingKey = send.messageKey, releaseAtInsertion = true))
+    }
+
+    @Test
+    fun `with animations off a delivered request behind the hold has still taken the line from above`() {
+        val send = request(2, ReceiptStatus.SENT, clientId = "c2")
+        val rows = listOf<ChatListItem.ContentBubble>(send, mine(1, ReceiptStatus.SENT))
+        assertEquals(listOf(false, false), shown(rows, settlingKey = send.messageKey, releaseAtInsertion = true))
+    }
+
+    @Test
+    fun `with animations on the line above stays through the hold`() {
+        val send = request(0, ReceiptStatus.SENDING, clientId = "c2")
+        val rows = listOf<ChatListItem.ContentBubble>(send, mine(1, ReceiptStatus.SENT))
+        assertEquals(listOf(false, true), shown(rows, settlingKey = send.messageKey, releaseAtInsertion = false))
+    }
+
+    @Test
+    fun `with animations off a text send or a failed request leaves the line above as it was`() {
+        val text = mine(0, ReceiptStatus.SENDING, clientId = "c2")
+        assertEquals(
+            listOf(false, true),
+            shown(listOf(text, mine(1, ReceiptStatus.SENT)), settlingKey = text.messageKey, releaseAtInsertion = true),
+        )
+        val failed = request(0, ReceiptStatus.FAILED, clientId = "c3")
+        assertEquals(
+            listOf(true, true),
+            shown(listOf(failed, mine(1, ReceiptStatus.SENT)), settlingKey = failed.messageKey, releaseAtInsertion = true),
+        )
     }
 }
