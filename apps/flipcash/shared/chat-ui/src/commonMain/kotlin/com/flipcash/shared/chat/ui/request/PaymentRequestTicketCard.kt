@@ -268,7 +268,7 @@ private fun TicketFoot(
             }
             Text(
                 text = status.text(),
-                style = PaymentRequestTicketType.collectedLabel,
+                style = PaymentRequestTicketType.from,
                 color = CodeTheme.colors.textSecondary,
                 // With faces the count trails them; alone it leads the row.
                 modifier = if (hasFaces) Modifier.weight(1f) else Modifier,

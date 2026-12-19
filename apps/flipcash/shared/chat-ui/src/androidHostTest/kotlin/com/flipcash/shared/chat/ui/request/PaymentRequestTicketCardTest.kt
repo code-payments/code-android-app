@@ -156,7 +156,6 @@ class PaymentRequestTicketCardTest {
         val total = bounds("$93.20")
         assertTrue(kotlin.math.abs(label.center.y - total.center.y) < 4f, "label $label total $total")
         assertTrue(total.left >= label.right, "label $label total $total")
-        assertEquals(14.sp, styleOf("Collected").fontSize)
         assertEquals(FontWeight.Normal, styleOf("Collected").fontWeight)
         assertEquals(14.sp, styleOf("$93.20").fontSize)
         assertEquals(FontWeight.SemiBold, styleOf("$93.20").fontWeight)
@@ -210,6 +209,14 @@ class PaymentRequestTicketCardTest {
         val status = bounds("Nobody's paid yet")
         val pad = 16f * composeRule.density.density
         assertTrue(status.left <= card.left + pad + 1f, "status $status card $card")
+    }
+
+    @Test
+    fun `the status line is 13 Regular`() {
+        show { PaymentRequestTicketCard(payable, Modifier.width(300.dp), onPay = {}) }
+        val status = styleOf("Nobody's paid yet")
+        assertEquals(13.sp, status.fontSize)
+        assertEquals(FontWeight.Normal, status.fontWeight)
     }
 
     private fun bounds(text: String): androidx.compose.ui.geometry.Rect =
