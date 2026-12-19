@@ -181,9 +181,13 @@ internal fun MessageRow(
     // The held label keeps its line in the row, drawn clear: the row is as tall as it will end up
     // before the flight measures its slot, and "Delivered" fades in on landing instead of opening
     // a line that pushes the ticket up.
-    val showReceipt = item is ChatListItem.ContentBubble && carriesReceipt(index)
+    val drawsReceipt = item is ChatListItem.ContentBubble && carriesReceipt(index)
+    // A request still settling holds the line it will show, clear, from the frame it lands, so the
+    // receipt arriving later changes no height (under Reduce Motion that change is a single frame).
+    val reservesLine = item is ChatListItem.ContentBubble && reservesReceiptLine(item, settlingKey)
+    val showReceipt = drawsReceipt || reservesLine
     val receiptAlpha by animateFloatAsState(
-        targetValue = if (labelHeld) 0f else 1f,
+        targetValue = if (labelHeld || !drawsReceipt) 0f else 1f,
         animationSpec = tween(durationMillis = RequestSendFlightMotion.LandedFadeMillis, easing = LinearEasing),
         label = "receiptHold",
     )
@@ -626,7 +630,7 @@ internal fun MessageRow(
                                     )
                                 }
                                 AnimatedVisibility(
-                                    visible = showReceipt && effectiveStatus != null,
+                                    visible = showReceipt && (effectiveStatus != null || reservesLine),
                                     // Only a line arriving on a row already on screen animates: a row
                                     // composed with its line (opening the chat, scrolling back) starts
                                     // visible. It grows on the same spring the line above shrinks on,
@@ -634,10 +638,12 @@ internal fun MessageRow(
                                     enter = ChatAnimations.receiptEnter,
                                     exit = ChatAnimations.receiptExit,
                                 ) {
-                                    if (effectiveStatus != null) {
+                                    if (effectiveStatus != null || reservesLine) {
                                         Box(Modifier.graphicsLayer { alpha = receiptAlpha }) {
                                             ReceiptLabel(
-                                                status = effectiveStatus,
+                                                // A line held for a send still in flight is drawn as the
+                                                // delivered line it will become, clear, so it measures the same.
+                                                status = effectiveStatus.takeIf { drawsReceipt } ?: ReceiptStatus.SENT,
                                                 readPointer = otherReadPointer,
                                                 onRetryFailed = if (effectiveStatus == ReceiptStatus.FAILED) {
                                                     { onAction(ChatAction.RetryMessage(item)) }

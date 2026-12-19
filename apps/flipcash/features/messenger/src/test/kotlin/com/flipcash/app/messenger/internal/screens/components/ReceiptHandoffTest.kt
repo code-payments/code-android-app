@@ -3,10 +3,13 @@ package com.flipcash.app.messenger.internal.screens.components
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.MessagePointer
 import com.flipcash.services.models.chat.PointerType
+import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.shared.chat.models.ChatListItem
 import com.flipcash.shared.chat.models.ReceiptStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -131,5 +134,50 @@ class ReceiptHandoffTest {
                 shouldShowReceiptLabel(i, rows[i] as ChatListItem.ContentBubble, { rows.getOrNull(it) }, null, null)
             },
         )
+    }
+
+    private fun request(id: Long, status: ReceiptStatus, clientId: String? = null, fromSelf: Boolean = true) =
+        ChatListItem.ContentBubble(
+            messageId = id,
+            contentIndex = 0,
+            content = MessageContent.Widget(WidgetContent.PaymentRequest(listOf<Byte>(7))),
+            isFromSelf = fromSelf,
+            timestamp = Instant.fromEpochSeconds(id * 60),
+            receiptStatus = status,
+            pendingClientIdHex = clientId,
+        )
+
+    // A request ticket's row is as tall as it will end up from the frame it lands in the chat, so
+    // "Delivered" arriving later fades in instead of opening a line that shifts the stack (a hand-off
+    // under Reduce Motion is a single frame, so any height change there is a visible jump).
+
+    @Test
+    fun `a request still sending already holds its line`() {
+        val send = request(0, ReceiptStatus.SENDING, clientId = "c2")
+        assertTrue(reservesReceiptLine(send, settlingKey = null))
+        assertTrue(reservesReceiptLine(send, settlingKey = send.messageKey))
+    }
+
+    @Test
+    fun `a delivered request keeps holding its line while the hold is on`() {
+        val send = request(2, ReceiptStatus.SENT, clientId = "c2")
+        assertTrue(reservesReceiptLine(send, settlingKey = send.messageKey))
+    }
+
+    @Test
+    fun `once the hold releases the line is the real one and nothing more is held`() {
+        assertFalse(reservesReceiptLine(request(2, ReceiptStatus.SENT, clientId = "c2"), settlingKey = null))
+    }
+
+    @Test
+    fun `a failed or denied request shows its own line so holds none`() {
+        assertFalse(reservesReceiptLine(request(0, ReceiptStatus.FAILED, clientId = "c2"), settlingKey = null))
+        assertFalse(reservesReceiptLine(request(0, ReceiptStatus.DENIED, clientId = "c2"), settlingKey = null))
+    }
+
+    @Test
+    fun `a text send or someone else's request holds no line`() {
+        assertFalse(reservesReceiptLine(mine(0, ReceiptStatus.SENDING, clientId = "c2"), settlingKey = null))
+        assertFalse(reservesReceiptLine(request(0, ReceiptStatus.SENDING, fromSelf = false), settlingKey = null))
     }
 }
