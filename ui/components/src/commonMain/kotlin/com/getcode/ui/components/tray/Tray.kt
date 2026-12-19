@@ -1092,7 +1092,7 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
             }
             coroutineScope {
                 launch {
-                    delay(TrayMotion.KEYBOARD_WAIT_MILLIS)
+                    delay(anticipationWaitMillis())
                     if (keyboard.targetLift == 0 && !keyboardMoving) {
                         anticipatedGoal = 0f
                         anticipated.animateTo(0f, spec)
@@ -1106,6 +1106,16 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
                 anticipating = false
             }
         }
+    }
+
+    /**
+     * How long a card that rose ahead of the keyboard waits for it. Before any keyboard has shown,
+     * [TrayKeyboard.expectedLiftRange] is a span rather than a point, and the first show can start
+     * a second or more late: letting go at the usual wait dropped the card to rise again with it.
+     */
+    private fun anticipationWaitMillis(): Long {
+        val range = keyboard.expectedLiftRange
+        return if (range.first < range.last) TrayMotion.COLD_KEYBOARD_WAIT_MILLIS else TrayMotion.KEYBOARD_WAIT_MILLIS
     }
 
     private class AwaitedKeyboard(val restingLift: Int)

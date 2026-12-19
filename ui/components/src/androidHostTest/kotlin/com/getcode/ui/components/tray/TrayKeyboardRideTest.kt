@@ -421,14 +421,22 @@ class TrayKeyboardRideTest {
     @Test
     fun `a first show that guesses the lift long moves the card's top one way only`() = coldFirstShow(LIFT + 100)
 
-    private fun coldFirstShow(guess: Int) {
-        keyboard.showLatency = COLD_SHOW_MILLIS
+    /**
+     * On a device the very first show took 1.1 s to start, past the usual wait: the card held up,
+     * dropped when the wait ran out, and rose again with the keyboard. A cold first show waits longer.
+     */
+    @Test
+    fun `a first show that starts slowly does not drop the card and raise it again`() =
+        coldFirstShow(LIFT - 100, latency = SLOW_COLD_SHOW_MILLIS, window = 3_000L)
+
+    private fun coldFirstShow(guess: Int, latency: Long = COLD_SHOW_MILLIS, window: Long = 2_000L) {
+        keyboard.showLatency = latency
         show()
         keyboard.expectedLift = guess
         keyboard.expectedLiftRange = (containerHeight * 0.28f).toInt()..(containerHeight * 0.42f).toInt()
 
         go { flow.push(Step.Title) }
-        val samples = millis(2_000)
+        val samples = millis(window)
 
         assertEquals(restingTop(TITLE_CARD, LIFT), samples.last().top)
         val reversal = samples.maxReversal()
@@ -535,6 +543,7 @@ class TrayKeyboardRideTest {
         const val TOP_GAP = 139
         const val WARM_SHOW_MILLIS = 116L
         const val COLD_SHOW_MILLIS = 433L
+        const val SLOW_COLD_SHOW_MILLIS = 1_100L
         const val START_DELAY_MILLIS = 50L
         const val MOVE_MILLIS = 280L
     }

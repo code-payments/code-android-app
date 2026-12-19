@@ -51,6 +51,9 @@ object TrayMotion {
      */
     const val KEYBOARD_WAIT_MILLIS: Long = 650L
 
+    /** The same wait for the keyboard's very first show, before its lift is known: on a device it began 1.1 s late. */
+    const val COLD_KEYBOARD_WAIT_MILLIS: Long = 2_000L
+
     /**
      * A change of step, M3's shared-axis X: going forward the new page slides in from the end while
      * the old one leaves toward the start, and going back ([isBack]) the other way; both fade as they
