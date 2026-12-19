@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,10 +107,12 @@ import kotlin.math.roundToInt
  * letting go finishes it, cancelling it springs the page back.
  *
  * Say which steps' pages bring the keyboard up with [showsKeyboard] (a page that focuses a field as
- * it appears). In a tray sheet, a step to such a page holds the card's height until the keyboard
- * starts to show, and a step from one to a page without it hides the keyboard at once; either way
- * the card then resizes on the keyboard's progress, so its top edge moves once, with the keyboard.
- * A keyboard that has not started within [TrayMotion.KEYBOARD_WAIT_MILLIS] is not waited for.
+ * it appears). In a tray sheet, a step to such a page shrinks the card to the new page at once, on
+ * the same spring that raises the sheet to where the keyboard will be, so the card stays whole and
+ * its top edge makes one move; the keyboard then arrives under it. A step from one to a page
+ * without it hides the keyboard at once, and the card resizes on the keyboard's progress. A
+ * keyboard that has not started within [TrayMotion.KEYBOARD_WAIT_MILLIS] of a step to such a page
+ * lets the card settle back down.
  *
  * This is the card alone. Present it with a tray host: a route marked `TraySheet`, or
  * `InWindowTraySheet`. A page taller than the screen allows scrolls between the header and actions.
@@ -235,7 +238,7 @@ private fun <Step : Any> TrayStackContent(
         if (keyboardCue.step != stepIdentity) {
             val isUp = resize.keyboardLift > 0
             if (wantsKeyboard && !isUp) {
-                resize.awaitKeyboard()
+                resize.anticipateKeyboard()
             } else if (keyboardCue.wantedKeyboard && !wantsKeyboard && isUp) {
                 resize.awaitKeyboard()
                 softwareKeyboard?.hide()
@@ -798,7 +801,13 @@ private class TraySurfaceShape(private val corners: CornerBasedShape, private va
  * The surface springs to a new target, except around the [keyboard]. While the keyboard shows or
  * hides, the surface goes from the height it had to the target on the keyboard's own progress, so
  * the top edge (the sheet's lift plus this height) makes one move with the keyboard. A step that is
- * about to show or hide it ([awaitKeyboard]) holds the surface until the keyboard starts.
+ * about to hide it ([awaitKeyboard]) holds the surface until the keyboard starts.
+ *
+ * A step that is about to show it ([anticipateKeyboard]) does not wait: the surface springs to the
+ * target at once, and the lift the keyboard will give the sheet springs in beside it, ahead of the
+ * keyboard. The card's bottom edge rides up to where the keyboard's top will be, so the card never
+ * drops before it rises, and the surface never hangs tall (its content apart from its action)
+ * while the keyboard starts. The keyboard arrives under the card, which hands over to it.
  */
 @Stable
 internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard.None) {
@@ -811,8 +820,12 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
     var held: Int by mutableIntStateOf(0)
         private set
 
-    /** The lift the keyboard rests at or is heading to: what the card's measure leaves it room for. */
-    val keyboardLift: Int get() = keyboard.targetLift
+    /**
+     * The lift the keyboard rests at or is heading to, or the card is raising itself to ahead of
+     * it: what the card's measure leaves it room for.
+     */
+    val keyboardLift: Int
+        get() = if (anticipating) maxOf(keyboard.targetLift, anticipatedGoal.roundToInt()) else keyboard.targetLift
 
     private var started by mutableStateOf(false)
     private val surface = Animatable(0f)
@@ -826,7 +839,23 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
     /** Set while the surface has followed the keyboard and the spring has yet to catch up with it. */
     private var followedKeyboard by mutableStateOf(false)
 
+    /** Set from a step to a keyboard page until the keyboard has come up under the card. */
+    private var anticipating by mutableStateOf(false)
+
+    /** The lift the card has raised itself by ahead of the keyboard, springing to [anticipatedGoal]. */
+    private val anticipated = Animatable(0f)
+    private var anticipatedGoal by mutableFloatStateOf(0f)
+
+    /** The surface's height when the card began anticipating: the step moves it only toward the target. */
+    private var surfaceBefore by mutableFloatStateOf(0f)
+
     private val keyboardMoving: Boolean get() = keyboard.sourceLift != keyboard.targetLift
+
+    private val noLift: () -> Int = { 0 }
+
+    /** Never above its goal, which the spring may overshoot, so the top edge never turns back. */
+    private fun anticipatedLiftPx(): Int =
+        if (!anticipating) 0 else anticipated.value.coerceIn(0f, anticipatedGoal.coerceAtLeast(0f)).roundToInt()
 
     private val awaitingKeyboard: Boolean get() = awaited?.restingLift == keyboard.targetLift && !keyboardMoving
 
@@ -850,7 +879,26 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
      */
     fun awaitKeyboard() {
         if (keyboard === TrayKeyboard.None || keyboardMoving) return
+        if (anticipating) {
+            // A keyboard on its way up is sent back before it came: the card stops raising itself.
+            anticipatedGoal = 0f
+            anticipating = false
+        }
         awaited = AwaitedKeyboard(restingLift = keyboard.targetLift)
+    }
+
+    /**
+     * For a change of step that brings the keyboard up: shrinks (or grows) the surface to its new
+     * height at once and raises the sheet to where the keyboard will lift it, both on the resize
+     * spring. The keyboard starts some frames after the step does, and a card that waited for it
+     * would sit at its old height with the new page at its top. Nothing to do outside a sheet, or
+     * for a keyboard already moving.
+     */
+    fun anticipateKeyboard() {
+        if (keyboard === TrayKeyboard.None || keyboardMoving || anticipating) return
+        surfaceBefore = surface.value
+        anticipatedGoal = keyboard.expectedLift.toFloat()
+        anticipating = true
     }
 
     /**
@@ -870,6 +918,7 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
         val from = keyboard.sourceLift
         val to = keyboard.targetLift
         val height = when {
+            anticipating -> surface.value.coerceIn(minOf(surfaceBefore, target), maxOf(surfaceBefore, target))
             from != to -> {
                 val progress = ((keyboard.lift - from).toFloat() / (to - from)).coerceIn(0f, 1f)
                 surface.value + (target - surface.value) * progress
@@ -878,7 +927,7 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
             else -> surface.value
         }
         val bounds = maxOf(held, this.target)
-        val room = if (tallest == Int.MAX_VALUE) bounds else tallest - keyboard.lift
+        val room = if (tallest == Int.MAX_VALUE) bounds else tallest - keyboard.raisedBy
         return height.coerceAtMost(minOf(bounds, room).toFloat())
     }
 
@@ -887,48 +936,118 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
      * moves or is awaited; the held height drops only once a shrink has settled.
      */
     suspend fun run(spec: FiniteAnimationSpec<Float>): Unit = coroutineScope {
-        launch {
-            snapshotFlow { awaited }.collectLatest { waiting ->
-                if (waiting != null) {
-                    delay(TrayMotion.KEYBOARD_WAIT_MILLIS)
-                    if (awaited === waiting) awaited = null
+        val lift: () -> Int = { anticipatedLiftPx() }
+        keyboard.anticipatedLift = lift
+        try {
+            launch {
+                snapshotFlow { awaited }.collectLatest { waiting ->
+                    if (waiting != null) {
+                        delay(TrayMotion.KEYBOARD_WAIT_MILLIS)
+                        if (awaited === waiting) awaited = null
+                    }
                 }
             }
-        }
-        snapshotFlow { Resize(target, keyboardMoving, awaitingKeyboard) }
-            .filter { it.target > 0 }
-            .collectLatest { (next, keyboardMoving, awaitingKeyboard) ->
-                if (!started) {
-                    surface.snapTo(next.toFloat())
-                    held = next
-                    started = true
-                    return@collectLatest
-                }
-                held = maxOf(held, next)
-                when {
-                    // Cancelling the spring left the surface where the keyboard found it: it goes
-                    // from there to the target on the keyboard's progress (surfaceHeight).
-                    keyboardMoving -> {
-                        awaited = null
-                        followedKeyboard = true
-                    }
-                    followedKeyboard -> {
+            launch { watchAnticipation(spec) }
+            snapshotFlow { Resize(target, keyboardMoving && !anticipating, awaitingKeyboard && !anticipating, anticipating) }
+                .filter { it.target > 0 }
+                .collectLatest { (next, keyboardMoving, awaitingKeyboard, anticipating) ->
+                    if (!started) {
                         surface.snapTo(next.toFloat())
                         held = next
-                        followedKeyboard = false
+                        started = true
+                        return@collectLatest
                     }
-                    awaitingKeyboard -> Unit
-                    else -> {
-                        surface.animateTo(next.toFloat(), spec)
-                        held = next
+                    held = maxOf(held, next)
+                    when {
+                        // The surface and the lift spring together, started in the same frame: the
+                        // card's top edge is the two's difference, and moves once. Held until the
+                        // keyboard has come up under the card, so a keyboard whose lift is not the
+                        // one expected can move the card the rest of the way (watchAnticipation).
+                        anticipating -> {
+                            coroutineScope {
+                                // The lift springs to the expected one in the frame the step starts. The
+                                // keyboard's own, when it differs, retargets the spring; when it is the
+                                // same the spring runs on, untouched (a restart would lose its pace).
+                                val lifting = launch {
+                                    anticipated.animateTo(anticipatedGoal, spec)
+                                }
+                                val retargeting = launch {
+                                    snapshotFlow { keyboard.targetLift }
+                                        .filter { it > 0 && it.toFloat() != anticipatedGoal }
+                                        .collectLatest { real ->
+                                            anticipatedGoal = real.toFloat()
+                                            anticipated.animateTo(anticipatedGoal, spec)
+                                        }
+                                }
+                                launch {
+                                    surface.animateTo(next.toFloat(), spec)
+                                    held = next
+                                }
+                                snapshotFlow { this@TrayResizeState.anticipating }.first { !it }
+                                lifting.cancel()
+                                retargeting.cancel()
+                            }
+                        }
+                        // Cancelling the spring left the surface where the keyboard found it: it goes
+                        // from there to the target on the keyboard's progress (surfaceHeight).
+                        keyboardMoving -> {
+                            awaited = null
+                            followedKeyboard = true
+                        }
+                        followedKeyboard -> {
+                            surface.snapTo(next.toFloat())
+                            held = next
+                            followedKeyboard = false
+                        }
+                        awaitingKeyboard -> Unit
+                        else -> {
+                            surface.animateTo(next.toFloat(), spec)
+                            held = next
+                        }
                     }
                 }
+        } finally {
+            if (keyboard.anticipatedLift === lift) keyboard.anticipatedLift = noLift
+        }
+    }
+
+    /**
+     * Ends a card's anticipation of the keyboard: once the keyboard has come up under it and both
+     * springs have settled, or, with no keyboard on its way within [TrayMotion.KEYBOARD_WAIT_MILLIS]
+     * (a hardware keyboard, say), by springing the lift back down.
+     */
+    private suspend fun watchAnticipation(spec: FiniteAnimationSpec<Float>) {
+        snapshotFlow { anticipating }.collectLatest { on ->
+            if (!on) {
+                if (anticipated.value != 0f) anticipated.snapTo(0f)
+                return@collectLatest
             }
+            coroutineScope {
+                launch {
+                    delay(TrayMotion.KEYBOARD_WAIT_MILLIS)
+                    if (keyboard.targetLift == 0 && !keyboardMoving) {
+                        anticipatedGoal = 0f
+                        anticipated.animateTo(0f, spec)
+                        anticipating = false
+                    }
+                }
+                snapshotFlow {
+                    !surface.isRunning && !anticipated.isRunning && keyboard.targetLift > 0 &&
+                        !keyboardMoving && keyboard.lift >= anticipatedGoal.roundToInt()
+                }.first { it }
+                anticipating = false
+            }
+        }
     }
 
     private class AwaitedKeyboard(val restingLift: Int)
 
-    private data class Resize(val target: Int, val keyboardMoving: Boolean, val awaitingKeyboard: Boolean)
+    private data class Resize(
+        val target: Int,
+        val keyboardMoving: Boolean,
+        val awaitingKeyboard: Boolean,
+        val anticipating: Boolean,
+    )
 }
 
 @Composable

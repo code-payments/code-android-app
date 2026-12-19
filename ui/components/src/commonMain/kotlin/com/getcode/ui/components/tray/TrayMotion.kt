@@ -43,9 +43,11 @@ object TrayMotion {
     const val RESIZE_SETTLE_MILLIS: Long = 350L
 
     /**
-     * How long a card waits for the keyboard to start showing or hiding after a change of step that
-     * should move it, before it resizes on its spring instead. On an emulator the keyboard
-     * started to show 433 ms after the step the first time, and 116 ms after it later.
+     * How long a card waits for the keyboard to start hiding after a change of step that should
+     * send it away (it holds its height until then, so the top edge moves once), and how long a card
+     * that shrank ahead of a keyboard it expected to show waits for it before it lets the raised
+     * lift go. On an emulator the keyboard started to show 433 ms after the step the first time,
+     * and 116 ms after it later.
      */
     const val KEYBOARD_WAIT_MILLIS: Long = 650L
 

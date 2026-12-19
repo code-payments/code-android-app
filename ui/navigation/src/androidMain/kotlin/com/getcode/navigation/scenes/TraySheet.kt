@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +92,32 @@ interface TraySheetKeyboard {
      * is up, and the content caps what it shows by [targetLift] and [lift] itself.
      */
     var fitsItself: Boolean
+
+    /**
+     * The lift a keyboard that is about to show is expected to reach, in pixels: what the last one
+     * reached, or a share of the screen before any has. Changes at most once per show.
+     */
+    val expectedLift: Int
+
+    /**
+     * Set by a card that raises itself ahead of a keyboard it has asked for: the lift it wants, now.
+     * The layer lifts the card by the taller of this and [lift], so the card rides up to where the
+     * keyboard will be before the keyboard has started, and the keyboard then arrives under it. It
+     * is read in the layer's offset, on every frame, so it may read animated state.
+     */
+    var anticipatedLift: () -> Int
+}
+
+/** How far [TraySheetLayer] lifts the card right now: the keyboard's lift, or the card's own, if taller. */
+val TraySheetKeyboard.raisedBy: Int get() = maxOf(lift, anticipatedLift())
+
+/**
+ * The lift the last keyboard reached, so that the next card to raise itself for one knows how far
+ * before it shows. Set by every layer; a keyboard only grows by changing input method, which one
+ * show later corrects.
+ */
+private object LastKeyboardLift {
+    var value: Int = 0
 }
 
 /** The enclosing tray sheet's keyboard, or null outside a tray sheet. */
@@ -102,15 +129,27 @@ private class WindowTraySheetKeyboard(
     private val imeTarget: WindowInsets,
     private val navigation: WindowInsets,
     private val density: Density,
+    private val containerHeight: Int,
 ) : TraySheetKeyboard {
     override val sourceLift: Int get() = lift(imeSource)
     override val targetLift: Int get() = lift(imeTarget)
     override val lift: Int get() = lift(ime)
     override var fitsItself: Boolean by mutableStateOf(false)
 
+    // Short of a real keyboard's share of the screen, so that a wrong guess is corrected upward:
+    // the card rising a little more as the keyboard arrives, never dropping back.
+    override val expectedLift: Int
+        get() = LastKeyboardLift.value.takeIf { it > 0 } ?: (containerHeight * FIRST_SHOW_SHARE).toInt()
+
+    override var anticipatedLift: () -> Int = { 0 }
+
     // The card's navigation bar strip stays behind the keyboard, so the bar's height is no lift.
     private fun lift(keyboard: WindowInsets): Int =
         (keyboard.getBottom(density) - navigation.getBottom(density)).coerceAtLeast(0)
+
+    private companion object {
+        const val FIRST_SHOW_SHARE = 0.30f
+    }
 }
 
 /**
@@ -198,17 +237,20 @@ internal fun TraySheetLayer(
     val imeTarget = WindowInsets.imeAnimationTarget
     val navigation = WindowInsets.navigationBars
     val density = LocalDensity.current
-    val keyboard: TraySheetKeyboard = remember(ime, imeSource, imeTarget, navigation, density) {
-        WindowTraySheetKeyboard(ime, imeSource, imeTarget, navigation, density)
+    val containerHeight = LocalWindowInfo.current.containerSize.height
+    val keyboard: TraySheetKeyboard = remember(ime, imeSource, imeTarget, navigation, density, containerHeight) {
+        WindowTraySheetKeyboard(ime, imeSource, imeTarget, navigation, density, containerHeight)
+    }
+    LaunchedEffect(keyboard) {
+        snapshotFlow { keyboard.targetLift }.collect { if (it > 0) LastKeyboardLift.value = it }
     }
     val sideInsets = navigation.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
     val statusBars = WindowInsets.statusBars
-    val containerHeight = LocalWindowInfo.current.containerSize.height
     Box(
         modifier = with(wrapContent) { Modifier.fillMaxWidth().content(alignBottom = true) }
             .pointerInput(Unit) { detectTapGestures { currentOnTapOutside?.invoke() } }
             .windowInsetsPadding(sideInsets)
-            .offset { IntOffset(0, -keyboard.lift) },
+            .offset { IntOffset(0, -keyboard.raisedBy) },
         contentAlignment = Alignment.BottomCenter,
     ) {
         Box(

@@ -79,6 +79,12 @@ private class SheetTrayKeyboard(private val sheet: TraySheetKeyboard) : TrayKeyb
     override val sourceLift: Int get() = sheet.sourceLift
     override val targetLift: Int get() = sheet.targetLift
     override val lift: Int get() = sheet.lift
+    override val expectedLift: Int get() = sheet.expectedLift
+    override var anticipatedLift: () -> Int
+        get() = sheet.anticipatedLift
+        set(value) {
+            sheet.anticipatedLift = value
+        }
 }
 
 @Composable

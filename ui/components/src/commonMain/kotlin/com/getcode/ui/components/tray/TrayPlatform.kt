@@ -54,11 +54,27 @@ internal interface TrayKeyboard {
     /** The lift right now, on every frame of a show or hide: never read it in a measure. */
     val lift: Int
 
+    /** The lift a keyboard that is about to show should reach: what the last one did, or a guess short of it. */
+    val expectedLift: Int
+
+    /**
+     * Where the card says it wants its lift to be, ahead of a keyboard it has asked for. The sheet
+     * lifts the card by the taller of this and [lift], reading it on every frame.
+     */
+    var anticipatedLift: () -> Int
+
+    /** How far the sheet lifts the card right now: [lift], or [anticipatedLift] if that is taller. */
+    val raisedBy: Int get() = maxOf(lift, anticipatedLift())
+
     /** No keyboard lifts the card. */
     object None : TrayKeyboard {
         override val sourceLift: Int get() = 0
         override val targetLift: Int get() = 0
         override val lift: Int get() = 0
+        override val expectedLift: Int get() = 0
+        override var anticipatedLift: () -> Int
+            get() = { 0 }
+            set(_) {}
     }
 }
 
