@@ -1,5 +1,6 @@
 package com.getcode.navigation.scenes
 
+import android.content.Context
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.dismiss
@@ -100,6 +102,14 @@ interface TraySheetKeyboard {
     val expectedLift: Int
 
     /**
+     * The lifts a keyboard about to show may reach. A single lift ([expectedLift]) once a real
+     * keyboard has shown; wider before, when [expectedLift] is only a guess. A card raising itself
+     * ahead of the keyboard picks within it the lift that cannot carry its top past where the
+     * keyboard will leave it.
+     */
+    val expectedLiftRange: IntRange get() = expectedLift..expectedLift
+
+    /**
      * Set by a card that raises itself ahead of a keyboard it has asked for: the lift it wants, now.
      * The layer lifts the card by the taller of this and [lift], so the card rides up to where the
      * keyboard will be before the keyboard has started, and the keyboard then arrives under it. It
@@ -118,6 +128,24 @@ val TraySheetKeyboard.raisedBy: Int get() = maxOf(lift, anticipatedLift())
  */
 private object LastKeyboardLift {
     var value: Int = 0
+
+    private const val PREFS = "tray_keyboard"
+    private const val KEY_DP = "last_lift_dp"
+
+    /** Takes the lift the last run's keyboard reached, once per process, so a cold launch's first show is no guess. */
+    fun restore(context: Context, density: Density) {
+        if (value > 0) return
+        val dp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat(KEY_DP, 0f)
+        if (dp > 0f) value = (dp * density.density).toInt()
+    }
+
+    /** Keeps the lift across launches, in dp so a change of display size does not strand a pixel count. */
+    fun remember(context: Context, density: Density, lift: Int) {
+        if (lift <= 0 || lift == value) return
+        value = lift
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putFloat(KEY_DP, lift / density.density).apply()
+    }
 }
 
 /** The enclosing tray sheet's keyboard, or null outside a tray sheet. */
@@ -141,6 +169,12 @@ private class WindowTraySheetKeyboard(
     override val expectedLift: Int
         get() = LastKeyboardLift.value.takeIf { it > 0 } ?: (containerHeight * FIRST_SHOW_SHARE).toInt()
 
+    // A real keyboard has shown before: that lift, exactly. Otherwise the span a phone's keyboard
+    // spans (a shorter or taller one than the guess), so the card picks a lift that cannot overshoot.
+    override val expectedLiftRange: IntRange
+        get() = LastKeyboardLift.value.takeIf { it > 0 }?.let { it..it }
+            ?: ((containerHeight * MIN_SHARE).toInt()..(containerHeight * MAX_SHARE).toInt())
+
     override var anticipatedLift: () -> Int = { 0 }
 
     // The card's navigation bar strip stays behind the keyboard, so the bar's height is no lift.
@@ -149,6 +183,8 @@ private class WindowTraySheetKeyboard(
 
     private companion object {
         const val FIRST_SHOW_SHARE = 0.30f
+        const val MIN_SHARE = 0.26f
+        const val MAX_SHARE = 0.42f
     }
 }
 
@@ -237,12 +273,14 @@ internal fun TraySheetLayer(
     val imeTarget = WindowInsets.imeAnimationTarget
     val navigation = WindowInsets.navigationBars
     val density = LocalDensity.current
+    val context = LocalContext.current
+    remember(context, density) { LastKeyboardLift.restore(context, density) }
     val containerHeight = LocalWindowInfo.current.containerSize.height
     val keyboard: TraySheetKeyboard = remember(ime, imeSource, imeTarget, navigation, density, containerHeight) {
         WindowTraySheetKeyboard(ime, imeSource, imeTarget, navigation, density, containerHeight)
     }
     LaunchedEffect(keyboard) {
-        snapshotFlow { keyboard.targetLift }.collect { if (it > 0) LastKeyboardLift.value = it }
+        snapshotFlow { keyboard.targetLift }.collect { LastKeyboardLift.remember(context, density, it) }
     }
     val sideInsets = navigation.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
     val statusBars = WindowInsets.statusBars
