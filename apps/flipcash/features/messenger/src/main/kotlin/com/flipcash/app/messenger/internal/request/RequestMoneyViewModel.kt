@@ -427,7 +427,8 @@ internal class RequestMoneyViewModel @Inject constructor(
 
     /** What the creation tray's swipe got. */
     sealed interface CreateOutcome {
-        data object Sent : CreateOutcome
+        /** Created and posted to the thread as [requestId]; the tray's ticket flies to that row. */
+        data class Sent(val requestId: ID) : CreateOutcome
         /** Nothing was created; the tray shows [copy] under the ticket and keeps its fields. */
         data class Failed(val copy: ErrorCopy) : CreateOutcome
         /** Nothing to send, a send already in flight, or the draft changed while sealing. */
@@ -508,7 +509,7 @@ internal class RequestMoneyViewModel @Inject constructor(
             if (held?.idempotencyKey == key) st.copy(collection = held.copy(createdRequestId = requestId, sealed = null)) else st
         }
         sendMessage(chatId, requestId)
-        return CreateOutcome.Sent
+        return CreateOutcome.Sent(requestId)
     }
 
     /** A collection that failed on this device before Create (no title, no account, no seal). */

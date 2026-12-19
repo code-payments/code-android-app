@@ -74,9 +74,11 @@ import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.shared.chat.RequestCardState
 import com.flipcash.shared.chat.ui.request.FetchWhenAbsent
 import com.flipcash.shared.chat.ui.request.LocalPaymentRequestCards
+import com.flipcash.shared.chat.ui.request.LocalRequestSendFlight
 import com.flipcash.shared.chat.ui.request.PaymentRequestBubbleDefaults
 import com.flipcash.shared.chat.ui.request.PaymentRequestCardBody
 import com.flipcash.shared.chat.ui.request.PaymentRequestTicketBubble
+import com.flipcash.shared.chat.ui.request.requestFlightSlot
 import com.flipcash.shared.chat.ui.request.ticketRequest
 import com.flipcash.shared.chat.models.ChatAction
 import com.flipcash.shared.chat.models.ChatQuote
@@ -397,7 +399,9 @@ fun ContentBubble(
                                 onClick = { cards.onOpen(widget.id) }.takeIf { interactive && state is RequestCardState.Ready },
                                 onLongClick = onLongClick?.takeIf { interactive },
                                 onDoubleClick = onDoubleClick?.takeIf { interactive },
-                                modifier = modifier,
+                                // The send flight lands on this row: it reports its slot and
+                                // stays hidden until the ticket has settled into it.
+                                modifier = modifier.requestFlightSlot(LocalRequestSendFlight.current, widget.id),
                                 attention = attention,
                             ) {
                                 PaymentRequestTicketBubble(widget.id, state, cards, interactive, Modifier.fillMaxWidth())

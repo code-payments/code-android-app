@@ -761,7 +761,7 @@ class RequestMoneyCollectionTest {
         vm.collectionTitleChanged("Lunch")
         val outcome = vm.sendFromTray()
 
-        assertEquals(RequestMoneyViewModel.CreateOutcome.Sent, outcome)
+        assertIs<RequestMoneyViewModel.CreateOutcome.Sent>(outcome)
         assertEquals(listOf("Lunch"), sent.map { it.sealedTitle() })
         assertEquals(listOf("Lunch"), sealCalls.map { it.title })
         assertFalse(reviewed.bytes.contentEquals(keys.single().bytes))
@@ -801,7 +801,7 @@ class RequestMoneyCollectionTest {
         assertEquals(RequestMoneyViewModel.CreateOutcome.Skipped, vm.sendFromTray())
         gate.complete(Unit)
 
-        assertEquals(RequestMoneyViewModel.CreateOutcome.Sent, first.await())
+        assertIs<RequestMoneyViewModel.CreateOutcome.Sent>(first.await())
         assertEquals("Dinner", vm.state.value.collectionTitle)
         assertEquals(RequestMoneyViewModel.Sheet.None, vm.state.value.sheet)
         assertEquals(listOf("Dinner"), sent.map { it.sealedTitle() })
@@ -874,7 +874,7 @@ class RequestMoneyCollectionTest {
         vm.open(chatId, counterpartName = "Sam")
         vm.key(10)
 
-        assertEquals(RequestMoneyViewModel.CreateOutcome.Sent, vm.sendFromTray())
+        assertIs<RequestMoneyViewModel.CreateOutcome.Sent>(vm.sendFromTray())
 
         assertEquals(listOf<NewPaymentRequest>(NewDmCollectionRequest(chatId, ten)), sent)
         assertEquals(emptyList(), sealCalls)
@@ -924,7 +924,7 @@ class RequestMoneyCollectionTest {
         val vm = groupVm()
         vm.key(10)
 
-        assertEquals(RequestMoneyViewModel.CreateOutcome.Sent, vm.sendFromTray())
+        assertIs<RequestMoneyViewModel.CreateOutcome.Sent>(vm.sendFromTray())
 
         coVerify(exactly = 1) { requests.create(any(), any()) }
         assertEquals("string ${R.string.title_messageNotSent}", BottomBarManager.messages.value.single().title)

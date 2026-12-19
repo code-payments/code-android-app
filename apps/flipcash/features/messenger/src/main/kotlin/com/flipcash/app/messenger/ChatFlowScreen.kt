@@ -3,6 +3,7 @@ package com.flipcash.app.messenger
 import com.flipcash.app.messenger.internal.swipepay.SwipePayUiState
 import com.getcode.ui.components.toast.LocalFloatingToastHost
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.rememberCoroutineScope
 import android.os.Parcelable
 import androidx.compose.runtime.Composable
@@ -70,6 +71,10 @@ import com.flipcash.app.messenger.internal.invites.InviteLinkState
 import com.flipcash.app.messenger.internal.invites.groupInfoInvite
 import com.getcode.opencode.model.core.ID
 import com.flipcash.shared.chat.GroupCardLinks
+import com.getcode.ui.core.rememberAnimationScale
+import com.flipcash.shared.chat.ui.request.LocalRequestSendFlight
+import com.flipcash.shared.chat.ui.request.RequestSendFlight
+import com.flipcash.shared.chat.ui.request.RequestSendFlightOverlay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -243,26 +248,37 @@ private fun ChatFlowHost(
 ) {
     val navigator = LocalCodeNavigator.current
     val keyboard = rememberKeyboardController()
-    FlowHost<ChatStep, Parcelable>(
-        initialStack = initialStack,
-        resultStateRegistry = resultStateRegistry,
-        // Put the keyboard away before the chat leaves. Every way out of the conversation lands
-        // here — the top bar's up control pops the inner navigator, which at the flow root reaches
-        // onRootReached, and so does system back — so this is the one place that has to do it.
-        // Popping with the IME still up drags the screen behind it out from under the keyboard.
-        onExit = { _, _ -> keyboard.hideIfVisible { navigator.pop() } },
-        entryProvider = chatEntryProvider(openKeyboard, resultStateRegistry),
-        // ChatStep.AmountEntry and ChatStep.InviteToGroup are Sheets, so the
-        // flow needs the sheet strategy to draw them as such; without it the step would fall
-        // through to SinglePane and cover the thread. Amount entry
-        // returns its result inside the flow (resultBackNavigator), so the strategy's own
-        // dismiss-delivers-Canceled path has nothing to address here — hence the null key. A
-        // swipe-dismiss just leaves the pending callback unclaimed, which is what a cancel means.
-        sceneStrategies = listOf(
-            ModalBottomSheetSceneStrategy(navigator.resultStore) { null },
-            SinglePaneSceneStrategy(),
-        ),
-    )
+    // One flight for the flow, above the tray's sheet layer and the thread: the creation tray's
+    // composition ends the moment it is dismissed, so the ticket lives here (R6).
+    val sendFlight = remember { RequestSendFlight() }
+    Box {
+        CompositionLocalProvider(LocalRequestSendFlight provides sendFlight) {
+            FlowHost<ChatStep, Parcelable>(
+                initialStack = initialStack,
+                resultStateRegistry = resultStateRegistry,
+                // Put the keyboard away before the chat leaves. Every way out of the conversation lands
+                // here — the top bar's up control pops the inner navigator, which at the flow root reaches
+                // onRootReached, and so does system back — so this is the one place that has to do it.
+                // Popping with the IME still up drags the screen behind it out from under the keyboard.
+                onExit = { _, _ -> keyboard.hideIfVisible { navigator.pop() } },
+                entryProvider = chatEntryProvider(openKeyboard, resultStateRegistry),
+                // ChatStep.AmountEntry and ChatStep.InviteToGroup are Sheets, so the
+                // flow needs the sheet strategy to draw them as such; without it the step would fall
+                // through to SinglePane and cover the thread. Amount entry
+                // returns its result inside the flow (resultBackNavigator), so the strategy's own
+                // dismiss-delivers-Canceled path has nothing to address here — hence the null key. A
+                // swipe-dismiss just leaves the pending callback unclaimed, which is what a cancel means.
+                sceneStrategies = listOf(
+                    ModalBottomSheetSceneStrategy(navigator.resultStore) { null },
+                    SinglePaneSceneStrategy(),
+                ),
+            )
+        }
+        RequestSendFlightOverlay(
+            flight = sendFlight,
+            reduceMotion = rememberAnimationScale().value == 0f,
+        )
+    }
 }
 
 @Composable

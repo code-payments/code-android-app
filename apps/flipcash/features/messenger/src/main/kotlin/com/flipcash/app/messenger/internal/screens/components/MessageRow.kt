@@ -60,6 +60,7 @@ import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.MessagePointer
+import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.shared.chat.MessageCapability
 import com.flipcash.shared.chat.models.ChatAction
 import com.flipcash.shared.chat.models.ChatListItem
@@ -81,6 +82,7 @@ import com.flipcash.shared.chat.ui.bubblePositionOf
 import com.flipcash.shared.chat.ui.messageTimeOfDay
 import com.getcode.ui.core.drawnMarker
 import com.flipcash.shared.chat.ui.rememberRendersBare
+import com.flipcash.shared.chat.ui.request.LocalRequestSendFlight
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.FlipcashIcon
@@ -168,7 +170,12 @@ internal fun MessageRow(
     val foldedShare = item is ChatListItem.SharePayment && shareRun == null
     val drawsNothing = foldedShare || stack?.role == PhotoStack.Role.Middle ||
         (stack?.role == PhotoStack.Role.Last && (item as? ChatListItem.ContentBubble)?.plainText.isNullOrEmpty())
-    val showReceipt = item is ChatListItem.ContentBubble && carriesReceipt(index)
+    // A request ticket still flying to this row keeps its label back until it lands (R6, 2d).
+    val sendFlight = LocalRequestSendFlight.current
+    val flyingRequestId = ((item as? ChatListItem.ContentBubble)?.content as? MessageContent.Widget)
+        ?.let { it.widget as? WidgetContent.PaymentRequest }?.id
+    val labelHeld = flyingRequestId != null && sendFlight?.holdsLabel(flyingRequestId) == true
+    val showReceipt = item is ChatListItem.ContentBubble && carriesReceipt(index) && !labelHeld
     val receiptAbove = index + 1 < messages.itemCount && carriesReceipt(index + 1)
     // Animated so the gap closes with the line leaving it, instead of snapping a frame ahead of it.
     val bottomSpacing by animateDpAsState(

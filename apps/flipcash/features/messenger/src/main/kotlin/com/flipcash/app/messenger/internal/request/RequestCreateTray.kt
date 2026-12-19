@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,7 +22,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -39,7 +44,9 @@ import com.flipcash.services.models.chat.ChatId
 import com.flipcash.shared.amountentry.AmountEntryTrayContent
 import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.shared.chat.ui.request.PaymentRequestTicket
+import com.flipcash.shared.chat.ui.request.LocalRequestSendFlight
 import com.flipcash.shared.chat.ui.request.PaymentRequestTicketCard
+import com.flipcash.shared.chat.ui.request.RequestSendFlight
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.theme.CodeTheme
@@ -48,6 +55,7 @@ import com.getcode.ui.components.tray.TrayAction
 import com.getcode.ui.components.tray.TrayPage
 import com.getcode.ui.components.tray.TrayStack
 import com.getcode.ui.components.tray.rememberTrayFlow
+import com.getcode.ui.core.rememberAnimationScale
 
 /** The creation tray's pages: a tip DM skips [Title]. */
 internal enum class RequestCreateStep {
@@ -93,6 +101,9 @@ internal fun RequestCreateTray(
     val asksForTitle = state.asksForTitle
 
     val flow = rememberTrayFlow(root = RequestCreateStep.Amount)
+    val flight = LocalRequestSendFlight.current
+    val reduceMotion = rememberAnimationScale().value == 0f
+    val handoff = remember { ReviewTicketHandoff() }
     val keyboard = LocalSoftwareKeyboardController.current
     var error by remember { mutableStateOf<RequestMoneyViewModel.ErrorCopy?>(null) }
     // Leaving the review page clears its error, as on iOS.
@@ -143,7 +154,16 @@ internal fun RequestCreateTray(
                         action = {
                             error = null
                             when (val outcome = viewModel.sendFromTray()) {
-                                RequestMoneyViewModel.CreateOutcome.Sent -> Unit
+                                is RequestMoneyViewModel.CreateOutcome.Sent -> {
+                                    // The tray leaves and the ticket flies to its row (R6). The
+                                    // dismissal is programmatic, so the sending lock lets it through.
+                                    val launched = flight != null && handoff.launch(
+                                        flight = flight,
+                                        requestId = outcome.requestId,
+                                        reducedMotion = reduceMotion,
+                                    )
+                                    if (launched) flow.finish(onClose)
+                                }
                                 is RequestMoneyViewModel.CreateOutcome.Failed -> {
                                     error = outcome.copy
                                     throw SwipeControlFailure()
@@ -152,7 +172,8 @@ internal fun RequestCreateTray(
                                 RequestMoneyViewModel.CreateOutcome.Skipped -> throw IllegalStateException("request not sent")
                             }
                         },
-                        completion = { flow.finish(onClose) },
+                        // Without a flight (no host above the tray) the check holds, then the tray closes.
+                        completion = { if (!handoff.flown) flow.finish(onClose) },
                     ),
                 )
             }
@@ -177,15 +198,46 @@ internal fun RequestCreateTray(
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     val draft = state.collection
                     if (draft != null) {
+                        val ticket = draftTicket(draft.amount, draft.title, dm = counterpartName != null)
                         PaymentRequestTicketCard(
-                            ticket = draftTicket(draft.amount, draft.title, dm = counterpartName != null),
-                            modifier = Modifier.fillMaxWidth(),
+                            ticket = ticket,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { handoff.sourceChanged(ticket, it.boundsInWindow()) }
+                                // The flying copy takes over from here; this one is hidden under it.
+                                .graphicsLayer { alpha = if (handoff.flown) 0f else 1f },
                         )
                     }
                     error?.let { RequestCreateError(it) }
                 }
             }
         }
+    }
+}
+
+/**
+ * The review page's ticket as the swipe sends it: its bounds in the window and its content, held so
+ * the flight (R6) can start from where the ticket sits. [flown] hides the tray's own copy once the
+ * flying one has taken over.
+ */
+@Stable
+internal class ReviewTicketHandoff {
+    private var ticket: PaymentRequestTicket? = null
+    private var bounds: Rect? = null
+    var flown by mutableStateOf(false)
+        private set
+
+    fun sourceChanged(ticket: PaymentRequestTicket, bounds: Rect) {
+        this.ticket = ticket
+        this.bounds = bounds
+    }
+
+    /** Starts [flight] from the review ticket; false when the ticket was never measured. */
+    fun launch(flight: RequestSendFlight, requestId: ID, reducedMotion: Boolean): Boolean {
+        val source = bounds ?: return false
+        if (!flight.launch(requestId, source, reducedMotion, ticket)) return false
+        flown = true
+        return true
     }
 }
 
