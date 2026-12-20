@@ -153,6 +153,14 @@ class ChatProfileViewModelTest {
         assertTrue(model.stateFlow.value.paymentSheetVisible)
         model.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting(sallys))
         advanceTimeBy(1_000)
+        coVerify(exactly = 0) { payer.pay(any(), any(), any(), any()) }
+
+        // Back on Sally at the same fee: her sheet is a new opening, so the old slide still pays no one.
+        openFull(model)
+        model.dispatchEvent(ChatProfileViewModel.Event.PinnedActionTapped)
+        assertTrue(model.stateFlow.value.paymentSheetVisible)
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting(sallys))
+        advanceTimeBy(1_000)
 
         coVerify(exactly = 0) { payer.pay(any(), any(), any(), any()) }
         assertFalse(model.stateFlow.value.paymentInProgress)
