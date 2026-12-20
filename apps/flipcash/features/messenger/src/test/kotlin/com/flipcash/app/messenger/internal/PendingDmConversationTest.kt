@@ -596,6 +596,50 @@ class PendingDmConversationTest {
     }
 
     @Test
+    fun `a written shot staged after teardown is deleted only once its upload has encoded it`() =
+        shotStagedAfterTeardown(written = true)
+
+    @Test
+    fun `a shot still being written when the screen closes reaches its upload as not written`() =
+        shotStagedAfterTeardown(written = false)
+
+    /** The start is still out when the screen closes, so the shot is staged by a view model already cleared. */
+    private fun shotStagedAfterTeardown(written: Boolean) = runTest {
+        val vm = trayViewModel()
+        val store = ViewModelStore()
+        store.put("pending", vm)
+        val file = File.createTempFile("pending-dm", ".jpg")
+        val start = CompletableDeferred<Result<ChatMetadata>>()
+        coEvery { chatCoordinator.create(any(), any()) } coAnswers { start.await() }
+        val readies = mutableListOf<Deferred<Boolean>?>()
+        every { uploads.stage(created, any<String>(), captureNullable(readies), any(), any()) } returns "upload"
+        val cleanup = slot<() -> Unit>()
+        every { uploads.afterEncoded("upload", capture(cleanup)) } just Runs
+        try {
+            val uri = mockk<Uri>(relaxed = true) { every { path } returns file.path }
+            vm.dispatchEvent(Event.CaptureStarted(uri, preview = null))
+            if (written) vm.dispatchEvent(Event.CaptureFinished(uri, saved = true))
+            vm.dispatchEvent(Event.SendMessage)
+            coVerify { chatCoordinator.create(any(), any()) }
+
+            store.clear()
+            start.complete(Result.success(dm))
+
+            coVerify(exactly = 1) { chatCoordinator.sendMedia(created, listOf("upload"), any(), null) }
+            val shot = assertNotNull(readies.single())
+            assertTrue(shot.isCompleted)
+            assertEquals(written, shot.getCompleted())
+            assertTrue(file.exists())
+            assertTrue(cleanup.isCaptured)
+            cleanup.captured()
+            assertFalse(file.exists())
+        } finally {
+            start.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
     fun `a written shot sent before teardown is deleted only once its upload has encoded it`() =
         sentShotAcrossTeardown(written = true)
 
