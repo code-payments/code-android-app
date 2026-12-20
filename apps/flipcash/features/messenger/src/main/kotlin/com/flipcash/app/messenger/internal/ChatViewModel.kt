@@ -216,6 +216,7 @@ import java.util.UUID
 import com.getcode.opencode.model.core.ID
 import com.flipcash.app.core.bill.Scannable
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Limits
 import com.getcode.opencode.model.financial.SendLimit
@@ -2118,6 +2119,20 @@ internal class ChatViewModel @AssistedInject constructor(
     }
 
     private class FirstCash(val chat: ChatId?, val attempted: Boolean, val result: Result<Any?>)
+
+    /**
+     * True when the server answered a submitted transfer with a definite refusal, so no money
+     * moved. Timeouts, stream errors and unknown failures carry no answer and stay false, as does
+     * "intent already exists", which says an earlier submit of the same intent was accepted.
+     */
+    private val Throwable.refusedByServer: Boolean
+        get() = when (this) {
+            is SubmitIntentError.Denied,
+            is SubmitIntentError.InvalidIntent,
+            is SubmitIntentError.Signature -> true
+            is SubmitIntentError.StaleState -> !isIntentAlreadyExists
+            else -> false
+        }
 
     /**
      * Opens the chat [identifier] names, from [init], so the state the screen first reads already
@@ -4865,11 +4880,15 @@ internal class ChatViewModel @AssistedInject constructor(
                     }.onFailure { cause ->
                         dispatchEvent(Event.SendStateUpdated())
                         trackSend(AnalyticsState.FAILURE, cause.analytics)
-                        // A transfer that was tried may still have landed, so the viewer goes to
-                        // the real DM to see it, with no failure prompt inviting a second send:
-                        // the DM shows whether the cash arrived. A send stopped before the
-                        // transfer stays in the composer with the chat kept, and says it failed.
-                        val ambiguous = firstCash?.takeIf { it.attempted }?.chat
+                        // A transfer that was tried and has no definite answer may still have
+                        // landed, so the viewer goes to the real DM to see it, with no failure
+                        // prompt inviting a second send: the DM shows whether the cash arrived.
+                        // A transfer the server refused moved nothing, and a send stopped before
+                        // the transfer moved nothing either: both stay in the composer with the
+                        // chat kept and say the send failed, and neither is retried here.
+                        val attempted = firstCash?.takeIf { it.attempted }
+                        val ambiguous = attempted?.takeIf { !cause.refusedByServer }?.chat
+                        if (attempted != null && ambiguous == null) pendingStart?.release(failed = false)
                         if (ambiguous != null) {
                             dispatchEvent(
                                 Dispatchers.Main,

@@ -38,6 +38,7 @@ import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.internal.manager.VerifiedState
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.ID
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
@@ -52,6 +53,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import java.io.File
+import java.util.concurrent.TimeoutException
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -305,6 +307,70 @@ class PendingDmConversationTest {
         coVerify(exactly = 1) { transactions.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertEquals(created, vm.stateFlow.value.pending?.startedChatId)
         assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    @Test
+    fun `a transfer the server denied stays in the composer with one failure prompt`() = runTest {
+        val vm = trayViewModel()
+        coEvery {
+            transactions.directTransfer(any(), any(), any(), destination, any(), any(), any(), any())
+        } returns Result.failure(SubmitIntentError.Denied(listOf("insufficient balance")))
+
+        vm.dispatchEvent(confirm)
+
+        // Nothing moved, so the viewer is told, keeps the composer and is not sent to the DM.
+        coVerify(exactly = 1) { transactions.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) }
+        assertEquals(1, BottomBarManager.messages.value.size)
+        val pending = assertNotNull(vm.stateFlow.value.pending)
+        assertTrue(pending.takesFirstContent)
+        assertNull(pending.startedChatId)
+        assertEquals("Hey", vm.stateFlow.value.chatInputState.text.toString())
+    }
+
+    @Test
+    fun `invalid intent, signature and stale state refusals each report once without a retry`() = runTest {
+        val refusals = listOf(
+            SubmitIntentError.InvalidIntent(listOf("payment is a no-op")),
+            SubmitIntentError.Signature(listOf("action=0")),
+            SubmitIntentError.StaleState(listOf("race detected: nonce")),
+        )
+        refusals.forEachIndexed { index, refusal ->
+            BottomBarManager.clear()
+            val vm = trayViewModel()
+            coEvery {
+                transactions.directTransfer(any(), any(), any(), destination, any(), any(), any(), any())
+            } returns Result.failure(refusal)
+
+            vm.dispatchEvent(confirm)
+
+            coVerify(exactly = index + 1) {
+                transactions.directTransfer(any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            assertEquals(1, BottomBarManager.messages.value.size, "$refusal")
+            assertNull(vm.stateFlow.value.pending?.startedChatId, "$refusal")
+            assertTrue(vm.stateFlow.value.pending!!.takesFirstContent, "$refusal")
+        }
+    }
+
+    @Test
+    fun `a timeout or an existing intent opens the chat without a failure prompt`() = runTest {
+        val uncertain = listOf(
+            SubmitIntentError.Other(TimeoutException("stream timed out")),
+            SubmitIntentError.StaleState(listOf("intent already exists")),
+            SubmitIntentError.Unrecognized(),
+        )
+        uncertain.forEach { outcome ->
+            BottomBarManager.clear()
+            val vm = trayViewModel()
+            coEvery {
+                transactions.directTransfer(any(), any(), any(), destination, any(), any(), any(), any())
+            } returns Result.failure(outcome)
+
+            vm.dispatchEvent(confirm)
+
+            assertEquals(created, vm.stateFlow.value.pending?.startedChatId, "$outcome")
+            assertTrue(BottomBarManager.messages.value.isEmpty(), "$outcome")
+        }
     }
 
     @Test
