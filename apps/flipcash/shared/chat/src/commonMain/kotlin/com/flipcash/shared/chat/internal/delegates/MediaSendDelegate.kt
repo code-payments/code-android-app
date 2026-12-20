@@ -187,15 +187,26 @@ class MediaSendDelegate internal constructor(
         // row nothing yet says is a photo in flight. One transaction on the database the account
         // was checked with: an account switch closes it, which rolls both writes back rather than
         // sending the transcript row, caption and local file into the next account's database.
+        // A sign-out that has not closed it yet is caught before the commit and rolls back too, so
+        // a failure here always means nothing was written and the caller may take its files back.
         val written = runCatching {
             transaction(database) {
                 queueWrites(chatId, queued, createdAt, senderId, database)
+                if (session() != session) throw AccountChanged()
             }
         }
         written.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        if (written.isFailure || session() != session) {
+        if (written.isFailure) {
             trace(tag = TAG, message = "The account changed while photos were queued in $chatId", type = TraceType.Error, error = written.exceptionOrNull())
             return Result.failure(IllegalStateException("The account changed while the photo was queued"))
+        }
+        val hexes = queued.map { hex(it.clientMessageId) }
+        if (session() != session) {
+            // The rows committed for the account that queued them before it went. They and their
+            // files are that account's now, resumed when it signs in again, so the caller must not
+            // take the files back, and nothing here posts them for whoever is signed in.
+            trace(tag = TAG, message = "The account changed just after photos were queued in $chatId", type = TraceType.Process)
+            return Result.success(hexes)
         }
         queued.forEach { q -> SentPhotoPreviews.handOff(q.message.chip, hex(q.clientMessageId)) }
         chips.update { it + queued.associate { q -> hex(q.clientMessageId) to q.message.chip } }
@@ -204,7 +215,6 @@ class MediaSendDelegate internal constructor(
             val state = uploads.current(q.message.chip)
             if (state is ChatMediaUploadState.Failed && state.retryable) uploads.retry(q.message.chip)
         }
-        val hexes = queued.map { hex(it.clientMessageId) }
         synchronized(inFlight) { inFlight.addAll(hexes) }
 
         scope.launch {
@@ -282,6 +292,9 @@ class MediaSendDelegate internal constructor(
             )
         }
     }
+
+    /** Thrown inside the queue transaction to roll it back when the account went before the commit. */
+    private class AccountChanged : IllegalStateException("The account changed before the photo was queued")
 
     /** The signed-in account and its database, taken together with nothing suspending between. */
     private data class Session(val accountId: List<Byte>?, val database: OpenDatabase?)

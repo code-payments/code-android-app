@@ -45,6 +45,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
@@ -52,7 +53,9 @@ import kotlin.time.Duration.Companion.hours
 /**
  * A photo send writes its queue entry and its transcript row into the per-account database. An
  * account switch between the two writes swaps that database, so these run two real ones and switch
- * while the first write is still waiting, then look in the second account's database.
+ * while the first write is still waiting, then look in both accounts' databases. A failed send must
+ * have written nothing anywhere, since its caller then takes the photo's files back; a send whose
+ * rows committed keeps them with the account that queued them.
  */
 @RunWith(RobolectricTestRunner::class)
 class MediaSendDelegateSessionSwitchTest {
@@ -116,9 +119,92 @@ class MediaSendDelegateSessionSwitchTest {
         assertNull(bobDb.chatMessageDao().getLatest(mapper.chatIdHex(chatId)), "the caption and file landed in the next account")
         assertTrue(result.isFailure, "the send reported success across the switch")
         coVerify(exactly = 0) { controller.sendMessage(any(), any(), any()) }
+
+        // A failure tells the caller to take the files back, so the first account holds no row either.
+        FlipcashDatabase.init(context, ALICE_DB)
+        assertNothingQueued(FlipcashDatabase.getInstance()!!, "the first account")
     }
 
-    private fun delegate(): Pair<MediaSendDelegate, ChatMediaUploads> {
+    @Test
+    fun `a sign-out before the queue commits rolls it back, so the failed send left no row behind`() = runBlocking {
+        FlipcashDatabase.init(context, ALICE_DB)
+        val aliceDb = FlipcashDatabase.getInstance()!!
+        val (delegate, uploads) = delegate()
+        val chip = uploads.stage(chatId, FakePhoto("a"))
+        withTimeout(5_000) { while (uploads.current(chip) !is ChatMediaUploadState.Uploaded) delay(10) }
+
+        val send = async(Dispatchers.IO) { delegate.sendMedia(chatId, listOf(chip), "for alice's chat", null) }
+        withTimeout(5_000) { firstWrite.await() }
+
+        // The sign-out lands while the send is inside its transaction, before the database closes.
+        account = null
+        resume.complete(Unit)
+        val result = withTimeout(10_000) { send.await() }
+        delay(500)
+
+        assertTrue(result.isFailure, "the send reported success after the sign-out")
+        assertNothingQueued(aliceDb, "the signed-out account")
+        FlipcashDatabase.closeDb()
+        assertNull(FlipcashDatabase.getInstance(), "a database is open after the sign-out")
+        coVerify(exactly = 0) { controller.sendMessage(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a switch just after the queue commits leaves the rows and files with the account that queued them`() = runBlocking<Unit> {
+        FlipcashDatabase.init(context, ALICE_DB)
+        val firstDb = FlipcashDatabase.getInstance()!!
+        resume.complete(Unit)
+        // The switch lands on the send's first account read after its transcript write that is
+        // outside the transaction: once the rows have committed, before anything else runs.
+        var transcriptWritten = false
+        var switched = false
+        val switchingUser = mockk<UserManager>(relaxed = true) {
+            every { accountId } answers {
+                @Suppress("DEPRECATION")
+                if (transcriptWritten && !switched && !firstDb.inTransaction()) {
+                    switched = true
+                    account = bob
+                    FlipcashDatabase.init(context, BOB_DB)
+                }
+                account
+            }
+        }
+        val spiedMessages = spyk(messages).also { spy ->
+            coEvery { spy.insertPending(any(), any(), any(), any(), any(), any()) } coAnswers {
+                callOriginal().also { transcriptWritten = true }
+            }
+        }
+        val (delegate, uploads) = delegate(userManager = switchingUser, messages = spiedMessages)
+        val chip = uploads.stage(chatId, FakePhoto("a"))
+        withTimeout(5_000) { while (uploads.current(chip) !is ChatMediaUploadState.Uploaded) delay(10) }
+
+        val result = withTimeout(10_000) {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { delegate.sendMedia(chatId, listOf(chip), "for alice's chat", null) }
+        }
+        delay(500)
+
+        assertTrue(switched, "the switch never landed after the commit")
+        // Success keeps the caller from taking back files the committed rows point at.
+        assertTrue(result.isSuccess, "the send failed although its rows committed")
+        assertTrue(uploads.has(chip), "the queued photo's file was dropped")
+        assertNothingQueued(FlipcashDatabase.getInstance()!!, "the next account")
+        coVerify(exactly = 0) { controller.sendMessage(any(), any(), any()) }
+
+        FlipcashDatabase.init(context, ALICE_DB)
+        val aliceDb = FlipcashDatabase.getInstance()!!
+        assertEquals(1, aliceDb.pendingMediaDao().getAll().size, "the first account lost its queue entry")
+        assertNotNull(aliceDb.chatMessageDao().getLatest(mapper.chatIdHex(chatId)), "the first account lost its transcript row")
+    }
+
+    private suspend fun assertNothingQueued(db: FlipcashDatabase, whose: String) {
+        assertEquals(emptyList(), db.pendingMediaDao().getAll(), "a queue entry landed in $whose")
+        assertNull(db.chatMessageDao().getLatest(mapper.chatIdHex(chatId)), "a transcript row landed in $whose")
+    }
+
+    private fun delegate(
+        userManager: UserManager = this.userManager,
+        messages: ChatMessageDataSource = this.messages,
+    ): Pair<MediaSendDelegate, ChatMediaUploads> {
         val encoder = mockk<ChatMediaEncoder> {
             coEvery { encode(any(), any()) } returns Result.success(ChatMediaEncoder.Encoded(ByteArray(8), 100, 50))
         }
