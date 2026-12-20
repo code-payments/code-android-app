@@ -43,6 +43,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -250,6 +251,60 @@ class ChatMediaUploadsDmGuardTest {
         // Removed since: the confirmed roster no longer lists the recipient.
         rosters.remove(groupId, recipient)
         refused(proven)
+    }
+
+    /** Holds the roster read open until the returned gate completes. */
+    private fun deferredRoster(): CompletableDeferred<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        coEvery { chatController.getRoster(groupId, any()) } coAnswers {
+            gate.await()
+            Result.success(RosterPage(listOf(member(owner), member(recipient)), RosterSummary(2, 5), null, hasMore = false))
+        }
+        return gate
+    }
+
+    @Test
+    fun `a block that lands while the roster loads is refused`() = runTest {
+        stored(dm())
+        group(owner, recipient)
+        val gate = deferredRoster()
+        val cleared = async { guard.dmPhotoCleared(binding(rosterProof = groupId)) }
+        val sealer = async { guard.dmPhotoSealer(binding(rosterProof = groupId)) }
+        runCurrent()
+
+        blocked = true
+        gate.complete(Unit)
+
+        assertIs<DmPhotoRefused>(cleared.await().exceptionOrNull())
+        assertIs<DmPhotoRefused>(sealer.await().exceptionOrNull())
+    }
+
+    @Test
+    fun `a member added to the DM while the roster loads is refused`() = runTest {
+        stored(dm())
+        group(owner, recipient)
+        val gate = deferredRoster()
+        val cleared = async { guard.dmPhotoCleared(binding(rosterProof = groupId)) }
+        runCurrent()
+
+        stored(dm(owner, recipient, stranger))
+        gate.complete(Unit)
+
+        assertIs<DmPhotoRefused>(cleared.await().exceptionOrNull())
+    }
+
+    @Test
+    fun `an account switch while the roster loads is refused`() = runTest {
+        stored(dm())
+        group(owner, recipient)
+        val gate = deferredRoster()
+        val cleared = async { guard.dmPhotoCleared(binding(rosterProof = groupId)) }
+        runCurrent()
+
+        viewer = otherAccount
+        gate.complete(Unit)
+
+        assertIs<DmPhotoRefused>(cleared.await().exceptionOrNull())
     }
 
     @Test

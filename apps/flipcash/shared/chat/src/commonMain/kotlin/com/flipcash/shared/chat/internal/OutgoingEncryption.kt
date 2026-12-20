@@ -247,8 +247,11 @@ internal class DmOutgoingEncryption @Inject constructor(
     }
 
     /**
-     * [DmPhotoBinding]'s checks, in order, with the account re-read after every wait, since a block
-     * or a chat read goes to whichever account's database is open now. Returns the DM's chat.
+     * [DmPhotoBinding]'s checks. The slow roster load runs first, so a block, a member change or a
+     * switch that lands while it waits is still seen: the pair and the block are read after it, and
+     * the roster and the account are checked last with nothing suspending between them and the
+     * return. The account is re-read after every wait, since a block or a chat read goes to
+     * whichever account's database is open now. Returns the DM's chat.
      */
     private suspend fun clearedDm(binding: DmPhotoBinding): Result<ChatMetadata> {
         fun refuse(reason: String) = Result.failure<ChatMetadata>(DmPhotoRefused(reason))
@@ -259,6 +262,15 @@ internal class DmOutgoingEncryption @Inject constructor(
         if (chatIdGenerator.generate(ChatType.TIP_DM, owner, recipient) != binding.chatId) {
             return refuse("${binding.chatId} is not the DM of this pair")
         }
+        val proof = binding.rosterProof
+        if (proof != null && groupRosters.confirmedRoster(proof) == null) {
+            val group = chat(proof) ?: return refuse("Can't read the roster's group")
+            if (!isViewer(owner)) return refuse("The account changed")
+            if (group.type != ChatType.GROUP || !group.isPrivate) return refuse("The roster proof is not a private group")
+            withTimeoutOrNull(ROSTER_READ_MS) { groupRosters.load(proof).getOrNull() }
+                ?: return refuse("Can't confirm the roster")
+            if (!isViewer(owner)) return refuse("The account changed")
+        }
         val chat = chat(binding.chatId) ?: return refuse("Can't read ${binding.chatId}")
         if (!isViewer(owner)) return refuse("The account changed")
         if (!chat.isDm() || chat.isPrivate) return refuse("${binding.chatId} is not a DM")
@@ -267,16 +279,9 @@ internal class DmOutgoingEncryption @Inject constructor(
             return refuse("${binding.chatId} is not exactly the owner and the recipient")
         }
         if (blockedUsers.observeIsBlocked(recipient).first()) return refuse("The recipient is blocked")
-        if (!isViewer(owner)) return refuse("The account changed")
-        val proof = binding.rosterProof
+        // Nothing suspends from here to the return: a removal since the load takes the roster out,
+        // and a switch since the block read fails the account check.
         if (proof != null) {
-            if (groupRosters.confirmedRoster(proof) == null) {
-                val group = chat(proof) ?: return refuse("Can't read the roster's group")
-                if (group.type != ChatType.GROUP || !group.isPrivate) return refuse("The roster proof is not a private group")
-                withTimeoutOrNull(ROSTER_READ_MS) { groupRosters.load(proof).getOrNull() }
-                    ?: return refuse("Can't confirm the roster")
-            }
-            // Read with nothing waiting after it: a removal since the load takes the roster out.
             val listed = groupRosters.confirmedRoster(proof)?.map { it.userId }?.toSet()
                 ?: return refuse("The roster is not confirmed")
             if (owner !in listed || recipient !in listed) return refuse("The roster doesn't list both")
