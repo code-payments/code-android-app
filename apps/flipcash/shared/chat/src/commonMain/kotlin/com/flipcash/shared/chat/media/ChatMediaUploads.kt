@@ -161,6 +161,8 @@ class ChatMediaUploads internal constructor(
         @Volatile var encoded: Encoded? = null
         /** Set by a retry: the shot behind [ready] is read as it is now, whatever [ready] said. */
         @Volatile var retried: Boolean = false
+        /** Set when [ready] said the shot was not written (or its screen went before it said). */
+        @Volatile var shotUnwritten: Boolean = false
     }
 
     private class Encoded(val width: Int, val height: Int, val blurhash: String?)
@@ -268,6 +270,15 @@ class ChatMediaUploads internal constructor(
 
     fun current(id: String): ChatMediaUploadState? = states.value[id]
 
+    /**
+     * Whether chip [id] is a camera shot nobody confirmed was written, and has not been encoded
+     * since. Its file can still be half written, so only a retry someone asks for should read it.
+     */
+    fun shotUnconfirmed(id: String): Boolean {
+        val entry = synchronized(entries) { entries[id] } ?: return false
+        return entry.shotUnwritten && entry.encoded == null
+    }
+
     /** The photo's pixel size: the encoded size once known, the source's before that. */
     fun pixelSize(id: String): Pair<Int, Int>? {
         val entry = synchronized(entries) { entries[id] } ?: return null
@@ -370,6 +381,7 @@ class ChatMediaUploads internal constructor(
             // chip retryably rather than leaving it preparing forever; a retry reads the file as
             // it is by then.
             if (entry.ready?.await() == false && !entry.retried) {
+                entry.shotUnwritten = true
                 fail(entry, IllegalStateException("Camera shot was not written"), retryable = true)
                 return
             }
@@ -415,7 +427,10 @@ class ChatMediaUploads internal constructor(
                 ?: blobs.preloadPolicy().getOrElse { return fail(entry, it) }
             val limits = (if (sealer != null) ChatMediaLimits.sealed(policy) else ChatMediaLimits.plain(policy))
                 .getOrElse { return fail(entry, it) }
-            val encoded = encoder.encode(photo, limits).getOrElse { return fail(entry, it) }
+            // A shot nobody confirmed was written may still be finishing: failing to decode it now
+            // leaves it retryable rather than dropping the photo for good.
+            val encoded = encoder.encode(photo, limits)
+                .getOrElse { return fail(entry, it, retryable = if (entry.shotUnwritten) true else null) }
 
             runCatching {
                 val file = file(entry)

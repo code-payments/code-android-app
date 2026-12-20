@@ -211,9 +211,13 @@ class MediaSendDelegate internal constructor(
         queued.forEach { q -> SentPhotoPreviews.handOff(q.message.chip, hex(q.clientMessageId)) }
         chips.update { it + queued.associate { q -> hex(q.clientMessageId) to q.message.chip } }
         // A chip that failed before the send (offline, say) goes up again; its bubble waits on it.
+        // A camera shot nobody confirmed was written is left failed for a retry by hand: read now,
+        // its half-written file would fail for good or go up cut short.
         for (q in queued) {
             val state = uploads.current(q.message.chip)
-            if (state is ChatMediaUploadState.Failed && state.retryable) uploads.retry(q.message.chip)
+            if (state is ChatMediaUploadState.Failed && state.retryable && !uploads.shotUnconfirmed(q.message.chip)) {
+                uploads.retry(q.message.chip)
+            }
         }
         synchronized(inFlight) { inFlight.addAll(hexes) }
 

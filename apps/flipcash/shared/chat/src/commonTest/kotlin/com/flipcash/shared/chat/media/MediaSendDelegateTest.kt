@@ -233,6 +233,52 @@ class MediaSendDelegateTest {
     }
 
     @Test
+    fun `a shot its screen gave up on is kept for a retry, not read half written by the send`() = runTest {
+        val (delegate, uploads) = delegate()
+        // Until the camera finishes the file, decoding it fails the way a cut-short JPEG does.
+        var written = false
+        coEvery { encoder.encode(any(), any()) } coAnswers {
+            if (!written) Result.failure(com.flipcash.app.blob.ChatMediaEncodingException.EncodingFailed())
+            else Result.success(ChatMediaEncoder.Encoded("a".toByteArray(), 100, 50))
+        }
+        val ready = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val chip = uploads.stage(chatId, FakePhoto("a"), ready)
+        runCurrent()
+
+        // The chat screen goes away before the camera says the shot is written.
+        ready.complete(false)
+        runCurrent()
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current(chip)).retryable)
+
+        // The send that outlives the screen queues the photo without reading the file.
+        val ids = delegate.sendMedia(chatId, listOf(chip), "", null).getOrThrow()
+        runCurrent()
+        coVerify(exactly = 0) { encoder.encode(any(), any()) }
+        assertEquals(setOf(ids[0]), records.keys)
+        assertEquals(MediaSendProgress.Failed(retryable = true), delegate.progressOf(ids[0]))
+
+        // A retry by hand reads it once the file is whole and posts it.
+        written = true
+        delegate.retryMedia(chatId, ids[0]).getOrThrow()
+        runCurrent()
+        assertEquals(listOf(ids[0]), sent.map { hex(it.first) })
+    }
+
+    @Test
+    fun `a retried shot that still cannot be decoded stays retryable`() = runTest {
+        val (_, uploads) = delegate()
+        coEvery { encoder.encode(any(), any()) } returns
+            Result.failure(com.flipcash.app.blob.ChatMediaEncodingException.EncodingFailed())
+        val chip = uploads.stage(chatId, FakePhoto("a"), kotlinx.coroutines.CompletableDeferred(false))
+        runCurrent()
+
+        uploads.retry(chip)
+        runCurrent()
+
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current(chip)).retryable)
+    }
+
+    @Test
     fun `posts strictly in chip order even when a later upload finishes first`() = runTest {
         val (delegate, uploads) = delegate()
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
