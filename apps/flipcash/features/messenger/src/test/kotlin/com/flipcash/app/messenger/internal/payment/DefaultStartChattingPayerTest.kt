@@ -27,6 +27,7 @@ import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.TokenWithBalance
@@ -102,7 +103,7 @@ class DefaultStartChattingPayerTest {
     private fun assertBlockedWith(result: Result<ChatId?>, title: Int) {
         assertIs<StartChattingPayer.PaymentBlocked>(result.exceptionOrNull())
         assertEquals("res:$title", BottomBarManager.messages.value.single().title)
-        coVerify(exactly = 0) { tips.send(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { tips.send(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -153,20 +154,20 @@ class DefaultStartChattingPayerTest {
         assertTrue(result.exceptionOrNull() !is StartChattingPayer.PaymentBlocked)
         assertTrue(result.isFailure)
         assertTrue(BottomBarManager.messages.value.isEmpty())
-        coVerify(exactly = 0) { tips.send(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { tips.send(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun `a payment that clears every check is sent and returns the chat`() = runTest {
         val chatId = ChatId(ByteArray(32) { 7 })
         coEvery { calculator.compute(any(), any(), any(), any()) } returns Result.success(mockk(relaxed = true))
-        coEvery { tips.send(any(), any(), any(), any(), any(), any()) } returns Result.success(chatId)
+        coEvery { tips.send(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(chatId)
 
         val result = payer().pay(listOf(1), fee, ProfileOrigin.UsernameLookup, onAddMoney = {})
 
         assertEquals(chatId, result.getOrNull())
         assertTrue(BottomBarManager.messages.value.isEmpty())
-        coVerify(exactly = 1) { tips.send(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { tips.send(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -182,15 +183,15 @@ class DefaultStartChattingPayerTest {
     @Test
     fun `an opening payment from anywhere but a scan is a send`() = runTest {
         coEvery { calculator.compute(any(), any(), any(), any()) } returns Result.success(mockk(relaxed = true))
-        coEvery { tips.send(any(), any(), any(), any(), any(), any()) } returns Result.success(null)
+        coEvery { tips.send(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(null)
         val others = ProfileOrigin.entries - ProfileOrigin.Scan
 
         others.forEach { origin -> payer().pay(listOf(1), fee, origin, onAddMoney = {}) }
 
         coVerify(exactly = others.size) {
-            tips.send(any(), any(), any(), any(), TipOrigin.TIPCARD, TipAction.SEND)
+            tips.send(any(), any(), any(), any(), TipOrigin.TIPCARD, TipAction.SEND, any(), any(), any())
         }
-        coVerify(exactly = 0) { tips.send(any(), any(), any(), any(), any(), TipAction.TIP) }
+        coVerify(exactly = 0) { tips.send(any(), any(), any(), any(), any(), TipAction.TIP, any(), any(), any()) }
         assertEquals(
             List(others.size) { listOf("Sent Cash", "DM Send: Sent") }.flatten(),
             analytics.events.map { it.name },
@@ -210,7 +211,7 @@ class DefaultStartChattingPayerTest {
         coEvery { calculator.compute(any(), any(), any(), any()) } returns Result.success(verified)
 
         val returnedChatId = ChatId(byteArrayOf(0x0a, 0x0b))
-        coEvery { tips.send(any(), any(), any(), any(), any(), any()) } returns Result.success(returnedChatId)
+        coEvery { tips.send(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(returnedChatId)
         payer().pay(recipient, fee, ProfileOrigin.UsernameLookup, onAddMoney = {})
         assertEquals(
             listOf(
@@ -228,7 +229,7 @@ class DefaultStartChattingPayerTest {
         )
 
         analytics.events.clear()
-        coEvery { tips.send(any(), any(), any(), any(), any(), any()) } returns Result.failure(IllegalStateException("Denied"))
+        coEvery { tips.send(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.failure(IllegalStateException("Denied"))
         payer().pay(recipient, fee, ProfileOrigin.UsernameLookup, onAddMoney = {})
         assertEquals(
             listOf(
@@ -249,11 +250,53 @@ class DefaultStartChattingPayerTest {
     @Test
     fun `an opening payment from a scanned flipcard is a tip`() = runTest {
         coEvery { calculator.compute(any(), any(), any(), any()) } returns Result.success(mockk(relaxed = true))
-        coEvery { tips.send(any(), any(), any(), any(), any(), any()) } returns Result.success(null)
+        coEvery { tips.send(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(null)
 
         payer().pay(listOf(1), fee, ProfileOrigin.Scan, onAddMoney = {})
 
-        coVerify(exactly = 1) { tips.send(any(), any(), any(), any(), TipOrigin.TIPCARD, TipAction.TIP) }
+        coVerify(exactly = 1) { tips.send(any(), any(), any(), any(), TipOrigin.TIPCARD, TipAction.TIP, any(), any(), any()) }
         assertEquals(listOf("Sent Tip"), analytics.events.map { it.name })
+    }
+
+    /** The delegate as it fails: [entered] says whether it reached the transfer before failing. */
+    private fun sendFails(cause: Throwable, entered: Boolean) {
+        coEvery { calculator.compute(any(), any(), any(), any()) } returns Result.success(mockk(relaxed = true))
+        coEvery { tips.send(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            if (entered) arg<(() -> Unit)?>(8)?.invoke()
+            Result.failure(cause)
+        }
+    }
+
+    @Test
+    fun `a sent transfer with no answer is uncertain, with the DM it would open`() = runTest {
+        listOf(
+            IllegalStateException("timeout"),
+            SubmitIntentError.StaleState(listOf("intent already exists")),
+        ).forEach { cause ->
+            sendFails(cause, entered = true)
+
+            val failure = payer().pay(listOf(1), fee, ProfileOrigin.UsernameLookup, onAddMoney = {}).exceptionOrNull()
+
+            val uncertain = assertIs<StartChattingPayer.PaymentUncertain>(failure, "$cause")
+            assertEquals(derivedChatId, uncertain.chatId)
+            assertTrue(BottomBarManager.messages.value.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a refused transfer or one never sent is a plain failure`() = runTest {
+        listOf(
+            SubmitIntentError.Denied(listOf("insufficient balance")) to true,
+            SubmitIntentError.InvalidIntent(listOf("bad")) to true,
+            SubmitIntentError.Signature(listOf("bad signature")) to true,
+            SubmitIntentError.StaleState(listOf("race detected: nonce")) to true,
+            IllegalStateException("resolve failed") to false,
+        ).forEach { (cause, entered) ->
+            sendFails(cause, entered)
+
+            val failure = payer().pay(listOf(1), fee, ProfileOrigin.UsernameLookup, onAddMoney = {}).exceptionOrNull()
+
+            assertEquals(cause, failure)
+        }
     }
 }

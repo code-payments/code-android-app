@@ -28,6 +28,7 @@ import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
 import com.getcode.util.resources.ResourceHelper
@@ -109,7 +110,8 @@ internal interface StartChattingPayer {
      * the DM's first bubble reads as on both ends.
      *
      * A failure that is a [PaymentBlocked] has already told the user why (balance, limit, stale
-     * rates); any other failure has not, and is the caller's to present.
+     * rates). A [PaymentUncertain] may have paid, so it is not a failure to report or retry. Any
+     * other failure moved no money and has not been presented; it is the caller's to present.
      */
     suspend fun pay(
         recipient: ID,
@@ -120,7 +122,28 @@ internal interface StartChattingPayer {
 
     /** A payment that was stopped by a check, after the user was told. Not worth a second message. */
     class PaymentBlocked : Exception()
+
+    /**
+     * The transfer was sent and no definite answer came back, so it may have landed. [chatId] is
+     * the DM it would have opened, when known; that DM is what shows whether the money arrived.
+     * Nothing has been shown to the user.
+     */
+    class PaymentUncertain(val chatId: ChatId?, cause: Throwable) : Exception(cause)
 }
+
+/**
+ * True when the server answered a submitted transfer with a definite refusal, so no money moved.
+ * Timeouts, stream errors and unknown failures carry no answer and stay false, as does "intent
+ * already exists", which says an earlier submit of the same intent was accepted.
+ */
+internal val Throwable.refusedByServer: Boolean
+    get() = when (this) {
+        is SubmitIntentError.Denied,
+        is SubmitIntentError.InvalidIntent,
+        is SubmitIntentError.Signature -> true
+        is SubmitIntentError.StaleState -> !isIntentAlreadyExists
+        else -> false
+    }
 
 internal class DefaultStartChattingPayer @Inject constructor(
     private val tokenCoordinator: TokenCoordinator,
@@ -235,6 +258,8 @@ internal class DefaultStartChattingPayer @Inject constructor(
         }
 
         val action = if (origin == ProfileOrigin.Scan) TipAction.TIP else TipAction.SEND
+        // True only once the transfer is about to be sent; until then a failure moved no money.
+        var entered = false
         val result = tipPaymentDelegate.send(
             userId = recipient,
             verifiedFiat = verifiedFiat,
@@ -244,6 +269,7 @@ internal class DefaultStartChattingPayer @Inject constructor(
             // CHAT on an opening payment is unconfirmed.
             origin = TipOrigin.TIPCARD,
             action = action,
+            onTransferStart = { entered = true },
         )
         val sentAmount = verifiedFiat.localFiat.analytics
         val sent = { state: AnalyticsState, amount: Amount, error: String? ->
@@ -286,6 +312,15 @@ internal class DefaultStartChattingPayer @Inject constructor(
                     )
                 )
             }
+        }
+        val cause = result.exceptionOrNull()
+        if (cause != null && entered && !cause.refusedByServer) {
+            return Result.failure(
+                StartChattingPayer.PaymentUncertain(
+                    chatId = chatCoordinator.generateChatId(recipient).getOrNull(),
+                    cause = cause,
+                )
+            )
         }
         return result
     }

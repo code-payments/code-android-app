@@ -109,7 +109,8 @@ internal class ChatProfileViewModel @Inject constructor(
         val offerSerial: Int = 0,
         val sendProgress: LoadingSuccessState = LoadingSuccessState(),
         /**
-         * People whose fee was paid, or is being paid, from this view model. The fee sheet's own
+         * People whose fee was paid, is being paid, or may have been paid (a transfer that went out
+         * with no answer), from this view model. The fee sheet's own
          * show and dismiss reset [sendProgress], so this is what remembers that a payment is out:
          * a payment can only be repeated once the DM it bought has had time to appear, and never
          * while it is in flight.
@@ -496,23 +497,21 @@ internal class ChatProfileViewModel @Inject constructor(
             ).onSuccess { paidChatId ->
                 dispatchEvent(Event.PaymentProgress(recipient, success = true))
                 delay(SUCCESS_HOLD)
-                val chatId = paidChatId ?: knownChatId
-                if (chatId == null) {
-                    dispatchEvent(Event.PaymentFinished(recipient))
-                    return@onSuccess
-                }
-                // The server creates the DM from the payment, so its members arrive a moment
-                // after. The sheet stays up, showing its success, until they do; iOS dismisses after
-                // a second instead, but here the sheet holds until the chat can open. If they never
-                // arrive the sheet goes and the profile stays: the pinned action flips to Open Chat
-                // when they land.
-                val arrived = withTimeoutOrNull(MEMBERS_TIMEOUT) {
-                    chatCoordinator.observeMembers(chatId).first { it.isNotEmpty() }
-                }
-                dispatchEvent(Event.PaymentFinished(recipient))
-                // Not if the screen has moved on to someone else in the meantime.
-                if (arrived != null && isShowing(recipient)) dispatchEvent(Event.OpenChat(chatId))
+                openPaidChat(recipient, paidChatId ?: knownChatId)
             }.onFailure { cause ->
+                // The transfer went out with no answer, so it may have landed. The person stays
+                // paid for, so nothing here pays them again, and the sheet shows neither success
+                // nor a failure that invites a second send: it stays loading until their DM shows,
+                // which is where the viewer sees whether the cash arrived.
+                if (cause is StartChattingPayer.PaymentUncertain) {
+                    val chatId = cause.chatId ?: knownChatId
+                    // The tip delegate loads the DM only after a transfer it saw complete. Ask
+                    // for it here too, in case the stream doesn't bring it; a failure changes
+                    // nothing, since the wait below still bounds this.
+                    if (chatId != null) launch { runCatching { chatCoordinator.loadMessages(chatId) } }
+                    openPaidChat(recipient, chatId)
+                    return@onFailure
+                }
                 dispatchEvent(Event.PaymentFailed(recipient))
                 dispatchEvent(Event.PaymentProgress(recipient))
                 // A blocked payment has said why already.
@@ -524,6 +523,25 @@ internal class ChatProfileViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * The server creates the DM from the payment, so its members arrive a moment after. The sheet
+     * stays up until they do; iOS dismisses after a second instead, but here the sheet holds until
+     * the chat can open. If they never arrive the sheet goes and the profile stays: the pinned
+     * action flips to Open Chat when they land.
+     */
+    private suspend fun openPaidChat(recipient: ID, chatId: ChatId?) {
+        if (chatId == null) {
+            dispatchEvent(Event.PaymentFinished(recipient))
+            return
+        }
+        val arrived = withTimeoutOrNull(MEMBERS_TIMEOUT) {
+            chatCoordinator.observeMembers(chatId).first { it.isNotEmpty() }
+        }
+        dispatchEvent(Event.PaymentFinished(recipient))
+        // Not if the screen has moved on to someone else in the meantime.
+        if (arrived != null && isShowing(recipient)) dispatchEvent(Event.OpenChat(chatId))
     }
 
     companion object {

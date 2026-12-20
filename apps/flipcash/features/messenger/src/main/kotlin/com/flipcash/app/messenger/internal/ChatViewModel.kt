@@ -62,6 +62,7 @@ import com.flipcash.app.core.util.Linkify
 import com.flipcash.app.messenger.internal.groupsend.GroupSendState
 import com.flipcash.app.messenger.internal.screens.cash.GroupSendPerson
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
+import com.flipcash.app.messenger.internal.payment.refusedByServer
 import com.flipcash.app.messenger.internal.link.CashCardTap
 import com.flipcash.app.messenger.internal.link.ClaimReplyTargets
 import com.flipcash.app.messenger.internal.link.LinkCardClassifier
@@ -216,7 +217,6 @@ import java.util.UUID
 import com.getcode.opencode.model.core.ID
 import com.flipcash.app.core.bill.Scannable
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
-import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Limits
 import com.getcode.opencode.model.financial.SendLimit
@@ -2127,20 +2127,6 @@ internal class ChatViewModel @AssistedInject constructor(
     }
 
     private class FirstCash(val chat: ChatId?, val attempted: Boolean, val result: Result<Any?>)
-
-    /**
-     * True when the server answered a submitted transfer with a definite refusal, so no money
-     * moved. Timeouts, stream errors and unknown failures carry no answer and stay false, as does
-     * "intent already exists", which says an earlier submit of the same intent was accepted.
-     */
-    private val Throwable.refusedByServer: Boolean
-        get() = when (this) {
-            is SubmitIntentError.Denied,
-            is SubmitIntentError.InvalidIntent,
-            is SubmitIntentError.Signature -> true
-            is SubmitIntentError.StaleState -> !isIntentAlreadyExists
-            else -> false
-        }
 
     /**
      * Opens the chat [identifier] names, from [init], so the state the screen first reads already
