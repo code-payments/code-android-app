@@ -198,6 +198,49 @@ class ChatMediaUploadsTest {
         assertEquals(1, released)
     }
 
+    @Test
+    fun `the source is kept while it is being encoded`() = runTest {
+        coEvery { encoder.encode(any(), any()) } coAnswers { awaitCancellation() }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+
+        assertEquals(ChatMediaUploadState.Preparing(4000, 3000), uploads.state(id).first())
+        assertEquals(0, released)
+    }
+
+    @Test
+    fun `the source is released once encoded, even if the store fails before any byte goes up`() = runTest {
+        stores { _, _ -> Result.failure(IOException("offline")) }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.state(id).first()).retryable)
+        assertEquals(1, released)
+        // The retry reads the encoded copy, not the source.
+        uploads.retry(id)
+        runCurrent()
+        coVerify(exactly = 1) { encoder.encode(any(), any()) }
+    }
+
+    @Test
+    fun `the source is released once encoded while the store waits to start`() = runTest {
+        stores { _, _ -> awaitCancellation() }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+
+        assertIs<ChatMediaUploadState.Preparing>(uploads.state(id).first())
+        assertEquals(1, released)
+    }
+
     private fun TestScope.launchCollect(uploads: ChatMediaUploads, id: String, into: MutableList<ChatMediaUploadState>) =
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
             uploads.state(id).collect { it?.let(into::add) }

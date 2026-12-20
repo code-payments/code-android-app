@@ -28,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -167,6 +168,9 @@ class ChatMediaUploads internal constructor(
     private val entries = HashMap<String, Entry>()
     private val states = MutableStateFlow<Map<String, ChatMediaUploadState>>(emptyMap())
 
+    /** Chips whose encoded copy is written, so the photo they were staged from is no longer read. */
+    private val encodedIds = MutableStateFlow<Set<String>>(emptySet())
+
     /**
      * Starts preparing and uploading [photo] for [chatId]. Returns the chip id.
      *
@@ -284,6 +288,7 @@ class ChatMediaUploads internal constructor(
         if (entry != null) {
             entry.job?.cancel()
             states.update { it - id }
+            encodedIds.update { it - id }
         }
         if (keepAs == null) SentPhotoPreviews.drop(id)
         // An entry not tracked in this process (a queue entry dropped at launch): the file is still ours.
@@ -313,22 +318,16 @@ class ChatMediaUploads internal constructor(
     }
 
     /**
-     * Runs [action] once chip [id] no longer needs the photo it was staged from: past encoding, when
-     * the chip holds its own copy, or removed. A chip that failed before encoding keeps the source
-     * for its retry. App-scoped, so a camera original is still cleaned up after the chat screen
-     * that staged it is gone.
+     * Runs [action] once chip [id] no longer needs the photo it was staged from: its encoded copy is
+     * written, or it is removed. That holds for a chip that failed or is still waiting after
+     * encoding, offline or blocked before its first byte went up, since every retry reads the copy.
+     * A chip still encoding, or that failed before encoding, keeps the source for its retry.
+     * App-scoped, so a camera original is still cleaned up after the chat screen that staged it is
+     * gone.
      */
     fun afterEncoded(id: String, action: () -> Unit) {
         scope.launch {
-            states.first { states ->
-                when (states[id]) {
-                    null,
-                    is ChatMediaUploadState.Uploading,
-                    is ChatMediaUploadState.Processing,
-                    is ChatMediaUploadState.Uploaded -> true
-                    else -> false
-                }
-            }
+            combine(states, encodedIds) { states, encoded -> states[id] == null || id in encoded }.first { it }
             action()
         }
     }
@@ -428,6 +427,7 @@ class ChatMediaUploads internal constructor(
                 height = encoded.height,
                 blurhash = if (sealer != null) blurhashOf(encoded.bytes) else null,
             )
+            if (has(entry.id)) encodedIds.update { it + entry.id }
         }
 
         val encoded = entry.encoded!!
