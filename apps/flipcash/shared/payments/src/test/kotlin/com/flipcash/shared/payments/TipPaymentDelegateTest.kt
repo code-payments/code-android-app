@@ -6,6 +6,8 @@ import com.flipcash.app.userflags.ResolvedFlag
 import com.flipcash.app.userflags.ResolvedUserFlags
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.controllers.ResolverController
+import com.flipcash.services.models.TipAction
+import com.flipcash.services.models.TipOrigin
 import com.flipcash.services.models.TipPresets
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.UserProfile
@@ -18,7 +20,9 @@ import com.getcode.opencode.model.financial.Limits
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.SendLimit
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +78,56 @@ class TipPaymentDelegateTest {
         exchange,
         userFlags,
     )
+
+    @Test
+    fun `a different canonical chat stops payment before destination lookup`() = runTest {
+        val recipient = List<Byte>(16) { 3 }
+        val expected = ChatId(ByteArray(32) { 4 })
+        coEvery { chatCoordinator.generateChatId(recipient) } returns Result.success(ChatId(ByteArray(32) { 5 }))
+        var attempted = false
+
+        val result = buildDelegate().send(
+            recipient, mockk(), mockk(), mockk(), TipOrigin.CHAT, TipAction.SEND,
+            expectedChatId = expected,
+            onTransferStart = { attempted = true },
+        )
+
+        assertTrue(result.isFailure)
+        assertFalse(attempted)
+        coVerify(exactly = 0) { resolverController.resolve(userId = any()) }
+    }
+
+    @Test
+    fun `only entry into direct transfer marks a payment attempted even if its response is lost`() = runTest {
+        val recipient = List<Byte>(16) { 3 }
+        val chat = ChatId(ByteArray(32) { 4 })
+        val destination = mockk<PublicKey>()
+        val calls = mutableListOf<String>()
+        coEvery { chatCoordinator.generateChatId(recipient) } returns Result.success(chat)
+        coEvery { resolverController.resolve(userId = recipient) } coAnswers {
+            calls += "resolve"
+            Result.success(destination)
+        }
+        coEvery {
+            transactionController.directTransfer(any(), any(), any(), destination, any(), any(), any(), any())
+        } coAnswers {
+            calls += "transfer"
+            Result.failure(IllegalStateException("response lost"))
+        }
+
+        val result = buildDelegate().send(
+            recipient, mockk(), mockk(), mockk(), TipOrigin.CHAT, TipAction.SEND,
+            expectedChatId = chat,
+            beforeTransfer = {
+                calls += "guard"
+                true
+            },
+            onTransferStart = { calls += "attempt" },
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals(listOf("resolve", "guard", "attempt", "transfer"), calls)
+    }
 
     @Test
     fun `exceedsSendLimit is true when the amount is over the per-transaction limit`() {
