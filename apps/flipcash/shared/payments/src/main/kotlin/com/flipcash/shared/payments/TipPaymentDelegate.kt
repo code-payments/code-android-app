@@ -24,14 +24,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.min
@@ -230,6 +235,52 @@ class TipPaymentDelegate @Inject constructor(
                 canonicalChatId
             }
     }
+
+    /**
+     * Recipients of a start-chat payment that is out, or went out with no answer and may have
+     * landed, per signed-in account. Held here rather than by the profile that paid, so closing the
+     * profile and opening it again cannot offer the same fee a second time.
+     */
+    private val startChatHolds = MutableStateFlow<Set<StartChatHold>>(emptySet())
+
+    /** A start-chat payment from [owner] to [recipient] that must not be made twice. */
+    data class StartChatHold(val owner: ID, val recipient: ID)
+
+    /**
+     * Claims [hold] before anything awaits. False when it is already held, by this profile or any
+     * other: a payment to them is out or may have landed.
+     */
+    fun claimStartChat(hold: StartChatHold): Boolean {
+        while (true) {
+            val held = startChatHolds.value
+            if (hold in held) return false
+            if (startChatHolds.compareAndSet(held, held + hold)) return true
+        }
+    }
+
+    /** Lets [hold] go: the payment was stopped before a transfer, or the server refused it. */
+    fun releaseStartChat(hold: StartChatHold) {
+        startChatHolds.update { it - hold }
+    }
+
+    /**
+     * Keeps [hold] until the DM the payment opens has members, which is also when the profile
+     * stops offering the fee, then lets it go. Runs here, so it outlives the profile that paid.
+     * A DM that never shows keeps the hold: the transfer may have landed.
+     */
+    fun settleStartChatOnDm(hold: StartChatHold, chatId: ChatId?) {
+        scope.launch {
+            val dm = chatId ?: chatCoordinator.generateChatId(hold.recipient).getOrNull() ?: return@launch
+            chatCoordinator.observeMembers(dm).first { it.isNotEmpty() }
+            releaseStartChat(hold)
+        }
+    }
+
+    /** The recipients [owner] holds a start-chat payment to. Empty when no one is signed in. */
+    fun startChatHolds(owner: ID?): Flow<Set<ID>> =
+        startChatHolds.map { holds ->
+            if (owner == null) emptySet() else holds.filter { it.owner == owner }.mapTo(mutableSetOf()) { it.recipient }
+        }.distinctUntilChanged()
 
     /**
      * This amount in [target], routed through USD — the only rate every currency has. Null when

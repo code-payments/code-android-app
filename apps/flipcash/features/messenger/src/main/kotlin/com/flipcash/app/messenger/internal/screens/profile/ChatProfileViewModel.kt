@@ -31,6 +31,7 @@ import com.getcode.view.BaseViewModel
 import com.getcode.view.LoadingSuccessState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -117,6 +118,11 @@ internal class ChatProfileViewModel @Inject constructor(
          */
         val paidRecipients: Set<ID> = emptySet(),
         /**
+         * People the signed-in account holds a start-chat payment to, from any profile, this one
+         * or one since closed: the payment is out or may have landed, and its DM has not shown.
+         */
+        val heldRecipients: Set<ID> = emptySet(),
+        /**
          * A start-chatting payment is out, or paid and waiting for its chat: the fee sheet stays up
          * and cannot be dismissed until the chat is ready, or the payment fails.
          */
@@ -132,7 +138,7 @@ internal class ChatProfileViewModel @Inject constructor(
                     isBlocked = isBlocked,
                     dmExists = dmExists,
                     fee = fee,
-                    paid = person.userId in paidRecipients,
+                    paid = person.userId in paidRecipients || person.userId in heldRecipients,
                     // Opened from a pending free chat: its own composer starts the chat, so the
                     // profile does not offer the paid Start Chatting beside it.
                     allowStartChatting = origin != ProfileOrigin.PendingDm,
@@ -212,6 +218,7 @@ internal class ChatProfileViewModel @Inject constructor(
         data class ConfirmStartChatting(val offer: PaymentOffer) : Event
         /** The fee for [recipient] is out; nothing may pay it again until the DM shows or it fails. */
         data class PaymentStarted(val recipient: ID) : Event
+        data class HeldRecipientsChanged(val held: Set<ID>) : Event
         /** The payment for [recipient] did not go through, so it may be tried again. */
         data class PaymentFailed(val recipient: ID) : Event
         data object ShowPaymentSheet : Event
@@ -381,6 +388,10 @@ internal class ChatProfileViewModel @Inject constructor(
         startChattingPayer.observeSelectedToken()
             .onEach { dispatchEvent(Event.TokenUpdated(it)) }
             .launchIn(viewModelScope)
+
+        startChattingPayer.observeHeld()
+            .onEach { dispatchEvent(Event.HeldRecipientsChanged(it)) }
+            .launchIn(viewModelScope)
     }
 
     private fun initPinnedActionHandlers() {
@@ -477,18 +488,23 @@ internal class ChatProfileViewModel @Inject constructor(
      * gesture and this check: the sheet dismissed or sliding away, another person on the profile,
      * a new fee. Each of those changes [State.paymentOffer], and nothing suspends between this
      * check and the pay call taking [offer]'s recipient and fee.
+     *
+     * The payer's hold is claimed here, before anything suspends, and the pay call starts
+     * undispatched, so a profile closed at any point after this still settles the hold.
      */
     private fun confirmStartChatting(offer: PaymentOffer) {
         val state = stateFlow.value
         if (state.paymentOffer != offer || state.paymentInProgress) return
         if (!state.sendProgress.isIdle || offer.recipient in state.paidRecipients) return
+        if (offer.recipient in state.heldRecipients || state.dmExists) return
         val knownChatId = state.dmChatId
 
         val recipient = offer.recipient
         val fee = offer.fee
+        if (!startChattingPayer.claim(recipient)) return
         dispatchEvent(Event.PaymentStarted(recipient))
         dispatchEvent(Event.PaymentProgress(recipient, loading = true))
-        viewModelScope.launch {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             startChattingPayer.pay(
                 recipient = recipient,
                 fee = fee,
@@ -577,6 +593,7 @@ internal class ChatProfileViewModel @Inject constructor(
                     if (state.shows(event.recipient)) state.copy(fee = event.fee) else state
                 }
                 is Event.TokenUpdated -> { state -> state.copy(token = event.token) }
+                is Event.HeldRecipientsChanged -> { state -> state.copy(heldRecipients = event.held) }
                 is Event.PaymentStarted -> { state ->
                     state.copy(
                         paidRecipients = state.paidRecipients.toMutableSet().apply { add(event.recipient) },
@@ -675,9 +692,10 @@ private fun ChatProfileViewModel.State.withParticipantSet(
         selfId = selfId,
         isFullProfileLoaded = event.isFullProfile,
         profileSettled = event.isFullProfile,
-        // Not per person: the selected token, and who has been paid.
+        // Not per person: the selected token, and who has been paid or is held.
         token = token,
         paidRecipients = paidRecipients,
+        heldRecipients = heldRecipients,
         offerSerial = offerSerial,
     )
 }

@@ -41,6 +41,11 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -119,10 +124,16 @@ class ChatProfileUncertainPaymentTest {
         exchange,
         mockk<UserFlagsCoordinator>(relaxed = true),
     )
-    private val payer = DefaultStartChattingPayer(
+    private val viewer: List<Byte> = List(16) { 1 }
+
+    /** A payer as each profile gets one, sharing [tips] as the app-wide delegate. */
+    private fun payer(account: List<Byte> = viewer) = DefaultStartChattingPayer(
         tokenCoordinator = tokenCoordinator,
         exchange = exchange,
-        userManager = mockk<UserManager>(relaxed = true) { every { accountCluster } returns mockk(relaxed = true) },
+        userManager = mockk<UserManager>(relaxed = true) {
+            every { accountCluster } returns mockk(relaxed = true)
+            every { accountId } returns account
+        },
         verifiedFiatCalculator = calculator,
         tipPaymentDelegate = tips,
         purchaseMethodController = mockk<PurchaseMethodController>(relaxed = true),
@@ -131,9 +142,9 @@ class ChatProfileUncertainPaymentTest {
         chatCoordinator = chatCoordinator,
     )
 
-    private fun viewModel() = ChatProfileViewModel(
+    private fun viewModel(payer: DefaultStartChattingPayer = payer()) = ChatProfileViewModel(
         contactCoordinator = mockk<ContactCoordinator>(relaxed = true),
-        userManager = mockk<UserManager> { every { accountId } returns List(16) { 1 } },
+        userManager = mockk<UserManager> { every { accountId } returns viewer },
         featureFlags = mockk<FeatureFlagController>(relaxed = true),
         blocklist = mockk<BlocklistCoordinator>(relaxed = true) {
             every { observeIsBlocked(any()) } returns MutableStateFlow(false)
@@ -346,5 +357,118 @@ class ChatProfileUncertainPaymentTest {
 
         transfers(1)
         assertFalse(seen.openedChat())
+    }
+
+    /** Waits, in real time, for the delegate's own scope to settle what [payer] holds. */
+    private suspend fun heldBy(payer: DefaultStartChattingPayer, until: (Set<List<Byte>>) -> Boolean) =
+        withContext(Dispatchers.Default) { withTimeout(5_000) { payer.observeHeld().first(until) } }
+
+    @Test
+    fun `a profile closed mid-transfer and reopened does not pay again`() = runTest {
+        val answer = CompletableDeferred<Unit>()
+        coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            answer.await()
+            Result.success(mockk(relaxed = true))
+        }
+        val store = ViewModelStore()
+        val first = viewModel()
+        store.put("profile", first)
+        show(first, theirId)
+        first.confirm()
+        // Closed while the transfer is out: whether it landed is unknown.
+        store.clear()
+
+        val reopened = viewModel()
+        show(reopened, theirId)
+        assertEquals(ProfilePinnedAction.OpeningChat, reopened.stateFlow.value.pinnedAction)
+        reopened.dispatchEvent(ChatProfileViewModel.Event.ShowPaymentSheet)
+        reopened.stateFlow.value.paymentOffer?.let {
+            reopened.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting(it))
+        }
+        advanceTimeBy(11_000)
+
+        transfers(1)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    @Test
+    fun `a transfer with no answer holds the person for a reopened profile until the DM shows`() = runTest {
+        transferFails(IllegalStateException("stream timeout"))
+        val store = ViewModelStore()
+        val first = viewModel()
+        store.put("profile", first)
+        show(first, theirId)
+        first.confirm()
+        advanceTimeBy(2_000)
+        store.clear()
+
+        val payer = payer()
+        val reopened = viewModel(payer)
+        show(reopened, theirId)
+        reopened.confirm()
+        advanceTimeBy(11_000)
+        transfers(1)
+        assertEquals(ProfilePinnedAction.OpeningChat, reopened.stateFlow.value.pinnedAction)
+
+        members.value = listOf(mockk())
+        heldBy(payer) { theirId !in it }
+        assertTrue(reopened.stateFlow.value.pinnedAction is ProfilePinnedAction.OpenChat)
+        transfers(1)
+    }
+
+    @Test
+    fun `a refused transfer frees the person for a reopened profile`() = runTest {
+        transferFails(SubmitIntentError.Denied(listOf("insufficient balance")))
+        val store = ViewModelStore()
+        val first = viewModel()
+        store.put("profile", first)
+        show(first, theirId)
+        first.confirm()
+        store.clear()
+
+        val reopened = viewModel()
+        show(reopened, theirId)
+        assertTrue(reopened.stateFlow.value.pinnedAction is ProfilePinnedAction.StartChatting)
+        reopened.confirm()
+
+        transfers(2)
+    }
+
+    @Test
+    fun `a payment blocked before the transfer frees the person for a reopened profile`() = runTest {
+        coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.success(mockk(relaxed = true))
+        every { tokenCoordinator.balanceForToken(any<Token>()) } returns Fiat(0, CurrencyCode.USD)
+        val store = ViewModelStore()
+        val first = viewModel()
+        store.put("profile", first)
+        show(first, theirId)
+        first.confirm()
+        store.clear()
+        transfers(0)
+
+        every { tokenCoordinator.balanceForToken(any<Token>()) } returns Fiat(100, CurrencyCode.USD)
+        val reopened = viewModel()
+        show(reopened, theirId)
+        assertTrue(reopened.stateFlow.value.pinnedAction is ProfilePinnedAction.StartChatting)
+        reopened.confirm()
+
+        transfers(1)
+    }
+
+    @Test
+    fun `another account on the device is not held by this one's payment`() = runTest {
+        transferFails(IllegalStateException("stream timeout"))
+        val first = viewModel()
+        show(first, theirId)
+        first.confirm()
+        advanceTimeBy(11_000)
+
+        val other = viewModel(payer(account = List(16) { 9 }))
+        show(other, theirId)
+        assertTrue(other.stateFlow.value.pinnedAction is ProfilePinnedAction.StartChatting)
+        other.confirm()
+
+        transfers(2)
     }
 }

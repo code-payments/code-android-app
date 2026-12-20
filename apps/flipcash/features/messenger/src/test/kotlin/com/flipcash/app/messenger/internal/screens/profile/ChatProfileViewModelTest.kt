@@ -88,6 +88,8 @@ class ChatProfileViewModelTest {
     private val payer = mockk<StartChattingPayer>(relaxed = true) {
         every { observeSelectedToken() } returns emptyFlow()
         coEvery { mayProceed(any(), any()) } returns true
+        every { claim(any()) } returns true
+        every { observeHeld() } returns flowOf(emptySet())
     }
 
     private val analytics = RecordingAnalytics()

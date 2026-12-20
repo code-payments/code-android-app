@@ -66,6 +66,7 @@ class DefaultStartChattingPayerTest {
     private val calculator = mockk<VerifiedFiatCalculator>(relaxed = true)
     private val tips = mockk<TipPaymentDelegate>(relaxed = true) {
         every { exceedsSendLimit(any()) } returns false
+        every { claimStartChat(any()) } returns true
     }
     private val analytics = RecordingAnalytics()
     private val chatCoordinator = mockk<ChatCoordinator>(relaxed = true)
@@ -93,6 +94,7 @@ class DefaultStartChattingPayerTest {
         BottomBarManager.clear()
         analytics.events.clear()
         every { userManager.accountCluster } returns mockk(relaxed = true)
+        every { userManager.accountId } returns List(16) { 1 }
         every { fee.valueGreaterThan(any()) } returns false
         coEvery { chatCoordinator.generateChatId(any()) } returns Result.success(derivedChatId)
     }

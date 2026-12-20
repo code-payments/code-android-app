@@ -25,6 +25,11 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import com.flipcash.services.models.chat.ChatMember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -391,5 +396,54 @@ class TipPaymentDelegateTest {
             .first { it != null }
 
         assertEquals(1.0, min!!.toDouble())
+    }
+
+    private val alice: List<Byte> = List(16) { 1 }
+    private val bob: List<Byte> = List(16) { 9 }
+    private val sally: List<Byte> = List(16) { 2 }
+
+    @Test
+    fun `a start-chat hold admits one claim per account and recipient until released`() {
+        val delegate = buildDelegate()
+        val hold = TipPaymentDelegate.StartChatHold(owner = alice, recipient = sally)
+
+        assertTrue(delegate.claimStartChat(hold))
+        assertFalse(delegate.claimStartChat(hold))
+        // Another account on the device holds its own.
+        assertTrue(delegate.claimStartChat(TipPaymentDelegate.StartChatHold(owner = bob, recipient = sally)))
+
+        delegate.releaseStartChat(hold)
+        assertTrue(delegate.claimStartChat(hold))
+    }
+
+    @Test
+    fun `start-chat holds are seen only by the account that holds them`() = runTest {
+        val delegate = buildDelegate()
+        delegate.claimStartChat(TipPaymentDelegate.StartChatHold(owner = alice, recipient = sally))
+
+        assertEquals(setOf(sally), delegate.startChatHolds(alice).first())
+        assertEquals(emptySet(), delegate.startChatHolds(bob).first())
+        assertEquals(emptySet(), delegate.startChatHolds(null).first())
+    }
+
+    @Test
+    fun `a settled start-chat hold lifts once the DM has members`() = runTest {
+        val chat = ChatId(ByteArray(32) { 5 })
+        val members = MutableStateFlow<List<ChatMember>>(emptyList())
+        coEvery { chatCoordinator.generateChatId(sally) } returns Result.success(chat)
+        every { chatCoordinator.observeMembers(chat) } returns members
+        val delegate = buildDelegate()
+        val hold = TipPaymentDelegate.StartChatHold(owner = alice, recipient = sally)
+        delegate.claimStartChat(hold)
+
+        delegate.settleStartChatOnDm(hold, chatId = null)
+        withContext(Dispatchers.Default) { delay(200) }
+        assertFalse(delegate.claimStartChat(hold))
+
+        members.value = listOf(mockk(relaxed = true))
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { delegate.startChatHolds(alice).first { it.isEmpty() } }
+        }
+        assertTrue(delegate.claimStartChat(hold))
     }
 }
