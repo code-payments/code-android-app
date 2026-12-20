@@ -6,6 +6,7 @@ import com.flipcash.services.ForegroundGate
 import com.flipcash.services.internal.extensions.withoutJpegMetadata
 import com.flipcash.services.models.BlobNotReadyException
 import com.flipcash.services.models.BlobRejectedException
+import com.flipcash.services.models.BlobStoreRefused
 import com.flipcash.services.models.GetBlobsError
 import com.flipcash.services.models.InitiateExternalUploadError
 import com.flipcash.services.models.blob.UploadPolicy
@@ -129,19 +130,25 @@ class BlobStorageController @Inject constructor(
      * for the server to finalize. Success means the bytes are in storage under the returned id;
      * [awaitChatMediaReady] finishes the job. A caller that must tell "never stored" from "stored
      * but not ready yet" — to re-upload in one case and only re-poll in the other — uses the pair.
+     *
+     * [guard], when given, runs before the reservation and again right before the bytes go up; a
+     * failure, or an account switch since the reservation, stops the store with
+     * [BlobStoreRefused] and nothing uploaded.
      */
     suspend fun storeChatMedia(
         bytes: ByteArray,
         mimeType: String,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+        guard: StoreGuard? = null,
     ): Result<BlobId> {
+        guard?.check()?.onFailure { return Result.failure(BlobStoreRefused(it)) }
         val owner = owner() ?: return noAccount()
         val bytes = bytes.withoutJpegMetadata()
 
         val reservation = repository.initiateExternalUpload(mimeType, bytes.size.toLong(), owner)
             .getOrElse { return Result.failure(it) }
 
-        return store(bytes, mimeType, reservation, owner, onProgress)
+        return store(bytes, mimeType, reservation, owner, onProgress, guard)
     }
 
     /**
@@ -185,13 +192,18 @@ class BlobStorageController @Inject constructor(
         return awaitChatMediaReady(stored)
     }
 
-    /** The first half of [uploadSealed]; see [storeChatMedia] for why it is split from finalization. */
+    /**
+     * The first half of [uploadSealed]; see [storeChatMedia] for why it is split from finalization
+     * and what [guard] does.
+     */
     suspend fun storeSealed(
         plaintext: ByteArray,
         e2eeChat: ChatId,
         seal: suspend (blobId: BlobId) -> ByteArray,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+        guard: StoreGuard? = null,
     ): Result<BlobId> {
+        guard?.check()?.onFailure { return Result.failure(BlobStoreRefused(it)) }
         val owner = owner() ?: return noAccount()
         val reservedSize = plaintext.size + SEAL_OVERHEAD
 
@@ -212,7 +224,7 @@ class BlobStorageController @Inject constructor(
             )
         }
 
-        return store(sealed, MIME_SEALED, reservation, owner, onProgress)
+        return store(sealed, MIME_SEALED, reservation, owner, onProgress, guard)
     }
 
     private suspend fun store(
@@ -221,7 +233,15 @@ class BlobStorageController @Inject constructor(
         reservation: UploadReservation,
         owner: Ed25519.KeyPair,
         onProgress: ((Long, Long) -> Unit)?,
+        guard: StoreGuard? = null,
     ): Result<BlobId> {
+        // The reservation and the seal wait. Checked last, with nothing suspending between the
+        // account read and the upload, so a switch since the reservation sends nothing.
+        guard?.check()?.onFailure { return Result.failure(BlobStoreRefused(it)) }
+        if (owner() != owner) {
+            return Result.failure(BlobStoreRefused(IllegalStateException("The account changed after the reservation")))
+        }
+
         // Watch before the bytes go up: storage can finish the blob, and the stream report it,
         // before completeExternalUpload returns. Parked for the wait once the bytes are stored;
         // closed on any other way out.
@@ -433,6 +453,15 @@ class BlobStorageController @Inject constructor(
     }
 
     private fun owner(): Ed25519.KeyPair? = userManager.accountCluster?.authority?.keyPair
+
+    /**
+     * A caller's check that its store may still go ahead, run before the reservation and right
+     * before the upload. It must end without suspending after its last read, so what it read
+     * still holds when the bytes go up.
+     */
+    fun interface StoreGuard {
+        suspend fun check(): Result<Unit>
+    }
 
     private fun <T> noAccount(): Result<T> =
         Result.failure(Throwable("No account cluster in UserManager"))

@@ -359,7 +359,7 @@ class ChatMediaUploadsDmGuardTest {
             )
         )
         coEvery { awaitChatMediaReady(any()) } returns Result.success(blobId)
-        coEvery { storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             sealings += secondArg<ChatMediaSealing?>()
             Result.success(blobId)
         }
@@ -381,7 +381,7 @@ class ChatMediaUploadsDmGuardTest {
         assertTrue(assertIs<ChatMediaUploadState.Failed>(current(id)).retryable)
 
     private fun nothingStored() =
-        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
 
     @Test
     fun `a bound photo is stored sealed for its DM`() = runTest {

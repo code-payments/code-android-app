@@ -84,9 +84,9 @@ class ChatMediaUploadsTest {
     )
 
     private fun stores(block: suspend (onAttempt: (() -> Unit)?, onProgress: ((Long, Long) -> Unit)?) -> Result<BlobId>) {
-        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             @Suppress("UNCHECKED_CAST")
-            block(arg(2) as (() -> Unit)?, arg(3) as ((Long, Long) -> Unit)?)
+            block(arg(3) as (() -> Unit)?, arg(4) as ((Long, Long) -> Unit)?)
         }
     }
 
@@ -249,7 +249,7 @@ class ChatMediaUploadsTest {
         val id = uploads.stage(chatId, uri)
         runCurrent()
         assertFalse(assertIs<ChatMediaUploadState.Failed>(uploads.current(id)).retryable)
-        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -266,7 +266,7 @@ class ChatMediaUploadsTest {
         runCurrent()
 
         assertIs<ChatMediaUploadState.Uploaded>(uploads.current(id))
-        coVerify(exactly = 1) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) { encoder.encode(any(), any()) }
     }
 
@@ -288,7 +288,7 @@ class ChatMediaUploadsTest {
         sealer = BlobSealer(chatId) { _, plain -> plain + 0 }
         var sealing: com.flipcash.app.blob.ChatMediaSealing? = null
         stores { _, _ -> Result.success(blobId) }
-        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             sealing = secondArg()
             Result.success(blobId)
         }
@@ -309,7 +309,7 @@ class ChatMediaUploadsTest {
         runCurrent()
 
         assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current(id)).retryable)
-        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { encoder.encode(any(), any()) }
 
         sealer = BlobSealer(chatId) { _, plain -> plain + 0 }
@@ -323,7 +323,7 @@ class ChatMediaUploadsTest {
     fun `a chip that was sealed is not retried plain after the chat stops sealing`() = runTest {
         sealer = BlobSealer(chatId) { _, plain -> plain + 0 }
         val sealings = ArrayList<com.flipcash.app.blob.ChatMediaSealing?>()
-        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             sealings += secondArg<com.flipcash.app.blob.ChatMediaSealing?>()
             Result.failure(IOException("offline"))
         }
@@ -353,13 +353,13 @@ class ChatMediaUploadsTest {
         runCurrent()
 
         assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current("old")).retryable)
-        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun `a chip in a plain chat still uploads plain`() = runTest {
         var sealed: Boolean? = null
-        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             sealed = secondArg<com.flipcash.app.blob.ChatMediaSealing?>() != null
             Result.success(blobId)
         }

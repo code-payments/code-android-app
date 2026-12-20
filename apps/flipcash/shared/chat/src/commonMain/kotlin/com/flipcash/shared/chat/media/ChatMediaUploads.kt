@@ -10,8 +10,11 @@ import com.flipcash.app.blob.ImageCodec
 import com.flipcash.app.blob.PickedPhoto
 import com.flipcash.app.blob.PickedPhotos
 import com.flipcash.libs.coroutines.DispatcherProvider
+import com.flipcash.services.controllers.BlobStorageController.StoreGuard
+import com.flipcash.services.models.BlobStoreRefused
 import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.shared.chat.internal.BlobSealer
 import com.flipcash.shared.chat.internal.DmPhotoRefused
 import com.flipcash.shared.chat.internal.OutgoingEncryption
 import com.flipcash.shared.chat.internal.sealing
@@ -409,10 +412,16 @@ class ChatMediaUploads internal constructor(
         val blobId = blobs.storeChatMediaUnfinalized(
             jpeg = bytes,
             sealing = sealer?.sealing(bytes),
+            // Every attempt re-proves the binding, after each backoff and right before its upload.
+            guard = dm?.let { binding -> StoreGuard { stillBound(binding, sealer) } },
             onAttempt = { set(entry.id, ChatMediaUploadState.Preparing(entry.source?.first, entry.source?.second)) },
             onProgress = { sent, total -> if (storing) progress(entry.id, sent, total) },
         ).also { storing = false }
-            .getOrElse { return fail(entry, it) }
+            .getOrElse {
+                // A refused store (binding lost, account switched) can be retried by hand once it
+                // holds again.
+                return if (it is BlobStoreRefused) fail(entry, it.cause, retryable = true) else fail(entry, it)
+            }
 
         return UploadedPhoto(
             blobId = blobId,
@@ -422,6 +431,22 @@ class ChatMediaUploads internal constructor(
             sizeBytes = bytes.size.toLong(),
             sealedFor = sealer?.chatId,
         )
+    }
+
+    /**
+     * [binding] still clears, under the same encryption decision [sealer] was made with and for the
+     * same pair. Ends on [OutgoingEncryption.dmPhotoSealer]'s synchronous checks, with nothing
+     * suspending after them.
+     */
+    private suspend fun stillBound(binding: DmPhotoBinding, sealer: BlobSealer?): Result<Unit> {
+        val fresh = outgoing.dmPhotoSealer(binding).getOrElse { return Result.failure(it) }
+        if ((fresh == null) != (sealer == null)) {
+            return Result.failure(DmPhotoRefused("${binding.chatId}'s encryption changed since the photo was prepared"))
+        }
+        if (fresh != null && (fresh.chatId != sealer?.chatId || !fresh.sealsFor(binding))) {
+            return Result.failure(DmPhotoRefused("Sealer is for another pair"))
+        }
+        return Result.success(Unit)
     }
 
     /** Monotonic within an attempt; an update with no usable length says nothing about progress. */

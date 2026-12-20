@@ -114,18 +114,22 @@ class BlobStorageCoordinator @Inject constructor(
      * Retries only what happens before that, so a returned id means "stored": a caller that then
      * fails to see it finalize re-polls it with [awaitChatMediaReady] instead of uploading again.
      * [onAttempt] runs before each attempt, first included, so progress can restart with a retry.
+     * [guard] goes to every attempt, so it is checked again after each backoff, before each
+     * reservation and right before each upload; a refusal ends the retries with
+     * [com.flipcash.services.models.BlobStoreRefused].
      */
     suspend fun storeChatMediaUnfinalized(
         jpeg: ByteArray,
         sealing: ChatMediaSealing? = null,
+        guard: BlobStorageController.StoreGuard? = null,
         onAttempt: (() -> Unit)? = null,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): Result<BlobId> = withStoreRetries { _ ->
         onAttempt?.invoke()
         if (sealing != null) {
-            blobStorageController.storeSealed(jpeg, sealing.chatId, sealing.seal, onProgress)
+            blobStorageController.storeSealed(jpeg, sealing.chatId, sealing.seal, onProgress, guard)
         } else {
-            blobStorageController.storeChatMedia(jpeg, ChatMediaEncoder.UPLOAD_MIME_TYPE, onProgress)
+            blobStorageController.storeChatMedia(jpeg, ChatMediaEncoder.UPLOAD_MIME_TYPE, onProgress, guard)
         }
     }
 

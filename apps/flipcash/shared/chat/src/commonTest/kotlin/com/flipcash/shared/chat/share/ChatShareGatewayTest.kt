@@ -145,7 +145,7 @@ class ChatShareGatewayTest {
         every { policy } returns MutableStateFlow(
             UploadPolicy("v1", 1.hours, listOf(MimeTypeConstraints("image/jpeg", 1_000_000, null)), EncryptedConstraints(1_000_000, null)),
         )
-        coEvery { storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             sealings += secondArg<ChatMediaSealing?>()
             Result.success(BlobId(byteArrayOf(9, 9)))
         }

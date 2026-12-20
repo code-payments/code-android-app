@@ -1,6 +1,7 @@
 package com.flipcash.app.blob
 
 import com.flipcash.services.models.BlobRejectedException
+import com.flipcash.services.models.BlobStoreRefused
 import com.flipcash.services.models.CompleteExternalUploadError
 import com.flipcash.services.models.GetBlobsError
 import com.flipcash.services.models.InitiateExternalUploadError
@@ -34,6 +35,7 @@ object ChatMediaRetry {
         is CompleteExternalUploadError.NotFound,
         is CompleteExternalUploadError.NotUploaded,
         is GetBlobsError.Denied,
+        is BlobStoreRefused,
         is ChatMediaEncodingException -> false
         is BlobRejectedException -> cause.rejection.reason != RejectionReason.MODERATION
         else -> true

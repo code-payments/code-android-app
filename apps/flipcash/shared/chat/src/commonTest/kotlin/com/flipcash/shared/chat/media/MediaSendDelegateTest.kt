@@ -130,7 +130,7 @@ class MediaSendDelegateTest {
         coEvery { encoder.encode(any(), any()) } coAnswers {
             Result.success(ChatMediaEncoder.Encoded((firstArg<PickedPhoto>() as FakePhoto).name.toByteArray(), 100, 50))
         }
-        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             val name = String(firstArg<ByteArray>())
             storeBehavior[name]?.invoke() ?: Result.success(BlobId(name.toByteArray()))
         }
@@ -389,7 +389,7 @@ class MediaSendDelegateTest {
         runCurrent()
 
         assertEquals(listOf(ids[0], ids[0]), sent.map { hex(it.first) })
-        coVerify(exactly = 1) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
         assertTrue(records.isEmpty())
     }
 
@@ -423,7 +423,7 @@ class MediaSendDelegateTest {
 
         assertEquals(1, sent.size)
         coVerify(exactly = 1) { encoder.encode(any(), any()) }
-        coVerify(exactly = 2) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 2) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -453,7 +453,7 @@ class MediaSendDelegateTest {
 
         assertEquals("0101", records.getValue(ids[0]).sealedForHex)
         assertNull(records.getValue(ids[1]).sealedForHex)
-        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(match { String(it) == "a" }, any(), any(), any()) }
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(match { String(it) == "a" }, any(), any(), any(), any()) }
     }
 
     @Test
@@ -469,7 +469,7 @@ class MediaSendDelegateTest {
 
         assertEquals(0, sent.size)
         assertEquals(MediaSendProgress.Failed(true), delegate.progressOf("aa"))
-        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
     }
 
     // region launch reconciliation
@@ -506,7 +506,7 @@ class MediaSendDelegateTest {
         runCurrent()
 
         assertEquals(listOf("aa"), sent.map { hex(it.first) })
-        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
         coVerify { messageDataSource.retryPending(chatId, "aa") }
         assertTrue(records.isEmpty())
     }
@@ -713,7 +713,7 @@ class MediaSendDelegateTest {
 
         assertEquals(0, sent.size)
         assertEquals(MediaSendProgress.Failed(true), delegate.progressOf("aa"))
-        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
     }
 
     @Test
