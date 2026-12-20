@@ -40,8 +40,12 @@ class PendingMediaDataSource @Inject constructor() {
     private val db: FlipcashDatabase?
         get() = FlipcashDatabase.getInstance()
 
-    suspend fun insert(records: List<PendingMediaRecord>) {
-        db?.pendingMediaDao()?.upsert(records.map { it.toEntity() })
+    /**
+     * Writes [records] into [database], which defaults to the open one. A caller that checked the
+     * account before suspending passes the database it saw then, so a switch can't move the rows.
+     */
+    suspend fun insert(records: List<PendingMediaRecord>, database: OpenDatabase? = OpenDatabase.current()) {
+        database?.database?.pendingMediaDao()?.upsert(records.map { it.toEntity() })
     }
 
     suspend fun get(clientIdHex: String): PendingMediaRecord? =

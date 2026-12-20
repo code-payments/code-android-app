@@ -551,13 +551,17 @@ class ChatMessageDataSource @Inject constructor(
         senderId: ID,
     ): PendingMessage = insertPending(chatId, content, senderId, ClientMessageId(RandomId.toByteArray()), ordinal = 0)
 
-    /** [insertPending] under a client id the caller already made, at [ordinal] among rows sent together. */
+    /**
+     * [insertPending] under a client id the caller already made, at [ordinal] among rows sent
+     * together, into [database] (the open one by default; see [PendingMediaDataSource.insert]).
+     */
     suspend fun insertPending(
         chatId: ChatId,
         content: List<MessageContent>,
         senderId: ID,
         clientMessageId: ClientMessageId,
         ordinal: Int,
+        database: OpenDatabase? = OpenDatabase.current(),
     ): PendingMessage {
         val tapped = mapper.toPendingEntity(
             chatIdHex = mapper.chatIdHex(chatId),
@@ -567,7 +571,7 @@ class ChatMessageDataSource @Inject constructor(
             ordinal = ordinal,
         )
         // Placed below the sender's latest row, see ChatMessageDao.insertPending.
-        val entity = db?.chatMessageDao()?.insertPending(tapped) ?: tapped
+        val entity = database?.database?.chatMessageDao()?.insertPending(tapped) ?: tapped
         return PendingMessage(
             message = mapper.toMessage(entity).copy(isFromSelf = true),
             clientMessageId = clientMessageId,

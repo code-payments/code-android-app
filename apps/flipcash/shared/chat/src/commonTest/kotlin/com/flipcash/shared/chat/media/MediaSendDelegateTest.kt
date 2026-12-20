@@ -177,6 +177,25 @@ class MediaSendDelegateTest {
             .items.single().renditions.single()
 
     @Test
+    fun `an account switch while the photo uploads stops its post`() = runTest {
+        val (delegate, uploads) = delegate()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        storeBehavior["a"] = { gate.await(); Result.success(BlobId("a".toByteArray())) }
+        val chip = stage(uploads, "a")
+        runCurrent()
+        delegate.sendMedia(chatId, listOf(chip), "for the first account", null).getOrThrow()
+        runCurrent()
+
+        every { userManager.accountId } returns listOf<Byte>(8, 8)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(0, sent.size)
+        coVerify(exactly = 0) { messageDataSource.confirmPending(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { messageDataSource.failPending(any(), any()) }
+    }
+
+    @Test
     fun `posts strictly in chip order even when a later upload finishes first`() = runTest {
         val (delegate, uploads) = delegate()
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()

@@ -2,6 +2,7 @@ package com.flipcash.shared.chat.internal.delegates
 
 import com.flipcash.app.persistence.sources.ChatMessageDataSource
 import com.flipcash.app.persistence.sources.ChatMetadataDataSource
+import com.flipcash.app.persistence.sources.OpenDatabase
 import com.flipcash.app.persistence.sources.PendingMediaDataSource
 import com.flipcash.app.persistence.sources.PendingMediaRecord
 import com.flipcash.app.persistence.sources.mapper.chat.ChatEntityMapper
@@ -161,12 +162,15 @@ class MediaSendDelegate internal constructor(
         for (binding in bindings) {
             outgoing.dmPhotoCleared(binding).onFailure { return Result.failure(it) }
         }
-        val senderId = userManager.accountId
+        val session = session()
+        val senderId = session.accountId
             ?: return Result.failure(IllegalStateException("Cannot send a photo without an account"))
-        // Nothing suspends between this and the insert, so the row lands under the binding's owner.
+        // The binding's owner is checked against the account in the same step that takes its
+        // database, and both writes below go to that database, so the rows land under that owner.
         if (bindings.any { it.owner != senderId }) {
             return Result.failure(DmPhotoRefused("The account changed before the photo was queued"))
         }
+        val database = session.database
 
         val createdAt = now()
         val queued = plan.filterIsInstance<ChatMediaSendPlan.Message.Media>().map { message ->
@@ -180,7 +184,57 @@ class MediaSendDelegate internal constructor(
         }
 
         // The entries first: a refresh that lands between the two writes would otherwise delete a
-        // row nothing yet says is a photo in flight.
+        // row nothing yet says is a photo in flight. One transaction on the database the account
+        // was checked with: an account switch closes it, which rolls both writes back rather than
+        // sending the transcript row, caption and local file into the next account's database.
+        val written = runCatching {
+            transaction(database) {
+                queueWrites(chatId, queued, createdAt, senderId, database)
+            }
+        }
+        written.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        if (written.isFailure || session() != session) {
+            trace(tag = TAG, message = "The account changed while photos were queued in $chatId", type = TraceType.Error, error = written.exceptionOrNull())
+            return Result.failure(IllegalStateException("The account changed while the photo was queued"))
+        }
+        queued.forEach { q -> SentPhotoPreviews.handOff(q.message.chip, hex(q.clientMessageId)) }
+        chips.update { it + queued.associate { q -> hex(q.clientMessageId) to q.message.chip } }
+        // A chip that failed before the send (offline, say) goes up again; its bubble waits on it.
+        for (q in queued) {
+            val state = uploads.current(q.message.chip)
+            if (state is ChatMediaUploadState.Failed && state.retryable) uploads.retry(q.message.chip)
+        }
+        val hexes = queued.map { hex(it.clientMessageId) }
+        synchronized(inFlight) { inFlight.addAll(hexes) }
+
+        scope.launch {
+            if (session() != session) return@launch
+            val records = queued.mapNotNull { q -> pendingMedia.get(hex(q.clientMessageId)) }
+            supervisorScope {
+                val settling = records.map { record -> async { settle(record) } }
+                // Every photo in the send finishes uploading before any of them posts, so the set
+                // posts back to back and lands as consecutive messages a moment apart, which is
+                // what draws it as one card stack. A photo that fails still fails on its own row;
+                // join waits for it without rethrowing, and its post reports the failure.
+                settling.forEach { it.join() }
+                records.zip(settling).forEachIndexed { i, (record, settled) ->
+                    // The photos after this one move to just after it when it confirms, so a
+                    // half-posted send keeps its order and its stack.
+                    val following = records.drop(i + 1).map { it.clientIdHex }
+                    post(chatId, record, following, session) { settled.await() }
+                }
+            }
+        }
+        return Result.success(hexes)
+    }
+
+    private suspend fun queueWrites(
+        chatId: ChatId,
+        queued: List<Queued>,
+        createdAt: Long,
+        senderId: List<Byte>,
+        database: OpenDatabase?,
+    ) {
         pendingMedia.insert(
             queued.map { q ->
                 PendingMediaRecord(
@@ -205,45 +259,28 @@ class MediaSendDelegate internal constructor(
                     dmRosterProofHex = uploads.binding(q.message.chip)?.rosterProof?.let { hex(it.bytes) },
                 )
             },
+            database,
         )
         queued.forEachIndexed { index, q ->
             val local = localContent(q.message.caption, q.message.replyTo, q.width, q.height, fileUri(q.message.chip))
-            SentPhotoPreviews.handOff(q.message.chip, hex(q.clientMessageId))
             messageDataSource.insertPending(
                 chatId = chatId,
                 content = local,
                 senderId = senderId,
                 clientMessageId = q.clientMessageId,
                 ordinal = index,
+                database = database,
             )
         }
-        chips.update { it + queued.associate { q -> hex(q.clientMessageId) to q.message.chip } }
-        // A chip that failed before the send (offline, say) goes up again; its bubble waits on it.
-        for (q in queued) {
-            val state = uploads.current(q.message.chip)
-            if (state is ChatMediaUploadState.Failed && state.retryable) uploads.retry(q.message.chip)
-        }
-        val hexes = queued.map { hex(it.clientMessageId) }
-        synchronized(inFlight) { inFlight.addAll(hexes) }
+    }
 
-        scope.launch {
-            val records = queued.mapNotNull { q -> pendingMedia.get(hex(q.clientMessageId)) }
-            supervisorScope {
-                val settling = records.map { record -> async { settle(record) } }
-                // Every photo in the send finishes uploading before any of them posts, so the set
-                // posts back to back and lands as consecutive messages a moment apart, which is
-                // what draws it as one card stack. A photo that fails still fails on its own row;
-                // join waits for it without rethrowing, and its post reports the failure.
-                settling.forEach { it.join() }
-                records.zip(settling).forEachIndexed { i, (record, settled) ->
-                    // The photos after this one move to just after it when it confirms, so a
-                    // half-posted send keeps its order and its stack.
-                    val following = records.drop(i + 1).map { it.clientIdHex }
-                    post(chatId, record, following) { settled.await() }
-                }
-            }
-        }
-        return Result.success(hexes)
+    /** The signed-in account and its database, taken together with nothing suspending between. */
+    private data class Session(val accountId: List<Byte>?, val database: OpenDatabase?)
+
+    private fun session() = Session(userManager.accountId, OpenDatabase.current())
+
+    private suspend fun transaction(database: OpenDatabase?, block: suspend () -> Unit) {
+        if (database == null) block() else database.transaction(block)
     }
 
     override suspend fun retryMedia(chatId: ChatId, pendingClientIdHex: String): Result<Unit> {
@@ -357,6 +394,7 @@ class MediaSendDelegate internal constructor(
         chatId: ChatId,
         record: PendingMediaRecord,
         following: List<String> = emptyList(),
+        session: Session = session(),
         settled: suspend () -> ChatMediaUploadState? = { settle(record) },
     ) {
         val hex = record.clientIdHex
@@ -368,7 +406,8 @@ class MediaSendDelegate internal constructor(
                 null -> fail(chatId, clientMessageId, hex, retryable = false, discard = record)
                 is ChatMediaUploadState.Failed ->
                     fail(chatId, clientMessageId, hex, settled.retryable, discard = record.takeUnless { settled.retryable })
-                is ChatMediaUploadState.Uploaded -> postMessage(chatId, record, clientMessageId, settled.photo, following)
+                is ChatMediaUploadState.Uploaded ->
+                    postMessage(chatId, record, clientMessageId, settled.photo, following, session)
                 else -> Unit
             }
         } catch (e: CancellationException) {
@@ -387,8 +426,12 @@ class MediaSendDelegate internal constructor(
         clientMessageId: ClientMessageId,
         photo: UploadedPhoto,
         following: List<String>,
+        session: Session,
     ) {
         val hex = record.clientIdHex
+        // The row and the caption belong to the account that queued them: after a switch the
+        // next account neither posts them nor has its database written for them.
+        if (session() != session) return
         stages.update { it + (hex to Stage.Sending) }
 
         // A pending DM's first photo is checked against its binding before it is sealed into a
@@ -417,9 +460,11 @@ class MediaSendDelegate internal constructor(
                 return
             }
         }
+        if (session() != session) return
         messagingController.sendMessage(chatId, prepared.wire, clientMessageId)
             .map(prepared::echo)
             .onSuccess { serverMessage ->
+                if (session() != session) return@onSuccess
                 messageDataSource.confirmPending(
                     chatId, clientMessageId, serverMessage, replaceContent = true, followingClientIdHexes = following,
                 )
@@ -430,6 +475,7 @@ class MediaSendDelegate internal constructor(
                 finishSent(record, photo)
             }
             .onFailure { cause ->
+                if (session() != session) return@onFailure
                 // The echo got here before this answer and sent the row, so the server has the
                 // photo whatever the answer says. Failing it would offer a retry on a sent bubble.
                 if (messageDataSource.getPending(chatId, clientMessageId)?.deliveryStatus == DeliveryStatus.SENT) {
