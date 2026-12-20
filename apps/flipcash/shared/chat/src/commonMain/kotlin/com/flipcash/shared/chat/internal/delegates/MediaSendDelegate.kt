@@ -367,7 +367,9 @@ class MediaSendDelegate internal constructor(
                 }
                 track(record)
                 resume += record
-            } else if (uploads.hasFile(record.fileName)) {
+            } else if (uploads.hasFile(record.fileName) || uploads.has(chipId(record))) {
+                // A chip still live in this process (a re-login before the camera finished, so
+                // no encoded copy yet) keeps its row and its original for the retry.
                 track(record)
             } else {
                 // Nothing to upload again: the file went with a cleared cache.

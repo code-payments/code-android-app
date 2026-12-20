@@ -265,6 +265,69 @@ class MediaSendDelegateTest {
     }
 
     @Test
+    fun `a re-login keeps a queued shot the camera has not finished, with its original`() = runTest {
+        val (delegate, uploads) = delegate()
+        var written = false
+        coEvery { encoder.encode(any(), any()) } coAnswers {
+            if (!written) Result.failure(com.flipcash.app.blob.ChatMediaEncodingException.EncodingFailed())
+            else Result.success(ChatMediaEncoder.Encoded("a".toByteArray(), 100, 50))
+        }
+        val ready = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val chip = uploads.stage(chatId, FakePhoto("a"), ready)
+        runCurrent()
+        // The chat screen deletes the camera original once the chip has its encoded copy.
+        var originalDeleted = false
+        uploads.afterEncoded(chip) { originalDeleted = true }
+        ready.complete(false)
+        runCurrent()
+        val ids = delegate.sendMedia(chatId, listOf(chip), "", null).getOrThrow()
+        runCurrent()
+
+        // Same process, the account signs in again: there is no encoded copy on disk yet.
+        assertFalse(uploads.hasFile("$chip.jpg"))
+        delegate.reconcilePendingMedia()
+        runCurrent()
+
+        assertEquals(setOf(ids[0]), records.keys)
+        assertTrue(uploads.has(chip))
+        assertFalse(originalDeleted)
+        assertEquals(MediaSendProgress.Failed(retryable = true), delegate.progressOf(ids[0]))
+
+        // The camera finishes after the re-login; a retry reads the whole file and posts it.
+        written = true
+        delegate.retryMedia(chatId, ids[0]).getOrThrow()
+        runCurrent()
+        assertEquals(listOf(ids[0]), sent.map { hex(it.first) })
+        assertTrue(originalDeleted)
+    }
+
+    @Test
+    fun `a re-login while the camera is still writing keeps the shot for its retry`() = runTest {
+        val (delegate, uploads) = delegate()
+        val ready = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val chip = uploads.stage(chatId, FakePhoto("a"), ready)
+        runCurrent()
+        var originalDeleted = false
+        uploads.afterEncoded(chip) { originalDeleted = true }
+        // The account goes before the send posts, so its post is dropped.
+        val ids = delegate.sendMedia(chatId, listOf(chip), "", null).getOrThrow()
+        every { userManager.accountId } returns listOf<Byte>(8, 8)
+        runCurrent()
+        every { userManager.accountId } returns self
+
+        delegate.reconcilePendingMedia()
+        runCurrent()
+        assertEquals(setOf(ids[0]), records.keys)
+        assertFalse(originalDeleted)
+
+        ready.complete(true)
+        runCurrent()
+        delegate.retryMedia(chatId, ids[0]).getOrThrow()
+        runCurrent()
+        assertEquals(listOf(ids[0]), sent.map { hex(it.first) })
+    }
+
+    @Test
     fun `a retried shot that still cannot be decoded stays retryable`() = runTest {
         val (_, uploads) = delegate()
         coEvery { encoder.encode(any(), any()) } returns
