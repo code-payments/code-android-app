@@ -196,6 +196,43 @@ class MediaSendDelegateTest {
     }
 
     @Test
+    fun `a send dropped by an account switch can still be retried by its account`() = runTest {
+        val (delegate, uploads) = delegate()
+        val chip = stage(uploads, "a")
+        runCurrent()
+        val ids = delegate.sendMedia(chatId, listOf(chip), "", null).getOrThrow()
+
+        // The switch lands before the send's post starts, and the account switches back.
+        every { userManager.accountId } returns listOf<Byte>(8, 8)
+        runCurrent()
+        assertEquals(0, sent.size)
+        every { userManager.accountId } returns self
+
+        delegate.retryMedia(chatId, ids[0]).getOrThrow()
+        runCurrent()
+
+        assertEquals(listOf(ids[0]), sent.map { hex(it.first) })
+    }
+
+    @Test
+    fun `a send whose row could not be read can still be retried`() = runTest {
+        val (delegate, uploads) = delegate()
+        var hidden = true
+        coEvery { pendingMedia.get(any()) } coAnswers { if (hidden) null else records[firstArg()] }
+        val chip = stage(uploads, "a")
+        runCurrent()
+        val ids = delegate.sendMedia(chatId, listOf(chip), "", null).getOrThrow()
+        runCurrent()
+        assertEquals(0, sent.size)
+
+        hidden = false
+        delegate.retryMedia(chatId, ids[0]).getOrThrow()
+        runCurrent()
+
+        assertEquals(listOf(ids[0]), sent.map { hex(it.first) })
+    }
+
+    @Test
     fun `posts strictly in chip order even when a later upload finishes first`() = runTest {
         val (delegate, uploads) = delegate()
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()

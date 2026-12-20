@@ -208,21 +208,30 @@ class MediaSendDelegate internal constructor(
         synchronized(inFlight) { inFlight.addAll(hexes) }
 
         scope.launch {
-            if (session() != session) return@launch
-            val records = queued.mapNotNull { q -> pendingMedia.get(hex(q.clientMessageId)) }
-            supervisorScope {
-                val settling = records.map { record -> async { settle(record) } }
-                // Every photo in the send finishes uploading before any of them posts, so the set
-                // posts back to back and lands as consecutive messages a moment apart, which is
-                // what draws it as one card stack. A photo that fails still fails on its own row;
-                // join waits for it without rethrowing, and its post reports the failure.
-                settling.forEach { it.join() }
-                records.zip(settling).forEachIndexed { i, (record, settled) ->
-                    // The photos after this one move to just after it when it confirms, so a
-                    // half-posted send keeps its order and its stack.
-                    val following = records.drop(i + 1).map { it.clientIdHex }
-                    post(chatId, record, following, session) { settled.await() }
+            // A row this send never hands to post (the account changed, its record is gone, the
+            // send was cancelled) gives its claim back here, so a later retry can post it.
+            val unposted = hexes.toMutableSet()
+            try {
+                if (session() != session) return@launch
+                val records = queued.mapNotNull { q -> pendingMedia.get(hex(q.clientMessageId)) }
+                supervisorScope {
+                    val settling = records.map { record -> async { settle(record) } }
+                    // Every photo in the send finishes uploading before any of them posts, so the set
+                    // posts back to back and lands as consecutive messages a moment apart, which is
+                    // what draws it as one card stack. A photo that fails still fails on its own row;
+                    // join waits for it without rethrowing, and its post reports the failure.
+                    settling.forEach { it.join() }
+                    records.zip(settling).forEachIndexed { i, (record, settled) ->
+                        // The photos after this one move to just after it when it confirms, so a
+                        // half-posted send keeps its order and its stack.
+                        val following = records.drop(i + 1).map { it.clientIdHex }
+                        // From here post owns the claim and releases it when it ends.
+                        unposted -= record.clientIdHex
+                        post(chatId, record, following, session) { settled.await() }
+                    }
                 }
+            } finally {
+                synchronized(inFlight) { inFlight.removeAll(unposted) }
             }
         }
         return Result.success(hexes)
