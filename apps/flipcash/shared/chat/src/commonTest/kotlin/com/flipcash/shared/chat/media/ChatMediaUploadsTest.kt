@@ -141,7 +141,61 @@ class ChatMediaUploadsTest {
         runCurrent()
 
         coVerify(exactly = 0) { encoder.encode(any(), any()) }
-        assertEquals(ChatMediaUploadState.Preparing(null, null), uploads.state(id).first())
+        // Failed and retryable, not preparing forever: the screen that would remove it may be gone.
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.state(id).first()).retryable)
+    }
+
+    @Test
+    fun `a retry reads a shot whose write was never confirmed`() = runTest {
+        stores { _, _ -> Result.success(blobId) }
+        val ready = CompletableDeferred<Boolean>()
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri, ready)
+        // The chat screen went away before the camera reported, as onCleared does.
+        ready.complete(false)
+        runCurrent()
+        assertIs<ChatMediaUploadState.Failed>(uploads.state(id).first())
+
+        uploads.retry(id)
+        runCurrent()
+
+        coVerify(exactly = 1) { encoder.encode(any(), any()) }
+        assertIs<ChatMediaUploadState.Uploaded>(uploads.state(id).first())
+    }
+
+    @Test
+    fun `the source is released only after encoding, even with no screen watching`() = runTest {
+        stores { _, _ -> Result.success(blobId) }
+        val ready = CompletableDeferred<Boolean>()
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri, ready)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+        assertEquals(0, released)
+
+        ready.complete(true)
+        runCurrent()
+
+        assertEquals(1, released)
+        assertIs<ChatMediaUploadState.Uploaded>(uploads.state(id).first())
+    }
+
+    @Test
+    fun `a chip that failed before encoding keeps its source until it is removed`() = runTest {
+        coEvery { encoder.encode(any(), any()) } returns Result.failure(IllegalStateException("decode"))
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+        assertIs<ChatMediaUploadState.Failed>(uploads.state(id).first())
+        assertEquals(0, released)
+
+        uploads.remove(id)
+        runCurrent()
+
+        assertEquals(1, released)
     }
 
     private fun TestScope.launchCollect(uploads: ChatMediaUploads, id: String, into: MutableList<ChatMediaUploadState>) =

@@ -1989,6 +1989,14 @@ internal class ChatViewModel @AssistedInject constructor(
         sendCaptures.clear()
     }
 
+    /**
+     * Keeps camera [file] until upload [id] has encoded it: watched here while the screen is up,
+     * handed to the app-scoped uploads once it is gone, since nothing here watches any more.
+     */
+    private fun holdCapture(id: String, file: File) {
+        if (cleared) mediaUploads.afterEncoded(id) { file.delete() } else captureFiles[id] = file
+    }
+
     private suspend fun sendFirstContent(
         dm: AppRoute.Messaging.PendingDm,
         text: String,
@@ -2038,7 +2046,7 @@ internal class ChatViewModel @AssistedInject constructor(
             }
             val id = mediaUploads.stage(chatId, photo.uri, photo.ready, requireSealing = binding.mustSeal, dm = binding)
             realIds += id
-            sendCaptures.remove(localId)?.let { captureFiles[id] = it }
+            sendCaptures.remove(localId)?.let { holdCapture(id, it) }
         }
         if (!liveClear(dm, requireRoster = start.created)) {
             rollback()
@@ -4998,6 +5006,14 @@ internal class ChatViewModel @AssistedInject constructor(
             mediaUploads.remove(it.id)
             captureFiles.remove(it.id)?.delete()
         }
+        // The rest belong to sent photos still on their way through encoding. The watcher in
+        // initPhotoHandlers dies with this screen, so the uploads, which outlive it, delete them.
+        captureFiles.forEach { (id, file) -> mediaUploads.afterEncoded(id) { file.delete() } }
+        captureFiles.clear()
+        // A shot still being written can no longer report here, so its upload would wait forever.
+        // It fails retryably instead; a retry reads the file as the camera left it.
+        pendingCaptures.values.forEach { (_, ready) -> ready.complete(false) }
+        pendingCaptures.clear()
     }
 
     /** The counterpart's first name for the DM sheet's and the request flow's copy. */

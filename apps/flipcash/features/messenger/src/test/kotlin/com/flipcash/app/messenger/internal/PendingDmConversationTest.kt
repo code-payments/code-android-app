@@ -45,10 +45,12 @@ import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
@@ -56,6 +58,7 @@ import java.io.File
 import java.util.concurrent.TimeoutException
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -588,6 +591,47 @@ class PendingDmConversationTest {
             assertFalse(file.exists())
         } finally {
             start.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun `a written shot sent before teardown is deleted only once its upload has encoded it`() =
+        sentShotAcrossTeardown(written = true)
+
+    @Test
+    fun `teardown fails a shot still being written instead of leaving its upload waiting`() =
+        sentShotAcrossTeardown(written = false)
+
+    private fun sentShotAcrossTeardown(written: Boolean) = runTest {
+        val vm = trayViewModel()
+        val store = ViewModelStore()
+        store.put("pending", vm)
+        val file = File.createTempFile("pending-dm", ".jpg")
+        val readies = mutableListOf<Deferred<Boolean>?>()
+        every { uploads.stage(created, any<String>(), captureNullable(readies), any(), any()) } returns "upload"
+        val cleanup = slot<() -> Unit>()
+        every { uploads.afterEncoded("upload", capture(cleanup)) } just Runs
+        try {
+            val uri = mockk<Uri>(relaxed = true) { every { path } returns file.path }
+            vm.dispatchEvent(Event.CaptureStarted(uri, preview = null))
+            if (written) vm.dispatchEvent(Event.CaptureFinished(uri, saved = true))
+            vm.dispatchEvent(Event.SendMessage)
+            coVerify(exactly = 1) { chatCoordinator.sendMedia(created, listOf("upload"), any(), null) }
+
+            store.clear()
+
+            // The shot's readiness is settled either way: a write that never reported reads as
+            // failed, so the upload fails retryably instead of preparing forever.
+            val shot = assertNotNull(readies.single())
+            assertTrue(shot.isCompleted)
+            assertEquals(written, shot.getCompleted())
+            // The camera file outlives the screen, and the upload deletes it once encoded.
+            assertTrue(file.exists())
+            assertTrue(cleanup.isCaptured)
+            cleanup.captured()
+            assertFalse(file.exists())
+        } finally {
             file.delete()
         }
     }

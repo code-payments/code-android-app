@@ -158,6 +158,8 @@ class ChatMediaUploads internal constructor(
         @Volatile var job: Job? = null
         @Volatile var source: Pair<Int, Int>? = null
         @Volatile var encoded: Encoded? = null
+        /** Set by a retry: the shot behind [ready] is read as it is now, whatever [ready] said. */
+        @Volatile var retried: Boolean = false
     }
 
     private class Encoded(val width: Int, val height: Int, val blurhash: String?)
@@ -306,7 +308,29 @@ class ChatMediaUploads internal constructor(
             else -> null
         }
         set(id, stored?.let { ChatMediaUploadState.Processing(it) } ?: ChatMediaUploadState.Preparing(entry.source?.first, entry.source?.second))
+        entry.retried = true
         launch(entry)
+    }
+
+    /**
+     * Runs [action] once chip [id] no longer needs the photo it was staged from: past encoding, when
+     * the chip holds its own copy, or removed. A chip that failed before encoding keeps the source
+     * for its retry. App-scoped, so a camera original is still cleaned up after the chat screen
+     * that staged it is gone.
+     */
+    fun afterEncoded(id: String, action: () -> Unit) {
+        scope.launch {
+            states.first { states ->
+                when (states[id]) {
+                    null,
+                    is ChatMediaUploadState.Uploading,
+                    is ChatMediaUploadState.Processing,
+                    is ChatMediaUploadState.Uploaded -> true
+                    else -> false
+                }
+            }
+            action()
+        }
     }
 
     /**
@@ -343,7 +367,13 @@ class ChatMediaUploads internal constructor(
 
     private suspend fun run(entry: Entry) {
         try {
-            if (entry.ready?.await() == false) return
+            // A shot that was not written, or whose screen went away before it said, fails the
+            // chip retryably rather than leaving it preparing forever; a retry reads the file as
+            // it is by then.
+            if (entry.ready?.await() == false && !entry.retried) {
+                fail(entry, IllegalStateException("Camera shot was not written"), retryable = true)
+                return
+            }
             val stored = (states.value[entry.id] as? ChatMediaUploadState.Processing)?.photo
                 ?: store(entry)
                 ?: return
