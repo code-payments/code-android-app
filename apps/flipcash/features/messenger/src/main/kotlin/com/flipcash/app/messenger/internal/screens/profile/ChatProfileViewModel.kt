@@ -102,6 +102,11 @@ internal class ChatProfileViewModel @Inject constructor(
         /** The token a start-chatting payment would come from. */
         val token: Token? = null,
         val paymentSheetVisible: Boolean = false,
+        /**
+         * Counts the times the fee sheet has opened, across people, so a gesture on a sheet that has
+         * since closed and reopened does not match the new one.
+         */
+        val offerSerial: Int = 0,
         val sendProgress: LoadingSuccessState = LoadingSuccessState(),
         /**
          * People whose fee was paid, or is being paid, from this view model. The fee sheet's own
@@ -133,6 +138,17 @@ internal class ChatProfileViewModel @Inject constructor(
                 )
             }
 
+        /**
+         * What the open fee sheet offers: who the slide pays and how much. Null while the sheet is
+         * down, for anyone but a tip user, and until the fee has loaded.
+         */
+        val paymentOffer: PaymentOffer?
+            get() {
+                if (!paymentSheetVisible) return null
+                val person = participant as? ChatParticipant.TipUser ?: return null
+                return PaymentOffer(recipient = person.userId, fee = fee ?: return null, serial = offerSerial)
+            }
+
         val muteChatId: ChatId?
             get() = dmChatId?.takeIf { dmExists && !isBlocked }
 
@@ -143,6 +159,13 @@ internal class ChatProfileViewModel @Inject constructor(
             userId = (participant as? ChatParticipant.TipUser)?.userId,
         )
     }
+
+    /**
+     * The fee sheet as it was drawn: the person the slide pays, the fee it showed, and which
+     * opening of the sheet it was. The slide hands this back, so a payment goes only to the offer
+     * the person saw.
+     */
+    data class PaymentOffer(val recipient: ID, val fee: Fiat, val serial: Int)
 
     sealed interface Event {
         /**
@@ -181,8 +204,11 @@ internal class ChatProfileViewModel @Inject constructor(
         /** A row of the profile menu was tapped; the screen routes it separately. */
         data class MenuActionPicked(val action: ChatProfileAction) : Event
         data object Unblock : Event
-        /** The slide on the fee sheet was confirmed. */
-        data object ConfirmStartChatting : Event
+        /**
+         * The slide on the fee sheet was confirmed for [offer], the one the sheet drew. It pays only
+         * if that is still the offer on screen.
+         */
+        data class ConfirmStartChatting(val offer: PaymentOffer) : Event
         /** The fee for [recipient] is out; nothing may pay it again until the DM shows or it fails. */
         data class PaymentStarted(val recipient: ID) : Event
         /** The payment for [recipient] did not go through, so it may be tried again. */
@@ -415,7 +441,7 @@ internal class ChatProfileViewModel @Inject constructor(
 
         eventFlow
             .filterIsInstance<Event.ConfirmStartChatting>()
-            .onEach { confirmStartChatting() }
+            .onEach { confirmStartChatting(it.offer) }
             .launchIn(viewModelScope)
     }
 
@@ -445,15 +471,20 @@ internal class ChatProfileViewModel @Inject constructor(
      * [MEMBERS_TIMEOUT], and a collector held that long stalls every other event, including a
      * second tap that would pay again. The person and chat are read once, up front, and every
      * result is tagged with that person, so it cannot land on whoever the screen shows next.
+     *
+     * The slide reaches here through the event flow, so the screen can change between the
+     * gesture and this check: the sheet dismissed or sliding away, another person on the profile,
+     * a new fee. Each of those changes [State.paymentOffer], and nothing suspends between this
+     * check and the pay call taking [offer]'s recipient and fee.
      */
-    private fun confirmStartChatting() {
+    private fun confirmStartChatting(offer: PaymentOffer) {
         val state = stateFlow.value
-        val person = state.participant as? ChatParticipant.TipUser ?: return
-        val fee = state.fee ?: return
-        if (!state.sendProgress.isIdle || person.userId in state.paidRecipients) return
+        if (state.paymentOffer != offer || state.paymentInProgress) return
+        if (!state.sendProgress.isIdle || offer.recipient in state.paidRecipients) return
         val knownChatId = state.dmChatId
 
-        val recipient = person.userId
+        val recipient = offer.recipient
+        val fee = offer.fee
         dispatchEvent(Event.PaymentStarted(recipient))
         dispatchEvent(Event.PaymentProgress(recipient, loading = true))
         viewModelScope.launch {
@@ -544,11 +575,11 @@ internal class ChatProfileViewModel @Inject constructor(
                 }
                 Event.ShowPaymentSheet -> { state ->
                     if (state.paymentInProgress) state
-                    else state.copy(paymentSheetVisible = true, sendProgress = LoadingSuccessState())
+                    else state.withSheetOpened()
                 }
                 is Event.PaymentSheetOffered -> { state ->
                     if (state.paymentInProgress || !state.shows(event.recipient)) state
-                    else state.copy(paymentSheetVisible = true, sendProgress = LoadingSuccessState())
+                    else state.withSheetOpened()
                 }
                 // Not while a payment is out: the sheet is the only place its progress shows.
                 Event.DismissPaymentSheet -> { state ->
@@ -582,7 +613,7 @@ internal class ChatProfileViewModel @Inject constructor(
                 Event.PinnedActionTapped,
                 is Event.MenuActionPicked,
                 Event.Unblock,
-                Event.ConfirmStartChatting,
+                is Event.ConfirmStartChatting,
                 Event.PresentDepositOptions,
                 is Event.OpenChat,
                 is Event.OpenScreen -> { state -> state }
@@ -590,6 +621,13 @@ internal class ChatProfileViewModel @Inject constructor(
         }
     }
 }
+
+/** A sheet already up keeps its opening; one coming up is a new offer. */
+private fun ChatProfileViewModel.State.withSheetOpened(): ChatProfileViewModel.State = copy(
+    paymentSheetVisible = true,
+    offerSerial = if (paymentSheetVisible) offerSerial else offerSerial + 1,
+    sendProgress = LoadingSuccessState(),
+)
 
 private fun ChatProfileViewModel.State.shows(recipient: ID): Boolean =
     (participant as? ChatParticipant.TipUser)?.userId == recipient
@@ -622,6 +660,7 @@ private fun ChatProfileViewModel.State.withParticipantSet(
         // Not per person: the selected token, and who has been paid.
         token = token,
         paidRecipients = paidRecipients,
+        offerSerial = offerSerial,
     )
 }
 

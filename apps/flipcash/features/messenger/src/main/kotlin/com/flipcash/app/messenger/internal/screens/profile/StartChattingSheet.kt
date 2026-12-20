@@ -5,6 +5,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,7 +24,7 @@ import com.getcode.theme.CodeTheme
 @Composable
 internal fun StartChattingSheet(
     state: ChatProfileViewModel.State,
-    onConfirm: () -> Unit,
+    onConfirm: (ChatProfileViewModel.PaymentOffer) -> Unit,
     onDismiss: () -> Unit,
 ) {
     // Read at the time of each gesture or hide, not captured: the view model lifts the lock just
@@ -44,6 +45,13 @@ internal fun StartChattingSheet(
             composed = false
         }
     }
+    // The fee drawn and the offer the slide hands back are the same value, read in the same
+    // composition. While the sheet slides away it keeps showing the offer it last had; a slide
+    // then still names that offer, and the view model refuses it because the sheet is down.
+    var lastOffer by remember { mutableStateOf<ChatProfileViewModel.PaymentOffer?>(null) }
+    val liveOffer = state.paymentOffer
+    SideEffect { if (liveOffer != null) lastOffer = liveOffer }
+    val offer = if (state.paymentSheetVisible) liveOffer else lastOffer
     if (!composed) return
     ModalBottomSheet(
         onDismissRequest = { if (!locked) onDismiss() },
@@ -52,10 +60,10 @@ internal fun StartChattingSheet(
         properties = sheetBarIconProperties(),
     ) {
         ChatInitPaymentSheet(
-            fee = state.fee?.formatted(),
+            fee = offer?.fee?.formatted(),
             token = state.token,
             sendProgress = state.sendProgress,
-            onConfirm = onConfirm,
+            onConfirm = { offer?.let(onConfirm) },
             onSendComplete = {},
         )
     }
