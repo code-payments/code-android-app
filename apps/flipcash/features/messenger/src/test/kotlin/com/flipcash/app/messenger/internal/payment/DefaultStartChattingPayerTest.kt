@@ -10,6 +10,7 @@ import com.flipcash.app.analytics.analyticsId
 import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.shared.chat.ChatCoordinator
 import com.getcode.opencode.exchange.VerifiedFiat
+import com.getcode.opencode.internal.manager.VerifiedState
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.solana.keys.Mint
@@ -64,9 +65,12 @@ class DefaultStartChattingPayerTest {
     private val exchange = mockk<Exchange>(relaxed = true) { every { preferredRate } returns mockk<Rate>(relaxed = true) }
     private val userManager = mockk<UserManager>(relaxed = true)
     private val calculator = mockk<VerifiedFiatCalculator>(relaxed = true)
+    /** The DM the hold's owner opens with the recipient: what an uncertain payment points at. */
+    private val ownerDm = ChatId(byteArrayOf(0x0e, 0x0f))
     private val tips = mockk<TipPaymentDelegate>(relaxed = true) {
         every { exceedsSendLimit(any()) } returns false
         every { claimStartChat(any()) } returns true
+        every { startChatDm(any()) } returns ownerDm
     }
     private val analytics = RecordingAnalytics()
     private val chatCoordinator = mockk<ChatCoordinator>(relaxed = true)
@@ -209,7 +213,7 @@ class DefaultStartChattingPayerTest {
             rate = Rate.oneToOne,
             mint = Mint("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
         )
-        val verified = VerifiedFiat(localFiat = localFiat, verifiedState = null)
+        val verified = VerifiedFiat(localFiat = localFiat, verifiedState = mockk<VerifiedState>(relaxed = true))
         coEvery { calculator.compute(any(), any(), any(), any()) } returns Result.success(verified)
 
         val returnedChatId = ChatId(byteArrayOf(0x0a, 0x0b))
@@ -280,7 +284,7 @@ class DefaultStartChattingPayerTest {
             val failure = payer().pay(listOf(1), fee, ProfileOrigin.UsernameLookup, onAddMoney = {}).exceptionOrNull()
 
             val uncertain = assertIs<StartChattingPayer.PaymentUncertain>(failure, "$cause")
-            assertEquals(derivedChatId, uncertain.chatId)
+            assertEquals(ownerDm, uncertain.chatId)
             assertTrue(BottomBarManager.messages.value.isEmpty())
         }
     }

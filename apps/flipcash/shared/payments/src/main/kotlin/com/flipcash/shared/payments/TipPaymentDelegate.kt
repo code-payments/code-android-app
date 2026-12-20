@@ -8,7 +8,9 @@ import com.flipcash.services.models.TipOrigin
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.buildTipDmPaymentMetadata
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.chat.ChatType
 import com.flipcash.shared.chat.ChatCoordinator
+import com.flipcash.shared.chat.internal.ChatIdGenerator
 import com.getcode.opencode.controllers.TransactionController
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.exchange.VerifiedFiat
@@ -59,6 +61,7 @@ class TipPaymentDelegate @Inject constructor(
     private val chatCoordinator: ChatCoordinator,
     private val exchange: Exchange,
     userFlags: UserFlagsCoordinator,
+    private val chatIdGenerator: ChatIdGenerator = ChatIdGenerator(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -193,6 +196,11 @@ class TipPaymentDelegate @Inject constructor(
         beforeTransfer: (suspend () -> Boolean)? = null,
         onTransferStart: (() -> Unit)? = null,
     ): Result<ChatId?> {
+        // TransactionController refuses a price without its proof; refusing it here, before
+        // [onTransferStart], keeps a caller from treating that refusal as money that may have moved.
+        if (verifiedFiat.verifiedState == null) {
+            return Result.failure(IllegalStateException("No verified state"))
+        }
         val canonicalChatId = chatCoordinator.generateChatId(userId = userId).getOrNull()
         if (expectedChatId != null && canonicalChatId != expectedChatId) {
             return Result.failure(IllegalStateException("tip DM id is not the expected chat"))
@@ -264,14 +272,20 @@ class TipPaymentDelegate @Inject constructor(
     }
 
     /**
+     * The DM [hold]'s payment opens: derived from its owner, not whoever is signed in now, so an
+     * account switch while the payment is out cannot point it at another account's DM.
+     */
+    fun startChatDm(hold: StartChatHold): ChatId =
+        chatIdGenerator.generate(ChatType.TIP_DM, hold.owner, hold.recipient)
+
+    /**
      * Keeps [hold] until the DM the payment opens has members, which is also when the profile
      * stops offering the fee, then lets it go. Runs here, so it outlives the profile that paid.
      * A DM that never shows keeps the hold: the transfer may have landed.
      */
-    fun settleStartChatOnDm(hold: StartChatHold, chatId: ChatId?) {
+    fun settleStartChatOnDm(hold: StartChatHold) {
         scope.launch {
-            val dm = chatId ?: chatCoordinator.generateChatId(hold.recipient).getOrNull() ?: return@launch
-            chatCoordinator.observeMembers(dm).first { it.isNotEmpty() }
+            chatCoordinator.observeMembers(startChatDm(hold)).first { it.isNotEmpty() }
             releaseStartChat(hold)
         }
     }

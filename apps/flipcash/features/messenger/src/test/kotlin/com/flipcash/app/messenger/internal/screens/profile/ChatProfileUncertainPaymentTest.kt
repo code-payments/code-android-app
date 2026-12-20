@@ -18,6 +18,9 @@ import com.flipcash.services.controllers.ResolverController
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatMember
+import com.flipcash.services.models.chat.ChatType
+import com.flipcash.shared.chat.internal.ChatIdGenerator
+import com.getcode.opencode.internal.manager.VerifiedState
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.payments.TipPaymentDelegate
@@ -74,15 +77,28 @@ class ChatProfileUncertainPaymentTest {
     @get:Rule
     var mainCoroutineRule = MainCoroutineRule(UnconfinedTestDispatcher())
 
+    private val viewer: List<Byte> = List(16) { 1 }
     private val theirId: List<Byte> = List(16) { 2 }
     private val otherId: List<Byte> = List(16) { 3 }
-    private val dmChatId = ChatId(ByteArray(32) { 7 })
+    private val secondAccount: List<Byte> = List(16) { 9 }
+
+    /** The account signed in on the device right now; a switch changes it mid-payment. */
+    @Volatile private var liveAccount: List<Byte> = viewer
+
+    private fun tipDm(a: List<Byte>, b: List<Byte>) = ChatIdGenerator().generate(ChatType.TIP_DM, a, b)
+
+    /** The viewer's DM with Sally. */
+    private val dmChatId = tipDm(viewer, theirId)
     private val members = MutableStateFlow<List<ChatMember>>(emptyList())
+    private val memberFlows = java.util.concurrent.ConcurrentHashMap<ChatId, MutableStateFlow<List<ChatMember>>>()
+    private fun membersOf(chatId: ChatId) =
+        memberFlows.getOrPut(chatId) { if (chatId == dmChatId) members else MutableStateFlow(emptyList()) }
     private val fee = MutableStateFlow<Fiat?>(Fiat(1, CurrencyCode.USD))
 
     private val chatCoordinator = mockk<ChatCoordinator>(relaxed = true) {
-        coEvery { generateChatId(any()) } returns Result.success(dmChatId)
-        every { observeMembers(any()) } returns members
+        // Derived from whoever is signed in, as DmChatResolverDelegate does.
+        coEvery { generateChatId(any()) } coAnswers { Result.success(tipDm(liveAccount, firstArg())) }
+        every { observeMembers(any()) } answers { membersOf(firstArg()) }
         every { observeMetadata(any()) } returns flowOf(null)
     }
 
@@ -111,7 +127,7 @@ class ChatProfileUncertainPaymentTest {
                     rate = Rate.oneToOne,
                     mint = Mint("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
                 ),
-                verifiedState = null,
+                verifiedState = mockk<VerifiedState>(relaxed = true),
             ),
         )
     }
@@ -124,15 +140,14 @@ class ChatProfileUncertainPaymentTest {
         exchange,
         mockk<UserFlagsCoordinator>(relaxed = true),
     )
-    private val viewer: List<Byte> = List(16) { 1 }
 
     /** A payer as each profile gets one, sharing [tips] as the app-wide delegate. */
-    private fun payer(account: List<Byte> = viewer) = DefaultStartChattingPayer(
+    private fun payer() = DefaultStartChattingPayer(
         tokenCoordinator = tokenCoordinator,
         exchange = exchange,
         userManager = mockk<UserManager>(relaxed = true) {
             every { accountCluster } returns mockk(relaxed = true)
-            every { accountId } returns account
+            every { accountId } answers { liveAccount }
         },
         verifiedFiatCalculator = calculator,
         tipPaymentDelegate = tips,
@@ -464,11 +479,160 @@ class ChatProfileUncertainPaymentTest {
         first.confirm()
         advanceTimeBy(11_000)
 
-        val other = viewModel(payer(account = List(16) { 9 }))
+        liveAccount = secondAccount
+        val other = viewModel(payer())
         show(other, theirId)
         assertTrue(other.stateFlow.value.pinnedAction is ProfilePinnedAction.StartChatting)
         other.confirm()
 
         transfers(2)
+    }
+
+    /** Gives the delegate's own scope, which runs in real time, a moment to act on a DM. */
+    private suspend fun letSettle() = withContext(Dispatchers.Default) { kotlinx.coroutines.delay(300) }
+
+    /** The transfer as TransactionController makes it: a price with no proof is never sent. */
+    private fun transfersNeedProof() {
+        coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            if (firstArg<VerifiedFiat>().verifiedState == null) Result.failure(IllegalStateException("No verified state"))
+            else Result.success(mockk(relaxed = true))
+        }
+    }
+
+    private fun priced(proof: VerifiedState?) = Result.success(
+        VerifiedFiat(
+            localFiat = LocalFiat(
+                underlyingTokenAmount = Fiat(1, CurrencyCode.USD),
+                nativeAmount = Fiat(1, CurrencyCode.USD),
+                rate = Rate.oneToOne,
+                mint = Mint("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
+            ),
+            verifiedState = proof,
+        ),
+    )
+
+    @Test
+    fun `a price with no proof is refused before the transfer and the next payment goes through`() = runTest {
+        transfersNeedProof()
+        // A USDF price can come back without the proof the transfer must carry.
+        coEvery { calculator.compute(any(), any(), any(), any()) } returns priced(proof = null)
+        val store = ViewModelStore()
+        val first = viewModel()
+        store.put("profile", first)
+        show(first, theirId)
+
+        first.confirm()
+        assertEquals(1, BottomBarManager.messages.value.size)
+        assertTrue(first.stateFlow.value.pinnedAction is ProfilePinnedAction.StartChatting)
+        transfers(0)
+        store.clear()
+
+        BottomBarManager.clear()
+        coEvery { calculator.compute(any(), any(), any(), any()) } returns priced(proof = mockk(relaxed = true))
+        val reopened = viewModel()
+        show(reopened, theirId)
+        assertTrue(reopened.stateFlow.value.pinnedAction is ProfilePinnedAction.StartChatting)
+        reopened.confirm()
+
+        transfers(1)
+        assertTrue(reopened.stateFlow.value.sendProgress.success)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    @Test
+    fun `an account switch mid-transfer is settled only by the paying account's DM`() = runTest {
+        // The second account already talks to Sally, so its DM has members.
+        val secondDm = tipDm(secondAccount, theirId)
+        membersOf(secondDm).value = listOf(mockk())
+        coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            liveAccount = secondAccount
+            Result.failure(IllegalStateException("stream timeout"))
+        }
+        val store = ViewModelStore()
+        val first = viewModel()
+        store.put("profile", first)
+        show(first, theirId)
+        val seen = events(first)
+        first.confirm()
+        advanceTimeBy(11_000)
+        letSettle()
+        store.clear()
+        assertFalse(seen.any { it is ChatProfileViewModel.Event.OpenChat && it.chatId == secondDm })
+
+        // Back on the paying account: the payment may have landed, so it is not offered again.
+        liveAccount = viewer
+        val payer = payer()
+        val reopened = viewModel(payer)
+        show(reopened, theirId)
+        assertEquals(ProfilePinnedAction.OpeningChat, reopened.stateFlow.value.pinnedAction)
+        reopened.confirm()
+        advanceTimeBy(11_000)
+        transfers(1)
+
+        // Its own DM turning up is what lets it go.
+        members.value = listOf(mockk())
+        heldBy(payer) { theirId !in it }
+        transfers(1)
+    }
+
+    @Test
+    fun `a payment cancelled mid-transfer across an account switch stays held until its own DM shows`() = runTest {
+        val secondDm = tipDm(secondAccount, theirId)
+        membersOf(secondDm).value = listOf(mockk())
+        val answer = CompletableDeferred<Unit>()
+        coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            liveAccount = secondAccount
+            answer.await()
+            Result.success(mockk(relaxed = true))
+        }
+        val store = ViewModelStore()
+        val first = viewModel()
+        store.put("profile", first)
+        show(first, theirId)
+        first.confirm()
+        // Closed while the transfer is out, after the switch: whether it landed is unknown.
+        store.clear()
+        letSettle()
+
+        liveAccount = viewer
+        val payer = payer()
+        val reopened = viewModel(payer)
+        show(reopened, theirId)
+        assertEquals(ProfilePinnedAction.OpeningChat, reopened.stateFlow.value.pinnedAction)
+        reopened.confirm()
+        advanceTimeBy(11_000)
+        transfers(1)
+
+        members.value = listOf(mockk())
+        heldBy(payer) { theirId !in it }
+        transfers(1)
+    }
+
+    @Test
+    fun `an account switch while the recipient resolves sends nothing and frees the person`() = runTest {
+        membersOf(tipDm(secondAccount, theirId)).value = listOf(mockk())
+        coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.success(mockk(relaxed = true))
+        coEvery { resolverController.resolve(userId = any()) } coAnswers {
+            liveAccount = secondAccount
+            Result.success(mockk<PublicKey>(relaxed = true))
+        }
+        val store = ViewModelStore()
+        val first = viewModel()
+        store.put("profile", first)
+        show(first, theirId)
+        first.confirm()
+        letSettle()
+        store.clear()
+        transfers(0)
+
+        liveAccount = viewer
+        coEvery { resolverController.resolve(userId = any()) } returns Result.success(mockk<PublicKey>(relaxed = true))
+        val reopened = viewModel()
+        show(reopened, theirId)
+        assertTrue(reopened.stateFlow.value.pinnedAction is ProfilePinnedAction.StartChatting)
+        reopened.confirm()
+
+        transfers(1)
     }
 }

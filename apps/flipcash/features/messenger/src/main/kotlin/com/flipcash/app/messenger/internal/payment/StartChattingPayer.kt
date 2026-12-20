@@ -256,7 +256,7 @@ internal class DefaultStartChattingPayer @Inject constructor(
         var entered = false
         var result: Result<ChatId?>? = null
         try {
-            return payHeld(recipient, fee, origin, onAddMoney, onTransferStart = { entered = true })
+            return payHeld(hold, fee, origin, onAddMoney, onTransferStart = { entered = true })
                 .also { result = it }
         } finally {
             val cause = result?.exceptionOrNull()
@@ -266,24 +266,27 @@ internal class DefaultStartChattingPayer @Inject constructor(
                 // After the transfer, any failure but an uncertain one is the server's refusal.
                 cause != null && cause !is StartChattingPayer.PaymentUncertain ->
                     tipPaymentDelegate.releaseStartChat(hold)
-                // Paid, no answer, or cancelled mid-transfer: it may have landed.
-                else -> tipPaymentDelegate.settleStartChatOnDm(
-                    hold,
-                    result?.getOrNull() ?: (cause as? StartChattingPayer.PaymentUncertain)?.chatId,
-                )
+                // Paid, no answer, or cancelled mid-transfer: it may have landed. Settled on the
+                // hold's own DM, whoever is signed in by now.
+                else -> tipPaymentDelegate.settleStartChatOnDm(hold)
             }
         }
     }
 
     private suspend fun payHeld(
-        recipient: ID,
+        hold: TipPaymentDelegate.StartChatHold,
         fee: Fiat,
         origin: ProfileOrigin,
         onAddMoney: () -> Unit,
         onTransferStart: () -> Unit,
     ): Result<ChatId?> {
+        val recipient = hold.recipient
+        val stillOwner = { userManager.accountId == hold.owner }
+        if (!stillOwner()) return Result.failure(IllegalStateException("the account changed"))
         val owner = userManager.accountCluster
             ?: return Result.failure(IllegalStateException("no account"))
+        // The DM this payment opens, fixed to the account that claimed it.
+        val dm = tipPaymentDelegate.startChatDm(hold)
         val token = observeSelectedToken().first()
         val rate = exchange.preferredRate
         val balance = tokenCoordinator.balanceForToken(token)
@@ -317,6 +320,15 @@ internal class DefaultStartChattingPayer @Inject constructor(
             )
             return Result.failure(StartChattingPayer.PaymentBlocked())
         }
+        // A USDF price can come back without its proof, which the transfer refuses. Stopped here,
+        // like any other price that can't be used, so nothing counts as sent and the hold goes.
+        if (verifiedFiat.verifiedState == null) {
+            BottomBarManager.showAlert(
+                title = resources.getString(R.string.error_title_staleRates),
+                message = resources.getString(R.string.error_description_staleRates),
+            )
+            return Result.failure(StartChattingPayer.PaymentBlocked())
+        }
 
         val action = if (origin == ProfileOrigin.Scan) TipAction.TIP else TipAction.SEND
         // True only once the transfer is about to be sent; until then a failure moved no money.
@@ -330,6 +342,10 @@ internal class DefaultStartChattingPayer @Inject constructor(
             // CHAT on an opening payment is unconfirmed.
             origin = TipOrigin.TIPCARD,
             action = action,
+            // A switch before the id is derived would bind the payment to the new account's DM.
+            expectedChatId = dm,
+            // The recipient lookup is a network wait: an account switch during it stops the transfer.
+            beforeTransfer = { stillOwner() },
             onTransferStart = {
                 entered = true
                 onTransferStart()
@@ -381,7 +397,7 @@ internal class DefaultStartChattingPayer @Inject constructor(
         if (cause != null && entered && !cause.refusedByServer) {
             return Result.failure(
                 StartChattingPayer.PaymentUncertain(
-                    chatId = chatCoordinator.generateChatId(recipient).getOrNull(),
+                    chatId = dm,
                     cause = cause,
                 )
             )
