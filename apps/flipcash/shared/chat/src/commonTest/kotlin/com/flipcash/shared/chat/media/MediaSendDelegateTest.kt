@@ -440,6 +440,36 @@ class MediaSendDelegateTest {
         coVerify { messageDataSource.failPending(chatId, match { hex(it) == ids[0] }) }
     }
 
+    @Test
+    fun `a photo that must be sealed is queued with its chat as the sealing target`() = runTest {
+        val (delegate, uploads) = delegate()
+        val sealed = uploads.stage(chatId, FakePhoto("a"), requireSealing = true)
+        val plain = stage(uploads, "b")
+        runCurrent()
+
+        val ids = delegate.sendMedia(chatId, listOf(sealed, plain), "", null).getOrThrow()
+
+        assertEquals("0101", records.getValue(ids[0]).sealedForHex)
+        assertNull(records.getValue(ids[1]).sealedForHex)
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(match { String(it) == "a" }, any(), any(), any()) }
+    }
+
+    @Test
+    fun `an unstored entry that must be sealed is not uploaded plain after a restart`() = runTest {
+        val (delegate, _) = delegate()
+        File(root, "pending-media").mkdirs()
+        File(root, "pending-media/old.jpg").writeBytes("a".toByteArray())
+        records["aa"] = record("aa", stored = null).copy(sealedForHex = "0101")
+
+        delegate.reconcilePendingMedia()
+        delegate.retryMedia(chatId, "aa")
+        runCurrent()
+
+        assertEquals(0, sent.size)
+        assertEquals(MediaSendProgress.Failed(true), delegate.progressOf("aa"))
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+    }
+
     // region launch reconciliation
 
     private fun record(hex: String, stored: String?, file: String = "old.jpg") = PendingMediaRecord(

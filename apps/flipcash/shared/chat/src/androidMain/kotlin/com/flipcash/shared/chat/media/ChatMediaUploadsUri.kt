@@ -5,5 +5,9 @@ import com.flipcash.services.models.chat.ChatId
 import kotlinx.coroutines.Deferred
 
 /** [ChatMediaUploads.stage] for a picked or shared [Uri]. */
-fun ChatMediaUploads.stage(chatId: ChatId, uri: Uri, ready: Deferred<Boolean>? = null): String =
-    stage(chatId, uri.toString(), ready)
+fun ChatMediaUploads.stage(
+    chatId: ChatId,
+    uri: Uri,
+    ready: Deferred<Boolean>? = null,
+    requireSealing: Boolean = false,
+): String = stage(chatId, uri.toString(), ready, requireSealing)

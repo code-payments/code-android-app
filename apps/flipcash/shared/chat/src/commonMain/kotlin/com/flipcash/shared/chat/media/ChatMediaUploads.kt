@@ -124,7 +124,13 @@ class ChatMediaUploads internal constructor(
         val fileName: String,
         /** Completes true once [photo] has been written, for a camera shot staged at the shutter. */
         val ready: Deferred<Boolean>? = null,
+        mustSeal: Boolean = false,
     ) {
+        /**
+         * Set when the photo has to reach storage sealed for [chatId]: asked for at staging, or
+         * learned from an attempt that sealed it. Once set, a missing sealer fails the chip.
+         */
+        @Volatile var mustSeal: Boolean = mustSeal
         @Volatile var job: Job? = null
         @Volatile var source: Pair<Int, Int>? = null
         @Volatile var encoded: Encoded? = null
@@ -141,10 +147,18 @@ class ChatMediaUploads internal constructor(
      * With [ready], the chip exists at once but reading [photo] waits for it: the camera stages its
      * shot at the shutter, before the file is written. Completing it false leaves the chip
      * preparing, for the caller to [remove].
+     *
+     * With [requireSealing], the photo only ever reaches storage sealed for [chatId]: while the chat
+     * has no sealer the chip fails retryable rather than uploading plain bytes.
      */
-    fun stage(chatId: ChatId, photo: PickedPhoto, ready: Deferred<Boolean>? = null): String {
+    fun stage(
+        chatId: ChatId,
+        photo: PickedPhoto,
+        ready: Deferred<Boolean>? = null,
+        requireSealing: Boolean = false,
+    ): String {
         val id = newId()
-        val entry = Entry(id, chatId, photo, "$id.jpg", ready)
+        val entry = Entry(id, chatId, photo, "$id.jpg", ready, requireSealing)
         synchronized(entries) { entries[id] = entry }
         set(id, ChatMediaUploadState.Preparing(null, null))
         launch(entry)
@@ -154,7 +168,7 @@ class ChatMediaUploads internal constructor(
     /**
      * Re-creates the chip of a message queued by an earlier process, from the record that survived
      * it: [stored] set resumes at polling ([retry] to go), unset resumes at uploading the file.
-     * A no-op if [id] is already known.
+     * A no-op if [id] is already known. [requireSealing] is as for [stage].
      */
     fun restore(
         id: String,
@@ -164,10 +178,11 @@ class ChatMediaUploads internal constructor(
         height: Int,
         blurhash: String?,
         stored: UploadedPhoto?,
+        requireSealing: Boolean = false,
     ) {
         val entry = synchronized(entries) {
             if (id in entries) return
-            Entry(id, chatId, null, fileName).also {
+            Entry(id, chatId, null, fileName, mustSeal = requireSealing).also {
                 it.encoded = Encoded(width, height, blurhash)
                 entries[id] = it
             }
@@ -180,12 +195,12 @@ class ChatMediaUploads internal constructor(
      * [stage] for a photo named by a platform location, such as an Android content URI string.
      * See [PickedPhotos].
      */
-    fun stage(chatId: ChatId, location: String, ready: Deferred<Boolean>? = null): String =
-        stage(chatId, photos.fromLocation(location), ready)
+    fun stage(chatId: ChatId, location: String, ready: Deferred<Boolean>? = null, requireSealing: Boolean = false): String =
+        stage(chatId, photos.fromLocation(location), ready, requireSealing)
 
     /** [stage] for a photo in a file, such as a camera shot. */
-    fun stage(chatId: ChatId, file: File, ready: Deferred<Boolean>? = null): String =
-        stage(chatId, FilePickedPhoto(file), ready)
+    fun stage(chatId: ChatId, file: File, ready: Deferred<Boolean>? = null, requireSealing: Boolean = false): String =
+        stage(chatId, FilePickedPhoto(file), ready, requireSealing)
 
     /** The file of a photo staged as [fileName]. */
     fun file(fileName: String): File = File(directory(), fileName)
@@ -193,6 +208,9 @@ class ChatMediaUploads internal constructor(
     fun hasFile(fileName: String): Boolean = file(fileName).isFile
 
     fun has(id: String): Boolean = synchronized(entries) { id in entries }
+
+    /** Whether the chip may only reach storage sealed for its chat, for its queue entry to keep. */
+    fun mustSeal(id: String): Boolean = synchronized(entries) { entries[id] }?.mustSeal == true
 
     /** The chip's state, null once it is removed. */
     fun state(id: String): Flow<ChatMediaUploadState?> = states.map { it[id] }.distinctUntilChanged()
@@ -304,6 +322,12 @@ class ChatMediaUploads internal constructor(
         set(entry.id, ChatMediaUploadState.Preparing(entry.source?.first, entry.source?.second))
 
         val sealer = outgoing.blobSealer(entry.chatId).getOrElse { return fail(entry, it) }
+        // The policy can turn plain between attempts, after a restart or before a manual retry. A
+        // photo that has to be sealed waits for a sealer instead.
+        if (sealer == null && entry.mustSeal) {
+            return fail(entry, IllegalStateException("Chat has no sealer for a photo that must be sealed"), retryable = true)
+        }
+        if (sealer != null) entry.mustSeal = true
 
         if (entry.encoded == null) {
             val photo = entry.photo ?: return fail(entry, IllegalStateException("Nothing to encode"), retryable = false)

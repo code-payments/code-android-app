@@ -18,6 +18,7 @@ import com.flipcash.services.models.chat.RosterChange
 import com.flipcash.services.models.chat.RosterSummary
 import com.flipcash.services.models.chat.StartChatParameters
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.chat.internal.ChatIdGenerator
 import com.flipcash.shared.chat.internal.RosterStateHolder
 import com.flipcash.shared.chat.internal.delegates.GroupFeedDelegate
 import com.getcode.opencode.model.financial.Fiat
@@ -202,6 +203,36 @@ class GroupFeedDelegateTest {
         coVerify { memberDataSource.upsert(chatId, group().members) }
         coVerify { metadataDataSource.setMembership(chatId, isMember = true) }
         assertNull(withTimeoutOrNull(1_000) { subject.events.first() })
+    }
+
+    /**
+     * A started DM is stored only when it is the canonical DM with the recipient. A response naming
+     * another chat would otherwise put that chat in the list as one the viewer belongs to before the
+     * caller could reject it.
+     */
+    @Test
+    fun `a started DM that is not the canonical DM with the recipient writes nothing`() = runTest {
+        val wrong = group().copy(type = ChatType.TIP_DM, members = listOf(member(selfId), member(otherId)))
+        coEvery { controller.startChat(any(), any()) } returns Result.success(wrong)
+
+        val result = subject.create(StartChatParameters.Dm(recipient = otherId, rosterProof = chatId), key)
+
+        assertTrue(result.isFailure)
+        coVerify(exactly = 0) { metadataDataSource.upsert(any<List<ChatMetadata>>()) }
+        coVerify(exactly = 0) { metadataDataSource.setMembership(any<ChatId>(), any()) }
+    }
+
+    @Test
+    fun `a started DM with the canonical id is stored and marked joined`() = runTest {
+        val canonical = ChatIdGenerator().generate(ChatType.TIP_DM, selfId, otherId)
+        val dm = group().copy(chatId = canonical, type = ChatType.TIP_DM, members = listOf(member(selfId), member(otherId)))
+        coEvery { controller.startChat(any(), any()) } returns Result.success(dm)
+
+        val result = subject.create(StartChatParameters.Dm(recipient = otherId, rosterProof = chatId), key)
+
+        assertEquals(dm, result.getOrNull())
+        coVerify { metadataDataSource.upsert(listOf(dm)) }
+        coVerify { metadataDataSource.setMembership(canonical, isMember = true) }
     }
 
     /**

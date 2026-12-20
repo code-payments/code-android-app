@@ -175,7 +175,9 @@ class MediaSendDelegate internal constructor(
                     caption = q.message.caption,
                     replyToMessageId = q.message.replyTo,
                     storedBlobIdHex = null,
-                    sealedForHex = null,
+                    // Before storage this says the photo must be sealed for the chat, so a
+                    // restored chip keeps that after a restart.
+                    sealedForHex = if (uploads.mustSeal(q.message.chip)) hex(chatId.bytes) else null,
                     width = q.width,
                     height = q.height,
                     blurhash = null,
@@ -476,6 +478,7 @@ class MediaSendDelegate internal constructor(
             width = record.width,
             height = record.height,
             blurhash = record.blurhash,
+            requireSealing = record.sealedForHex != null,
             stored = record.storedBlobIdHex?.let { blob ->
                 UploadedPhoto(
                     blobId = BlobId(unhex(blob)),

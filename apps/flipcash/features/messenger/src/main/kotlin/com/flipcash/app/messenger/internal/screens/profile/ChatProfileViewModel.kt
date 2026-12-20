@@ -171,7 +171,8 @@ internal class ChatProfileViewModel @Inject constructor(
             val isEncrypted: Boolean,
             val viewerState: ViewerState? = null,
         ) : Event
-        data class FeeLoaded(val fee: Fiat?) : Event
+        /** [recipient]'s start-chatting fee; a fee for anyone else is dropped. */
+        data class FeeLoaded(val fee: Fiat?, val recipient: ID) : Event
         data class TokenUpdated(val token: Token) : Event
 
         /** The pinned button was tapped; what it does is [State.pinnedAction]'s. */
@@ -188,10 +189,14 @@ internal class ChatProfileViewModel @Inject constructor(
         data class PaymentFailed(val recipient: ID) : Event
         data object ShowPaymentSheet : Event
         data object DismissPaymentSheet : Event
+        /** The gate cleared for [recipient]: their fee sheet opens, unless the screen moved on. */
+        data class PaymentSheetOffered(val recipient: ID) : Event
 
-        /** The paid chat is ready, or has been given up on: the sheet may go. */
-        data object PaymentFinished : Event
+        /** The chat paid for [recipient] is ready, or has been given up on: their sheet may go. */
+        data class PaymentFinished(val recipient: ID) : Event
+        /** Progress of the payment to [recipient]; it shows only while they are on screen. */
         data class PaymentProgress(
+            val recipient: ID,
             val loading: Boolean = false,
             val success: Boolean = false,
         ) : Event
@@ -337,9 +342,13 @@ internal class ChatProfileViewModel @Inject constructor(
             .map { state -> (state.participant as? ChatParticipant.TipUser)?.takeIf { state.profileSettled } }
             .distinctUntilChanged()
             .flatMapLatest { person ->
-                if (person == null) emptyFlow() else tipPaymentDelegate.startChattingFee(person.profile)
+                if (person == null) {
+                    emptyFlow()
+                } else {
+                    tipPaymentDelegate.startChattingFee(person.profile).map { Event.FeeLoaded(it, person.userId) }
+                }
             }
-            .onEach { dispatchEvent(Event.FeeLoaded(it)) }
+            .onEach { dispatchEvent(it) }
             .launchIn(viewModelScope)
 
         startChattingPayer.observeSelectedToken()
@@ -410,22 +419,32 @@ internal class ChatProfileViewModel @Inject constructor(
             .launchIn(viewModelScope)
     }
 
-    /** The gate first, then the fee sheet. */
+    private fun isShowing(recipient: ID): Boolean =
+        (stateFlow.value.participant as? ChatParticipant.TipUser)?.userId == recipient
+
+    /**
+     * The gate first, then the fee sheet. The gate can wait on the network, so everything it
+     * leads to is for the person who was tapped, and is dropped if the screen has moved on.
+     */
     private suspend fun startChatting() {
+        val recipient = (stateFlow.value.participant as? ChatParticipant.TipUser)?.userId ?: return
         val mayProceed = startChattingPayer.mayProceed(
-            onAddMoney = { dispatchEvent(Event.PresentDepositOptions) },
+            onAddMoney = { if (isShowing(recipient)) dispatchEvent(Event.PresentDepositOptions) },
             onDiscoverCurrencies = {
-                dispatchEvent(Event.OpenScreen(AppRoute.Token.Discovery, asSheet = true))
+                if (isShowing(recipient)) {
+                    dispatchEvent(Event.OpenScreen(AppRoute.Token.Discovery, asSheet = true))
+                }
             },
         )
         if (!mayProceed) return
-        dispatchEvent(Event.ShowPaymentSheet)
+        dispatchEvent(Event.PaymentSheetOffered(recipient))
     }
 
     /**
      * Pays, then waits for the DM to appear, all off the event collector: the wait can run to
      * [MEMBERS_TIMEOUT], and a collector held that long stalls every other event, including a
-     * second tap that would pay again. The person and chat are read once, up front.
+     * second tap that would pay again. The person and chat are read once, up front, and every
+     * result is tagged with that person, so it cannot land on whoever the screen shows next.
      */
     private fun confirmStartChatting() {
         val state = stateFlow.value
@@ -434,21 +453,21 @@ internal class ChatProfileViewModel @Inject constructor(
         if (!state.sendProgress.isIdle || person.userId in state.paidRecipients) return
         val knownChatId = state.dmChatId
 
-        dispatchEvent(Event.PaymentStarted(person.userId))
-        dispatchEvent(Event.PaymentProgress(loading = true))
+        val recipient = person.userId
+        dispatchEvent(Event.PaymentStarted(recipient))
+        dispatchEvent(Event.PaymentProgress(recipient, loading = true))
         viewModelScope.launch {
             startChattingPayer.pay(
-                recipient = person.userId,
+                recipient = recipient,
                 fee = fee,
                 origin = state.origin,
-                onAddMoney = { dispatchEvent(Event.PresentDepositOptions) },
+                onAddMoney = { if (isShowing(recipient)) dispatchEvent(Event.PresentDepositOptions) },
             ).onSuccess { paidChatId ->
-                dispatchEvent(Event.PaymentProgress(success = true))
+                dispatchEvent(Event.PaymentProgress(recipient, success = true))
                 delay(SUCCESS_HOLD)
                 val chatId = paidChatId ?: knownChatId
                 if (chatId == null) {
-                    dispatchEvent(Event.PaymentFinished)
-                    dispatchEvent(Event.DismissPaymentSheet)
+                    dispatchEvent(Event.PaymentFinished(recipient))
                     return@onSuccess
                 }
                 // The server creates the DM from the payment, so its members arrive a moment
@@ -459,14 +478,12 @@ internal class ChatProfileViewModel @Inject constructor(
                 val arrived = withTimeoutOrNull(MEMBERS_TIMEOUT) {
                     chatCoordinator.observeMembers(chatId).first { it.isNotEmpty() }
                 }
-                dispatchEvent(Event.PaymentFinished)
-                dispatchEvent(Event.DismissPaymentSheet)
+                dispatchEvent(Event.PaymentFinished(recipient))
                 // Not if the screen has moved on to someone else in the meantime.
-                val stillHere = (stateFlow.value.participant as? ChatParticipant.TipUser)?.userId == person.userId
-                if (arrived != null && stillHere) dispatchEvent(Event.OpenChat(chatId))
+                if (arrived != null && isShowing(recipient)) dispatchEvent(Event.OpenChat(chatId))
             }.onFailure { cause ->
-                dispatchEvent(Event.PaymentFailed(person.userId))
-                dispatchEvent(Event.PaymentProgress())
+                dispatchEvent(Event.PaymentFailed(recipient))
+                dispatchEvent(Event.PaymentProgress(recipient))
                 // A blocked payment has said why already.
                 if (cause !is StartChattingPayer.PaymentBlocked) {
                     BottomBarManager.showError(
@@ -507,7 +524,9 @@ internal class ChatProfileViewModel @Inject constructor(
                         viewerState = event.viewerState,
                     )
                 }
-                is Event.FeeLoaded -> { state -> state.copy(fee = event.fee) }
+                is Event.FeeLoaded -> { state ->
+                    if (state.shows(event.recipient)) state.copy(fee = event.fee) else state
+                }
                 is Event.TokenUpdated -> { state -> state.copy(token = event.token) }
                 is Event.PaymentStarted -> { state ->
                     state.copy(
@@ -515,14 +534,20 @@ internal class ChatProfileViewModel @Inject constructor(
                         paymentInProgress = true,
                     )
                 }
+                // Whoever is on screen, the failed person may be paid again; only their own
+                // payment's lock is released.
                 is Event.PaymentFailed -> { state ->
                     state.copy(
                         paidRecipients = state.paidRecipients.toMutableSet().apply { remove(event.recipient) },
-                        paymentInProgress = false,
+                        paymentInProgress = if (state.shows(event.recipient)) false else state.paymentInProgress,
                     )
                 }
                 Event.ShowPaymentSheet -> { state ->
                     if (state.paymentInProgress) state
+                    else state.copy(paymentSheetVisible = true, sendProgress = LoadingSuccessState())
+                }
+                is Event.PaymentSheetOffered -> { state ->
+                    if (state.paymentInProgress || !state.shows(event.recipient)) state
                     else state.copy(paymentSheetVisible = true, sendProgress = LoadingSuccessState())
                 }
                 // Not while a payment is out: the sheet is the only place its progress shows.
@@ -530,9 +555,17 @@ internal class ChatProfileViewModel @Inject constructor(
                     if (state.paymentInProgress) state
                     else state.copy(paymentSheetVisible = false, sendProgress = LoadingSuccessState())
                 }
-                Event.PaymentFinished -> { state -> state.copy(paymentInProgress = false) }
+                is Event.PaymentFinished -> { state ->
+                    if (!state.shows(event.recipient)) state
+                    else state.copy(
+                        paymentInProgress = false,
+                        paymentSheetVisible = false,
+                        sendProgress = LoadingSuccessState(),
+                    )
+                }
                 is Event.PaymentProgress -> { state ->
-                    state.copy(sendProgress = LoadingSuccessState(event.loading, event.success))
+                    if (!state.shows(event.recipient)) state
+                    else state.copy(sendProgress = LoadingSuccessState(event.loading, event.success))
                 }
                 is Event.BlockProcessing -> { state ->
                     val current = state.processingState
@@ -557,6 +590,9 @@ internal class ChatProfileViewModel @Inject constructor(
         }
     }
 }
+
+private fun ChatProfileViewModel.State.shows(recipient: ID): Boolean =
+    (participant as? ChatParticipant.TipUser)?.userId == recipient
 
 /**
  * Another person resets everything that was the last one's; the same person again keeps what is

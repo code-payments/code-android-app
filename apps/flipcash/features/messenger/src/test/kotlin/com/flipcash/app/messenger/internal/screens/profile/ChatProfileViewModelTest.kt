@@ -50,6 +50,7 @@ import kotlin.test.assertFalse
 import com.getcode.opencode.model.financial.CurrencyCode
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CompletableDeferred
 import kotlin.time.Instant
 
 /** A person's profile, DM state and actions. */
@@ -538,6 +539,112 @@ class ChatProfileViewModelTest {
         model.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting)
         assertEquals(1, com.getcode.manager.BottomBarManager.messages.value.size)
         com.getcode.manager.BottomBarManager.clear()
+    }
+
+    // A flow-shared view model can move to another person while a tap is still resolving.
+
+    private fun openOther(model: ChatProfileViewModel) = model.dispatchEvent(
+        ChatProfileViewModel.Event.OnParticipantSet(
+            participant(serverJoin, displayName = "Bob", id = otherId),
+            isFullProfile = true,
+        ),
+    )
+
+    @Test
+    fun `a gate that clears after moving to someone else opens nothing for them`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        val gate = CompletableDeferred<Unit>()
+        coEvery { payer.mayProceed(any(), any(), any()) } coAnswers {
+            gate.await()
+            firstArg<() -> Unit>().invoke()
+            true
+        }
+        val model = viewModel()
+        openFull(model)
+        val seen = mutableListOf<ChatProfileViewModel.Event>()
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) { model.eventFlow.toList(seen) }
+
+        model.dispatchEvent(ChatProfileViewModel.Event.PinnedActionTapped)
+        openOther(model)
+        gate.complete(Unit)
+
+        assertFalse(model.stateFlow.value.paymentSheetVisible)
+        assertTrue(seen.none { it is ChatProfileViewModel.Event.PresentDepositOptions })
+        coVerify(exactly = 0) { payer.depositRoute() }
+        job.cancel()
+    }
+
+    @Test
+    fun `a payment that lands after moving to someone else leaves their sheet alone`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        val paid = CompletableDeferred<Unit>()
+        coEvery { payer.pay(any(), any(), any(), any()) } coAnswers {
+            paid.await()
+            Result.success(dmChatId)
+        }
+        val model = viewModel()
+        openFull(model)
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting)
+
+        openOther(model)
+        model.dispatchEvent(ChatProfileViewModel.Event.ShowPaymentSheet)
+        paid.complete(Unit)
+        advanceTimeBy(11_000)
+
+        val state = model.stateFlow.value
+        assertTrue(state.paymentSheetVisible)
+        assertTrue(state.sendProgress.isIdle)
+        assertTrue(state.pinnedAction is ProfilePinnedAction.StartChatting)
+        coVerify(exactly = 1) { payer.pay(theirId, any(), any(), any()) }
+    }
+
+    @Test
+    fun `a failed payment for the last person does not unlock the next person's payment`() = runTest {
+        fee.value = Fiat(1, CurrencyCode.USD)
+        val firstFails = CompletableDeferred<Unit>()
+        val secondLands = CompletableDeferred<Unit>()
+        coEvery { payer.pay(any(), any(), any(), any()) } coAnswers {
+            if (firstArg<List<Byte>>() == theirId) {
+                firstFails.await()
+                Result.failure(Exception("nope"))
+            } else {
+                secondLands.await()
+                Result.success(dmChatId)
+            }
+        }
+        val model = viewModel()
+        openFull(model)
+        com.getcode.manager.BottomBarManager.clear()
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting)
+
+        openOther(model)
+        model.dispatchEvent(ChatProfileViewModel.Event.ShowPaymentSheet)
+        model.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting)
+        firstFails.complete(Unit)
+        model.dispatchEvent(ChatProfileViewModel.Event.DismissPaymentSheet)
+
+        val state = model.stateFlow.value
+        assertTrue(state.paymentInProgress)
+        assertTrue(state.paymentSheetVisible)
+        assertTrue(state.sendProgress.loading)
+        // The failed one may be tried again once its profile is back.
+        assertFalse(theirId in state.paidRecipients)
+        assertTrue(otherId in state.paidRecipients)
+        secondLands.complete(Unit)
+        advanceTimeBy(11_000)
+        com.getcode.manager.BottomBarManager.clear()
+    }
+
+    @Test
+    fun `a fee that arrives for the person who was left does not price the next`() {
+        val bob = participant(serverJoin, displayName = "Bob", id = otherId)
+        val state = ChatProfileViewModel.State(participant = bob, profileSettled = true)
+
+        val stale = reduce(state, ChatProfileViewModel.Event.FeeLoaded(Fiat(5, CurrencyCode.USD), theirId))
+        val current = reduce(state, ChatProfileViewModel.Event.FeeLoaded(Fiat(1, CurrencyCode.USD), otherId))
+
+        assertNull(stale.fee)
+        assertEquals(Fiat(1, CurrencyCode.USD), current.fee)
     }
 
     // The reducer, for the flow-shared view model that is reused across people.

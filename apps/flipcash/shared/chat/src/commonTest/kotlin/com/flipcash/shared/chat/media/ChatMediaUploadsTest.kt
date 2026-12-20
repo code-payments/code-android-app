@@ -302,6 +302,77 @@ class ChatMediaUploadsTest {
     }
 
     @Test
+    fun `a chip that must be sealed uploads nothing while the chat has no sealer`() = runTest {
+        stores { _, _ -> Result.success(blobId) }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri, requireSealing = true)
+        runCurrent()
+
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current(id)).retryable)
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { encoder.encode(any(), any()) }
+
+        sealer = BlobSealer(chatId) { _, plain -> plain + 0 }
+        uploads.retry(id)
+        runCurrent()
+
+        assertEquals(chatId, assertIs<ChatMediaUploadState.Uploaded>(uploads.current(id)).photo.sealedFor)
+    }
+
+    @Test
+    fun `a chip that was sealed is not retried plain after the chat stops sealing`() = runTest {
+        sealer = BlobSealer(chatId) { _, plain -> plain + 0 }
+        val sealings = ArrayList<com.flipcash.app.blob.ChatMediaSealing?>()
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+            sealings += secondArg<com.flipcash.app.blob.ChatMediaSealing?>()
+            Result.failure(IOException("offline"))
+        }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        runCurrent()
+        assertIs<ChatMediaUploadState.Failed>(uploads.current(id))
+
+        sealer = null
+        uploads.retry(id)
+        runCurrent()
+
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current(id)).retryable)
+        assertTrue(sealings.isNotEmpty())
+        assertTrue(sealings.all { it != null })
+    }
+
+    @Test
+    fun `a restored chip that must be sealed is not retried plain`() = runTest {
+        stores { _, _ -> Result.success(blobId) }
+        File(root, "pending-media").mkdirs()
+        File(root, "pending-media/old.jpg").writeBytes(jpeg)
+        val uploads = uploads()
+        uploads.restore("old", chatId, "old.jpg", 100, 50, null, stored = null, requireSealing = true)
+
+        uploads.retry("old")
+        runCurrent()
+
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current("old")).retryable)
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a chip in a plain chat still uploads plain`() = runTest {
+        var sealed: Boolean? = null
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+            sealed = secondArg<com.flipcash.app.blob.ChatMediaSealing?>() != null
+            Result.success(blobId)
+        }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        runCurrent()
+
+        assertEquals(false, sealed)
+        assertNull(assertIs<ChatMediaUploadState.Uploaded>(uploads.current(id)).photo.sealedFor)
+        assertFalse(uploads.mustSeal(id))
+    }
+
+    @Test
     fun `removing a chip cancels the upload and deletes its file`() = runTest {
         stores { onAttempt, _ ->
             onAttempt?.invoke()

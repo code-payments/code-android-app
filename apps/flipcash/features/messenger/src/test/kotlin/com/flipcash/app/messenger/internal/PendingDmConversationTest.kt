@@ -41,6 +41,7 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
+import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -163,18 +164,19 @@ class PendingDmConversationTest {
         BottomBarManager.clear()
     }
 
-    private fun trayViewModel(withProof: Boolean = true): ChatViewModel {
+    private fun trayViewModel(withProof: Boolean = true, withReserve: Boolean = true): ChatViewModel {
         every { chatCoordinator.observeMetadata(roster) } returns flowOf(ChatMembership(group, isMember = true))
         every { chatCoordinator.observeMembers(created) } returns flowOf(members)
         every { chatCoordinator.observeMetadata(created) } returns flowOf(ChatMembership(dm, isMember = true))
-        every { uploads.stage(created, any<String>(), any()) } returns "upload"
+        every { uploads.stage(created, any<String>(), any(), any()) } returns "upload"
         coEvery { chatCoordinator.sendMedia(created, any(), any(), null) } returns Result.success(listOf("message"))
 
         val exchange = mockk<Exchange>(relaxed = true) { every { preferredRate } returns Rate.oneToOne }
         val tokens = mockk<TokenCoordinator>(relaxed = true) {
             every { balanceForToken(any<Token>()) } returns Fiat(10.0)
         }
-        val price = VerifiedFiat(LocalFiat(amount, amount), if (withProof) mockk<VerifiedState>() else null)
+        val proof = mockk<VerifiedState> { every { reserveSupplyFromBonding } returns if (withReserve) 1L else null }
+        val price = VerifiedFiat(LocalFiat(amount, amount), if (withProof) proof else null)
         val calculator = mockk<VerifiedFiatCalculator>(relaxed = true) {
             coEvery { compute(any(), any(), any(), any(), any()) } returns Result.success(price)
         }
@@ -260,6 +262,48 @@ class PendingDmConversationTest {
     }
 
     @Test
+    fun `a launchpad price without a signed reserve cannot start a chat`() = runTest {
+        val vm = trayViewModel(withReserve = false)
+        vm.dispatchEvent(confirm)
+
+        assertEquals(1, BottomBarManager.messages.value.size)
+        assertTrue(vm.stateFlow.value.sendProgress.isIdle)
+        assertTrue(vm.stateFlow.value.pending!!.takesFirstContent)
+        coVerify(exactly = 0) { chatCoordinator.create(any(), any()) }
+        assertNoTransfer()
+    }
+
+    @Test
+    fun `a USDF price needs no reserve to start a chat`() = runTest {
+        every { token.address } returns Mint.usdf
+        val vm = trayViewModel(withReserve = false)
+        vm.dispatchEvent(confirm)
+
+        coVerify(exactly = 1) { chatCoordinator.create(StartChatParameters.Dm(recipient, roster), any()) }
+        coVerify(exactly = 1) { transactions.directTransfer(any(), token, any(), destination, any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a lost transfer response opens the chat without a failure prompt`() = runTest {
+        val vm = trayViewModel()
+        coEvery { resolver.resolve(userId = recipient) } returns
+            Result.failure(IllegalStateException("offline")) andThen Result.success(destination)
+
+        // Stopped before the transfer: the viewer is told and stays in the composer.
+        vm.dispatchEvent(confirm)
+        assertEquals(1, BottomBarManager.messages.value.size)
+        assertTrue(vm.stateFlow.value.pending!!.takesFirstContent)
+        assertEquals("Hey", vm.stateFlow.value.chatInputState.text.toString())
+        BottomBarManager.clear()
+
+        // The transfer was tried and may have landed: the DM opens with no prompt to send again.
+        vm.dispatchEvent(confirm)
+        coVerify(exactly = 1) { transactions.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) }
+        assertEquals(created, vm.stateFlow.value.pending?.startedChatId)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    @Test
     fun `a local block during the roster lookup stops StartChat`() = runTest {
         val read = CompletableDeferred<List<ChatMember>>()
         coEvery { rosters.load(roster) } coAnswers { Result.success(read.await()) }
@@ -294,6 +338,28 @@ class PendingDmConversationTest {
         val pending = assertNotNull(vm.stateFlow.value.pending)
         assertTrue(pending.takesFirstContent)
         assertNull(pending.startedChatId)
+    }
+
+    @Test
+    fun `a block after the screen is gone still prevents the first transfer`() = runTest {
+        val vm = trayViewModel()
+        val store = ViewModelStore()
+        store.put("pending", vm)
+        val read = CompletableDeferred<List<ChatMember>>()
+        coEvery { resolver.resolve(userId = recipient) } coAnswers {
+            coEvery { rosters.load(roster) } coAnswers { Result.success(read.await()) }
+            Result.success(destination)
+        }
+        vm.dispatchEvent(confirm)
+        coVerifyOrder {
+            resolver.resolve(userId = recipient)
+            rosters.load(roster)
+        }
+        store.clear()
+        blocked.value = true
+        read.complete(members)
+
+        assertNoTransfer()
     }
 
     @Test
@@ -366,12 +432,14 @@ class PendingDmConversationTest {
         every { chatCoordinator.observeMetadata(created) } returns flowOf(plaintext)
         vm.dispatchEvent(Event.SendMessage)
         verify { chatCoordinator.observeMetadata(created) }
-        verify(exactly = 0) { uploads.stage(any(), any<String>(), any()) }
+        verify(exactly = 0) { uploads.stage(any(), any<String>(), any(), any()) }
         assertTrue(vm.stateFlow.value.pending!!.failed)
 
         every { chatCoordinator.observeMetadata(created) } returns flowOf(ChatMembership(dm, isMember = true))
         vm.dispatchEvent(Event.SendMessage)
         coVerify(exactly = 1) { chatCoordinator.create(any(), any()) }
+        // The photo must stay sealed for the new DM through every upload attempt.
+        verify(exactly = 1) { uploads.stage(created, any<String>(), any(), true) }
         coVerify(exactly = 1) { chatCoordinator.sendMedia(created, listOf("upload"), "Hey", null) }
     }
 
@@ -422,19 +490,27 @@ class PendingDmConversationTest {
         every { userManager.accountId } returns List<Byte>(32) { 7 }
     }
 
-    private fun deniedDuringMetadataRead(change: () -> Unit) = runTest {
+    @Test
+    fun `a block after the screen is gone prevents staging the first photo`() =
+        deniedDuringMetadataRead(teardown = true) { blocked.value = true }
+
+    private fun deniedDuringMetadataRead(teardown: Boolean = false, change: () -> Unit) = runTest {
         val vm = trayViewModel()
+        val store = ViewModelStore()
+        store.put("pending", vm)
         val metadata = MutableSharedFlow<ChatMembership>()
         every { chatCoordinator.observeMetadata(created) } returns metadata
         vm.attachPhoto()
         vm.dispatchEvent(Event.SendMessage)
         assertEquals(1, metadata.subscriptionCount.value)
+        if (teardown) store.clear()
         change()
         metadata.emit(ChatMembership(dm, isMember = true))
 
-        verify(exactly = 0) { uploads.stage(any(), any<String>(), any()) }
+        verify(exactly = 0) { uploads.stage(any(), any<String>(), any(), any()) }
         coVerify(exactly = 0) { chatCoordinator.sendMedia(any(), any(), any(), any()) }
-        assertTrue(vm.stateFlow.value.pending!!.failed)
+        // A torn-down screen has no state left to show the failure in.
+        if (!teardown) assertTrue(vm.stateFlow.value.pending!!.failed)
     }
 
     @Test
