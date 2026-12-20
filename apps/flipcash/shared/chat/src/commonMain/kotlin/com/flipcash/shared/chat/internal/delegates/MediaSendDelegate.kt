@@ -19,11 +19,13 @@ import com.flipcash.services.models.chat.MediaItemRendition
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.chat.internal.DmPhotoRefused
 import com.flipcash.shared.chat.internal.OutgoingEncryption
 import com.flipcash.shared.chat.media.ChatMediaSending
 import com.flipcash.shared.chat.media.ChatMediaSendPlan
 import com.flipcash.shared.chat.media.ChatMediaUploadState
 import com.flipcash.shared.chat.media.ChatMediaUploads
+import com.flipcash.shared.chat.media.DmPhotoBinding
 import com.flipcash.shared.chat.media.MediaSendProgress
 import com.flipcash.shared.chat.media.UploadedPhoto
 import com.flipcash.shared.chat.media.toMediaItem
@@ -150,8 +152,21 @@ class MediaSendDelegate internal constructor(
         if (chipIds.distinct().size != chipIds.size || chipIds.any { !uploads.has(it) }) {
             return Result.failure(IllegalArgumentException("Unknown or repeated photo"))
         }
+        // A pending DM's photo goes only into the chat it was bound to at staging.
+        if (chipIds.any { chip -> uploads.binding(chip)?.let { it.chatId != chatId } == true }) {
+            return Result.failure(DmPhotoRefused("A photo was staged for another DM"))
+        }
+        // Before a bound photo is queued, its pair must still clear for the account that staged it.
+        val bindings = chipIds.mapNotNull { uploads.binding(it) }.distinct()
+        for (binding in bindings) {
+            outgoing.dmPhotoCleared(binding).onFailure { return Result.failure(it) }
+        }
         val senderId = userManager.accountId
             ?: return Result.failure(IllegalStateException("Cannot send a photo without an account"))
+        // Nothing suspends between this and the insert, so the row lands under the binding's owner.
+        if (bindings.any { it.owner != senderId }) {
+            return Result.failure(DmPhotoRefused("The account changed before the photo was queued"))
+        }
 
         val createdAt = now()
         val queued = plan.filterIsInstance<ChatMediaSendPlan.Message.Media>().map { message ->
@@ -183,6 +198,11 @@ class MediaSendDelegate internal constructor(
                     blurhash = null,
                     sizeBytes = null,
                     createdAt = createdAt,
+                    // A pending DM's first photo keeps who it is for, so a retry or a restart checks
+                    // the same pair before it uploads or posts.
+                    dmOwnerHex = uploads.binding(q.message.chip)?.owner?.hexEncodedString(),
+                    dmRecipientHex = uploads.binding(q.message.chip)?.recipient?.hexEncodedString(),
+                    dmRosterProofHex = uploads.binding(q.message.chip)?.rosterProof?.let { hex(it.bytes) },
                 )
             },
         )
@@ -371,6 +391,18 @@ class MediaSendDelegate internal constructor(
         val hex = record.clientIdHex
         stages.update { it + (hex to Stage.Sending) }
 
+        // A pending DM's first photo is checked against its binding before it is sealed into a
+        // message and again with nothing waiting before the send: the account, the pair, a block
+        // or the roster can change while it uploaded, and after a restart or a retry.
+        val dm = dmBinding(record)
+        if (dm != null) {
+            dmCleared(dm, chatId, photo).onFailure { cause ->
+                trace(tag = TAG, message = "Pending DM photo refused in $chatId", type = TraceType.Error, error = cause)
+                fail(chatId, clientMessageId, hex, retryable = true, discard = null)
+                return
+            }
+        }
+
         val content = sentContent(record, photo)
         val prepared = outgoing.prepare(chatId, content, blobSealedFor = photo.sealedFor).getOrElse { cause ->
             trace(tag = TAG, message = "Couldn't prepare photo in $chatId", type = TraceType.Error, error = cause)
@@ -378,6 +410,13 @@ class MediaSendDelegate internal constructor(
             return
         }
 
+        if (dm != null) {
+            dmCleared(dm, chatId, photo).onFailure { cause ->
+                trace(tag = TAG, message = "Pending DM photo refused in $chatId", type = TraceType.Error, error = cause)
+                fail(chatId, clientMessageId, hex, retryable = true, discard = null)
+                return
+            }
+        }
         messagingController.sendMessage(chatId, prepared.wire, clientMessageId)
             .map(prepared::echo)
             .onSuccess { serverMessage ->
@@ -404,6 +443,33 @@ class MediaSendDelegate internal constructor(
                 fail(chatId, clientMessageId, hex, retryable = !terminal, discard = record.takeIf { terminal }, denied = denied)
                 if (denied) messaging.rereadAfterDenied(chatId)
             }
+    }
+
+    /**
+     * Whether a first-DM photo bound by [dm] may be posted into [chatId]: the binding names that
+     * chat, a photo that must be sealed was sealed for it, and the binding still holds.
+     */
+    private suspend fun dmCleared(dm: DmPhotoBinding, chatId: ChatId, photo: UploadedPhoto): Result<Unit> {
+        if (dm.chatId != chatId) return Result.failure(DmPhotoRefused("Bound to another DM"))
+        if (dm.mustSeal && photo.sealedFor != dm.chatId) return Result.failure(DmPhotoRefused("Not sealed for the DM"))
+        return outgoing.dmPhotoCleared(dm)
+    }
+
+    /**
+     * The binding [record] was queued with, or null for an ordinary photo. A row with only part of
+     * one keeps an empty id in the missing place, which no account or member matches, so it is
+     * refused rather than sent unbound.
+     */
+    private fun dmBinding(record: PendingMediaRecord): DmPhotoBinding? {
+        if (record.dmOwnerHex == null && record.dmRecipientHex == null) return null
+        return DmPhotoBinding(
+            owner = record.dmOwnerHex?.let { unhex(it).toList() }.orEmpty(),
+            recipient = record.dmRecipientHex?.let { unhex(it).toList() }.orEmpty(),
+            chatId = mapper.chatIdFromHex(record.chatIdHex),
+            // Before storage this marks a photo that must be sealed; after, that it was sealed.
+            mustSeal = record.sealedForHex != null,
+            rosterProof = record.dmRosterProofHex?.let { ChatId(unhex(it)) },
+        )
     }
 
     /** Drops the queue entry of a sent photo, keeping its image cached under the stored blob. */
@@ -479,6 +545,7 @@ class MediaSendDelegate internal constructor(
             height = record.height,
             blurhash = record.blurhash,
             requireSealing = record.sealedForHex != null,
+            dm = dmBinding(record),
             stored = record.storedBlobIdHex?.let { blob ->
                 UploadedPhoto(
                     blobId = BlobId(unhex(blob)),

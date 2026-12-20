@@ -10,4 +10,5 @@ fun ChatMediaUploads.stage(
     uri: Uri,
     ready: Deferred<Boolean>? = null,
     requireSealing: Boolean = false,
-): String = stage(chatId, uri.toString(), ready, requireSealing)
+    dm: DmPhotoBinding? = null,
+): String = stage(chatId, uri.toString(), ready, requireSealing, dm)

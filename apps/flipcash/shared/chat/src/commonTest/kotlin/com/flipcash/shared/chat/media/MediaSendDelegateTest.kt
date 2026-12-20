@@ -25,6 +25,8 @@ import com.flipcash.services.models.chat.ClientMessageId
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.RejectionReason
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.chat.internal.DmPhotoRefused
+import com.flipcash.shared.chat.internal.Outgoing
 import com.flipcash.shared.chat.internal.OutgoingEncryption
 import com.flipcash.shared.chat.internal.delegates.MediaSendDelegate
 import com.flipcash.shared.chat.internal.delegates.MessagingDelegate
@@ -120,7 +122,7 @@ class MediaSendDelegateTest {
         timestamp = Instant.fromEpochMilliseconds(1_000), unreadSeq = 0,
     )
 
-    private fun TestScope.delegate(): Pair<MediaSendDelegate, ChatMediaUploads> {
+    private fun TestScope.delegate(outgoing: OutgoingEncryption = OutgoingEncryption.None): Pair<MediaSendDelegate, ChatMediaUploads> {
         every { blobs.policy } returns MutableStateFlow(
             UploadPolicy("v1", 1.hours, listOf(MimeTypeConstraints("image/jpeg", 1_000_000, null)), EncryptedConstraints(1_000_000, null)),
         )
@@ -135,14 +137,14 @@ class MediaSendDelegateTest {
         coEvery { blobs.awaitChatMediaReady(any()) } coAnswers { ready(firstArg()) }
         val uploads = ChatMediaUploads(
             directory = { File(root, "pending-media") },
-            encoder = encoder, blobs = blobs, outgoing = OutgoingEncryption.None,
+            encoder = encoder, blobs = blobs, outgoing = outgoing,
             sourceSize = { 4000 to 3000 }, blurhashOf = { null }, photos = { error("tests stage photos directly") },
             scope = backgroundScope, newId = { "chip${next++}" },
         )
         val delegate = MediaSendDelegate(
             messaging = messaging, messagingController = controller, messageDataSource = messageDataSource,
             metadataDataSource = mockk<ChatMetadataDataSource>(relaxed = true), pendingMedia = pendingMedia,
-            uploads = uploads, outgoing = OutgoingEncryption.None, userManager = userManager,
+            uploads = uploads, outgoing = outgoing, userManager = userManager,
             scope = backgroundScope, now = { 1_000 },
         )
         return delegate to uploads
@@ -550,6 +552,182 @@ class MediaSendDelegateTest {
         delegate.reconcilePendingMedia()
         runCurrent()
         assertTrue(records.isEmpty())
+    }
+
+    // endregion
+
+    // region first-DM photo binding
+
+    private val recipient = listOf<Byte>(8, 8)
+    private val group = ChatId(byteArrayOf(6, 6))
+    private val binding = DmPhotoBinding(self, recipient, chatId, mustSeal = false, rosterProof = group)
+
+    /** Whether the binding holds, as the real guard would answer; every binding it is asked about. */
+    private var cleared = true
+    private val asked = ArrayList<DmPhotoBinding>()
+    private var beforeSend: () -> Unit = {}
+    /** Checks past this many are refused, for a binding that stops holding after a given step. */
+    private var refuseAfter = Int.MAX_VALUE
+    /** Runs inside each check, for a change that lands while it reads. */
+    private var duringCheck: () -> Unit = {}
+    private val guard = object : OutgoingEncryption by OutgoingEncryption.None {
+        override suspend fun dmPhotoSealer(binding: DmPhotoBinding) =
+            if (cleared) Result.success(null) else Result.failure(DmPhotoRefused("refused"))
+
+        override suspend fun dmPhotoCleared(binding: DmPhotoBinding): Result<Unit> {
+            asked += binding
+            duringCheck()
+            val holds = cleared && asked.size <= refuseAfter
+            return if (holds) Result.success(Unit) else Result.failure(DmPhotoRefused("refused"))
+        }
+
+        override suspend fun prepare(
+            chatId: ChatId,
+            content: List<MessageContent>,
+            wasEncrypted: Boolean,
+            blobSealedFor: ChatId?,
+        ): Result<Outgoing> {
+            beforeSend()
+            return OutgoingEncryption.None.prepare(chatId, content, wasEncrypted, blobSealedFor)
+        }
+    }
+
+    private fun dmRecord(hex: String, stored: String?) =
+        record(hex, stored).copy(dmOwnerHex = "0707", dmRecipientHex = "0808", dmRosterProofHex = "0606")
+
+    @Test
+    fun `a first-DM photo is queued with its binding and posted while it holds`() = runTest {
+        val (delegate, uploads) = delegate(guard)
+        val chip = uploads.stage(chatId, FakePhoto("a"), dm = binding)
+        runCurrent()
+
+        val ids = delegate.sendMedia(chatId, listOf(chip), "", null).getOrThrow()
+        runCurrent()
+
+        assertEquals(ids, sent.map { hex(it.first) })
+        // Read back from the row it was queued under, the binding is the one it was staged with.
+        assertEquals(binding, asked.last())
+    }
+
+    @Test
+    fun `a first-DM photo whose binding no longer holds at the post is not sent`() = runTest {
+        val (delegate, uploads) = delegate(guard)
+        val chip = uploads.stage(chatId, FakePhoto("a"), dm = binding)
+        runCurrent()
+        // It holds when queued and stops holding before the post.
+        refuseAfter = asked.size + 1
+
+        val ids = delegate.sendMedia(chatId, listOf(chip), "", null).getOrThrow()
+        runCurrent()
+
+        assertEquals(0, sent.size)
+        assertEquals(MediaSendProgress.Failed(true), delegate.progressOf(ids.single()))
+        assertTrue(records.containsKey(ids.single()))
+    }
+
+    @Test
+    fun `a binding that stops holding between prepare and send is not sent`() = runTest {
+        val (delegate, uploads) = delegate(guard)
+        val chip = uploads.stage(chatId, FakePhoto("a"), dm = binding)
+        runCurrent()
+        // The account switches while the content is being sealed into a message.
+        beforeSend = { cleared = false }
+
+        val ids = delegate.sendMedia(chatId, listOf(chip), "", null).getOrThrow()
+        runCurrent()
+
+        assertEquals(0, sent.size)
+        assertEquals(MediaSendProgress.Failed(true), delegate.progressOf(ids.single()))
+    }
+
+    @Test
+    fun `a first-DM photo whose binding fails when queued writes no row`() = runTest {
+        val (delegate, uploads) = delegate(guard)
+        val chip = uploads.stage(chatId, FakePhoto("a"), dm = binding)
+        runCurrent()
+        cleared = false
+
+        assertIs<DmPhotoRefused>(delegate.sendMedia(chatId, listOf(chip), "", null).exceptionOrNull())
+        runCurrent()
+        assertTrue(records.isEmpty())
+        assertEquals(0, sent.size)
+    }
+
+    @Test
+    fun `an account switch during the queue check writes no row for the new account`() = runTest {
+        val (delegate, uploads) = delegate(guard)
+        val chip = uploads.stage(chatId, FakePhoto("a"), dm = binding)
+        runCurrent()
+        // The check passes for the account it began under, which is gone by the time it returns.
+        duringCheck = { every { userManager.accountId } returns listOf<Byte>(9, 9) }
+
+        assertIs<DmPhotoRefused>(delegate.sendMedia(chatId, listOf(chip), "", null).exceptionOrNull())
+        runCurrent()
+        assertTrue(records.isEmpty())
+        assertEquals(0, sent.size)
+    }
+
+    @Test
+    fun `a photo bound to another DM is refused before anything is queued`() = runTest {
+        val (delegate, uploads) = delegate(guard)
+        val chip = uploads.stage(chatId, FakePhoto("a"), dm = binding.copy(chatId = ChatId(byteArrayOf(2, 2))))
+        runCurrent()
+
+        assertIs<DmPhotoRefused>(delegate.sendMedia(chatId, listOf(chip), "", null).exceptionOrNull())
+        assertTrue(records.isEmpty())
+        assertEquals(0, sent.size)
+    }
+
+    @Test
+    fun `a stored first-DM photo resumed after a restart is checked before it posts`() = runTest {
+        val (delegate, _) = delegate(guard)
+        File(root, "pending-media").mkdirs()
+        records["aa"] = dmRecord("aa", stored = "0909")
+        cleared = false
+
+        delegate.reconcilePendingMedia()
+        runCurrent()
+
+        assertEquals(0, sent.size)
+        assertEquals(MediaSendProgress.Failed(true), delegate.progressOf("aa"))
+        assertEquals(binding, asked.single())
+
+        // A manual retry once it holds again posts it.
+        cleared = true
+        delegate.retryMedia(chatId, "aa").getOrThrow()
+        runCurrent()
+        assertEquals(listOf("aa"), sent.map { hex(it.first) })
+    }
+
+    @Test
+    fun `an unstored first-DM photo retried after a restart is not uploaded while its binding fails`() = runTest {
+        val (delegate, _) = delegate(guard)
+        File(root, "pending-media").mkdirs()
+        File(root, "pending-media/old.jpg").writeBytes("a".toByteArray())
+        records["aa"] = dmRecord("aa", stored = null)
+        cleared = false
+
+        delegate.reconcilePendingMedia()
+        delegate.retryMedia(chatId, "aa")
+        runCurrent()
+
+        assertEquals(0, sent.size)
+        assertEquals(MediaSendProgress.Failed(true), delegate.progressOf("aa"))
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a row with only half a binding is checked with an empty id, not sent unbound`() = runTest {
+        val (delegate, _) = delegate(guard)
+        File(root, "pending-media").mkdirs()
+        records["aa"] = dmRecord("aa", stored = "0909").copy(dmRecipientHex = null)
+
+        delegate.reconcilePendingMedia()
+        runCurrent()
+
+        // Both checks of the post see it; the real guard refuses an empty id.
+        assertEquals(2, asked.size)
+        assertTrue(asked.all { it.recipient.isEmpty() && it.owner == self })
     }
 
     // endregion

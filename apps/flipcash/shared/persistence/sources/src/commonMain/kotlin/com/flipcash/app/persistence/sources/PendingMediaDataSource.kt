@@ -22,6 +22,10 @@ data class PendingMediaRecord(
     val blurhash: String?,
     val sizeBytes: Long?,
     val createdAt: Long,
+    /** A pending DM's first photo: its sender, recipient and roster proof. Null for any other photo. */
+    val dmOwnerHex: String? = null,
+    val dmRecipientHex: String? = null,
+    val dmRosterProofHex: String? = null,
 ) {
     val isStored: Boolean get() = storedBlobIdHex != null
 }
@@ -78,6 +82,9 @@ class PendingMediaDataSource @Inject constructor() {
         blurhash = blurhash,
         sizeBytes = sizeBytes,
         createdAt = createdAt,
+        dmOwnerHex = dmOwnerHex,
+        dmRecipientHex = dmRecipientHex,
+        dmRosterProofHex = dmRosterProofHex,
     )
 
     private fun PendingMediaEntity.toRecord() = PendingMediaRecord(
@@ -93,5 +100,8 @@ class PendingMediaDataSource @Inject constructor() {
         blurhash = blurhash,
         sizeBytes = sizeBytes,
         createdAt = createdAt,
+        dmOwnerHex = dmOwnerHex,
+        dmRecipientHex = dmRecipientHex,
+        dmRosterProofHex = dmRosterProofHex,
     )
 }

@@ -1,5 +1,7 @@
 package com.flipcash.shared.chat
 
+import com.flipcash.shared.chat.internal.ChatIdGenerator
+import com.flipcash.app.persistence.sources.BlockedUserDataSource
 import com.flipcash.app.persistence.entities.ChatMetadataEntity
 import com.flipcash.app.persistence.sources.ChatMemberDataSource
 import com.flipcash.app.persistence.sources.ChatMessageDataSource
@@ -86,6 +88,9 @@ class MessagingSendEncryptionTest {
 
     private val controller = mockk<ChatMessagingController>(relaxed = true)
     private val chatController = mockk<ChatController>(relaxed = true)
+    private val blockedUsers = mockk<BlockedUserDataSource> {
+        every { observeIsBlocked(any()) } returns flowOf(false)
+    }
     private val messages = mockk<ChatMessageDataSource>(relaxed = true)
     private val metadata = mockk<ChatMetadataDataSource>(relaxed = true)
     private val members = mockk<ChatMemberDataSource>(relaxed = true)
@@ -159,6 +164,9 @@ class MessagingSendEncryptionTest {
                 metadataDataSource = metadata,
                 memberDataSource = members,
                 groupCrypto = groupCrypto,
+                groupRosters = GroupRosters(chatController),
+                blockedUsers = blockedUsers,
+                chatIdGenerator = ChatIdGenerator(),
             ),
         )
     }
@@ -271,6 +279,9 @@ class MessagingSendEncryptionTest {
         metadataDataSource = metadata,
         memberDataSource = members,
         groupCrypto = groupCrypto,
+        groupRosters = GroupRosters(chatController),
+        blockedUsers = blockedUsers,
+        chatIdGenerator = ChatIdGenerator(),
     )
 
     @Test
@@ -730,6 +741,9 @@ class MessagingSendEncryptionTest {
             metadataDataSource = metadata,
             memberDataSource = members,
             groupCrypto = groupCrypto,
+            groupRosters = GroupRosters(chatController),
+            blockedUsers = blockedUsers,
+            chatIdGenerator = ChatIdGenerator(),
         )
         assertEquals(false, failingOutgoing.canSealDm(chatId))
 

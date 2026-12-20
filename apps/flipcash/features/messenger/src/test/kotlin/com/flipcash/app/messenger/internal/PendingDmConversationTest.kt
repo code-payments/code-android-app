@@ -28,6 +28,7 @@ import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatMembership
 import com.flipcash.shared.chat.GroupRosters
 import com.flipcash.shared.chat.media.ChatMediaUploadState
+import com.flipcash.shared.chat.media.DmPhotoBinding
 import com.flipcash.shared.payments.TipPaymentDelegate
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionController
@@ -168,7 +169,7 @@ class PendingDmConversationTest {
         every { chatCoordinator.observeMetadata(roster) } returns flowOf(ChatMembership(group, isMember = true))
         every { chatCoordinator.observeMembers(created) } returns flowOf(members)
         every { chatCoordinator.observeMetadata(created) } returns flowOf(ChatMembership(dm, isMember = true))
-        every { uploads.stage(created, any<String>(), any(), any()) } returns "upload"
+        every { uploads.stage(created, any<String>(), any(), any(), any()) } returns "upload"
         coEvery { chatCoordinator.sendMedia(created, any(), any(), null) } returns Result.success(listOf("message"))
 
         val exchange = mockk<Exchange>(relaxed = true) { every { preferredRate } returns Rate.oneToOne }
@@ -210,6 +211,9 @@ class PendingDmConversationTest {
     private fun assertNoTransfer() {
         coVerify(exactly = 0) { transactions.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
+
+    private fun binding(rosterProof: ChatId?) =
+        DmPhotoBinding(owner = viewer, recipient = recipient, chatId = created, mustSeal = true, rosterProof = rosterProof)
 
     private fun ChatViewModel.attachPhoto() {
         dispatchEvent(Event.StagePhotos(listOf(mockk<Uri>(relaxed = true))))
@@ -432,14 +436,14 @@ class PendingDmConversationTest {
         every { chatCoordinator.observeMetadata(created) } returns flowOf(plaintext)
         vm.dispatchEvent(Event.SendMessage)
         verify { chatCoordinator.observeMetadata(created) }
-        verify(exactly = 0) { uploads.stage(any(), any<String>(), any(), any()) }
+        verify(exactly = 0) { uploads.stage(any(), any<String>(), any(), any(), any()) }
         assertTrue(vm.stateFlow.value.pending!!.failed)
 
         every { chatCoordinator.observeMetadata(created) } returns flowOf(ChatMembership(dm, isMember = true))
         vm.dispatchEvent(Event.SendMessage)
         coVerify(exactly = 1) { chatCoordinator.create(any(), any()) }
         // The photo must stay sealed for the new DM through every upload attempt.
-        verify(exactly = 1) { uploads.stage(created, any<String>(), any(), true) }
+        verify(exactly = 1) { uploads.stage(created, any<String>(), any(), true, binding(rosterProof = roster)) }
         coVerify(exactly = 1) { chatCoordinator.sendMedia(created, listOf("upload"), "Hey", null) }
     }
 
@@ -453,7 +457,49 @@ class PendingDmConversationTest {
         vm.dispatchEvent(Event.SendMessage)
 
         coVerify(exactly = 0) { chatCoordinator.create(any(), any()) }
+        // An existing DM needs no group proof, so its binding carries none.
+        verify(exactly = 1) { uploads.stage(created, any<String>(), any(), true, binding(rosterProof = null)) }
         coVerify(exactly = 1) { chatCoordinator.sendMedia(created, listOf("upload"), "Hey", null) }
+    }
+
+    @Test
+    fun `a started DM binds its first photo to the viewer, the recipient, the chat and the roster proof`() = runTest {
+        val vm = trayViewModel()
+        vm.attachPhoto()
+        vm.dispatchEvent(Event.SendMessage)
+
+        verify(exactly = 1) { uploads.stage(created, any<String>(), any(), true, binding(rosterProof = roster)) }
+        coVerify(exactly = 1) { chatCoordinator.sendMedia(created, listOf("upload"), "Hey", null) }
+    }
+
+    @Test
+    fun `a DM with a third member gets no first photo`() = runTest {
+        val vm = trayViewModel()
+        val extra = members + ChatMember(List(32) { 6.toByte() }, UserProfile.Empty, emptyList())
+        every { chatCoordinator.observeMembers(created) } returns flowOf(extra)
+        every { chatCoordinator.observeMetadata(created) } returns
+            flowOf(ChatMembership(dm.copy(members = extra), isMember = true))
+        vm.attachPhoto()
+        vm.dispatchEvent(Event.SendMessage)
+
+        verify(exactly = 0) { uploads.stage(any(), any<String>(), any(), any(), any()) }
+        coVerify(exactly = 0) { chatCoordinator.sendMedia(any(), any(), any(), any()) }
+        assertTrue(vm.stateFlow.value.pending!!.failed)
+    }
+
+    @Test
+    fun `a canonical id that changes after the chat is accepted gets no first photo`() = runTest {
+        val vm = trayViewModel()
+        coEvery { chatCoordinator.getChatId(recipient) } returns Result.success(created)
+        // The chat is accepted as the pair's DM, then the canonical id reads differently by the time
+        // the photo is bound, as after an account switch.
+        coEvery { chatCoordinator.generateChatId(recipient) } returnsMany
+            listOf(Result.success(created), Result.success(ChatId(ByteArray(32) { 8 })))
+        vm.attachPhoto()
+        vm.dispatchEvent(Event.SendMessage)
+
+        verify(exactly = 0) { uploads.stage(any(), any<String>(), any(), any(), any()) }
+        coVerify(exactly = 0) { chatCoordinator.sendMedia(any(), any(), any(), any()) }
     }
 
     @Test
@@ -507,7 +553,7 @@ class PendingDmConversationTest {
         change()
         metadata.emit(ChatMembership(dm, isMember = true))
 
-        verify(exactly = 0) { uploads.stage(any(), any<String>(), any(), any()) }
+        verify(exactly = 0) { uploads.stage(any(), any<String>(), any(), any(), any()) }
         coVerify(exactly = 0) { chatCoordinator.sendMedia(any(), any(), any(), any()) }
         // A torn-down screen has no state left to show the failure in.
         if (!teardown) assertTrue(vm.stateFlow.value.pending!!.failed)

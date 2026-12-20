@@ -131,6 +131,7 @@ import com.flipcash.shared.chat.HostLobbies
 import com.flipcash.shared.chat.LobbyRequests
 import com.flipcash.shared.chat.media.ChatMediaUploadState
 import com.flipcash.shared.chat.media.ChatMediaUploads
+import com.flipcash.shared.chat.media.DmPhotoBinding
 import com.flipcash.shared.chat.media.stage
 import com.flipcash.shared.chat.media.MediaSendProgress
 import com.flipcash.shared.chat.ui.media.MAX_STAGED_PHOTOS
@@ -1908,23 +1909,36 @@ internal class ChatViewModel @AssistedInject constructor(
     }
 
     /**
-     * Whether staging photos into [chatId] is allowed before the chat's sealing policy is known:
-     * the stored chat has to be readable with both the viewer and the recipient in it, and a DM
-     * this screen just created has to be one the policy encrypts. The sealer fails closed on a chat
-     * it can't read; this keeps a chat with an empty or partial member list from reaching it.
+     * The binding the first photos of [dm] are staged with, or null when they may not go: [chatId]
+     * has to be the canonical DM with the recipient, its stored members exactly the viewer and the
+     * recipient, and a DM this screen just created has to be one the policy encrypts. The sealer
+     * fails closed on a chat it can't read; this keeps a chat with an empty, partial or larger
+     * member list from reaching it.
      *
-     * Null when the photos may not go; otherwise whether they must reach storage sealed. A DM the
-     * policy encrypts now stays sealed through every upload attempt, even if the policy turns
-     * plain before one runs.
+     * The binding fixes the owner, the recipient and the chat for every upload attempt and post,
+     * including retries and a restart. A DM the policy encrypts now stays sealed through all of
+     * them, even if the policy turns plain before one runs; a DM this screen created keeps needing
+     * the group's confirmed roster. A DM that already existed keeps the access it had.
      */
-    private suspend fun photoSealing(dm: AppRoute.Messaging.PendingDm, chatId: ChatId, created: Boolean): Boolean? {
+    private suspend fun photoBinding(
+        dm: AppRoute.Messaging.PendingDm,
+        chatId: ChatId,
+        created: Boolean,
+    ): DmPhotoBinding? {
         val owner = pendingOwner ?: return null
+        if (chatCoordinator.generateChatId(dm.recipient).getOrNull() != chatId) return null
         val metadata = chatCoordinator.observeMetadata(chatId).first()?.metadata ?: return null
-        val ids = metadata.members.map { it.userId }.toSet()
-        if (owner !in ids || dm.recipient !in ids) return null
+        val ids = metadata.members.map { it.userId }
+        if (ids.size != 2 || ids.toSet() != setOf(owner, dm.recipient)) return null
         val encrypts = e2eePolicy.shouldEncrypt(metadata)
         if (created && !encrypts) return null
-        return encrypts
+        return DmPhotoBinding(
+            owner = owner,
+            recipient = dm.recipient,
+            chatId = chatId,
+            mustSeal = encrypts,
+            rosterProof = dm.rosterProof.takeIf { created },
+        )
     }
 
     /**
@@ -2000,8 +2014,8 @@ internal class ChatViewModel @AssistedInject constructor(
         val readable = withTimeoutOrNull(PENDING_CHAT_READY_MS) {
             chatCoordinator.observeMembers(chatId).first { it.isNotEmpty() }
         } != null
-        val mustSeal = if (readable && firstContentClear(dm)) photoSealing(dm, chatId, start.created) else null
-        if (mustSeal == null) {
+        val binding = if (readable && firstContentClear(dm)) photoBinding(dm, chatId, start.created) else null
+        if (binding == null) {
             start.release(failed = true)
             return
         }
@@ -2021,7 +2035,7 @@ internal class ChatViewModel @AssistedInject constructor(
                 rollback()
                 return
             }
-            val id = mediaUploads.stage(chatId, photo.uri, photo.ready, requireSealing = mustSeal)
+            val id = mediaUploads.stage(chatId, photo.uri, photo.ready, requireSealing = binding.mustSeal, dm = binding)
             realIds += id
             sendCaptures.remove(localId)?.let { captureFiles[id] = it }
         }
