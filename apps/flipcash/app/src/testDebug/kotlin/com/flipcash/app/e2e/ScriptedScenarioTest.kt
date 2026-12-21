@@ -231,6 +231,48 @@ class ScriptedScenarioTest {
 
     // endregion
 
+    // region Scripted login trigger
+
+    private fun link(data: String?, armed: Boolean = true, firstCreation: Boolean = true) =
+        ScriptedLogin.linkFor(data, armed, firstCreation) { "KEY" }
+
+    @Test
+    fun `the trigger becomes a login link only on an armed first creation`() {
+        assertEquals("https://app.flipcash.com/login#e=KEY", link(ScriptedLogin.TRIGGER))
+        assertNull(link(ScriptedLogin.TRIGGER, armed = false))
+        assertNull(link(ScriptedLogin.TRIGGER, firstCreation = false))
+    }
+
+    @Test
+    fun `anything but the exact trigger is left alone`() {
+        assertNull(link(null))
+        assertNull(link("flipcash://e2e-scripted-login/"))
+        assertNull(link("flipcash://e2e-scripted-login#e=1"))
+        assertNull(link("flipcash://e2e-scripted-login?e=1"))
+        assertNull(link("https://app.flipcash.com/e2e-scripted-login"))
+        assertNull(link("https://app.flipcash.com/login"))
+    }
+
+    @Test
+    fun `a refused trigger generates no key`() {
+        var generated = 0
+        ScriptedLogin.linkFor(ScriptedLogin.TRIGGER, armed = false, firstCreation = true) { generated++; "KEY" }
+        ScriptedLogin.linkFor("flipcash://other", armed = true, firstCreation = true) { generated++; "KEY" }
+        assertEquals(0, generated)
+    }
+
+    @Test
+    fun `a generated key is counted in text and differs per run`() {
+        val first = ScriptedLogin.newKey()
+        assertEquals(2, ScriptedLogin.keyOccurrences("a $first b login#e=$first"))
+        assertEquals(0, ScriptedLogin.keyOccurrences("no key here"))
+        assertTrue(first.length in 16..24 && first.all { it.isLetterOrDigit() })
+        assertTrue(first != ScriptedLogin.newKey())
+        assertEquals(0, ScriptedLogin.keyOccurrences("a $first b"))
+    }
+
+    // endregion
+
     // region Launch cross-check
 
     @Test

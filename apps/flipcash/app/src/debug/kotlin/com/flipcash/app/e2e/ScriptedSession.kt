@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
@@ -110,7 +111,18 @@ class ScriptedSessionProvider : ContentProvider() {
                 uiTesting = extras?.getBoolean(ScriptedArming.EXTRA_UI_TESTING, false) ?: false,
                 scenario = extras?.getString(ScriptedArming.EXTRA_SCENARIO),
             )
-            if (problem != null) ScriptedMode.stop("scripted.launch: $problem")
+            if (problem != null) {
+                ScriptedMode.stop("scripted.launch: $problem")
+                return
+            }
+            // Runs before the activity reads its intent, so the app sees an ordinary login link.
+            val link = ScriptedLogin.linkFor(
+                data = activity.intent?.dataString,
+                armed = ScriptedMode.isArmed,
+                firstCreation = savedInstanceState == null,
+                newKey = ScriptedLogin::newKey,
+            ) ?: return
+            activity.intent = Intent(activity.intent).setData(Uri.parse(link))
         }
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -18,16 +20,23 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.flipcash.app.MainActivity
-import java.math.BigInteger
-import java.security.SecureRandom
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 
 /**
- * The `chat-send-retry` scenario against the real app: a throwaway login deep link, the real
- * onboarding screens, the Money tab at `$25`, then a group chat where the first send fails and
- * the retry delivers. The scripted server answers every RPC; see [ScriptedMode].
+ * The `chat-send-retry` scenario against the real app: a throwaway login, the real onboarding
+ * screens, the Money tab at `$25`, then a group chat where the first send fails and the retry
+ * delivers. The scripted server answers every RPC; see [ScriptedMode].
+ *
+ * The launch intent carries only [ScriptedLogin.TRIGGER]. Android logs launch intents, so the
+ * login key is generated inside the app process and never leaves it; [tearDown] counts the key
+ * in logcat and fails on any hit.
+ *
+ * Every wait goes through `compose.waitUntil`, which advances the Compose test clock. The app's
+ * composition-scoped `delay`s run on that clock, so a `Thread.sleep` poll never lets them end.
  *
  * Nothing here logs or asserts on the login key or the access-key screen: screens that show
  * secrets are only probed with `fetchSemanticsNodes().isNotEmpty()`, because a failed Compose
@@ -46,19 +55,34 @@ class ScriptedChatSmokeTest {
     val compose = createEmptyComposeRule()
 
     private var scenario: ActivityScenario<MainActivity>? = null
+
+    /** Every distinct state the walk saw, in order; `unknown` is a screen with no probe. */
     private val screensSeen = mutableListOf<String>()
 
     @After
     fun tearDown() {
-        Log.i(TAG, "onboarding screens seen: ${screensSeen.size} ${screensSeen}")
+        val known = screensSeen.filter { it != "unknown" }
+        Log.i(TAG, "onboarding screens seen: ${known.size} $known (all states: $screensSeen)")
         scenario?.close()
         ScriptedMode.exportLog()
+
+        val logcat = logcat()
+        val keyHits = ScriptedLogin.keyOccurrences(logcat)
+        Log.i(
+            TAG,
+            "logcat check: bytes=${logcat.length} keyHits=$keyHits " +
+                "loginPathHits=${LOGIN_PATH_KEY.findAll(logcat).count()} " +
+                "loginFragmentHits=${LOGIN_FRAGMENT_KEY.findAll(logcat).count()} " +
+                "seedHits=${UNREDACTED_SEED.findAll(logcat).count()}",
+        )
+        assertEquals("the login key reached logcat", 0, keyHits ?: 0)
     }
 
     @Test
     fun chatSendRetry() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         scenario = ActivityScenario.launch(loginIntent(context))
+        assertNotNull("the scripted login trigger did not fire", ScriptedLogin.keyOccurrences(""))
 
         walkOnboarding()
 
@@ -82,36 +106,47 @@ class ScriptedChatSmokeTest {
 
     /**
      * Walks whichever onboarding screen is up until the tab bar shows, and records each distinct
-     * screen it sees in order. A screen it has no probe for is recorded as `unknown` and, if it
-     * never moves on, fails the walk by that name.
+     * state it sees in order. Each screen is acted on once; one that never moves on fails the
+     * walk by name.
      */
     private fun walkOnboarding() {
-        val deadline = System.currentTimeMillis() + ONBOARDING_TIMEOUT_MS
-        var lastScreen = ""
-        while (System.currentTimeMillis() < deadline) {
-            val screen = when {
-                hasTag("nav_wallet") -> "main"
-                hasText(SKIP_ACCESS_KEY) -> "access-key"
-                hasText(NAME_TITLE) -> "display-name"
-                hasTag("login_screen") -> "login"
-                else -> "unknown"
+        val clockStart = compose.mainClock.currentTime
+        val wallStart = System.currentTimeMillis()
+        val deadline = wallStart + ONBOARDING_TIMEOUT_MS
+        var screen = ""
+        try {
+            while (true) {
+                val previous = screen
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0 || !waitFor(left) { currentScreen() != previous }) break
+                screen = currentScreen()
+                if (screen == "main") return
+                screensSeen += screen
+                when (screen) {
+                    "access-key" -> skipAccessKey()
+                    "display-name" -> enterName()
+                }
             }
-            if (screen != lastScreen) {
-                lastScreen = screen
-                if (screen != "main") screensSeen += screen
-            }
-            when (screen) {
-                "main" -> return
-                "access-key" -> skipAccessKey()
-                "display-name" -> enterName()
-                else -> Thread.sleep(POLL_MS)
-            }
+        } finally {
+            Log.i(
+                TAG,
+                "onboarding walk: composeClockMs=${compose.mainClock.currentTime - clockStart} " +
+                    "wallMs=${System.currentTimeMillis() - wallStart} last=$screen",
+            )
         }
-        saveScreenshot("onboarding-stuck.png")
-        throw AssertionError("onboarding did not reach the tab bar; screens seen: $screensSeen")
+        // Failure evidence, and only from screens that show no secret.
+        if (screen == "login" || screen == "display-name") saveScreenshot("onboarding-stuck.png")
+        throw AssertionError("onboarding stuck on '$screen'; states seen: $screensSeen")
     }
 
-    /** Failure evidence only: the throwaway account never reaches a screen that shows its key. */
+    private fun currentScreen(): String = when {
+        hasTag("nav_wallet") -> "main"
+        hasText(SKIP_ACCESS_KEY) -> "access-key"
+        hasText(NAME_TITLE) -> "display-name"
+        hasTag("login_screen") -> "login"
+        else -> "unknown"
+    }
+
     private fun saveScreenshot(name: String) {
         val dir = ScriptedMode.exportDir ?: return
         val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
@@ -121,34 +156,35 @@ class ScriptedChatSmokeTest {
     private fun enterName() {
         compose.onNode(hasSetTextAction()).performTextInput("Scripted Tester")
         clickText("Next", "name Next")
-        // Let the name step leave before the loop probes again.
-        val deadline = System.currentTimeMillis() + 15_000
-        while (hasText(NAME_TITLE) && System.currentTimeMillis() < deadline) Thread.sleep(POLL_MS)
+        await("name step to leave") { !hasText(NAME_TITLE) }
     }
 
     private fun skipAccessKey() {
         // The skip button, then the same text again as the confirmation alert's action.
-        clickLastText(SKIP_ACCESS_KEY, "skip access key")
+        clickLastTextQuietly(SKIP_ACCESS_KEY, "skip access key")
         await("confirm alert") { hasText(ALERT_TITLE) }
-        clickLastText(SKIP_ACCESS_KEY, "confirm skip")
-        // Let the access-key screen leave before the loop probes again.
-        val deadline = System.currentTimeMillis() + 10_000
-        while (hasText(ALERT_TITLE) && System.currentTimeMillis() < deadline) Thread.sleep(POLL_MS)
+        clickLastTextQuietly(SKIP_ACCESS_KEY, "confirm skip")
+        await("access-key screen to leave") { !hasText(SKIP_ACCESS_KEY) }
     }
 
     private fun hasText(text: String): Boolean =
-        compose.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty()
+        compose.onAllNodesWithText(text, substring = false)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
     private fun hasTag(tag: String): Boolean =
-        compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
+    /** True once [probe] holds, false on timeout. `waitUntil` advances the Compose clock. */
+    private fun waitFor(timeoutMs: Long, probe: () -> Boolean): Boolean =
+        try {
+            compose.waitUntil(timeoutMs) { probe() }
+            true
+        } catch (_: ComposeTimeoutException) {
+            false
+        }
 
     private fun await(what: String, timeoutMs: Long = STEP_TIMEOUT_MS, probe: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (probe()) return
-            Thread.sleep(POLL_MS)
-        }
-        throw AssertionError("timed out waiting for $what")
+        if (!waitFor(timeoutMs, probe)) throw AssertionError("timed out waiting for $what")
     }
 
     private fun click(tag: String, what: String) {
@@ -161,47 +197,40 @@ class ScriptedChatSmokeTest {
         compose.onAllNodesWithText(text)[0].performClick()
     }
 
-    private fun clickLastText(text: String, what: String) {
+    /** For the access-key screen: a failed Compose click prints the semantics tree, so drop it. */
+    private fun clickLastTextQuietly(text: String, what: String) {
         await(what) { hasText(text) }
-        val nodes = compose.onAllNodesWithText(text)
-        nodes[nodes.fetchSemanticsNodes().size - 1].performClick()
+        val failure = runCatching {
+            val nodes = compose.onAllNodesWithText(text)
+            nodes[nodes.fetchSemanticsNodes().size - 1].performClick()
+        }.exceptionOrNull() ?: return
+        throw AssertionError("could not click $what (${failure.javaClass.simpleName})")
     }
 
-    /** A VIEW deep link carrying a throwaway key, plus the two extras the debug cross-check needs. */
-    private fun loginIntent(context: Context): Intent {
-        val entropy = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        return Intent(Intent.ACTION_VIEW, Uri.parse("$LOGIN_URL/e=${base58(entropy)}")).apply {
+    /** The trigger and the two extras the debug cross-check needs. No key: see the class doc. */
+    private fun loginIntent(context: Context): Intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(ScriptedLogin.TRIGGER)).apply {
             setClass(context, MainActivity::class.java)
             putExtra("ui_testing", true)
             putExtra("e2e_scenario", "chat-send-retry")
         }
-    }
 
-    private fun base58(bytes: ByteArray): String {
-        var n = BigInteger(1, bytes)
-        val base = BigInteger.valueOf(58)
-        val out = StringBuilder()
-        while (n.signum() > 0) {
-            val (q, r) = n.divideAndRemainder(base)
-            out.append(ALPHABET[r.toInt()])
-            n = q
-        }
-        for (b in bytes) {
-            if (b.toInt() != 0) break
-            out.append(ALPHABET[0])
-        }
-        return out.reverse().toString()
+    /** The device log, held in memory only to be counted. */
+    private fun logcat(): String {
+        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("logcat -d")
+        return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
     }
 
     private companion object {
         const val TAG = "ScriptedChatSmokeTest"
-        const val LOGIN_URL = "https://app.flipcash.com/login"
-        const val ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
         const val SKIP_ACCESS_KEY = "Wrote the 12 Words Down Instead?"
         const val ALERT_TITLE = "Are You Sure?"
         const val NAME_TITLE = "What's your name?"
-        const val POLL_MS = 250L
         const val STEP_TIMEOUT_MS = 30_000L
         const val ONBOARDING_TIMEOUT_MS = 90_000L
+
+        val LOGIN_PATH_KEY = Regex("login/e=")
+        val LOGIN_FRAGMENT_KEY = Regex("login#/?e=")
+        val UNREDACTED_SEED = Regex("seed=(?!<redacted>|null)")
     }
 }
