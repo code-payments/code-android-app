@@ -402,6 +402,7 @@ dependencies {
     testDebugImplementation(libs.grpc.protobuf.lite)
     testDebugImplementation(libs.flipcash2.client.protocol)
     testDebugImplementation(libs.ocp.client.protocol)
+    androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.testing.androidx.compose.test.junit4)
     androidTestImplementation(libs.testing.androidx.test.rules)
     debugImplementation(libs.testing.compose.uiTestManifest)
