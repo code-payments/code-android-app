@@ -2,6 +2,11 @@
 
     <uses-permission android:name="com.getcode.dev.READ_ACCOUNT" />
     <application>
+        <provider
+            android:name="com.flipcash.app.e2e.ScriptedSessionProvider"
+            android:authorities="${applicationId}.scripted-session"
+            android:exported="false"
+            android:initOrder="1000" />
         <receiver
             android:name="com.flipcash.app.debug.ReactionAlertDebugReceiver"
             android:exported="true">

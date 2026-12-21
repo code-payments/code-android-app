@@ -1,0 +1,35 @@
+package com.flipcash.app.e2e
+
+import java.io.File
+
+/**
+ * The scripted run's call log: one `<service>/<method> <outcome>` line per call, which
+ * `test-vectors/scenarios/check_call_log.py` judges. The file is truncated when a run is armed.
+ * Lines carry method names and outcomes only, never request contents.
+ */
+class ScriptedCallLog(val file: File) {
+    private val lock = Any()
+
+    init {
+        file.parentFile?.mkdirs()
+        file.writeText("")
+    }
+
+    fun append(method: String, outcome: String) {
+        synchronized(lock) { file.appendText("$method $outcome\n") }
+    }
+
+    fun lines(): List<String> = synchronized(lock) { file.readLines() }
+
+    /** Copies the log into [dir] as `scripted-calls.log`, for the test harness to collect. */
+    fun export(dir: File) {
+        synchronized(lock) {
+            dir.mkdirs()
+            file.copyTo(File(dir, EXPORT_NAME), overwrite = true)
+        }
+    }
+
+    companion object {
+        const val EXPORT_NAME = "scripted-calls.log"
+    }
+}

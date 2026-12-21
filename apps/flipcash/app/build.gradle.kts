@@ -64,7 +64,7 @@ android {
         applicationId = appNamespace
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.flipcash.app.e2e.ScriptedTestRunner"
 
         buildConfigField("String", "VERSION_NAME", "\"${Packaging.Flipcash.versionName}\"")
         buildConfigField("String", "MIXPANEL_API_KEY", "\"${tryReadProperty(rootProject.rootDir, "MIXPANEL_API_KEY")}\"")
@@ -387,6 +387,24 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     debugImplementation(libs.compose.ui.tools)
+
+    // Scripted UI e2e (debug only): the in-process server speaks the generated service
+    // definitions, so the debug build sees the protocol jars and the two service modules.
+    debugImplementation(libs.grpc.inprocess)
+    debugImplementation(libs.grpc.stub)
+    debugImplementation(libs.grpc.protobuf.lite)
+    debugImplementation(libs.flipcash2.client.protocol)
+    debugImplementation(libs.ocp.client.protocol)
+    debugImplementation(project(":services:opencode"))
+    debugImplementation(project(":services:flipcash"))
+    testDebugImplementation(libs.grpc.inprocess)
+    testDebugImplementation(libs.grpc.stub)
+    testDebugImplementation(libs.grpc.protobuf.lite)
+    testDebugImplementation(libs.flipcash2.client.protocol)
+    testDebugImplementation(libs.ocp.client.protocol)
+    androidTestImplementation(libs.testing.androidx.compose.test.junit4)
+    androidTestImplementation(libs.testing.androidx.test.rules)
+    debugImplementation(libs.testing.compose.uiTestManifest)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material)
     implementation(libs.compose.material.icons.core)

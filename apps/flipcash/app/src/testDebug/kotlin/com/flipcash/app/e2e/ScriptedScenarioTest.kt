@@ -1,0 +1,309 @@
+package com.flipcash.app.e2e
+
+import com.codeinc.flipcash.gen.common.v1.Common
+import com.codeinc.flipcash.gen.messaging.v1.MessagingService
+import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService
+import com.google.protobuf.ByteString
+import io.grpc.Status
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import com.codeinc.flipcash.gen.messaging.v1.Model as MessagingModel
+
+class ScriptedScenarioTest {
+    private val assetDir = File("src/debug/assets/e2e")
+    private val scenarioText = File(assetDir, "chat-send-retry.json").readText()
+    private val allowText = File(assetDir, "chat-send-retry.allow.json").readText()
+
+    private val send = "flipcash.messaging.v1.Messaging/SendMessage"
+    private val submit = "ocp.transaction.v1.Transaction/SubmitIntent"
+
+    private fun responder(record: Boolean = false, allow: String = allowText) =
+        ScriptedResponder(ScriptedScenario.decode(scenarioText), ScriptedAllowlist.decode(allow), record)
+
+    private fun sendRequest(clientId: ByteArray, chat: ByteArray = ByteArray(16) { 0x0c }): ByteArray =
+        MessagingService.SendMessageRequest.newBuilder()
+            .setChatId(Common.ChatId.newBuilder().setValue(ByteString.copyFrom(chat)))
+            .setClientMessageId(MessagingModel.ClientMessageId.newBuilder().setValue(ByteString.copyFrom(clientId)))
+            .build().toByteArray()
+
+    private fun openAccountsRequest(): ByteArray =
+        OcpTransactionService.SubmitIntentRequest.newBuilder()
+            .setSubmitActions(
+                OcpTransactionService.SubmitIntentRequest.SubmitActions.newBuilder()
+                    .setMetadata(
+                        OcpTransactionService.Metadata.newBuilder()
+                            .setOpenAccounts(OcpTransactionService.OpenAccountsMetadata.getDefaultInstance()),
+                    ),
+            ).build().toByteArray()
+
+    // region Scenario
+
+    @Test
+    fun `the bundled scenario decodes`() {
+        val scenario = ScriptedScenario.decode(scenarioText)
+        assertEquals("chat-send-retry", scenario.id)
+        assertEquals(25_000_000L, scenario.balance.usdfQuarks)
+        assertEquals(14, scenario.rpc.size)
+        assertTrue(scenario.rpc.getValue("flipcash.messaging.v1.Messaging/GetDelta").optional)
+    }
+
+    @Test
+    fun `an unknown key is a violation`() {
+        assertFailsWith<ScriptedViolation> {
+            ScriptedScenario.decode(scenarioText.replaceFirst("\"schema\"", "\"surprise\": 1, \"schema\""))
+        }
+    }
+
+    @Test
+    fun `a wrong schema is a violation`() {
+        assertFailsWith<ScriptedViolation> {
+            ScriptedScenario.decode(scenarioText.replaceFirst(Regex("\"schema\"\\s*:\\s*1"), "\"schema\": 2"))
+        }
+    }
+
+    @Test
+    fun `an unknown reply name is a violation`() {
+        assertFailsWith<ScriptedViolation> {
+            ScriptedScenario.decode(scenarioText.replace("\"openAccountsOnly\"", "\"somethingElse\""))
+        }
+    }
+
+    @Test
+    fun `an unknown script status is a violation`() {
+        assertFailsWith<ScriptedViolation> {
+            ScriptedScenario.decode(scenarioText.replace("\"unavailable\"", "\"gone\""))
+        }
+    }
+
+    @Test
+    fun `an allowlist for another scenario is a violation`() {
+        assertFailsWith<ScriptedViolation> {
+            responder(allow = """{"scenario":"other","unimplemented":[]}""")
+        }
+    }
+
+    @Test
+    fun `an allowlist that repeats a scripted method is a violation`() {
+        assertFailsWith<ScriptedViolation> {
+            responder(allow = """{"scenario":"chat-send-retry","unimplemented":["$send"]}""")
+        }
+    }
+
+    // endregion
+
+    // region Responder
+
+    @Test
+    fun `an unlisted method is a violation`() {
+        val reply = responder().respond("flipcash.account.v1.Account/Surprise", ByteArray(0))
+        assertIs<ScriptedReply.Violation>(reply)
+        assertEquals("violation", reply.outcome)
+    }
+
+    @Test
+    fun `a record run logs an unlisted method as unscripted`() {
+        val reply = responder(record = true).respond("flipcash.account.v1.Account/Surprise", ByteArray(0))
+        assertIs<ScriptedReply.Unscripted>(reply)
+        assertEquals("unscripted", reply.outcome)
+    }
+
+    @Test
+    fun `an allowlisted method answers unimplemented`() {
+        val method = "flipcash.account.v1.Account/GetUserFlags"
+        val reply = responder(allow = """{"scenario":"chat-send-retry","unimplemented":["$method"]}""")
+            .respond(method, ByteArray(0))
+        assertIs<ScriptedReply.Unimplemented>(reply)
+    }
+
+    @Test
+    fun `held streams are held`() {
+        val reply = responder().respond("flipcash.event.v1.EventStreaming/StreamEvents", ByteArray(0))
+        assertIs<ScriptedReply.Hold>(reply)
+        assertEquals("held", reply.outcome)
+    }
+
+    @Test
+    fun `an open-accounts intent is accepted once and a payment intent is refused`() {
+        val responder = responder()
+        val refused = responder.respond(submit, OcpTransactionService.SubmitIntentRequest.getDefaultInstance().toByteArray())
+        assertIs<ScriptedReply.Refused>(refused)
+        assertEquals("violation", refused.outcome)
+        assertIs<ScriptedReply.Response>(responder.respond(submit, openAccountsRequest()))
+        // The scenario scripts exactly one acceptance.
+        assertIs<ScriptedReply.Violation>(responder.respond(submit, openAccountsRequest()))
+    }
+
+    @Test
+    fun `send fails once, succeeds on the retry, and a third send is a violation`() {
+        val responder = responder()
+        val id = ByteArray(16) { 7 }
+        val first = responder.respond(send, sendRequest(id))
+        assertIs<ScriptedReply.Failure>(first)
+        assertEquals(Status.Code.UNAVAILABLE, first.code)
+        assertIs<ScriptedReply.Response>(responder.respond(send, sendRequest(id)))
+        assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(id)))
+    }
+
+    @Test
+    fun `a retry that changes the client message id is a violation`() {
+        val responder = responder()
+        responder.respond(send, sendRequest(ByteArray(16) { 7 }))
+        assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(ByteArray(16) { 8 })))
+    }
+
+    @Test
+    fun `a send without a client message id or for another chat is a violation`() {
+        assertIs<ScriptedReply.Violation>(responder().respond(send, sendRequest(ByteArray(0))))
+        assertIs<ScriptedReply.Violation>(
+            responder().respond(send, sendRequest(ByteArray(16) { 7 }, chat = ByteArray(16) { 1 })),
+        )
+    }
+
+    // endregion
+
+    // region Arming
+
+    private fun arming(realChannel: Boolean = false): ScriptedArming {
+        val log = Files.createTempDirectory("scripted").toFile().resolve("calls.log")
+        return ScriptedArming(readAsset = { File(assetDir.parentFile, it).readText() }, logFile = log)
+            .also { if (realChannel) it.noteRealChannel() }
+    }
+
+    @Test
+    fun `a known id arms`() {
+        val armed = arming().arm("chat-send-retry")
+        assertEquals("chat-send-retry", armed.scenario.id)
+        assertFalse(armed.isRecording)
+        assertTrue(arming().arm("chat-send-retry:record").isRecording)
+    }
+
+    @Test
+    fun `an unknown or malformed id fails closed`() {
+        assertFailsWith<ScriptedViolation> { arming().arm("nope") }
+        assertFailsWith<ScriptedViolation> { arming().arm("chat-send-retry:other") }
+        assertFailsWith<ScriptedViolation> { arming().arm("chat-send-retry:record:x") }
+        assertFailsWith<ScriptedViolation> { arming().arm("") }
+    }
+
+    @Test
+    fun `arming after a real channel was built fails closed`() {
+        assertFailsWith<ScriptedViolation> { arming(realChannel = true).arm("chat-send-retry") }
+    }
+
+    @Test
+    fun `a second arm fails closed and a re-arm after a call is refused`() {
+        val arming = arming()
+        val armed = arming.arm("chat-send-retry")
+        assertFailsWith<ScriptedViolation> { arming.arm("chat-send-retry") }
+        assertTrue(arming.rearm("chat-send-retry:record").isRecording)
+        arming.armed!!.log.append("x.y.v1.Z/M", "ok")
+        assertFailsWith<ScriptedViolation> { arming.rearm("chat-send-retry") }
+        assertNotNull(armed)
+    }
+
+    // endregion
+
+    // region Launch cross-check
+
+    @Test
+    fun `an armed launch needs both extras and the armed id`() {
+        assertNull(scriptedLaunchProblem("chat-send-retry", true, "chat-send-retry"))
+        assertNotNull(scriptedLaunchProblem("chat-send-retry", false, "chat-send-retry"))
+        assertNotNull(scriptedLaunchProblem("chat-send-retry", true, null))
+        assertNotNull(scriptedLaunchProblem("chat-send-retry", true, "other"))
+    }
+
+    @Test
+    fun `an unarmed launch carries neither extra`() {
+        assertNull(scriptedLaunchProblem(null, false, null))
+        assertNotNull(scriptedLaunchProblem(null, true, null))
+        assertNotNull(scriptedLaunchProblem(null, false, "chat-send-retry"))
+    }
+
+    // endregion
+
+    // region Session isolation
+
+    private fun dataDir(seed: String? = null): File {
+        val dir = Files.createTempDirectory("data").toFile()
+        if (seed != null) File(dir, "shared_prefs").apply { mkdirs() }.resolve("real.xml").writeText(seed)
+        return dir
+    }
+
+    private val seed = "<map><string name=\"owner\">real-user</string></map>"
+
+    @Test
+    fun `an armed launch refuses existing app data and leaves it intact`() {
+        val dir = dataDir(seed)
+        assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = true) }
+        assertEquals(seed, File(dir, "shared_prefs/real.xml").readText())
+        assertFalse(File(dir, ScriptedSessionGuard.MARKER).exists())
+    }
+
+    @Test
+    fun `a plain launch with no marker leaves data untouched`() {
+        val dir = dataDir(seed)
+        assertEquals(ScriptedSessionGuard.Outcome.Untouched, ScriptedSessionGuard.apply(dir, armed = false))
+        assertEquals(seed, File(dir, "shared_prefs/real.xml").readText())
+    }
+
+    @Test
+    fun `a scripted session is wiped by the next plain launch before it can use it`() {
+        val dir = dataDir()
+        assertEquals(ScriptedSessionGuard.Outcome.Started, ScriptedSessionGuard.apply(dir, armed = true))
+        File(dir, "shared_prefs").mkdirs()
+        File(dir, "shared_prefs/scripted.xml").writeText("<map/>")
+        assertEquals(ScriptedSessionGuard.Outcome.Cleared, ScriptedSessionGuard.apply(dir, armed = false))
+        assertFalse(File(dir, "shared_prefs/scripted.xml").exists())
+        assertFalse(File(dir, ScriptedSessionGuard.MARKER).exists())
+    }
+
+    @Test
+    fun `a second scripted run starts from a clean slate`() {
+        val dir = dataDir()
+        ScriptedSessionGuard.apply(dir, armed = true)
+        File(dir, "databases").mkdirs()
+        File(dir, "databases/old.db").writeText("leftover")
+        assertEquals(ScriptedSessionGuard.Outcome.Reset, ScriptedSessionGuard.apply(dir, armed = true))
+        assertFalse(File(dir, "databases/old.db").exists())
+        assertTrue(File(dir, ScriptedSessionGuard.MARKER).exists())
+    }
+
+    // endregion
+
+    // region Protocol names
+
+    @Test
+    fun `scenario methods exist in the pinned protocol jars`() {
+        val services = mapOf(
+            "flipcash.account.v1.Account" to "com.codeinc.flipcash.gen.account.v1.AccountGrpc",
+            "flipcash.profile.v1.Profile" to "com.codeinc.flipcash.gen.profile.v1.ProfileGrpc",
+            "flipcash.event.v1.EventStreaming" to "com.codeinc.flipcash.gen.events.v1.EventStreamingGrpc",
+            "flipcash.chat.v1.Chat" to "com.codeinc.flipcash.gen.chat.v1.ChatGrpc",
+            "flipcash.messaging.v1.Messaging" to "com.codeinc.flipcash.gen.messaging.v1.MessagingGrpc",
+            "ocp.account.v1.Account" to "com.codeinc.opencode.gen.account.v1.AccountGrpc",
+            "ocp.currency.v1.Currency" to "com.codeinc.opencode.gen.currency.v1.CurrencyGrpc",
+            "ocp.transaction.v1.Transaction" to "com.codeinc.opencode.gen.transaction.v1.TransactionGrpc",
+        )
+        val known = services.mapValues { (_, className) ->
+            val descriptor = Class.forName(className).getMethod("getServiceDescriptor").invoke(null) as io.grpc.ServiceDescriptor
+            descriptor.methods.map { it.fullMethodName }.toSet()
+        }
+        val scenario = ScriptedScenario.decode(scenarioText)
+        scenario.rpc.keys.forEach { method ->
+            val service = method.substringBefore('/')
+            val names = assertNotNull(known[service], "no generated service for $service")
+            assertTrue(method in names, "$method is not in the generated $service")
+        }
+    }
+
+    // endregion
+}
