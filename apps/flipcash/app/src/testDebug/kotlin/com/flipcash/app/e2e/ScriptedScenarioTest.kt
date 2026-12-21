@@ -257,6 +257,24 @@ class ScriptedScenarioTest {
     }
 
     @Test
+    fun `the retry gate opens only when the tap dispatches`() {
+        val responder = responder()
+        val id = ByteArray(16) { 7 }
+        assertIs<ScriptedReply.Failure>(responder.respond(send, sendRequest(id)))
+        // Retry is on screen but untapped: an early same-id resend is a violation, however long the lookup runs.
+        assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(id)))
+        // A tap that is missing, throws or does not run leaves the gate closed.
+        responder.retryTap { false }
+        assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(id)))
+        assertFailsWith<IllegalStateException> { responder.retryTap { error("no click action") } }
+        assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(id)))
+        // A tap that dispatches admits the resend it triggers, even one that lands before the tap returns.
+        var resend: ScriptedReply? = null
+        responder.retryTap { true.also { resend = responder.respond(send, sendRequest(id)) } }
+        assertIs<ScriptedReply.Response>(resend)
+    }
+
+    @Test
     fun `a retry that changes the client message id is a violation`() {
         val responder = responder()
         responder.respond(send, sendRequest(ByteArray(16) { 7 }))

@@ -58,9 +58,10 @@ object ScriptedMode {
         return arming ?: error("scripted mode used before the runner set it up")
     }
 
-    /** Opens the responder's gate on a second send, right before the user's retry gesture. */
-    internal fun allowRetry() {
-        arming?.armed?.responder?.allowRetry()
+    /** Opens the responder's gate on a second send for the length of [tap], the user's retry gesture. */
+    internal fun retryTap(tap: () -> Boolean) {
+        val responder = arming?.armed?.responder ?: error("scripted mode is not armed")
+        responder.retryTap(tap)
     }
 
     /** How many calls to [method] the log holds so far, whatever their outcome. */

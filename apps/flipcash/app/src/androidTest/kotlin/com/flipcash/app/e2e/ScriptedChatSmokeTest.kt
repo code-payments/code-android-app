@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -132,8 +133,7 @@ class ScriptedChatSmokeTest {
             saveScreenshot("step-failed.png")
             throw AssertionError("before the retry tap the log holds $sends SendMessage calls, expected 1")
         }
-        ScriptedMode.allowRetry()
-        clickText("Retry", "sheet Retry")
+        tapRetry()
         await("delivered receipt") { hasText(DELIVERED_RECEIPT) }
         await("failed receipt to clear") { !hasText(FAILED_RECEIPT) }
         // The same bubble, now delivered: the retry did not add a second one.
@@ -265,6 +265,26 @@ class ScriptedChatSmokeTest {
     private fun clickText(text: String, what: String) {
         await(what) { hasText(text) }
         compose.onAllNodesWithText(text)[0].performClick()
+    }
+
+    /**
+     * Invokes the Retry button's own click action on the UI thread. The node and its action are
+     * resolved while the responder's gate is still closed; the gate opens only for the dispatch,
+     * and closes again if the action is missing or does not run.
+     */
+    private fun tapRetry() {
+        await("sheet Retry") { hasText("Retry") }
+        val click = compose.onAllNodesWithText("Retry")[0].fetchSemanticsNode()
+            .config.getOrNull(SemanticsActions.OnClick)?.action
+        if (click == null) {
+            saveScreenshot("step-failed.png")
+            throw AssertionError("sheet Retry has no click action")
+        }
+        ScriptedMode.retryTap {
+            var dispatched = false
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { dispatched = click() }
+            dispatched
+        }
     }
 
     /** For the access-key screen: a failed Compose click prints the semantics tree, so drop it. */

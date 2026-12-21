@@ -81,6 +81,24 @@ class ScriptedResponder(
      */
     fun allowRetry() = synchronized(lock) { retryAllowed = true }
 
+    /**
+     * Opens the gate only around [tap], the dispatch of the user's retry gesture. The test does all
+     * its waiting and lookup first, so a broken tap leaves the gate closed: [tap] returning false
+     * or throwing closes it again, and an automatic resend can never pass for the retry. The gate
+     * opens before [tap] because the click handler resends on its own thread, so opening it after
+     * would race that send.
+     */
+    fun retryTap(tap: () -> Boolean) {
+        allowRetry()
+        val dispatched = try {
+            tap()
+        } catch (e: Throwable) {
+            synchronized(lock) { retryAllowed = false }
+            throw e
+        }
+        if (!dispatched) synchronized(lock) { retryAllowed = false }
+    }
+
     init {
         if (allowlist.scenario != scenario.id) {
             throw ScriptedViolation("allowlist is for ${allowlist.scenario}, not ${scenario.id}")
