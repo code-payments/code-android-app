@@ -62,6 +62,7 @@ import com.flipcash.app.core.util.Linkify
 import com.flipcash.app.messenger.internal.groupsend.GroupSendState
 import com.flipcash.app.messenger.internal.screens.cash.GroupSendPerson
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
+import com.flipcash.app.messenger.internal.payment.refusedByServer
 import com.flipcash.app.messenger.internal.link.CashCardTap
 import com.flipcash.app.messenger.internal.link.ClaimReplyTargets
 import com.flipcash.app.messenger.internal.link.LinkCardClassifier
@@ -131,6 +132,7 @@ import com.flipcash.shared.chat.HostLobbies
 import com.flipcash.shared.chat.LobbyRequests
 import com.flipcash.shared.chat.media.ChatMediaUploadState
 import com.flipcash.shared.chat.media.ChatMediaUploads
+import com.flipcash.shared.chat.media.DmPhotoBinding
 import com.flipcash.shared.chat.media.stage
 import com.flipcash.shared.chat.media.MediaSendProgress
 import com.flipcash.shared.chat.ui.media.MAX_STAGED_PHOTOS
@@ -1763,7 +1765,8 @@ internal class ChatViewModel @AssistedInject constructor(
 
     /**
      * The recipient's local block state as last seen, null until the first read. It lets the last
-     * check before a dispatch read it without waiting on anything.
+     * check before a dispatch read it without waiting on anything. The screen's watcher stops at
+     * teardown; a first send that outlives it keeps this current through [watchingBlocks].
      */
     @Volatile
     private var recipientBlocked: Boolean? = null
@@ -1804,6 +1807,23 @@ internal class ChatViewModel @AssistedInject constructor(
         val blocked = blocklistController.isBlocked(dm.recipient).getOrNull() ?: return false
         return !blocked && userManager.trayViewerId() == owner
     }
+
+    /**
+     * Runs [block] with the recipient's local block state fed into [recipientBlocked] the whole
+     * time. A first send runs past teardown, when the screen's own watcher is cancelled, and a block
+     * that lands then must still reach [liveClear] before content or cash leaves.
+     */
+    private suspend fun <T> watchingBlocks(dm: AppRoute.Messaging.PendingDm, block: suspend () -> T): T =
+        coroutineScope {
+            val watch = launch(start = CoroutineStart.UNDISPATCHED) {
+                blocklist.observeIsBlocked(dm.recipient).collect { recipientBlocked = it }
+            }
+            try {
+                block()
+            } finally {
+                watch.cancel()
+            }
+        }
 
     /**
      * The last check before content leaves, with nothing in it that waits: the account is still the
@@ -1890,17 +1910,36 @@ internal class ChatViewModel @AssistedInject constructor(
     }
 
     /**
-     * Whether staging photos into [chatId] is allowed before the chat's sealing policy is known:
-     * the stored chat has to be readable with both the viewer and the recipient in it, and a DM
-     * this screen just created has to be one the policy encrypts. The sealer fails closed on a chat
-     * it can't read; this keeps a chat with an empty or partial member list from reaching it.
+     * The binding the first photos of [dm] are staged with, or null when they may not go: [chatId]
+     * has to be the canonical DM with the recipient, its stored members exactly the viewer and the
+     * recipient, and a DM this screen just created has to be one the policy encrypts. The sealer
+     * fails closed on a chat it can't read; this keeps a chat with an empty, partial or larger
+     * member list from reaching it.
+     *
+     * The binding fixes the owner, the recipient and the chat for every upload attempt and post,
+     * including retries and a restart. A DM the policy encrypts now stays sealed through all of
+     * them, even if the policy turns plain before one runs; a DM this screen created keeps needing
+     * the group's confirmed roster. A DM that already existed keeps the access it had.
      */
-    private suspend fun sealingAllowed(dm: AppRoute.Messaging.PendingDm, chatId: ChatId, created: Boolean): Boolean {
-        val owner = pendingOwner ?: return false
-        val metadata = chatCoordinator.observeMetadata(chatId).first()?.metadata ?: return false
-        val ids = metadata.members.map { it.userId }.toSet()
-        if (owner !in ids || dm.recipient !in ids) return false
-        return !created || e2eePolicy.shouldEncrypt(metadata)
+    private suspend fun photoBinding(
+        dm: AppRoute.Messaging.PendingDm,
+        chatId: ChatId,
+        created: Boolean,
+    ): DmPhotoBinding? {
+        val owner = pendingOwner ?: return null
+        if (chatCoordinator.generateChatId(dm.recipient).getOrNull() != chatId) return null
+        val metadata = chatCoordinator.observeMetadata(chatId).first()?.metadata ?: return null
+        val ids = metadata.members.map { it.userId }
+        if (ids.size != 2 || ids.toSet() != setOf(owner, dm.recipient)) return null
+        val encrypts = e2eePolicy.shouldEncrypt(metadata)
+        if (created && !encrypts) return null
+        return DmPhotoBinding(
+            owner = owner,
+            recipient = dm.recipient,
+            chatId = chatId,
+            mustSeal = encrypts,
+            rosterProof = dm.rosterProof.takeIf { created },
+        )
     }
 
     /**
@@ -1927,7 +1966,7 @@ internal class ChatViewModel @AssistedInject constructor(
         photos.forEach { photo -> captureFiles.remove(photo.id)?.let { sendCaptures[photo.id] = it } }
         viewModelScope.launch {
             try {
-                withContext(NonCancellable) { sendFirstContent(dm, text, photos) }
+                withContext(NonCancellable) { watchingBlocks(dm) { sendFirstContent(dm, text, photos) } }
             } catch (e: Exception) {
                 trace("first send failed - ${e.localizedMessage}")
                 pendingStart?.release(failed = true)
@@ -1948,6 +1987,14 @@ internal class ChatViewModel @AssistedInject constructor(
             if (!cleared && localPhotos.containsKey(id)) captureFiles[id] = file else file.delete()
         }
         sendCaptures.clear()
+    }
+
+    /**
+     * Keeps camera [file] until upload [id] has encoded it: watched here while the screen is up,
+     * handed to the app-scoped uploads once it is gone, since nothing here watches any more.
+     */
+    private fun holdCapture(id: String, file: File) {
+        if (cleared) mediaUploads.afterEncoded(id) { file.delete() } else captureFiles[id] = file
     }
 
     private suspend fun sendFirstContent(
@@ -1976,7 +2023,8 @@ internal class ChatViewModel @AssistedInject constructor(
         val readable = withTimeoutOrNull(PENDING_CHAT_READY_MS) {
             chatCoordinator.observeMembers(chatId).first { it.isNotEmpty() }
         } != null
-        if (!readable || !firstContentClear(dm) || !sealingAllowed(dm, chatId, start.created)) {
+        val binding = if (readable && firstContentClear(dm)) photoBinding(dm, chatId, start.created) else null
+        if (binding == null) {
             start.release(failed = true)
             return
         }
@@ -1996,9 +2044,9 @@ internal class ChatViewModel @AssistedInject constructor(
                 rollback()
                 return
             }
-            val id = mediaUploads.stage(chatId, photo.uri, photo.ready)
+            val id = mediaUploads.stage(chatId, photo.uri, photo.ready, requireSealing = binding.mustSeal, dm = binding)
             realIds += id
-            sendCaptures.remove(localId)?.let { captureFiles[id] = it }
+            sendCaptures.remove(localId)?.let { holdCapture(id, it) }
         }
         if (!liveClear(dm, requireRoster = start.created)) {
             rollback()
@@ -2030,21 +2078,28 @@ internal class ChatViewModel @AssistedInject constructor(
         verifiedFiat: VerifiedFiat,
         token: Token,
         source: AccountCluster,
-    ): FirstCash = withContext(NonCancellable) {
+    ): FirstCash = withContext(NonCancellable) { watchingBlocks(dm) { firstCashGuarded(dm, verifiedFiat, token, source) } }
+
+    private suspend fun firstCashGuarded(
+        dm: AppRoute.Messaging.PendingDm,
+        verifiedFiat: VerifiedFiat,
+        token: Token,
+        source: AccountCluster,
+    ): FirstCash {
         val chatId = ensurePendingChat(dm, quiet = true, strict = true)
-            ?: return@withContext FirstCash(pendingStart?.chat, false, Result.failure(IllegalStateException("pending DM not ready")))
+            ?: return FirstCash(pendingStart?.chat, false, Result.failure(IllegalStateException("pending DM not ready")))
         // The transfer files its tip metadata under the canonical DM id; a different chat means the
         // recipient's DM is not the one this send is built for, so nothing is transferred.
         val canonical = chatCoordinator.generateChatId(dm.recipient).getOrNull()
         if (canonical == null || canonical != chatId) {
             trace("pending DM id does not match the canonical id")
             pendingStart?.release(failed = false)
-            return@withContext FirstCash(chatId, false, Result.failure(IllegalStateException("pending DM id mismatch")))
+            return FirstCash(chatId, false, Result.failure(IllegalStateException("pending DM id mismatch")))
         }
         // Immediately before the transfer: re-check, since the lookups above are awaits.
         if (!firstContentClear(dm)) {
             pendingStart?.release(failed = false)
-            return@withContext FirstCash(chatId, false, Result.failure(IllegalStateException("recipient not clear")))
+            return FirstCash(chatId, false, Result.failure(IllegalStateException("recipient not clear")))
         }
         // True only once the transfer is about to be sent; until then a failure moved no money.
         var entered = false
@@ -2068,7 +2123,7 @@ internal class ChatViewModel @AssistedInject constructor(
         )
         // A send that stopped before the transfer leaves the composer as it was, with the chat kept.
         if (!entered) pendingStart?.release(failed = false)
-        FirstCash(chatId, entered, result)
+        return FirstCash(chatId, entered, result)
     }
 
     private class FirstCash(val chat: ChatId?, val attempted: Boolean, val result: Result<Any?>)
@@ -4709,7 +4764,12 @@ internal class ChatViewModel @AssistedInject constructor(
 
                     // A first cash starts a chat on the strength of this price, so it needs the
                     // calculator's proof. USDF can price without one; that is not enough here.
-                    if (firstCashDm != null && verifiedFiat.verifiedState == null) {
+                    // A launchpad token also needs the signed reserve: without it the calculator
+                    // priced from the cached supply, which the server can reject after StartChat.
+                    val proof = verifiedFiat.verifiedState
+                    val unproven = proof == null ||
+                        (token.address != Mint.usdf && proof.reserveSupplyFromBonding == null)
+                    if (firstCashDm != null && unproven) {
                         dispatchEvent(Event.SendStateUpdated())
                         BottomBarManager.showAlert(
                             title = resources.getString(R.string.error_title_staleRates),
@@ -4814,21 +4874,25 @@ internal class ChatViewModel @AssistedInject constructor(
                     }.onFailure { cause ->
                         dispatchEvent(Event.SendStateUpdated())
                         trackSend(AnalyticsState.FAILURE, cause.analytics)
-                        BottomBarManager.showError(
-                            title = resources.getString(R.string.error_title_cashFailedToSend),
-                            message = resources.getString(R.string.error_description_cashFailedToSend),
-                        )
-                        // A transfer that was tried may still have landed, so the viewer goes to
-                        // the real DM to see it, where a retry is their own explicit send. A send
-                        // stopped before the transfer stays in the composer with the chat kept.
-                        val attempted = firstCash
-                        if (attempted != null && attempted.attempted) {
-                            attempted.chat?.let { started ->
-                                dispatchEvent(
-                                    Dispatchers.Main,
-                                    Event.PendingDmChanged(PendingDmStart.State.Started, startedChatId = started),
-                                )
-                            }
+                        // A transfer that was tried and has no definite answer may still have
+                        // landed, so the viewer goes to the real DM to see it, with no failure
+                        // prompt inviting a second send: the DM shows whether the cash arrived.
+                        // A transfer the server refused moved nothing, and a send stopped before
+                        // the transfer moved nothing either: both stay in the composer with the
+                        // chat kept and say the send failed, and neither is retried here.
+                        val attempted = firstCash?.takeIf { it.attempted }
+                        val ambiguous = attempted?.takeIf { !cause.refusedByServer }?.chat
+                        if (attempted != null && ambiguous == null) pendingStart?.release(failed = false)
+                        if (ambiguous != null) {
+                            dispatchEvent(
+                                Dispatchers.Main,
+                                Event.PendingDmChanged(PendingDmStart.State.Started, startedChatId = ambiguous),
+                            )
+                        } else {
+                            BottomBarManager.showError(
+                                title = resources.getString(R.string.error_title_cashFailedToSend),
+                                message = resources.getString(R.string.error_description_cashFailedToSend),
+                            )
                         }
                     }
                 }
@@ -4928,6 +4992,14 @@ internal class ChatViewModel @AssistedInject constructor(
             mediaUploads.remove(it.id)
             captureFiles.remove(it.id)?.delete()
         }
+        // The rest belong to sent photos still on their way through encoding. The watcher in
+        // initPhotoHandlers dies with this screen, so the uploads, which outlive it, delete them.
+        captureFiles.forEach { (id, file) -> mediaUploads.afterEncoded(id) { file.delete() } }
+        captureFiles.clear()
+        // A shot still being written can no longer report here, so its upload would wait forever.
+        // It fails retryably instead; a retry reads the file as the camera left it.
+        pendingCaptures.values.forEach { (_, ready) -> ready.complete(false) }
+        pendingCaptures.clear()
     }
 
     /** The counterpart's first name for the DM sheet's and the request flow's copy. */

@@ -1,5 +1,8 @@
 package com.flipcash.shared.chat.share
 
+import com.flipcash.shared.chat.internal.ChatIdGenerator
+import com.flipcash.shared.chat.GroupRosters
+import com.flipcash.app.persistence.sources.BlockedUserDataSource
 import com.flipcash.shared.chat.testing.tempRoot
 import com.flipcash.app.blob.PickedPhoto
 import com.flipcash.shared.chat.testing.FakePhoto
@@ -99,6 +102,9 @@ class ChatShareGatewayTest {
 
     private val userManager = mockk<UserManager>(relaxed = true).also { every { it.accountId } returns selfId }
     private val chatController = mockk<ChatController>(relaxed = true)
+    private val blockedUsers = mockk<BlockedUserDataSource> {
+        every { observeIsBlocked(any()) } returns flowOf(false)
+    }
     private val metadata = mockk<ChatMetadataDataSource>(relaxed = true).also { m ->
         every { m.observeById(any()) } answers { flowOf(mockk<ChatMetadataEntity>()) }
         every { m.toMetadata(any(), any(), any()) } returns chats.getValue(encrypted)
@@ -119,6 +125,9 @@ class ChatShareGatewayTest {
         chatController = chatController,
         metadataDataSource = metadata,
         memberDataSource = members,
+        groupRosters = GroupRosters(chatController),
+        blockedUsers = blockedUsers,
+        chatIdGenerator = ChatIdGenerator(),
     )
 
     private fun serverCopy(content: List<MessageContent>) = ChatMessage(
@@ -136,7 +145,7 @@ class ChatShareGatewayTest {
         every { policy } returns MutableStateFlow(
             UploadPolicy("v1", 1.hours, listOf(MimeTypeConstraints("image/jpeg", 1_000_000, null)), EncryptedConstraints(1_000_000, null)),
         )
-        coEvery { storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             sealings += secondArg<ChatMediaSealing?>()
             Result.success(BlobId(byteArrayOf(9, 9)))
         }

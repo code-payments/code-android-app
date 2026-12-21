@@ -101,6 +101,20 @@ class PendingMediaDaoTest {
     }
 
     @Test
+    fun `marking a first-DM photo stored keeps its binding`() = runTest {
+        media.upsert(
+            entry("a").copy(dmOwnerHex = "01".repeat(16), dmRecipientHex = "02".repeat(16), dmRosterProofHex = "03".repeat(32)),
+        )
+
+        media.markStored("a", blobIdHex = "cd".repeat(16), sealedForHex = "ef", sizeBytes = 9, blurhash = "LEHV")
+
+        val stored = media.get("a")!!
+        assertEquals("01".repeat(16), stored.dmOwnerHex)
+        assertEquals("02".repeat(16), stored.dmRecipientHex)
+        assertEquals("03".repeat(32), stored.dmRosterProofHex)
+    }
+
+    @Test
     fun `a refresh does not delete a queued photo`() = runTest {
         messages.upsert(pendingRow("a", -10))
         messages.upsert(pendingRow("text", -20))

@@ -1073,6 +1073,12 @@ class BlobRejectedException(val rejection: BlobRejection) :
 // Thrown when a blob did not reach READY within the client's polling window.
 class BlobNotReadyException : Exception("Blob did not become ready in time")
 
+/**
+ * A store stopped before its bytes went up: the caller's guard refused it, or the account changed
+ * after the reservation. Repeating the same store can't change that, so it is not retried.
+ */
+class BlobStoreRefused(override val cause: Throwable) : Exception(cause.message, cause)
+
 sealed class CreatePollError(
     override val message: String? = null,
     override val cause: Throwable? = null

@@ -103,7 +103,7 @@ class BlobStorageCoordinatorTest {
     @Test
     fun `an unfinalized store retries transport failures on the backoff and announces each attempt`() = runTest {
         val id = BlobId(ByteArray(16) { 1 })
-        coEvery { controller.storeChatMedia(any(), any(), any()) } returnsMany listOf(
+        coEvery { controller.storeChatMedia(any(), any(), any(), any()) } returnsMany listOf(
             Result.failure(RuntimeException("offline")),
             Result.failure(RuntimeException("offline")),
             Result.success(id),
@@ -120,19 +120,19 @@ class BlobStorageCoordinatorTest {
 
     @Test
     fun `an unfinalized store gives up after the third retry`() = runTest {
-        coEvery { controller.storeChatMedia(any(), any(), any()) } returns Result.failure(RuntimeException("offline"))
+        coEvery { controller.storeChatMedia(any(), any(), any(), any()) } returns Result.failure(RuntimeException("offline"))
 
         val result = newCoordinator().storeChatMediaUnfinalized(byteArrayOf(1))
 
         assertEquals(true, result.isFailure)
-        coVerify(exactly = 4) { controller.storeChatMedia(any(), any(), any()) }
+        coVerify(exactly = 4) { controller.storeChatMedia(any(), any(), any(), any()) }
         assertEquals(7_000L, testScheduler.currentTime)
     }
 
     @Test
     fun `an unfinalized store does not retry a refusal`() = runTest {
         coEvery { controller.getUploadPolicy() } returns Result.success(policy("v1", 1.hours))
-        coEvery { controller.storeChatMedia(any(), any(), any()) } returns
+        coEvery { controller.storeChatMedia(any(), any(), any(), any()) } returns
             Result.failure(InitiateExternalUploadError.TooLarge(policyVersion = "v1"))
         val coordinator = newCoordinator()
         coordinator.reset()
@@ -140,6 +140,6 @@ class BlobStorageCoordinatorTest {
 
         coordinator.storeChatMediaUnfinalized(byteArrayOf(1))
 
-        coVerify(exactly = 1) { controller.storeChatMedia(any(), any(), any()) }
+        coVerify(exactly = 1) { controller.storeChatMedia(any(), any(), any(), any()) }
     }
 }

@@ -4,6 +4,7 @@ import com.flipcash.services.BlobUploader
 import com.flipcash.services.ForegroundGate
 import com.flipcash.services.models.BlobNotReadyException
 import com.flipcash.services.models.BlobRejectedException
+import com.flipcash.services.models.BlobStoreRefused
 import com.flipcash.services.models.GetBlobsError
 import com.flipcash.services.models.InitiateExternalUploadError
 import com.flipcash.services.models.ModerationResult
@@ -106,6 +107,39 @@ class BlobStorageControllerChatMediaTest {
         val result = controller().uploadSealed(ByteArray(100), chatId, seal = { ByteArray(139) })
 
         assertIs<InitiateExternalUploadError.Other>(result.exceptionOrNull())
+        coVerify(exactly = 0) { uploader.upload(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `an account switch during the reservation stores nothing`() = runTest {
+        stubHappyUpload()
+        val other = mockk<AccountCluster>(relaxed = true) {
+            every { authority } returns mockk { every { keyPair } returns mockk<Ed25519.KeyPair>(relaxed = true) }
+        }
+        coEvery { repository.initiateExternalUpload(any(), any(), any(), any()) } answers {
+            every { userManager.accountCluster } returns other
+            Result.success(UploadReservation(blobId, target))
+        }
+
+        val result = controller().storeChatMedia(ByteArray(100), "image/jpeg")
+
+        assertIs<BlobStoreRefused>(result.exceptionOrNull())
+        coVerify(exactly = 0) { uploader.upload(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a store guard that refuses after the reservation stores nothing`() = runTest {
+        stubHappyUpload()
+        var checks = 0
+        val guard = BlobStorageController.StoreGuard {
+            if (checks++ == 0) Result.success(Unit) else Result.failure(IllegalStateException("blocked"))
+        }
+
+        val result = controller().storeSealed(ByteArray(100), chatId, seal = { ByteArray(140) }, guard = guard)
+
+        assertIs<BlobStoreRefused>(result.exceptionOrNull())
+        assertEquals(2, checks)
+        coVerify(exactly = 1) { repository.initiateExternalUpload(any(), any(), any(), any()) }
         coVerify(exactly = 0) { uploader.upload(any(), any(), any(), any()) }
     }
 

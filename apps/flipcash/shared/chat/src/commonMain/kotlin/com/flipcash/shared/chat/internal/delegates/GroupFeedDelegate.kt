@@ -21,6 +21,7 @@ import com.flipcash.shared.chat.ChatArchiveStore
 import com.flipcash.shared.chat.GroupOperations
 import com.flipcash.shared.chat.LobbyAdmissionSink
 import com.flipcash.shared.chat.findSelfUserJoinedEvent
+import com.flipcash.shared.chat.internal.ChatIdGenerator
 import com.flipcash.shared.chat.internal.RosterStateHolder
 import com.getcode.opencode.model.core.ID
 import com.getcode.utils.TraceType
@@ -64,6 +65,7 @@ class GroupFeedDelegate @Inject constructor(
         ChatFeedWriter(metadataDataSource, memberDataSource, messageDataSource),
     private val archiveStore: ChatArchiveStore = ChatArchiveStore.None,
     private val lobbyAdmission: LobbyAdmissionSink = LobbyAdmissionSink.None,
+    private val chatIdGenerator: ChatIdGenerator = ChatIdGenerator(),
 ) : GroupOperations {
 
     sealed interface Event {
@@ -156,12 +158,27 @@ class GroupFeedDelegate @Inject constructor(
      * and asking for one would be a round trip that can only come back empty. The membership flag
      * is still written explicitly: `StartChat` returns the chat, not the caller's relationship to
      * it, so nothing in [persist] would set it.
+     *
+     * A DM is stored only when the server returned the canonical DM with the recipient; any other
+     * chat fails the create and writes nothing, so it never lands in the list as one the viewer
+     * joined.
      */
     override suspend fun create(
         parameters: StartChatParameters,
         idempotencyKey: IdempotencyKey,
     ): Result<ChatMetadata> {
         return chatController.startChat(parameters, idempotencyKey)
+            .mapCatching { metadata ->
+                if (parameters is StartChatParameters.Dm) {
+                    val self = userManager.accountId ?: throw IllegalStateException("No account for DM start")
+                    val canonical = chatIdGenerator.generate(ChatType.TIP_DM, self, parameters.recipient)
+                    if (metadata.chatId != canonical) {
+                        trace(tag = TAG, message = "StartChat returned a non-canonical DM", type = TraceType.Error)
+                        throw IllegalStateException("StartChat returned a non-canonical DM")
+                    }
+                }
+                metadata
+            }
             .onSuccess { metadata ->
                 persist(listOf(metadata))
                 metadataDataSource.setMembership(metadata.chatId, isMember = true)

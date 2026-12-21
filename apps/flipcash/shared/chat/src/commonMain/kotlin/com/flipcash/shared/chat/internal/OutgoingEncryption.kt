@@ -1,5 +1,6 @@
 package com.flipcash.shared.chat.internal
 
+import com.flipcash.app.persistence.sources.BlockedUserDataSource
 import com.flipcash.app.persistence.sources.ChatMemberDataSource
 import com.flipcash.app.persistence.sources.ChatMetadataDataSource
 import com.flipcash.services.chat.ChatContentCrypto
@@ -17,7 +18,11 @@ import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.services.user.UserManager
+import com.flipcash.shared.chat.GroupRosters
+import com.flipcash.shared.chat.media.DmPhotoBinding
+import com.getcode.opencode.model.core.ID
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -58,6 +63,24 @@ interface OutgoingEncryption {
      */
     suspend fun blobSealer(chatId: ChatId): Result<BlobSealer?>
 
+    /**
+     * How the first-DM photo bound by [binding] is uploaded, after [dmPhotoCleared] passes for it: a
+     * [BlobSealer] for exactly [DmPhotoBinding.owner] to [DmPhotoBinding.recipient] in
+     * [DmPhotoBinding.chatId], or null when the chat is plain and the binding allows that. Fails
+     * when the binding no longer holds, and when it must be sealed and the chat is plain.
+     */
+    suspend fun dmPhotoSealer(binding: DmPhotoBinding): Result<BlobSealer?> =
+        Result.failure(DmPhotoRefused("No first-DM photo guard"))
+
+    /**
+     * Whether the first-DM photo bound by [binding] may still be uploaded or posted: the signed-in
+     * account is the owner, the chat is the canonical DM of exactly the owner and the recipient,
+     * the recipient is not blocked locally, and, with [DmPhotoBinding.rosterProof], that group's
+     * confirmed roster lists both. Anything it can't read is a refusal.
+     */
+    suspend fun dmPhotoCleared(binding: DmPhotoBinding): Result<Unit> =
+        Result.failure(DmPhotoRefused("No first-DM photo guard"))
+
     /** Whether a DM payment request widget in [chatId] can be sealed right now (policy + peer key). */
     suspend fun canSealDm(chatId: ChatId): Boolean = false
 
@@ -80,8 +103,19 @@ interface OutgoingEncryption {
  */
 class BlobSealer(
     val chatId: ChatId,
+    /** The account that seals, when the sealer was made for one DM pair; null otherwise. */
+    val sender: ID? = null,
+    /** The one member the bytes are sealed to, when the sealer was made for one DM pair. */
+    val peer: ID? = null,
     internal val sealWith: suspend (blobId: BlobId, plaintext: ByteArray) -> ByteArray,
-)
+) {
+    /** Whether this seals for exactly [binding]'s chat, from its owner to its recipient. */
+    fun sealsFor(binding: DmPhotoBinding): Boolean =
+        chatId == binding.chatId && sender == binding.owner && peer == binding.recipient
+}
+
+/** A first-DM photo that may not be uploaded or posted, and why. */
+class DmPhotoRefused(reason: String) : IllegalStateException(reason)
 
 data class Outgoing(
     val plaintext: List<MessageContent>,
@@ -108,6 +142,9 @@ internal class DmOutgoingEncryption @Inject constructor(
     private val metadataDataSource: ChatMetadataDataSource,
     private val memberDataSource: ChatMemberDataSource,
     private val groupCrypto: GroupContentCrypto,
+    private val groupRosters: GroupRosters,
+    private val blockedUsers: BlockedUserDataSource,
+    private val chatIdGenerator: ChatIdGenerator,
 ) : OutgoingEncryption {
 
     override suspend fun prepare(
@@ -188,11 +225,85 @@ internal class DmOutgoingEncryption @Inject constructor(
         )
     }
 
+    override suspend fun dmPhotoCleared(binding: DmPhotoBinding): Result<Unit> = clearedDm(binding).map { }
+
+    override suspend fun dmPhotoSealer(binding: DmPhotoBinding): Result<BlobSealer?> {
+        val chat = clearedDm(binding).getOrElse { return Result.failure(it) }
+        if (!policy.shouldEncrypt(chat)) {
+            return if (binding.mustSeal) Result.failure(DmPhotoRefused("${binding.chatId} is plain for a photo that must be sealed"))
+            else Result.success(null)
+        }
+        if (!isViewer(binding.owner)) return Result.failure(DmPhotoRefused("The account changed"))
+        val owner = binding.owner
+        val recipient = binding.recipient
+        return Result.success(
+            BlobSealer(binding.chatId, sender = owner, peer = recipient) { blobId, plaintext ->
+                // The keys are the signed-in account's, so a switch since this sealer was made
+                // must not seal under the new one.
+                if (!isViewer(owner)) throw DmPhotoRefused("The account changed before sealing")
+                crypto.sealBlob(binding.chatId, recipient, blobId.bytes, plaintext).getOrThrow()
+            }
+        )
+    }
+
+    /**
+     * [DmPhotoBinding]'s checks. The slow roster load runs first, so a block, a member change or a
+     * switch that lands while it waits is still seen: the pair and the block are read after it, and
+     * the roster and the account are checked last with nothing suspending between them and the
+     * return. The account is re-read after every wait, since a block or a chat read goes to
+     * whichever account's database is open now. Returns the DM's chat.
+     */
+    private suspend fun clearedDm(binding: DmPhotoBinding): Result<ChatMetadata> {
+        fun refuse(reason: String) = Result.failure<ChatMetadata>(DmPhotoRefused(reason))
+        val owner = binding.owner
+        val recipient = binding.recipient
+        if (!isViewer(owner)) return refuse("The account changed")
+        if (owner == recipient) return refuse("A DM needs two people")
+        if (chatIdGenerator.generate(ChatType.TIP_DM, owner, recipient) != binding.chatId) {
+            return refuse("${binding.chatId} is not the DM of this pair")
+        }
+        val proof = binding.rosterProof
+        if (proof != null && groupRosters.confirmedRoster(proof) == null) {
+            val group = chat(proof) ?: return refuse("Can't read the roster's group")
+            if (!isViewer(owner)) return refuse("The account changed")
+            if (group.type != ChatType.GROUP || !group.isPrivate) return refuse("The roster proof is not a private group")
+            withTimeoutOrNull(ROSTER_READ_MS) { groupRosters.load(proof).getOrNull() }
+                ?: return refuse("Can't confirm the roster")
+            if (!isViewer(owner)) return refuse("The account changed")
+        }
+        val chat = chat(binding.chatId) ?: return refuse("Can't read ${binding.chatId}")
+        if (!isViewer(owner)) return refuse("The account changed")
+        if (!chat.isDm() || chat.isPrivate) return refuse("${binding.chatId} is not a DM")
+        val ids = chat.members.map { it.userId }
+        if (ids.size != 2 || ids.toSet() != setOf(owner, recipient)) {
+            return refuse("${binding.chatId} is not exactly the owner and the recipient")
+        }
+        if (blockedUsers.observeIsBlocked(recipient).first()) return refuse("The recipient is blocked")
+        // Nothing suspends from here to the return: a removal since the load takes the roster out,
+        // and a switch since the block read fails the account check.
+        if (proof != null) {
+            val listed = groupRosters.confirmedRoster(proof)?.map { it.userId }?.toSet()
+                ?: return refuse("The roster is not confirmed")
+            if (owner !in listed || recipient !in listed) return refuse("The roster doesn't list both")
+        }
+        if (!isViewer(owner)) return refuse("The account changed")
+        return Result.success(chat)
+    }
+
+    /** Whether [owner] is the account signed in and able to call the server now. */
+    private fun isViewer(owner: ID): Boolean =
+        userManager.accountId == owner && userManager.authState.canAccessAuthenticatedApis
+
     private suspend fun chat(chatId: ChatId): ChatMetadata? {
         metadataDataSource.observeById(chatId).first()?.let { entity ->
             val members = memberDataSource.getMembersForChat(chatId)
             if (members.isNotEmpty()) return metadataDataSource.toMetadata(entity, members, null)
         }
         return chatController.getChat(chatId).getOrNull()
+    }
+
+    private companion object {
+        /** How long a first-DM photo waits on its group's roster before it is refused. */
+        const val ROSTER_READ_MS = 10_000L
     }
 }

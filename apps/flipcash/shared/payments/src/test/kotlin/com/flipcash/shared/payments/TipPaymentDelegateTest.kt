@@ -6,8 +6,13 @@ import com.flipcash.app.userflags.ResolvedFlag
 import com.flipcash.app.userflags.ResolvedUserFlags
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.controllers.ResolverController
+import com.flipcash.services.models.TipAction
+import com.flipcash.services.models.TipOrigin
 import com.flipcash.services.models.TipPresets
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.chat.ChatType
+import com.flipcash.shared.chat.internal.ChatIdGenerator
+import com.getcode.opencode.exchange.VerifiedFiat
 import com.flipcash.services.models.UserProfile
 import com.flipcash.shared.chat.ChatCoordinator
 import com.getcode.opencode.controllers.TransactionController
@@ -18,9 +23,16 @@ import com.getcode.opencode.model.financial.Limits
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.SendLimit
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import com.flipcash.services.models.chat.ChatMember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -74,6 +86,76 @@ class TipPaymentDelegateTest {
         exchange,
         userFlags,
     )
+
+    /** A price that carries the proof a transfer needs. */
+    private fun proven() = mockk<VerifiedFiat> { every { verifiedState } returns mockk(relaxed = true) }
+
+    @Test
+    fun `a price with no proof stops payment before it counts as attempted`() = runTest {
+        val recipient = List<Byte>(16) { 3 }
+        var attempted = false
+
+        val result = buildDelegate().send(
+            recipient, mockk<VerifiedFiat> { every { verifiedState } returns null }, mockk(), mockk(),
+            TipOrigin.CHAT, TipAction.SEND,
+            onTransferStart = { attempted = true },
+        )
+
+        assertTrue(result.isFailure)
+        assertFalse(attempted)
+        coVerify(exactly = 0) { resolverController.resolve(userId = any()) }
+        coVerify(exactly = 0) { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a different canonical chat stops payment before destination lookup`() = runTest {
+        val recipient = List<Byte>(16) { 3 }
+        val expected = ChatId(ByteArray(32) { 4 })
+        coEvery { chatCoordinator.generateChatId(recipient) } returns Result.success(ChatId(ByteArray(32) { 5 }))
+        var attempted = false
+
+        val result = buildDelegate().send(
+            recipient, proven(), mockk(), mockk(), TipOrigin.CHAT, TipAction.SEND,
+            expectedChatId = expected,
+            onTransferStart = { attempted = true },
+        )
+
+        assertTrue(result.isFailure)
+        assertFalse(attempted)
+        coVerify(exactly = 0) { resolverController.resolve(userId = any()) }
+    }
+
+    @Test
+    fun `only entry into direct transfer marks a payment attempted even if its response is lost`() = runTest {
+        val recipient = List<Byte>(16) { 3 }
+        val chat = ChatId(ByteArray(32) { 4 })
+        val destination = mockk<PublicKey>()
+        val calls = mutableListOf<String>()
+        coEvery { chatCoordinator.generateChatId(recipient) } returns Result.success(chat)
+        coEvery { resolverController.resolve(userId = recipient) } coAnswers {
+            calls += "resolve"
+            Result.success(destination)
+        }
+        coEvery {
+            transactionController.directTransfer(any(), any(), any(), destination, any(), any(), any(), any())
+        } coAnswers {
+            calls += "transfer"
+            Result.failure(IllegalStateException("response lost"))
+        }
+
+        val result = buildDelegate().send(
+            recipient, proven(), mockk(), mockk(), TipOrigin.CHAT, TipAction.SEND,
+            expectedChatId = chat,
+            beforeTransfer = {
+                calls += "guard"
+                true
+            },
+            onTransferStart = { calls += "attempt" },
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals(listOf("resolve", "guard", "attempt", "transfer"), calls)
+    }
 
     @Test
     fun `exceedsSendLimit is true when the amount is over the per-transaction limit`() {
@@ -337,5 +419,77 @@ class TipPaymentDelegateTest {
             .first { it != null }
 
         assertEquals(1.0, min!!.toDouble())
+    }
+
+    private val alice: List<Byte> = List(16) { 1 }
+    private val bob: List<Byte> = List(16) { 9 }
+    private val sally: List<Byte> = List(16) { 2 }
+
+    @Test
+    fun `a start-chat hold admits one claim per account and recipient until released`() {
+        val delegate = buildDelegate()
+        val hold = TipPaymentDelegate.StartChatHold(owner = alice, recipient = sally)
+
+        assertTrue(delegate.claimStartChat(hold))
+        assertFalse(delegate.claimStartChat(hold))
+        // Another account on the device holds its own.
+        assertTrue(delegate.claimStartChat(TipPaymentDelegate.StartChatHold(owner = bob, recipient = sally)))
+
+        delegate.releaseStartChat(hold)
+        assertTrue(delegate.claimStartChat(hold))
+    }
+
+    @Test
+    fun `start-chat holds are seen only by the account that holds them`() = runTest {
+        val delegate = buildDelegate()
+        delegate.claimStartChat(TipPaymentDelegate.StartChatHold(owner = alice, recipient = sally))
+
+        assertEquals(setOf(sally), delegate.startChatHolds(alice).first())
+        assertEquals(emptySet(), delegate.startChatHolds(bob).first())
+        assertEquals(emptySet(), delegate.startChatHolds(null).first())
+    }
+
+    @Test
+    fun `a settled start-chat hold lifts once the DM has members`() = runTest {
+        val chat = ChatIdGenerator().generate(ChatType.TIP_DM, alice, sally)
+        val members = MutableStateFlow<List<ChatMember>>(emptyList())
+        every { chatCoordinator.observeMembers(chat) } returns members
+        val delegate = buildDelegate()
+        val hold = TipPaymentDelegate.StartChatHold(owner = alice, recipient = sally)
+        delegate.claimStartChat(hold)
+
+        delegate.settleStartChatOnDm(hold)
+        withContext(Dispatchers.Default) { delay(200) }
+        assertFalse(delegate.claimStartChat(hold))
+
+        members.value = listOf(mockk(relaxed = true))
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { delegate.startChatHolds(alice).first { it.isEmpty() } }
+        }
+        assertTrue(delegate.claimStartChat(hold))
+    }
+
+    @Test
+    fun `a start-chat hold is settled on its owner's DM, not the signed-in account's`() = runTest {
+        // Bob is signed in now and already has a DM with Sally.
+        val bobsDm = ChatIdGenerator().generate(ChatType.TIP_DM, bob, sally)
+        val alicesDm = ChatIdGenerator().generate(ChatType.TIP_DM, alice, sally)
+        coEvery { chatCoordinator.generateChatId(sally) } returns Result.success(bobsDm)
+        every { chatCoordinator.observeMembers(bobsDm) } returns MutableStateFlow(listOf(mockk(relaxed = true)))
+        val alicesMembers = MutableStateFlow<List<ChatMember>>(emptyList())
+        every { chatCoordinator.observeMembers(alicesDm) } returns alicesMembers
+        val delegate = buildDelegate()
+        val hold = TipPaymentDelegate.StartChatHold(owner = alice, recipient = sally)
+        delegate.claimStartChat(hold)
+
+        assertEquals(alicesDm, delegate.startChatDm(hold))
+        delegate.settleStartChatOnDm(hold)
+        withContext(Dispatchers.Default) { delay(200) }
+        assertFalse(delegate.claimStartChat(hold))
+
+        alicesMembers.value = listOf(mockk(relaxed = true))
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { delegate.startChatHolds(alice).first { it.isEmpty() } }
+        }
     }
 }

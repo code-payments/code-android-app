@@ -10,10 +10,15 @@ import com.flipcash.app.blob.ImageCodec
 import com.flipcash.app.blob.PickedPhoto
 import com.flipcash.app.blob.PickedPhotos
 import com.flipcash.libs.coroutines.DispatcherProvider
+import com.flipcash.services.controllers.BlobStorageController.StoreGuard
+import com.flipcash.services.models.BlobStoreRefused
 import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.shared.chat.internal.BlobSealer
+import com.flipcash.shared.chat.internal.DmPhotoRefused
 import com.flipcash.shared.chat.internal.OutgoingEncryption
 import com.flipcash.shared.chat.internal.sealing
+import com.getcode.opencode.model.core.ID
 import com.getcode.utils.TraceType
 import com.getcode.utils.trace
 import kotlinx.coroutines.CancellationException
@@ -23,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -45,6 +51,23 @@ data class UploadedPhoto(
     val sizeBytes: Long,
     /** The chat the bytes were sealed for, or null if they went up plain. */
     val sealedFor: ChatId?,
+)
+
+/**
+ * Who a pending DM's first photo is for, fixed when it is staged: [owner] sends it to [recipient] in
+ * [chatId], their canonical DM. Every upload attempt and every post checks it again through
+ * `OutgoingEncryption.dmPhotoCleared`, so a switched account, a third member, a block or a lost
+ * roster stops the photo instead of sending it elsewhere.
+ *
+ * [mustSeal] keeps the photo sealed through every attempt. [rosterProof] is the private group whose
+ * confirmed roster has to list both, for a DM this send created; null for a DM that already existed.
+ */
+data class DmPhotoBinding(
+    val owner: ID,
+    val recipient: ID,
+    val chatId: ChatId,
+    val mustSeal: Boolean,
+    val rosterProof: ChatId?,
 )
 
 /** Where one staged photo is, from picking it to having it ready to post. */
@@ -124,10 +147,22 @@ class ChatMediaUploads internal constructor(
         val fileName: String,
         /** Completes true once [photo] has been written, for a camera shot staged at the shutter. */
         val ready: Deferred<Boolean>? = null,
+        mustSeal: Boolean = false,
+        /** Set for a pending DM's first photo; checked before every store. */
+        val dm: DmPhotoBinding? = null,
     ) {
+        /**
+         * Set when the photo has to reach storage sealed for [chatId]: asked for at staging, or
+         * learned from an attempt that sealed it. Once set, a missing sealer fails the chip.
+         */
+        @Volatile var mustSeal: Boolean = mustSeal
         @Volatile var job: Job? = null
         @Volatile var source: Pair<Int, Int>? = null
         @Volatile var encoded: Encoded? = null
+        /** Set by a retry: the shot behind [ready] is read as it is now, whatever [ready] said. */
+        @Volatile var retried: Boolean = false
+        /** Set when [ready] said the shot was not written (or its screen went before it said). */
+        @Volatile var shotUnwritten: Boolean = false
     }
 
     private class Encoded(val width: Int, val height: Int, val blurhash: String?)
@@ -135,16 +170,31 @@ class ChatMediaUploads internal constructor(
     private val entries = HashMap<String, Entry>()
     private val states = MutableStateFlow<Map<String, ChatMediaUploadState>>(emptyMap())
 
+    /** Chips whose encoded copy is written, so the photo they were staged from is no longer read. */
+    private val encodedIds = MutableStateFlow<Set<String>>(emptySet())
+
     /**
      * Starts preparing and uploading [photo] for [chatId]. Returns the chip id.
      *
      * With [ready], the chip exists at once but reading [photo] waits for it: the camera stages its
      * shot at the shutter, before the file is written. Completing it false leaves the chip
      * preparing, for the caller to [remove].
+     *
+     * With [requireSealing], the photo only ever reaches storage sealed for [chatId]: while the chat
+     * has no sealer the chip fails retryable rather than uploading plain bytes.
+     *
+     * With [dm], every attempt first checks the binding and takes its sealer from it; a binding
+     * that no longer holds fails the chip retryable before any byte is stored.
      */
-    fun stage(chatId: ChatId, photo: PickedPhoto, ready: Deferred<Boolean>? = null): String {
+    fun stage(
+        chatId: ChatId,
+        photo: PickedPhoto,
+        ready: Deferred<Boolean>? = null,
+        requireSealing: Boolean = false,
+        dm: DmPhotoBinding? = null,
+    ): String {
         val id = newId()
-        val entry = Entry(id, chatId, photo, "$id.jpg", ready)
+        val entry = Entry(id, chatId, photo, "$id.jpg", ready, requireSealing || dm?.mustSeal == true, dm)
         synchronized(entries) { entries[id] = entry }
         set(id, ChatMediaUploadState.Preparing(null, null))
         launch(entry)
@@ -154,7 +204,7 @@ class ChatMediaUploads internal constructor(
     /**
      * Re-creates the chip of a message queued by an earlier process, from the record that survived
      * it: [stored] set resumes at polling ([retry] to go), unset resumes at uploading the file.
-     * A no-op if [id] is already known.
+     * A no-op if [id] is already known. [requireSealing] and [dm] are as for [stage].
      */
     fun restore(
         id: String,
@@ -164,10 +214,12 @@ class ChatMediaUploads internal constructor(
         height: Int,
         blurhash: String?,
         stored: UploadedPhoto?,
+        requireSealing: Boolean = false,
+        dm: DmPhotoBinding? = null,
     ) {
         val entry = synchronized(entries) {
             if (id in entries) return
-            Entry(id, chatId, null, fileName).also {
+            Entry(id, chatId, null, fileName, mustSeal = requireSealing || dm?.mustSeal == true, dm = dm).also {
                 it.encoded = Encoded(width, height, blurhash)
                 entries[id] = it
             }
@@ -180,12 +232,22 @@ class ChatMediaUploads internal constructor(
      * [stage] for a photo named by a platform location, such as an Android content URI string.
      * See [PickedPhotos].
      */
-    fun stage(chatId: ChatId, location: String, ready: Deferred<Boolean>? = null): String =
-        stage(chatId, photos.fromLocation(location), ready)
+    fun stage(
+        chatId: ChatId,
+        location: String,
+        ready: Deferred<Boolean>? = null,
+        requireSealing: Boolean = false,
+        dm: DmPhotoBinding? = null,
+    ): String = stage(chatId, photos.fromLocation(location), ready, requireSealing, dm)
 
     /** [stage] for a photo in a file, such as a camera shot. */
-    fun stage(chatId: ChatId, file: File, ready: Deferred<Boolean>? = null): String =
-        stage(chatId, FilePickedPhoto(file), ready)
+    fun stage(
+        chatId: ChatId,
+        file: File,
+        ready: Deferred<Boolean>? = null,
+        requireSealing: Boolean = false,
+        dm: DmPhotoBinding? = null,
+    ): String = stage(chatId, FilePickedPhoto(file), ready, requireSealing, dm)
 
     /** The file of a photo staged as [fileName]. */
     fun file(fileName: String): File = File(directory(), fileName)
@@ -194,6 +256,12 @@ class ChatMediaUploads internal constructor(
 
     fun has(id: String): Boolean = synchronized(entries) { id in entries }
 
+    /** Whether the chip may only reach storage sealed for its chat, for its queue entry to keep. */
+    fun mustSeal(id: String): Boolean = synchronized(entries) { entries[id] }?.mustSeal == true
+
+    /** The pending-DM binding the chip was staged or restored with, for its queue entry to keep. */
+    fun binding(id: String): DmPhotoBinding? = synchronized(entries) { entries[id] }?.dm
+
     /** The chip's state, null once it is removed. */
     fun state(id: String): Flow<ChatMediaUploadState?> = states.map { it[id] }.distinctUntilChanged()
 
@@ -201,6 +269,15 @@ class ChatMediaUploads internal constructor(
     val allStates: Flow<Map<String, ChatMediaUploadState>> get() = states
 
     fun current(id: String): ChatMediaUploadState? = states.value[id]
+
+    /**
+     * Whether chip [id] is a camera shot nobody confirmed was written, and has not been encoded
+     * since. Its file can still be half written, so only a retry someone asks for should read it.
+     */
+    fun shotUnconfirmed(id: String): Boolean {
+        val entry = synchronized(entries) { entries[id] } ?: return false
+        return entry.shotUnwritten && entry.encoded == null
+    }
 
     /** The photo's pixel size: the encoded size once known, the source's before that. */
     fun pixelSize(id: String): Pair<Int, Int>? {
@@ -222,6 +299,7 @@ class ChatMediaUploads internal constructor(
         if (entry != null) {
             entry.job?.cancel()
             states.update { it - id }
+            encodedIds.update { it - id }
         }
         if (keepAs == null) SentPhotoPreviews.drop(id)
         // An entry not tracked in this process (a queue entry dropped at launch): the file is still ours.
@@ -246,7 +324,23 @@ class ChatMediaUploads internal constructor(
             else -> null
         }
         set(id, stored?.let { ChatMediaUploadState.Processing(it) } ?: ChatMediaUploadState.Preparing(entry.source?.first, entry.source?.second))
+        entry.retried = true
         launch(entry)
+    }
+
+    /**
+     * Runs [action] once chip [id] no longer needs the photo it was staged from: its encoded copy is
+     * written, or it is removed. That holds for a chip that failed or is still waiting after
+     * encoding, offline or blocked before its first byte went up, since every retry reads the copy.
+     * A chip still encoding, or that failed before encoding, keeps the source for its retry.
+     * App-scoped, so a camera original is still cleaned up after the chat screen that staged it is
+     * gone.
+     */
+    fun afterEncoded(id: String, action: () -> Unit) {
+        scope.launch {
+            combine(states, encodedIds) { states, encoded -> states[id] == null || id in encoded }.first { it }
+            action()
+        }
     }
 
     /**
@@ -283,7 +377,14 @@ class ChatMediaUploads internal constructor(
 
     private suspend fun run(entry: Entry) {
         try {
-            if (entry.ready?.await() == false) return
+            // A shot that was not written, or whose screen went away before it said, fails the
+            // chip retryably rather than leaving it preparing forever; a retry reads the file as
+            // it is by then.
+            if (entry.ready?.await() == false && !entry.retried) {
+                entry.shotUnwritten = true
+                fail(entry, IllegalStateException("Camera shot was not written"), retryable = true)
+                return
+            }
             val stored = (states.value[entry.id] as? ChatMediaUploadState.Processing)?.photo
                 ?: store(entry)
                 ?: return
@@ -303,7 +404,22 @@ class ChatMediaUploads internal constructor(
         }
         set(entry.id, ChatMediaUploadState.Preparing(entry.source?.first, entry.source?.second))
 
-        val sealer = outgoing.blobSealer(entry.chatId).getOrElse { return fail(entry, it) }
+        val dm = entry.dm
+        val sealer = if (dm != null) {
+            // A pending DM's photo is sealed for the pair it was staged for, never for whatever
+            // [entry.chatId]'s members are now.
+            if (entry.chatId != dm.chatId) return fail(entry, DmPhotoRefused("Staged for another chat"), retryable = false)
+            outgoing.dmPhotoSealer(dm).getOrElse { return fail(entry, it, retryable = true) }
+                ?.also { if (!it.sealsFor(dm)) return fail(entry, DmPhotoRefused("Sealer is for another pair"), retryable = true) }
+        } else {
+            outgoing.blobSealer(entry.chatId).getOrElse { return fail(entry, it) }
+        }
+        // The policy can turn plain between attempts, after a restart or before a manual retry. A
+        // photo that has to be sealed waits for a sealer instead.
+        if (sealer == null && entry.mustSeal) {
+            return fail(entry, IllegalStateException("Chat has no sealer for a photo that must be sealed"), retryable = true)
+        }
+        if (sealer != null) entry.mustSeal = true
 
         if (entry.encoded == null) {
             val photo = entry.photo ?: return fail(entry, IllegalStateException("Nothing to encode"), retryable = false)
@@ -311,7 +427,10 @@ class ChatMediaUploads internal constructor(
                 ?: blobs.preloadPolicy().getOrElse { return fail(entry, it) }
             val limits = (if (sealer != null) ChatMediaLimits.sealed(policy) else ChatMediaLimits.plain(policy))
                 .getOrElse { return fail(entry, it) }
-            val encoded = encoder.encode(photo, limits).getOrElse { return fail(entry, it) }
+            // A shot nobody confirmed was written may still be finishing: failing to decode it now
+            // leaves it retryable rather than dropping the photo for good.
+            val encoded = encoder.encode(photo, limits)
+                .getOrElse { return fail(entry, it, retryable = if (entry.shotUnwritten) true else null) }
 
             runCatching {
                 val file = file(entry)
@@ -323,20 +442,31 @@ class ChatMediaUploads internal constructor(
                 height = encoded.height,
                 blurhash = if (sealer != null) blurhashOf(encoded.bytes) else null,
             )
+            if (has(entry.id)) encodedIds.update { it + entry.id }
         }
 
         val encoded = entry.encoded!!
         val bytes = runCatching { file(entry).readBytes() }.getOrElse { return fail(entry, it, retryable = false) }
         SentPhotoPreviews.stage(entry.id, bytes)
 
+        // Encoding and the policy read wait; the account, block or roster may have changed since
+        // the sealer was made. The binding is read once more with nothing stored yet.
+        if (dm != null) outgoing.dmPhotoCleared(dm).onFailure { return fail(entry, it, retryable = true) }
+
         var storing = true
         val blobId = blobs.storeChatMediaUnfinalized(
             jpeg = bytes,
             sealing = sealer?.sealing(bytes),
+            // Every attempt re-proves the binding, after each backoff and right before its upload.
+            guard = dm?.let { binding -> StoreGuard { stillBound(binding, sealer) } },
             onAttempt = { set(entry.id, ChatMediaUploadState.Preparing(entry.source?.first, entry.source?.second)) },
             onProgress = { sent, total -> if (storing) progress(entry.id, sent, total) },
         ).also { storing = false }
-            .getOrElse { return fail(entry, it) }
+            .getOrElse {
+                // A refused store (binding lost, account switched) can be retried by hand once it
+                // holds again.
+                return if (it is BlobStoreRefused) fail(entry, it.cause, retryable = true) else fail(entry, it)
+            }
 
         return UploadedPhoto(
             blobId = blobId,
@@ -346,6 +476,22 @@ class ChatMediaUploads internal constructor(
             sizeBytes = bytes.size.toLong(),
             sealedFor = sealer?.chatId,
         )
+    }
+
+    /**
+     * [binding] still clears, under the same encryption decision [sealer] was made with and for the
+     * same pair. Ends on [OutgoingEncryption.dmPhotoSealer]'s synchronous checks, with nothing
+     * suspending after them.
+     */
+    private suspend fun stillBound(binding: DmPhotoBinding, sealer: BlobSealer?): Result<Unit> {
+        val fresh = outgoing.dmPhotoSealer(binding).getOrElse { return Result.failure(it) }
+        if ((fresh == null) != (sealer == null)) {
+            return Result.failure(DmPhotoRefused("${binding.chatId}'s encryption changed since the photo was prepared"))
+        }
+        if (fresh != null && (fresh.chatId != sealer?.chatId || !fresh.sealsFor(binding))) {
+            return Result.failure(DmPhotoRefused("Sealer is for another pair"))
+        }
+        return Result.success(Unit)
     }
 
     /** Monotonic within an attempt; an update with no usable length says nothing about progress. */
