@@ -33,7 +33,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,6 +90,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.coroutines.cancellation.CancellationException
@@ -203,8 +203,11 @@ fun <Step : Any> TrayStack(
 
 private class LastPresentedStep<Step : Any>(var step: Step, var canGoBack: Boolean)
 
-/** The step last seen by the stack's keyboard cue, and whether its page showed the keyboard. */
-private class TrayKeyboardCue(var step: Any, var wantedKeyboard: Boolean)
+/**
+ * The step last seen by the stack's keyboard cue, whether its page showed the keyboard, and whether
+ * the change of step away from it cut short a ride of the keyboard ([TrayResizeState.startRide]).
+ */
+private class TrayKeyboardCue(var step: Any, var wantedKeyboard: Boolean, var leftRide: Boolean = false)
 
 @Composable
 private fun <Step : Any> TrayStackContent(
@@ -230,22 +233,23 @@ private fun <Step : Any> TrayStackContent(
 
     // A step to or from a page that shows the keyboard: the card resizes with the keyboard, not
     // ahead of it. Leaving such a page sends the keyboard away now, where the page's field losing
-    // focus would only do it once the page has gone.
+    // focus would only do it once the page has gone. A step to one rides it (see the step's effect).
     val resize = rememberTrayResizeState()
     val softwareKeyboard = LocalSoftwareKeyboardController.current
     val wantsKeyboard = showsKeyboard(step)
     val keyboardCue = remember { TrayKeyboardCue(stepIdentity, wantsKeyboard) }
     SideEffect {
         if (keyboardCue.step != stepIdentity) {
-            val isUp = resize.keyboardLift > 0
-            if (wantsKeyboard && !isUp) {
-                resize.anticipateKeyboard()
-            } else if (keyboardCue.wantedKeyboard && !wantsKeyboard && isUp) {
-                resize.awaitKeyboard()
+            val rode = resize.riding
+            resize.endRide()
+            if (keyboardCue.wantedKeyboard && !wantsKeyboard && (resize.keyboardUp || rode)) {
+                // A keyboard still to start has nothing to wait for: the card holds only for one that is up.
+                if (resize.keyboardUp) resize.awaitKeyboard()
                 softwareKeyboard?.hide()
             }
             keyboardCue.step = stepIdentity
             keyboardCue.wantedKeyboard = wantsKeyboard
+            keyboardCue.leftRide = rode
         }
     }
     val stepActions = actions(step)
@@ -270,6 +274,10 @@ private fun <Step : Any> TrayStackContent(
     // linear for it. A back with no progress (three-button navigation, Android 13 and below) never
     // sets it, so it moves on the springs, as the X does.
     var scrubbing by remember { mutableStateOf(false) }
+    // True while a step to a keyboard page rides the keyboard: the page specs go linear, as for a
+    // scrub, so the page can be seeked on the keyboard's progress. Set before the step's transition
+    // starts, which is when the specs are read.
+    var ridesKeyboard by remember { mutableStateOf(false) }
     // A queued tray taking the old one's place always moves forward, whatever its steps.
     val isBack: (TrayStepIdentity<Step>, TrayStepIdentity<Step>) -> Boolean = { initial, target ->
         initial.generation == target.generation && flow.isBack(initial.step, target.step)
@@ -280,7 +288,26 @@ private fun <Step : Any> TrayStackContent(
         // A scrub that let go already targets this step and finishes on its linear specs. Any other
         // change, such as a step pushed mid-gesture, moves on the springs.
         if (pages.targetState != stepIdentity) scrubbing = false
-        pages.animateTo(stepIdentity)
+        // A step to a keyboard page keeps the leaving page, and the card's height and place, until
+        // the keyboard really starts, then moves all of them on its progress. Not for a page a back
+        // scrub has already brought part way in.
+        val ride = if (
+            wantsKeyboard && pages.currentState != stepIdentity && pages.targetState != stepIdentity
+        ) resize.startRide() else 0
+        when {
+            ride != 0 -> try {
+                ridesKeyboard = true
+                pages.rideKeyboard(stepIdentity, resize)
+            } finally {
+                if (resize.endRide(ride)) ridesKeyboard = false
+            }
+            // Back before the keyboard came, or while it was coming: the page it brought in goes
+            // back the way it came, from where it got to (from the start, at once).
+            keyboardCue.leftRide && pages.currentState == stepIdentity && pages.targetState != stepIdentity ->
+                pages.springBack(from = pages.targetState, to = stepIdentity, motion.defaultEffectsSpec())
+            else -> pages.animateTo(stepIdentity)
+        }
+        ridesKeyboard = false
         scrubbing = false
     }
 
@@ -297,17 +324,21 @@ private fun <Step : Any> TrayStackContent(
         val previous = TrayStepIdentity(generation, path[path.lastIndex - 1])
         // A step pushed or a tray queued in mid-gesture owns the transition now; stop scrubbing it.
         val unchanged = { flow.path == path && flow.generation == generation }
+        // A page still riding the keyboard in is not scrubbed: the transition is the keyboard's. Let
+        // go, the gesture goes back all the same.
+        var scrubbed = false
         try {
             progress.collect { value ->
-                if (unchanged()) {
+                if (unchanged() && !ridesKeyboard) {
                     scrubbing = true
+                    scrubbed = true
                     pages.seekTo(PredictiveBackEasing.transform(value), targetState = previous)
                 }
             }
             // Let go: the step changes and the effect above finishes the scrubbed transition.
             if (unchanged()) close {}
         } catch (e: CancellationException) {
-            if (unchanged()) {
+            if (unchanged() && scrubbed) {
                 springBack = scope.launch {
                     pages.springBack(from = previous, to = current, motion.defaultEffectsSpec())
                     scrubbing = false
@@ -369,8 +400,8 @@ private fun <Step : Any> TrayStackContent(
                 content = header,
                 titles = titles.takeIf { screenReaderOn },
                 iconColor = style.iconColor,
-                pageTransition = { TrayMotion.pageTransition(motion, density, reducesMotion, isBack) { scrubbing } },
-                fadeTransition = { TrayMotion.fadeTransition(motion) { scrubbing } },
+                pageTransition = { TrayMotion.pageTransition(motion, density, reducesMotion, isBack) { scrubbing || ridesKeyboard } },
+                fadeTransition = { TrayMotion.fadeTransition(motion) { scrubbing || ridesKeyboard } },
                 close = when {
                     canGoBack -> CloseAction(
                         description = Res.string.cd_trayBack,
@@ -395,7 +426,7 @@ private fun <Step : Any> TrayStackContent(
         page = {
             CompositionLocalProvider(LocalTraySendInFlight provides isSending) {
                 transition.AnimatedContent(
-                    transitionSpec = TrayMotion.pageTransition(motion, density, reducesMotion, isBack) { scrubbing },
+                    transitionSpec = TrayMotion.pageTransition(motion, density, reducesMotion, isBack) { scrubbing || ridesKeyboard },
                     contentAlignment = Alignment.TopStart,
                 ) { shown ->
                     val pageTitle = remember(shown, screenReaderOn) {
@@ -816,11 +847,11 @@ private class TraySurfaceShape(private val corners: CornerBasedShape, private va
  * the top edge (the sheet's lift plus this height) makes one move with the keyboard. A step that is
  * about to hide it ([awaitKeyboard]) holds the surface until the keyboard starts.
  *
- * A step that is about to show it ([anticipateKeyboard]) does not wait: the surface springs to the
- * target at once, and the lift the keyboard will give the sheet springs in beside it, ahead of the
- * keyboard. The card's bottom edge rides up to where the keyboard's top will be, so the card never
- * drops before it rises, and the surface never hangs tall (its content apart from its action)
- * while the keyboard starts. The keyboard arrives under the card, which hands over to it.
+ * A step that is about to show it ([startRide]) holds as well, and so does the stack's page: the
+ * card keeps its height, its place and the leaving page until the keyboard really starts, then the
+ * surface, the page ([rideProgress]) and the sheet's lift all move on the keyboard's progress. No
+ * part of the card moves on a guess of where the keyboard will stop or when it will start, so its
+ * bottom stays on the keyboard's top from the keyboard's first frame to its last.
  */
 @Stable
 internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard.None) {
@@ -834,11 +865,15 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
         private set
 
     /**
-     * The lift the keyboard rests at or is heading to, or the card is raising itself to ahead of
-     * it: what the card's measure leaves it room for.
+     * The lift the keyboard rests at or is heading to: what the card's measure leaves it room for.
+     * While a step rides the keyboard in, the lift the keyboard started from, so the leaving page
+     * keeps its room until the step is over.
      */
     val keyboardLift: Int
-        get() = if (anticipating) maxOf(keyboard.targetLift, anticipatedGoal.roundToInt()) else keyboard.targetLift
+        get() = if (riding) keyboard.sourceLift else keyboard.targetLift
+
+    /** Whether the keyboard is up, or on its way up. */
+    val keyboardUp: Boolean get() = keyboard.targetLift > 0
 
     private var started by mutableStateOf(false)
     private val surface = Animatable(0f)
@@ -852,26 +887,18 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
     /** Set while the surface has followed the keyboard and the spring has yet to catch up with it. */
     private var followedKeyboard by mutableStateOf(false)
 
-    /** Set from a step to a keyboard page until the keyboard has come up under the card. */
-    private var anticipating by mutableStateOf(false)
+    /** Set from a step to a keyboard page ([startRide]) until the step is over ([endRide]). */
+    var riding by mutableStateOf(false)
+        private set
 
-    /**
-     * Set once the page the step is heading to has measured. Until then the target is the leaving
-     * page's, clamped by the keyboard that is about to rise: a surface that sprang toward it would
-     * run for the first frames at a fraction of the wrong distance, while the lift ran at the same
-     * fraction of the right one, and the card's top would rise before it settled.
-     */
-    private var measuredForStep by mutableStateOf(false)
+    /** Which ride is on, so the end of one that was cut short leaves the next alone. */
+    private var ride = 0
 
-    /** The lift the card has raised itself by ahead of the keyboard, springing to [anticipatedGoal]. */
-    private val anticipated = Animatable(0f)
-    private var anticipatedGoal by mutableFloatStateOf(0f)
+    /** The lift the keyboard rested at when the ride began: the ride waits for it to leave. */
+    private var rideFrom by mutableIntStateOf(0)
 
-    /** Where the lift spring last started from; it stays between this and [anticipatedGoal], whichever way it runs. */
-    private var anticipatedFrom by mutableFloatStateOf(0f)
-
-    /** The surface's height when the card began anticipating: the step moves it only toward the target. */
-    private var surfaceBefore by mutableFloatStateOf(0f)
+    /** Set once a ride stops waiting for a keyboard that has not come: the surface springs instead. */
+    private var rideReleased by mutableStateOf(false)
 
     private val keyboardMoving: Boolean get() = keyboard.sourceLift != keyboard.targetLift
 
@@ -882,29 +909,19 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
      */
     private var lastIncomingPage: Int? = null
 
-    /** The incoming page's height while a step to a keyboard page anticipates; otherwise null, and every page counts (a back scrub measures both). */
-    val incomingPage: Int? get() = if (anticipating) lastIncomingPage else null
+    /**
+     * The incoming page's height while a step rides the keyboard; otherwise null, and every page
+     * counts (a back scrub measures both). The leaving page is still on screen through the ride.
+     */
+    val incomingPage: Int? get() = if (riding) lastIncomingPage else null
 
     fun recordIncomingPage(height: Int) {
         lastIncomingPage = height
-        Snapshot.withoutReadObservation {
-            if (anticipating && !measuredForStep) measuredForStep = true
-        }
     }
 
-    private val noLift: () -> Int = { 0 }
-
-    /**
-     * Never past its goal, which the spring may overshoot, so the top edge never turns back. A
-     * retarget to a lower goal runs down to it and no further, as one to a higher goal runs up.
-     */
-    private fun anticipatedLiftPx(): Int =
-        if (!anticipating) 0 else {
-            val goal = anticipatedGoal.coerceAtLeast(0f)
-            anticipated.value.coerceIn(minOf(anticipatedFrom, goal), maxOf(anticipatedFrom, goal)).roundToInt()
-        }
-
-    private val awaitingKeyboard: Boolean get() = awaited?.restingLift == keyboard.targetLift && !keyboardMoving
+    private val awaitingKeyboard: Boolean
+        get() = (awaited?.restingLift == keyboard.targetLift && !keyboardMoving) ||
+            (riding && !rideReleased && rideProgress == null)
 
     /**
      * Records [height] and the [tallest] the card may be from its measure. The comparisons don't
@@ -919,36 +936,88 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
 
     /**
      * Holds the surface at its height until the keyboard starts to show or hide, for a change of
-     * step that brings it up or sends it away: the keyboard starts some frames after the step does,
-     * and a surface that resized ahead of it would move the top edge twice. With no keyboard moving
-     * within [TrayMotion.KEYBOARD_WAIT_MILLIS] the surface springs after all. Nothing to wait for
-     * outside a sheet.
+     * step that sends it away: the keyboard starts some frames after the step does, and a surface
+     * that resized ahead of it would move the top edge twice. With no keyboard moving within
+     * [TrayMotion.KEYBOARD_WAIT_MILLIS] the surface springs after all. Nothing to wait for outside a
+     * sheet.
      */
     fun awaitKeyboard() {
         if (keyboard === TrayKeyboard.None || keyboardMoving) return
-        if (anticipating) {
-            // A keyboard on its way up is sent back before it came: the card stops raising itself.
-            anticipatedGoal = 0f
-            anticipating = false
-        }
         awaited = AwaitedKeyboard(restingLift = keyboard.targetLift)
     }
 
     /**
-     * For a change of step that brings the keyboard up: shrinks (or grows) the surface to its new
-     * height at once and raises the sheet to where the keyboard will lift it, both on the resize
-     * spring. The keyboard starts some frames after the step does, and a card that waited for it
-     * would sit at its old height with the new page at its top. Nothing to do outside a sheet, or
-     * for a keyboard already moving.
+     * For a change of step that brings the keyboard up: holds the surface, and the stack its leaving
+     * page, until the keyboard starts, then hands the step to the keyboard's progress. Returns the
+     * ride, for [endRide], or 0 with no keyboard to ride: outside a sheet, or one already up or on
+     * its way.
      */
-    fun anticipateKeyboard() {
-        if (keyboard === TrayKeyboard.None || keyboardMoving || anticipating) return
-        surfaceBefore = surface.value
-        anticipatedFrom = anticipated.value
-        anticipatedGoal = keyboard.expectedLift.coerceIn(keyboard.expectedLiftRange).toFloat()
-        measuredForStep = false
+    fun startRide(): Int {
+        if (keyboard === TrayKeyboard.None || keyboardMoving || keyboard.targetLift > 0) return 0
+        awaited = null
+        rideFrom = keyboard.targetLift
         lastIncomingPage = null
-        anticipating = true
+        rideReleased = false
+        riding = true
+        return ++ride
+    }
+
+    /**
+     * How far the keyboard is through the show the ride waits on, from 0 to 1, or null before it
+     * starts. One that comes to rest, or turns back, has done all the ride needs of it: 1.
+     */
+    val rideProgress: Float?
+        get() {
+            val from = keyboard.sourceLift
+            val to = keyboard.targetLift
+            return when {
+                from == to && to == rideFrom -> null
+                to > from -> ((keyboard.lift - from).toFloat() / (to - from)).coerceIn(0f, 1f)
+                else -> 1f
+            }
+        }
+
+    /** Stops holding for a keyboard that has not come (a hardware keyboard, say): the surface springs to the page. */
+    fun releaseRide() {
+        if (riding) rideReleased = true
+    }
+
+    /** Ends [ride], or whatever ride is on if none is named. Returns whether it was the one on. */
+    fun endRide(ride: Int = this.ride): Boolean {
+        if (ride != this.ride || !riding) return false
+        riding = false
+        rideReleased = false
+        return true
+    }
+
+    /**
+     * How long a ride waits for the keyboard to start. Before any keyboard has shown,
+     * [TrayKeyboard.expectedLiftRange] is a span rather than a point, and the first show can start a
+     * second or more late.
+     */
+    fun rideWaitMillis(): Long {
+        val range = keyboard.expectedLiftRange
+        return if (range.first < range.last) TrayMotion.COLD_KEYBOARD_WAIT_MILLIS else TrayMotion.KEYBOARD_WAIT_MILLIS
+    }
+
+    // The keyboard move the surface last followed, and the height it followed it from. Plain, not
+    // state: written where they are read, in placement and drawing, which a move reaches every frame.
+    private var followedMove = NO_MOVE
+    private var followedFrom = Float.NaN
+    private var lastDrawn = Float.NaN
+
+    /**
+     * The height a keyboard move from [from] to [to] takes the surface from: where the spring left it
+     * for a move from rest, or where the surface was drawn for one that took over from another move
+     * under way (the keyboard sent back as it came), so the surface never jumps between them.
+     */
+    private fun moveBase(from: Int, to: Int): Float {
+        val move = (from.toLong() shl 32) or (to.toLong() and 0xFFFF_FFFFL)
+        if (move != followedMove) {
+            followedFrom = if (followedMove == NO_MOVE) Float.NaN else lastDrawn
+            followedMove = move
+        }
+        return if (followedFrom.isNaN()) surface.value else followedFrom
     }
 
     /**
@@ -967,18 +1036,19 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
         if (!started) return target
         val from = keyboard.sourceLift
         val to = keyboard.targetLift
+        if (from == to) followedMove = NO_MOVE
         val height = when {
-            anticipating -> surface.value.coerceIn(minOf(surfaceBefore, target), maxOf(surfaceBefore, target))
             from != to -> {
+                val base = moveBase(from, to)
                 val progress = ((keyboard.lift - from).toFloat() / (to - from)).coerceIn(0f, 1f)
-                surface.value + (target - surface.value) * progress
+                base + (target - base) * progress
             }
             followedKeyboard -> target
             else -> surface.value
         }
         val bounds = maxOf(held, this.target)
-        val room = if (tallest == Int.MAX_VALUE) bounds else tallest - keyboard.raisedBy
-        return height.coerceAtMost(minOf(bounds, room).toFloat())
+        val room = if (tallest == Int.MAX_VALUE) bounds else tallest - keyboard.lift
+        return height.coerceAtMost(minOf(bounds, room).toFloat()).also { lastDrawn = it }
     }
 
     /**
@@ -986,136 +1056,43 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
      * moves or is awaited; the held height drops only once a shrink has settled.
      */
     suspend fun run(spec: FiniteAnimationSpec<Float>): Unit = coroutineScope {
-        val lift: () -> Int = { anticipatedLiftPx() }
-        keyboard.anticipatedLift = lift
-        try {
-            launch {
-                snapshotFlow { awaited }.collectLatest { waiting ->
-                    if (waiting != null) {
-                        delay(TrayMotion.KEYBOARD_WAIT_MILLIS)
-                        if (awaited === waiting) awaited = null
-                    }
+        launch {
+            snapshotFlow { awaited }.collectLatest { waiting ->
+                if (waiting != null) {
+                    delay(TrayMotion.KEYBOARD_WAIT_MILLIS)
+                    if (awaited === waiting) awaited = null
                 }
             }
-            launch { watchAnticipation(spec) }
-            snapshotFlow { Resize(target, keyboardMoving && !anticipating, awaitingKeyboard && !anticipating, anticipating) }
-                .filter { it.target > 0 }
-                .collectLatest { (next, keyboardMoving, awaitingKeyboard, anticipating) ->
-                    if (!started) {
+        }
+        snapshotFlow { Resize(target, keyboardMoving, awaitingKeyboard) }
+            .filter { it.target > 0 }
+            .collectLatest { (next, keyboardMoving, awaitingKeyboard) ->
+                if (!started) {
+                    surface.snapTo(next.toFloat())
+                    held = next
+                    started = true
+                    return@collectLatest
+                }
+                held = maxOf(held, next)
+                when {
+                    // Cancelling the spring left the surface where the keyboard found it: it goes
+                    // from there to the target on the keyboard's progress (surfaceHeight).
+                    keyboardMoving -> {
+                        awaited = null
+                        followedKeyboard = true
+                    }
+                    followedKeyboard -> {
                         surface.snapTo(next.toFloat())
                         held = next
-                        started = true
-                        return@collectLatest
+                        followedKeyboard = false
                     }
-                    held = maxOf(held, next)
-                    when {
-                        // The surface and the lift spring together, started in the same frame: the
-                        // card's top edge is the two's difference, and moves once. Held until the
-                        // keyboard has come up under the card, so a keyboard whose lift is not the
-                        // one expected can move the card the rest of the way (watchAnticipation).
-                        anticipating -> {
-                            // Not before the card has measured for the step: both start on its height.
-                            snapshotFlow { measuredForStep }.first { it }
-                            settleGoal(next)
-                            coroutineScope {
-                                // The lift springs to the expected one in the frame the step starts. The
-                                // keyboard's own, when it differs, retargets the spring; when it is the
-                                // same the spring runs on, untouched (a restart would lose its pace).
-                                val lifting = launch {
-                                    anticipated.animateTo(anticipatedGoal, spec)
-                                }
-                                val retargeting = launch {
-                                    snapshotFlow { keyboard.targetLift }
-                                        .filter { it > 0 && it.toFloat() != anticipatedGoal }
-                                        .collectLatest { real ->
-                                            anticipatedFrom = anticipated.value
-                                            anticipatedGoal = real.toFloat()
-                                            anticipated.animateTo(anticipatedGoal, spec)
-                                        }
-                                }
-                                launch {
-                                    surface.animateTo(next.toFloat(), spec)
-                                    held = next
-                                }
-                                snapshotFlow { this@TrayResizeState.anticipating }.first { !it }
-                                lifting.cancel()
-                                retargeting.cancel()
-                            }
-                        }
-                        // Cancelling the spring left the surface where the keyboard found it: it goes
-                        // from there to the target on the keyboard's progress (surfaceHeight).
-                        keyboardMoving -> {
-                            awaited = null
-                            followedKeyboard = true
-                        }
-                        followedKeyboard -> {
-                            surface.snapTo(next.toFloat())
-                            held = next
-                            followedKeyboard = false
-                        }
-                        awaitingKeyboard -> Unit
-                        else -> {
-                            surface.animateTo(next.toFloat(), spec)
-                            held = next
-                        }
+                    awaitingKeyboard -> Unit
+                    else -> {
+                        surface.animateTo(next.toFloat(), spec)
+                        held = next
                     }
                 }
-        } finally {
-            if (keyboard.anticipatedLift === lift) keyboard.anticipatedLift = noLift
-        }
-    }
-
-    /**
-     * Picks the lift the card raises itself to when the keyboard's is not yet known (its range is
-     * a span): the one that cancels the surface's shrink toward [next], held within the span. The
-     * card's top then starts moving the way the keyboard will take it, whatever it reaches, and
-     * the real lift only carries it on, where a guess either side of the real one would have taken
-     * it past and turned it back.
-     */
-    private fun settleGoal(next: Int) {
-        val range = keyboard.expectedLiftRange
-        if (range.first >= range.last) return
-        val cancelling = surfaceBefore.roundToInt() - next + keyboard.targetLift
-        anticipatedGoal = cancelling.coerceIn(range).toFloat()
-    }
-
-    /**
-     * Ends a card's anticipation of the keyboard: once the keyboard has come up under it and both
-     * springs have settled, or, with no keyboard on its way within [TrayMotion.KEYBOARD_WAIT_MILLIS]
-     * (a hardware keyboard, say), by springing the lift back down.
-     */
-    private suspend fun watchAnticipation(spec: FiniteAnimationSpec<Float>) {
-        snapshotFlow { anticipating }.collectLatest { on ->
-            if (!on) {
-                if (anticipated.value != 0f) anticipated.snapTo(0f)
-                return@collectLatest
             }
-            coroutineScope {
-                launch {
-                    delay(anticipationWaitMillis())
-                    if (keyboard.targetLift == 0 && !keyboardMoving) {
-                        anticipatedGoal = 0f
-                        anticipated.animateTo(0f, spec)
-                        anticipating = false
-                    }
-                }
-                snapshotFlow {
-                    !surface.isRunning && !anticipated.isRunning && keyboard.targetLift > 0 &&
-                        !keyboardMoving && keyboard.lift >= anticipatedGoal.roundToInt()
-                }.first { it }
-                anticipating = false
-            }
-        }
-    }
-
-    /**
-     * How long a card that rose ahead of the keyboard waits for it. Before any keyboard has shown,
-     * [TrayKeyboard.expectedLiftRange] is a span rather than a point, and the first show can start
-     * a second or more late: letting go at the usual wait dropped the card to rise again with it.
-     */
-    private fun anticipationWaitMillis(): Long {
-        val range = keyboard.expectedLiftRange
-        return if (range.first < range.last) TrayMotion.COLD_KEYBOARD_WAIT_MILLIS else TrayMotion.KEYBOARD_WAIT_MILLIS
     }
 
     private class AwaitedKeyboard(val restingLift: Int)
@@ -1124,8 +1101,11 @@ internal class TrayResizeState(private val keyboard: TrayKeyboard = TrayKeyboard
         val target: Int,
         val keyboardMoving: Boolean,
         val awaitingKeyboard: Boolean,
-        val anticipating: Boolean,
     )
+
+    private companion object {
+        const val NO_MOVE = Long.MIN_VALUE
+    }
 }
 
 @Composable
@@ -1158,6 +1138,29 @@ private suspend fun <Step : Any> SeekableTransitionState<Step>.springBack(
             scrub.animateTo(0f, spec)
             seeking.cancel()
         }
+    }
+    snapTo(to)
+}
+
+/**
+ * Brings [to] in on the keyboard its page asked for: the leaving page stays, whole, until the
+ * keyboard starts, then the two cross on its progress, landing as it does. With no keyboard within
+ * [TrayResizeState.rideWaitMillis] (a hardware keyboard, say), the card lets it go and the page
+ * finishes on its own.
+ */
+private suspend fun <Step : Any> SeekableTransitionState<Step>.rideKeyboard(to: Step, resize: TrayResizeState) {
+    seekTo(0f, targetState = to)
+    val started = withTimeoutOrNull(resize.rideWaitMillis()) {
+        snapshotFlow { resize.rideProgress }.first { it != null }
+    }
+    if (started == null) {
+        resize.releaseRide()
+        animateTo(to)
+        return
+    }
+    snapshotFlow { resize.rideProgress ?: 1f }.first { progress ->
+        seekTo(progress, targetState = to)
+        progress >= 1f
     }
     snapTo(to)
 }

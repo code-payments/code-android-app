@@ -103,23 +103,11 @@ interface TraySheetKeyboard {
 
     /**
      * The lifts a keyboard about to show may reach. A single lift ([expectedLift]) once a real
-     * keyboard has shown; wider before, when [expectedLift] is only a guess. A card raising itself
-     * ahead of the keyboard picks within it the lift that cannot carry its top past where the
-     * keyboard will leave it.
+     * keyboard has shown; wider before, when [expectedLift] is only a guess and the keyboard's first
+     * show, which starts late, is still to come.
      */
     val expectedLiftRange: IntRange get() = expectedLift..expectedLift
-
-    /**
-     * Set by a card that raises itself ahead of a keyboard it has asked for: the lift it wants, now.
-     * The layer lifts the card by the taller of this and [lift], so the card rides up to where the
-     * keyboard will be before the keyboard has started, and the keyboard then arrives under it. It
-     * is read in the layer's offset, on every frame, so it may read animated state.
-     */
-    var anticipatedLift: () -> Int
 }
-
-/** How far [TraySheetLayer] lifts the card right now: the keyboard's lift, or the card's own, if taller. */
-val TraySheetKeyboard.raisedBy: Int get() = maxOf(lift, anticipatedLift())
 
 /**
  * The lift the last keyboard reached, so that the next card to raise itself for one knows how far
@@ -174,8 +162,6 @@ private class WindowTraySheetKeyboard(
     override val expectedLiftRange: IntRange
         get() = LastKeyboardLift.value.takeIf { it > 0 }?.let { it..it }
             ?: ((containerHeight * MIN_SHARE).toInt()..(containerHeight * MAX_SHARE).toInt())
-
-    override var anticipatedLift: () -> Int = { 0 }
 
     // The card's navigation bar strip stays behind the keyboard, so the bar's height is no lift.
     private fun lift(keyboard: WindowInsets): Int =
@@ -288,7 +274,7 @@ internal fun TraySheetLayer(
         modifier = with(wrapContent) { Modifier.fillMaxWidth().content(alignBottom = true) }
             .pointerInput(Unit) { detectTapGestures { currentOnTapOutside?.invoke() } }
             .windowInsetsPadding(sideInsets)
-            .offset { IntOffset(0, -keyboard.raisedBy) },
+            .offset { IntOffset(0, -keyboard.lift) },
         contentAlignment = Alignment.BottomCenter,
     ) {
         Box(

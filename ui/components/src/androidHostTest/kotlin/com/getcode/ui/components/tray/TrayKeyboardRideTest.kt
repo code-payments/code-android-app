@@ -30,7 +30,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.IntOffset
 import com.getcode.navigation.scenes.LocalTraySheetKeyboard
 import com.getcode.navigation.scenes.TraySheetKeyboard
-import com.getcode.navigation.scenes.raisedBy
 import com.getcode.theme.DesignSystem
 import org.junit.Rule
 import org.junit.Test
@@ -60,8 +59,15 @@ class TrayKeyboardRideTest {
     private enum class Step { Amount, Title, Review }
 
     /** [gap] is the empty space between the page's foot and the action's top, in pixels. */
-    private class Sample(val millis: Long, val top: Int, val lift: Int, val gap: Int, val ahead: Int = 0) {
-        override fun toString() = "$millis ms: top $top, lift $lift, ahead $ahead, gap $gap"
+    private class Sample(
+        val millis: Long,
+        val top: Int,
+        val lift: Int,
+        val gap: Int,
+        val ahead: Int = 0,
+        val blank: Int = 0,
+    ) {
+        override fun toString() = "$millis ms: top $top, lift $lift, ahead $ahead, gap $gap, blank $blank"
     }
 
     private lateinit var flow: TrayFlow<Step>
@@ -70,6 +76,8 @@ class TrayKeyboardRideTest {
     private var containerHeight = 0
     private var cardHeight = 0
     private var page: LayoutCoordinates? = null
+    private var card: LayoutCoordinates? = null
+    private val pages = mutableMapOf<Step, LayoutCoordinates>()
     private var layerMeasures = 0
     private var clock = 0L
 
@@ -99,7 +107,9 @@ class TrayKeyboardRideTest {
                             flow = flow,
                             onClose = {},
                             actions = { listOf(TrayAction("Next") {}) },
-                            modifier = Modifier.onSizeChanged { cardHeight = it.height },
+                            modifier = Modifier
+                                .onSizeChanged { cardHeight = it.height }
+                                .onGloballyPositioned { card = it },
                             showsKeyboard = { it == Step.Title },
                         ) { step -> Page(step) }
                     }
@@ -132,7 +142,7 @@ class TrayKeyboardRideTest {
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { containerHeight = it.height }
-                .offset { IntOffset(0, -keyboard.raisedBy) },
+                .offset { IntOffset(0, -keyboard.lift) },
             contentAlignment = Alignment.BottomCenter,
         ) {
             Box(
@@ -162,16 +172,35 @@ class TrayKeyboardRideTest {
             Modifier
                 .fillMaxWidth()
                 .height(height)
-                .onGloballyPositioned { if (step == flow.current) page = it }
+                .onGloballyPositioned {
+                    pages[step] = it
+                    if (step == flow.current) page = it
+                }
         )
     }
+
+    /** How far the card's bottom sits above the keyboard's top: the sheet lifting it ahead of the keyboard. */
+    private val ahead: Int
+        get() = card?.takeIf { it.isAttached }
+            ?.let { containerHeight - (it.positionInRoot().y.roundToInt() + it.size.height) - keyboard.lift } ?: 0
+
+    /**
+     * The empty space above the action: from the foot of the lowest page on screen (the leaving
+     * one too, while it is still drawn) to the action's top.
+     */
+    private val blank: Int
+        get() {
+            val foot = pages.values.filter { it.isAttached }
+                .maxOfOrNull { it.positionInRoot().y.roundToInt() + it.size.height } ?: return 0
+            return actionTop - foot
+        }
 
     private fun frames(count: Int): List<Sample> = List(count) {
         keyboard.tick(clock)
         Snapshot.sendApplyNotifications()
         composeRule.mainClock.advanceTimeByFrame()
         clock += FRAME_MILLIS
-        Sample(clock, cardTop, keyboard.lift, actionTop - pageBottom, keyboard.anticipatedLift())
+        Sample(clock, cardTop, keyboard.lift, actionTop - pageBottom, ahead, blank)
     }
 
     /** One frame that takes [duration] to produce, as a cold compose does. */
@@ -180,7 +209,7 @@ class TrayKeyboardRideTest {
         Snapshot.sendApplyNotifications()
         composeRule.mainClock.advanceTimeBy(duration)
         clock += duration
-        return listOf(Sample(clock, cardTop, keyboard.lift, actionTop - pageBottom, keyboard.anticipatedLift()))
+        return listOf(Sample(clock, cardTop, keyboard.lift, actionTop - pageBottom, ahead, blank))
     }
 
     private fun millis(duration: Long): List<Sample> = frames((duration / FRAME_MILLIS).toInt())
@@ -236,53 +265,6 @@ class TrayKeyboardRideTest {
         go { flow.push(Step.Title) }
         val samples = millis(1_500)
 
-        assertOneMove(samples, from = restingTop(AMOUNT_CARD), to = restingTop(TITLE_CARD, LIFT))
-    }
-
-    /**
-     * The step to What's It For? shrinks the card as one: the header, the page and the action close
-     * on each other from the first frame, and never hang apart (the page up in the old, taller card
-     * and the action down at its foot) while the keyboard is yet to start.
-     */
-    private fun assertCardClosesAtOnce(all: List<Sample>) {
-        // The first frame after the step still shows the page that is leaving.
-        val samples = all.drop(1)
-        val startGap = samples.first().gap
-        val series = samples.joinToString("\n")
-        val resting = with(composeRule.density) { TrayMetrics.ContentToActions.roundToPx() }
-        val opens = samples.zipWithNext().filter { (a, b) -> b.gap > a.gap + 1 }
-        assertTrue(opens.isEmpty(), "The gap between the page and the action opened again:\n$series")
-        val at200 = samples[200 / FRAME_MILLIS.toInt()]
-        assertTrue(
-            at200.gap - resting <= (startGap - resting) * 0.4,
-            "$FRAME_MILLIS ms frames, ${200 / FRAME_MILLIS * FRAME_MILLIS} ms in, the page and the action were " +
-                "still ${at200.gap} px apart (from $startGap, $resting at rest): the card is waiting on " +
-                "the keyboard:\n$series",
-        )
-        val at450 = samples[450 / FRAME_MILLIS.toInt()]
-        assertTrue(at450.gap <= resting + 2, "450 ms in, the gap was still ${at450.gap} px:\n$series")
-    }
-
-    @Test
-    fun `a step to a keyboard page closes the card at once, with a warm keyboard`() {
-        keyboard.showLatency = WARM_SHOW_MILLIS
-        show()
-        go { flow.push(Step.Title) }
-        val samples = millis(1_500)
-
-        assertCardClosesAtOnce(samples)
-        assertOneMove(samples, from = restingTop(AMOUNT_CARD), to = restingTop(TITLE_CARD, LIFT))
-    }
-
-    @Test
-    fun `a step to a keyboard page closes the card at once, on the keyboard's first show`() {
-        keyboard.showLatency = COLD_SHOW_MILLIS
-        show()
-
-        go { flow.push(Step.Title) }
-        val samples = millis(1_500)
-
-        assertCardClosesAtOnce(samples)
         assertOneMove(samples, from = restingTop(AMOUNT_CARD), to = restingTop(TITLE_CARD, LIFT))
     }
 
@@ -393,27 +375,46 @@ class TrayKeyboardRideTest {
         assertTrue(layerMeasures - before <= 6, "The sheet measured ${layerMeasures - before} times over one step")
     }
 
+    /**
+     * A hardware keyboard, or none: the step waits for a keyboard that never comes, then lets the
+     * page and the card settle on their own, from where they were.
+     */
     @Test
-    fun `with no keyboard coming the card shrinks at once, then lets the lift go`() {
+    fun `with no keyboard coming the card holds, then settles on the page`() {
         keyboard.showLatency = Long.MAX_VALUE / 2
         show()
 
         go { flow.push(Step.Title) }
-        val springing = millis(2_000)
+        val samples = millis(2_500)
 
-        assertTrue(
-            springing.first().top <= restingTop(AMOUNT_CARD) + 1,
-            "The card should not drop before it settles:\n${springing.joinToString("\n")}",
-        )
-        assertEquals(restingTop(TITLE_CARD), springing.last().top)
+        val series = samples.joinToString("\n")
+        val held = samples.takeWhile { it.millis - samples.first().millis < TrayMotion.KEYBOARD_WAIT_MILLIS - 2 * FRAME_MILLIS }
+        assertTrue(held.all { it.top == restingTop(AMOUNT_CARD) }, "The card moved before the wait ran out:\n$series")
+        assertEquals(restingTop(TITLE_CARD), samples.last().top, "The card should settle on the page:\n$series")
+        assertEquals(Step.Title, flow.current)
+    }
+
+    /** Back while the step waits for its keyboard: the card never moved, so it stays where it is. */
+    @Test
+    fun `a step back before the keyboard starts leaves the card where it is`() {
+        keyboard.showLatency = COLD_SHOW_MILLIS
+        show()
+
+        go { flow.push(Step.Title) }
+        val waiting = frames(4)
+        go { flow.back() }
+        val samples = waiting + millis(1_000)
+
+        val series = samples.joinToString("\n")
+        assertTrue(samples.all { it.top == restingTop(AMOUNT_CARD) }, "The card moved:\n$series")
+        assertTrue(samples.all { it.lift == 0 }, "The keyboard came up after the step back:\n$series")
+        assertNoBlankBand(samples)
     }
 
     /**
      * The expected lift is a guess on the keyboard's first ever show (the last real one is kept
-     * after that). A guess that stops the card short of, or past, where the keyboard puts it makes
-     * the card turn back when the real lift arrives. The guess the card raises itself to is the one
-     * that cannot: the lift that cancels the surface's shrink, held within the range a keyboard
-     * may reach, so the top is already moving the way the keyboard will take it.
+     * after that). A card that moved on the guess turned back when the real lift arrived; one that
+     * waits for the keyboard and rides it has no guess to undo.
      */
     @Test
     fun `a first show that guesses the lift short moves the card's top one way only`() = coldFirstShow(LIFT - 100)
@@ -470,6 +471,71 @@ class TrayKeyboardRideTest {
     }
 
     /**
+     * The card rides the keyboard that is really there, not the one it expects: its bottom stays on
+     * the keyboard's top on every frame, and its top edge does not move before the keyboard does. On
+     * a device the step to What's It For? raised the card to the expected lift some 170 ms (warm) to
+     * 420 ms (first show) before the keyboard started, with the chat showing under the card.
+     */
+    private fun assertRidesKeyboard(samples: List<Sample>, from: Int, to: Int) {
+        val series = samples.joinToString("\n")
+        val ahead = samples.filter { it.ahead > 2 }
+        assertTrue(ahead.isEmpty(), "The card rose above the keyboard on ${ahead.size} frames:\n$series")
+        val early = samples.takeWhile { it.lift == 0 }.filter { kotlin.math.abs(it.top - from) > 2 }
+        assertTrue(early.isEmpty(), "The card's top moved before the keyboard did:\n$series")
+        val reversal = samples.maxReversal()
+        assertTrue(reversal <= 2, "The top turned back by $reversal px:\n$series")
+        assertEquals(to, samples.last().top, "The card's top should come to rest at $to:\n$series")
+    }
+
+    /** The leaving page fills the card until the keyboard takes it over: no empty band opens above the action. */
+    private fun assertNoBlankBand(samples: List<Sample>) {
+        val resting = with(composeRule.density) { TrayMetrics.ContentToActions.roundToPx() }
+        val open = samples.filter { it.blank > resting + 2 }
+        assertTrue(open.isEmpty(), "An empty band opened above the action ($resting px at rest):\n${samples.joinToString("\n")}")
+    }
+
+    @Test
+    fun `a delayed keyboard after a long first frame lifts the card with it, never ahead of it`() {
+        keyboard.showLatency = DELAYED_SHOW_MILLIS
+        show()
+        // The last keyboard's lift, which this one does not reach.
+        keyboard.expectedLift = LIFT - 120
+        keyboard.expectedLiftRange = keyboard.expectedLift..keyboard.expectedLift
+
+        go { flow.push(Step.Title) }
+        val samples = jankFrame(JANK_MILLIS) + millis(1_500)
+
+        assertRidesKeyboard(samples, from = restingTop(AMOUNT_CARD), to = restingTop(TITLE_CARD, LIFT))
+        assertNoBlankBand(samples)
+    }
+
+    @Test
+    fun `a warm keyboard lifts the card with it, never ahead of it`() {
+        keyboard.showLatency = WARM_SHOW_MILLIS
+        show()
+
+        go { flow.push(Step.Title) }
+        val samples = millis(1_500)
+
+        assertRidesKeyboard(samples, from = restingTop(AMOUNT_CARD), to = restingTop(TITLE_CARD, LIFT))
+        assertNoBlankBand(samples)
+    }
+
+    @Test
+    fun `a keyboard's first show lifts the card with it, never ahead of it`() {
+        keyboard.showLatency = COLD_SHOW_MILLIS
+        show()
+        keyboard.expectedLift = (containerHeight * 0.30f).toInt()
+        keyboard.expectedLiftRange = (containerHeight * 0.28f).toInt()..(containerHeight * 0.42f).toInt()
+
+        go { flow.push(Step.Title) }
+        val samples = jankFrame(JANK_MILLIS) + millis(2_000)
+
+        assertRidesKeyboard(samples, from = restingTop(AMOUNT_CARD), to = restingTop(TITLE_CARD, LIFT))
+        assertNoBlankBand(samples)
+    }
+
+    /**
      * The sheet's keyboard, and the controller that shows and hides it. It moves as the system's
      * does: asked to show or hide, it takes [showLatency] (a frame, for a hide) to start, reports
      * where it is heading, waits [START_DELAY_MILLIS], then moves over [MOVE_MILLIS] on a curve.
@@ -481,7 +547,6 @@ class TrayKeyboardRideTest {
         override var fitsItself by mutableStateOf(false)
         override var expectedLift: Int = LIFT
         override var expectedLiftRange: IntRange = LIFT..LIFT
-        override var anticipatedLift: () -> Int = { 0 }
 
         var showLatency = WARM_SHOW_MILLIS
         var hides = 0
@@ -543,6 +608,7 @@ class TrayKeyboardRideTest {
         const val TOP_GAP = 139
         const val WARM_SHOW_MILLIS = 116L
         const val COLD_SHOW_MILLIS = 433L
+        const val DELAYED_SHOW_MILLIS = 300L
         const val SLOW_COLD_SHOW_MILLIS = 1_100L
         const val START_DELAY_MILLIS = 50L
         const val MOVE_MILLIS = 280L

@@ -271,7 +271,6 @@ class TraySheetSceneTest {
     ) : TraySheetKeyboard {
         override var fitsItself: Boolean = false
         override val expectedLift: Int = 0
-        override var anticipatedLift: () -> Int = { 0 }
     }
 
     @Test
