@@ -269,8 +269,8 @@ class ScriptedChatSmokeTest {
 
     /**
      * Invokes the Retry button's own click action on the UI thread. The node and its action are
-     * resolved while the responder's gate is still closed; the gate opens only for the dispatch,
-     * and closes again if the action is missing or does not run.
+     * resolved while the responder's gate is still closed; the gate opens inside the UI runnable,
+     * at the click, and the test fails if the action is missing, returns false or throws.
      */
     private fun tapRetry() {
         await("sheet Retry") { hasText("Retry") }
@@ -280,11 +280,10 @@ class ScriptedChatSmokeTest {
             saveScreenshot("step-failed.png")
             throw AssertionError("sheet Retry has no click action")
         }
-        ScriptedMode.retryTap {
-            var dispatched = false
-            InstrumentationRegistry.getInstrumentation().runOnMainSync { dispatched = click() }
-            dispatched
-        }
+        ScriptedMode.retryTap(
+            dispatch = { run -> InstrumentationRegistry.getInstrumentation().runOnMainSync { run() } },
+            click = click,
+        )
     }
 
     /** For the access-key screen: a failed Compose click prints the semantics tree, so drop it. */

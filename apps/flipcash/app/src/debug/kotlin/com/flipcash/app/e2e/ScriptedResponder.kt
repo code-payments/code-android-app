@@ -82,21 +82,26 @@ class ScriptedResponder(
     fun allowRetry() = synchronized(lock) { retryAllowed = true }
 
     /**
-     * Opens the gate only around [tap], the dispatch of the user's retry gesture. The test does all
-     * its waiting and lookup first, so a broken tap leaves the gate closed: [tap] returning false
-     * or throwing closes it again, and an automatic resend can never pass for the retry. The gate
-     * opens before [tap] because the click handler resends on its own thread, so opening it after
-     * would race that send.
+     * Dispatches the user's retry gesture and opens the gate only inside it. [dispatch] runs the
+     * given block on the UI thread and returns once it has run; the block opens the gate at the
+     * moment [click] is invoked, so nothing queued ahead of it can pass for the retry, and closes
+     * it again if [click] returns false or throws. A click that did not run, returned false or
+     * threw fails here, on the caller's thread, never on the UI thread.
      */
-    fun retryTap(tap: () -> Boolean) {
-        allowRetry()
-        val dispatched = try {
-            tap()
-        } catch (e: Throwable) {
-            synchronized(lock) { retryAllowed = false }
-            throw e
+    fun retryTap(dispatch: (() -> Unit) -> Unit, click: () -> Boolean) {
+        var clicked = false
+        var failure: Throwable? = null
+        dispatch {
+            allowRetry()
+            try {
+                clicked = click()
+            } catch (e: Throwable) {
+                failure = e
+            }
+            if (!clicked) synchronized(lock) { retryAllowed = false }
         }
-        if (!dispatched) synchronized(lock) { retryAllowed = false }
+        failure?.let { throw it }
+        check(clicked) { "the retry click did not dispatch" }
     }
 
     init {

@@ -257,20 +257,29 @@ class ScriptedScenarioTest {
     }
 
     @Test
-    fun `the retry gate opens only when the tap dispatches`() {
-        val responder = responder()
+    fun `the retry gate opens only inside the dispatched click`() {
         val id = ByteArray(16) { 7 }
-        assertIs<ScriptedReply.Failure>(responder.respond(send, sendRequest(id)))
-        // Retry is on screen but untapped: an early same-id resend is a violation, however long the lookup runs.
-        assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(id)))
-        // A tap that is missing, throws or does not run leaves the gate closed.
-        responder.retryTap { false }
-        assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(id)))
-        assertFailsWith<IllegalStateException> { responder.retryTap { error("no click action") } }
-        assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(id)))
-        // A tap that dispatches admits the resend it triggers, even one that lands before the tap returns.
+        fun afterFailedSend() = responder().also { assertIs<ScriptedReply.Failure>(it.respond(send, sendRequest(id))) }
+
+        // A send that lands while the click is still queued, before its runnable runs, is early.
+        var queued: ScriptedReply? = null
+        afterFailedSend().let { r -> r.retryTap({ run -> queued = r.respond(send, sendRequest(id)); run() }, { true }) }
+        assertIs<ScriptedReply.Violation>(queued)
+        // A click that returns false fails and closes the gate, even if a send landed inside it.
+        afterFailedSend().let { r ->
+            var landed: ScriptedReply? = null
+            assertFailsWith<IllegalStateException> {
+                r.retryTap({ it() }, { false.also { landed = r.respond(send, sendRequest(id)) } })
+            }
+            assertIs<ScriptedReply.Response>(landed)
+            assertIs<ScriptedReply.Violation>(r.respond(send, sendRequest(id)))
+        }
+        // A click that throws, or a dispatcher that never runs it, fails on the caller's thread.
+        afterFailedSend().let { r -> assertFailsWith<IllegalArgumentException> { r.retryTap({ it() }, { throw IllegalArgumentException() }) } }
+        afterFailedSend().let { r -> assertFailsWith<IllegalStateException> { r.retryTap({}, { true }) } }
+        // A click that dispatches admits the resend it triggers, even one that lands before it returns.
         var resend: ScriptedReply? = null
-        responder.retryTap { true.also { resend = responder.respond(send, sendRequest(id)) } }
+        afterFailedSend().let { r -> r.retryTap({ it() }, { true.also { resend = r.respond(send, sendRequest(id)) } }) }
         assertIs<ScriptedReply.Response>(resend)
     }
 
