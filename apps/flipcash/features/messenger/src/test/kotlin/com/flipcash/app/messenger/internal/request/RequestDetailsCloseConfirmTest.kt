@@ -3,8 +3,6 @@ package com.flipcash.app.messenger.internal.request
 import com.flipcash.app.core.backup.AccessKeyBackupCoordinator
 import com.flipcash.shared.chat.ChatCoordinator
 import com.flipcash.shared.chat.ChatDraftStore
-import com.flipcash.analytics.State as AnalyticsState
-import com.flipcash.analytics.events.PaymentRequestEvents
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.core.MainCoroutineRule
 import com.flipcash.app.messenger.internal.payment.StartChattingPayer
@@ -20,7 +18,6 @@ import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionController
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.util.resources.ResourceHelper
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.coVerify
