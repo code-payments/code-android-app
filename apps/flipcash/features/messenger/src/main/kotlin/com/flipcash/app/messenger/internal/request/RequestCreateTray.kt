@@ -31,7 +31,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,12 +51,15 @@ import com.flipcash.shared.chat.ui.request.PaymentRequestTicket
 import com.flipcash.shared.chat.ui.request.LocalRequestSendFlight
 import com.flipcash.shared.chat.ui.request.PaymentRequestTicketCard
 import com.flipcash.shared.chat.ui.request.PaymentRequestTicketDefaults
+import com.flipcash.shared.chat.ui.request.PaymentRequestTicketHead
 import com.flipcash.shared.chat.ui.request.PaymentRequestTicketType
+import com.flipcash.shared.chat.ui.request.text
 import com.flipcash.shared.chat.ui.request.RequestSendFlight
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.SwipeControlFailure
+import com.getcode.ui.components.tray.LocalTraySharedElements
 import com.getcode.ui.components.tray.TrayAction
 import com.getcode.ui.components.tray.TrayPage
 import com.getcode.ui.components.tray.TrayStack
@@ -130,6 +136,8 @@ internal fun RequestCreateTray(
     TrayStack(
         flow = flow,
         onClose = onClose,
+        // The amount and the ticket's head carry from one step to the next (see [requestSharedParts]).
+        sharesElements = true,
         showsKeyboard = { step -> step == RequestCreateStep.Title },
         headerTitle = { step ->
             when (step) {
@@ -188,10 +196,13 @@ internal fun RequestCreateTray(
                 AmountEntryTrayContent(
                     controller = viewModel.amountDelegate,
                     caption = if (asksForTitle) stringResource(R.string.label_perPerson) else null,
+                    amountModifier = amount?.let { step.shared(RequestSharedPart.Value, RequestShareKey.Value(it.ticketAmount())) }
+                        ?: Modifier,
                 )
             }
             RequestCreateStep.Title -> TrayPage(title = null) {
                 RequestTitleCard(
+                    step = step,
                     amount = amount,
                     title = state.collectionTitle,
                     onTitleChange = viewModel::collectionTitleChanged,
@@ -202,9 +213,21 @@ internal fun RequestCreateTray(
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     val draft = state.collection
                     if (draft != null) {
-                        val ticket = draftTicket(draft.amount, draft.title, dm = counterpartName != null)
+                        val dm = counterpartName != null
+                        val ticket = draftTicket(draft.amount, draft.title, dm = dm)
                         PaymentRequestTicketCard(
                             ticket = ticket,
+                            head = PaymentRequestTicketHead(
+                                label = step.shared(RequestSharedPart.Label, RequestShareKey.Label),
+                                // A tip DM's headline is the amount alone; a group's reads "each" after it.
+                                headline = if (dm) {
+                                    step.shared(RequestSharedPart.Value, RequestShareKey.Value(draft.amount.ticketAmount()))
+                                } else {
+                                    step.shared(RequestSharedPart.Headline, RequestShareKey.Headline(ticket.headline.text()))
+                                },
+                                title = draft.title?.let { step.shared(RequestSharedPart.Title, RequestShareKey.Title(it)) }
+                                    ?: Modifier,
+                            ),
                             // The chat's card fill is the tray's own surface in the light theme, so
                             // the draft takes the tray's row fill to stand out from it.
                             fill = CodeTheme.colors.backgroundRow,
@@ -212,7 +235,9 @@ internal fun RequestCreateTray(
                                 .fillMaxWidth()
                                 .onGloballyPositioned { handoff.sourceChanged(ticket, it.boundsInWindow()) }
                                 // The flying copy takes over from here; this one is hidden under it.
-                                .graphicsLayer { alpha = if (handoff.flown) 0f else 1f },
+                                .graphicsLayer { alpha = if (handoff.flown) 0f else 1f }
+                                // The title card's band grows into the ticket, whose foot fades in.
+                                .then(step.shared(RequestSharedPart.Surface, RequestShareKey.Surface, covers = true)),
                         )
                     }
                     error?.let { RequestCreateError(it) }
@@ -254,6 +279,7 @@ private val TitleBandRadius = 22.dp
 /** The ticket's top half with the title typed into it (iOS `PaymentRequestTitleCard`). */
 @Composable
 private fun RequestTitleCard(
+    step: RequestCreateStep,
     amount: Fiat?,
     title: String,
     onTitleChange: (String) -> Unit,
@@ -266,6 +292,8 @@ private fun RequestTitleCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            // The band under the review's ticket, so it stays opaque while the ticket fades in on it.
+            .then(step.shared(RequestSharedPart.Surface, RequestShareKey.Surface))
             .background(CodeTheme.colors.backgroundRow, RoundedCornerShape(TitleBandRadius))
             .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(PaymentRequestTicketDefaults.HeadGap),
@@ -277,14 +305,9 @@ private fun RequestTitleCard(
                 color = CodeTheme.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(step.shared(RequestSharedPart.Label, RequestShareKey.Label)),
             )
-            Text(
-                text = amount?.let { stringResource(R.string.label_requestEachAmount, it.ticketAmount()) }.orEmpty(),
-                style = PaymentRequestTicketType.headline,
-                color = CodeTheme.colors.textMain,
-                maxLines = 1,
-            )
+            if (amount != null) TitleCardHeadline(step, amount)
         }
         val placeholder = stringResource(R.string.title_whatsItFor)
         BasicTextField(
@@ -292,6 +315,7 @@ private fun RequestTitleCard(
             onValueChange = { onTitleChange(cappedTitle(it)) },
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (title.isNotEmpty()) step.shared(RequestSharedPart.Title, RequestShareKey.Title(title)) else Modifier)
                 .focusRequester(focus)
                 .testTag(RequestCreateTitleFieldTag),
             textStyle = titleStyle,
@@ -312,6 +336,53 @@ private fun RequestTitleCard(
                 }
             },
         )
+    }
+}
+
+/**
+ * The title card's "$5.00 each". The value is its own text, so the keypad's amount lands on the value
+ * alone while "each" stays put; to the review the whole headline moves, as the ticket draws it. It
+ * reads as one text, as the single line it replaced did.
+ */
+@Composable
+private fun TitleCardHeadline(step: RequestCreateStep, amount: Fiat) {
+    val value = amount.ticketAmount()
+    val headline = stringResource(R.string.label_requestEachAmount, value)
+    val style = PaymentRequestTicketType.headline
+    val color = CodeTheme.colors.textMain
+    val split = splitHeadline(headline, value)
+    val modifier = step.shared(RequestSharedPart.Headline, RequestShareKey.Headline(headline))
+    if (split == null) {
+        Text(text = headline, style = style, color = color, maxLines = 1, modifier = modifier)
+        return
+    }
+    Row(modifier.clearAndSetSemantics { text = AnnotatedString(headline) }) {
+        if (split.before.isNotEmpty()) Text(text = split.before, style = style, color = color, maxLines = 1)
+        Text(
+            text = split.value,
+            style = style,
+            color = color,
+            maxLines = 1,
+            modifier = step.shared(RequestSharedPart.Value, RequestShareKey.Value(value)),
+        )
+        if (split.after.isNotEmpty()) Text(text = split.after, style = style, color = color, maxLines = 1)
+    }
+}
+
+/**
+ * [part]'s shared modifier on this step's page: shared under [key] with the page across the tray's
+ * transition, or none at rest, with reduced motion, or when the other page shows no such part.
+ */
+@Composable
+private fun RequestCreateStep.shared(part: RequestSharedPart, key: RequestShareKey, covers: Boolean = false): Modifier {
+    val shared = LocalTraySharedElements.current ?: return Modifier
+    if (part !in requestSharedParts(this, shared.other as? RequestCreateStep)) return Modifier
+    return with(shared) {
+        when (part) {
+            RequestSharedPart.Value -> Modifier.sharedValue(key)
+            RequestSharedPart.Surface -> Modifier.sharedSurface(key, covers)
+            RequestSharedPart.Label, RequestSharedPart.Headline, RequestSharedPart.Title -> Modifier.sharedText(key)
+        }
     }
 }
 

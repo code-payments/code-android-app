@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -134,6 +135,8 @@ object PaymentRequestTicketType {
  * [onClick] opens the request's details; [onPay] is the Pay button's, and with it null the button
  * draws but takes no tap. The card reads as one element whose label is
  * [PaymentRequestTicket.spokenText], with Pay offered as a named action.
+ *
+ * [head] goes on the head's own lines, so a tray can carry them over from the step before.
  */
 @Composable
 fun PaymentRequestTicketCard(
@@ -145,6 +148,7 @@ fun PaymentRequestTicketCard(
     onClick: (() -> Unit)? = null,
     onPay: (() -> Unit)? = null,
     bylineReveal: Float = 1f,
+    head: PaymentRequestTicketHead = PaymentRequestTicketHead.None,
 ) {
     val density = LocalDensity.current
     var perforationY by remember { mutableFloatStateOf(0f) }
@@ -176,6 +180,7 @@ fun PaymentRequestTicketCard(
             ticket = ticket,
             sealedTitle = sealedTitle,
             bylineReveal = bylineReveal,
+            head = head,
             modifier = Modifier
                 .padding(PaymentRequestTicketDefaults.Padding)
                 .onSizeChanged { size ->
@@ -194,11 +199,24 @@ fun PaymentRequestTicketCard(
     }
 }
 
+/** Modifiers for the ticket head's [label], [headline] and [title] lines, each on the line itself. */
+@Immutable
+class PaymentRequestTicketHead(
+    val label: Modifier = Modifier,
+    val headline: Modifier = Modifier,
+    val title: Modifier = Modifier,
+) {
+    companion object {
+        val None = PaymentRequestTicketHead()
+    }
+}
+
 @Composable
 private fun TicketHead(
     ticket: PaymentRequestTicket,
     sealedTitle: String?,
     bylineReveal: Float,
+    head: PaymentRequestTicketHead,
     modifier: Modifier,
 ) {
     // Each line below the top row carries its own gap above it, so the byline's gap can grow with
@@ -214,7 +232,7 @@ private fun TicketHead(
                 color = CodeTheme.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(head.label),
             )
             Text(
                 text = ticket.headline.text(),
@@ -225,6 +243,7 @@ private fun TicketHead(
                     CodeTheme.colors.textMain
                 },
                 maxLines = 1,
+                modifier = head.headline,
             )
         }
         val titleStyle = PaymentRequestTicketType.title
@@ -235,7 +254,7 @@ private fun TicketHead(
                 color = CodeTheme.colors.textMain,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = gap),
+                modifier = Modifier.padding(top = gap).then(head.title),
             )
             // Transparent glyphs keep the sealed title's shape; only the shimmer behind them shows.
             sealedTitle != null -> Text(

@@ -34,6 +34,8 @@ fun AmountEntryTrayContent(
     caption: String?,
     modifier: Modifier = Modifier,
     isCaptionError: Boolean = false,
+    /** Applied to the amount itself (its symbol and digits), e.g. to share it with the next step. */
+    amountModifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val config by controller.config.collectAsStateWithLifecycle()
@@ -48,6 +50,7 @@ fun AmountEntryTrayContent(
                 hint = limitError ?: caption.orEmpty(),
                 isError = limitError != null || isCaptionError,
                 decimalPlaces = state.currency.fractionUnits,
+                amountModifier = amountModifier,
             )
         }
         CodeKeyPad(

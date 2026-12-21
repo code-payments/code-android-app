@@ -3,6 +3,9 @@ package com.getcode.ui.components.tray
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SeekableTransitionState
@@ -123,6 +126,10 @@ import kotlin.math.roundToInt
  *
  * TalkBack names the card by the step's title (the header's, else the page's), and moves to that
  * title when the tray appears and on each change of step.
+ *
+ * With [sharesElements], the pages sit in one shared transition: a page reads
+ * [LocalTraySharedElements] to carry an element across a change of step. Off by default, and with
+ * animations off, so other trays lay out as they always have.
  */
 @Composable
 fun <Step : Any> TrayStack(
@@ -134,6 +141,7 @@ fun <Step : Any> TrayStack(
     headerTitle: (Step) -> String? = { null },
     showsKeyboard: (Step) -> Boolean = { false },
     style: TrayStyle = TrayStyle.Standard,
+    sharesElements: Boolean = false,
     page: @Composable (Step) -> Unit,
 ) {
     val cycle = rememberTraySheetCycle()
@@ -144,7 +152,8 @@ fun <Step : Any> TrayStack(
             canGoBack = flow.canGoBack, movedOn = false, interactive = true,
             close = { flow.close(it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, showsKeyboard = showsKeyboard, page = page, onSendHoldsTrayChanged = {},
+            style = style, showsKeyboard = showsKeyboard, sharesElements = sharesElements, page = page,
+            onSendHoldsTrayChanged = {},
         )
         return
     }
@@ -197,7 +206,8 @@ fun <Step : Any> TrayStack(
             interactive = !handOff.isCycling && (!advancing || handOff.isHeldBySend),
             close = { handOff.close(flow, it) }, onClose = onClose,
             actions = actions, modifier = modifier, icon = icon, headerTitle = headerTitle,
-            style = style, showsKeyboard = showsKeyboard, page = page, onSendHoldsTrayChanged = { handOff.isHeldBySend = it },
+            style = style, showsKeyboard = showsKeyboard, sharesElements = sharesElements, page = page,
+            onSendHoldsTrayChanged = { handOff.isHeldBySend = it },
         )
     }
 }
@@ -226,6 +236,7 @@ private fun <Step : Any> TrayStackContent(
     headerTitle: (Step) -> String?,
     style: TrayStyle,
     showsKeyboard: (Step) -> Boolean,
+    sharesElements: Boolean,
     page: @Composable (Step) -> Unit,
     onSendHoldsTrayChanged: (Boolean) -> Unit,
 ) {
@@ -435,25 +446,48 @@ private fun <Step : Any> TrayStackContent(
         },
         page = {
             CompositionLocalProvider(LocalTraySendInFlight provides isSending) {
-                transition.AnimatedContent(
-                    transitionSpec = TrayMotion.pageTransition(motion, density, reducesMotion, isBack) { scrubbing || ridesKeyboard },
-                    contentAlignment = Alignment.TopStart,
-                ) { shown ->
-                    val pageTitle = remember(shown, screenReaderOn) {
-                        TrayPageTitle(titles, shown, screenReaderOn)
-                    }
-                    CompositionLocalProvider(LocalTrayPageTitle provides pageTitle) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .layout { measurable, constraints ->
-                                    val placeable = measurable.measure(constraints)
-                                    // Only the page the card is going to show: the container's own size
-                                    // is the leaving page's for the first frame of a step.
-                                    if (shown == transition.targetState) resize.recordIncomingPage(placeable.height)
-                                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-                                },
-                        ) { page(shown.step) }
+                TraySharedTransition(shares = sharesElements, enabled = !reducesMotion) { sharedScope ->
+                    transition.AnimatedContent(
+                        transitionSpec = TrayMotion.pageTransition(motion, density, reducesMotion, isBack) { scrubbing || ridesKeyboard },
+                        contentAlignment = Alignment.TopStart,
+                    ) { shown ->
+                        val pageTitle = remember(shown, screenReaderOn) {
+                            TrayPageTitle(titles, shown, screenReaderOn)
+                        }
+                        val shared = sharedScope?.let { scope ->
+                            remember(scope, this) {
+                                TraySharedElements(
+                                    transitionScope = scope,
+                                    visibilityScope = this,
+                                    isLinear = { scrubbing || ridesKeyboard },
+                                    spatial = motion.defaultSpatialSpec(),
+                                    otherStep = {
+                                        val other = if (shown == transition.targetState) transition.currentState else transition.targetState
+                                        other.step.takeIf { other != shown }
+                                    },
+                                )
+                            }
+                        }
+                        CompositionLocalProvider(
+                            LocalTrayPageTitle provides pageTitle,
+                            LocalTraySharedElements provides shared,
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .layout { measurable, constraints ->
+                                        val placeable = measurable.measure(constraints)
+                                        // Only the page the card is going to show: the container's own size
+                                        // is the leaving page's for the first frame of a step. A shared
+                                        // transition measures twice: the card takes the lookahead pass,
+                                        // the page as it will rest, not one with a shared element in flight.
+                                        if (shown == transition.targetState && isLookingAhead == sharesElements) {
+                                            resize.recordIncomingPage(placeable.height)
+                                        }
+                                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                                    },
+                            ) { page(shown.step) }
+                        }
                     }
                 }
             }
@@ -1201,4 +1235,23 @@ private suspend fun <Step : Any> SeekableTransitionState<Step>.rideKeyboard(to: 
         progress >= 1f
     }
     snapTo(to)
+}
+
+/**
+ * The page slot's shared transition. A stack that [shares] always lays its pages out in one, so
+ * turning motion off or on never rebuilds the pages; [content] gets the scope only while [enabled].
+ * A stack that doesn't share lays out unwrapped, with no lookahead pass.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun TraySharedTransition(
+    shares: Boolean,
+    enabled: Boolean,
+    content: @Composable (SharedTransitionScope?) -> Unit,
+) {
+    if (shares) {
+        SharedTransitionLayout { content(takeIf { enabled }) }
+    } else {
+        content(null)
+    }
 }

@@ -66,6 +66,8 @@ fun AmountArea(
     captionSpacing: Dp = 0.dp,
     /** The caption's opacity, read at draw time, so a screen can dim it every frame without recomposing. */
     captionAlpha: () -> Float = { 1f },
+    /** Applied to the animated amount itself (its symbol and digits), not the row around it. */
+    amountModifier: Modifier = Modifier,
     onClick: () -> Unit = {}
 ) {
     Column(
@@ -120,6 +122,7 @@ fun AmountArea(
                         } else {
                             Arrangement.Center
                         },
+                        amountModifier = amountModifier,
                     )
                 }
             }

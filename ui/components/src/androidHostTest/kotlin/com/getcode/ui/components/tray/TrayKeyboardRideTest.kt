@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import com.getcode.navigation.scenes.LocalTraySheetKeyboard
 import com.getcode.navigation.scenes.TraySheetKeyboard
 import com.getcode.theme.DesignSystem
@@ -51,7 +53,10 @@ import kotlin.test.assertTrue
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w360dp-h800dp-xxhdpi")
-class TrayKeyboardRideTest {
+open class TrayKeyboardRideTest {
+
+    /** Whether the stack shares a part between its pages, as the request tray does. */
+    protected open val sharesElements: Boolean = false
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -106,6 +111,7 @@ class TrayKeyboardRideTest {
                         TrayStack(
                             flow = flow,
                             onClose = {},
+                            sharesElements = sharesElements,
                             actions = { listOf(TrayAction("Next") {}) },
                             modifier = Modifier
                                 .onSizeChanged { cardHeight = it.height }
@@ -176,7 +182,18 @@ class TrayKeyboardRideTest {
                     pages[step] = it
                     if (step == flow.current) page = it
                 }
-        )
+        ) {
+            // A part every page shows somewhere else, like the request's amount: it flies between
+            // them while the card rides the keyboard.
+            LocalTraySharedElements.current?.let { shared ->
+                Box(
+                    Modifier
+                        .offset(x = (16 + 80 * step.ordinal).dp)
+                        .size(24.dp)
+                        .then(with(shared) { Modifier.sharedText("part") }),
+                )
+            }
+        }
     }
 
     /** How far the card's bottom sits above the keyboard's top: the sheet lifting it ahead of the keyboard. */
@@ -676,4 +693,9 @@ class TrayKeyboardRideTest {
         const val START_DELAY_MILLIS = 50L
         const val MOVE_MILLIS = 280L
     }
+}
+
+/** The same rides, with the stack sharing a part between its pages: the shared pass changes no move. */
+class TrayKeyboardRideSharedTest : TrayKeyboardRideTest() {
+    override val sharesElements: Boolean = true
 }
