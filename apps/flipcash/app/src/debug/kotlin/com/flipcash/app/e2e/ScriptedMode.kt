@@ -1,6 +1,7 @@
 package com.flipcash.app.e2e
 
 import android.content.Context
+import android.os.Process
 import android.util.Log
 import com.getcode.opencode.inject.ChannelKind
 import com.getcode.opencode.inject.ManagedChannelOverride
@@ -72,16 +73,47 @@ object ScriptedMode {
     }
 
     /**
-     * Stops the app on a violation, after the log is out. The crash goes through a fresh thread
-     * so it reaches the default handler whichever thread found the violation.
+     * Stops the app on a violation, after the log is out. The process is ended directly, not by
+     * throwing: the app's uncaught-exception handler rethrows in debug builds and the runtime may
+     * ignore a throw on a worker thread, so a crash cannot be relied on to end the run. Neither
+     * recording nor exporting the violation can stop it from ending: both are best effort, and
+     * the process ends in a `finally`. The app is not restarted and nothing else runs after it.
      */
-    fun stop(reason: String) {
-        Log.e(TAG, "scripted violation: $reason")
-        arming?.armed?.log?.append("scripted.session/Stop", "violation")
-        exportLog()
-        Thread { throw ScriptedViolation(reason) }.apply { name = "scripted-stop" }.start()
+    fun stop(reason: String) = stopRun(
+        reason = reason,
+        record = { arming?.armed?.log?.append("scripted.session/Stop", "violation") },
+        export = ::exportLog,
+        terminate = ::terminateProcess,
+    )
+
+    /** Ends this process now: SIGKILL, then a hard halt in case the kill returns. */
+    private fun terminateProcess() = endProcess(
+        kill = { Process.killProcess(Process.myPid()) },
+        halt = { Runtime.getRuntime().halt(it) },
+    )
+}
+
+/**
+ * Records a violation, exports the log, then ends the process. [record] and [export] are best
+ * effort: whatever they throw, [terminate] still runs, exactly once, and nothing after it does.
+ */
+internal fun stopRun(reason: String, record: () -> Unit, export: () -> Unit, terminate: () -> Unit) {
+    try {
+        runCatching { Log.e("ScriptedMode", "scripted violation: $reason") }
+        runCatching(record)
+        runCatching(export)
+    } finally {
+        terminate()
     }
 }
+
+/** Ends the process with [kill], and with [halt] if [kill] returns or throws. Never runs shutdown hooks. */
+internal fun endProcess(kill: () -> Unit, halt: (Int) -> Unit) {
+    runCatching(kill)
+    halt(STOPPED_EXIT_CODE)
+}
+
+private const val STOPPED_EXIT_CODE = 3
 
 /** The debug [ManagedChannelOverride]: in-process channels while armed, the real ones otherwise. */
 internal object ScriptedChannelOverride : ManagedChannelOverride {

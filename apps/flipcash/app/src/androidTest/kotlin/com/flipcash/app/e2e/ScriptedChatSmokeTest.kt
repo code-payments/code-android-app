@@ -11,8 +11,10 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText as hasTextMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -114,15 +116,38 @@ class ScriptedChatSmokeTest {
         compose.onNode(
             hasSetTextAction() and hasAnyAncestor(hasTestTag("chat_message_input")),
             useUnmergedTree = true,
-        ).performTextInput("Scripted hello")
+        ).performTextInput(MESSAGE_TEXT)
         click(tag = "chat_send_icon", what = "send")
-        await("failed receipt") { hasText("Not Delivered. Tap to retry") }
+        await("failed receipt") { hasText(FAILED_RECEIPT) }
+        // One outgoing bubble, marked failed, and nothing yet marked delivered.
+        assertOutgoing(bubbles = 1, failedReceipts = 1, deliveredReceipts = 0, stage = "after the failed send")
 
         // The receipt opens the "Message Not Sent" sheet; its Retry button resends.
-        clickText("Not Delivered. Tap to retry", "failed receipt")
+        clickText(FAILED_RECEIPT, "failed receipt")
         clickText("Retry", "sheet Retry")
-        await("delivered receipt") { hasText("Delivered") }
+        await("delivered receipt") { hasText(DELIVERED_RECEIPT) }
+        await("failed receipt to clear") { !hasText(FAILED_RECEIPT) }
+        // The same bubble, now delivered: the retry did not add a second one.
+        assertOutgoing(bubbles = 1, failedReceipts = 0, deliveredReceipts = 1, stage = "after the retry")
     }
+
+    /** The outgoing bubble and its receipts, counted outside the composer, which may still hold text. */
+    private fun assertOutgoing(bubbles: Int, failedReceipts: Int, deliveredReceipts: Int, stage: String) {
+        val actual = Triple(
+            count(hasTextMatcher(MESSAGE_TEXT) and !hasAnyAncestor(hasTestTag("chat_message_input")) and !hasSetTextAction()),
+            count(hasTextMatcher(FAILED_RECEIPT)),
+            count(hasTextMatcher(DELIVERED_RECEIPT)),
+        )
+        if (actual == Triple(bubbles, failedReceipts, deliveredReceipts)) return
+        saveScreenshot("step-failed.png")
+        throw AssertionError(
+            "$stage: expected $bubbles bubble, $failedReceipts failed and $deliveredReceipts delivered receipts, " +
+                "saw ${actual.first}, ${actual.second} and ${actual.third}",
+        )
+    }
+
+    private fun count(matcher: SemanticsMatcher): Int =
+        compose.onAllNodes(matcher).fetchSemanticsNodes(atLeastOneRootRequired = false).size
 
     /**
      * Walks whichever onboarding screen is up until the tab bar shows, and records each distinct
@@ -264,6 +289,9 @@ class ScriptedChatSmokeTest {
         const val ALERT_TITLE = "Are You Sure?"
         const val NAME_TITLE = "What's your name?"
         const val BALANCE = "\$25.00"
+        const val MESSAGE_TEXT = "Scripted hello"
+        const val FAILED_RECEIPT = "Not Delivered. Tap to retry"
+        const val DELIVERED_RECEIPT = "Delivered"
         const val STEP_TIMEOUT_MS = 30_000L
         const val ONBOARDING_TIMEOUT_MS = 90_000L
 

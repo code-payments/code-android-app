@@ -115,6 +115,15 @@ data class ScriptedScenario(
         hold.forEach { method ->
             if (rpc[method]?.reply != "hold") throw ScriptedViolation("$method is held but not scripted as hold")
         }
+        // The other direction too, as iOS checks it: a method scripted as hold must be listed.
+        calls.forEach { (method, entry) ->
+            if (entry.reply == "hold" && method !in hold) {
+                throw ScriptedViolation("$method is scripted as hold but not listed in hold")
+            }
+        }
+        if (chat.isPrivate || chat.rules.isNotEmpty()) {
+            throw ScriptedViolation("the chat must be non-private with no rules")
+        }
         listOf(account.userId, chat.id).plus(chat.members.map { it.userId }).plus(chat.messages.map { it.senderId })
             .forEach { it.hexBytes() }
         Instant.parse(chat.createdAt)

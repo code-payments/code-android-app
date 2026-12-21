@@ -75,7 +75,6 @@ class ScriptedScenarioTest {
 
     @Test
     fun `platform data with an unknown platform, a repeated method or a bad optional is a violation`() {
-        val platforms = "\"platforms\""
         val unknown = scenarioText.replace("\"android\": {", "\"web\": {")
         assertFailsWith<ScriptedViolation> { ScriptedScenario.decode(unknown) }
         val repeats = scenarioText.replace(userFlags, "flipcash.account.v1.Account/Login")
@@ -85,7 +84,30 @@ class ScriptedScenarioTest {
             "\"optional\": [\"$userFlags\",",
         )
         assertFailsWith<ScriptedViolation> { ScriptedScenario.decode(optionalPlatformMethod) }
-        assertTrue(platforms in scenarioText)
+    }
+
+    private fun edited(from: Regex, to: String): String {
+        val text = scenarioText.replaceFirst(from, to)
+        assertTrue(text != scenarioText, "the edit for $from did not apply")
+        return text
+    }
+
+    private fun reasonFor(text: String): String = assertFailsWith<ScriptedViolation> { ScriptedScenario.decode(text) }.reason
+
+    @Test
+    fun `a private chat or a chat with rules is a violation`() {
+        val private = edited(Regex("\"isPrivate\"\\s*:\\s*false"), "\"isPrivate\": true")
+        val rules = edited(Regex("\"rules\"\\s*:\\s*\\[\\s*]"), "\"rules\": [\"speaker\"]")
+        assertEquals("the chat must be non-private with no rules", reasonFor(private))
+        assertEquals("the chat must be non-private with no rules", reasonFor(rules))
+    }
+
+    @Test
+    fun `a method scripted as hold must be listed in hold, and the reverse`() {
+        val unlisted = edited(Regex("\"hold\"\\s*:\\s*\\[[^\\]]*]"), "\"hold\": []")
+        assertTrue("is scripted as hold but not listed in hold" in reasonFor(unlisted))
+        val notHeld = edited(Regex("\"hold\"\\s*:\\s*\\["), "\"hold\": [\"flipcash.chat.v1.Chat/GetChat\",")
+        assertTrue("is held but not scripted as hold" in reasonFor(notHeld))
     }
 
     @Test
@@ -406,6 +428,158 @@ class ScriptedScenarioTest {
         assertEquals(ScriptedSessionGuard.Outcome.Reset, ScriptedSessionGuard.apply(dir, armed = true))
         assertFalse(File(dir, "databases/old.db").exists())
         assertTrue(File(dir, ScriptedSessionGuard.MARKER).exists())
+    }
+
+    @Test
+    fun `a marker that is not exactly the scripted one wipes nothing and refuses the launch`() {
+        listOf("", "scripted", "scripted\nextra\n", "real-user\n").forEach { content ->
+            listOf(true, false).forEach { armed ->
+                val dir = dataDir(seed)
+                File(dir, ScriptedSessionGuard.MARKER).writeText(content)
+                assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed) }
+                assertEquals(seed, File(dir, "shared_prefs/real.xml").readText(), "content '$content' armed=$armed")
+            }
+        }
+    }
+
+    @Test
+    fun `a marker that is a directory wipes nothing and refuses the launch`() {
+        val dir = dataDir(seed)
+        File(dir, ScriptedSessionGuard.MARKER).mkdirs()
+        assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = false) }
+        assertEquals(seed, File(dir, "shared_prefs/real.xml").readText())
+    }
+
+    @Test
+    fun `a wiped directory that links outside the data dir wipes nothing and refuses the launch`() {
+        val dir = dataDir()
+        ScriptedSessionGuard.apply(dir, armed = true)
+        val outside = dataDir(seed).resolve("shared_prefs")
+        Files.createSymbolicLink(File(dir, "shared_prefs").toPath(), outside.toPath())
+        assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = false) }
+        assertEquals(seed, File(outside, "real.xml").readText())
+    }
+
+    /** Real files, with one step made to fail. */
+    private class Failing(
+        private val failRead: Boolean = false,
+        private val failList: Boolean = false,
+        private val failWrite: Boolean = false,
+        private val failDelete: Boolean = false,
+        private val failWipe: Boolean = false,
+        private val deleteLeavesMarker: Boolean = false,
+        private val failResolve: Boolean = false,
+    ) : ScriptedSessionGuard.FileOps by ScriptedSessionGuard.FileOps.Real {
+        var wipes = 0
+        override fun readText(file: File): String =
+            if (failRead) throw java.io.IOException("unreadable") else file.readText()
+
+        override fun isInside(parent: File, child: File): Boolean =
+            if (failResolve) throw java.io.IOException("cannot resolve") else ScriptedSessionGuard.FileOps.Real.isInside(parent, child)
+
+        override fun list(dir: File): Array<String>? = if (failList) null else dir.list()
+        override fun writeText(file: File, text: String) {
+            if (failWrite) throw java.io.IOException("read-only") else file.writeText(text)
+        }
+
+        override fun delete(file: File): Boolean = if (failDelete) false else {
+            if (!deleteLeavesMarker) file.delete()
+            true
+        }
+
+        override fun deleteRecursively(dir: File): Boolean {
+            wipes++
+            return if (failWipe) false else dir.deleteRecursively()
+        }
+    }
+
+    private fun scriptedDir(): File = dataDir().also { ScriptedSessionGuard.apply(it, armed = true) }
+
+    @Test
+    fun `an unreadable marker refuses the launch and wipes nothing`() {
+        val dir = scriptedDir()
+        File(dir, "shared_prefs").mkdirs()
+        val ops = Failing(failRead = true)
+        assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = false, ops = ops) }
+        assertEquals(0, ops.wipes)
+        assertTrue(File(dir, "shared_prefs").exists())
+    }
+
+    @Test
+    fun `a wiped directory whose path cannot be resolved wipes nothing and refuses the launch`() {
+        val dir = scriptedDir()
+        File(dir, "shared_prefs").mkdirs()
+        File(dir, "shared_prefs/scripted.xml").writeText("<map/>")
+        val ops = Failing(failResolve = true)
+        assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = false, ops = ops) }
+        assertEquals(0, ops.wipes)
+        assertTrue(File(dir, "shared_prefs/scripted.xml").exists())
+    }
+
+    @Test
+    fun `a failed list of existing data refuses an armed launch with no marker`() {
+        val dir = dataDir(seed)
+        assertFailsWith<ScriptedViolation> {
+            ScriptedSessionGuard.apply(dir, armed = true, ops = Failing(failList = true))
+        }
+        assertFalse(File(dir, ScriptedSessionGuard.MARKER).exists())
+        assertEquals(seed, File(dir, "shared_prefs/real.xml").readText())
+    }
+
+    @Test
+    fun `a marker that cannot be written refuses the launch`() {
+        val dir = dataDir()
+        assertFailsWith<ScriptedViolation> {
+            ScriptedSessionGuard.apply(dir, armed = true, ops = Failing(failWrite = true))
+        }
+    }
+
+    @Test
+    fun `a marker that cannot be deleted, or is left behind, refuses the launch`() {
+        listOf(Failing(failDelete = true), Failing(deleteLeavesMarker = true)).forEach { ops ->
+            val dir = scriptedDir()
+            assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = false, ops = ops) }
+            assertTrue(File(dir, ScriptedSessionGuard.MARKER).exists())
+        }
+    }
+
+    @Test
+    fun `a wipe that fails refuses the launch and keeps the marker`() {
+        val dir = scriptedDir()
+        File(dir, "databases").mkdirs()
+        File(dir, "databases/old.db").writeText("leftover")
+        assertFailsWith<ScriptedViolation> {
+            ScriptedSessionGuard.apply(dir, armed = true, ops = Failing(failWipe = true))
+        }
+        assertTrue(File(dir, ScriptedSessionGuard.MARKER).exists())
+    }
+
+    // endregion
+
+    // region Stopping the run
+
+    @Test
+    fun `a violation ends the process once, after it is recorded and exported`() {
+        val order = mutableListOf<String>()
+        stopRun("why", { order += "record" }, { order += "export" }, { order += "terminate" })
+        assertEquals(listOf("record", "export", "terminate"), order)
+    }
+
+    @Test
+    fun `a record or export that throws cannot keep the process alive`() {
+        var terminated = 0
+        stopRun("why", { error("log gone") }, { error("disk full") }, { terminated++ })
+        assertEquals(1, terminated)
+    }
+
+    @Test
+    fun `a kill that returns or throws falls back to a hard halt`() {
+        var halted: Int? = null
+        endProcess(kill = { }, halt = { halted = it })
+        assertNotNull(halted)
+        halted = null
+        endProcess(kill = { error("no") }, halt = { halted = it })
+        assertNotNull(halted)
     }
 
     // endregion

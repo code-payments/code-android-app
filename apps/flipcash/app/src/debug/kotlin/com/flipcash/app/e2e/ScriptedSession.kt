@@ -9,6 +9,9 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * Keeps a scripted session apart from real data. A scripted launch signs in as a throwaway
@@ -16,9 +19,13 @@ import java.io.File
  * scripted launch must never open a real user's.
  *
  * The marker file sits at the data directory root, outside the directories that get wiped.
+ * Nothing is wiped on the strength of a marker that is not exactly what this guard wrote, and
+ * every filesystem step that fails throws [ScriptedViolation], so startup stops before the app
+ * can make a real call or open a real session.
  */
 object ScriptedSessionGuard {
     const val MARKER = "scripted-session.marker"
+    internal const val MARKER_CONTENT = "scripted\n"
 
     /** Directories under the data dir that hold sign-in state, prefs and history. */
     val wiped = listOf("databases", "shared_prefs", "files", "no_backup")
@@ -31,40 +38,113 @@ object ScriptedSessionGuard {
      * - armed, no marker, empty data: write the marker.
      * - armed, no marker, existing data: refuse, so a real account is never opened.
      * - not armed, marker present: wipe the scripted leftovers and remove the marker.
+     * - a marker that is not a plain file with exactly [MARKER_CONTENT]: refuse, wipe nothing.
      */
-    fun apply(dataDir: File, armed: Boolean): Outcome {
+    fun apply(dataDir: File, armed: Boolean): Outcome = apply(dataDir, armed, FileOps.Real)
+
+    internal fun apply(dataDir: File, armed: Boolean, ops: FileOps): Outcome {
         val marker = File(dataDir, MARKER)
         return when {
-            armed && marker.exists() -> {
-                wipe(dataDir)
-                Outcome.Reset
+            ops.exists(marker) -> {
+                requireTrustedMarker(marker, ops)
+                requireWipeable(dataDir, ops)
+                wipe(dataDir, ops)
+                if (armed) {
+                    Outcome.Reset
+                } else {
+                    removeMarker(marker, ops)
+                    Outcome.Cleared
+                }
             }
             armed -> {
-                if (hasData(dataDir)) {
+                if (hasData(dataDir, ops)) {
                     throw ScriptedViolation("a scripted run met existing app data without a scripted marker")
                 }
-                marker.writeText("scripted\n")
+                writeMarker(marker, ops)
                 Outcome.Started
-            }
-            marker.exists() -> {
-                wipe(dataDir)
-                marker.delete()
-                Outcome.Cleared
             }
             else -> Outcome.Untouched
         }
     }
 
-    private fun hasData(dataDir: File): Boolean = wiped.any { name ->
-        File(dataDir, name).list()?.isNotEmpty() == true
+    /** The marker must be a plain file holding exactly what [writeMarker] wrote. */
+    private fun requireTrustedMarker(marker: File, ops: FileOps) {
+        if (!ops.isPlainFile(marker)) throw ScriptedViolation("the scripted marker is not a plain file")
+        val text = try {
+            ops.readText(marker)
+        } catch (e: IOException) {
+            throw ScriptedViolation("the scripted marker could not be read: ${e.message}")
+        }
+        if (text != MARKER_CONTENT) throw ScriptedViolation("the scripted marker is malformed")
     }
 
-    private fun wipe(dataDir: File) {
+    /** Each directory to be wiped must really sit under the data dir, not behind a link out of it. */
+    private fun requireWipeable(dataDir: File, ops: FileOps) {
         wiped.forEach { name ->
             val dir = File(dataDir, name)
-            if (dir.exists() && !dir.deleteRecursively()) {
+            // A path that cannot be resolved is as untrusted as one that leads outside.
+            val inside = try { ops.isInside(dataDir, dir) } catch (_: IOException) { false }
+            if (ops.exists(dir) && !inside) {
+                throw ScriptedViolation("$name is not inside the data directory")
+            }
+        }
+    }
+
+    private fun writeMarker(marker: File, ops: FileOps) {
+        try {
+            ops.writeText(marker, MARKER_CONTENT)
+        } catch (e: IOException) {
+            throw ScriptedViolation("the scripted marker could not be written: ${e.message}")
+        }
+        requireTrustedMarker(marker, ops)
+    }
+
+    private fun removeMarker(marker: File, ops: FileOps) {
+        if (!ops.delete(marker) || ops.exists(marker)) {
+            throw ScriptedViolation("the scripted marker could not be removed")
+        }
+    }
+
+    /** Data counts as present unless every directory is known to be absent or empty. */
+    private fun hasData(dataDir: File, ops: FileOps): Boolean = wiped.any { name ->
+        val dir = File(dataDir, name)
+        if (!ops.exists(dir)) return@any false
+        val entries = ops.list(dir) ?: throw ScriptedViolation("could not list $name")
+        entries.isNotEmpty()
+    }
+
+    private fun wipe(dataDir: File, ops: FileOps) {
+        wiped.forEach { name ->
+            val dir = File(dataDir, name)
+            if (ops.exists(dir) && (!ops.deleteRecursively(dir) || ops.exists(dir))) {
                 throw ScriptedViolation("could not clear $name from an earlier scripted session")
             }
+        }
+    }
+
+    /** The filesystem steps the guard takes, so a test can make each one fail. */
+    internal interface FileOps {
+        fun exists(file: File): Boolean
+        fun isPlainFile(file: File): Boolean
+        fun isInside(parent: File, child: File): Boolean
+        fun list(dir: File): Array<String>?
+        fun readText(file: File): String
+        fun writeText(file: File, text: String)
+        fun delete(file: File): Boolean
+        fun deleteRecursively(dir: File): Boolean
+
+        object Real : FileOps {
+            // A link counts as existing even when it dangles, so a planted one is seen, not skipped.
+            override fun exists(file: File): Boolean = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            override fun isPlainFile(file: File): Boolean =
+                Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            override fun isInside(parent: File, child: File): Boolean =
+                child.canonicalFile.parentFile == parent.canonicalFile
+            override fun list(dir: File): Array<String>? = dir.list()
+            override fun readText(file: File): String = file.readText()
+            override fun writeText(file: File, text: String) = file.writeText(text)
+            override fun delete(file: File): Boolean = file.delete()
+            override fun deleteRecursively(dir: File): Boolean = dir.deleteRecursively()
         }
     }
 }
@@ -91,7 +171,13 @@ internal fun scriptedLaunchProblem(armedId: String?, uiTesting: Boolean, scenari
 class ScriptedSessionProvider : ContentProvider() {
     override fun onCreate(): Boolean {
         val app = context as? Application ?: return true
-        ScriptedSessionGuard.apply(app.dataDir, armed = ScriptedMode.isArmed)
+        try {
+            ScriptedSessionGuard.apply(app.dataDir, armed = ScriptedMode.isArmed)
+        } catch (violation: ScriptedViolation) {
+            // Startup ends here, before the app can open a session or make a call.
+            ScriptedMode.stop("scripted.session: ${violation.reason}")
+            return true
+        }
         app.registerActivityLifecycleCallbacks(LaunchCheck)
         return true
     }
