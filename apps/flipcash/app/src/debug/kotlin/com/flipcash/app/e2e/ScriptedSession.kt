@@ -12,6 +12,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Keeps a scripted session apart from real data. A scripted launch signs in as a throwaway
@@ -45,7 +47,7 @@ object ScriptedSessionGuard {
     internal fun apply(dataDir: File, armed: Boolean, ops: FileOps): Outcome {
         val marker = File(dataDir, MARKER)
         return when {
-            ops.exists(marker) -> {
+            exists(marker, ops) -> {
                 requireTrustedMarker(marker, ops)
                 requireWipeable(dataDir, ops)
                 wipe(dataDir, ops)
@@ -67,6 +69,13 @@ object ScriptedSessionGuard {
         }
     }
 
+    /** A check that cannot tell is a violation: only a missing path counts as absent. */
+    private fun exists(file: File, ops: FileOps): Boolean = try {
+        ops.exists(file)
+    } catch (e: IOException) {
+        throw ScriptedViolation("could not check ${file.name}: ${e.message}")
+    }
+
     /** The marker must be a plain file holding exactly what [writeMarker] wrote. */
     private fun requireTrustedMarker(marker: File, ops: FileOps) {
         if (!ops.isPlainFile(marker)) throw ScriptedViolation("the scripted marker is not a plain file")
@@ -84,7 +93,7 @@ object ScriptedSessionGuard {
             val dir = File(dataDir, name)
             // A path that cannot be resolved is as untrusted as one that leads outside.
             val inside = try { ops.isInside(dataDir, dir) } catch (_: IOException) { false }
-            if (ops.exists(dir) && !inside) {
+            if (exists(dir, ops) && !inside) {
                 throw ScriptedViolation("$name is not inside the data directory")
             }
         }
@@ -100,7 +109,7 @@ object ScriptedSessionGuard {
     }
 
     private fun removeMarker(marker: File, ops: FileOps) {
-        if (!ops.delete(marker) || ops.exists(marker)) {
+        if (!ops.delete(marker) || exists(marker, ops)) {
             throw ScriptedViolation("the scripted marker could not be removed")
         }
     }
@@ -108,7 +117,7 @@ object ScriptedSessionGuard {
     /** Data counts as present unless every directory is known to be absent or empty. */
     private fun hasData(dataDir: File, ops: FileOps): Boolean = wiped.any { name ->
         val dir = File(dataDir, name)
-        if (!ops.exists(dir)) return@any false
+        if (!exists(dir, ops)) return@any false
         val entries = ops.list(dir) ?: throw ScriptedViolation("could not list $name")
         entries.isNotEmpty()
     }
@@ -116,7 +125,7 @@ object ScriptedSessionGuard {
     private fun wipe(dataDir: File, ops: FileOps) {
         wiped.forEach { name ->
             val dir = File(dataDir, name)
-            if (ops.exists(dir) && (!ops.deleteRecursively(dir) || ops.exists(dir))) {
+            if (exists(dir, ops) && (!ops.deleteRecursively(dir) || exists(dir, ops))) {
                 throw ScriptedViolation("could not clear $name from an earlier scripted session")
             }
         }
@@ -124,6 +133,7 @@ object ScriptedSessionGuard {
 
     /** The filesystem steps the guard takes, so a test can make each one fail. */
     internal interface FileOps {
+        /** Throws [IOException] when it cannot tell; only a missing path is `false`. */
         fun exists(file: File): Boolean
         fun isPlainFile(file: File): Boolean
         fun isInside(parent: File, child: File): Boolean
@@ -135,7 +145,13 @@ object ScriptedSessionGuard {
 
         object Real : FileOps {
             // A link counts as existing even when it dangles, so a planted one is seen, not skipped.
-            override fun exists(file: File): Boolean = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            // Files.exists would turn any IOException into absence; only a missing path is absent here.
+            override fun exists(file: File): Boolean = try {
+                Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                true
+            } catch (_: NoSuchFileException) {
+                false
+            }
             override fun isPlainFile(file: File): Boolean =
                 Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
             override fun isInside(parent: File, child: File): Boolean =

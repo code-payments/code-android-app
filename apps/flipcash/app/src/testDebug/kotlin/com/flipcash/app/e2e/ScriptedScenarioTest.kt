@@ -469,8 +469,22 @@ class ScriptedScenarioTest {
         private val failWipe: Boolean = false,
         private val deleteLeavesMarker: Boolean = false,
         private val failResolve: Boolean = false,
+        /** Throws from `exists` for a path with this name. */
+        private val failExistsOn: String? = null,
+        /** Throws from `exists` for the marker once `delete` has run, as the post-delete check. */
+        private val failExistsAfterDelete: Boolean = false,
     ) : ScriptedSessionGuard.FileOps by ScriptedSessionGuard.FileOps.Real {
         var wipes = 0
+        private var deleted = false
+
+        override fun exists(file: File): Boolean {
+            if (file.name == failExistsOn) throw java.io.IOException("cannot check")
+            if (failExistsAfterDelete && deleted && file.name == ScriptedSessionGuard.MARKER) {
+                throw java.io.IOException("cannot check after delete")
+            }
+            return ScriptedSessionGuard.FileOps.Real.exists(file)
+        }
+
         override fun readText(file: File): String =
             if (failRead) throw java.io.IOException("unreadable") else file.readText()
 
@@ -483,6 +497,7 @@ class ScriptedScenarioTest {
         }
 
         override fun delete(file: File): Boolean = if (failDelete) false else {
+            deleted = true
             if (!deleteLeavesMarker) file.delete()
             true
         }
@@ -552,6 +567,199 @@ class ScriptedScenarioTest {
             ScriptedSessionGuard.apply(dir, armed = true, ops = Failing(failWipe = true))
         }
         assertTrue(File(dir, ScriptedSessionGuard.MARKER).exists())
+    }
+
+    @Test
+    fun `a check that cannot tell whether the marker exists refuses the launch and keeps the marker and data`() {
+        listOf(true, false).forEach { armed ->
+            val dir = scriptedDir()
+            File(dir, "shared_prefs").mkdirs()
+            File(dir, "shared_prefs/scripted.xml").writeText("<map/>")
+            val ops = Failing(failExistsOn = ScriptedSessionGuard.MARKER)
+            assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed, ops) }
+            assertEquals(0, ops.wipes)
+            assertEquals(ScriptedSessionGuard.MARKER_CONTENT, File(dir, ScriptedSessionGuard.MARKER).readText())
+            assertTrue(File(dir, "shared_prefs/scripted.xml").exists())
+        }
+    }
+
+    @Test
+    fun `a check that cannot tell whether a wiped directory exists wipes nothing and refuses the launch`() {
+        val dir = scriptedDir()
+        File(dir, "databases").mkdirs()
+        File(dir, "databases/old.db").writeText("leftover")
+        File(dir, "shared_prefs").mkdirs()
+        File(dir, "shared_prefs/scripted.xml").writeText("<map/>")
+        val ops = Failing(failExistsOn = "databases")
+        assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = false, ops = ops) }
+        assertEquals(0, ops.wipes)
+        assertTrue(File(dir, ScriptedSessionGuard.MARKER).exists())
+        assertTrue(File(dir, "databases/old.db").exists())
+        assertTrue(File(dir, "shared_prefs/scripted.xml").exists())
+    }
+
+    @Test
+    fun `a check that cannot tell whether existing data is there refuses an armed launch without a marker`() {
+        val dir = dataDir(seed)
+        assertFailsWith<ScriptedViolation> {
+            ScriptedSessionGuard.apply(dir, armed = true, ops = Failing(failExistsOn = "shared_prefs"))
+        }
+        assertFalse(File(dir, ScriptedSessionGuard.MARKER).exists())
+        assertEquals(seed, File(dir, "shared_prefs/real.xml").readText())
+    }
+
+    @Test
+    fun `a check that cannot tell after the marker was deleted refuses the launch`() {
+        val dir = scriptedDir()
+        assertFailsWith<ScriptedViolation> {
+            ScriptedSessionGuard.apply(dir, armed = false, ops = Failing(failExistsAfterDelete = true))
+        }
+    }
+
+    @Test
+    fun `only a missing path is absent for the real filesystem check`() {
+        val real = ScriptedSessionGuard.FileOps.Real
+        val dir = dataDir()
+        assertFalse(real.exists(File(dir, "missing")))
+        File(dir, "plain").writeText("x")
+        File(dir, "folder").mkdirs()
+        assertTrue(real.exists(File(dir, "plain")))
+        assertTrue(real.exists(File(dir, "folder")))
+        // A dangling link still counts as there.
+        Files.createSymbolicLink(File(dir, "dangling").toPath(), File(dir, "nowhere").toPath())
+        assertTrue(real.exists(File(dir, "dangling")))
+        // Under a regular file the path cannot be resolved: that is an error, not absence.
+        assertFailsWith<java.io.IOException> { real.exists(File(dir, "plain/child")) }
+    }
+
+    @Test
+    fun `an inaccessible parent is an error for the real check and refuses the real launch`() {
+        val dir = scriptedDir()
+        val locked = dir.toPath()
+        val before = Files.getPosixFilePermissions(locked)
+        try {
+            Files.setPosixFilePermissions(locked, emptySet())
+            org.junit.Assume.assumeFalse("permissions do not bind this user", Files.isReadable(locked))
+            assertFailsWith<java.io.IOException> {
+                ScriptedSessionGuard.FileOps.Real.exists(File(dir, ScriptedSessionGuard.MARKER))
+            }
+            assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = false) }
+        } finally {
+            Files.setPosixFilePermissions(locked, before)
+        }
+        assertEquals(ScriptedSessionGuard.MARKER_CONTENT, File(dir, ScriptedSessionGuard.MARKER).readText())
+    }
+
+    // endregion
+
+    // region Server violations
+
+    private class Observer(private val failOnError: Boolean = false) : io.grpc.stub.StreamObserver<ByteArray> {
+        val errors = mutableListOf<Throwable>()
+        var values = 0
+        override fun onNext(value: ByteArray) { values++ }
+        override fun onError(t: Throwable) {
+            errors += t
+            if (failOnError) error("stream gone")
+        }
+        override fun onCompleted() = Unit
+    }
+
+    private class ServerRun(val responder: ScriptedResponder, val logFile: File) {
+        val violations = mutableListOf<String>()
+        val server = ScriptedServer(
+            ScriptedArming.Armed(responder.scenario, responder, ScriptedCallLog(logFile), isRecording = false),
+        ) { violations += it }
+    }
+
+    private fun serverRun() = ServerRun(
+        responder(),
+        Files.createTempDirectory("scripted").toFile().resolve("calls.log"),
+    )
+
+    private fun breakLog(run: ServerRun) {
+        run.logFile.delete()
+        run.logFile.mkdirs()
+    }
+
+    /** The violations a scripted run can produce: an unlisted method and a third send. */
+    private fun violationsOf(run: ServerRun): List<Pair<String, ScriptedReply>> {
+        val id = ByteArray(16) { 7 }
+        val unknown = "flipcash.account.v1.Account/Surprise"
+        run.responder.respond(send, sendRequest(id))
+        run.responder.respond(send, sendRequest(id))
+        return listOf(
+            unknown to run.responder.respond(unknown, ByteArray(0)),
+            send to run.responder.respond(send, sendRequest(id)),
+        ).onEach { assertIs<ScriptedReply.Violation>(it.second) }
+    }
+
+    @Test
+    fun `a violation is logged, answered and reported once`() {
+        val run = serverRun()
+        try {
+            violationsOf(run).forEach { (method, reply) ->
+                val out = Observer()
+                run.server.finish(method, reply, out)
+                assertEquals(Status.Code.FAILED_PRECONDITION, Status.fromThrowable(out.errors.single()).code)
+            }
+            assertEquals(2, run.violations.size)
+            assertTrue(run.violations[0].startsWith("flipcash.account.v1.Account/Surprise: "))
+            assertTrue(run.violations[1].startsWith("$send: "))
+            assertEquals(listOf("flipcash.account.v1.Account/Surprise violation", "$send violation"), run.logFile.readLines())
+        } finally {
+            run.server.shutdown()
+        }
+    }
+
+    @Test
+    fun `a violation is reported once even when the log write or the answer throws`() {
+        listOf(
+            "log" to { run: ServerRun -> breakLog(run); Observer() },
+            "answer" to { _: ServerRun -> Observer(failOnError = true) },
+            "both" to { run: ServerRun -> breakLog(run); Observer(failOnError = true) },
+        ).forEach { (case, setup) ->
+            violationsOf(serverRun()).forEach { (method, reply) ->
+                val run = serverRun()
+                try {
+                    val out = setup(run)
+                    assertFailsWith<Exception>(case) { run.server.finish(method, reply, out) }
+                    assertEquals(1, run.violations.size, case)
+                    assertTrue(run.violations.single().startsWith("$method: "), case)
+                } finally {
+                    run.server.shutdown()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a refused call answers permission denied, is logged as a violation and does not stop the run`() {
+        val run = serverRun()
+        try {
+            val refused = run.responder.respond(submit, OcpTransactionService.SubmitIntentRequest.getDefaultInstance().toByteArray())
+            assertIs<ScriptedReply.Refused>(refused)
+            val out = Observer()
+            run.server.finish(submit, refused, out)
+            assertEquals(Status.Code.PERMISSION_DENIED, Status.fromThrowable(out.errors.single()).code)
+            assertEquals(listOf("$submit violation"), run.logFile.readLines())
+            assertTrue(run.violations.isEmpty())
+        } finally {
+            run.server.shutdown()
+        }
+    }
+
+    @Test
+    fun `an ordinary answer never reports a violation`() {
+        val run = serverRun()
+        try {
+            val out = Observer()
+            run.server.finish(send, run.responder.respond(send, sendRequest(ByteArray(16) { 7 })), out)
+            assertEquals(Status.Code.UNAVAILABLE, Status.fromThrowable(out.errors.single()).code)
+            assertTrue(run.violations.isEmpty())
+        } finally {
+            run.server.shutdown()
+        }
     }
 
     // endregion

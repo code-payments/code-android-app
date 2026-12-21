@@ -83,23 +83,26 @@ class ScriptedServer(
         }
     }
 
-    private fun finish(method: String, reply: ScriptedReply, out: StreamObserver<ByteArray>) {
-        armed.log.append(method, reply.outcome)
-        when (reply) {
-            is ScriptedReply.Response -> {
-                out.onNext(reply.bytes)
-                out.onCompleted()
+    internal fun finish(method: String, reply: ScriptedReply, out: StreamObserver<ByteArray>) {
+        try {
+            armed.log.append(method, reply.outcome)
+            when (reply) {
+                is ScriptedReply.Response -> {
+                    out.onNext(reply.bytes)
+                    out.onCompleted()
+                }
+                is ScriptedReply.Failure -> out.onError(reply.code.toStatus().asException())
+                ScriptedReply.Hold -> Unit
+                ScriptedReply.Unimplemented, ScriptedReply.Unscripted ->
+                    out.onError(Status.UNIMPLEMENTED.asException())
+                is ScriptedReply.Refused ->
+                    out.onError(Status.PERMISSION_DENIED.withDescription("scripted: refused").asException())
+                is ScriptedReply.Violation ->
+                    out.onError(Status.FAILED_PRECONDITION.withDescription("scripted: violation").asException())
             }
-            is ScriptedReply.Failure -> out.onError(reply.code.toStatus().asException())
-            ScriptedReply.Hold -> Unit
-            ScriptedReply.Unimplemented, ScriptedReply.Unscripted ->
-                out.onError(Status.UNIMPLEMENTED.asException())
-            is ScriptedReply.Refused ->
-                out.onError(Status.PERMISSION_DENIED.withDescription("scripted: refused").asException())
-            is ScriptedReply.Violation -> {
-                out.onError(Status.FAILED_PRECONDITION.withDescription("scripted: violation").asException())
-                onViolation("$method: ${reply.reason}")
-            }
+        } finally {
+            // A failed log write or a failed answer must not let the run go on past a violation.
+            if (reply is ScriptedReply.Violation) onViolation("$method: ${reply.reason}")
         }
     }
 
