@@ -17,6 +17,8 @@ import com.getcode.navigation.contentKey
 import com.getcode.navigation.core.CodeNavigator
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.navigation.core.NavOptions
+import com.getcode.navigation.core.forLog
+import com.getcode.navigation.core.routeNameOf
 import com.getcode.navigation.utils.lifecycle.RepeatOnLifecycle
 import com.getcode.utils.TraceType
 import com.getcode.utils.trace
@@ -134,7 +136,7 @@ internal class NavResultStoreImpl(
         key: NavResultKey<K, T>,
         onResult: (NavResultOrCanceled<T>) -> Unit,
     ) {
-        trace("registerCallback: callerEntryId=$callerEntryId, key=$key", type = TraceType.Silent)
+        trace("registerCallback: callerEntryId=${callerEntryId.forLog()}, key=$key", type = TraceType.Silent)
         val callbackKey = makeKey(callerEntryId, key)
         idsByOwner.getOrPut(
             callerEntryId.contentKey(),
@@ -147,7 +149,7 @@ internal class NavResultStoreImpl(
         callerEntryId: NavKey,
         key: NavResultKey<*, *>,
     ) {
-        trace("unregisterCallback: callerEntryId=$callerEntryId, key=$key", type = TraceType.Silent)
+        trace("unregisterCallback: callerEntryId=${callerEntryId.forLog()}, key=$key", type = TraceType.Silent)
         val callbackKey = makeKey(callerEntryId, key)
         idsByOwner[callerEntryId.contentKey()]?.remove(callbackKey)
         callbacks.remove(callbackKey)
@@ -162,7 +164,7 @@ internal class NavResultStoreImpl(
         key: NavResultKey<K, T>,
         value: NavResultOrCanceled<T>,
     ): Boolean {
-        trace("deliverOrPersist: callerEntryId=$callerEntryId, key=$key, value=$value")
+        trace("deliverOrPersist: callerEntryId=${callerEntryId.forLog()}, key=$key, value=$value")
         val callbackKey = makeKey(callerEntryId, key)
         val cb = callbacks.remove(callbackKey)
         return if (cb != null) {
@@ -173,11 +175,11 @@ internal class NavResultStoreImpl(
             Snapshot.withMutableSnapshot {
                 handlerQueues.getOrPut(callerEntryId.contentKey(), { SnapshotStateList() })
                     .add {
-                        trace("deliverOrPersist: callerEntryId=$callerEntryId, key=$key, INVOKING CALLBACK XXXXXX", type = TraceType.Silent)
+                        trace("deliverOrPersist: callerEntryId=${callerEntryId.forLog()}, key=$key, INVOKING CALLBACK XXXXXX", type = TraceType.Silent)
                         cb(value)
                     }
             }
-            trace("deliverOrPersist: callerEntryId=$callerEntryId, key=$key, queued callback, queueSize=${handlerQueues[callerEntryId.contentKey()]?.size}", type = TraceType.Silent)
+            trace("deliverOrPersist: callerEntryId=${callerEntryId.forLog()}, key=$key, queued callback, queueSize=${handlerQueues[callerEntryId.contentKey()]?.size}", type = TraceType.Silent)
             true
         } else {
             controller.put(callerEntryId, key, value)
@@ -197,7 +199,7 @@ internal class NavResultStoreImpl(
     }
 
     override fun disposeOwner(ownerContentKey: NavContentKey) {
-        trace("disposeOwner: owner=$ownerContentKey", type = TraceType.Silent)
+        trace("disposeOwner: owner=${routeNameOf(ownerContentKey.contentKey)}", type = TraceType.Silent)
         Snapshot.withMutableSnapshot {
             idsByOwner.remove(ownerContentKey)
                 ?.forEach { (callerEntryId, key) -> unregisterCallback(callerEntryId, key) }
@@ -212,7 +214,7 @@ internal class NavResultStoreImpl(
         callerEntryId: NavKey,
         key: NavResultKey<K, T>,
     ): Flow<NavResultOrCanceled<T>?> {
-        trace("observePersistedChanges: callerEntryId=$callerEntryId, key=$key", type = TraceType.Silent)
+        trace("observePersistedChanges: callerEntryId=${callerEntryId.forLog()}, key=$key", type = TraceType.Silent)
         return controller.observeChanges(callerEntryId, key)
     }
 
@@ -253,12 +255,12 @@ internal class NavResultStoreImpl(
             while (isActive) {
                 val queue: SnapshotStateList<() -> Unit>? = handlerQueues[callerEntryId]
                 if (queue != null && queue.isNotEmpty()) {
-                    trace("ResultCallbackDispatcherEffect: callerEntryId=$callerEntryId, invoking callback, queueSize=${queue.size}", type = TraceType.Silent)
+                    trace("ResultCallbackDispatcherEffect: callerEntryId=${callerEntryId.forLog()}, invoking callback, queueSize=${queue.size}", type = TraceType.Silent)
                     val cb = queue.removeAt(0)
                     try {
                         cb()
                     } catch (e: Exception) {
-                        trace("Error invoking nav result callback for $callerEntryId", error = e, type = TraceType.Error)
+                        trace("Error invoking nav result callback for ${callerEntryId.forLog()}", error = e, type = TraceType.Error)
                     }
                 } else {
                     delay(500)
@@ -291,7 +293,7 @@ inline fun <reified T : Parcelable> CodeNavigator.navigateForResult(
     noinline onResult: (NavResultOrCanceled<T>) -> Unit,
 ) {
     if (options.debugRouting) {
-        trace("navigateForResult: route=$route, currentRouteKey=$currentRouteKey", type = TraceType.Navigation)
+        trace("navigateForResult: route=${route.forLog()}, currentRouteKey=${currentRouteKey.forLog()}", type = TraceType.Navigation)
     }
     coroutineScope.launchOrRun {
         // Register the callback on the navigator the route will actually land on (the dispatch
@@ -361,7 +363,7 @@ class ResultBackNavigator<T : Parcelable>(
 ) : IResultBackNavigator<T> {
     private fun returnResult(value: NavResultOrCanceled<T>) {
         val callerId = navigator.backStack.getOrNull(navigator.backStack.lastIndex - 1)
-        trace("returnResult: callerId=$callerId, key=$navResultKey, value=$value", type = TraceType.Silent)
+        trace("returnResult: callerId=${callerId.forLog()}, key=$navResultKey, value=$value", type = TraceType.Silent)
         if (callerId != null) {
             navResultStore.deliverOrPersist(
                 callerEntryId = callerId,
@@ -398,12 +400,12 @@ fun <K : NavigationRetVal<T>, T : Parcelable> ObserveNavResultChanges(
         navResultStore.observePersistedChanges(callerEntryId, key)
             .filterNotNull()
             .collect { result ->
-                trace("ObserveNavResultChanges: callerEntryId=$callerEntryId, key=$key, result=$result", type = TraceType.Silent)
+                trace("ObserveNavResultChanges: callerEntryId=${callerEntryId.forLog()}, key=$key, result=$result", type = TraceType.Silent)
                 runCatching {
                     onResult(result)
                 }.onFailure {
                     trace(
-                        message = "Error handling nav result for callerEntryId=$callerEntryId, key=$key",
+                        message = "Error handling nav result for callerEntryId=${callerEntryId.forLog()}, key=$key",
                         error = it,
                         type = TraceType.Error
                     )
@@ -413,7 +415,7 @@ fun <K : NavigationRetVal<T>, T : Parcelable> ObserveNavResultChanges(
                     navResultStore.takePersisted(callerEntryId, key)
                 }.onFailure {
                     trace(
-                        message = "Error clearing persisted nav result for callerEntryId=$callerEntryId, key=$key",
+                        message = "Error clearing persisted nav result for callerEntryId=${callerEntryId.forLog()}, key=$key",
                         error = it,
                         type = TraceType.Error
                     )

@@ -15,6 +15,7 @@ import com.flipcash.app.core.deposit.DepositResult
 import com.flipcash.app.core.deposit.DepositUsdcPurpose
 import com.flipcash.app.core.deposit.DepositStep
 import com.flipcash.app.core.onboarding.OnboardingStep
+import com.flipcash.app.core.onboarding.seedForLog
 import com.flipcash.app.core.tokens.CurrencyCreatorResult
 import com.flipcash.app.core.tokens.CurrencyCreatorStep
 import com.flipcash.app.core.tokens.FundingSource
@@ -32,6 +33,7 @@ import com.flipcash.app.core.withdrawal.WithdrawalResult
 import com.flipcash.app.core.withdrawal.WithdrawalStep
 import com.getcode.navigation.flow.FlowRoute
 import com.getcode.navigation.flow.FlowRouteWithResult
+import com.getcode.navigation.core.RedactedInLogs
 import com.getcode.navigation.flow.FlowStep
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
@@ -55,7 +57,10 @@ sealed interface AppRoute : NavKey, Parcelable {
     // TODO: turn into a Flow
     sealed interface Onboarding : AppRoute {
         @Serializable
-        data class Login(val seed: String? = null, val fromDeeplink: Boolean = false) : Onboarding
+        data class Login(val seed: String? = null, val fromDeeplink: Boolean = false) : Onboarding, RedactedInLogs {
+            override val logName: String
+                get() = "Login(seed=${seedForLog(seed)}, fromDeeplink=$fromDeeplink)"
+        }
         @Serializable
         data object SeedInput : Onboarding
         @Serializable
@@ -92,9 +97,15 @@ sealed interface AppRoute : NavKey, Parcelable {
          * longer changes the steps; it only says that releasing to home completes onboarding.
          */
         val skipNotifications: Boolean = false,
-    ) : AppRoute, FlowRoute {
+    ) : AppRoute, FlowRoute, RedactedInLogs {
         enum class Phase { Account, Permissions }
         enum class ResumePoint { Login, AccessKey, AccessKeyThenPurchase, PostAccessKey }
+
+        // A login link puts the account seed in this route, and toString() has to keep it: it is
+        // the route's navigation content key. Log lines print this instead.
+        override val logName: String
+            get() = "OnboardingFlow(phase=$phase, seed=${seedForLog(seed)}, fromDeeplink=$fromDeeplink, " +
+                "resumeAt=$resumeAt, skipContacts=$skipContacts, skipNotifications=$skipNotifications)"
 
         override val initialStack: List<NavKey>
             get() = when (phase) {

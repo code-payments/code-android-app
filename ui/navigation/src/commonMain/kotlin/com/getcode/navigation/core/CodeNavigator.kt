@@ -114,7 +114,7 @@ class CodeNavigator(
             belongsHere(route) -> navigateHere(route, options)
             parent != null -> parent.navigate(route, options)
             else -> trace(
-                "Dropped navigation to FlowStep $route: no flow host on the stack",
+                "Dropped navigation to FlowStep ${route.forLog()}: no flow host on the stack",
                 type = TraceType.Error,
             )
         }
@@ -141,7 +141,7 @@ class CodeNavigator(
         options: NavOptions = NavOptions(),
     ) {
         if (options.debugRouting) {
-            trace("Navigating to $route from ${backStack.lastOrNull()} with $options", type = TraceType.Navigation)
+            trace("Navigating to ${route.forLog()} from ${backStack.lastOrNull().forLog()} with $options", type = TraceType.Navigation)
         }
 
         if (!options.navigatingForResult && route is NavigationRetVal<*>) {
@@ -223,7 +223,7 @@ class CodeNavigator(
     }
 
     fun navigateBack(navigatingForResult: Boolean = false) {
-        trace("Navigating back from ${backStack.lastOrNull()}", type = TraceType.Navigation)
+        trace("Navigating back from ${backStack.lastOrNull().forLog()}", type = TraceType.Navigation)
         if (!navigatingForResult && backStack.lastOrNull() is NavigationRetVal<*>) {
             trace("Navigating up from a NavigationRetVal route, no result will be set.", type = TraceType.Log)
         }

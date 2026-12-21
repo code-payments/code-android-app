@@ -2,6 +2,7 @@ package com.flipcash.app.core.onboarding
 
 import com.getcode.libs.parcelable.Parcelable
 import com.getcode.navigation.NonDismissableRoute
+import com.getcode.navigation.core.RedactedInLogs
 import com.getcode.navigation.flow.FlowStep
 import com.getcode.libs.parcelable.Parcelize
 import kotlinx.serialization.Serializable
@@ -14,7 +15,10 @@ import kotlinx.serialization.Serializable
 sealed interface OnboardingStep : FlowStep, Parcelable {
     @Parcelize
     @Serializable
-    data class Start(val seed: String? = null, val fromDeeplink: Boolean = false) : OnboardingStep
+    data class Start(val seed: String? = null, val fromDeeplink: Boolean = false) : OnboardingStep, RedactedInLogs {
+        override val logName: String
+            get() = "Start(seed=${seedForLog(seed)}, fromDeeplink=$fromDeeplink)"
+    }
 
     @Parcelize
     @Serializable
@@ -73,3 +77,6 @@ sealed interface OnboardingResult : Parcelable {
     @Serializable
     data object Completed : OnboardingResult
 }
+
+/** What a log line may say about a seed: whether one is there, never its value. */
+internal fun seedForLog(seed: String?): String = if (seed == null) "null" else "<redacted>"
