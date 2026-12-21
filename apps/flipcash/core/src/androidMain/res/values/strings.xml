@@ -1323,7 +1323,6 @@
     <!-- Under the member's name on the Mark as Paid sheet: "$20 · Hasn't paid yet". -->
     <string name="label_shareUnpaidAmount">%1$s · Hasn\'t paid yet</string>
     <string name="action_payShare">Pay %1$s</string>
-    <string name="cd_requestOptions">Request options</string>
     <string name="cd_close">Close</string>
     <string name="action_closeRequest">Close Request</string>
     <string name="title_closeRequestConfirm">Close Request?</string>

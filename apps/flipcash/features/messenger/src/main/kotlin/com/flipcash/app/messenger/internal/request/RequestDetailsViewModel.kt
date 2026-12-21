@@ -98,9 +98,7 @@ internal class RequestDetailsViewModel @Inject constructor(
 
     sealed interface Sheet {
         data object None : Sheet
-        /** Frame 33: the creator's "•••". */
-        data object Options : Sheet
-        /** Frame 34. */
+        /** Frame 34, opened straight from the creator's "•••". */
         data object ConfirmClose : Sheet
         /** Frame 28 trimmed to Mark as Paid, for [userId]'s unpaid share. */
         data class Member(val userId: ID) : Sheet
@@ -333,8 +331,6 @@ internal class RequestDetailsViewModel @Inject constructor(
 
     fun payAnotherWay(recipientName: String) = payFlow.payAnotherWay(recipientName)
     fun cancelPaymentMethod() = payFlow.cancelPaymentMethod()
-
-    fun showOptions() = setSheet(Sheet.Options)
 
     fun askClose() = setSheet(Sheet.ConfirmClose)
 

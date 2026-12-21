@@ -153,16 +153,16 @@ internal fun RequestDetailsScreen(
                 // sheet of its own, closed the way the share sheet is.
                 onBackIconClicked = onBack.takeIf { pushed },
                 endContent = {
-                    // One capsule for the options and the close, as iOS combines them.
+                    // One capsule for the creator's "•••" and the sheet's close, as iOS combines them.
                     val showsClose = !pushed
                     if (isCreatorOnOpen || showsClose) {
                         ActionCapsule {
                             if (isCreatorOnOpen) {
                                 ActionCapsuleButton(
                                     icon = Icons.Filled.MoreHoriz,
-                                    description = stringResource(R.string.cd_requestOptions),
-                                    onClick = viewModel::showOptions,
-                                    tag = "request_details_options",
+                                    description = stringResource(R.string.action_closeRequest),
+                                    onClick = viewModel::askClose,
+                                    tag = "request_details_close",
                                 )
                             }
                             if (showsClose) {
@@ -294,14 +294,6 @@ internal fun RequestDetailsScreen(
     DepositReceiptHost()
     when (val sheet = state.sheet) {
         RequestDetailsViewModel.Sheet.None -> Unit
-        RequestDetailsViewModel.Sheet.Options -> ActionSheet(
-            title = null,
-            body = null,
-            action = stringResource(R.string.action_closeRequest),
-            working = false,
-            onAction = viewModel::askClose,
-            onDismiss = viewModel::dismissSheet,
-        )
         RequestDetailsViewModel.Sheet.ConfirmClose -> ActionSheet(
             title = stringResource(R.string.title_closeRequestConfirm),
             body = stringResource(R.string.description_closeRequestConfirm),
@@ -571,12 +563,12 @@ private fun ShareRow(
     }
 }
 
-/** Frames 28, 29, 33 and 34: an optional title and body, one action, and Cancel. */
+/** Frames 28, 29 and 34: a title and body, one action, and Cancel. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActionSheet(
-    title: String?,
-    body: String?,
+    title: String,
+    body: String,
     action: String,
     working: Boolean,
     onAction: () -> Unit,
@@ -599,12 +591,8 @@ private fun ActionSheet(
                 .padding(bottom = CodeTheme.dimens.grid.x4),
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
         ) {
-            title?.let {
-                Text(text = it, style = CodeTheme.typography.screenTitle, color = CodeTheme.colors.textMain)
-            }
-            body?.let {
-                Text(text = it, style = CodeTheme.typography.textMedium, color = CodeTheme.colors.textSecondary)
-            }
+            Text(text = title, style = CodeTheme.typography.screenTitle, color = CodeTheme.colors.textMain)
+            Text(text = body, style = CodeTheme.typography.textMedium, color = CodeTheme.colors.textSecondary)
             FlipcashButton(
                 modifier = Modifier.fillMaxWidth().testTag("request_action_primary"),
                 text = action,
