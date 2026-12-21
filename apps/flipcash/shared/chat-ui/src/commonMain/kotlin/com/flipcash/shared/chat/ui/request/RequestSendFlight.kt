@@ -236,13 +236,13 @@ fun RequestSendFlightOverlay(
     var origin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
 
-    // A launch followed by this overlay leaving before the effect above restarts never reaches its
+    // A launch followed by this overlay leaving before the effect below restarts never reaches its
     // `finally`, so release a non-idle flight here too (finish is a no-op while idle).
     DisposableEffect(flight) {
         onDispose { if (flight.phase != FlightPhase.Idle) flight.finish() }
     }
 
-    LaunchedEffect(flight.launches) {
+    LaunchedEffect(flight, flight.launches) {
         if (flight.phase == FlightPhase.Idle) return@LaunchedEffect
         try {
             lift.snapTo(0f)

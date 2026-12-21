@@ -451,14 +451,22 @@ internal class RequestMoneyViewModel @Inject constructor(
         if (_state.value.sendProgress.loading) return CreateOutcome.Skipped
         if (!reviewCollection() || _state.value.chatId == null) return CreateOutcome.Skipped
         _state.update { it.copy(sendProgress = LoadingSuccessState(loading = true)) }
-        val send = viewModelScope.async { createCollection(inline = true) }
+        // Cleared when the swipe is cancelled: no ticket can fly then, so the send must not arm a hold.
+        var ticketWanted = true
+        val send = viewModelScope.async { createCollection(inline = true, ticketWanted = { ticketWanted }) }
         try {
             return send.await()
-        } catch (cancelled: CancellationException) {
-            // The swipe was cancelled with its tray, so no ticket will fly. The send goes on in the
-            // view model and may arm the hold after this point: release once it is done.
-            send.invokeOnCompletion { releaseTicket() }
-            throw cancelled
+        } catch (failure: Throwable) {
+            if (failure is CancellationException && send.isActive) {
+                // The swipe was cancelled with its tray; the send goes on in the view model and may
+                // arm the hold after this point, so release once it is done.
+                ticketWanted = false
+                send.invokeOnCompletion { releaseTicket() }
+            } else {
+                // The send itself failed or was cancelled: it is over, and no ticket will fly.
+                releaseTicket()
+            }
+            throw failure
         }
     }
 
@@ -485,7 +493,7 @@ internal class RequestMoneyViewModel @Inject constructor(
      * or no seal fails before Create, and plaintext is never a fallback. The caller has set
      * loading. With [inline], a failure's copy is returned instead of shown.
      */
-    private suspend fun createCollection(inline: Boolean): CreateOutcome {
+    private suspend fun createCollection(inline: Boolean, ticketWanted: () -> Boolean = { true }): CreateOutcome {
         val s = _state.value
         val chatId = s.chatId
         val collection = s.collection
@@ -536,9 +544,10 @@ internal class RequestMoneyViewModel @Inject constructor(
             val held = st.collection
             if (held?.idempotencyKey == key) st.copy(collection = held.copy(createdRequestId = requestId, sealed = null)) else st
         }
-        if (inline) {
+        if (inline && ticketWanted()) {
             // Armed before the send: the server accepts it before the flight exists, and the
             // notification prompt must not land while the ticket is still on its way to the chat.
+            // Skipped for a swipe cancelled mid-Create: that tray is gone and nothing will fly.
             sendObserver.holdForTicket(requestId)
             heldTicket = requestId
         }

@@ -1029,7 +1029,7 @@ class RequestMoneyCollectionTest {
     }
 
     @Test
-    fun `a tray swipe cancelled before the hold is armed releases it once the send finishes`() = kotlinx.coroutines.test.runTest {
+    fun `a tray swipe cancelled before the hold is armed never arms it`() = kotlinx.coroutines.test.runTest {
         recordSends()
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } coAnswers {
@@ -1044,7 +1044,27 @@ class RequestMoneyCollectionTest {
         assertEquals(emptyList(), ticketEvents, "the send has not reached the hold yet")
         gate.complete(Unit)
 
-        // No ticket will fly for a cancelled swipe, so the hold is released as soon as the send ends.
+        // No ticket will fly for a cancelled swipe, so nothing is held: the message still goes out.
+        assertEquals(listOf("send"), ticketEvents)
+    }
+
+    @Test
+    fun `a tray swipe cancelled after the hold is armed releases it once the send finishes`() = kotlinx.coroutines.test.runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { chatCoordinator.sendPaymentRequest(chatId, createdId) } coAnswers {
+            ticketEvents += "send"
+            gate.await()
+            Result.success(mockk(relaxed = true))
+        }
+        val vm = viewModel(ticketObserver).also { it.open(chatId, collections = true); it.collectionTitleChanged("Dinner") }
+        vm.key(10)
+
+        val swipe = backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { vm.sendFromTray() }
+        assertEquals(listOf("hold", "send"), ticketEvents, "armed, the message is in flight")
+        swipe.cancel()
+        assertEquals(listOf("hold", "send"), ticketEvents, "the send is still running")
+        gate.complete(Unit)
+
         assertEquals(listOf("hold", "send", "settle"), ticketEvents)
     }
 
@@ -1095,6 +1115,8 @@ class RequestMoneyCollectionTest {
         // The release is spent: the trailing tray-close signal does nothing.
         vm.trayClosed(flownRequestId = outcome.requestId)
         flight.finish()
+        assertFalse(ask.pending.value, "the ask was taken by begin(); nothing re-raises it")
+        assertFalse(ask.begin(), "and it is offered once")
     }
 
     @Test
@@ -1105,5 +1127,19 @@ class RequestMoneyCollectionTest {
     @Test
     fun `the push ask waits for the ticket to settle in reduced motion`() = kotlinx.coroutines.test.runTest {
         assertAskWaitsForTheFlight(reducedMotion = true)
+    }
+
+    @Test
+    fun `a send that throws releases the hold at once`() = kotlinx.coroutines.test.runTest {
+        coEvery { chatCoordinator.sendPaymentRequest(chatId, createdId) } coAnswers {
+            ticketEvents += "send"
+            throw IllegalStateException("db write failed")
+        }
+        val vm = viewModel(ticketObserver).also { it.open(chatId, collections = true); it.collectionTitleChanged("Dinner") }
+        vm.key(10)
+
+        runCatching { vm.sendFromTray() }
+
+        assertEquals(listOf("hold", "send", "settle"), ticketEvents)
     }
 }

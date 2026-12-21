@@ -248,6 +248,22 @@ class FirstMessagePushAskTest {
     }
 
     @Test
+    fun `ticket hold - an acceptance parked before a newer hold carries over to it`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+
+        ask.holdForTicket(ticket)
+        ask.messageAccepted()
+        ask.holdForTicket(otherTicket)
+        ask.ticketSettled(ticket)
+        assertFalse(ask.pending.value, "the older id no longer releases")
+
+        ask.ticketSettled(otherTicket)
+        assertTrue(ask.pending.value, "the parked acceptance survived the replacement")
+        assertTrue(ask.begin())
+        assertFalse(ask.begin())
+    }
+
+    @Test
     fun `ticket hold - messages with no hold are unchanged`() = runTest {
         val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
 
