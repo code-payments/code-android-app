@@ -129,7 +129,7 @@ internal object FlipcashChannelModule {
         @ApplicationContext context: Context,
         @FlipcashProtocol
         config: ProtocolConfig,
-        channelOverride: Optional<ManagedChannelOverride> = Optional.empty(),
+        channelOverride: Optional<ManagedChannelOverride>,
     ): ManagedChannel = channelOverride.channelOrBuild(ChannelKind.Flipcash) {
         AndroidChannelBuilder
             .usingBuilder(OkHttpChannelBuilder.forAddress(config.baseUrl, config.port))
@@ -149,7 +149,7 @@ internal object FlipcashChannelModule {
         @ApplicationContext context: Context,
         @FlipcashProtocol
         config: ProtocolConfig,
-        channelOverride: Optional<ManagedChannelOverride> = Optional.empty(),
+        channelOverride: Optional<ManagedChannelOverride>,
     ): ManagedChannel = channelOverride.channelOrBuild(ChannelKind.FlipcashStreaming) {
         AndroidChannelBuilder
             .usingBuilder(OkHttpChannelBuilder.forAddress(config.baseUrl, config.port))

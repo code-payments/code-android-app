@@ -48,7 +48,7 @@ object OpenCodeChannelModule {
         @ApplicationContext context: Context,
         @OpenCodeProtocol
         config: ProtocolConfig,
-        channelOverride: Optional<ManagedChannelOverride> = Optional.empty(),
+        channelOverride: Optional<ManagedChannelOverride>,
     ): ManagedChannel = channelOverride.channelOrBuild(ChannelKind.OpenCode) {
         AndroidChannelBuilder
             .usingBuilder(OkHttpChannelBuilder.forAddress(config.baseUrl, config.port))
@@ -68,7 +68,7 @@ object OpenCodeChannelModule {
         @ApplicationContext context: Context,
         @OpenCodeProtocol
         config: ProtocolConfig,
-        channelOverride: Optional<ManagedChannelOverride> = Optional.empty(),
+        channelOverride: Optional<ManagedChannelOverride>,
     ): ManagedChannel = channelOverride.channelOrBuild(ChannelKind.OpenCodeStreaming) {
         AndroidChannelBuilder
             .usingBuilder(OkHttpChannelBuilder.forAddress(config.baseUrl, config.port))

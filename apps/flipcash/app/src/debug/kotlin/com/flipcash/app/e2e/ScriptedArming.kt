@@ -89,3 +89,30 @@ class ScriptedArming(
         }
     }
 }
+
+/**
+ * The one [ScriptedArming] a process holds, made on the first arm. A real channel built before
+ * that is remembered and carried into it, so arming afterwards fails closed like any late arm.
+ */
+internal class ScriptedProcessState {
+    var arming: ScriptedArming? = null
+        private set
+
+    private var realChannelBeforeSetup = false
+
+    @Synchronized
+    fun noteRealChannel() {
+        val state = arming
+        if (state != null) state.noteRealChannel() else realChannelBeforeSetup = true
+    }
+
+    /** Arms [spec], or switches an armed run to it, making the arming with [newArming] if needed. */
+    @Synchronized
+    fun arm(spec: String, newArming: () -> ScriptedArming): ScriptedArming.Armed {
+        val state = arming ?: newArming().also {
+            if (realChannelBeforeSetup) it.noteRealChannel()
+            arming = it
+        }
+        return if (state.armed == null) state.arm(spec) else state.rearm(spec)
+    }
+}

@@ -1,8 +1,11 @@
 package com.getcode.opencode.inject
 
+import android.content.Context
 import dagger.Module
 import dagger.BindsOptionalOf
+import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import io.grpc.ManagedChannel
 import java.util.Optional
@@ -34,6 +37,22 @@ abstract class ManagedChannelOverrideModule {
     @BindsOptionalOf
     abstract fun managedChannelOverride(): ManagedChannelOverride
 }
+
+/** Hands the bound override to code that builds a channel outside the Hilt graph. */
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface ManagedChannelOverrideEntryPoint {
+    fun managedChannelOverride(): Optional<ManagedChannelOverride>
+}
+
+/**
+ * The override this app bound, if any. A caller that invokes a channel provider directly passes
+ * this, so it cannot build a real channel where the Hilt graph would hand out a swapped one.
+ */
+fun managedChannelOverrideOf(context: Context): Optional<ManagedChannelOverride> =
+    EntryPointAccessors
+        .fromApplication(context.applicationContext, ManagedChannelOverrideEntryPoint::class.java)
+        .managedChannelOverride()
 
 /** Returns the override's channel for [kind] when it has one, otherwise the channel [build] makes. */
 fun Optional<ManagedChannelOverride>.channelOrBuild(

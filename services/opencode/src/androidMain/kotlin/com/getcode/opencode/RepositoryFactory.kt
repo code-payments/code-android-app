@@ -3,6 +3,7 @@ package com.getcode.opencode
 import android.content.Context
 import com.getcode.opencode.inject.OpenCodeChannelModule
 import com.getcode.opencode.inject.OpenCodeModule
+import com.getcode.opencode.inject.managedChannelOverrideOf
 import com.getcode.opencode.internal.domain.mapping.BillCustomizationMapper
 import com.getcode.opencode.internal.domain.mapping.HistoricalMintDataMapper
 import com.getcode.opencode.internal.domain.mapping.HolderMetricsMapper
@@ -32,8 +33,17 @@ import com.getcode.opencode.repositories.MessagingRepository
 import com.getcode.opencode.repositories.SwapRepository
 import com.getcode.opencode.repositories.TransactionRepository
 import dagger.hilt.android.EntryPointAccessors
+import io.grpc.ManagedChannel
 
 object RepositoryFactory {
+    // These build channels outside the Hilt graph, so they pass the bound override themselves:
+    // a build that swaps the app's channels gets the swapped ones here too.
+    private fun managedChannel(context: Context, config: ProtocolConfig): ManagedChannel =
+        OpenCodeChannelModule.provideManagedChannel(context, config, managedChannelOverrideOf(context))
+
+    private fun streamingChannel(context: Context, config: ProtocolConfig): ManagedChannel =
+        OpenCodeChannelModule.provideManagedStreamingChannel(context, config, managedChannelOverrideOf(context))
+
     fun createAccountRepository(context: Context, config: ProtocolConfig): AccountRepository {
         val appContext = context.applicationContext ?: throw IllegalStateException(
             "applicationContext was not provided",
@@ -44,8 +54,8 @@ object RepositoryFactory {
             OpenCodeModule::class.java,
         )
 
-        val api = AccountApi(OpenCodeChannelModule.provideManagedChannel(context, config))
-        val transactionApi = TransactionApi(OpenCodeChannelModule.provideManagedChannel(context, config))
+        val api = AccountApi(managedChannel(context, config))
+        val transactionApi = TransactionApi(managedChannel(context, config))
         val service = AccountService(api)
         val transactionMetadataMapper = TransactionMetadataMapper()
         val swapFunding = SwapFunding(transactionApi)
@@ -87,7 +97,7 @@ object RepositoryFactory {
             OpenCodeModule::class.java,
         )
 
-        val api = MessagingApi(OpenCodeChannelModule.provideManagedChannel(context, config))
+        val api = MessagingApi(managedChannel(context, config))
         val service = MessagingService(api)
         return module.providesMessagingRepository(service)
     }
@@ -102,7 +112,7 @@ object RepositoryFactory {
             OpenCodeModule::class.java,
         )
 
-        val api = TransactionApi(OpenCodeChannelModule.provideManagedChannel(context, config))
+        val api = TransactionApi(managedChannel(context, config))
         val transactionMetadataMapper = TransactionMetadataMapper()
         val swapFunding = SwapFunding(api)
         val service = TransactionService(api, transactionMetadataMapper, swapFunding)
@@ -119,7 +129,7 @@ object RepositoryFactory {
             OpenCodeModule::class.java,
         )
 
-        val api = TransactionApi(OpenCodeChannelModule.provideManagedChannel(context, config))
+        val api = TransactionApi(managedChannel(context, config))
         val swapMetadataMapper = SwapMetadataMapper()
         val service = SwapService(api, swapMetadataMapper)
         val poller = SwapPoller(service)
@@ -140,8 +150,8 @@ object RepositoryFactory {
         )
 
         val api = CurrencyApi(
-            managedChannel = OpenCodeChannelModule.provideManagedChannel(context, config),
-            streamingChannel = OpenCodeChannelModule.provideManagedStreamingChannel(context, config)
+            managedChannel = managedChannel(context, config),
+            streamingChannel = streamingChannel(context, config)
         )
         val mintMapper = MintMapper(
             vmMetadataMapper = VmMetadataMapper(),

@@ -209,6 +209,26 @@ class ScriptedScenarioTest {
         assertNotNull(armed)
     }
 
+    @Test
+    fun `a real channel built before setup makes arming fail closed`() {
+        val process = ScriptedProcessState()
+        process.noteRealChannel()
+        assertFailsWith<ScriptedViolation> { process.arm("chat-send-retry") { arming() } }
+        assertNull(process.arming?.armed)
+    }
+
+    @Test
+    fun `a process arms once and switches the run on a second arm`() {
+        val process = ScriptedProcessState()
+        var made = 0
+        val newArming = { made++; arming() }
+        assertFalse(process.arm("chat-send-retry", newArming).isRecording)
+        assertTrue(process.arm("chat-send-retry:record", newArming).isRecording)
+        assertEquals(1, made)
+        process.noteRealChannel()
+        assertFailsWith<ScriptedViolation> { process.arm("chat-send-retry", newArming) }
+    }
+
     // endregion
 
     // region Launch cross-check

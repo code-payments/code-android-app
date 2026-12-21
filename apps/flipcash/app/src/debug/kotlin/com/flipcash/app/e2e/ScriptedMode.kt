@@ -24,7 +24,8 @@ import javax.inject.Singleton
 object ScriptedMode {
     private const val TAG = "ScriptedMode"
 
-    private var arming: ScriptedArming? = null
+    private val process = ScriptedProcessState()
+    private val arming: ScriptedArming? get() = process.arming
     private var server: ScriptedServer? = null
 
     /** Where the call log is copied when the app is about to stop, set by the runner. */
@@ -35,11 +36,12 @@ object ScriptedMode {
     @Synchronized
     fun arm(context: Context, spec: String) {
         val assets = context.assets
-        val state = arming ?: ScriptedArming(
-            readAsset = { path -> assets.open(path).bufferedReader().use { it.readText() } },
-            logFile = File(context.cacheDir, "e2e/${ScriptedCallLog.EXPORT_NAME}"),
-        ).also { arming = it }
-        if (state.armed == null) state.arm(spec) else state.rearm(spec)
+        process.arm(spec) {
+            ScriptedArming(
+                readAsset = { path -> assets.open(path).bufferedReader().use { it.readText() } },
+                logFile = File(context.cacheDir, "e2e/${ScriptedCallLog.EXPORT_NAME}"),
+            )
+        }
     }
 
     /** The armed scenario's id, or null when this launch is not scripted. */
@@ -53,14 +55,7 @@ object ScriptedMode {
     }
 
     /** A plain launch built a real channel; arming after this fails closed. */
-    @Synchronized
-    internal fun noteRealChannel() {
-        val state = arming
-        if (state != null) state.noteRealChannel() else realChannelBeforeSetup = true
-    }
-
-    @Volatile
-    private var realChannelBeforeSetup = false
+    internal fun noteRealChannel() = process.noteRealChannel()
 
     @Synchronized
     internal fun channel(kind: ChannelKind): ManagedChannel? {
