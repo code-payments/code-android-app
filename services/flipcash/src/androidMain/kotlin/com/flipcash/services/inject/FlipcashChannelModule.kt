@@ -78,6 +78,9 @@ import com.flipcash.services.repository.ReportingRepository
 import com.flipcash.services.repository.SettingsRepository
 import com.flipcash.services.repository.ThirdPartyRepository
 import com.getcode.opencode.ProtocolConfig
+import com.getcode.opencode.inject.ChannelKind
+import com.getcode.opencode.inject.ManagedChannelOverride
+import com.getcode.opencode.inject.channelOrBuild
 import com.getcode.opencode.utils.network.defaultClientInterceptors
 import dagger.Module
 import dagger.Provides
@@ -90,6 +93,7 @@ import io.grpc.ConnectivityState
 import io.grpc.ManagedChannel
 import io.grpc.android.AndroidChannelBuilder
 import io.grpc.okhttp.OkHttpChannelBuilder
+import java.util.Optional
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
@@ -125,8 +129,9 @@ internal object FlipcashChannelModule {
         @ApplicationContext context: Context,
         @FlipcashProtocol
         config: ProtocolConfig,
-    ): ManagedChannel {
-        return AndroidChannelBuilder
+        channelOverride: Optional<ManagedChannelOverride> = Optional.empty(),
+    ): ManagedChannel = channelOverride.channelOrBuild(ChannelKind.Flipcash) {
+        AndroidChannelBuilder
             .usingBuilder(OkHttpChannelBuilder.forAddress(config.baseUrl, config.port))
             .context(context)
             .userAgent(config.userAgent)
@@ -144,8 +149,9 @@ internal object FlipcashChannelModule {
         @ApplicationContext context: Context,
         @FlipcashProtocol
         config: ProtocolConfig,
-    ): ManagedChannel {
-        return AndroidChannelBuilder
+        channelOverride: Optional<ManagedChannelOverride> = Optional.empty(),
+    ): ManagedChannel = channelOverride.channelOrBuild(ChannelKind.FlipcashStreaming) {
+        AndroidChannelBuilder
             .usingBuilder(OkHttpChannelBuilder.forAddress(config.baseUrl, config.port))
             .context(context)
             .userAgent(config.userAgent)
