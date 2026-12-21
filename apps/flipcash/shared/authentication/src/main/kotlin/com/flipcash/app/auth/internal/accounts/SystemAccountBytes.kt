@@ -72,6 +72,18 @@ internal class SystemAccountBytes @Inject constructor(
         withContext(dispatchers.IO) {
             runCatching(block).getOrElse { error ->
                 currentCoroutineContext().ensureActive()
+                if (error is SecurityException) {
+                    // The system won't take this copy right now: its authenticator registry can
+                    // lack our type early in a cold start, or an OEM can restrict accounts. Block
+                    // Store still holds the list, so this is not an error worth reporting; the
+                    // cause stays out of `trace` because any `error` it gets goes to Bugsnag.
+                    trace(
+                        tag = TAG,
+                        message = "System account $operation refused: ${error.message}",
+                        type = TraceType.Process,
+                    )
+                    return@getOrElse null
+                }
                 trace(
                     tag = TAG,
                     message = "System account $operation failed",
