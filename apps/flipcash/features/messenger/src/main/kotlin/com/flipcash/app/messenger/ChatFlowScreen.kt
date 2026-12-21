@@ -384,7 +384,8 @@ internal fun chatEntryProvider(
         val navigator = LocalCodeNavigator.current
         val dismissSheet = LocalBottomSheetDismissDispatcher.current
         val chatViewModel = flowSharedViewModel<ChatViewModel>()
-        val chatKind = when (val subject = chatViewModel.stateFlow.value.subject) {
+        val chatState by chatViewModel.stateFlow.collectAsStateWithLifecycle()
+        val chatKind = when (val subject = chatState.subject) {
             is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
             else -> ChatKind.DM
         }

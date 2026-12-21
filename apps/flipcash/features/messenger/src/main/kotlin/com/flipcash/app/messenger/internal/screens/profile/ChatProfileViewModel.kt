@@ -31,6 +31,7 @@ import com.getcode.view.BaseViewModel
 import com.getcode.view.LoadingSuccessState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -102,14 +103,25 @@ internal class ChatProfileViewModel @Inject constructor(
         /** The token a start-chatting payment would come from. */
         val token: Token? = null,
         val paymentSheetVisible: Boolean = false,
+        /**
+         * Counts the times the fee sheet has opened, across people, so a gesture on a sheet that has
+         * since closed and reopened does not match the new one.
+         */
+        val offerSerial: Int = 0,
         val sendProgress: LoadingSuccessState = LoadingSuccessState(),
         /**
-         * People whose fee was paid, or is being paid, from this view model. The fee sheet's own
+         * People whose fee was paid, is being paid, or may have been paid (a transfer that went out
+         * with no answer), from this view model. The fee sheet's own
          * show and dismiss reset [sendProgress], so this is what remembers that a payment is out:
          * a payment can only be repeated once the DM it bought has had time to appear, and never
          * while it is in flight.
          */
         val paidRecipients: Set<ID> = emptySet(),
+        /**
+         * People the signed-in account holds a start-chat payment to, from any profile, this one
+         * or one since closed: the payment is out or may have landed, and its DM has not shown.
+         */
+        val heldRecipients: Set<ID> = emptySet(),
         /**
          * A start-chatting payment is out, or paid and waiting for its chat: the fee sheet stays up
          * and cannot be dismissed until the chat is ready, or the payment fails.
@@ -126,11 +138,22 @@ internal class ChatProfileViewModel @Inject constructor(
                     isBlocked = isBlocked,
                     dmExists = dmExists,
                     fee = fee,
-                    paid = person.userId in paidRecipients,
+                    paid = person.userId in paidRecipients || person.userId in heldRecipients,
                     // Opened from a pending free chat: its own composer starts the chat, so the
                     // profile does not offer the paid Start Chatting beside it.
                     allowStartChatting = origin != ProfileOrigin.PendingDm,
                 )
+            }
+
+        /**
+         * What the open fee sheet offers: who the slide pays and how much. Null while the sheet is
+         * down, for anyone but a tip user, and until the fee has loaded.
+         */
+        val paymentOffer: PaymentOffer?
+            get() {
+                if (!paymentSheetVisible) return null
+                val person = participant as? ChatParticipant.TipUser ?: return null
+                return PaymentOffer(recipient = person.userId, fee = fee ?: return null, serial = offerSerial)
             }
 
         val muteChatId: ChatId?
@@ -143,6 +166,13 @@ internal class ChatProfileViewModel @Inject constructor(
             userId = (participant as? ChatParticipant.TipUser)?.userId,
         )
     }
+
+    /**
+     * The fee sheet as it was drawn: the person the slide pays, the fee it showed, and which
+     * opening of the sheet it was. The slide hands this back, so a payment goes only to the offer
+     * the person saw.
+     */
+    data class PaymentOffer(val recipient: ID, val fee: Fiat, val serial: Int)
 
     sealed interface Event {
         /**
@@ -171,7 +201,8 @@ internal class ChatProfileViewModel @Inject constructor(
             val isEncrypted: Boolean,
             val viewerState: ViewerState? = null,
         ) : Event
-        data class FeeLoaded(val fee: Fiat?) : Event
+        /** [recipient]'s start-chatting fee; a fee for anyone else is dropped. */
+        data class FeeLoaded(val fee: Fiat?, val recipient: ID) : Event
         data class TokenUpdated(val token: Token) : Event
 
         /** The pinned button was tapped; what it does is [State.pinnedAction]'s. */
@@ -180,18 +211,26 @@ internal class ChatProfileViewModel @Inject constructor(
         /** A row of the profile menu was tapped; the screen routes it separately. */
         data class MenuActionPicked(val action: ChatProfileAction) : Event
         data object Unblock : Event
-        /** The slide on the fee sheet was confirmed. */
-        data object ConfirmStartChatting : Event
+        /**
+         * The slide on the fee sheet was confirmed for [offer], the one the sheet drew. It pays only
+         * if that is still the offer on screen.
+         */
+        data class ConfirmStartChatting(val offer: PaymentOffer) : Event
         /** The fee for [recipient] is out; nothing may pay it again until the DM shows or it fails. */
         data class PaymentStarted(val recipient: ID) : Event
+        data class HeldRecipientsChanged(val held: Set<ID>) : Event
         /** The payment for [recipient] did not go through, so it may be tried again. */
         data class PaymentFailed(val recipient: ID) : Event
         data object ShowPaymentSheet : Event
         data object DismissPaymentSheet : Event
+        /** The gate cleared for [recipient]: their fee sheet opens, unless the screen moved on. */
+        data class PaymentSheetOffered(val recipient: ID) : Event
 
-        /** The paid chat is ready, or has been given up on: the sheet may go. */
-        data object PaymentFinished : Event
+        /** The chat paid for [recipient] is ready, or has been given up on: their sheet may go. */
+        data class PaymentFinished(val recipient: ID) : Event
+        /** Progress of the payment to [recipient]; it shows only while they are on screen. */
         data class PaymentProgress(
+            val recipient: ID,
             val loading: Boolean = false,
             val success: Boolean = false,
         ) : Event
@@ -337,13 +376,21 @@ internal class ChatProfileViewModel @Inject constructor(
             .map { state -> (state.participant as? ChatParticipant.TipUser)?.takeIf { state.profileSettled } }
             .distinctUntilChanged()
             .flatMapLatest { person ->
-                if (person == null) emptyFlow() else tipPaymentDelegate.startChattingFee(person.profile)
+                if (person == null) {
+                    emptyFlow()
+                } else {
+                    tipPaymentDelegate.startChattingFee(person.profile).map { Event.FeeLoaded(it, person.userId) }
+                }
             }
-            .onEach { dispatchEvent(Event.FeeLoaded(it)) }
+            .onEach { dispatchEvent(it) }
             .launchIn(viewModelScope)
 
         startChattingPayer.observeSelectedToken()
             .onEach { dispatchEvent(Event.TokenUpdated(it)) }
+            .launchIn(viewModelScope)
+
+        startChattingPayer.observeHeld()
+            .onEach { dispatchEvent(Event.HeldRecipientsChanged(it)) }
             .launchIn(viewModelScope)
     }
 
@@ -406,67 +453,83 @@ internal class ChatProfileViewModel @Inject constructor(
 
         eventFlow
             .filterIsInstance<Event.ConfirmStartChatting>()
-            .onEach { confirmStartChatting() }
+            .onEach { confirmStartChatting(it.offer) }
             .launchIn(viewModelScope)
     }
 
-    /** The gate first, then the fee sheet. */
+    private fun isShowing(recipient: ID): Boolean =
+        (stateFlow.value.participant as? ChatParticipant.TipUser)?.userId == recipient
+
+    /**
+     * The gate first, then the fee sheet. The gate can wait on the network, so everything it
+     * leads to is for the person who was tapped, and is dropped if the screen has moved on.
+     */
     private suspend fun startChatting() {
+        val recipient = (stateFlow.value.participant as? ChatParticipant.TipUser)?.userId ?: return
         val mayProceed = startChattingPayer.mayProceed(
-            onAddMoney = { dispatchEvent(Event.PresentDepositOptions) },
+            onAddMoney = { if (isShowing(recipient)) dispatchEvent(Event.PresentDepositOptions) },
             onDiscoverCurrencies = {
-                dispatchEvent(Event.OpenScreen(AppRoute.Token.Discovery, asSheet = true))
+                if (isShowing(recipient)) {
+                    dispatchEvent(Event.OpenScreen(AppRoute.Token.Discovery, asSheet = true))
+                }
             },
         )
         if (!mayProceed) return
-        dispatchEvent(Event.ShowPaymentSheet)
+        dispatchEvent(Event.PaymentSheetOffered(recipient))
     }
 
     /**
      * Pays, then waits for the DM to appear, all off the event collector: the wait can run to
      * [MEMBERS_TIMEOUT], and a collector held that long stalls every other event, including a
-     * second tap that would pay again. The person and chat are read once, up front.
+     * second tap that would pay again. The person and chat are read once, up front, and every
+     * result is tagged with that person, so it cannot land on whoever the screen shows next.
+     *
+     * The slide reaches here through the event flow, so the screen can change between the
+     * gesture and this check: the sheet dismissed or sliding away, another person on the profile,
+     * a new fee. Each of those changes [State.paymentOffer], and nothing suspends between this
+     * check and the pay call taking [offer]'s recipient and fee.
+     *
+     * The payer's hold is claimed here, before anything suspends, and the pay call starts
+     * undispatched, so a profile closed at any point after this still settles the hold.
      */
-    private fun confirmStartChatting() {
+    private fun confirmStartChatting(offer: PaymentOffer) {
         val state = stateFlow.value
-        val person = state.participant as? ChatParticipant.TipUser ?: return
-        val fee = state.fee ?: return
-        if (!state.sendProgress.isIdle || person.userId in state.paidRecipients) return
+        if (state.paymentOffer != offer || state.paymentInProgress) return
+        if (!state.sendProgress.isIdle || offer.recipient in state.paidRecipients) return
+        if (offer.recipient in state.heldRecipients || state.dmExists) return
         val knownChatId = state.dmChatId
 
-        dispatchEvent(Event.PaymentStarted(person.userId))
-        dispatchEvent(Event.PaymentProgress(loading = true))
-        viewModelScope.launch {
+        val recipient = offer.recipient
+        val fee = offer.fee
+        if (!startChattingPayer.claim(recipient)) return
+        dispatchEvent(Event.PaymentStarted(recipient))
+        dispatchEvent(Event.PaymentProgress(recipient, loading = true))
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             startChattingPayer.pay(
-                recipient = person.userId,
+                recipient = recipient,
                 fee = fee,
                 origin = state.origin,
-                onAddMoney = { dispatchEvent(Event.PresentDepositOptions) },
+                onAddMoney = { if (isShowing(recipient)) dispatchEvent(Event.PresentDepositOptions) },
             ).onSuccess { paidChatId ->
-                dispatchEvent(Event.PaymentProgress(success = true))
+                dispatchEvent(Event.PaymentProgress(recipient, success = true))
                 delay(SUCCESS_HOLD)
-                val chatId = paidChatId ?: knownChatId
-                if (chatId == null) {
-                    dispatchEvent(Event.PaymentFinished)
-                    dispatchEvent(Event.DismissPaymentSheet)
-                    return@onSuccess
-                }
-                // The server creates the DM from the payment, so its members arrive a moment
-                // after. The sheet stays up, showing its success, until they do; iOS dismisses after
-                // a second instead, but here the sheet holds until the chat can open. If they never
-                // arrive the sheet goes and the profile stays: the pinned action flips to Open Chat
-                // when they land.
-                val arrived = withTimeoutOrNull(MEMBERS_TIMEOUT) {
-                    chatCoordinator.observeMembers(chatId).first { it.isNotEmpty() }
-                }
-                dispatchEvent(Event.PaymentFinished)
-                dispatchEvent(Event.DismissPaymentSheet)
-                // Not if the screen has moved on to someone else in the meantime.
-                val stillHere = (stateFlow.value.participant as? ChatParticipant.TipUser)?.userId == person.userId
-                if (arrived != null && stillHere) dispatchEvent(Event.OpenChat(chatId))
+                openPaidChat(recipient, paidChatId ?: knownChatId)
             }.onFailure { cause ->
-                dispatchEvent(Event.PaymentFailed(person.userId))
-                dispatchEvent(Event.PaymentProgress())
+                // The transfer went out with no answer, so it may have landed. The person stays
+                // paid for, so nothing here pays them again, and the sheet shows neither success
+                // nor a failure that invites a second send: it stays loading until their DM shows,
+                // which is where the viewer sees whether the cash arrived.
+                if (cause is StartChattingPayer.PaymentUncertain) {
+                    val chatId = cause.chatId ?: knownChatId
+                    // The tip delegate loads the DM only after a transfer it saw complete. Ask
+                    // for it here too, in case the stream doesn't bring it; a failure changes
+                    // nothing, since the wait below still bounds this.
+                    if (chatId != null) launch { runCatching { chatCoordinator.loadMessages(chatId) } }
+                    openPaidChat(recipient, chatId)
+                    return@onFailure
+                }
+                dispatchEvent(Event.PaymentFailed(recipient))
+                dispatchEvent(Event.PaymentProgress(recipient))
                 // A blocked payment has said why already.
                 if (cause !is StartChattingPayer.PaymentBlocked) {
                     BottomBarManager.showError(
@@ -476,6 +539,25 @@ internal class ChatProfileViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * The server creates the DM from the payment, so its members arrive a moment after. The sheet
+     * stays up until they do; iOS dismisses after a second instead, but here the sheet holds until
+     * the chat can open. If they never arrive the sheet goes and the profile stays: the pinned
+     * action flips to Open Chat when they land.
+     */
+    private suspend fun openPaidChat(recipient: ID, chatId: ChatId?) {
+        if (chatId == null) {
+            dispatchEvent(Event.PaymentFinished(recipient))
+            return
+        }
+        val arrived = withTimeoutOrNull(MEMBERS_TIMEOUT) {
+            chatCoordinator.observeMembers(chatId).first { it.isNotEmpty() }
+        }
+        dispatchEvent(Event.PaymentFinished(recipient))
+        // Not if the screen has moved on to someone else in the meantime.
+        if (arrived != null && isShowing(recipient)) dispatchEvent(Event.OpenChat(chatId))
     }
 
     companion object {
@@ -507,32 +589,49 @@ internal class ChatProfileViewModel @Inject constructor(
                         viewerState = event.viewerState,
                     )
                 }
-                is Event.FeeLoaded -> { state -> state.copy(fee = event.fee) }
+                is Event.FeeLoaded -> { state ->
+                    if (state.shows(event.recipient)) state.copy(fee = event.fee) else state
+                }
                 is Event.TokenUpdated -> { state -> state.copy(token = event.token) }
+                is Event.HeldRecipientsChanged -> { state -> state.copy(heldRecipients = event.held) }
                 is Event.PaymentStarted -> { state ->
                     state.copy(
                         paidRecipients = state.paidRecipients.toMutableSet().apply { add(event.recipient) },
                         paymentInProgress = true,
                     )
                 }
+                // Whoever is on screen, the failed person may be paid again; only their own
+                // payment's lock is released.
                 is Event.PaymentFailed -> { state ->
                     state.copy(
                         paidRecipients = state.paidRecipients.toMutableSet().apply { remove(event.recipient) },
-                        paymentInProgress = false,
+                        paymentInProgress = if (state.shows(event.recipient)) false else state.paymentInProgress,
                     )
                 }
                 Event.ShowPaymentSheet -> { state ->
                     if (state.paymentInProgress) state
-                    else state.copy(paymentSheetVisible = true, sendProgress = LoadingSuccessState())
+                    else state.withSheetOpened()
+                }
+                is Event.PaymentSheetOffered -> { state ->
+                    if (state.paymentInProgress || !state.shows(event.recipient)) state
+                    else state.withSheetOpened()
                 }
                 // Not while a payment is out: the sheet is the only place its progress shows.
                 Event.DismissPaymentSheet -> { state ->
                     if (state.paymentInProgress) state
                     else state.copy(paymentSheetVisible = false, sendProgress = LoadingSuccessState())
                 }
-                Event.PaymentFinished -> { state -> state.copy(paymentInProgress = false) }
+                is Event.PaymentFinished -> { state ->
+                    if (!state.shows(event.recipient)) state
+                    else state.copy(
+                        paymentInProgress = false,
+                        paymentSheetVisible = false,
+                        sendProgress = LoadingSuccessState(),
+                    )
+                }
                 is Event.PaymentProgress -> { state ->
-                    state.copy(sendProgress = LoadingSuccessState(event.loading, event.success))
+                    if (!state.shows(event.recipient)) state
+                    else state.copy(sendProgress = LoadingSuccessState(event.loading, event.success))
                 }
                 is Event.BlockProcessing -> { state ->
                     val current = state.processingState
@@ -549,7 +648,7 @@ internal class ChatProfileViewModel @Inject constructor(
                 Event.PinnedActionTapped,
                 is Event.MenuActionPicked,
                 Event.Unblock,
-                Event.ConfirmStartChatting,
+                is Event.ConfirmStartChatting,
                 Event.PresentDepositOptions,
                 is Event.OpenChat,
                 is Event.OpenScreen -> { state -> state }
@@ -557,6 +656,16 @@ internal class ChatProfileViewModel @Inject constructor(
         }
     }
 }
+
+/** A sheet already up keeps its opening; one coming up is a new offer. */
+private fun ChatProfileViewModel.State.withSheetOpened(): ChatProfileViewModel.State = copy(
+    paymentSheetVisible = true,
+    offerSerial = if (paymentSheetVisible) offerSerial else offerSerial + 1,
+    sendProgress = LoadingSuccessState(),
+)
+
+private fun ChatProfileViewModel.State.shows(recipient: ID): Boolean =
+    (participant as? ChatParticipant.TipUser)?.userId == recipient
 
 /**
  * Another person resets everything that was the last one's; the same person again keeps what is
@@ -583,9 +692,11 @@ private fun ChatProfileViewModel.State.withParticipantSet(
         selfId = selfId,
         isFullProfileLoaded = event.isFullProfile,
         profileSettled = event.isFullProfile,
-        // Not per person: the selected token, and who has been paid.
+        // Not per person: the selected token, and who has been paid or is held.
         token = token,
         paidRecipients = paidRecipients,
+        heldRecipients = heldRecipients,
+        offerSerial = offerSerial,
     )
 }
 

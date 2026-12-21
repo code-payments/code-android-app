@@ -60,4 +60,18 @@ data class PendingMediaEntity(
 
     @ColumnInfo(name = "created_at")
     val createdAt: Long,
+
+    /**
+     * Set for a pending DM's first photo: the account that sent it, the one person it is for, and
+     * the private group whose roster had to list both (null when the DM already existed). A retry,
+     * a restart or a resume checks these again before it uploads or posts. Null for any other photo.
+     */
+    @ColumnInfo(name = "dm_owner_hex")
+    val dmOwnerHex: String? = null,
+
+    @ColumnInfo(name = "dm_recipient_hex")
+    val dmRecipientHex: String? = null,
+
+    @ColumnInfo(name = "dm_roster_proof_hex")
+    val dmRosterProofHex: String? = null,
 )

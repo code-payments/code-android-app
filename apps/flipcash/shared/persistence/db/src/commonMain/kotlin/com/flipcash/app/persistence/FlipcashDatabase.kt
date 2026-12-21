@@ -161,8 +161,9 @@ import kotlin.jvm.Synchronized
         // The chat_history_gap table, an AutoMigration so the upgrade keeps the stored transcript
         // the gap describes.
         AutoMigration(from = 54, to = 55), // chat_history_gap table
+        AutoMigration(from = 55, to = 56), // pending_media first-DM binding columns (nullable)
     ],
-    version = 55,
+    version = 56,
 )
 @TypeConverters(TokenTypeConverters::class, ChatTypeConverters::class)
 @ConstructedBy(FlipcashDatabaseConstructor::class)

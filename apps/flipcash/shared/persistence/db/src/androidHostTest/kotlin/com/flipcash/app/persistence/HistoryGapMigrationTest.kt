@@ -81,7 +81,7 @@ class HistoryGapMigrationTest {
                 .build()
             val db = room.openHelper.writableDatabase
 
-            assertEquals(55, db.version)
+            assertEquals(56, db.version)
             assertEquals(40L, db.long("SELECT COUNT(*) FROM chat_messages WHERE chat_id_hex = 'aa'"))
             assertEquals(40L, db.long("SELECT latest_event_sequence FROM chat_metadata WHERE chat_id_hex = 'aa'"))
             assertEquals(0L, db.long("SELECT COUNT(*) FROM chat_history_gap"))

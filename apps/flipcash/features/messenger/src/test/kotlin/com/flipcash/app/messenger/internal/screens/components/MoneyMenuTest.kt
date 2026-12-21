@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
@@ -43,6 +44,7 @@ import com.flipcash.app.messenger.internal.chatNothingOnTop
 import com.flipcash.app.theme.FlipcashTheme
 import com.flipcash.services.models.chat.ChatId
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.accentRoles
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +53,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -76,10 +79,16 @@ class MoneyMenuTest {
         typing: Boolean = false,
         rtl: Boolean = false,
         fontScale: Float = 1f,
+        drawCashUnderlay: Boolean = false,
     ) {
         compose.setContent {
             FlipcashTheme(darkTheme = dark) {
                 Box(Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
+                    if (drawCashUnderlay) {
+                        // Match the fill under the circular clip so antialiasing can't mimic a border.
+                        val fill = CodeTheme.accentRoles.container
+                        Box(Modifier.fillMaxSize().drawBehind { drawRect(fill, button.topLeft, button.size) })
+                    }
                     if (typing) {
                         val focus = remember { FocusRequester() }
                         BasicTextField("", {}, Modifier.focusRequester(focus).testTag("input"))
@@ -130,9 +139,24 @@ class MoneyMenuTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun darkBorderAppearsOnTheMenuButNotTheCashButton() {
+    fun collapsedDarkCashButtonHasACircularFill() {
         compose.mainClock.autoAdvance = false
         show(dark = true)
+        assertEquals(button, panel)
+
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val left = button.left.toInt()
+        val y = button.top.toInt() + 4
+        val background = pixels[left - 4, y]
+        assertNotEquals(background, pixels[button.center.x.toInt(), y])
+        assertEquals(background, pixels[left + 4, y])
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun darkBorderAppearsOnTheMenuButNotTheCashButton() {
+        compose.mainClock.autoAdvance = false
+        show(dark = true, drawCashUnderlay = true)
         fun edgeContrast(): Float {
             val bounds = panel
             val pixels = compose.onRoot().captureToImage().toPixelMap()

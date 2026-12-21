@@ -7,17 +7,21 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.chat.ChatParticipant
@@ -25,7 +29,10 @@ import com.flipcash.app.messenger.internal.request.PendingDmStart
 import com.flipcash.app.messenger.internal.screens.components.ChatTopBar
 import com.flipcash.app.messenger.internal.screens.components.PENDING_DM_NOT_DELIVERED_TAG
 import com.flipcash.app.messenger.internal.screens.components.PendingDmNotDelivered
+import com.flipcash.app.messenger.internal.screens.components.SendCashButtonTag
+import com.flipcash.app.messenger.internal.screens.components.UserControlBottomBar
 import com.flipcash.app.theme.FlipcashPreview
+import com.flipcash.app.theme.FlipcashThemeWrapper
 import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.BlobId
 import com.flipcash.services.models.chat.BlobMetadata
@@ -36,8 +43,10 @@ import com.flipcash.services.models.chat.MediaItemRendition
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.shared.chat.models.ChatAction
 import com.getcode.navigation.core.CodeNavigator
+import dev.chrisbanes.haze.HazeState
 import io.mockk.mockk
 import io.mockk.verify
+import kotlin.test.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -124,6 +133,23 @@ class PendingDmTopBarTest {
                     dispatch = {},
                 )
             }
+        }
+    }
+
+    @Test
+    fun `Pay Another Way disables attachments and cash but keeps its draft editable`() {
+        composeRule.setContent {
+            FlipcashThemeWrapper().Wrap {
+                UserControlBottomBar(pending, remember { HazeState() }, onAction = {}, dispatch = {})
+            }
+        }
+
+        composeRule.onNodeWithTag("chat_attach_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag(SendCashButtonTag).assertIsNotEnabled()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("Can we meet tomorrow?")
+        composeRule.runOnIdle {
+            assertEquals("Can we meet tomorrow?", pending.chatInputState.text.toString())
+            assertFalse(assertNotNull(pending.pending).takesFirstContent)
         }
     }
 

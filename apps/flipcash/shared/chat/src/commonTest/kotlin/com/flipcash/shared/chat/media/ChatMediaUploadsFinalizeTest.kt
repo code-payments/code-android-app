@@ -58,7 +58,7 @@ class ChatMediaUploadsFinalizeTest {
                 encrypted = EncryptedConstraints(1_000_000, null),
             )
         )
-        coEvery { storeChatMediaUnfinalized(any(), any(), any(), any()) } returns Result.success(blobId)
+        coEvery { storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } returns Result.success(blobId)
         coEvery { awaitChatMediaReady(blobId) } coAnswers { outcome.await() }
     }
 

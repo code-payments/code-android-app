@@ -84,9 +84,9 @@ class ChatMediaUploadsTest {
     )
 
     private fun stores(block: suspend (onAttempt: (() -> Unit)?, onProgress: ((Long, Long) -> Unit)?) -> Result<BlobId>) {
-        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             @Suppress("UNCHECKED_CAST")
-            block(arg(2) as (() -> Unit)?, arg(3) as ((Long, Long) -> Unit)?)
+            block(arg(3) as (() -> Unit)?, arg(4) as ((Long, Long) -> Unit)?)
         }
     }
 
@@ -141,7 +141,104 @@ class ChatMediaUploadsTest {
         runCurrent()
 
         coVerify(exactly = 0) { encoder.encode(any(), any()) }
-        assertEquals(ChatMediaUploadState.Preparing(null, null), uploads.state(id).first())
+        // Failed and retryable, not preparing forever: the screen that would remove it may be gone.
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.state(id).first()).retryable)
+    }
+
+    @Test
+    fun `a retry reads a shot whose write was never confirmed`() = runTest {
+        stores { _, _ -> Result.success(blobId) }
+        val ready = CompletableDeferred<Boolean>()
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri, ready)
+        // The chat screen went away before the camera reported, as onCleared does.
+        ready.complete(false)
+        runCurrent()
+        assertIs<ChatMediaUploadState.Failed>(uploads.state(id).first())
+
+        uploads.retry(id)
+        runCurrent()
+
+        coVerify(exactly = 1) { encoder.encode(any(), any()) }
+        assertIs<ChatMediaUploadState.Uploaded>(uploads.state(id).first())
+    }
+
+    @Test
+    fun `the source is released only after encoding, even with no screen watching`() = runTest {
+        stores { _, _ -> Result.success(blobId) }
+        val ready = CompletableDeferred<Boolean>()
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri, ready)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+        assertEquals(0, released)
+
+        ready.complete(true)
+        runCurrent()
+
+        assertEquals(1, released)
+        assertIs<ChatMediaUploadState.Uploaded>(uploads.state(id).first())
+    }
+
+    @Test
+    fun `a chip that failed before encoding keeps its source until it is removed`() = runTest {
+        coEvery { encoder.encode(any(), any()) } returns Result.failure(IllegalStateException("decode"))
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+        assertIs<ChatMediaUploadState.Failed>(uploads.state(id).first())
+        assertEquals(0, released)
+
+        uploads.remove(id)
+        runCurrent()
+
+        assertEquals(1, released)
+    }
+
+    @Test
+    fun `the source is kept while it is being encoded`() = runTest {
+        coEvery { encoder.encode(any(), any()) } coAnswers { awaitCancellation() }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+
+        assertEquals(ChatMediaUploadState.Preparing(4000, 3000), uploads.state(id).first())
+        assertEquals(0, released)
+    }
+
+    @Test
+    fun `the source is released once encoded, even if the store fails before any byte goes up`() = runTest {
+        stores { _, _ -> Result.failure(IOException("offline")) }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.state(id).first()).retryable)
+        assertEquals(1, released)
+        // The retry reads the encoded copy, not the source.
+        uploads.retry(id)
+        runCurrent()
+        coVerify(exactly = 1) { encoder.encode(any(), any()) }
+    }
+
+    @Test
+    fun `the source is released once encoded while the store waits to start`() = runTest {
+        stores { _, _ -> awaitCancellation() }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        var released = 0
+        uploads.afterEncoded(id) { released++ }
+        runCurrent()
+
+        assertIs<ChatMediaUploadState.Preparing>(uploads.state(id).first())
+        assertEquals(1, released)
     }
 
     private fun TestScope.launchCollect(uploads: ChatMediaUploads, id: String, into: MutableList<ChatMediaUploadState>) =
@@ -249,7 +346,7 @@ class ChatMediaUploadsTest {
         val id = uploads.stage(chatId, uri)
         runCurrent()
         assertFalse(assertIs<ChatMediaUploadState.Failed>(uploads.current(id)).retryable)
-        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -266,7 +363,7 @@ class ChatMediaUploadsTest {
         runCurrent()
 
         assertIs<ChatMediaUploadState.Uploaded>(uploads.current(id))
-        coVerify(exactly = 1) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) { encoder.encode(any(), any()) }
     }
 
@@ -288,7 +385,7 @@ class ChatMediaUploadsTest {
         sealer = BlobSealer(chatId) { _, plain -> plain + 0 }
         var sealing: com.flipcash.app.blob.ChatMediaSealing? = null
         stores { _, _ -> Result.success(blobId) }
-        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any()) } coAnswers {
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
             sealing = secondArg()
             Result.success(blobId)
         }
@@ -299,6 +396,77 @@ class ChatMediaUploadsTest {
         val photo = assertIs<ChatMediaUploadState.Uploaded>(uploads.current(id)).photo
         assertEquals(chatId, photo.sealedFor)
         assertEquals("HASH", photo.blurhash)
+    }
+
+    @Test
+    fun `a chip that must be sealed uploads nothing while the chat has no sealer`() = runTest {
+        stores { _, _ -> Result.success(blobId) }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri, requireSealing = true)
+        runCurrent()
+
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current(id)).retryable)
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { encoder.encode(any(), any()) }
+
+        sealer = BlobSealer(chatId) { _, plain -> plain + 0 }
+        uploads.retry(id)
+        runCurrent()
+
+        assertEquals(chatId, assertIs<ChatMediaUploadState.Uploaded>(uploads.current(id)).photo.sealedFor)
+    }
+
+    @Test
+    fun `a chip that was sealed is not retried plain after the chat stops sealing`() = runTest {
+        sealer = BlobSealer(chatId) { _, plain -> plain + 0 }
+        val sealings = ArrayList<com.flipcash.app.blob.ChatMediaSealing?>()
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
+            sealings += secondArg<com.flipcash.app.blob.ChatMediaSealing?>()
+            Result.failure(IOException("offline"))
+        }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        runCurrent()
+        assertIs<ChatMediaUploadState.Failed>(uploads.current(id))
+
+        sealer = null
+        uploads.retry(id)
+        runCurrent()
+
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current(id)).retryable)
+        assertTrue(sealings.isNotEmpty())
+        assertTrue(sealings.all { it != null })
+    }
+
+    @Test
+    fun `a restored chip that must be sealed is not retried plain`() = runTest {
+        stores { _, _ -> Result.success(blobId) }
+        File(root, "pending-media").mkdirs()
+        File(root, "pending-media/old.jpg").writeBytes(jpeg)
+        val uploads = uploads()
+        uploads.restore("old", chatId, "old.jpg", 100, 50, null, stored = null, requireSealing = true)
+
+        uploads.retry("old")
+        runCurrent()
+
+        assertTrue(assertIs<ChatMediaUploadState.Failed>(uploads.current("old")).retryable)
+        coVerify(exactly = 0) { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a chip in a plain chat still uploads plain`() = runTest {
+        var sealed: Boolean? = null
+        coEvery { blobs.storeChatMediaUnfinalized(any(), any(), any(), any(), any()) } coAnswers {
+            sealed = secondArg<com.flipcash.app.blob.ChatMediaSealing?>() != null
+            Result.success(blobId)
+        }
+        val uploads = uploads()
+        val id = uploads.stage(chatId, uri)
+        runCurrent()
+
+        assertEquals(false, sealed)
+        assertNull(assertIs<ChatMediaUploadState.Uploaded>(uploads.current(id)).photo.sealedFor)
+        assertFalse(uploads.mustSeal(id))
     }
 
     @Test

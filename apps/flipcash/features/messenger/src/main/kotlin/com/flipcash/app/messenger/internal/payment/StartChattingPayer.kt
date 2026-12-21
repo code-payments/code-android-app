@@ -28,6 +28,7 @@ import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Token
 import com.getcode.util.resources.ResourceHelper
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 
@@ -101,6 +103,17 @@ internal interface StartChattingPayer {
     fun onRampIsOffChanges(): Flow<Boolean>
 
     /**
+     * Holds [recipient] for the signed-in account so that no profile, this one or one opened
+     * later, pays them again while this payment is out or may have landed. Call it before
+     * anything awaits; [pay] then uses the hold. False when they are already held or no one is
+     * signed in, and the caller pays nothing.
+     */
+    fun claim(recipient: ID): Boolean
+
+    /** The recipients the signed-in account holds a start-chat payment to, from any profile. */
+    fun observeHeld(): Flow<Set<ID>>
+
+    /**
      * Pays [fee] to [recipient] from the selected token, the payment that opens the DM with them.
      *
      * [origin] is the profile the payment was made from, and decides what the payment is: a tip
@@ -109,7 +122,11 @@ internal interface StartChattingPayer {
      * the DM's first bubble reads as on both ends.
      *
      * A failure that is a [PaymentBlocked] has already told the user why (balance, limit, stale
-     * rates); any other failure has not, and is the caller's to present.
+     * rates). A [PaymentUncertain] may have paid, so it is not a failure to report or retry. Any
+     * other failure moved no money and has not been presented; it is the caller's to present.
+     *
+     * The hold from [claim] (taken here if the caller made none) goes when no transfer was sent or
+     * the server refused it. Otherwise it stays until the DM shows, even if the caller is gone.
      */
     suspend fun pay(
         recipient: ID,
@@ -120,7 +137,28 @@ internal interface StartChattingPayer {
 
     /** A payment that was stopped by a check, after the user was told. Not worth a second message. */
     class PaymentBlocked : Exception()
+
+    /**
+     * The transfer was sent and no definite answer came back, so it may have landed. [chatId] is
+     * the DM it would have opened, when known; that DM is what shows whether the money arrived.
+     * Nothing has been shown to the user.
+     */
+    class PaymentUncertain(val chatId: ChatId?, cause: Throwable) : Exception(cause)
 }
+
+/**
+ * True when the server answered a submitted transfer with a definite refusal, so no money moved.
+ * Timeouts, stream errors and unknown failures carry no answer and stay false, as does "intent
+ * already exists", which says an earlier submit of the same intent was accepted.
+ */
+internal val Throwable.refusedByServer: Boolean
+    get() = when (this) {
+        is SubmitIntentError.Denied,
+        is SubmitIntentError.InvalidIntent,
+        is SubmitIntentError.Signature -> true
+        is SubmitIntentError.StaleState -> !isIntentAlreadyExists
+        else -> false
+    }
 
 internal class DefaultStartChattingPayer @Inject constructor(
     private val tokenCoordinator: TokenCoordinator,
@@ -192,14 +230,63 @@ internal class DefaultStartChattingPayer @Inject constructor(
         return purchaseMethodController.presentDepositOptions()
     }
 
+    /** This payer's own claims, waiting for [pay]. */
+    private val claims = ConcurrentHashMap<ID, TipPaymentDelegate.StartChatHold>()
+
+    override fun claim(recipient: ID): Boolean {
+        val owner = userManager.accountId ?: return false
+        val hold = TipPaymentDelegate.StartChatHold(owner = owner, recipient = recipient)
+        if (!tipPaymentDelegate.claimStartChat(hold)) return false
+        claims[recipient] = hold
+        return true
+    }
+
+    override fun observeHeld(): Flow<Set<ID>> = tipPaymentDelegate.startChatHolds(userManager.accountId)
+
     override suspend fun pay(
         recipient: ID,
         fee: Fiat,
         origin: ProfileOrigin,
         onAddMoney: () -> Unit,
     ): Result<ChatId?> {
+        // Nothing suspends before the try, so a caller cancelled from here on still settles it.
+        val hold = claims.remove(recipient)
+            ?: claims.takeIf { claim(recipient) }?.remove(recipient)
+            ?: return Result.failure(IllegalStateException("a payment to this recipient is already out"))
+        var entered = false
+        var result: Result<ChatId?>? = null
+        try {
+            return payHeld(hold, fee, origin, onAddMoney, onTransferStart = { entered = true })
+                .also { result = it }
+        } finally {
+            val cause = result?.exceptionOrNull()
+            when {
+                // Stopped by a check, or failed or cancelled before a transfer was sent.
+                !entered -> tipPaymentDelegate.releaseStartChat(hold)
+                // After the transfer, any failure but an uncertain one is the server's refusal.
+                cause != null && cause !is StartChattingPayer.PaymentUncertain ->
+                    tipPaymentDelegate.releaseStartChat(hold)
+                // Paid, no answer, or cancelled mid-transfer: it may have landed. Settled on the
+                // hold's own DM, whoever is signed in by now.
+                else -> tipPaymentDelegate.settleStartChatOnDm(hold)
+            }
+        }
+    }
+
+    private suspend fun payHeld(
+        hold: TipPaymentDelegate.StartChatHold,
+        fee: Fiat,
+        origin: ProfileOrigin,
+        onAddMoney: () -> Unit,
+        onTransferStart: () -> Unit,
+    ): Result<ChatId?> {
+        val recipient = hold.recipient
+        val stillOwner = { userManager.accountId == hold.owner }
+        if (!stillOwner()) return Result.failure(IllegalStateException("the account changed"))
         val owner = userManager.accountCluster
             ?: return Result.failure(IllegalStateException("no account"))
+        // The DM this payment opens, fixed to the account that claimed it.
+        val dm = tipPaymentDelegate.startChatDm(hold)
         val token = observeSelectedToken().first()
         val rate = exchange.preferredRate
         val balance = tokenCoordinator.balanceForToken(token)
@@ -233,8 +320,19 @@ internal class DefaultStartChattingPayer @Inject constructor(
             )
             return Result.failure(StartChattingPayer.PaymentBlocked())
         }
+        // A USDF price can come back without its proof, which the transfer refuses. Stopped here,
+        // like any other price that can't be used, so nothing counts as sent and the hold goes.
+        if (verifiedFiat.verifiedState == null) {
+            BottomBarManager.showAlert(
+                title = resources.getString(R.string.error_title_staleRates),
+                message = resources.getString(R.string.error_description_staleRates),
+            )
+            return Result.failure(StartChattingPayer.PaymentBlocked())
+        }
 
         val action = if (origin == ProfileOrigin.Scan) TipAction.TIP else TipAction.SEND
+        // True only once the transfer is about to be sent; until then a failure moved no money.
+        var entered = false
         val result = tipPaymentDelegate.send(
             userId = recipient,
             verifiedFiat = verifiedFiat,
@@ -244,6 +342,14 @@ internal class DefaultStartChattingPayer @Inject constructor(
             // CHAT on an opening payment is unconfirmed.
             origin = TipOrigin.TIPCARD,
             action = action,
+            // A switch before the id is derived would bind the payment to the new account's DM.
+            expectedChatId = dm,
+            // The recipient lookup is a network wait: an account switch during it stops the transfer.
+            beforeTransfer = { stillOwner() },
+            onTransferStart = {
+                entered = true
+                onTransferStart()
+            },
         )
         val sentAmount = verifiedFiat.localFiat.analytics
         val sent = { state: AnalyticsState, amount: Amount, error: String? ->
@@ -286,6 +392,15 @@ internal class DefaultStartChattingPayer @Inject constructor(
                     )
                 )
             }
+        }
+        val cause = result.exceptionOrNull()
+        if (cause != null && entered && !cause.refusedByServer) {
+            return Result.failure(
+                StartChattingPayer.PaymentUncertain(
+                    chatId = dm,
+                    cause = cause,
+                )
+            )
         }
         return result
     }

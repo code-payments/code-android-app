@@ -115,7 +115,7 @@ internal fun PersonProfileScreen(
 
     StartChattingSheet(
         state = state,
-        onConfirm = { viewModel.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting) },
+        onConfirm = { offer -> viewModel.dispatchEvent(ChatProfileViewModel.Event.ConfirmStartChatting(offer)) },
         onDismiss = { viewModel.dispatchEvent(ChatProfileViewModel.Event.DismissPaymentSheet) },
     )
 
