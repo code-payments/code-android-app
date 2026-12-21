@@ -7,14 +7,17 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
@@ -28,7 +31,7 @@ import org.junit.Test
 
 /**
  * The `chat-send-retry` scenario against the real app: a throwaway login, the real onboarding
- * screens, the Money tab at `$25`, then a group chat where the first send fails and the retry
+ * screens, the Money tab at `$25.00`, then a group chat where the first send fails and the retry
  * delivers. The scripted server answers every RPC; see [ScriptedMode].
  *
  * The launch intent carries only [ScriptedLogin.TRIGGER]. Android logs launch intents, so the
@@ -55,6 +58,9 @@ class ScriptedChatSmokeTest {
     val compose = createEmptyComposeRule()
 
     private var activity: Activity? = null
+
+    /** Set once the tab bar is up: no screen after it shows a secret, so a failure may capture it. */
+    private var pastOnboarding = false
 
     /** Every distinct state the walk saw, in order; `unknown` is a screen with no probe. */
     private val screensSeen = mutableListOf<String>()
@@ -87,10 +93,16 @@ class ScriptedChatSmokeTest {
         assertNotNull("the scripted login trigger did not fire", ScriptedLogin.keyOccurrences(""))
 
         walkOnboarding()
+        pastOnboarding = true
 
         // Money shows the static, polled balance.
         click(tag = "nav_wallet", what = "Money tab")
-        await("Money balance \$25") { hasText("\$25") }
+        // The header draws the figure one character per text node, so join them before comparing.
+        await("Money balance") { hasTag("money_balance") }
+        if (!waitFor(STEP_TIMEOUT_MS) { balanceShown() == BALANCE }) {
+            saveScreenshot("step-failed.png")
+            throw AssertionError("Money balance shows '${balanceShown()}', expected $BALANCE")
+        }
 
         // The group chat: the peer's message, then a failed send and its retry.
         click(tag = "nav_chats", what = "Groups tab")
@@ -98,11 +110,17 @@ class ScriptedChatSmokeTest {
         clickText("Scripted Group", "Scripted Group row")
         await("peer message") { hasText("Welcome") }
 
-        compose.onNodeWithTag("chat_message_input").performTextInput("Scripted hello")
+        // The tag sits on the composer's container; the editable field is a node inside it.
+        compose.onNode(
+            hasSetTextAction() and hasAnyAncestor(hasTestTag("chat_message_input")),
+            useUnmergedTree = true,
+        ).performTextInput("Scripted hello")
         click(tag = "chat_send_icon", what = "send")
         await("failed receipt") { hasText("Not Delivered. Tap to retry") }
 
-        clickText("Not Delivered. Tap to retry", "retry")
+        // The receipt opens the "Message Not Sent" sheet; its Retry button resends.
+        clickText("Not Delivered. Tap to retry", "failed receipt")
+        clickText("Retry", "sheet Retry")
         await("delivered receipt") { hasText("Delivered") }
     }
 
@@ -173,8 +191,10 @@ class ScriptedChatSmokeTest {
         compose.onAllNodesWithText(text, substring = false)
             .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
+    /** Unmerged, because a tag on an icon inside a clickable is merged away (`chat_send_icon`). */
     private fun hasTag(tag: String): Boolean =
-        compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        compose.onAllNodesWithTag(tag, useUnmergedTree = true)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
     /** True once [probe] holds, false on timeout. `waitUntil` advances the Compose clock. */
     private fun waitFor(timeoutMs: Long, probe: () -> Boolean): Boolean =
@@ -186,12 +206,26 @@ class ScriptedChatSmokeTest {
         }
 
     private fun await(what: String, timeoutMs: Long = STEP_TIMEOUT_MS, probe: () -> Boolean) {
-        if (!waitFor(timeoutMs, probe)) throw AssertionError("timed out waiting for $what")
+        if (waitFor(timeoutMs, probe)) return
+        if (pastOnboarding) saveScreenshot("step-failed.png")
+        throw AssertionError("timed out waiting for $what")
+    }
+
+    private fun balanceShown(): String = textsUnder("money_balance").joinToString("")
+
+    /** Every text at or under the nodes tagged [tag], in tree order. */
+    private fun textsUnder(tag: String): List<String> {
+        fun texts(node: SemanticsNode): List<String> =
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+                node.children.flatMap(::texts)
+        return compose.onAllNodesWithTag(tag, useUnmergedTree = true)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false)
+            .flatMap(::texts)
     }
 
     private fun click(tag: String, what: String) {
         await(what) { hasTag(tag) }
-        compose.onNode(hasTestTag(tag)).performClick()
+        compose.onNode(hasTestTag(tag), useUnmergedTree = true).performClick()
     }
 
     private fun clickText(text: String, what: String) {
@@ -229,6 +263,7 @@ class ScriptedChatSmokeTest {
         const val SKIP_ACCESS_KEY = "Wrote the 12 Words Down Instead?"
         const val ALERT_TITLE = "Are You Sure?"
         const val NAME_TITLE = "What's your name?"
+        const val BALANCE = "\$25.00"
         const val STEP_TIMEOUT_MS = 30_000L
         const val ONBOARDING_TIMEOUT_MS = 90_000L
 
