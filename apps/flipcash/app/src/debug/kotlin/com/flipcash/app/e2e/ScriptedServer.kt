@@ -62,7 +62,7 @@ class ScriptedServer(
     }
 
     private fun handle(method: String, out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
-        val entry = armed.scenario.rpc[method]
+        val entry = armed.scenario.calls[method]
         if (entry == null || entry.reply == "hold") {
             // Nothing to wait for: an unlisted, allowlisted or held method is decided from its name.
             finish(method, armed.responder.respond(method, ByteArray(0)), out)

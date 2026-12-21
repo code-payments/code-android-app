@@ -19,6 +19,7 @@ data class ScriptedScenario(
     val chat: Chat,
     val rpc: Map<String, Entry>,
     val hold: List<String>,
+    val platforms: Map<String, Platform> = emptyMap(),
 ) {
     @Serializable
     data class Account(val userId: String, val displayName: String)
@@ -50,14 +51,28 @@ data class ScriptedScenario(
         val optional: Boolean = false,
     )
 
+    /** What one app adds to the shared `rpc`: methods only it calls, and shared methods it may skip. */
+    @Serializable
+    data class Platform(
+        val rpc: Map<String, Entry> = emptyMap(),
+        val optional: List<String> = emptyList(),
+    )
+
+    /** The methods this app scripts: the shared `rpc` plus the `android` platform's own. */
+    val calls: Map<String, Entry> get() = rpc + (platforms[PLATFORM]?.rpc ?: emptyMap())
+
     val userIdBytes: ByteArray get() = account.userId.hexBytes()
     val chatIdBytes: ByteArray get() = chat.id.hexBytes()
 
     /** Every reply name the responder can answer. */
     companion object {
+        /** The key of this app's object under `platforms`. */
+        const val PLATFORM = "android"
+
         val replies = setOf(
             "unauthenticatedFlags", "login", "profile", "openAccountsOnly", "balance", "usdfMint",
             "hold", "groupFeed", "emptyFeed", "chat", "messages", "unchanged", "echo",
+            "registeredUserFlags",
         )
 
         private val json = Json { ignoreUnknownKeys = false }
@@ -76,7 +91,22 @@ data class ScriptedScenario(
 
     private fun validate() {
         if (schema != 1) throw ScriptedViolation("scenario schema $schema is not supported")
-        rpc.forEach { (method, entry) ->
+        platforms.forEach { (name, platform) ->
+            if (name != PLATFORM && name != "ios") throw ScriptedViolation("platforms names unknown platform $name")
+            platform.rpc.forEach { (method, entry) ->
+                if (method in rpc) throw ScriptedViolation("platforms.$name repeats the shared method $method")
+                if (entry.optional || entry.reply == "hold") throw ScriptedViolation("platforms.$name.$method cannot be optional or held")
+            }
+            platform.optional.forEach { method ->
+                if (rpc[method] == null || rpc[method]?.reply == "hold" || rpc[method]?.optional == true) {
+                    throw ScriptedViolation("platforms.$name.optional names $method, which is not a required shared method")
+                }
+            }
+            if (platform.optional.toSet().size != platform.optional.size) {
+                throw ScriptedViolation("platforms.$name.optional lists a method twice")
+            }
+        }
+        calls.forEach { (method, entry) ->
             if (entry.reply !in replies) throw ScriptedViolation("$method names reply ${entry.reply}, which this app cannot serve")
             entry.script?.forEach { step ->
                 if (step != "ok" && statusOf(step) == null) throw ScriptedViolation("$method scripts unknown status $step")

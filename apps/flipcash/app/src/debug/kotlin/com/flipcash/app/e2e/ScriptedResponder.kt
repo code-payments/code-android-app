@@ -78,12 +78,12 @@ class ScriptedResponder(
         if (allowlist.scenario != scenario.id) {
             throw ScriptedViolation("allowlist is for ${allowlist.scenario}, not ${scenario.id}")
         }
-        val overlap = allowlisted.intersect(scenario.rpc.keys)
+        val overlap = allowlisted.intersect(scenario.calls.keys)
         if (overlap.isNotEmpty()) throw ScriptedViolation("allowlist repeats scripted methods: $overlap")
     }
 
     /** Whether the server answers [method] itself. A call to any other method is unlisted. */
-    fun isRegistered(method: String): Boolean = method in scenario.rpc || method in allowlisted
+    fun isRegistered(method: String): Boolean = method in scenario.calls || method in allowlisted
 
     /**
      * Answers the next call of [method], counting from 1 across the run.
@@ -91,7 +91,7 @@ class ScriptedResponder(
      * @param request the client's first message, serialized.
      */
     fun respond(method: String, request: ByteArray): ScriptedReply {
-        val entry = scenario.rpc[method]
+        val entry = scenario.calls[method]
         if (entry == null) {
             return when {
                 method in allowlisted -> ScriptedReply.Unimplemented
@@ -174,6 +174,15 @@ class ScriptedResponder(
                 .build().toByteArray()
         }
 
+        // Android's login stays on the landing screen until the account reads as registered.
+        "registeredUserFlags" -> {
+            FlipcashAccountService.GetUserFlagsRequest.parseFrom(request)
+            FlipcashAccountService.GetUserFlagsResponse.newBuilder()
+                .setResult(FlipcashAccountService.GetUserFlagsResponse.Result.OK)
+                .setUserFlags(FlipcashAccountService.UserFlags.newBuilder().setIsRegisteredAccount(true))
+                .build().toByteArray()
+        }
+
         "login" -> {
             FlipcashAccountService.LoginRequest.parseFrom(request)
             FlipcashAccountService.LoginResponse.newBuilder()
@@ -218,6 +227,9 @@ class ScriptedResponder(
                         .setMint(usdfMint())
                         .setAccountType(OcpCommonModel.AccountType.PRIMARY)
                         .setBalanceSource(OcpAccountService.TokenAccountInfo.BalanceSource.BALANCE_SOURCE_BLOCKCHAIN)
+                        // Unset reads as an unlocked timelock, and the app swaps its stack for AppRestricted.
+                        .setManagementState(OcpAccountService.TokenAccountInfo.ManagementState.MANAGEMENT_STATE_LOCKED)
+                        .setBlockchainState(OcpAccountService.TokenAccountInfo.BlockchainState.BLOCKCHAIN_STATE_EXISTS)
                         .setBalance(scenario.balance.usdfQuarks)
                         .build(),
                 )

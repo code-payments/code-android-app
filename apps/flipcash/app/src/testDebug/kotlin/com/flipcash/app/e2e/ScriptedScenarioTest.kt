@@ -1,7 +1,9 @@
 package com.flipcash.app.e2e
 
+import com.codeinc.flipcash.gen.account.v1.FlipcashAccountService
 import com.codeinc.flipcash.gen.common.v1.Common
 import com.codeinc.flipcash.gen.messaging.v1.MessagingService
+import com.codeinc.opencode.gen.account.v1.OcpAccountService
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService
 import com.google.protobuf.ByteString
 import io.grpc.Status
@@ -22,6 +24,8 @@ class ScriptedScenarioTest {
     private val scenarioText = File(assetDir, "chat-send-retry.json").readText()
     private val allowText = File(assetDir, "chat-send-retry.allow.json").readText()
 
+    private val userFlags = "flipcash.account.v1.Account/GetUserFlags"
+    private val setDisplayName = "flipcash.profile.v1.Profile/SetDisplayName"
     private val send = "flipcash.messaging.v1.Messaging/SendMessage"
     private val submit = "ocp.transaction.v1.Transaction/SubmitIntent"
 
@@ -53,6 +57,35 @@ class ScriptedScenarioTest {
         assertEquals(25_000_000L, scenario.balance.usdfQuarks)
         assertEquals(14, scenario.rpc.size)
         assertTrue(scenario.rpc.getValue("flipcash.messaging.v1.Messaging/GetDelta").optional)
+        // Android scripts one more method than the shared 14, from its own platform data.
+        assertEquals(15, scenario.calls.size)
+        assertEquals("registeredUserFlags", scenario.calls.getValue(userFlags).reply)
+        assertFalse(userFlags in scenario.rpc)
+    }
+
+    @Test
+    fun `the bundled allowlist is the measured fourteen and never repeats a scripted method`() {
+        val allowlist = ScriptedAllowlist.decode(allowText)
+        assertEquals(14, allowlist.unimplemented.size)
+        assertEquals(14, allowlist.unimplemented.toSet().size)
+        assertTrue(allowlist.unimplemented.intersect(ScriptedScenario.decode(scenarioText).calls.keys).isEmpty())
+        assertFalse(userFlags in allowlist.unimplemented)
+        assertFalse("flipcash.profile.v1.Profile/SetDisplayName" in allowlist.unimplemented)
+    }
+
+    @Test
+    fun `platform data with an unknown platform, a repeated method or a bad optional is a violation`() {
+        val platforms = "\"platforms\""
+        val unknown = scenarioText.replace("\"android\": {", "\"web\": {")
+        assertFailsWith<ScriptedViolation> { ScriptedScenario.decode(unknown) }
+        val repeats = scenarioText.replace(userFlags, "flipcash.account.v1.Account/Login")
+        assertFailsWith<ScriptedViolation> { ScriptedScenario.decode(repeats) }
+        val optionalPlatformMethod = scenarioText.replace(
+            "\"optional\": [",
+            "\"optional\": [\"$userFlags\",",
+        )
+        assertFailsWith<ScriptedViolation> { ScriptedScenario.decode(optionalPlatformMethod) }
+        assertTrue(platforms in scenarioText)
     }
 
     @Test
@@ -117,10 +150,46 @@ class ScriptedScenarioTest {
 
     @Test
     fun `an allowlisted method answers unimplemented`() {
-        val method = "flipcash.account.v1.Account/GetUserFlags"
+        val method = "flipcash.chat.v1.Chat/GetPinnedMessages"
         val reply = responder(allow = """{"scenario":"chat-send-retry","unimplemented":["$method"]}""")
             .respond(method, ByteArray(0))
         assertIs<ScriptedReply.Unimplemented>(reply)
+    }
+
+    @Test
+    fun `GetUserFlags answers OK with a registered account`() {
+        val reply = responder().respond(userFlags, FlipcashAccountService.GetUserFlagsRequest.getDefaultInstance().toByteArray())
+        assertIs<ScriptedReply.Response>(reply)
+        assertEquals("ok", reply.outcome)
+        val parsed = FlipcashAccountService.GetUserFlagsResponse.parseFrom(reply.bytes)
+        assertEquals(FlipcashAccountService.GetUserFlagsResponse.Result.OK, parsed.result)
+        assertTrue(parsed.userFlags.isRegisteredAccount)
+    }
+
+    @Test
+    fun `SetDisplayName is not scripted, so it is a violation and never answered`() {
+        assertIs<ScriptedReply.Violation>(responder().respond(setDisplayName, ByteArray(0)))
+        assertIs<ScriptedReply.Unscripted>(responder(record = true).respond(setDisplayName, ByteArray(0)))
+    }
+
+    @Test
+    fun `an allowlist that repeats GetUserFlags is a violation`() {
+        assertFailsWith<ScriptedViolation> {
+            responder(allow = """{"scenario":"chat-send-retry","unimplemented":["$userFlags"]}""")
+        }
+    }
+
+    @Test
+    fun `the balance is a locked, existing USDF account of 25 dollars`() {
+        val owner = com.codeinc.opencode.gen.common.v1.Model.SolanaAccountId.newBuilder()
+            .setValue(ByteString.copyFrom(ByteArray(32) { 3 })).build()
+        val request = OcpAccountService.GetTokenAccountInfosRequest.newBuilder().setOwner(owner).build().toByteArray()
+        val reply = responder().respond("ocp.account.v1.Account/GetTokenAccountInfos", request)
+        assertIs<ScriptedReply.Response>(reply)
+        val info = OcpAccountService.GetTokenAccountInfosResponse.parseFrom(reply.bytes).tokenAccountInfosMap.values.single()
+        assertEquals(OcpAccountService.TokenAccountInfo.ManagementState.MANAGEMENT_STATE_LOCKED, info.managementState)
+        assertEquals(OcpAccountService.TokenAccountInfo.BlockchainState.BLOCKCHAIN_STATE_EXISTS, info.blockchainState)
+        assertEquals(25_000_000L, info.balance)
     }
 
     @Test
@@ -360,7 +429,7 @@ class ScriptedScenarioTest {
             descriptor.methods.map { it.fullMethodName }.toSet()
         }
         val scenario = ScriptedScenario.decode(scenarioText)
-        scenario.rpc.keys.forEach { method ->
+        scenario.calls.keys.forEach { method ->
             val service = method.substringBefore('/')
             val names = assertNotNull(known[service], "no generated service for $service")
             assertTrue(method in names, "$method is not in the generated $service")
