@@ -371,17 +371,19 @@ private fun TitleCardHeadline(step: RequestCreateStep, amount: Fiat) {
 
 /**
  * [part]'s shared modifier on this step's page: shared under [key] with the page across the tray's
- * transition, or none at rest, with reduced motion, or when the other page shows no such part.
+ * transition, none with reduced motion, and kept in place but matching nothing at rest or when the
+ * other page shows no such part.
  */
 @Composable
 private fun RequestCreateStep.shared(part: RequestSharedPart, key: RequestShareKey, covers: Boolean = false): Modifier {
     val shared = LocalTraySharedElements.current ?: return Modifier
-    if (part !in requestSharedParts(this, shared.other as? RequestCreateStep)) return Modifier
+    val step = this
+    val enabled = { part in requestSharedParts(step, shared.other as? RequestCreateStep) }
     return with(shared) {
         when (part) {
-            RequestSharedPart.Value -> Modifier.sharedValue(key)
-            RequestSharedPart.Surface -> Modifier.sharedSurface(key, covers)
-            RequestSharedPart.Label, RequestSharedPart.Headline, RequestSharedPart.Title -> Modifier.sharedText(key)
+            RequestSharedPart.Value -> Modifier.sharedValue(key, enabled)
+            RequestSharedPart.Surface -> Modifier.sharedSurface(key, covers, enabled)
+            RequestSharedPart.Label, RequestSharedPart.Headline, RequestSharedPart.Title -> Modifier.sharedText(key, enabled)
         }
     }
 }

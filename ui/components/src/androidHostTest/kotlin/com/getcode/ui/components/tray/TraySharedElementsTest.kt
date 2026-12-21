@@ -6,6 +6,10 @@ import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +26,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.getcode.navigation.scenes.LocalTraySheetKeyboard
+import com.getcode.navigation.scenes.TraySheetKeyboard
 import com.getcode.theme.DesignSystem
 import com.getcode.theme.PredictiveBackEasing
 import com.getcode.util.resources.AndroidSettingsHelper
@@ -63,10 +69,24 @@ class TraySharedElementsTest {
     @After
     fun animationsOn() = setAnimatorScale(1f)
 
-    private fun show(sharesElements: Boolean = true) {
+    /** A keyboard that moves only when the test moves it; the second page asks for it when [keyboardPage]. */
+    private val keyboard = StillKeyboard()
+
+    private var sharesValue = false
+
+    /** Whether the page shares the square only while a step is underway, as the request tray does. */
+    private var sharesOnlyMidStep = false
+
+    /** Whether the square's share is turned off for every step. */
+    private var sharesNever = false
+
+    private fun show(sharesElements: Boolean = true, keyboardPage: Boolean = false) {
         composeRule.setContent {
             // The app's settings, as MainActivity provides them: the stub reads every animator scale as 1.
-            CompositionLocalProvider(LocalSystemSettings provides AndroidSettingsHelper(composeRule.activity)) {
+            CompositionLocalProvider(
+                LocalSystemSettings provides AndroidSettingsHelper(composeRule.activity),
+                LocalTraySheetKeyboard provides keyboard,
+            ) {
                 DesignSystem {
                     flow = rememberTrayFlow(Step.First)
                     TrayStack(
@@ -75,11 +95,15 @@ class TraySharedElementsTest {
                         sharesElements = sharesElements,
                         actions = { listOf(TrayAction("Next") { flow.push(Step.Second) }) },
                         headerTitle = { it.name },
+                        showsKeyboard = { keyboardPage && it == Step.Second },
                     ) { step ->
                         TrayPage(title = null) {
                             val shared = LocalTraySharedElements.current
                             handedScope += shared != null
-                            val share = shared?.let { with(it) { Modifier.sharedText(SquareKey) } } ?: Modifier
+                            val share = shared?.let {
+                                val enabled = { !sharesNever && (!sharesOnlyMidStep || it.other != null) }
+                                with(it) { if (sharesValue) Modifier.sharedValue(SquareKey, enabled) else Modifier.sharedText(SquareKey, enabled) }
+                            } ?: Modifier
                             Box(Modifier.fillMaxWidth().height(PageHeight)) {
                                 Box(
                                     Modifier
@@ -108,8 +132,11 @@ class TraySharedElementsTest {
         return nodes.single().boundsInRoot
     }
 
-    /** The red pixels drawn: how many, and the box around them, in root px. */
-    private fun drawn(): Pair<Int, Rect?> {
+    /**
+     * The red pixels drawn: how many, and the box around them, in root px. [faint] counts any pixel
+     * leaning red, for a square part way through a fade.
+     */
+    private fun drawn(faint: Boolean = false): Pair<Int, Rect?> {
         val map = composeRule.onRoot().captureToImage().toPixelMap()
         var count = 0
         var left = Int.MAX_VALUE
@@ -118,7 +145,8 @@ class TraySharedElementsTest {
         var bottom = Int.MIN_VALUE
         for (y in 0 until map.height) for (x in 0 until map.width) {
             val c = map[x, y]
-            if (c.red > 0.8f && c.green < 0.25f && c.blue < 0.25f && c.alpha > 0.8f) {
+            val red = if (faint) c.red - maxOf(c.green, c.blue) > 0.08f else c.red > 0.8f && c.green < 0.25f && c.blue < 0.25f && c.alpha > 0.8f
+            if (red) {
                 count++
                 left = minOf(left, x); top = minOf(top, y); right = maxOf(right, x + 1); bottom = maxOf(bottom, y + 1)
             }
@@ -212,6 +240,84 @@ class TraySharedElementsTest {
     }
 
     @Test
+    fun `a step to a keyboard page holds the square where it was until the keyboard starts, then carries it on its progress`() =
+        keyboardStep()
+
+    @Test
+    fun `a step to a keyboard page holds a shared value where it was until the keyboard starts`() {
+        sharesValue = true
+        keyboardStep()
+    }
+
+    @Test
+    fun `a value shared only while a step is underway still leaves from where it was`() {
+        sharesValue = true
+        sharesOnlyMidStep = true
+        keyboardStep()
+    }
+
+    @Test
+    fun `a share turned off for the step leaves the square on its page`() {
+        sharesNever = true
+        show()
+        val first = laidOut()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnUiThread { flow.push(Step.Second) }
+        val frames = (1..20).map {
+            composeRule.mainClock.advanceTimeByFrame()
+            redColumns()
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        val second = laidOut()
+        // Each page's square moves only with its page's slide, never across the gap between them.
+        val reach = with(composeRule.density) { 48.dp.toPx() } + first.width / 2
+        frames.forEachIndexed { i, columns ->
+            val stray = columns.filter { abs(it - first.center.x) > reach && abs(it - second.center.x) > reach }
+            assertEquals(emptyList(), stray, "columns drawn red between the pages on frame ${i + 1}")
+        }
+    }
+
+    /** The x of every column with a pixel leaning red, in root px. */
+    private fun redColumns(): List<Float> {
+        val map = composeRule.onRoot().captureToImage().toPixelMap()
+        return (0 until map.width).filter { x ->
+            (0 until map.height).any { y -> map[x, y].let { it.red - maxOf(it.green, it.blue) > 0.08f } }
+        }.map { it + 0.5f }
+    }
+
+    private fun keyboardStep() {
+        show(keyboardPage = true)
+        val first = laidOut()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnUiThread { flow.push(Step.Second) }
+        // A first show: the keyboard takes a while to start, and the page waits for it.
+        val waiting = (1..20).map {
+            composeRule.mainClock.advanceTimeByFrame()
+            drawn()
+        }
+        val area = (first.width * first.height).toInt()
+        waiting.forEachIndexed { i, (count, box) ->
+            assertEquals(area.toFloat(), count.toFloat(), area * 0.03f, "red pixels on waiting frame ${i + 1}")
+            assertEquals(first.center.x, requireNotNull(box).center.x, 2f, "square's x on waiting frame ${i + 1}")
+        }
+
+        // The keyboard starts and gets halfway: so does the square.
+        composeRule.runOnUiThread { keyboard.targetLift = KeyboardLift }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.runOnUiThread { keyboard.lift = KeyboardLift / 2 }
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        // A value is part way through its fade-through by then, so count any pixel leaning red.
+        val (_, half) = drawn(faint = sharesValue)
+        composeRule.runOnUiThread { keyboard.lift = KeyboardLift }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        val second = laidOut()
+        val halfway = (first.center.x + second.center.x) / 2
+        assertEquals(halfway, requireNotNull(half).center.x, abs(second.center.x - first.center.x) * 0.1f, "square's x with the keyboard halfway")
+    }
+
+    @Test
     fun `with reduced motion no page is handed the shared scope`() {
         setAnimatorScale(0f)
         show()
@@ -237,7 +343,18 @@ class TraySharedElementsTest {
         Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, scale)
     }
 
+    /** The sheet's keyboard, still until a test moves it. */
+    private class StillKeyboard : TraySheetKeyboard {
+        override var sourceLift by mutableIntStateOf(0)
+        override var targetLift by mutableIntStateOf(0)
+        override var lift by mutableIntStateOf(0)
+        override var fitsItself by mutableStateOf(false)
+        override var expectedLift: Int = KeyboardLift
+        override var expectedLiftRange: IntRange = KeyboardLift / 2..KeyboardLift
+    }
+
     private companion object {
+        const val KeyboardLift = 800
         const val SquareTag = "square"
         const val SquareKey = "square"
         /** The spatial spring's overshoot past a 224dp move, at 3x: about 3dp. */

@@ -7,6 +7,8 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SharedTransitionScope.SharedContentConfig
+import androidx.compose.animation.SharedTransitionScope.SharedContentState
 import androidx.compose.animation.SharedTransitionScope.ResizeMode.Companion.scaleToBounds
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
@@ -15,6 +17,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +36,10 @@ import androidx.compose.ui.layout.ContentScale
  * [boundsTransform] and any enter or exit of a shared element must then be the same linear tween as
  * the page ([spec]), so the shared element moves on the same progress as everything else and the
  * transition's length is unchanged.
+ *
+ * Each modifier stays on its element at rest too, matching only while [enabled]: an element must
+ * be laid out under its key before a step starts, or the step has no place for it to leave from
+ * and it is drawn at its destination from the first frame.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Stable
@@ -77,12 +86,12 @@ class TraySharedElements internal constructor(
      * so it is never drawn twice, stretched or wrapped again on the way.
      */
     @Composable
-    fun Modifier.sharedText(key: Any): Modifier = with(transitionScope) {
+    fun Modifier.sharedText(key: Any, enabled: () -> Boolean = { true }): Modifier = with(transitionScope) {
         this@sharedText
             // The page around it is laid out as it rests; only the drawing travels.
             .skipToLookaheadSize()
             .sharedElement(
-                sharedContentState = rememberSharedContentState(key),
+                sharedContentState = sharedContentState(key, enabled),
                 animatedVisibilityScope = visibilityScope,
                 boundsTransform = boundsTransform,
                 zIndexInOverlay = TextZIndex,
@@ -96,9 +105,9 @@ class TraySharedElements internal constructor(
      * value fading out before the arriving one fades in, so the two never show together.
      */
     @Composable
-    fun Modifier.sharedValue(key: Any): Modifier = with(transitionScope) {
+    fun Modifier.sharedValue(key: Any, enabled: () -> Boolean = { true }): Modifier = with(transitionScope) {
         this@sharedValue.skipToLookaheadSize().sharedBounds(
-            sharedContentState = rememberSharedContentState(key),
+            sharedContentState = sharedContentState(key, enabled),
             animatedVisibilityScope = visibilityScope,
             enter = fadeIn(spec(tween(ValueInMillis, delayMillis = ValueOutMillis), ValueInFraction, ValueOutFraction)),
             exit = fadeOut(spec(tween(ValueOutMillis), ValueOutFraction)),
@@ -114,9 +123,9 @@ class TraySharedElements internal constructor(
      * [covers] fades in and out over the other, which stays opaque beneath it, so the fill never dips.
      */
     @Composable
-    fun Modifier.sharedSurface(key: Any, covers: Boolean): Modifier = with(transitionScope) {
+    fun Modifier.sharedSurface(key: Any, covers: Boolean, enabled: () -> Boolean = { true }): Modifier = with(transitionScope) {
         this@sharedSurface.skipToLookaheadSize().sharedBounds(
-            sharedContentState = rememberSharedContentState(key),
+            sharedContentState = sharedContentState(key, enabled),
             animatedVisibilityScope = visibilityScope,
             enter = if (covers) fadeIn(spec(tween(SurfaceFadeMillis))) else EnterTransition.None,
             exit = if (covers) fadeOut(spec(tween(SurfaceFadeMillis))) else ExitTransition.None,
@@ -124,6 +133,18 @@ class TraySharedElements internal constructor(
             resizeMode = scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter),
             zIndexInOverlay = if (covers) 1f else 0f,
         )
+    }
+
+    /** [key]'s state, matching only while [enabled]: read as the step's match is made, not at composition. */
+    @Composable
+    private fun SharedTransitionScope.sharedContentState(key: Any, enabled: () -> Boolean): SharedContentState {
+        val isEnabled by rememberUpdatedState(enabled)
+        val config = remember {
+            object : SharedContentConfig {
+                override val SharedContentState.isEnabled: Boolean get() = isEnabled()
+            }
+        }
+        return rememberSharedContentState(key, config)
     }
 
     private fun scrubSpec(): FiniteAnimationSpec<Rect> = tween(TrayMotion.ScrubDurationMillis, easing = LinearEasing)
