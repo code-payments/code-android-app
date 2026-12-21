@@ -498,7 +498,7 @@ class TrayKeyboardRideTest {
     fun `a delayed keyboard after a long first frame lifts the card with it, never ahead of it`() {
         keyboard.showLatency = DELAYED_SHOW_MILLIS
         show()
-        // The last keyboard's lift, which this one does not reach.
+        // The last keyboard's lift, which this one rises past.
         keyboard.expectedLift = LIFT - 120
         keyboard.expectedLiftRange = keyboard.expectedLift..keyboard.expectedLift
 
@@ -533,6 +533,69 @@ class TrayKeyboardRideTest {
 
         assertRidesKeyboard(samples, from = restingTop(AMOUNT_CARD), to = restingTop(TITLE_CARD, LIFT))
         assertNoBlankBand(samples)
+    }
+
+    /** The surface's height on a sample: the card's bottom sits on the keyboard's top. */
+    private val Sample.surface: Int get() = containerHeight - top - lift
+
+    /**
+     * The surface never moves against the keyboard: while the keyboard [rises], no frame grows the
+     * surface by more than 2 px, and while it falls, no frame shrinks it. A step that turns the
+     * keyboard mid-move once made the surface jump to the new page's height in one frame.
+     */
+    private fun assertSurfaceFollows(samples: List<Sample>, rises: Boolean) {
+        val jumps = samples.zipWithNext().filter { (a, b) ->
+            if (rises) b.lift >= a.lift && b.surface - a.surface > 2 else b.lift <= a.lift && a.surface - b.surface > 2
+        }
+        assertTrue(
+            jumps.isEmpty(),
+            "The surface moved against the keyboard: ${jumps.map { (a, b) -> "${b.millis} ms ${a.surface} -> ${b.surface}" }}\n" +
+                samples.joinToString("\n") { "$it surface ${it.surface}" },
+        )
+    }
+
+    @Test
+    fun `a step on while the card waits for the keyboard moves the card at once`() {
+        show()
+        go { flow.push(Step.Title) }
+        frames(3)
+        go { keyboard.hide(); flow.push(Step.Review) }
+        val samples = millis(1_200)
+
+        // A ride cut short left its linear specs behind: the card stood still some 290 ms, then slid.
+        val moved = samples.indexOfFirst { it.top > restingTop(AMOUNT_CARD) + 2 }
+        assertTrue(moved in 0..(100 / FRAME_MILLIS).toInt(), "The card waited ${moved * FRAME_MILLIS} ms to move:\n${samples.joinToString("\n")}")
+        assertEquals(restingTop(REVIEW_CARD), samples.last().top)
+    }
+
+    @Test
+    fun `a step back while the keyboard rises keeps the surface where it was`() {
+        show()
+        go { flow.push(Step.Title) }
+        val rise = mutableListOf<Sample>()
+        while (keyboard.lift < LIFT / 2) rise += frames(1)
+        go { flow.back() }
+        val samples = rise.takeLast(1) + millis(1_200)
+
+        assertSurfaceFollows(samples, rises = true)
+        val series = samples.joinToString("\n")
+        assertTrue(samples.all { it.top >= restingTop(AMOUNT_CARD) - 2 }, "The card's top went past Amount's:\n$series")
+        assertEquals(restingTop(AMOUNT_CARD), samples.last().top)
+    }
+
+    @Test
+    fun `a step back on while the keyboard falls keeps the surface where it was`() {
+        show()
+        go { flow.push(Step.Title) }
+        settle()
+        go { flow.back() }
+        val fall = mutableListOf<Sample>()
+        while (keyboard.lift > LIFT / 2) fall += frames(1)
+        go { flow.push(Step.Title); keyboard.show() }
+        val samples = fall.takeLast(1) + millis(1_500)
+
+        assertSurfaceFollows(samples, rises = false)
+        assertEquals(restingTop(TITLE_CARD, LIFT), samples.last().top)
     }
 
     /**
