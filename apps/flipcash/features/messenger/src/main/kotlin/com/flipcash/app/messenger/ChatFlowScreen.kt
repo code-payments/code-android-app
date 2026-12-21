@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.flow.map
@@ -409,10 +410,7 @@ internal fun chatEntryProvider(
     annotatedEntry<ChatStep.RequestCreate> { step ->
         val dismissSheet = LocalBottomSheetDismissDispatcher.current
         val chatViewModel = flowSharedViewModel<ChatViewModel>()
-        val chatKind = when (val subject = chatViewModel.stateFlow.value.subject) {
-            is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
-            else -> ChatKind.DM
-        }
+        val chatKind = rememberChatKind(chatViewModel)
         // A ticket that never flies (no flight, bounds not measured) is released when the tray
         // leaves; the one that does fly settles with its flight.
         val trayFlight = LocalRequestSendFlight.current
@@ -433,10 +431,7 @@ internal fun chatEntryProvider(
         val navigator = LocalCodeNavigator.current
         val dismissSheet = LocalBottomSheetDismissDispatcher.current
         val chatViewModel = flowSharedViewModel<ChatViewModel>()
-        val chatKind = when (val subject = chatViewModel.stateFlow.value.subject) {
-            is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
-            else -> ChatKind.DM
-        }
+        val chatKind = rememberChatKind(chatViewModel)
         RequestMoneyScreen(
             chatId = step.chatId,
             counterpartName = step.counterpartName,
@@ -1308,4 +1303,22 @@ private fun FlowReactionBoostAmountScreen(step: ChatStep.ReactionBoostAmount) {
             }
         },
     )
+}
+
+/**
+ * The kind of chat the money flows open from, collected with the lifecycle. Derived so only a
+ * change of kind recomposes the caller, not every chat state update.
+ */
+@Composable
+private fun rememberChatKind(chatViewModel: ChatViewModel): ChatKind {
+    val chat = chatViewModel.stateFlow.collectAsStateWithLifecycle()
+    val chatKind by remember(chat) {
+        derivedStateOf {
+            when (val subject = chat.value.subject) {
+                is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
+                else -> ChatKind.DM
+            }
+        }
+    }
+    return chatKind
 }
