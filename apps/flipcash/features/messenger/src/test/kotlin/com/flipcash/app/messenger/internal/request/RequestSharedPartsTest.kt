@@ -69,4 +69,11 @@ class RequestSharedPartsTest {
         assertNull(splitHeadline("$5.00 each", "$6.00"))
         assertNull(splitHeadline("$5.00 each", ""))
     }
+
+    @Test
+    fun `a typed title keys the same as the draft's trimmed title`() {
+        val typed = " Pizza night  "
+        assertEquals(RequestShareKey.Title(CollectionTitle.validated(typed)!!), RequestShareKey.Title.of(typed))
+        assertNull(RequestShareKey.Title.of("   "))
+    }
 }

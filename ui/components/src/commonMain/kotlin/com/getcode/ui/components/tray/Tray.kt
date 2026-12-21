@@ -462,8 +462,14 @@ private fun <Step : Any> TrayStackContent(
                                     isLinear = { scrubbing || ridesKeyboard },
                                     spatial = motion.defaultSpatialSpec(),
                                     otherStep = {
-                                        val other = if (shown == transition.targetState) transition.currentState else transition.targetState
-                                        other.step.takeIf { other != shown }
+                                        // Only the step's two ends pair: a page still leaving a step that was
+                                        // turned back pairs with nothing, nor does a page of another tray.
+                                        val other = when (shown) {
+                                            transition.targetState -> transition.currentState
+                                            transition.currentState -> transition.targetState
+                                            else -> null
+                                        }
+                                        other?.takeIf { it != shown && it.generation == shown.generation }?.step
                                     },
                                 )
                             }

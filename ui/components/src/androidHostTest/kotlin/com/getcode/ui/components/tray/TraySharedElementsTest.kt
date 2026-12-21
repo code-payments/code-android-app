@@ -6,6 +6,7 @@ import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +60,7 @@ class TraySharedElementsTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    private enum class Step { First, Second }
+    private enum class Step { First, Second, Third }
 
     private lateinit var flow: TrayFlow<Step>
 
@@ -79,6 +80,9 @@ class TraySharedElementsTest {
 
     /** Whether the square's share is turned off for every step. */
     private var sharesNever = false
+
+    /** Each composed page's shared scope, by its step. */
+    private val pages = mutableMapOf<Step, TraySharedElements>()
 
     private fun show(sharesElements: Boolean = true, keyboardPage: Boolean = false) {
         composeRule.setContent {
@@ -100,6 +104,12 @@ class TraySharedElementsTest {
                         TrayPage(title = null) {
                             val shared = LocalTraySharedElements.current
                             handedScope += shared != null
+                            if (shared != null) {
+                                DisposableEffect(shared) {
+                                    pages[step] = shared
+                                    onDispose { if (pages[step] === shared) pages.remove(step) }
+                                }
+                            }
                             val share = shared?.let {
                                 val enabled = { !sharesNever && (!sharesOnlyMidStep || it.other != null) }
                                 with(it) { if (sharesValue) Modifier.sharedValue(SquareKey, enabled) else Modifier.sharedText(SquareKey, enabled) }
@@ -275,6 +285,42 @@ class TraySharedElementsTest {
         frames.forEachIndexed { i, columns ->
             val stray = columns.filter { abs(it - first.center.x) > reach && abs(it - second.center.x) > reach }
             assertEquals(emptyList(), stray, "columns drawn red between the pages on frame ${i + 1}")
+        }
+    }
+
+    @Test
+    fun `a step turned back before it lands pairs only the pages at its two ends`() {
+        show()
+        composeRule.runOnUiThread { flow.push(Step.Second) }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread { flow.push(Step.Third) }
+        composeRule.waitForIdle()
+
+        // Back twice in quick succession: the page left between the two backs is still on its way out.
+        composeRule.mainClock.autoAdvance = false
+        back { onBackPressed() }
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        back { onBackPressed() }
+        val frames = (1..30).map {
+            composeRule.mainClock.advanceTimeByFrame()
+            var seen: Map<Step, Any?> = emptyMap()
+            composeRule.runOnUiThread { seen = pages.mapValues { it.value.other } }
+            seen
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertTrue(frames.any { it.size == 3 }, "a frame with three pages composed: $frames")
+        // Only the step's two ends pair, each with the other: never a page still on its way out from
+        // the step that was turned back.
+        frames.forEachIndexed { i, seen ->
+            val paired = seen.filterValues { it != null }
+            assertTrue(paired.size <= 2, "frame ${i + 1}: more than two pages pair ($seen)")
+            paired.forEach { (step, other) ->
+                if (other in seen) {
+                    assertEquals(step, seen[other], "frame ${i + 1}: $step pairs with $other, which pairs with ${seen[other]} ($seen)")
+                }
+            }
         }
     }
 

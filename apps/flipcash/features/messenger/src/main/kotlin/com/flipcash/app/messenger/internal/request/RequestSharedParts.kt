@@ -39,13 +39,18 @@ internal fun requestSharedParts(step: RequestCreateStep, other: RequestCreateSte
 
 /**
  * The key a part is shared under. A part that carries content keys on it, so a page that shows
- * something else (another amount, a title the review trimmed) matches nothing and is not morphed.
+ * something else (another amount, another title) matches nothing and is not morphed.
  */
 internal sealed interface RequestShareKey {
     data class Value(val amount: String) : RequestShareKey
     data object Label : RequestShareKey
     data class Headline(val text: String) : RequestShareKey
-    data class Title(val text: String) : RequestShareKey
+    data class Title(val text: String) : RequestShareKey {
+        companion object {
+            /** The key for a typed [title], trimmed as the draft keeps it; null when it is blank. */
+            fun of(title: String): Title? = title.trim().takeIf { it.isNotEmpty() }?.let(::Title)
+        }
+    }
     data object Surface : RequestShareKey
 }
 

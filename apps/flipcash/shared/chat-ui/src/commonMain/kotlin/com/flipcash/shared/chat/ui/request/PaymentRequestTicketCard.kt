@@ -201,7 +201,7 @@ fun PaymentRequestTicketCard(
 
 /** Modifiers for the ticket head's [label], [headline] and [title] lines, each on the line itself. */
 @Immutable
-class PaymentRequestTicketHead(
+data class PaymentRequestTicketHead(
     val label: Modifier = Modifier,
     val headline: Modifier = Modifier,
     val title: Modifier = Modifier,
@@ -254,7 +254,8 @@ private fun TicketHead(
                 color = CodeTheme.colors.textMain,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = gap).then(head.title),
+                // Full width, like the title field it can morph from, so an RTL title starts at the same edge.
+                modifier = Modifier.padding(top = gap).fillMaxWidth().then(head.title),
             )
             // Transparent glyphs keep the sealed title's shape; only the shimmer behind them shows.
             sealedTitle != null -> Text(

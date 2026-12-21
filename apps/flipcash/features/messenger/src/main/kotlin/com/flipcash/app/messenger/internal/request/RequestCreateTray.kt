@@ -225,7 +225,7 @@ internal fun RequestCreateTray(
                                 } else {
                                     Modifier.shared(step, RequestSharedPart.Headline, RequestShareKey.Headline(ticket.headline.text()))
                                 },
-                                title = draft.title?.let { Modifier.shared(step, RequestSharedPart.Title, RequestShareKey.Title(it)) }
+                                title = draft.title?.let(RequestShareKey.Title::of)?.let { Modifier.shared(step, RequestSharedPart.Title, it) }
                                     ?: Modifier,
                             ),
                             // The chat's card fill is the tray's own surface in the light theme, so
@@ -315,7 +315,7 @@ private fun RequestTitleCard(
             onValueChange = { onTitleChange(cappedTitle(it)) },
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (title.isNotEmpty()) Modifier.shared(step, RequestSharedPart.Title, RequestShareKey.Title(title)) else Modifier)
+                .then(RequestShareKey.Title.of(title)?.let { Modifier.shared(step, RequestSharedPart.Title, it) } ?: Modifier)
                 .focusRequester(focus)
                 .testTag(RequestCreateTitleFieldTag),
             textStyle = titleStyle,
