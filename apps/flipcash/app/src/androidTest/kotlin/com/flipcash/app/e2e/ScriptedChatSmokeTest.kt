@@ -1,6 +1,7 @@
 package com.flipcash.app.e2e
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -16,7 +17,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.flipcash.app.MainActivity
@@ -54,7 +54,7 @@ class ScriptedChatSmokeTest {
     @get:Rule(order = 1)
     val compose = createEmptyComposeRule()
 
-    private var scenario: ActivityScenario<MainActivity>? = null
+    private var activity: Activity? = null
 
     /** Every distinct state the walk saw, in order; `unknown` is a screen with no probe. */
     private val screensSeen = mutableListOf<String>()
@@ -63,7 +63,7 @@ class ScriptedChatSmokeTest {
     fun tearDown() {
         val known = screensSeen.filter { it != "unknown" }
         Log.i(TAG, "onboarding screens seen: ${known.size} $known (all states: $screensSeen)")
-        scenario?.close()
+        activity?.let { InstrumentationRegistry.getInstrumentation().runOnMainSync(it::finish) }
         ScriptedMode.exportLog()
 
         val logcat = logcat()
@@ -80,8 +80,10 @@ class ScriptedChatSmokeTest {
 
     @Test
     fun chatSendRetry() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        scenario = ActivityScenario.launch(loginIntent(context))
+        // Not ActivityScenario: it tracks the activity by its launch intent, and the trigger is
+        // swapped for the login link before `onCreate`, so it would never see the activity start.
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        activity = instrumentation.startActivitySync(loginIntent(instrumentation.targetContext))
         assertNotNull("the scripted login trigger did not fire", ScriptedLogin.keyOccurrences(""))
 
         walkOnboarding()
@@ -211,6 +213,7 @@ class ScriptedChatSmokeTest {
     private fun loginIntent(context: Context): Intent =
         Intent(Intent.ACTION_VIEW, Uri.parse(ScriptedLogin.TRIGGER)).apply {
             setClass(context, MainActivity::class.java)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra("ui_testing", true)
             putExtra("e2e_scenario", "chat-send-retry")
         }
