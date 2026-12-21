@@ -255,12 +255,12 @@ internal class NavResultStoreImpl(
             while (isActive) {
                 val queue: SnapshotStateList<() -> Unit>? = handlerQueues[callerEntryId]
                 if (queue != null && queue.isNotEmpty()) {
-                    trace("ResultCallbackDispatcherEffect: callerEntryId=${callerEntryId.forLog()}, invoking callback, queueSize=${queue.size}", type = TraceType.Silent)
+                    trace("ResultCallbackDispatcherEffect: callerEntryId=${routeNameOf(callerEntryId.contentKey)}, invoking callback, queueSize=${queue.size}", type = TraceType.Silent)
                     val cb = queue.removeAt(0)
                     try {
                         cb()
                     } catch (e: Exception) {
-                        trace("Error invoking nav result callback for ${callerEntryId.forLog()}", error = e, type = TraceType.Error)
+                        trace("Error invoking nav result callback for ${routeNameOf(callerEntryId.contentKey)}", error = e, type = TraceType.Error)
                     }
                 } else {
                     delay(500)
