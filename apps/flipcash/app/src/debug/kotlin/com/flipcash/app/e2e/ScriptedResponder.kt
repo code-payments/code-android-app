@@ -73,6 +73,13 @@ class ScriptedResponder(
     private val lock = Any()
     private val calls = HashMap<String, Int>()
     private var firstClientMessageId: ByteString? = null
+    private var retryAllowed = false
+
+    /**
+     * Opens the gate on a second SendMessage. The test calls it right before the user's retry tap;
+     * until then a second send fails the run, so an automatic resend cannot pass for the retry.
+     */
+    fun allowRetry() = synchronized(lock) { retryAllowed = true }
 
     init {
         if (allowlist.scenario != scenario.id) {
@@ -146,6 +153,10 @@ class ScriptedResponder(
                     firstClientMessageId = clientId
                 } else if (first != clientId) {
                     throw ScriptedViolation("SendMessage client message id differs from the first call's")
+                }
+                // The retry is the user's gesture; one the app made on its own is a violation.
+                if (first != null && !retryAllowed) {
+                    throw ScriptedViolation("SendMessage was sent again before the user's retry")
                 }
                 countCall(method)
             }

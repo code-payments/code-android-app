@@ -10,9 +10,12 @@ import android.net.Uri
 import android.os.Bundle
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
@@ -160,7 +163,25 @@ object ScriptedSessionGuard {
             override fun readText(file: File): String = file.readText()
             override fun writeText(file: File, text: String) = file.writeText(text)
             override fun delete(file: File): Boolean = file.delete()
-            override fun deleteRecursively(dir: File): Boolean = dir.deleteRecursively()
+            // A link met on the way is removed, never followed: File.deleteRecursively would empty
+            // whatever directory a planted link points at.
+            override fun deleteRecursively(dir: File): Boolean = try {
+                Files.walkFileTree(dir.toPath(), object : SimpleFileVisitor<Path>() {
+                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        Files.delete(file)
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                        if (exc != null) throw exc
+                        Files.delete(dir)
+                        return FileVisitResult.CONTINUE
+                    }
+                })
+                true
+            } catch (_: IOException) {
+                false
+            }
         }
     }
 }
@@ -178,6 +199,27 @@ internal fun scriptedLaunchProblem(armedId: String?, uiTesting: Boolean, scenari
     scenario == null -> "armed launch is missing e2e_scenario"
     scenario != armedId -> "launch scenario does not match the armed one"
     else -> null
+}
+
+/**
+ * The same cross-check over the raw extras. An extra that is present but not the expected type
+ * (including an explicit null) is a problem on its own: reading it with a default would pass a
+ * plain launch off as one that carries neither.
+ */
+internal fun scriptedLaunchProblem(
+    armedId: String?,
+    has: (String) -> Boolean,
+    get: (String) -> Any?,
+): String? {
+    val uiPresent = has(ScriptedArming.EXTRA_UI_TESTING)
+    val scenarioPresent = has(ScriptedArming.EXTRA_SCENARIO)
+    val ui = if (uiPresent) runCatching { get(ScriptedArming.EXTRA_UI_TESTING) }.getOrNull() else null
+    val scenario = if (scenarioPresent) runCatching { get(ScriptedArming.EXTRA_SCENARIO) }.getOrNull() else null
+    return when {
+        uiPresent && ui !is Boolean -> "ui_testing extra is malformed"
+        scenarioPresent && scenario !is String -> "e2e_scenario extra is malformed"
+        else -> scriptedLaunchProblem(armedId, ui == true, scenario as String?)
+    }
 }
 
 /**
@@ -208,10 +250,11 @@ class ScriptedSessionProvider : ContentProvider() {
         override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
             if (activity.javaClass.name != MAIN_ACTIVITY) return
             val extras = activity.intent?.extras
+            @Suppress("DEPRECATION")
             val problem = scriptedLaunchProblem(
                 armedId = ScriptedMode.armedScenarioId,
-                uiTesting = extras?.getBoolean(ScriptedArming.EXTRA_UI_TESTING, false) ?: false,
-                scenario = extras?.getString(ScriptedArming.EXTRA_SCENARIO),
+                has = { key -> extras?.containsKey(key) ?: false },
+                get = { key -> extras?.get(key) },
             )
             if (problem != null) {
                 ScriptedMode.stop("scripted.launch: $problem")

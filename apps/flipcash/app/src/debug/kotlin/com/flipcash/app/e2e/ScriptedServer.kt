@@ -84,8 +84,10 @@ class ScriptedServer(
     }
 
     internal fun finish(method: String, reply: ScriptedReply, out: StreamObserver<ByteArray>) {
+        var logged = false
         try {
             armed.log.append(method, reply.outcome)
+            logged = true
             when (reply) {
                 is ScriptedReply.Response -> {
                     out.onNext(reply.bytes)
@@ -103,6 +105,8 @@ class ScriptedServer(
         } finally {
             // A failed log write or a failed answer must not let the run go on past a violation.
             if (reply is ScriptedReply.Violation) onViolation("$method: ${reply.reason}")
+            // A refused call left no trace in the log, so nothing would show the run was refused.
+            if (reply is ScriptedReply.Refused && !logged) onViolation("$method: refused call was not logged")
         }
     }
 

@@ -239,8 +239,21 @@ class ScriptedScenarioTest {
         val first = responder.respond(send, sendRequest(id))
         assertIs<ScriptedReply.Failure>(first)
         assertEquals(Status.Code.UNAVAILABLE, first.code)
+        responder.allowRetry()
         assertIs<ScriptedReply.Response>(responder.respond(send, sendRequest(id)))
         assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(id)))
+    }
+
+    @Test
+    fun `a second send before the user's retry is a violation and is not counted`() {
+        val responder = responder()
+        val id = ByteArray(16) { 7 }
+        assertIs<ScriptedReply.Failure>(responder.respond(send, sendRequest(id)))
+        // The app resent on its own: the gate is still closed.
+        assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(id)))
+        // The refused resend did not use up the retry's turn.
+        responder.allowRetry()
+        assertIs<ScriptedReply.Response>(responder.respond(send, sendRequest(id)))
     }
 
     @Test
@@ -274,6 +287,34 @@ class ScriptedScenarioTest {
         assertEquals("chat-send-retry", armed.scenario.id)
         assertFalse(armed.isRecording)
         assertTrue(arming().arm("chat-send-retry:record").isRecording)
+    }
+
+    @Test
+    fun `a record run opens its log with an unscripted marker and a plain run does not`() {
+        val plain = arming()
+        plain.arm("chat-send-retry")
+        assertEquals(emptyList(), plain.armed!!.log.lines())
+
+        val recording = arming()
+        recording.arm("chat-send-retry:record")
+        assertEquals(listOf("scripted.session/Record unscripted"), recording.armed!!.log.lines())
+        // Switching a plain run to a record run before any call is still allowed, and still marked.
+        val switched = arming()
+        switched.arm("chat-send-retry")
+        switched.rearm("chat-send-retry:record")
+        assertEquals(listOf(ScriptedArming.RECORD_MARKER_LINE), switched.armed!!.log.lines())
+    }
+
+    @Test
+    fun `a record run that covered every scripted call still carries the marker`() {
+        val recording = arming()
+        val armed = recording.arm("chat-send-retry:record")
+        val id = ByteArray(16) { 7 }
+        armed.responder.allowRetry()
+        listOf(armed.responder.respond(send, sendRequest(id)), armed.responder.respond(send, sendRequest(id)))
+            .forEach { armed.log.append(send, it.outcome) }
+        assertEquals(ScriptedArming.RECORD_MARKER_LINE, armed.log.lines().first())
+        assertEquals(0, armed.log.lines().count { it.endsWith(" violation") })
     }
 
     @Test
@@ -381,6 +422,43 @@ class ScriptedScenarioTest {
         assertNotNull(scriptedLaunchProblem(null, false, "chat-send-retry"))
     }
 
+    private fun extrasProblem(armedId: String?, extras: Map<String, Any?>) =
+        scriptedLaunchProblem(armedId, has = { it in extras }, get = { extras[it] })
+
+    @Test
+    fun `an extra of the wrong type or an explicit null is malformed, armed or not`() {
+        val ui = ScriptedArming.EXTRA_UI_TESTING
+        val scenario = ScriptedArming.EXTRA_SCENARIO
+        listOf<String?>(null, "chat-send-retry").forEach { armed ->
+            assertNotNull(extrasProblem(armed, mapOf(ui to "true", scenario to "chat-send-retry")), "string ui_testing")
+            assertNotNull(extrasProblem(armed, mapOf(ui to null, scenario to "chat-send-retry")), "null ui_testing")
+            assertNotNull(extrasProblem(armed, mapOf(ui to true, scenario to 7)), "int e2e_scenario")
+            assertNotNull(extrasProblem(armed, mapOf(ui to true, scenario to null)), "null e2e_scenario")
+            assertNotNull(extrasProblem(armed, mapOf(scenario to null)), "null e2e_scenario alone")
+        }
+    }
+
+    @Test
+    fun `well-formed extras and no extras keep the old verdicts`() {
+        val ui = ScriptedArming.EXTRA_UI_TESTING
+        val scenario = ScriptedArming.EXTRA_SCENARIO
+        assertNull(extrasProblem("chat-send-retry", mapOf(ui to true, scenario to "chat-send-retry")))
+        assertNotNull(extrasProblem("chat-send-retry", emptyMap()))
+        assertNull(extrasProblem(null, emptyMap()))
+        assertNull(extrasProblem(null, mapOf(ui to false)))
+        assertNotNull(extrasProblem(null, mapOf(ui to true)))
+    }
+
+    @Test
+    fun `an extra that throws when read is malformed`() {
+        val problem = scriptedLaunchProblem(
+            armedId = null,
+            has = { it == ScriptedArming.EXTRA_SCENARIO },
+            get = { throw IllegalStateException("bad parcel") },
+        )
+        assertNotNull(problem)
+    }
+
     // endregion
 
     // region Session isolation
@@ -458,6 +536,22 @@ class ScriptedScenarioTest {
         Files.createSymbolicLink(File(dir, "shared_prefs").toPath(), outside.toPath())
         assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = false) }
         assertEquals(seed, File(outside, "real.xml").readText())
+    }
+
+    @Test
+    fun `a link inside a wiped directory is removed and what it points at survives`() {
+        val dir = dataDir()
+        ScriptedSessionGuard.apply(dir, armed = true)
+        val outside = Files.createTempDirectory("unrelated").toFile()
+        File(outside, "keep.txt").writeText("keep")
+        val wiped = File(dir, "files").apply { mkdirs() }
+        File(wiped, "own.txt").writeText("scripted")
+        Files.createSymbolicLink(File(wiped, "nested-link").toPath(), outside.toPath())
+
+        assertEquals(ScriptedSessionGuard.Outcome.Cleared, ScriptedSessionGuard.apply(dir, armed = false))
+
+        assertFalse(wiped.exists())
+        assertEquals("keep", File(outside, "keep.txt").readText())
     }
 
     /** Real files, with one step made to fail. */
@@ -686,6 +780,7 @@ class ScriptedScenarioTest {
     private fun violationsOf(run: ServerRun): List<Pair<String, ScriptedReply>> {
         val id = ByteArray(16) { 7 }
         val unknown = "flipcash.account.v1.Account/Surprise"
+        run.responder.allowRetry()
         run.responder.respond(send, sendRequest(id))
         run.responder.respond(send, sendRequest(id))
         return listOf(
@@ -744,6 +839,21 @@ class ScriptedScenarioTest {
             assertEquals(Status.Code.PERMISSION_DENIED, Status.fromThrowable(out.errors.single()).code)
             assertEquals(listOf("$submit violation"), run.logFile.readLines())
             assertTrue(run.violations.isEmpty())
+        } finally {
+            run.server.shutdown()
+        }
+    }
+
+    @Test
+    fun `a refused call whose log write fails reports a violation instead of answering quietly`() {
+        val run = serverRun()
+        try {
+            val refused = run.responder.respond(submit, OcpTransactionService.SubmitIntentRequest.getDefaultInstance().toByteArray())
+            assertIs<ScriptedReply.Refused>(refused)
+            breakLog(run)
+            assertFailsWith<Exception> { run.server.finish(submit, refused, Observer()) }
+            assertEquals(1, run.violations.size)
+            assertTrue(run.violations.single().startsWith("$submit: "))
         } finally {
             run.server.shutdown()
         }

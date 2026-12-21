@@ -3,6 +3,9 @@ package com.flipcash.app.e2e
 import android.content.Context
 import android.os.Process
 import android.util.Log
+import com.flipcash.app.auth.internal.accounts.AccountStore
+import com.flipcash.app.auth.internal.accounts.AccountStoreOverride
+import com.flipcash.app.auth.internal.accounts.processMemoryAccountStore
 import com.getcode.opencode.inject.ChannelKind
 import com.getcode.opencode.inject.ManagedChannelOverride
 import com.getcode.opencode.utils.network.defaultClientInterceptors
@@ -54,6 +57,15 @@ object ScriptedMode {
     internal fun arming(): ScriptedArming {
         return arming ?: error("scripted mode used before the runner set it up")
     }
+
+    /** Opens the responder's gate on a second send, right before the user's retry gesture. */
+    internal fun allowRetry() {
+        arming?.armed?.responder?.allowRetry()
+    }
+
+    /** How many calls to [method] the log holds so far, whatever their outcome. */
+    internal fun loggedCalls(method: String): Int =
+        arming?.armed?.log?.lines().orEmpty().count { it.startsWith("$method ") }
 
     /** A plain launch built a real channel; arming after this fails closed. */
     internal fun noteRealChannel() = process.noteRealChannel()
@@ -122,10 +134,24 @@ internal object ScriptedChannelOverride : ManagedChannelOverride {
     override fun realChannelBuilt(kind: ChannelKind) = ScriptedMode.noteRealChannel()
 }
 
+/**
+ * The debug [AccountStoreOverride]: an account list that lives in this process while armed, so a
+ * scripted run's throwaway account is never written to Block Store or the system account. Unarmed,
+ * it answers null and the app builds its usual store.
+ */
+internal object ScriptedAccountStoreOverride : AccountStoreOverride {
+    override fun store(): AccountStore? =
+        if (ScriptedMode.isArmed) processMemoryAccountStore() else null
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 internal object ScriptedModeModule {
     @Provides
     @Singleton
     fun provideChannelOverride(): ManagedChannelOverride = ScriptedChannelOverride
+
+    @Provides
+    @Singleton
+    fun provideAccountStoreOverride(): AccountStoreOverride = ScriptedAccountStoreOverride
 }

@@ -46,10 +46,14 @@ class ScriptedArming(
         val scenario = ScriptedScenario.decode(readAsset("$ASSET_DIR/$id.json"))
         if (scenario.id != id) throw ScriptedViolation("scenario file for $id names ${scenario.id}")
         val allowlist = ScriptedAllowlist.decode(readAsset("$ASSET_DIR/$id.allow.json"))
+        val log = ScriptedCallLog(logFile)
+        // A record run answers anything unlisted, so its log must never pass as a run of the
+        // scenario: the checker rejects an `unscripted` outcome, even when every call was covered.
+        if (record) log.append(RECORD_MARKER_METHOD, RECORD_MARKER_OUTCOME)
         val result = Armed(
             scenario = scenario,
             responder = ScriptedResponder(scenario, allowlist, isRecording = record),
-            log = ScriptedCallLog(logFile),
+            log = log,
             isRecording = record,
         )
         armed = result
@@ -63,7 +67,7 @@ class ScriptedArming(
     @Synchronized
     fun rearm(spec: String): Armed {
         val current = armed ?: throw ScriptedViolation("not armed")
-        if (current.log.lines().isNotEmpty()) throw ScriptedViolation("re-armed after a call was served")
+        if (current.log.lines().any { it != RECORD_MARKER_LINE }) throw ScriptedViolation("re-armed after a call was served")
         armed = null
         return arm(spec)
     }
@@ -72,6 +76,11 @@ class ScriptedArming(
         const val ASSET_DIR = "e2e"
         const val EXTRA_UI_TESTING = "ui_testing"
         const val EXTRA_SCENARIO = "e2e_scenario"
+
+        /** First line of every record run's log; its outcome is one the checker never accepts. */
+        const val RECORD_MARKER_METHOD = "scripted.session/Record"
+        const val RECORD_MARKER_OUTCOME = "unscripted"
+        const val RECORD_MARKER_LINE = "$RECORD_MARKER_METHOD $RECORD_MARKER_OUTCOME"
 
         /** The scenarios this app ships. */
         val knownScenarios = setOf("chat-send-retry")

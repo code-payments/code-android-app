@@ -124,6 +124,15 @@ class ScriptedChatSmokeTest {
 
         // The receipt opens the "Message Not Sent" sheet; its Retry button resends.
         clickText(FAILED_RECEIPT, "failed receipt")
+        await("sheet Retry") { hasText("Retry") }
+        // Exactly the one failed send so far: the app did not resend on its own. The gate is
+        // closed until now, so a second send before this tap would already have failed the run.
+        val sends = ScriptedMode.loggedCalls(SEND_MESSAGE)
+        if (sends != 1) {
+            saveScreenshot("step-failed.png")
+            throw AssertionError("before the retry tap the log holds $sends SendMessage calls, expected 1")
+        }
+        ScriptedMode.allowRetry()
         clickText("Retry", "sheet Retry")
         await("delivered receipt") { hasText(DELIVERED_RECEIPT) }
         await("failed receipt to clear") { !hasText(FAILED_RECEIPT) }
@@ -292,6 +301,7 @@ class ScriptedChatSmokeTest {
         const val MESSAGE_TEXT = "Scripted hello"
         const val FAILED_RECEIPT = "Not Delivered. Tap to retry"
         const val DELIVERED_RECEIPT = "Delivered"
+        const val SEND_MESSAGE = "flipcash.messaging.v1.Messaging/SendMessage"
         const val STEP_TIMEOUT_MS = 30_000L
         const val ONBOARDING_TIMEOUT_MS = 90_000L
 
