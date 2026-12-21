@@ -3,6 +3,7 @@ package com.flipcash.app.core.backup
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -10,6 +11,20 @@ import kotlinx.coroutines.sync.withLock
 interface MessageSendObserver {
 
     suspend fun messageAccepted()
+
+    /**
+     * A payment request is about to be sent from the create tray and will fly to its place in the
+     * chat. A send the server accepts while this is held waits for [ticketSettled] before it can
+     * raise the ask, so the system prompt does not land on top of the ticket's flight.
+     */
+    fun holdForTicket(requestId: List<Byte>) = Unit
+
+    /**
+     * The held request's ticket has settled in the chat, or will never fly (the send failed, the tray
+     * closed without a flight, the flight was cancelled). Idempotent; ignored for an id that is not
+     * the held one.
+     */
+    fun ticketSettled(requestId: List<Byte>) = Unit
 
     /** Observes nothing, for platforms without the ask and for tests. */
     object None : MessageSendObserver {
@@ -40,13 +55,46 @@ class FirstMessagePushAsk(
     val pending: StateFlow<Boolean> = _pending.asStateFlow()
 
     /**
+     * The request whose ticket is in flight, and whether a send was accepted while it was. Written
+     * from the main thread (the flight) and under [decision] (acceptance), so it is a flow to
+     * compare-and-set rather than a field behind the mutex.
+     */
+    private val held = MutableStateFlow<Hold?>(null)
+
+    private data class Hold(val requestId: List<Byte>, val parked: Boolean)
+
+    override fun holdForTicket(requestId: List<Byte>) {
+        held.update { Hold(requestId, parked = it?.parked ?: false) }
+    }
+
+    override fun ticketSettled(requestId: List<Byte>) {
+        while (true) {
+            val hold = held.value ?: return
+            if (hold.requestId != requestId) return
+            if (!held.compareAndSet(hold, null)) continue
+            if (hold.parked) _pending.value = true
+            return
+        }
+    }
+
+    /** Marks the held request as having an accepted send waiting on it; false when nothing is held. */
+    private fun parkIfHeld(): Boolean {
+        while (true) {
+            val hold = held.value ?: return false
+            if (held.compareAndSet(hold, hold.copy(parked = true))) return true
+        }
+    }
+
+    /**
      * Nothing once done or while a request is out. Nothing while the gate is closed, so the next
-     * accepted send asks. Otherwise raises the ask, without marking it done.
+     * accepted send asks. Otherwise raises the ask, without marking it done, unless a request's
+     * ticket is still in flight: then the ask waits for [ticketSettled]. Any send accepted during
+     * the hold waits with it; one ask is raised either way.
      */
     override suspend fun messageAccepted() = decision.withLock {
         if (inFlight || store.firstMessageAskDone()) return@withLock
         if (!allowsPushAsk()) return@withLock
-        _pending.value = true
+        if (!parkIfHeld()) _pending.value = true
     }
 
     /**

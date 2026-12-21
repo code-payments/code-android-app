@@ -93,6 +93,8 @@ import com.flipcash.app.messenger.internal.request.ChatRequestsViewModel
 import com.flipcash.app.messenger.internal.request.RequestDetailsScreen
 import com.flipcash.app.messenger.internal.request.RequestCreateTray
 import com.flipcash.app.messenger.internal.request.RequestMoneyScreen
+import com.flipcash.app.messenger.internal.request.RequestMoneyViewModel
+import com.flipcash.app.messenger.internal.request.RequestTicketSettleViewModel
 import com.flipcash.app.messenger.internal.screens.boost.ReactionBoostAmountViewModel
 import com.flipcash.app.messenger.internal.screens.boost.ReactionBoostCurrencySheet
 import com.flipcash.app.messenger.internal.screens.boost.ReactionBoostSheet
@@ -250,7 +252,11 @@ private fun ChatFlowHost(
     val keyboard = rememberKeyboardController()
     // One flight for the flow, above the tray's sheet layer and the thread: the creation tray's
     // composition ends the moment it is dismissed, so the ticket lives here (R6).
-    val sendFlight = remember { RequestSendFlight() }
+    // It tells the push ask when a ticket has settled, so the prompt waits for the landing.
+    val ticketSettle = hiltViewModel<RequestTicketSettleViewModel>()
+    val sendFlight = remember(ticketSettle) {
+        RequestSendFlight(onSettled = ticketSettle.observer::ticketSettled)
+    }
     Box {
         CompositionLocalProvider(LocalRequestSendFlight provides sendFlight) {
             FlowHost<ChatStep, Parcelable>(
@@ -406,6 +412,13 @@ internal fun chatEntryProvider(
         val chatKind = when (val subject = chatViewModel.stateFlow.value.subject) {
             is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
             else -> ChatKind.DM
+        }
+        // A ticket that never flies (no flight, bounds not measured) is released when the tray
+        // leaves; the one that does fly settles with its flight.
+        val trayFlight = LocalRequestSendFlight.current
+        val requestMoney = hiltViewModel<RequestMoneyViewModel>()
+        DisposableEffect(requestMoney, trayFlight) {
+            onDispose { requestMoney.trayClosed(trayFlight?.requestId) }
         }
         RequestCreateTray(
             chatId = step.chatId,

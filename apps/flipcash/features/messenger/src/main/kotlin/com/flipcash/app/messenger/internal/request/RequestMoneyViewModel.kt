@@ -8,6 +8,7 @@ import com.flipcash.analytics.events.PaymentRequestEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
 import com.flipcash.app.analytics.analyticsId
+import com.flipcash.app.core.backup.MessageSendObserver
 import com.flipcash.app.core.internal.errors.showNetworkError
 import com.flipcash.app.core.ui.ConfirmationStyle
 import com.flipcash.features.messenger.R
@@ -41,6 +42,7 @@ import com.getcode.utils.trace
 import com.getcode.util.resources.ResourceHelper
 import com.getcode.view.LoadingSuccessState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -77,6 +79,7 @@ internal class RequestMoneyViewModel @Inject constructor(
     private val chatCoordinator: ChatCoordinator,
     private val userManager: UserManager,
     private val analytics: FlipcashAnalytics,
+    private val sendObserver: MessageSendObserver = MessageSendObserver.None,
 ) : ViewModel() {
 
     enum class Stage { History, Amount, Summary, People, Name }
@@ -448,7 +451,32 @@ internal class RequestMoneyViewModel @Inject constructor(
         if (_state.value.sendProgress.loading) return CreateOutcome.Skipped
         if (!reviewCollection() || _state.value.chatId == null) return CreateOutcome.Skipped
         _state.update { it.copy(sendProgress = LoadingSuccessState(loading = true)) }
-        return viewModelScope.async { createCollection(inline = true) }.await()
+        val send = viewModelScope.async { createCollection(inline = true) }
+        try {
+            return send.await()
+        } catch (cancelled: CancellationException) {
+            // The swipe was cancelled with its tray, so no ticket will fly. The send goes on in the
+            // view model and may arm the hold after this point: release once it is done.
+            send.invokeOnCompletion { releaseTicket() }
+            throw cancelled
+        }
+    }
+
+    /** The request whose ticket the first-message push ask is waiting on, until it settles. */
+    private var heldTicket: ID? = null
+
+    /**
+     * The tray left the screen. A ticket that did not fly ([flownRequestId] is not the one held:
+     * no flight, an unmeasured ticket, a refused launch) will never settle on its own, so release it.
+     * One that is flying settles when its flight finishes.
+     */
+    fun trayClosed(flownRequestId: ID?) {
+        if (heldTicket != flownRequestId) releaseTicket()
+    }
+
+    private fun releaseTicket() {
+        heldTicket?.let(sendObserver::ticketSettled)
+        heldTicket = null
     }
 
     /**
@@ -507,6 +535,12 @@ internal class RequestMoneyViewModel @Inject constructor(
         _state.update { st ->
             val held = st.collection
             if (held?.idempotencyKey == key) st.copy(collection = held.copy(createdRequestId = requestId, sealed = null)) else st
+        }
+        if (inline) {
+            // Armed before the send: the server accepts it before the flight exists, and the
+            // notification prompt must not land while the ticket is still on its way to the chat.
+            sendObserver.holdForTicket(requestId)
+            heldTicket = requestId
         }
         sendMessage(chatId, requestId)
         return CreateOutcome.Sent(requestId)

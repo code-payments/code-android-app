@@ -186,4 +186,60 @@ class RequestSendFlightTest {
             "the byline is still opening when the row swaps in",
         )
     }
+
+    // ---------------------------------------------------------------
+    // Settled: the signal the notification prompt waits on
+    // ---------------------------------------------------------------
+
+    @Test
+    fun settledFiresOnceWithTheIdOnlyWhenTheFlightFinishes() {
+        val settled = mutableListOf<ID>()
+        val flight = RequestSendFlight(onSettled = { settled += it })
+
+        flight.launch(id, source, reducedMotion = false)
+        flight.reportSlot(id, slot)
+        flight.beginSettle()
+        flight.land()
+        assertEquals(emptyList(), settled, "landed but the label has not arrived")
+
+        flight.finish()
+        flight.finish()
+        assertEquals(listOf(id), settled)
+    }
+
+    @Test
+    fun aLaunchTheFlightRefusesStillReleasesThatRequest() {
+        val settled = mutableListOf<ID>()
+        val flight = RequestSendFlight(onSettled = { settled += it })
+
+        flight.launch(id, source, reducedMotion = false)
+        assertFalse(flight.launch(other, source, reducedMotion = false))
+
+        // The refused ticket will not fly, so what waits on it is released; the live flight is not.
+        assertEquals(listOf(other), settled)
+        assertEquals(id, flight.requestId)
+    }
+
+    @Test
+    fun aRefusedLaunchForTheRequestAlreadyFlyingDoesNotReleaseIt() {
+        val settled = mutableListOf<ID>()
+        val flight = RequestSendFlight(onSettled = { settled += it })
+
+        flight.launch(id, source, reducedMotion = false)
+        assertFalse(flight.launch(id, source, reducedMotion = false))
+
+        assertEquals(emptyList(), settled)
+        flight.finish()
+        assertEquals(listOf(id), settled)
+    }
+
+    @Test
+    fun finishingAnIdleFlightSettlesNothing() {
+        val settled = mutableListOf<ID>()
+        val flight = RequestSendFlight(onSettled = { settled += it })
+
+        flight.finish()
+
+        assertEquals(emptyList(), settled)
+    }
 }

@@ -4,6 +4,12 @@ import com.flipcash.analytics.ChatKind
 import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.PaymentRequestEvents
 import com.flipcash.app.analytics.RecordingAnalytics
+import androidx.compose.ui.geometry.Rect
+import com.flipcash.app.core.backup.FirstMessagePushAsk
+import com.flipcash.app.core.backup.MessageSendObserver
+import com.flipcash.app.core.backup.PushPromptStore
+import com.flipcash.shared.chat.ui.request.FlightPhase
+import com.flipcash.shared.chat.ui.request.RequestSendFlight
 import com.flipcash.app.analytics.analytics
 import com.flipcash.app.analytics.analyticsId
 import com.flipcash.services.models.paymentrequest.PaymentRequest
@@ -50,6 +56,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** Request Money under Group Money's flag: Amount Per Person, the confirm sheet, then a collection. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -111,7 +118,7 @@ class RequestMoneyCollectionTest {
         )
     }
 
-    private fun viewModel() = RequestMoneyViewModel(
+    private fun viewModel(sendObserver: MessageSendObserver = MessageSendObserver.None) = RequestMoneyViewModel(
         exchange = exchange,
         resources = resources,
         requests = requests,
@@ -120,6 +127,7 @@ class RequestMoneyCollectionTest {
         chatCoordinator = chatCoordinator,
         userManager = userManager,
         analytics = analytics,
+        sendObserver = sendObserver,
     )
 
     private val ten = Fiat(quarks = 10_000_000L, currencyCode = CurrencyCode.USD)
@@ -935,5 +943,167 @@ class RequestMoneyCollectionTest {
         assertEquals("$10.00", ten.ticketAmount())
         assertEquals("$0.00", Fiat(quarks = 0, currencyCode = CurrencyCode.USD).ticketAmount())
         assertEquals("$2.50", Fiat(quarks = 2_500_000L, currencyCode = CurrencyCode.USD).ticketAmount())
+    }
+
+    // The first-message push ask waits for the tray's ticket to settle in the chat.
+
+    /** Records the hold and release calls in order, with the chat send between them. */
+    private val ticketEvents = mutableListOf<String>()
+
+    private val ticketObserver = object : MessageSendObserver {
+        override suspend fun messageAccepted() = Unit
+        override fun holdForTicket(requestId: List<Byte>) { ticketEvents += "hold" }
+        override fun ticketSettled(requestId: List<Byte>) { ticketEvents += "settle" }
+    }
+
+    private fun recordSends() {
+        coEvery { chatCoordinator.sendPaymentRequest(chatId, createdId) } coAnswers {
+            ticketEvents += "send"
+            Result.success(mockk(relaxed = true))
+        }
+    }
+
+    @Test
+    fun `a tray send arms the ticket hold before the chat message goes out`() = kotlinx.coroutines.test.runTest {
+        recordSends()
+        val vm = viewModel(ticketObserver).also { it.open(chatId, collections = true); it.collectionTitleChanged("Dinner") }
+        vm.key(10)
+
+        assertIs<RequestMoneyViewModel.CreateOutcome.Sent>(vm.sendFromTray())
+
+        // Acceptance lands inside the send, before any flight exists, so the hold comes first and
+        // nothing releases it until the flight (or the tray closing) does.
+        assertEquals(listOf("hold", "send"), ticketEvents)
+    }
+
+    @Test
+    fun `a flown ticket is released by its flight, not by the tray closing`() = kotlinx.coroutines.test.runTest {
+        recordSends()
+        val vm = viewModel(ticketObserver).also { it.open(chatId, collections = true); it.collectionTitleChanged("Dinner") }
+        vm.key(10)
+        vm.sendFromTray()
+
+        vm.trayClosed(flownRequestId = createdId)
+
+        assertEquals(listOf("hold", "send"), ticketEvents)
+    }
+
+    @Test
+    fun `a tray that closes with no flight releases the ticket once`() = kotlinx.coroutines.test.runTest {
+        recordSends()
+        val vm = viewModel(ticketObserver).also { it.open(chatId, collections = true); it.collectionTitleChanged("Dinner") }
+        vm.key(10)
+        vm.sendFromTray()
+
+        vm.trayClosed(flownRequestId = null)
+        vm.trayClosed(flownRequestId = null)
+
+        assertEquals(listOf("hold", "send", "settle"), ticketEvents)
+    }
+
+    @Test
+    fun `a send that is not from the tray never holds`() = kotlinx.coroutines.test.runTest {
+        recordSends()
+        val vm = viewModel(ticketObserver)
+        vm.open(chatId, collections = true)
+        vm.collectionTitleChanged("Dinner")
+        vm.enter(10)
+
+        vm.send()
+        vm.trayClosed(flownRequestId = null)
+
+        assertEquals(listOf("send"), ticketEvents)
+    }
+
+    @Test
+    fun `a failed Create holds nothing`() = kotlinx.coroutines.test.runTest {
+        recordSends()
+        coEvery { requests.create(capture(sent), capture(keys)) } returns Result.failure(IllegalStateException("offline"))
+        val vm = viewModel(ticketObserver).also { it.open(chatId, collections = true); it.collectionTitleChanged("Dinner") }
+        vm.key(10)
+
+        vm.sendFromTray()
+        vm.trayClosed(flownRequestId = null)
+
+        assertEquals(emptyList(), ticketEvents)
+    }
+
+    @Test
+    fun `a tray swipe cancelled before the hold is armed releases it once the send finishes`() = kotlinx.coroutines.test.runTest {
+        recordSends()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { crypto.sealPaymentRequestText(any(), any(), any(), any()) } coAnswers {
+            gate.await()
+            Result.success(sealed(arg(2), nonce = ++nonceCounter))
+        }
+        val vm = viewModel(ticketObserver).also { it.open(chatId, collections = true); it.collectionTitleChanged("Dinner") }
+        vm.key(10)
+
+        val swipe = backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { vm.sendFromTray() }
+        swipe.cancel()
+        assertEquals(emptyList(), ticketEvents, "the send has not reached the hold yet")
+        gate.complete(Unit)
+
+        // No ticket will fly for a cancelled swipe, so the hold is released as soon as the send ends.
+        assertEquals(listOf("hold", "send", "settle"), ticketEvents)
+    }
+
+    // The whole seam: a real ask, the tray's send, and the real flight's phases in the order the
+    // overlay drives them (accept, launch, settle, finish).
+
+    private class MemoryPushPromptStore : PushPromptStore {
+        override suspend fun firstMessageAskDone() = false
+        override suspend fun markFirstMessageAskDone() = Unit
+        override suspend fun deniedAt(): Long? = null
+        override suspend fun setDeniedAt(time: Long) = Unit
+        override suspend fun dismissedAt(): Long? = null
+        override suspend fun setDismissedAt(time: Long) = Unit
+        override suspend fun reset() = Unit
+    }
+
+    private suspend fun assertAskWaitsForTheFlight(reducedMotion: Boolean) {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+        val flight = RequestSendFlight(onSettled = ask::ticketSettled)
+        // The chat send reports server acceptance from inside sendMessage, as MessagingDelegate does.
+        coEvery { chatCoordinator.sendPaymentRequest(chatId, createdId) } coAnswers {
+            ask.messageAccepted()
+            Result.success(mockk(relaxed = true))
+        }
+        val vm = viewModel(ask).also { it.open(chatId, collections = true); it.collectionTitleChanged("Dinner") }
+        vm.key(10)
+
+        val outcome = assertIs<RequestMoneyViewModel.CreateOutcome.Sent>(vm.sendFromTray())
+        assertFalse(ask.pending.value, "accepted, but the ticket is still in the tray")
+
+        val bounds = Rect(0f, 0f, 100f, 100f)
+        assertTrue(flight.launch(outcome.requestId, bounds, reducedMotion))
+        assertFalse(ask.pending.value, "launched, not landed")
+
+        if (!reducedMotion) {
+            flight.reportSlot(outcome.requestId, bounds)
+            assertTrue(flight.beginSettle())
+            assertFalse(ask.pending.value, "settling into the thread")
+        }
+        flight.land()
+        assertEquals(FlightPhase.Landed, flight.phase)
+        assertFalse(ask.pending.value, "landed, receipt label still arriving")
+
+        flight.finish()
+        assertTrue(ask.pending.value, "settled: the prompt is now due")
+        assertTrue(ask.begin(), "the gate recheck still passes")
+
+        // The release is spent: the trailing tray-close signal does nothing.
+        vm.trayClosed(flownRequestId = outcome.requestId)
+        flight.finish()
+    }
+
+    @Test
+    fun `the push ask waits for the ticket to settle in normal motion`() = kotlinx.coroutines.test.runTest {
+        assertAskWaitsForTheFlight(reducedMotion = false)
+    }
+
+    @Test
+    fun `the push ask waits for the ticket to settle in reduced motion`() = kotlinx.coroutines.test.runTest {
+        assertAskWaitsForTheFlight(reducedMotion = true)
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -105,7 +106,13 @@ fun flightShadowAlpha(lift: Float, settle: Float): Float =
  * ([RequestSendFlightOverlay]) draws it; the thread's row and its label stay hidden until it lands.
  */
 @Stable
-class RequestSendFlight {
+class RequestSendFlight(
+    /**
+     * Told once a request's ticket is done with the screen: [finish] after it landed and its label
+     * arrived, or a [launch] this flight refused (that ticket will not fly). Never before.
+     */
+    private val onSettled: (ID) -> Unit = {},
+) {
     var phase by mutableStateOf(FlightPhase.Idle)
         private set
     var requestId: ID? by mutableStateOf(null)
@@ -135,7 +142,12 @@ class RequestSendFlight {
         reducedMotion: Boolean,
         ticket: PaymentRequestTicket? = null,
     ): Boolean {
-        if (phase != FlightPhase.Idle) return false
+        if (phase != FlightPhase.Idle) {
+            // A refused launch for the id already in the air must not release it: that ticket
+            // is still flying and settles through finish().
+            if (requestId != this.requestId) onSettled(requestId)
+            return false
+        }
         this.requestId = requestId
         this.ticket = ticket
         this.source = source
@@ -165,11 +177,13 @@ class RequestSendFlight {
     }
 
     fun finish() {
+        val settled = requestId
         phase = FlightPhase.Idle
         requestId = null
         ticket = null
         slot = null
         fadeElapsedMillis = 0
+        if (settled != null) onSettled(settled)
     }
 
     /** The thread's row for [id] is the flying copy's, so it stays hidden. */
@@ -222,43 +236,58 @@ fun RequestSendFlightOverlay(
     var origin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
 
+    // A launch followed by this overlay leaving before the effect above restarts never reaches its
+    // `finally`, so release a non-idle flight here too (finish is a no-op while idle).
+    DisposableEffect(flight) {
+        onDispose { if (flight.phase != FlightPhase.Idle) flight.finish() }
+    }
+
     LaunchedEffect(flight.launches) {
         if (flight.phase == FlightPhase.Idle) return@LaunchedEffect
-        lift.snapTo(0f)
-        settle.snapTo(0f)
-        bylineReveal.snapTo(0f)
-        if (flight.phase == FlightPhase.Fading || reduceMotion) {
-            // The hand-driven clock, as the Pay tray's ring uses under Remove animations.
-            var start = -1L
-            while (flight.fadeElapsedMillis < RequestSendFlightMotion.LandedFadeMillis) {
-                val now = withFrameNanos { it }
-                if (start < 0) start = now
-                flight.fadeElapsedMillis = ((now - start) / 1_000_000L).toInt()
+        try {
+            lift.snapTo(0f)
+            settle.snapTo(0f)
+            bylineReveal.snapTo(0f)
+            if (flight.phase == FlightPhase.Fading || reduceMotion) {
+                // The hand-driven clock, as the Pay tray's ring uses under Remove animations.
+                var start = -1L
+                while (flight.fadeElapsedMillis < RequestSendFlightMotion.LandedFadeMillis) {
+                    val now = withFrameNanos { it }
+                    if (start < 0) start = now
+                    flight.fadeElapsedMillis = ((now - start) / 1_000_000L).toInt()
+                }
+                flight.land()
+                // Under reduced motion the label snaps in on the frame after the landing lifts its
+                // hold, so wait for that frame before releasing what waits on the receipt.
+                withFrameNanos { }
+                flight.finish()
+                return@LaunchedEffect
             }
+            val liftSpec = RequestSendFlightMotion.Lift
+            // The byline's space opens with the lift, beside it, not with the settle.
+            launch {
+                bylineReveal.animateTo(
+                    1f,
+                    tween(RequestSendFlightMotion.BylineRevealMillis, easing = LinearEasing),
+                )
+            }
+            lift.animateTo(1f, spring(liftSpec.dampingRatio, liftSpec.stiffness))
+            withTimeoutOrNull(RequestSendFlightMotion.SlotWaitMillis) {
+                while (!flight.beginSettle()) withFrameNanos { }
+            }
+            if (flight.phase == FlightPhase.Settling) {
+                val settleSpec = RequestSendFlightMotion.Settle
+                settle.animateTo(1f, spring(settleSpec.dampingRatio, settleSpec.stiffness))
+            }
+            // No slot (the row never composed): land where it is rather than hang.
             flight.land()
+            delay(RequestSendFlightMotion.LandedFadeMillis.toLong())
             flight.finish()
-            return@LaunchedEffect
+        } finally {
+            // The overlay left composition (or the effect was cancelled) mid-flight: the ticket will
+            // not land, so release whatever waits on it rather than leak the hold.
+            if (flight.phase != FlightPhase.Idle) flight.finish()
         }
-        val liftSpec = RequestSendFlightMotion.Lift
-        // The byline's space opens with the lift, beside it, not with the settle.
-        launch {
-            bylineReveal.animateTo(
-                1f,
-                tween(RequestSendFlightMotion.BylineRevealMillis, easing = LinearEasing),
-            )
-        }
-        lift.animateTo(1f, spring(liftSpec.dampingRatio, liftSpec.stiffness))
-        withTimeoutOrNull(RequestSendFlightMotion.SlotWaitMillis) {
-            while (!flight.beginSettle()) withFrameNanos { }
-        }
-        if (flight.phase == FlightPhase.Settling) {
-            val settleSpec = RequestSendFlightMotion.Settle
-            settle.animateTo(1f, spring(settleSpec.dampingRatio, settleSpec.stiffness))
-        }
-        // No slot (the row never composed): land where it is rather than hang.
-        flight.land()
-        delay(RequestSendFlightMotion.LandedFadeMillis.toLong())
-        flight.finish()
     }
 
     Box(
