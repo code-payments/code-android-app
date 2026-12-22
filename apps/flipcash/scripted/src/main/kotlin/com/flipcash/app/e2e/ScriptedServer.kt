@@ -63,7 +63,7 @@ internal class ScriptedServer(
         }
     }
 
-    private fun handle(method: String, out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
+    internal fun handle(method: String, out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
         val entry = armed.scenario.calls[method]
         if (entry == null || method in armed.scenario.hold) {
             // Nothing to wait for: an unlisted, allowlisted or held method is decided from its name.
@@ -115,7 +115,7 @@ internal class ScriptedServer(
                     out.onCompleted()
                 }
                 is ScriptedReply.Failure -> out.onError(reply.code.toStatus().asException())
-                ScriptedReply.Hold -> Unit
+                is ScriptedReply.Hold -> reply.first?.let(out::onNext)
                 ScriptedReply.Unimplemented, ScriptedReply.Unscripted ->
                     out.onError(Status.UNIMPLEMENTED.asException())
                 is ScriptedReply.Refused ->

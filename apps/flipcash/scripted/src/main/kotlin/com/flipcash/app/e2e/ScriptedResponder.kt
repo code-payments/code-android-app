@@ -1,7 +1,9 @@
 package com.flipcash.app.e2e
 
 import com.codeinc.flipcash.gen.common.v1.Common
+import com.flipcash.app.e2e.payment.SUBMIT_INTENT_PAYMENT
 import com.google.protobuf.ByteString
+import com.google.protobuf.InvalidProtocolBufferException
 import io.grpc.Status
 import kotlinx.serialization.json.JsonObject
 
@@ -21,7 +23,7 @@ internal sealed interface ScriptedReply {
     }
 
     /** Accepts the call and never completes it. */
-    data object Hold : ScriptedReply {
+    class Hold(val first: ByteArray?) : ScriptedReply {
         override val outcome = "held"
     }
 
@@ -68,6 +70,7 @@ class ScriptedCalls internal constructor(val state: ScriptedState, val seed: Jso
         val failure: Status.Code? = null,
         val admit: Call.() -> Unit = {},
         val answer: (Call.() -> ByteArray)? = null,
+        val first: (Call.() -> ByteArray)? = null,
     )
 
     internal val handlers = mutableMapOf<String, Handler>()
@@ -82,7 +85,7 @@ class ScriptedCalls internal constructor(val state: ScriptedState, val seed: Jso
         answer: Call.() -> ByteArray,
     ) = add(method, Handler(status, admit, answer))
 
-    fun hold(method: String) = add(method, Handler())
+    fun hold(method: String, first: (Call.() -> ByteArray)? = null) = add(method, Handler(first = first))
 
     private fun add(method: String, handler: Handler) {
         if (handlers.put(method, handler) != null) throw ScriptedViolation("duplicate builder for $method")
@@ -145,10 +148,10 @@ internal class ScriptedResponder(
             isRecording -> ScriptedReply.Unscripted
             else -> ScriptedReply.Violation("$method is neither scripted nor allowlisted")
         }
-        val answer = handler.answer ?: return ScriptedReply.Hold
         return try {
             val number = (calls[method] ?: 0) + 1
             val call = ScriptedCalls.Call(request, number, state)
+            val answer = handler.answer ?: return ScriptedReply.Hold(handler.first?.invoke(call))
             handler.admit(call)
             val script = scenario.calls.getValue(method).script
             if (script != null && number > script.size) return ScriptedReply.Violation("$method past its script")
@@ -159,8 +162,10 @@ internal class ScriptedResponder(
             ScriptedReply.Refused(refusal.reason)
         } catch (violation: ScriptedViolation) {
             ScriptedReply.Violation(violation.reason)
-        } catch (_: Exception) {
-            ScriptedReply.Violation("$method request does not decode")
+        } catch (e: Exception) {
+            if (e is InvalidProtocolBufferException && method == SUBMIT_INTENT && SUBMIT_INTENT_PAYMENT in handlers) {
+                ScriptedReply.Refused("SubmitIntent did not decode")
+            } else ScriptedReply.Violation("$method request does not decode")
         }
     }
 }

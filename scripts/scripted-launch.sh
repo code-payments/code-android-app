@@ -19,3 +19,7 @@ adb -s "$serial" shell "am force-stop $pkg &&
     am start -W -n $pkg/com.flipcash.app.MainActivity -a android.intent.action.VIEW \
         -d flipcash://e2e-scripted-login --ez ui_testing true --es e2e_scenario $id &&
     pidof $pkg"
+
+if [ "$id" = request-pay ]; then
+    echo 'Open Scripted Group, tap Pay on Sam’s $10.00 request, then swipe. Paying holds for five seconds.'
+fi

@@ -11,6 +11,7 @@ import com.codeinc.flipcash.gen.profile.v1.Model as Profile
 import com.codeinc.flipcash.gen.resolver.v1.Model as Resolver
 import com.codeinc.flipcash.gen.resolver.v1.ResolverService
 import com.codeinc.opencode.gen.common.v1.Model.SolanaAccountId
+import com.codeinc.opencode.gen.common.v1.Model.Signature
 import com.codeinc.opencode.gen.currency.v1.OcpCurrencyService as Currency
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService as Transaction
 import com.flipcash.app.e2e.payment.PaymentLedger
@@ -118,24 +119,38 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
         ).also { state.featureState = it }
         val viewer = Payment.Payer.newBuilder().setUserId(state.user).setNativeAmountDue(amount)
             .setUnpaid(Payment.Payer.Unpaid.getDefaultInstance()).build()
+        // The collection stays open for other members. Both payer sections share the new version.
+        val paidTicket = ticket.toBuilder().setVersion(2)
+            .setPayerSummary(ticket.payerSummary.toBuilder().setPaidCount(1).setNativeAmountPaid(amount))
+            .build()
+        val paidViewer by lazy {
+            viewer.toBuilder().setNativeAmountPaid(amount).setPaid(
+                Payment.Paid.newBuilder().setPaidAt(now())
+                    .setIntent(Common.IntentId.newBuilder().setValue(checkNotNull(ledger.paidIntentId))),
+            ).build()
+        }
+        fun currentTicket() = if (ledger.paidBy == state.user) paidTicket else ticket
+        fun currentViewer() = if (ledger.paidBy == state.user) paidViewer else viewer
 
         reply("flipcash.paymentrequest.v1.PaymentRequest/GetChatPaymentRequests") {
             val query = Requests.GetChatPaymentRequestsRequest.parseFrom(request)
             require(query.chatId == chatId)
             Requests.GetChatPaymentRequestsResponse.newBuilder().apply {
-                if (query.section == Requests.GetChatPaymentRequestsRequest.Section.OPEN) addPaymentRequests(ticket)
+                if (query.section == Requests.GetChatPaymentRequestsRequest.Section.OPEN) addPaymentRequests(currentTicket())
             }.build().toByteArray()
         }
         reply("flipcash.paymentrequest.v1.PaymentRequest/GetPaymentRequest") {
             require(Requests.GetPaymentRequestRequest.parseFrom(request).paymentRequestId == requestId)
-            Requests.GetPaymentRequestResponse.newBuilder().setPaymentRequest(ticket).setCallerPayer(viewer)
+            Requests.GetPaymentRequestResponse.newBuilder().setPaymentRequest(currentTicket()).setCallerPayer(currentViewer())
                 .build().toByteArray()
         }
         reply("flipcash.paymentrequest.v1.PaymentRequest/GetPayers") {
             val query = Requests.GetPayersRequest.parseFrom(request)
             require(query.paymentRequestId == requestId)
-            Requests.GetPayersResponse.newBuilder().setVersion(ticket.version).apply {
-                if (query.section == Requests.GetPayersRequest.Section.UNPAID) addPayers(viewer)
+            val payer = currentViewer()
+            val section = if (payer.hasPaid()) Requests.GetPayersRequest.Section.PAID else Requests.GetPayersRequest.Section.UNPAID
+            Requests.GetPayersResponse.newBuilder().setVersion(currentTicket().version).apply {
+                if (query.section == section) addPayers(payer)
             }.build().toByteArray()
         }
         reply("flipcash.paymentrequest.v1.PaymentRequest/GetPaymentIntentId") {
@@ -157,8 +172,19 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
             ).build().toByteArray()
         }
         reply("ocp.currency.v1.Currency/GetMints") { usdfWithVm(group.vmAuthority) }
-        // Every rate message this stream serves goes through ledger.recordServedRate first (rule 8).
-        hold("ocp.currency.v1.Currency/StreamLiveMintData")
+        hold("ocp.currency.v1.Currency/StreamLiveMintData") {
+            val rate = Currency.VerifiedCoreMintFiatExchangeRate.newBuilder()
+                .setExchangeRate(Currency.CoreMintFiatExchangeRate.newBuilder()
+                    .setCurrencyCode("usd").setExchangeRate(1.0).setTimestamp(now()))
+                .setSignature(Signature.newBuilder().setValue(ByteString.copyFrom(ByteArray(64))))
+                .build()
+            (state.featureState as PaymentLedger).recordServedRate(rate)
+            Currency.StreamLiveMintDataResponse.newBuilder().setData(
+                Currency.StreamLiveMintDataResponse.LiveData.newBuilder().setCoreMintFiatExchangeRates(
+                    Currency.VerifiedCoreMintFiatExchangeRateBatch.newBuilder().addExchangeRates(rate),
+                ),
+            ).build().toByteArray()
+        }
         // A public payment's SubmitIntent stream; the conversation is in payment/PaymentConversation.
         reply(SUBMIT_INTENT_PAYMENT, admit = { ledger.admit(request, state.owner) }) {
             serverParameters(checkNotNull(ledger.admitted))
@@ -228,6 +254,7 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
             .build().toByteArray()
     }
 
+    private fun now() = Instant.now().let { Timestamp.newBuilder().setSeconds(it.epochSecond).setNanos(it.nano).build() }
     private fun PublicKey.accountId() = SolanaAccountId.newBuilder().setValue(ByteString.copyFrom(bytes.toByteArray())).build()
     private fun String.asBytes() = ByteString.copyFrom(hexBytes())
 

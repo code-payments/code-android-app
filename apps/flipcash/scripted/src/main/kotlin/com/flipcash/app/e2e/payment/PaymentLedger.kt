@@ -44,6 +44,7 @@ internal class PaymentLedger(
     /** The payer once the payment has settled; paid reads answer from this. */
     var paidBy: Common.UserId? = null
         private set
+    val paidIntentId: ByteString? get() = paid.singleOrNull()
 
     fun randomBytes(size: Int): ByteArray = ByteArray(size).also(random::nextBytes)
 
