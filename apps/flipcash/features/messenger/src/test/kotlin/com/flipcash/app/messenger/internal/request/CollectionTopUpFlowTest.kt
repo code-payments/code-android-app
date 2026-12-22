@@ -1721,6 +1721,76 @@ class CollectionTopUpFlowTest {
         assertEquals(1, paid)
     }
 
+    private fun heldRecheck(): Pair<RequestPayFlow, CompletableDeferred<Result<ShareToPay>>> {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        val answer = CompletableDeferred<Result<ShareToPay>>()
+        var attempts = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            attempts++
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        }
+        coEvery { payments.prepare(any(), any()) } coAnswers {
+            if (attempts == FAILS_EVERY_ATTEMPT) answer.await() else Result.success(request)
+        }
+        val f = openTray()
+        f.onAddAndPay()
+        assertEquals(FAILS_EVERY_ATTEMPT, attempts)
+        assertTrue(f.state.value.finishing && f.state.value.progress.loading, "keep the locked ring until the recheck returns")
+        f.confirm()
+        f.dismiss()
+        assertTrue(f.state.value.open)
+        assertEquals(FAILS_EVERY_ATTEMPT, attempts)
+        return f to answer
+    }
+
+    @Test
+    fun `an unpaid recheck unlocks directly on Retry`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.success(request))
+        assertNotNull(f.state.value.topUpSafe)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `a failed recheck unlocks directly on Retry`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.failure(IllegalStateException("offline")))
+        assertNotNull(f.state.value.topUpSafe)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `a cancelled recheck releases the tray`() {
+        val (f, answer) = heldRecheck()
+        answer.cancel()
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `a paid recheck closes the tray`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.success(ShareToPay.NothingToPay(request.request)))
+        assertFalse(f.state.value.open)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `an unavailable recheck closes the tray`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.success(ShareToPay.Unavailable(request.request)))
+        assertFalse(f.state.value.open)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `a closed recheck closes the tray`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.success(ShareToPay.Closed(request.request)))
+        assertFalse(f.state.value.open)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
     /**
      * iOS red-team: the Dollars a top-up added are known unspent only when the server refused every
      * payment from them. The tray then says they are safe, and no error dialog shows.

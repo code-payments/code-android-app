@@ -1274,8 +1274,28 @@ internal class RequestPayFlow(
         paymentRequestPaid(AnalyticsState.FAILURE, pending, resolveChatKind(pending.request), cause.analytics)
             ?.let(analytics::track)
         retryAsksFirst = true
+        val viewer = viewerId
+        // Only a refusal in Dollars proves the landed top-up is unspent. Keep the ring locked
+        // through the bounded recheck, then close or publish Retry and unlock in one state change.
+        val safe = landedTopUp?.takeIf {
+            _state.value.tray && !landedTopUpMayBeSpent && cause.isRefusal && token.address == Mint.usdf
+        }
+        if (safe != null && viewer != null) {
+            clearLandedTopUp()
+            try {
+                showRefetched(payments.prepare(pending.request.id, viewer).getOrNull())
+            } finally {
+                // A terminal answer already dismissed the tray. Cancellation must also release it.
+                _state.update {
+                    if (!it.finishing) it else it.copy(
+                        progress = LoadingSuccessState(), finishing = false, direct = false, topUpSafe = safe,
+                    )
+                }
+            }
+            return
+        }
         _state.update { it.copy(progress = LoadingSuccessState(), finishing = false, direct = false) }
-        val viewer = viewerId ?: return
+        if (viewer == null) return
         if (cause is PaymentNotConfirmed) {
             presentPaymentError(cause)
             scope.launch {
@@ -1285,15 +1305,8 @@ internal class RequestPayFlow(
             }
             return
         }
-        // "Safe in your Dollars" holds only for a payment made in Dollars: another currency's payment
-        // may have spent from elsewhere.
-        val safe = landedTopUp?.takeIf {
-            _state.value.tray && !landedTopUpMayBeSpent && cause.isRefusal && token.address == Mint.usdf
-        }
         clearLandedTopUp()
-        if (!showRefetched(payments.prepare(pending.request.id, viewer).getOrNull())) return
-        // The retry page takes the place of the failure's alert (R21).
-        if (safe != null) _state.update { it.copy(topUpSafe = safe) } else presentPaymentError(cause)
+        if (showRefetched(payments.prepare(pending.request.id, viewer).getOrNull())) presentPaymentError(cause)
     }
 
     /** A top-up of [usdCents], as "$5.00". */
@@ -1311,12 +1324,12 @@ internal class RequestPayFlow(
     private fun showRefetched(found: ShareToPay?): Boolean {
         when (found) {
             is ShareToPay.Closed -> {
-                dismiss()
+                resetSheet()
                 presentClosed()
             }
-            is ShareToPay.NothingToPay -> dismiss()
+            is ShareToPay.NothingToPay -> resetSheet()
             is ShareToPay.Unavailable -> {
-                dismiss()
+                resetSheet()
                 onUnavailable()
             }
             is ShareToPay.Ready -> {
@@ -1357,6 +1370,10 @@ internal class RequestPayFlow(
 
     fun dismiss() {
         if (!_state.value.progress.isIdle && !_state.value.progress.success) return
+        resetSheet()
+    }
+
+    private fun resetSheet() {
         ready = null
         retryAsksFirst = false
         awaitingVerification = false
