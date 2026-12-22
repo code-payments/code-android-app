@@ -1,0 +1,329 @@
+package com.flipcash.app.e2e
+
+import com.codeinc.flipcash.gen.account.v1.FlipcashAccountService
+import com.codeinc.flipcash.gen.common.v1.Common
+import com.codeinc.flipcash.gen.paymentrequest.v1.Model as Payment
+import com.codeinc.flipcash.gen.paymentrequest.v1.PaymentrequestService as Requests
+import com.codeinc.flipcash.gen.paymentrequest.v1.PaymentrequestService.GetPayersRequest.Section
+import com.codeinc.opencode.gen.account.v1.OcpAccountService
+import com.codeinc.opencode.gen.common.v1.Model.Signature
+import com.codeinc.opencode.gen.currency.v1.OcpCurrencyService as Currency
+import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService as Transaction
+import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService.SubmitIntentRequest
+import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService.SubmitIntentResponse
+import com.flipcash.app.e2e.payment.PaymentLedger
+import com.flipcash.app.e2e.payment.SUBMIT_INTENT_PAYMENT
+import com.flipcash.app.e2e.payment.releasePayment
+import com.flipcash.services.models.buildRequestedPaymentMetadata
+import com.flipcash.services.models.chat.ChatId
+import com.getcode.crypt.DerivePath
+import com.getcode.crypt.DerivedKey
+import com.getcode.ed25519kmp.Ed25519
+import com.getcode.opencode.annotations.InternalOpenCodeApi
+import com.getcode.opencode.internal.manager.VerifiedState
+import com.getcode.opencode.internal.network.api.intents.IntentTransfer
+import com.getcode.opencode.internal.network.extensions.newInstance
+import com.getcode.opencode.internal.network.extensions.requestToSubmitActions
+import com.getcode.opencode.internal.network.extensions.requestToSubmitSignatures
+import com.getcode.opencode.internal.solana.extensions.newInstance
+import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.LocalFiat
+import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.model.financial.VmMetadata
+import com.getcode.opencode.model.financial.usdf
+import com.getcode.opencode.solana.intents.ServerParameter
+import com.getcode.opencode.solana.keys.TimelockDerivedAccounts
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
+import com.google.protobuf.ByteString
+import com.google.protobuf.MessageLite
+import io.grpc.Status
+import io.grpc.stub.StreamObserver
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(InternalOpenCodeApi::class)
+class ScriptedPaymentTest {
+    private val log = Files.createTempFile("request-pay", ".log").toFile()
+    private val armed = ScriptedArming({ File("src/main/assets", it).readText() }, log).arm("request-pay")
+    private val responder = armed.resolve(setOf(RequestPayFeature()))
+    private val server = ScriptedServer(armed) { error(it) }
+    private val ledger = responder.withState { featureState as PaymentLedger }
+    private val requestId = Payment.PaymentRequestId.newBuilder().setValue(ledger.requestId).build()
+    private val chatId = Common.ChatId.newBuilder().setValue(ledger.chatId).build()
+    private val signer = Ed25519.createKeyPair()
+    private val requests = "flipcash.paymentrequest.v1.PaymentRequest/"
+    private val rates = "ocp.currency.v1.Currency/StreamLiveMintData"
+
+    private class Replies : StreamObserver<ByteArray> {
+        val messages = mutableListOf<ByteArray>()
+        var status: Status.Code? = null
+        override fun onNext(value: ByteArray) { messages += value }
+        override fun onError(t: Throwable) { status = Status.fromThrowable(t).code }
+        override fun onCompleted() { status = Status.Code.OK }
+    }
+
+    private val replies = Replies()
+    private val stream = server.handle(SUBMIT_INTENT, replies)
+
+    @AfterTest
+    fun close() {
+        stream.onCompleted()
+        server.shutdown()
+        log.delete()
+    }
+
+    private fun call(method: String, request: MessageLite): ByteArray {
+        val out = Replies()
+        server.handle(method, out).onNext(request.toByteArray())
+        assertEquals(Status.Code.OK, out.status, method)
+        return out.messages.single()
+    }
+
+    private fun rate(): Currency.VerifiedCoreMintFiatExchangeRate {
+        val out = Replies()
+        server.handle(rates, out)
+        assertNull(out.status)
+        assertEquals("$rates held", armed.log.lines().last())
+        val data = Currency.StreamLiveMintDataResponse.parseFrom(out.messages.single()).data
+        return data.coreMintFiatExchangeRates.exchangeRatesList.single()
+    }
+
+    private fun issue() = Requests.GetPaymentIntentIdResponse.parseFrom(call(
+        requests + "GetPaymentIntentId",
+        Requests.GetPaymentIntentIdRequest.newBuilder().setPaymentRequestId(requestId).build(),
+    )).paymentIntentId.value
+
+    private val intent by lazy {
+        call("flipcash.account.v1.Account/Login", FlipcashAccountService.LoginRequest.newBuilder()
+            .setAuth(Common.Auth.newBuilder().setKeyPair(Common.Auth.KeyPair.newBuilder()
+                .setPubKey(Common.PublicKey.newBuilder().setValue(ByteString.copyFrom(signer.publicKeyBytes)))))
+            .build())
+        val vm = Currency.GetMintsResponse.parseFrom(call(
+            "ocp.currency.v1.Currency/GetMints", Currency.GetMintsRequest.getDefaultInstance(),
+        )).metadataByAddressMap.values.single().vmMetadata
+        val token = Token.usdf.copy(vmMetadata = VmMetadata(
+            PublicKey(vm.vm.value.toByteArray().toList()),
+            PublicKey(vm.authority.value.toByteArray().toList()),
+            vm.lockDurationInDays,
+        ))
+        IntentTransfer.create(
+            amount = LocalFiat.fromUsd(Fiat(quarks = 10_000_000L)),
+            mint = Mint.usdf,
+            sourceCluster = AccountCluster.newInstance(DerivedKey(DerivePath.primary, signer), token),
+            destination = TimelockDerivedAccounts.newInstance(ledger.creatorOwner, token).vault.publicKey,
+            destinationOwner = ledger.creatorOwner,
+            verifiedState = VerifiedState(rate(), null),
+            appMetadata = buildRequestedPaymentMetadata(ChatId(chatId.value.toByteArray()), requestId.value.toByteArray()),
+            intentId = PublicKey(issue().toByteArray().toList()),
+        )
+    }
+    private val original by lazy { intent.requestToSubmitActions(signer) }
+
+    private fun signatures(): SubmitIntentRequest {
+        stream.onNext(original.toByteArray())
+        val params = SubmitIntentResponse.parseFrom(replies.messages.single()).serverParameters
+        intent.apply(params.serverParametersList.map { ServerParameter.newInstance(it) })
+        return intent.requestToSubmitSignatures()
+    }
+
+    private fun balance() = OcpAccountService.GetTokenAccountInfosResponse.parseFrom(call(
+        "ocp.account.v1.Account/GetTokenAccountInfos", OcpAccountService.GetTokenAccountInfosRequest.getDefaultInstance(),
+    )).tokenAccountInfosMap.values.single().balance
+
+    private fun payers(section: Section) = Requests.GetPayersResponse.parseFrom(call(
+        requests + "GetPayers",
+        Requests.GetPayersRequest.newBuilder().setPaymentRequestId(requestId).setSection(section).build(),
+    ))
+
+    private fun ticket() = Requests.GetPaymentRequestResponse.parseFrom(call(
+        requests + "GetPaymentRequest",
+        Requests.GetPaymentRequestRequest.newBuilder().setPaymentRequestId(requestId).build(),
+    ))
+
+    @Test
+    fun `shipping encoder pays once and only after release`() {
+        val actions = original
+        // Reopening the stream and issuing another id invalidate neither earlier value.
+        rate()
+        issue()
+        assertNull(ledger.releaseAfterMs)
+        stream.onNext(signatures().toByteArray())
+        assertNull(replies.status)
+        assertEquals(1, replies.messages.size)
+        assertFalse(armed.log.lines().any { it.startsWith(SUBMIT_INTENT_PAYMENT) })
+        assertEquals(25_000_000L, balance())
+        assertTrue(ticket().callerPayer.hasUnpaid())
+        assertEquals(1, payers(Section.UNPAID).payersCount)
+        assertEquals(0, payers(Section.PAID).payersCount)
+
+        responder.releasePayment()
+        responder.releasePayment()
+        assertEquals(Status.Code.OK, replies.status)
+        assertEquals(2, replies.messages.size)
+        assertTrue(SubmitIntentResponse.parseFrom(replies.messages.last()).hasSuccess())
+        assertEquals(1, armed.log.lines().count { it == "$SUBMIT_INTENT_PAYMENT ok" })
+        assertEquals(15_000_000L, balance())
+        val read = ticket()
+        assertEquals(1, read.paymentRequest.payerSummary.paidCount)
+        assertEquals(10.0, read.paymentRequest.payerSummary.nativeAmountPaid)
+        assertEquals(10.0, read.callerPayer.nativeAmountPaid)
+        assertEquals(actions.submitActions.id.value, read.callerPayer.paid.intent.value)
+        assertEquals(0, payers(Section.UNPAID).payersCount)
+        val paid = payers(Section.PAID)
+        assertEquals(2L, paid.version)
+        assertEquals(paid.version, read.paymentRequest.version)
+        assertEquals(read.callerPayer, paid.payersList.single())
+        val page = Requests.GetChatPaymentRequestsResponse.parseFrom(call(
+            requests + "GetChatPaymentRequests", Requests.GetChatPaymentRequestsRequest.newBuilder()
+                .setChatId(chatId).setSection(Requests.GetChatPaymentRequestsRequest.Section.OPEN).build(),
+        ))
+        assertEquals(read.paymentRequest, page.paymentRequestsList.single())
+    }
+
+    @Test
+    fun `release before the signatures still requires both signed messages`() {
+        responder.releasePayment()
+        val signed = signatures()
+        assertNull(replies.status)
+        assertNull(ledger.paidBy)
+        stream.onNext(signed.toByteArray())
+        assertEquals(Status.Code.OK, replies.status)
+        assertEquals(15_000_000L, balance())
+    }
+
+    @Test
+    fun `each held stream serves a fresh recorded USD rate`() {
+        val before = System.currentTimeMillis() / 1000
+        val first = rate()
+        val second = rate()
+        for (served in listOf(first, second)) {
+            assertTrue(ledger.isServed(served))
+            assertEquals("usd", served.exchangeRate.currencyCode)
+            assertEquals(1.0, served.exchangeRate.exchangeRate)
+            assertTrue(served.exchangeRate.timestamp.seconds in before..System.currentTimeMillis() / 1000)
+        }
+    }
+
+    // Sign each changed message so a stale signature cannot mask the rule under test.
+    private fun changed(edit: SubmitIntentRequest.SubmitActions.Builder.() -> Unit): SubmitIntentRequest {
+        val actions = original.submitActions.toBuilder().clearSignature().apply(edit)
+        val signature = signer.sign(actions.build().toByteArray())
+        actions.setSignature(Signature.newBuilder().setValue(ByteString.copyFrom(signature)))
+        return original.toBuilder().setSubmitActions(actions).build()
+    }
+
+    private fun payment(edit: Transaction.SendPublicPaymentMetadata.Builder.() -> Unit) = changed {
+        setMetadata(metadata.toBuilder().setSendPublicPayment(metadata.sendPublicPayment.toBuilder().apply(edit)))
+    }
+
+    private fun transfer(edit: Transaction.NoPrivacyTransferAction.Builder.() -> Unit) = changed {
+        val action = getActions(0)
+        setActions(0, action.toBuilder().setNoPrivacyTransfer(action.noPrivacyTransfer.toBuilder().apply(edit)))
+    }
+
+    private fun deny(request: SubmitIntentRequest) = denyBytes(request.toByteArray())
+
+    private fun denyBytes(bytes: ByteArray, method: String = SUBMIT_INTENT_PAYMENT) {
+        stream.onNext(bytes)
+        assertEquals(Status.Code.PERMISSION_DENIED, replies.status)
+        assertEquals(listOf("$method violation"), armed.log.lines().filter { it.startsWith(SUBMIT_INTENT) })
+        assertNull(ledger.paidBy)
+        assertEquals(25_000_000L, balance())
+    }
+
+    @Test fun `1 non payment metadata`() =
+        denyBytes(changed { clearMetadata() }.toByteArray(), SUBMIT_INTENT)
+
+    @Test fun `2 withdrawal`() = deny(payment { setIsWithdrawal(true) })
+    @Test fun `2 indirect`() = deny(payment { setIsIndirectSend(true) })
+    @Test fun `3 unissued id`() = deny(changed { clearId() })
+
+    @Test
+    fun `3 paid id cannot be replayed`() {
+        val request = original.toByteArray()
+        stream.onNext(signatures().toByteArray())
+        responder.releasePayment()
+        assertEquals(Status.Code.OK, replies.status)
+        val replay = Replies()
+        server.handle(SUBMIT_INTENT, replay).onNext(request)
+        assertEquals(Status.Code.PERMISSION_DENIED, replay.status)
+        assertEquals("$SUBMIT_INTENT_PAYMENT violation", armed.log.lines().last())
+        assertEquals(15_000_000L, balance())
+    }
+
+    @Test fun `4 owner differs from login`() = deny(changed { setOwner(metadata.sendPublicPayment.destinationOwner) })
+    @Test fun `4 bad signature`() = deny(original.toBuilder().setSubmitActions(
+        original.submitActions.toBuilder().setSignature(Signature.newBuilder().setValue(ByteString.copyFrom(ByteArray(64)))),
+    ).build())
+    @Test fun `5 two actions`() = deny(changed { addActions(getActions(0)) })
+    @Test fun `5 wrong action id`() = deny(changed { setActions(0, getActions(0).toBuilder().setId(1)) })
+    @Test fun `5 wrong action type`() = deny(changed { setActions(0, getActions(0).toBuilder().clearNoPrivacyTransfer()) })
+    @Test fun `5 wrong authority`() = deny(transfer { setAuthority(destination) })
+    @Test fun `6 wrong source`() = deny(transfer { setSource(destination) })
+    @Test fun `6 wrong destination`() = deny(payment { setDestination(source) })
+    @Test fun `6 wrong destination owner`() = deny(payment { setDestinationOwner(source) })
+    @Test fun `7 wrong metadata mint`() = deny(payment { setMint(source) })
+    @Test fun `7 wrong transfer mint`() = deny(transfer { setMint(source) })
+    @Test fun `7 wrong transfer amount`() = deny(transfer { setAmount(1) })
+    @Test fun `7 wrong metadata quarks`() = deny(payment { setClientExchangeData(clientExchangeData.toBuilder().setQuarks(1)) })
+    @Test fun `8 no exchange data`() = deny(payment { clearClientExchangeData() })
+    @Test fun `8 wrong native amount`() = deny(payment { setClientExchangeData(clientExchangeData.toBuilder().setNativeAmount(1.0)) })
+    @Test fun `8 wrong exchange mint`() = deny(payment { setClientExchangeData(clientExchangeData.toBuilder().setMint(source)) })
+
+    @Test
+    fun `8 unserved rate with the same price`() = deny(payment {
+        val rate = clientExchangeData.coreMintFiatExchangeRate.toBuilder().clearSignature()
+        setClientExchangeData(clientExchangeData.toBuilder().setCoreMintFiatExchangeRate(rate))
+    })
+
+    @Test fun `9 wrong chat`() = deny(wrongMetadata(ByteArray(16), requestId.value.toByteArray()))
+    @Test fun `9 wrong request`() = deny(wrongMetadata(chatId.value.toByteArray(), ByteArray(16)))
+
+    private fun wrongMetadata(chat: ByteArray, request: ByteArray) = changed {
+        val data = checkNotNull(buildRequestedPaymentMetadata(ChatId(chat), request))
+        setMetadata(metadata.toBuilder().setAppMetadata(metadata.appMetadata.toBuilder().setValue(ByteString.copyFrom(data))))
+    }
+
+    @Test
+    fun `9 malformed app metadata`() = deny(changed {
+        setMetadata(metadata.toBuilder().setAppMetadata(metadata.appMetadata.toBuilder().setValue(ByteString.copyFrom(byteArrayOf(0)))))
+    })
+
+    @Test
+    fun `10 invalid compact signature even after early release`() {
+        responder.releasePayment()
+        val request = signatures()
+        val wrong = request.submitSignatures.toBuilder().setSignatures(0, original.submitActions.signature)
+        deny(request.toBuilder().setSubmitSignatures(wrong).build())
+    }
+
+    @Test
+    fun `10 truncated signature`() {
+        val request = signatures()
+        val short = Signature.newBuilder().setValue(ByteString.copyFrom(ByteArray(63)))
+        deny(request.toBuilder().setSubmitSignatures(request.submitSignatures.toBuilder().setSignatures(0, short)).build())
+    }
+
+    @Test
+    fun `10 two signatures`() {
+        val request = signatures()
+        val extra = request.submitSignatures.toBuilder().addSignatures(request.submitSignatures.getSignatures(0))
+        deny(request.toBuilder().setSubmitSignatures(extra).build())
+    }
+
+    @Test fun `malformed first frame`() = denyBytes(byteArrayOf(0), SUBMIT_INTENT)
+
+    @Test
+    fun `malformed signatures frame`() {
+        stream.onNext(original.toByteArray())
+        denyBytes(byteArrayOf(0))
+    }
+}
