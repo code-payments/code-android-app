@@ -605,11 +605,10 @@ class DiscreteEdgeCaseTests {
     }
 
     @Test
-    fun `6-4 Very large value doesn't crash`() {
+    fun `6-4 Value beyond the whole supply's cost returns failure`() {
         val hugeValue = BigDecimal("999999999999999999999999999999")
         val result = curve.valueToTokens(currentSupply = Decimals.ZERO, value = hugeValue)
-        // Should either return failure or a valid (possibly capped) result - just checking it doesn't crash
-        assertTrue(result.isSuccess || result.isFailure)
+        assertTrue(result.isFailure)
     }
 
     @Test

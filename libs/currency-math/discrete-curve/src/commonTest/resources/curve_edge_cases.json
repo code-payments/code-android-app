@@ -51,6 +51,34 @@
       "currentSupply": 21000000,
       "value": "0.01",
       "tokens": null
+    },
+    {
+      "name": "v2t last-step exact",
+      "note": "exact cost of the last 100 tokens -- buys all of them",
+      "currentSupply": 20999900,
+      "value": "99991228.630835324063318",
+      "tokens": "100"
+    },
+    {
+      "name": "v2t last-step one quark over",
+      "note": "one USDF quark more than the last 100 tokens cost -- expect null (exceeds max supply)",
+      "currentSupply": 20999900,
+      "value": "99991228.630836324063318",
+      "tokens": null
+    },
+    {
+      "name": "v2t whole supply exact",
+      "note": "exact cost of the whole supply -- buys all of it",
+      "currentSupply": 0,
+      "value": "1139973004315.0323425817169395",
+      "tokens": "21000000"
+    },
+    {
+      "name": "v2t far beyond max supply",
+      "note": "value far above the whole supply's cost -- expect null (exceeds max supply)",
+      "currentSupply": 0,
+      "value": "999999999999999999999999999999",
+      "tokens": null
     }
   ],
   "tokensForValueExchange": [

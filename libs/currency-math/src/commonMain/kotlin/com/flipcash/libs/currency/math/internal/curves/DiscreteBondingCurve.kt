@@ -84,7 +84,7 @@ internal object DiscreteBondingCurve : BondingCurve {
     override fun valueToTokens(currentSupply: BigDecimal, value: BigDecimal): Result<BigDecimal> = runCatching {
         val supplyInt = currentSupply.setScale(0, RoundingMode.DOWN).toInt()
         val result = SharedBondingCurve.valueToTokens(supplyInt, value.toPlainString())
-            ?: throw IllegalArgumentException("At max supply")
+            ?: throw IllegalArgumentException("At max supply, or the buy exceeds the supply left")
         BigDecimal(result)
     }
 

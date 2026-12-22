@@ -102,7 +102,6 @@ internal object DiscreteCurveEngine {
             target = targetCumulativeScaled,
             value = { cumulativeTable[it] },
         )
-        if (endStep >= pricingTable.size) return null // exceeds max supply
 
         val endStepSupply = endStep * STEP_SIZE
         val tokensFromCompleteSteps = endStepSupply - startStepBoundary
@@ -110,6 +109,8 @@ internal object DiscreteCurveEngine {
         val cumulativeAtEndStep = fromScaledBigInteger(cumulativeTable[endStep])
         val valueUsedForCompleteSteps = cumulativeAtEndStep.subtractHP(baseCumulative)
         val remainingValue = remainingAfterStart.subtractHP(valueUsedForCompleteSteps)
+        // The last entry is max supply: the search stops there, so anything left over buys past the max.
+        if (endStep == pricingTable.size - 1 && remainingValue.compareTo(BigDecimal.ZERO) > 0) return null
 
         val endPrice = fromScaledBigInteger(pricingTable[endStep])
         val tokensInEndStep = remainingValue.divideHP(endPrice)
