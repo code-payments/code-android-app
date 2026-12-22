@@ -54,6 +54,14 @@ class PaymentRequestDataSource @Inject constructor() {
         onPayers: (PaymentRequest, List<Payer>) -> Unit = { _, _ -> },
     ): PaymentRequest? = db?.paymentRequestDao()?.find(id.hexEncodedString())?.let { decodePaymentRequest(it.request, onPayers) }
 
+    suspend fun clearPayers() {
+        val dao = db?.paymentRequestDao() ?: return
+        for (row in dao.withCachedPayers()) {
+            val metadata = decodePaymentRequest(row.request)?.encodePaymentRequest() ?: continue
+            dao.cachePayers(row.idHex, row.version, row.status, metadata)
+        }
+    }
+
     suspend fun clear() {
         db?.paymentRequestDao()?.deleteAll()
     }

@@ -53,6 +53,9 @@ interface PaymentRequestDao {
     @Query("UPDATE payment_requests SET request = :bytes WHERE id_hex = :id AND version = :version AND status = :status")
     suspend fun cachePayers(id: String, version: Long, status: String, bytes: ByteArray)
 
+    @Query("SELECT * FROM payment_requests WHERE substr(request, 1, 1) = X'00'")
+    suspend fun withCachedPayers(): List<PaymentRequestEntity>
+
     @Query("SELECT * FROM payment_requests WHERE id_hex = :idHex")
     suspend fun find(idHex: String): PaymentRequestEntity?
 

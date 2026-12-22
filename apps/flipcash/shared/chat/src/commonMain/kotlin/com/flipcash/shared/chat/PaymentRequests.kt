@@ -410,6 +410,14 @@ class PaymentRequests @Inject constructor(
         }
     }
 
+    // Serialize logout with writes already inside Room. Queued writes recheck the cleared map.
+    private val payerWrites = Mutex()
+
+    suspend fun logout() {
+        clear()
+        payerWrites.withLock { store.clearPayers() }
+    }
+
     /** Drops what the session holds; the stored requests stay for the account's next session. */
     fun clear() {
         sessionEpoch.update { it + 1 }
@@ -545,11 +553,12 @@ class PaymentRequests @Inject constructor(
         written.forEach { cachePayers(it) }
     }
 
-    private suspend fun cachePayers(request: PaymentRequest) {
+    private suspend fun cachePayers(request: PaymentRequest) = payerWrites.withLock {
         if (request.collection == null) return
         val list = _payers.value[request.id] ?: return
         if (list.version != request.version || list.payers.size != request.payerSummary?.paidCount) return
         storeCatching { store.cachePayers(request, list.payers) }
+        Unit
     }
 
     // The store is a cache of what the network says: a failure to read or write it must not fail

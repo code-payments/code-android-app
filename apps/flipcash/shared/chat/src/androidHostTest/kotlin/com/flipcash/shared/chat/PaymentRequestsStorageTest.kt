@@ -28,6 +28,9 @@ import com.getcode.opencode.model.financial.Fiat
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -164,7 +167,7 @@ class PaymentRequestsStorageTest {
     )
 
     @Test
-    fun `a restarted ticket has its paid rows on the first stored emission and loses them on logout`() = runBlocking {
+    fun `a restarted ticket has its paid rows on the first stored emission`() = runBlocking {
         val (live, controller) = payersAt(6)
         coEvery { controller.getPayers(id, PayerSection.PAID, any()) } returns
             Result.success(PayerPage(listOf(payer), null, false, 6))
@@ -180,6 +183,32 @@ class PaymentRequestsStorageTest {
         restarted.clear()
         restarted.hydrate(chatId)
         assertTrue(restarted.payers.value.isEmpty())
+    }
+
+    @Test
+    fun `coordinator teardown strips paid rows but keeps requests even when a read lands late`() = runBlocking {
+        val (live, controller) = payersAt(6)
+        val rows = PayerPage(listOf(payer), null, false, 6)
+        coEvery { controller.getPayers(id, PayerSection.PAID, any()) } returns Result.success(rows)
+        live.ingest(listOf(collection(6)))
+        live.loadPayers(id).getOrThrow()
+        val before = requests(page())
+        before.hydrate(chatId)
+        assertEquals(listOf(payer), before.payers.value[id]?.payers)
+        val release = CompletableDeferred<Unit>()
+        coEvery { controller.getPayers(id, PayerSection.PAID, any()) } coAnswers {
+            release.await()
+            Result.success(rows)
+        }
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { live.loadPayers(id) }
+        ChatCoordinatorTeardownTest().teardownWith(live)
+        release.complete(Unit)
+        pending.await()
+        assertTrue(live.payers.value.isEmpty())
+        val next = requests(page())
+        next.hydrate(chatId)
+        assertEquals(6, next.state.value.getValue(id).version)
+        assertTrue(next.payers.value.isEmpty(), "logout retained the payer list")
     }
 
     @Test
