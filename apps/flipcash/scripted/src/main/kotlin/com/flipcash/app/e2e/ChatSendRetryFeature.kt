@@ -67,6 +67,7 @@ private class Session(private val chat: Chat, private val state: ScriptedState) 
     private val history = seededMessages().toMutableList()
     private val latestSequence get() = history.size.toLong()
     private var firstClientMessageId: ByteString? = null
+    private var firstContent: List<MessagingModel.Content>? = null
     var retryAllowed = false
 
     init {
@@ -132,9 +133,14 @@ private class Session(private val chat: Chat, private val state: ScriptedState) 
             if (clientId.isEmpty) throw ScriptedViolation("SendMessage carries no client message id")
             if (parsed.contentCount == 0) throw ScriptedViolation("SendMessage carries no content")
             val first = firstClientMessageId
-            if (first != null && first != clientId) throw ScriptedViolation("SendMessage changed client message id")
-            if (first != null && !retryAllowed) throw ScriptedViolation("SendMessage sent before the user's retry")
-            firstClientMessageId = clientId
+            if (first == null) {
+                firstClientMessageId = clientId
+                firstContent = parsed.contentList
+            } else {
+                if (first != clientId) throw ScriptedViolation("SendMessage changed client message id")
+                if (firstContent != parsed.contentList) throw ScriptedViolation("SendMessage changed content")
+                if (!retryAllowed) throw ScriptedViolation("SendMessage sent before the user's retry")
+            }
         }) {
             val parsed = MessagingService.SendMessageRequest.parseFrom(request)
             val nextId = (history.maxOfOrNull { it.messageId.value } ?: 0L) + 1

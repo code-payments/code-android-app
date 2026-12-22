@@ -115,6 +115,18 @@ class ScriptedScenarioTest {
     }
 
     @Test
+    fun `SubmitIntent requires exactly one ok even in record mode`() {
+        val script = Regex(""""script"\s*:\s*\[\s*"ok"\s*]""")
+        for (replacement in listOf("", """"script":["ok","ok"]""")) {
+            val base = baseText.replaceFirst(script, replacement)
+            for (mode in listOf("", ":record")) {
+                val armed = arming(base = base).arm("scripted-base$mode")
+                assertFailsWith<ScriptedViolation> { armed.resolve(emptySet()) }
+            }
+        }
+    }
+
+    @Test
     fun `a method scripted as hold must be listed in hold, and the reverse`() {
         val unlisted = baseText.replaceFirst(Regex("\"hold\"\\s*:\\s*\\[[^\\]]*]"), "\"hold\": []")
         assertFailsWith<ScriptedViolation> {
@@ -298,7 +310,23 @@ class ScriptedScenarioTest {
     fun `a retry that changes the client message id is a violation`() {
         val responder = responder()
         responder.respond(send, sendRequest(ByteArray(16) { 7 }))
+        responder.allowRetry()
         assertIs<ScriptedReply.Violation>(responder.respond(send, sendRequest(ByteArray(16) { 8 })))
+    }
+
+    @Test
+    fun `a retry with the same id and changed content does not consume the retry`() {
+        val original = sendRequest(ByteArray(16) { 7 })
+        val changed = MessagingService.SendMessageRequest.parseFrom(original).toBuilder()
+            .setContent(0, MessagingModel.Content.newBuilder().setText(MessagingModel.TextContent.newBuilder().setText("Bye")))
+            .build().toByteArray()
+        for (record in listOf(false, true)) {
+            val responder = responder(record)
+            assertIs<ScriptedReply.Failure>(responder.respond(send, original))
+            responder.allowRetry()
+            assertIs<ScriptedReply.Violation>(responder.respond(send, changed))
+            assertIs<ScriptedReply.Response>(responder.respond(send, original))
+        }
     }
 
     @Test

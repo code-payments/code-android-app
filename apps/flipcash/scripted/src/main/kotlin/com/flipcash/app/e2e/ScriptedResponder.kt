@@ -116,6 +116,9 @@ internal class ScriptedResponder(
         handlers.forEach { (method, handler) ->
             val script = scenario.calls.getValue(method).script
             if ((method in scenario.hold) != (handler.answer == null)) throw ScriptedViolation("hold mismatch for $method")
+            if (method == SUBMIT_INTENT && script != listOf("ok")) {
+                throw ScriptedViolation("SubmitIntent requires exactly one ok")
+            }
             val failure = handler.failure
             if (failure != null) {
                 if (failure == Status.Code.OK || script != listOf(failure.name.lowercase(), "ok")) {
