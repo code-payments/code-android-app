@@ -56,7 +56,11 @@ fun decodePaymentRequest(
     } else {
         val input = ByteArrayInputStream(bytes, 1, bytes.size - 1)
         PaymentRequestModel.PaymentRequestMetadata.parseDelimitedFrom(input)?.toPaymentRequest()?.also { request ->
-            val payers = generateSequence { PaymentRequestModel.Payer.parseDelimitedFrom(input)?.toPayer() }.toList()
+            val payers = try {
+                generateSequence { PaymentRequestModel.Payer.parseDelimitedFrom(input)?.toPayer() }.toList()
+            } catch (_: IOException) {
+                return@also // The independently framed metadata is still valid.
+            }
             if (payers.size == request.payerSummary?.paidCount && payers.all { it.isPaid }) onPayers(request, payers)
         }
     }
