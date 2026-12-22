@@ -388,20 +388,7 @@ dependencies {
     implementation(libs.compose.ui)
     debugImplementation(libs.compose.ui.tools)
 
-    // Scripted UI e2e (debug only): the in-process server speaks the generated service
-    // definitions, so the debug build sees the protocol jars and the two service modules.
-    debugImplementation(libs.grpc.inprocess)
-    debugImplementation(libs.grpc.stub)
-    debugImplementation(libs.grpc.protobuf.lite)
-    debugImplementation(libs.flipcash2.client.protocol)
-    debugImplementation(libs.ocp.client.protocol)
-    debugImplementation(project(":services:opencode"))
-    debugImplementation(project(":services:flipcash"))
-    testDebugImplementation(libs.grpc.inprocess)
-    testDebugImplementation(libs.grpc.stub)
-    testDebugImplementation(libs.grpc.protobuf.lite)
-    testDebugImplementation(libs.flipcash2.client.protocol)
-    testDebugImplementation(libs.ocp.client.protocol)
+    debugImplementation(project(":apps:flipcash:scripted"))
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.testing.androidx.compose.test.junit4)
     androidTestImplementation(libs.testing.androidx.test.rules)

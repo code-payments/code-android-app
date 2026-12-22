@@ -13,8 +13,10 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.Multibinds
 import io.grpc.ManagedChannel
 import java.io.File
+import javax.inject.Provider
 import javax.inject.Singleton
 
 /**
@@ -54,27 +56,36 @@ object ScriptedMode {
     val isArmed: Boolean get() = arming?.armed != null
 
     @Synchronized
-    internal fun arming(): ScriptedArming {
-        return arming ?: error("scripted mode used before the runner set it up")
+    internal fun prepareSession(context: Context) {
+        prepareSession(context.dataDir, isArmed) { spec -> arm(context, spec) }
     }
 
     /** Dispatches the user's retry [click] through [dispatch], opening the responder's gate inside it. */
-    internal fun retryTap(dispatch: (() -> Unit) -> Unit, click: () -> Boolean) {
+    fun retryTap(dispatch: (() -> Unit) -> Unit, click: () -> Boolean) {
         val responder = arming?.armed?.responder ?: error("scripted mode is not armed")
         responder.retryTap(dispatch, click)
     }
 
     /** How many calls to [method] the log holds so far, whatever their outcome. */
-    internal fun loggedCalls(method: String): Int =
+    fun loggedCalls(method: String): Int =
         arming?.armed?.log?.lines().orEmpty().count { it.startsWith("$method ") }
 
     /** A plain launch built a real channel; arming after this fails closed. */
     internal fun noteRealChannel() = process.noteRealChannel()
 
     @Synchronized
-    internal fun channel(kind: ChannelKind): ManagedChannel? {
+    internal fun channel(features: Provider<Set<ScriptedFeature>>): ManagedChannel? {
         val armed = arming?.armed ?: return null
-        val running = server ?: ScriptedServer(armed) { reason -> stop(reason) }.also { server = it }
+        val running = server ?: run {
+            try {
+                armed.resolve(features.get())
+            } catch (_: Exception) {
+                // Never return null here. That would select a real channel.
+                stop("scripted feature registration failed")
+                error("scripted process did not terminate")
+            }
+            ScriptedServer(armed) { reason -> stop(reason) }.also { server = it }
+        }
         return running.channelBuilder().intercept(defaultClientInterceptors()).build()
     }
 
@@ -92,7 +103,7 @@ object ScriptedMode {
      * recording nor exporting the violation can stop it from ending: both are best effort, and
      * the process ends in a `finally`. The app is not restarted and nothing else runs after it.
      */
-    fun stop(reason: String) = stopRun(
+    internal fun stop(reason: String) = stopRun(
         reason = reason,
         record = { arming?.armed?.log?.append("scripted.session/Stop", "violation") },
         export = ::exportLog,
@@ -129,8 +140,10 @@ internal fun endProcess(kill: () -> Unit, halt: (Int) -> Unit) {
 private const val STOPPED_EXIT_CODE = 3
 
 /** The debug [ManagedChannelOverride]: in-process channels while armed, the real ones otherwise. */
-internal object ScriptedChannelOverride : ManagedChannelOverride {
-    override fun channel(kind: ChannelKind): ManagedChannel? = ScriptedMode.channel(kind)
+internal class ScriptedChannelOverride(
+    private val features: Provider<Set<@JvmSuppressWildcards ScriptedFeature>>,
+) : ManagedChannelOverride {
+    override fun channel(kind: ChannelKind): ManagedChannel? = ScriptedMode.channel(features)
 
     override fun realChannelBuilt(kind: ChannelKind) = ScriptedMode.noteRealChannel()
 }
@@ -150,9 +163,18 @@ internal object ScriptedAccountStoreOverride : AccountStoreOverride {
 internal object ScriptedModeModule {
     @Provides
     @Singleton
-    fun provideChannelOverride(): ManagedChannelOverride = ScriptedChannelOverride
+    fun provideChannelOverride(
+        features: Provider<Set<@JvmSuppressWildcards ScriptedFeature>>,
+    ): ManagedChannelOverride = ScriptedChannelOverride(features)
 
     @Provides
     @Singleton
     fun provideAccountStoreOverride(): AccountStoreOverride = ScriptedAccountStoreOverride
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+internal interface ScriptedFeaturesModule {
+    @Multibinds
+    fun features(): Set<ScriptedFeature>
 }

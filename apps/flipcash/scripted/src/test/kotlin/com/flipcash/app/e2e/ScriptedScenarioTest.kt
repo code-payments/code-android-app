@@ -20,8 +20,10 @@ import kotlin.test.assertTrue
 import com.codeinc.flipcash.gen.messaging.v1.Model as MessagingModel
 
 class ScriptedScenarioTest {
-    private val assetDir = File("src/debug/assets/e2e")
+    private val assetDir = File("src/main/assets/e2e")
+    private val baseText = File(assetDir, "scripted-base.json").readText()
     private val scenarioText = File(assetDir, "chat-send-retry.json").readText()
+    private val baseAllowText = File(assetDir, "scripted-base.allow.json").readText()
     private val allowText = File(assetDir, "chat-send-retry.allow.json").readText()
 
     private val userFlags = "flipcash.account.v1.Account/GetUserFlags"
@@ -30,11 +32,15 @@ class ScriptedScenarioTest {
     private val submit = "ocp.transaction.v1.Transaction/SubmitIntent"
 
     private fun responder(record: Boolean = false, allow: String = allowText) =
-        ScriptedResponder(ScriptedScenario.decode(scenarioText), ScriptedAllowlist.decode(allow), record)
+        arming(allow = allow).arm(if (record) "chat-send-retry:record" else "chat-send-retry")
+            .resolve(setOf(ChatSendRetryFeature()))
+
+    private fun decode(text: String) = ScriptedScenario.decode(baseText, "chat-send-retry", text)
 
     private fun sendRequest(clientId: ByteArray, chat: ByteArray = ByteArray(16) { 0x0c }): ByteArray =
         MessagingService.SendMessageRequest.newBuilder()
             .setChatId(Common.ChatId.newBuilder().setValue(ByteString.copyFrom(chat)))
+            .addContent(MessagingModel.Content.newBuilder().setText(MessagingModel.TextContent.newBuilder().setText("Hi")))
             .setClientMessageId(MessagingModel.ClientMessageId.newBuilder().setValue(ByteString.copyFrom(clientId)))
             .build().toByteArray()
 
@@ -52,34 +58,38 @@ class ScriptedScenarioTest {
 
     @Test
     fun `the bundled scenario decodes`() {
-        val scenario = ScriptedScenario.decode(scenarioText)
+        val scenario = decode(scenarioText)
         assertEquals("chat-send-retry", scenario.id)
         assertEquals(25_000_000L, scenario.balance.usdfQuarks)
         assertEquals(14, scenario.rpc.size)
         assertTrue(scenario.rpc.getValue("flipcash.messaging.v1.Messaging/GetDelta").optional)
         // Android scripts one more method than the shared 14, from its own platform data.
         assertEquals(15, scenario.calls.size)
-        assertEquals("registeredUserFlags", scenario.calls.getValue(userFlags).reply)
+        assertEquals(ScriptedScenario.Entry(), scenario.calls.getValue(userFlags))
+        assertEquals(
+            setOf(submit, "flipcash.account.v1.Account/GetUnauthenticatedUserFlags", "flipcash.messaging.v1.Messaging/GetDelta"),
+            scenario.optional,
+        )
         assertFalse(userFlags in scenario.rpc)
     }
 
     @Test
     fun `the bundled allowlist is the measured fourteen and never repeats a scripted method`() {
-        val allowlist = ScriptedAllowlist.decode(allowText)
-        assertEquals(14, allowlist.unimplemented.size)
-        assertEquals(14, allowlist.unimplemented.toSet().size)
-        assertTrue(allowlist.unimplemented.intersect(ScriptedScenario.decode(scenarioText).calls.keys).isEmpty())
-        assertFalse(userFlags in allowlist.unimplemented)
-        assertFalse("flipcash.profile.v1.Profile/SetDisplayName" in allowlist.unimplemented)
+        val methods = listOf(baseAllowText, allowText).flatMap { ScriptedAllowlist.decode(it).unimplemented }
+        assertEquals(14, methods.size)
+        assertEquals(14, methods.toSet().size)
+        assertTrue(methods.intersect(decode(scenarioText).calls.keys).isEmpty())
+        assertFalse(userFlags in methods)
+        assertFalse("flipcash.profile.v1.Profile/SetDisplayName" in methods)
     }
 
     @Test
     fun `platform data with an unknown platform, a repeated method or a bad optional is a violation`() {
-        val unknown = scenarioText.replace("\"android\": {", "\"web\": {")
+        val unknown = baseText.replace("\"android\": {", "\"web\": {")
         assertFailsWith<ScriptedViolation> { ScriptedScenario.decode(unknown) }
-        val repeats = scenarioText.replace(userFlags, "flipcash.account.v1.Account/Login")
+        val repeats = baseText.replace(userFlags, "flipcash.account.v1.Account/Login")
         assertFailsWith<ScriptedViolation> { ScriptedScenario.decode(repeats) }
-        val optionalPlatformMethod = scenarioText.replace(
+        val optionalPlatformMethod = baseText.replace(
             "\"optional\": [",
             "\"optional\": [\"$userFlags\",",
         )
@@ -92,7 +102,9 @@ class ScriptedScenarioTest {
         return text
     }
 
-    private fun reasonFor(text: String): String = assertFailsWith<ScriptedViolation> { ScriptedScenario.decode(text) }.reason
+    private fun reasonFor(text: String): String = assertFailsWith<ScriptedViolation> {
+        arming(feature = text).arm("chat-send-retry").resolve(setOf(ChatSendRetryFeature()))
+    }.reason
 
     @Test
     fun `a private chat or a chat with rules is a violation`() {
@@ -104,38 +116,37 @@ class ScriptedScenarioTest {
 
     @Test
     fun `a method scripted as hold must be listed in hold, and the reverse`() {
-        val unlisted = edited(Regex("\"hold\"\\s*:\\s*\\[[^\\]]*]"), "\"hold\": []")
-        assertTrue("is scripted as hold but not listed in hold" in reasonFor(unlisted))
-        val notHeld = edited(Regex("\"hold\"\\s*:\\s*\\["), "\"hold\": [\"flipcash.chat.v1.Chat/GetChat\",")
-        assertTrue("is held but not scripted as hold" in reasonFor(notHeld))
+        val unlisted = baseText.replaceFirst(Regex("\"hold\"\\s*:\\s*\\[[^\\]]*]"), "\"hold\": []")
+        assertFailsWith<ScriptedViolation> {
+            arming(base = unlisted).arm("chat-send-retry").resolve(setOf(ChatSendRetryFeature()))
+        }
+        val notHeld = baseText.replace("\"hold\": [", "\"hold\": [\"flipcash.account.v1.Account/Login\",")
+        assertFailsWith<ScriptedViolation> {
+            arming(base = notHeld).arm("chat-send-retry").resolve(setOf(ChatSendRetryFeature()))
+        }
     }
 
     @Test
     fun `an unknown key is a violation`() {
+        assertFailsWith<ScriptedViolation> { decode(scenarioText.replaceFirst("{", """{"steps": [], """)) }
         assertFailsWith<ScriptedViolation> {
-            ScriptedScenario.decode(scenarioText.replaceFirst("\"schema\"", "\"surprise\": 1, \"schema\""))
+            ScriptedScenario.decode(baseText.replaceFirst(""""android": {""", """"android": {"scripts": {}, """))
         }
     }
 
     @Test
     fun `a wrong schema is a violation`() {
-        assertFailsWith<ScriptedViolation> {
-            ScriptedScenario.decode(scenarioText.replaceFirst(Regex("\"schema\"\\s*:\\s*1"), "\"schema\": 2"))
-        }
+        assertFailsWith<ScriptedViolation> { decode(scenarioText.replace("schema\": 2", "schema\": 1")) }
     }
 
     @Test
-    fun `an unknown reply name is a violation`() {
-        assertFailsWith<ScriptedViolation> {
-            ScriptedScenario.decode(scenarioText.replace("\"openAccountsOnly\"", "\"somethingElse\""))
-        }
+    fun `a legacy reply name is a violation`() {
+        assertFailsWith<ScriptedViolation> { decode(scenarioText.replaceFirst("{}", """{"reply":"somethingElse"}""")) }
     }
 
     @Test
     fun `an unknown script status is a violation`() {
-        assertFailsWith<ScriptedViolation> {
-            ScriptedScenario.decode(scenarioText.replace("\"unavailable\"", "\"gone\""))
-        }
+        assertTrue("failOnce mismatch" in reasonFor(scenarioText.replace("unavailable", "gone")))
     }
 
     @Test
@@ -302,9 +313,21 @@ class ScriptedScenarioTest {
 
     // region Arming
 
-    private fun arming(realChannel: Boolean = false): ScriptedArming {
+    private fun arming(
+        realChannel: Boolean = false,
+        base: String = baseText,
+        feature: String = scenarioText,
+        allow: String = allowText,
+    ): ScriptedArming {
         val log = Files.createTempDirectory("scripted").toFile().resolve("calls.log")
-        return ScriptedArming(readAsset = { File(assetDir.parentFile, it).readText() }, logFile = log)
+        return ScriptedArming(readAsset = {
+            when (it) {
+                "e2e/scripted-base.json" -> base
+                "e2e/chat-send-retry.json" -> feature
+                "e2e/chat-send-retry.allow.json" -> allow
+                else -> File(assetDir.parentFile, it).readText()
+            }
+        }, logFile = log)
             .also { if (realChannel) it.noteRealChannel() }
     }
 
@@ -337,7 +360,7 @@ class ScriptedScenarioTest {
         val recording = arming()
         val armed = recording.arm("chat-send-retry:record")
         val id = ByteArray(16) { 7 }
-        armed.responder.allowRetry()
+        armed.resolve(setOf(ChatSendRetryFeature())).allowRetry()
         listOf(armed.responder.respond(send, sendRequest(id)), armed.responder.respond(send, sendRequest(id)))
             .forEach { armed.log.append(send, it.outcome) }
         assertEquals(ScriptedArming.RECORD_MARKER_LINE, armed.log.lines().first())
@@ -786,17 +809,14 @@ class ScriptedScenarioTest {
         override fun onCompleted() = Unit
     }
 
-    private class ServerRun(val responder: ScriptedResponder, val logFile: File) {
+    private class ServerRun(armed: ScriptedArming.Armed) {
         val violations = mutableListOf<String>()
-        val server = ScriptedServer(
-            ScriptedArming.Armed(responder.scenario, responder, ScriptedCallLog(logFile), isRecording = false),
-        ) { violations += it }
+        val logFile = armed.log.file
+        val responder = armed.resolve(setOf(ChatSendRetryFeature()))
+        val server = ScriptedServer(armed) { violations += it }
     }
 
-    private fun serverRun() = ServerRun(
-        responder(),
-        Files.createTempDirectory("scripted").toFile().resolve("calls.log"),
-    )
+    private fun serverRun() = ServerRun(arming().arm("chat-send-retry"))
 
     private fun breakLog(run: ServerRun) {
         run.logFile.delete()
@@ -947,7 +967,7 @@ class ScriptedScenarioTest {
             val descriptor = Class.forName(className).getMethod("getServiceDescriptor").invoke(null) as io.grpc.ServiceDescriptor
             descriptor.methods.map { it.fullMethodName }.toSet()
         }
-        val scenario = ScriptedScenario.decode(scenarioText)
+        val scenario = decode(scenarioText)
         scenario.calls.keys.forEach { method ->
             val service = method.substringBefore('/')
             val names = assertNotNull(known[service], "no generated service for $service")

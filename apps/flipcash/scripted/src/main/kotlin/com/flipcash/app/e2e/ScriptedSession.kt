@@ -28,7 +28,7 @@ import java.nio.file.attribute.BasicFileAttributes
  * every filesystem step that fails throws [ScriptedViolation], so startup stops before the app
  * can make a real call or open a real session.
  */
-object ScriptedSessionGuard {
+internal object ScriptedSessionGuard {
     const val MARKER = "scripted-session.marker"
     internal const val MARKER_CONTENT = "scripted\n"
 
@@ -222,6 +222,33 @@ internal fun scriptedLaunchProblem(
     }
 }
 
+internal const val MANUAL_REQUEST = "scripted-launch.request"
+
+/** Consume once, even when malformed. Only the session guard can authorize a wipe. */
+internal fun prepareSession(dataDir: File, armed: Boolean, arm: (String) -> Unit): ScriptedSessionGuard.Outcome {
+    val request = File(dataDir, MANUAL_REQUEST)
+    val files = ScriptedSessionGuard.FileOps.Real
+    val spec = try {
+        if (!files.exists(request)) null else try {
+            when {
+                armed -> null // A runner has priority over even a stale or malformed request.
+                !files.isPlainFile(request) -> throw ScriptedViolation("invalid manual request file")
+                else -> Files.newInputStream(request.toPath(), LinkOption.NOFOLLOW_LINKS)
+                    .bufferedReader().use { it.readText() }
+            }
+        } finally {
+            Files.delete(request.toPath())
+        }
+    } catch (_: IOException) {
+        throw ScriptedViolation("could not consume manual launch request")
+    }
+    if (spec != null) {
+        if (!ScriptedArming.parseSpec(spec).second) throw ScriptedViolation("manual launch requires record mode")
+        arm(spec)
+    }
+    return ScriptedSessionGuard.apply(dataDir, armed || spec != null)
+}
+
 /**
  * Runs before `Application.onCreate`, so before any plain launch could send an RPC: applies
  * [ScriptedSessionGuard] and installs the launch cross-check.
@@ -230,7 +257,7 @@ class ScriptedSessionProvider : ContentProvider() {
     override fun onCreate(): Boolean {
         val app = context as? Application ?: return true
         try {
-            ScriptedSessionGuard.apply(app.dataDir, armed = ScriptedMode.isArmed)
+            ScriptedMode.prepareSession(app)
         } catch (violation: ScriptedViolation) {
             // Startup ends here, before the app can open a session or make a call.
             ScriptedMode.stop("scripted.session: ${violation.reason}")

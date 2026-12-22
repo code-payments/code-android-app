@@ -1,7 +1,6 @@
 package com.flipcash.app.e2e
 
 import io.grpc.HandlerRegistry
-import io.grpc.ManagedChannel
 import io.grpc.MethodDescriptor
 import io.grpc.Server
 import io.grpc.ServerMethodDefinition
@@ -24,7 +23,7 @@ import java.util.concurrent.Executors
  * bytes, so the server needs no generated stub per service. [onViolation] runs after the log
  * line is written; the app's implementation exports the log and stops the process.
  */
-class ScriptedServer(
+internal class ScriptedServer(
     private val armed: ScriptedArming.Armed,
     private val onViolation: (String) -> Unit,
 ) {
@@ -63,7 +62,7 @@ class ScriptedServer(
 
     private fun handle(method: String, out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
         val entry = armed.scenario.calls[method]
-        if (entry == null || entry.reply == "hold") {
+        if (entry == null || method in armed.scenario.hold) {
             // Nothing to wait for: an unlisted, allowlisted or held method is decided from its name.
             finish(method, armed.responder.respond(method, ByteArray(0)), out)
             return Ignore
@@ -121,7 +120,3 @@ class ScriptedServer(
         override fun parse(stream: InputStream): ByteArray = stream.readBytes()
     }
 }
-
-/** Builds the channel the app's provider returns for [ScriptedServer]. */
-fun ScriptedServer.channel(interceptors: List<io.grpc.ClientInterceptor>): ManagedChannel =
-    channelBuilder().intercept(interceptors).build()

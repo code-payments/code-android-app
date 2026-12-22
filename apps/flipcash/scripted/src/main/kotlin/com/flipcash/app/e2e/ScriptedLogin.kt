@@ -11,7 +11,7 @@ import java.security.SecureRandom
  * no test argument and no test artifact. The link carries the key in its fragment, which the
  * deep-link analytics event drops; a key in the path would reach it.
  */
-internal object ScriptedLogin {
+object ScriptedLogin {
     /** The same opaque trigger the iOS scripted run opens. */
     const val TRIGGER = "flipcash://e2e-scripted-login"
 
@@ -26,11 +26,11 @@ internal object ScriptedLogin {
      * Only the exact trigger, in an armed process, on a first creation gets one: a recreated
      * activity keeps the session it already has.
      */
-    fun linkFor(data: String?, armed: Boolean, firstCreation: Boolean, newKey: () -> String): String? =
+    internal fun linkFor(data: String?, armed: Boolean, firstCreation: Boolean, newKey: () -> String): String? =
         if (armed && firstCreation && data == TRIGGER) LOGIN_LINK + newKey() else null
 
     /** A fresh throwaway key, Base58 over 16 random bytes, remembered for [keyOccurrences]. */
-    fun newKey(): String {
+    internal fun newKey(): String {
         val entropy = ByteArray(16).also { SecureRandom().nextBytes(it) }
         return base58(entropy).also { key = it }
     }

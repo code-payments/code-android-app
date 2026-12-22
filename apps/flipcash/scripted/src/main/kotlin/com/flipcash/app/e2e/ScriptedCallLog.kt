@@ -7,7 +7,7 @@ import java.io.File
  * `test-vectors/scenarios/check_call_log.py` judges. The file is truncated when a run is armed.
  * Lines carry method names and outcomes only, never request contents.
  */
-class ScriptedCallLog(val file: File) {
+internal class ScriptedCallLog(val file: File) {
     private val lock = Any()
 
     init {

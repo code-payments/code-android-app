@@ -1,16 +1,10 @@
 {
-  "scenario": "chat-send-retry",
+  "scenario": "scripted-base",
   "unimplemented": [
     "flipcash.activity.v1.ActivityFeed/GetPagedNotifications",
     "flipcash.blob.v1.BlobStorage/GetUploadPolicy",
     "flipcash.blocklist.v1.Blocklist/GetBlocklist",
-    "flipcash.chat.v1.Chat/GetPinnedMessages",
-    "flipcash.chat.v1.Chat/SampleChatters",
     "flipcash.contact.v1.ContactList/FullUpload",
-    "flipcash.messaging.v1.Messaging/AdvancePointer",
-    "flipcash.messaging.v1.Messaging/GetReactionSummaries",
-    "flipcash.messaging.v1.Messaging/NotifyIsTyping",
-    "flipcash.paymentrequest.v1.PaymentRequest/GetChatPaymentRequests",
     "flipcash.push.v1.Push/AddToken",
     "flipcash.settings.v1.Settings/UpdateSettings",
     "ocp.currency.v1.Currency/Discover",
