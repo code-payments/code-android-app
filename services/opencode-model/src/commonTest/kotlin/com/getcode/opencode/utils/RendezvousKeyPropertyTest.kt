@@ -29,6 +29,17 @@ class RendezvousKeyPropertyTest {
             deriveRendezvousKey(flipped).publicKeyBytes.toList(),
             "payload=${payload.toList()} with bit $bit flipped",
         )
+
+        val i = random.nextInt(payload.size)
+        val j = payload.indices.filter { payload[it] != payload[i] }.randomOrNull(random) ?: return@repeat
+        val swapped = payload.copyOf()
+        swapped[i] = payload[j]
+        swapped[j] = payload[i]
+        assertNotEquals(
+            key.publicKeyBytes.toList(),
+            deriveRendezvousKey(swapped).publicKeyBytes.toList(),
+            "payload=${payload.toList()} with bytes $i and $j swapped",
+        )
     }
 
     private companion object {

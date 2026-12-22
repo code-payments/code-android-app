@@ -65,17 +65,20 @@ class IntentPropertyTest {
     fun every_payment_keeps_its_amount_destination_and_place() = repeat(CASES) {
         val source = anyCluster()
         val payments = List(random.nextInt(2..10)) { anyKey() to anyQuarks() }
-        val expected = payments.mapIndexed { id, (destination, quarks) -> Triple(id, destination, quarks) }
+        val transfers = payments.mapIndexed { id, (destination, quarks) -> Payment(id, "transfer", destination, quarks) }
 
         val transfer = multiTransfer(source, payments)
-        assertEquals(expected, transfer.actions.map { it.payment() }, "multi-transfer of $payments")
+        assertEquals(transfers, transfer.actions.map { it.payment() }, "multi-transfer of $payments")
         assertEquals(
             payments,
             assertIs<TransactionMetadata.SendPublicMultiPayment>(transfer.metadata).payments
                 .map { it.destination to it.verifiedExchangeData?.quarks },
             "metadata of a multi-transfer of $payments",
         )
-        assertEquals(expected, distribution(source, payments).actions.map { it.payment() }, "distribution of $payments")
+
+        // The last payment of a distribution empties the account, so that it can be closed.
+        val closing = transfers.dropLast(1) + transfers.last().copy(action = "withdraw")
+        assertEquals(closing, distribution(source, payments).actions.map { it.payment() }, "distribution of $payments")
     }
 
     /** Closing an account sends whatever it holds, so its message carries no amount. */
@@ -103,12 +106,12 @@ class IntentPropertyTest {
             assertTrue(Ed25519.verify(signature, message, authority), "$name $fields is not signed by its source")
 
             for ((field, changed) in changes) {
-                if (name == "withdraw" && field == "amount") continue
-                assertNotEquals(
-                    message.toList(),
-                    build(changed).compactMessages().single().toList(),
-                    "$name $fields signs the same message with another $field: $changed",
-                )
+                val other = build(changed).compactMessages().single().toList()
+                if (name == "withdraw" && field == "amount") {
+                    assertEquals(message.toList(), other, "$name $fields signs its amount, here changed: $changed")
+                } else {
+                    assertNotEquals(message.toList(), other, "$name $fields signs the same message with another $field: $changed")
+                }
             }
         }
     }
@@ -172,9 +175,11 @@ class IntentPropertyTest {
             canAutoReturn = false,
         ).apply { serverParameter = parameter(id, fields.nonce, fields.nonceValue) }
 
-    private fun ActionType.payment(): Triple<Int, PublicKey, Long> = when (this) {
-        is ActionPublicTransfer -> Triple(id, destination, amount.quarks)
-        is ActionPublicWithdraw -> Triple(id, destination, amount.quarks)
+    private data class Payment(val id: Int, val action: String, val destination: PublicKey, val quarks: Long)
+
+    private fun ActionType.payment(): Payment = when (this) {
+        is ActionPublicTransfer -> Payment(id, "transfer", destination, amount.quarks)
+        is ActionPublicWithdraw -> Payment(id, "withdraw", destination, amount.quarks)
         else -> error("unexpected action $this")
     }
 
@@ -186,6 +191,7 @@ class IntentPropertyTest {
         destinationOwner = anyKey(),
         fee = fee?.let { Fee(Fiat(it), FeeType.CreateOnSendWithdrawal) },
         verifiedState = State,
+        intentId = anyKey(),
     )
 
     private fun multiTransfer(source: AccountCluster, payments: List<Pair<PublicKey, Long>>): IntentType =
@@ -194,6 +200,7 @@ class IntentPropertyTest {
             mint = MINT,
             sourceCluster = source,
             verifiedState = State,
+            intentId = anyKey(),
         )
 
     private fun distribution(source: AccountCluster, payments: List<Pair<PublicKey, Long>>): IntentType =
@@ -202,10 +209,16 @@ class IntentPropertyTest {
             source = source,
             distributions = payments.map { (destination, quarks) -> Distribution(destination, Fiat(quarks)) },
             mint = MINT,
+            intentId = anyKey(),
         )
 
-    private fun localFiat(quarks: Long) =
-        LocalFiat(underlyingTokenAmount = Fiat(quarks), nativeAmount = Fiat(quarks), rate = Rate.oneToOne, mint = MINT)
+    /** The native amount is drawn apart from [quarks], so that neither can stand in for the other. */
+    private fun localFiat(quarks: Long) = LocalFiat(
+        underlyingTokenAmount = Fiat(quarks),
+        nativeAmount = Fiat(anyQuarks(), CurrencyCode.CAD),
+        rate = Rate(random.nextDouble(1.1, 100.0), CurrencyCode.CAD),
+        mint = MINT,
+    )
 
     private fun parameter(
         actionId: Int,
@@ -239,8 +252,8 @@ class IntentPropertyTest {
     }
 
     private object State : VerifiedExchangeState {
-        override val currencyCode = CurrencyCode.USD.name
-        override val exchangeRate = 1.0
+        override val currencyCode = CurrencyCode.CAD.name
+        override val exchangeRate = 1.4
         override val encodedRate = ByteArray(0)
         override val encodedReserve: ByteArray? = null
     }

@@ -42,7 +42,8 @@ class FiatPropertyTest {
 
     @Test
     fun converting_more_never_gives_less() = repeat(CASES) {
-        val rate = anyRate()
+        val fxMillionths = anyFxInMillionths()
+        val rate = Rate(fxMillionths / 1e6, anyCurrency())
         val more = anyQuarks()
         val less = if (random.nextBoolean()) random.nextLong(0..more) else maxOf(0, more - random.nextLong(0L..3L))
 
@@ -50,6 +51,8 @@ class FiatPropertyTest {
         val fromLess = Fiat(less).convertingTo(rate)
 
         assertTrue(fromMore >= fromLess, "at $rate $more gave ${fromMore.quarks}, $less gave ${fromLess.quarks}")
+        assertWithinAQuark(timesFraction(more, fxMillionths, 1_000_000), fromMore.quarks, "$more at $rate")
+        assertEquals(rate.currency, fromMore.currencyCode, "$more at $rate")
     }
 
     @Test
@@ -76,13 +79,30 @@ class FiatPropertyTest {
         val bps = if (random.nextInt(4) == 0) listOf(0, 1, 100, 9_999).random(random) else random.nextInt(0 until 10_000)
 
         val gross = net.grossingUpLaunchpadSellFee(bps)
-        val received = gross - gross.launchpadSellFee(bps)
+        val fee = gross.launchpadSellFee(bps)
+        val received = gross - fee
 
+        val kept = 10_000L - bps
+        assertWithinAQuark(net.quarks * 10_000 / kept, gross.quarks, "${net.quarks} grossed up at $bps bps", 10_000.0 / kept)
+        assertWithinAQuark(timesFraction(gross.quarks, bps.toLong(), 10_000), fee.quarks, "fee on ${gross.quarks} at $bps bps")
         assertTrue(
             abs(received.quarks - net.quarks) <= 1,
             "${net.quarks} at $bps bps grossed up to ${gross.quarks}, which nets ${received.quarks}",
         )
     }
+
+    /** `value * numerator / denominator` in whole numbers, split so that the product fits a Long. */
+    private fun timesFraction(value: Long, numerator: Long, denominator: Long): Long =
+        value / denominator * numerator + value % denominator * numerator / denominator
+
+    /**
+     * [Fiat] computes in Double, which holds about 16 digits: past that, the last quarks are lost.
+     * Subtracting a fee close to 1 loses more of them, by [magnified] times.
+     */
+    private fun assertWithinAQuark(expected: Long, actual: Long, inputs: String, magnified: Double = 1.0) = assertTrue(
+        abs(actual - expected) <= 1 + expected * 1e-15 * magnified,
+        "$inputs: expected $expected, got $actual",
+    )
 
     /** Up to a million dollars, with every size as likely as the next. */
     private fun anyQuarks(): Long = when (random.nextInt(10)) {
@@ -96,10 +116,8 @@ class FiatPropertyTest {
     private fun anyCurrency(): CurrencyCode = CurrencyCode.entries.random(random)
 
     /** From a strong currency to one that trades in the tens of thousands per dollar. */
-    private fun anyRate(): Rate {
-        val fx = random.nextDouble(1.0, 10.0) * listOf(0.1, 1.0, 10.0, 100.0, 1_000.0, 10_000.0).random(random)
-        return Rate(if (random.nextInt(10) == 0) 1.0 else fx, anyCurrency())
-    }
+    private fun anyFxInMillionths(): Long =
+        if (random.nextInt(10) == 0) 1_000_000 else random.nextLong(1_000_000L..10_000_000L) * pow10(random.nextInt(0..5)) / 10
 
     private fun pow10(exponent: Int): Long = (1..exponent).fold(1L) { power, _ -> power * 10 }
 

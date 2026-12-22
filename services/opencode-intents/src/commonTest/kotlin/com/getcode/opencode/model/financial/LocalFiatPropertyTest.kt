@@ -22,7 +22,14 @@ class LocalFiatPropertyTest {
         val amount = anyAmount(rate)
         val other = anyAmount(rate)
 
-        assertEquals(amount, amount + other - other, "amount=$amount other=$other")
+        val sum = LocalFiat(
+            underlyingTokenAmount = Fiat(amount.underlyingTokenAmount.quarks + other.underlyingTokenAmount.quarks, CurrencyCode.USD),
+            nativeAmount = Fiat(amount.nativeAmount.quarks + other.nativeAmount.quarks, rate.currency),
+            rate = rate,
+            mint = Mint.usdf,
+        )
+        assertEquals(sum, amount + other, "amount=$amount other=$other")
+        assertEquals(amount, sum - other, "amount=$amount other=$other")
     }
 
     /** The two sides are drawn apart, so one can be zero while the other is not. */

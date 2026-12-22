@@ -4,10 +4,13 @@ import kotlin.random.Random
 import kotlin.random.nextInt
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 
 /**
  * [PBKDF2SHA512ParityTest] compares the platform with the reference on chosen inputs; this compares
- * them on generated ones. On a target with no platform implementation it passes trivially.
+ * them on generated ones. Android and the JVM must answer for every input they support, or the slow
+ * reference would hide a broken platform. Apple and JS have no platform implementation: there this
+ * only checks that they decline and that the fallback is used.
  *
  * The seed is fixed, so a failure reproduces.
  */
@@ -22,11 +25,16 @@ class PBKDF2SHA512PropertyTest {
         val rounds = random.nextInt(1..4)
         val length = anyKeyLength()
 
-        assertContentEquals(
-            PBKDF2SHA512Reference.derive(password, salt, rounds, length),
-            PBKDF2SHA512.derive(password, salt, rounds, length),
-            "password=$password salt=$salt rounds=$rounds length=$length",
-        )
+        val inputs = "password=$password salt=$salt rounds=$rounds length=$length"
+
+        // Providers disagree on how to encode other passwords, and the JCA refuses an empty salt.
+        val supported = platformDerivesKeys && password.all { it.code < 0x80 } && salt.isNotEmpty()
+        val platform = derivePlatform(password, salt, rounds, length)
+        assertEquals(supported, platform != null, "the platform answered, $inputs")
+
+        val reference = PBKDF2SHA512Reference.derive(password, salt, rounds, length)
+        if (platform != null) assertContentEquals(reference, platform, inputs)
+        assertContentEquals(reference, PBKDF2SHA512.derive(password, salt, rounds, length), inputs)
     }
 
     /**
@@ -53,3 +61,6 @@ class PBKDF2SHA512PropertyTest {
         val NON_ASCII = "aé中☃ñ ".toList()
     }
 }
+
+/** Whether [derivePlatform] has an implementation on this target. */
+internal expect val platformDerivesKeys: Boolean

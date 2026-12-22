@@ -51,7 +51,7 @@ class DerivationPropertyTest {
     }
 
     /**
-     * Paths differ in an index or in length. The hardened flag is left out of the comparison:
+     * Paths differ in an index, in length or in order. The hardened flag is left out of the comparison:
      * ed25519 has hardened keys only, so [Derive] hardens every index.
      */
     @Test
@@ -67,6 +67,9 @@ class DerivationPropertyTest {
         assertContentEquals(key, Derive.derivedKey(seed.copyOf(), DerivePath(path.indexes)), inputs)
         assertFalse(key.contentEquals(Derive.derivedKey(otherSeed, path)), "$inputs otherSeed=${otherSeed.toList()}")
         assertFalse(key.contentEquals(Derive.derivedKey(seed, otherPath)), "$inputs otherPath=${otherPath.stringRepresentation()}")
+
+        val swapped = path.withTwoIndexesSwapped() ?: return@repeat
+        assertFalse(key.contentEquals(Derive.derivedKey(seed, swapped)), "$inputs swapped=${swapped.stringRepresentation()}")
     }
 
     /** Every length BIP39 allows, now and then all zeros or all ones. */
@@ -104,6 +107,16 @@ class DerivationPropertyTest {
         val position = random.nextInt(indexes.size)
         val bit = 1 shl random.nextInt(31)
         return DerivePath(indexes.mapIndexed { i, index -> if (i == position) index.copy(value = index.value xor bit) else index })
+    }
+
+    /** Null when every index has the same value, since a swap then changes nothing. */
+    private fun DerivePath.withTwoIndexesSwapped(): DerivePath? {
+        val i = random.nextInt(indexes.size)
+        val j = indexes.indices.filter { indexes[it].value != indexes[i].value }.randomOrNull(random) ?: return null
+        val swapped = indexes.toMutableList()
+        swapped[i] = indexes[j]
+        swapped[j] = indexes[i]
+        return DerivePath(swapped)
     }
 
     private fun flipABit(bytes: ByteArray) {
