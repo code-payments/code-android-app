@@ -64,7 +64,7 @@ android {
         applicationId = appNamespace
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.flipcash.app.e2e.ScriptedTestRunner"
 
         buildConfigField("String", "VERSION_NAME", "\"${Packaging.Flipcash.versionName}\"")
         buildConfigField("String", "MIXPANEL_API_KEY", "\"${tryReadProperty(rootProject.rootDir, "MIXPANEL_API_KEY")}\"")
@@ -387,6 +387,12 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     debugImplementation(libs.compose.ui.tools)
+
+    debugImplementation(project(":apps:flipcash:scripted"))
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.testing.androidx.compose.test.junit4)
+    androidTestImplementation(libs.testing.androidx.test.rules)
+    debugImplementation(libs.testing.compose.uiTestManifest)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material)
     implementation(libs.compose.material.icons.core)

@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider
+            android:name="com.flipcash.app.e2e.ScriptedSessionProvider"
+            android:authorities="${applicationId}.scripted-session"
+            android:exported="false"
+            android:initOrder="1000" />
+    </application>
+</manifest>
