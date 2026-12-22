@@ -89,6 +89,55 @@ class ScriptedFeatureTest {
         }
     }
 
+    private fun assertRejected(text: String, vararg registrations: ScriptedFeature) {
+        for (mode in listOf("", ":record")) {
+            val armed = arming(text).arm("probe$mode")
+            val before = armed.log.lines()
+            assertFailsWith<ScriptedViolation> { armed.resolve(registrations.toSet()) }
+            assertEquals(before, armed.log.lines())
+        }
+    }
+
+    @Test
+    fun `a feature cannot silently override an inherited method`() {
+        assertRejected(feature, Probe {
+            reply(probe) { request }
+            reply(groupFeed) { request }
+        })
+    }
+
+    @Test
+    fun `a base handler cannot fill in for a missing override`() {
+        assertRejected(feature.replace(probe, groupFeed), Probe {})
+    }
+
+    @Test
+    fun `a declared override cannot replace the open accounts guard`() {
+        val submit = "ocp.transaction.v1.Transaction/SubmitIntent"
+        assertRejected(feature.replace(probe, submit), Probe { reply(submit) { request } })
+    }
+
+    @Test
+    fun `unselected features cannot duplicate ids or claim the base id`() {
+        val valid = Probe { reply(probe) { request } }
+        assertRejected(feature, valid, ChatSendRetryFeature(), ChatSendRetryFeature())
+        assertRejected(feature, valid, object : ScriptedFeature {
+            override val id = ScriptedScenario.BASE
+            override fun ScriptedCalls.register() = Unit
+        })
+    }
+
+    @Test
+    fun `only this feature's Android additions join its shared registrations`() {
+        val extra = "test.v1.Probe/Android"
+        val text = feature.replaceFirst("{", """{"platforms":{"android":{"rpc":{"$extra":{}}}},""")
+        val responder = arming(text).arm("probe").resolve(setOf(Probe {
+            reply(probe) { request }
+            reply(extra) { request }
+        }))
+        assertContentEquals(byteArrayOf(1), responder.bytes(extra, byteArrayOf(1)))
+    }
+
     @Test
     fun `a failOnce needs its exact status then ok`() {
         val fail = Probe { failOnce(probe) { request } }

@@ -96,14 +96,20 @@ internal class ScriptedResponder(
     private val handlers: Map<String, ScriptedCalls.Handler>
 
     init {
-        val matching = features.filter { it.id == scenario.id }
+        val byId = features.associateBy { it.id }
+        if (byId.size != features.size || ScriptedScenario.BASE in byId) {
+            throw ScriptedViolation("duplicate or reserved feature id")
+        }
         val base = ScriptedCalls(state, scenario.seed).apply { registerBase() }
         val feature = ScriptedCalls(state, scenario.seed)
-        if (scenario.id == ScriptedScenario.BASE) {
-            if (matching.isNotEmpty()) throw ScriptedViolation("reserved base id")
-        } else {
-            val selected = matching.singleOrNull() ?: throw ScriptedViolation("expected one feature for ${scenario.id}")
+        if (scenario.id != ScriptedScenario.BASE) {
+            val selected = byId[scenario.id] ?: throw ScriptedViolation("unknown feature ${scenario.id}")
+            if (SUBMIT_INTENT in scenario.featureMethods) throw ScriptedViolation("cannot replace SubmitIntent")
             with(selected) { feature.register() }
+            // After merging, a base handler could hide a missing override or an undeclared replacement.
+            if (feature.handlers.keys != scenario.featureMethods) {
+                throw ScriptedViolation("feature methods differ from registrations")
+            }
         }
         handlers = base.handlers + feature.handlers
         if (handlers.keys != scenario.calls.keys) throw ScriptedViolation("scenario methods differ from registrations")

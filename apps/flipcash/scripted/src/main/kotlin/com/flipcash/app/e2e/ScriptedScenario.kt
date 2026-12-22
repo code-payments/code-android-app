@@ -14,6 +14,7 @@ internal class ScriptedScenario private constructor(
     val rpc: Map<String, Entry>,
     val hold: Set<String>,
     private val platforms: Map<String, Platform>,
+    val featureMethods: Set<String> = emptySet(),
 ) {
     @Serializable
     data class Account(val userId: String, val displayName: String)
@@ -82,6 +83,7 @@ internal class ScriptedScenario private constructor(
                     ScriptedScenario(
                         id, base.account, base.balance, feature.seeds.default, rpc, hold,
                         mergePlatforms(rpc, hold, platforms, feature.platforms),
+                        featureMethods = added.keys + feature.platforms["android"]?.rpc.orEmpty().keys,
                     )
                 }
             } catch (e: IllegalArgumentException) {

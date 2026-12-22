@@ -11,6 +11,8 @@ import com.google.protobuf.ByteString
 import com.codeinc.flipcash.gen.profile.v1.Model as ProfileModel
 import com.codeinc.opencode.gen.common.v1.Model as OcpCommonModel
 
+internal const val SUBMIT_INTENT = "ocp.transaction.v1.Transaction/SubmitIntent"
+
 internal fun ScriptedCalls.registerBase() {
     hold("flipcash.event.v1.EventStreaming/StreamEvents")
     hold("ocp.currency.v1.Currency/StreamLiveMintData")
@@ -52,7 +54,7 @@ internal fun ScriptedCalls.registerBase() {
             .build().toByteArray()
     }
 
-    reply("ocp.transaction.v1.Transaction/SubmitIntent", admit = {
+    reply(SUBMIT_INTENT, admit = {
         // Accepts only the open-accounts intent a login submits, without verifying it, so no
         // payment can look like it went through.
         val parsed = OcpTransactionService.SubmitIntentRequest.parseFrom(request)

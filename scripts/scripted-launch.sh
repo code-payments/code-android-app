@@ -14,7 +14,8 @@ esac
 
 pkg=com.flipcash.app.android
 adb -s "$serial" shell "am force-stop $pkg &&
-    run-as $pkg sh -c 'umask 077 && set -C && printf %s $id:record > scripted-launch.request' &&
+    run-as $pkg sh -c 'umask 077 && rm -f scripted-launch.request &&
+        set -C && printf %s $id:record > scripted-launch.request' &&
     am start -W -n $pkg/com.flipcash.app.MainActivity -a android.intent.action.VIEW \
         -d flipcash://e2e-scripted-login --ez ui_testing true --es e2e_scenario $id &&
     pidof $pkg"
