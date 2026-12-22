@@ -75,7 +75,7 @@ class ScriptedArming internal constructor(
             }
             val list = ScriptedAllowlist.decode(text)
             if (list.scenario != name) throw ScriptedViolation("wrong allowlist for $name")
-            list.unimplemented
+            if (name == base) list.unimplemented - scenario.featureMethods else list.unimplemented
         }.toSet()
         if (allowlisted.any { it in scenario.calls }) throw ScriptedViolation("allowlist repeats scripted methods")
         val log = ScriptedCallLog(logFile)
