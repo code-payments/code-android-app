@@ -662,9 +662,8 @@ internal class RequestPayFlow(
             return
         }
 
-        // In the tray the swipe is "Paying Sam" from its first frame, and a notice from an earlier
-        // attempt never outlives it.
-        clearLandedTopUp()
+        // A retry hides the notice but retains its evidence until the result is known.
+        if (_state.value.topUpSafe == null) clearLandedTopUp()
         _state.update {
             if (tray) {
                 it.copy(progress = LoadingSuccessState(loading = true), finishing = true, topUpPending = null, topUpSafe = null)
@@ -1281,7 +1280,6 @@ internal class RequestPayFlow(
             _state.value.tray && !landedTopUpMayBeSpent && cause.isRefusal && token.address == Mint.usdf
         }
         if (safe != null && viewer != null) {
-            clearLandedTopUp()
             try {
                 showRefetched(payments.prepare(pending.request.id, viewer).getOrNull(), close = ::resetSheet)
             } finally {

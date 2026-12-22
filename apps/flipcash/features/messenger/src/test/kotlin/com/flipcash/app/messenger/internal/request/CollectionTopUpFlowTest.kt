@@ -1761,6 +1761,39 @@ class CollectionTopUpFlowTest {
     }
 
     @Test
+    fun `a silent final recheck unlocks at the delegate deadline`() {
+        useCase("s8-short-over-min")
+        val requests = mockk<com.flipcash.shared.chat.PaymentRequests>()
+        every { request.request.collection?.amount } returns CollectionAmount.Fixed(request.amount)
+        every { requests.state } returns MutableStateFlow(mapOf(REQUEST_ID to request.request))
+        coEvery { requests.paymentIntentId(REQUEST_ID) } coAnswers { awaitCancellation() }
+        val delegate = PaymentRequestPaymentDelegate(
+            mockk(), transactionController, tokenCoordinator, mockk(), exchange, requests, mockk(),
+        )
+        var attempts = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            attempts++
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        }
+        coEvery { payments.prepare(any(), any()) } coAnswers {
+            if (attempts < FAILS_EVERY_ATTEMPT) Result.success(request)
+            else kotlinx.coroutines.withContext(mainCoroutineRule.dispatcher) {
+                delegate.prepare(REQUEST_ID, listOf(2))
+            }
+        }
+        val f = openTray()
+        f.onAddAndPay()
+        val clock = mainCoroutineRule.dispatcher.scheduler
+        clock.advanceTimeBy(59_999)
+        assertTrue(f.state.value.finishing && f.state.value.progress.loading)
+        clock.advanceTimeBy(1)
+        clock.runCurrent()
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+        assertNotNull(f.state.value.topUpSafe)
+        coVerify(exactly = 1) { requests.paymentIntentId(REQUEST_ID) }
+    }
+
+    @Test
     fun `a cancelled recheck releases the tray`() {
         val (f, answer) = heldRecheck()
         answer.cancel()
@@ -1809,6 +1842,42 @@ class CollectionTopUpFlowTest {
         assertTrue(BottomBarManager.messages.value.isEmpty(), "no error dialog over the retry page")
         assertTrue(f.state.value.progress.isIdle)
         assertEquals(listOf(1204L), rail.orders, "one order only")
+    }
+
+    @Test
+    fun `a second refusal keeps the known unspent Dollars on Retry without another order`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        coEvery { payments.pay(any(), any(), any(), any()) } returns
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        val f = openTray()
+        f.onAddAndPay()
+        val safe = assertNotNull(f.state.value.topUpSafe)
+        f.confirm()
+        assertEquals(safe, f.state.value.topUpSafe)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+        assertEquals(listOf(1204L), rail.orders)
+        coVerify(exactly = FAILS_EVERY_ATTEMPT + 1) { payments.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `an uncertain retry loses the safe claim even after a later refusal`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        var calls = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            if (++calls == FAILS_EVERY_ATTEMPT + 1) Result.failure(IllegalStateException("unknown"))
+            else Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        }
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpSafe)
+        f.confirm()
+        assertNull(f.state.value.topUpSafe)
+        f.confirm()
+        assertNull(f.state.value.topUpSafe)
+        assertEquals(listOf(1204L), rail.orders)
     }
 
     @Test
