@@ -263,7 +263,7 @@ class PaymentRequestTicketTest {
         .config[SemanticsProperties.ContentDescription].single()
 
     @Test
-    fun `a drawn ticket keeps faces and lets the confirmed unpaid viewer pay through a version change`() {
+    fun `a ticket keeps You paid across versions until a fresh unpaid answer offers Pay`() {
         val group = request(summary = PayerSummary(1, 1, 0, 46_600_000))
         val updated = group.copy(version = 2, payerSummary = PayerSummary(2, 2, 0, 93_200_000))
         val current = mutableStateOf(group)
@@ -281,7 +281,7 @@ class PaymentRequestTicketTest {
         }
         assertTrue("You paid" in spoken())
         composeRule.runOnIdle { faces.clear(); current.value = updated }
-        assertTrue("2 paid" in spoken() && "You paid" !in spoken() && "Pay $" !in spoken())
+        assertTrue("2 paid" in spoken() && "You paid" in spoken() && "Pay $" !in spoken())
         assertTrue(2L to viewer in faces)
         composeRule.runOnIdle { caller.value = PaymentRequests.TicketViewer(2, null) }
         assertTrue("Pay $" in spoken())

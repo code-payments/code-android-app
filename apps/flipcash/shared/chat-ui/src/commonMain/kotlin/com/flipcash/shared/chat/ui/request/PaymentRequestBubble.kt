@@ -109,7 +109,8 @@ fun PaymentRequestTicketBubble(
         row?.isPaid == true -> row
         caller?.known == true -> caller.payer ?: cards.viewerId?.let { unpaidPayer(it) }
         !incomplete -> row
-        else -> null
+        // Payments only move from unpaid to paid, so only a paid row survives a version change.
+        else -> viewerPayerOf(faces, cards.viewerId)?.takeIf { it.isPaid }
     }
     val ticket = request.ticket(
         viewer = cards.viewerId,

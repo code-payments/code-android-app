@@ -100,6 +100,16 @@ class PaymentRequestsStorageTest {
     private fun page(vararg requests: PaymentRequest) = Result.success(PaymentRequestPage(requests.toList(), null, false))
 
     @Test
+    fun `logout completes when clearing payers fails`() = runBlocking {
+        val failingStore = mockk<PaymentRequestDataSource>()
+        coEvery { failingStore.clearPayers() } throws IllegalStateException("Store unavailable")
+
+        PaymentRequests(mockk(), crypto, failingStore, InlineDispatchers).logout()
+
+        coVerify(exactly = 1) { failingStore.clearPayers() }
+    }
+
+    @Test
     fun `a failed refetch leaves the stored requests showing after a restart`() = runBlocking {
         requests(page(request(version = 3))).loadChat(chatId).getOrThrow()
 

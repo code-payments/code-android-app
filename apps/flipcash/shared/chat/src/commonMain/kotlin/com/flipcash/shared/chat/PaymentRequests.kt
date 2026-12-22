@@ -455,7 +455,7 @@ class PaymentRequests @Inject constructor(
 
     suspend fun logout() {
         clear()
-        payerWrites.withLock { store.clearPayers() }
+        payerWrites.withLock { storeCatching { store.clearPayers() } }
     }
 
     /** Drops what the session holds; the stored requests stay for the account's next session. */
