@@ -38,10 +38,20 @@ import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.google.protobuf.ByteString
 import com.google.protobuf.MessageLite
+import io.grpc.CallOptions
+import io.grpc.MethodDescriptor
 import io.grpc.Status
+import io.grpc.stub.ClientCallStreamObserver
+import io.grpc.stub.ClientCalls
+import io.grpc.stub.ClientResponseObserver
 import io.grpc.stub.StreamObserver
 import java.io.File
+import java.io.InputStream
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -55,7 +65,9 @@ class ScriptedPaymentTest {
     private val log = Files.createTempFile("request-pay", ".log").toFile()
     private val armed = ScriptedArming({ File("src/main/assets", it).readText() }, log).arm("request-pay")
     private val responder = armed.resolve(setOf(RequestPayFeature()))
-    private val server = ScriptedServer(armed) { error(it) }
+    /** Every reason the server would stop the app for. A payment path must never add one. */
+    private val violations = CopyOnWriteArrayList<String>()
+    private val server = ScriptedServer(armed) { violations += it }
     private val ledger = responder.withState { featureState as PaymentLedger }
     private val requestId = Payment.PaymentRequestId.newBuilder().setValue(ledger.requestId).build()
     private val chatId = Common.ChatId.newBuilder().setValue(ledger.chatId).build()
@@ -84,6 +96,7 @@ class ScriptedPaymentTest {
         stream.onCompleted()
         server.shutdown()
         log.delete()
+        assertEquals(emptyList(), violations)
     }
 
     @Test
@@ -145,9 +158,9 @@ class ScriptedPaymentTest {
     }
     private val original by lazy { intent.requestToSubmitActions(signer) }
 
-    private fun signatures(): SubmitIntentRequest {
-        stream.onNext(original.toByteArray())
-        val params = SubmitIntentResponse.parseFrom(replies.messages.single()).serverParameters
+    private fun signatures(on: StreamObserver<ByteArray> = stream, out: Replies = replies): SubmitIntentRequest {
+        on.onNext(original.toByteArray())
+        val params = SubmitIntentResponse.parseFrom(out.messages.first()).serverParameters
         intent.apply(params.serverParametersList.map { ServerParameter.newInstance(it) })
         return intent.requestToSubmitSignatures()
     }
@@ -218,10 +231,11 @@ class ScriptedPaymentTest {
     @Test
     fun `a rejected second stream leaves the held payment's release`() {
         stream.onNext(signatures().toByteArray())
-        for ((second, code) in listOf(original to Status.Code.FAILED_PRECONDITION, payment { setIsWithdrawal(true) } to Status.Code.PERMISSION_DENIED)) {
+        // The same valid SubmitActions on a second stream is refused, not a script violation.
+        for (second in listOf(original, payment { setIsWithdrawal(true) })) {
             val out = Replies()
             server.handle(SUBMIT_INTENT, out).apply { onNext(second.toByteArray()); onCompleted() }
-            assertEquals(code, out.status)
+            assertEquals(Status.Code.PERMISSION_DENIED, out.status)
         }
         assertNull(replies.status)
         responder.releasePayment()
@@ -245,6 +259,80 @@ class ScriptedPaymentTest {
         stream.onError(Status.CANCELLED.asException())
         responder.releasePayment()
         assertUnpaid()
+    }
+
+    @Test
+    fun `a payment that failed to deliver can be retried and pays once`() {
+        stream.onNext(signatures().toByteArray())
+        replies.cancelled = true
+        responder.releasePayment()
+        assertUnpaid()
+        val out = Replies()
+        val retry = server.handle(SUBMIT_INTENT, out)
+        retry.onNext(signatures(retry, out).toByteArray())
+        responder.releasePayment()
+        assertEquals(Status.Code.OK, out.status)
+        assertEquals(15_000_000L, balance())
+        assertEquals(listOf("violation", "ok"), payments())
+    }
+
+    @Test
+    fun `another issued id after settlement is refused`() {
+        stream.onNext(signatures().toByteArray())
+        responder.releasePayment()
+        assertEquals(Status.Code.OK, replies.status)
+        val fresh = issue()
+        val out = Replies()
+        server.handle(SUBMIT_INTENT, out).onNext(changed { setId(id.toBuilder().setValue(fresh)) }.toByteArray())
+        assertEquals(Status.Code.PERMISSION_DENIED, out.status)
+        assertEquals(15_000_000L, balance())
+        assertEquals(listOf("ok", "violation"), payments())
+    }
+
+    private object Bytes : MethodDescriptor.Marshaller<ByteArray> {
+        override fun stream(value: ByteArray): InputStream = value.inputStream()
+        override fun parse(stream: InputStream): ByteArray = stream.readBytes()
+    }
+
+    /** Signs, half-closes and optionally cancels over the real in-process transport, then releases. */
+    private fun halfClosed(cancel: Boolean): Status.Code {
+        val channel = server.channelBuilder().build()
+        val method = MethodDescriptor.newBuilder(Bytes, Bytes)
+            .setType(MethodDescriptor.MethodType.BIDI_STREAMING).setFullMethodName(SUBMIT_INTENT).build()
+        val received = LinkedBlockingQueue<ByteArray>()
+        val status = CompletableFuture<Status.Code>()
+        lateinit var call: ClientCallStreamObserver<ByteArray>
+        ClientCalls.asyncBidiStreamingCall(channel.newCall(method, CallOptions.DEFAULT), object : ClientResponseObserver<ByteArray, ByteArray> {
+            override fun beforeStart(requestStream: ClientCallStreamObserver<ByteArray>) { call = requestStream }
+            override fun onNext(value: ByteArray) { received += value }
+            override fun onError(t: Throwable) { status.complete(Status.fromThrowable(t).code) }
+            override fun onCompleted() { status.complete(Status.Code.OK) }
+        })
+        call.onNext(original.toByteArray())
+        val params = SubmitIntentResponse.parseFrom(received.poll(5, TimeUnit.SECONDS)).serverParameters
+        intent.apply(params.serverParametersList.map { ServerParameter.newInstance(it) })
+        call.onNext(intent.requestToSubmitSignatures().toByteArray())
+        call.onCompleted()
+        // Let the server read the signatures and the half-close, so the cancel lands after both.
+        Thread.sleep(300)
+        if (cancel) call.cancel("client cancelled", null).also { Thread.sleep(300) }
+        responder.releasePayment()
+        return status.get(5, TimeUnit.SECONDS).also { channel.shutdownNow() }
+    }
+
+    @Test
+    fun `half-closing after the signatures still settles on release`() {
+        assertEquals(Status.Code.OK, halfClosed(cancel = false))
+        assertEquals(15_000_000L, balance())
+        assertEquals(listOf("ok"), payments())
+    }
+
+    @Test
+    fun `a cancel after the half-close leaves the payment unpaid`() {
+        assertEquals(Status.Code.CANCELLED, halfClosed(cancel = true))
+        assertNull(ledger.paidBy)
+        assertEquals(25_000_000L, balance())
+        assertEquals(listOf("violation"), payments())
     }
 
     @Test

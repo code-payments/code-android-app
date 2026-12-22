@@ -75,6 +75,16 @@ internal class PaymentLedger(
     }
 
     /**
+     * Makes [owner] the one open payment stream, from admission until it settles or ends. False
+     * while another stream holds it, so overlapping streams are refused instead of racing.
+     */
+    fun claim(owner: Any): Boolean {
+        if (holder != null && holder !== owner) return false
+        holder = owner
+        return true
+    }
+
+    /**
      * Holds [owner]'s verified payment until [releasePayment]. Returns true when a release came
      * first.
      */
@@ -85,14 +95,17 @@ internal class PaymentLedger(
         return false
     }
 
-    /** Drops [owner]'s hold. Another stream's hold stays, so a rejected stream cannot clear it. */
+    /** Drops [owner]'s claim and hold. Another stream's stay, so a rejected stream cannot clear them. */
     fun dropHold(owner: Any) {
         if (holder === owner) holder = null.also { release = null }
     }
 
-    /** A release with no payment held yet applies to the next payment that passes rule 10. */
+    /**
+     * A release with no payment held yet applies to the next payment that passes rule 10. The
+     * claim stays until the released stream settles.
+     */
     fun releaseOrLatch(): (() -> Unit)? =
-        release?.also { holder = null; release = null } ?: null.also { releasedEarly = true }
+        release?.also { release = null } ?: null.also { releasedEarly = true }
 }
 
 /** One admitted payment: the accounts rules 5 and 6 checked and the nonce the server handed out. */

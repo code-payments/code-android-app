@@ -23,8 +23,8 @@ internal fun isPublicPayment(request: ByteArray): Boolean = runCatching {
 }.getOrDefault(false)
 
 /**
- * One payment's `SubmitIntent` stream: `SubmitActions` (rules 1 to 9, counted and admitted by
- * the responder under [SUBMIT_INTENT_PAYMENT]), `ServerParameters`, `SubmitSignatures` (rule
+ * One payment's `SubmitIntent` stream: `SubmitActions` (rules 1 to 9, admitted by the responder
+ * under [SUBMIT_INTENT_PAYMENT], one open stream at a time), `ServerParameters`, `SubmitSignatures` (rule
  * 10), the Paying hold, then `Success`. [settle] logs `ok`, and [finish] writes every other
  * path's log line and last answer, so every path ends in exactly one of `ok` or `violation`.
  *
@@ -67,20 +67,28 @@ internal class PaymentConversation(
         hold(payment)
     }
 
+    /** A cancel before the client half-closed. After it, grpc reports a cancel only by failing [settle]'s write. */
     @Synchronized
-    override fun onError(t: Throwable) = closed()
+    override fun onError(t: Throwable) {
+        if (pending != null) end(ScriptedReply.Refused("payment stream was cancelled"))
+    }
 
+    /** The client may half-close once it sent its signatures, as iOS allows; the hold goes on. */
     @Synchronized
-    override fun onCompleted() = closed()
-
-    private fun closed() {
-        if (pending != null) end(ScriptedReply.Refused("payment stream closed before Success"))
+    override fun onCompleted() {
+        if (pending != null && !signed) end(ScriptedReply.Refused("payment stream closed before its signatures"))
     }
 
     private fun open(value: ByteArray) {
-        // One lock for the admission and its record, so another stream cannot take or reset it.
+        // One lock for the claim, the admission and its record, so another stream cannot take or
+        // reset them. Admission does not use up the script: only a settled payment logs `ok`, so a
+        // refused or failed stream leaves the request open for a retry.
         val (reply, admitted) = responder.withState {
-            responder.respond(SUBMIT_INTENT_PAYMENT, value) to ledger().takeAdmitted()
+            if (!ledger().claim(this@PaymentConversation)) {
+                ScriptedReply.Refused("another payment stream is open") to null
+            } else {
+                responder.respond(SUBMIT_INTENT_PAYMENT, value, counted = false) to ledger().takeAdmitted()
+            }
         }
         if (reply !is ScriptedReply.Response) return end(reply)
         val payment = admitted ?: return end(ScriptedReply.Refused("payment was admitted without a record"))

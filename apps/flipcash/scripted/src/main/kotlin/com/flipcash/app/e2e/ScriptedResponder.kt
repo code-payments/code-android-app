@@ -140,9 +140,13 @@ internal class ScriptedResponder(
     @Synchronized
     internal fun <T> withState(block: ScriptedState.() -> T): T = state.block()
 
-    /** Admission, counting and building a reply share the same session lock, across all channels. */
+    /**
+     * Admission, counting and building a reply share the same session lock, across all channels.
+     * With [counted] false the call does not use up its script: a payment's admission, whose one
+     * `ok` is its settlement, which the ledger allows once.
+     */
     @Synchronized
-    fun respond(method: String, request: ByteArray): ScriptedReply {
+    fun respond(method: String, request: ByteArray, counted: Boolean = true): ScriptedReply {
         val handler = handlers[method] ?: return when {
             method in allowlisted -> ScriptedReply.Unimplemented
             isRecording -> ScriptedReply.Unscripted
@@ -154,8 +158,10 @@ internal class ScriptedResponder(
             val answer = handler.answer ?: return ScriptedReply.Hold(handler.first?.invoke(call))
             handler.admit(call)
             val script = scenario.calls.getValue(method).script
-            if (script != null && number > script.size) return ScriptedReply.Violation("$method past its script")
-            calls[method] = number
+            if (counted) {
+                if (script != null && number > script.size) return ScriptedReply.Violation("$method past its script")
+                calls[method] = number
+            }
             if (number == 1 && handler.failure != null) return ScriptedReply.Failure(handler.failure)
             ScriptedReply.Response(answer(call))
         } catch (refusal: ScriptedRefusal) {

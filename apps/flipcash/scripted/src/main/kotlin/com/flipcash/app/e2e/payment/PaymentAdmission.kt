@@ -41,6 +41,7 @@ internal fun PaymentLedger.admit(request: ByteArray, loginOwner: ByteString?) {
     refuseUnless(!payment.isWithdrawal && !payment.isIndirectSend, "rule 2: withdrawal or indirect send")
     val intentId = actions.id.value
     refuseUnless(isPayable(intentId), "rule 3: intent id was not issued or is paid")
+    refuseUnless(paidBy == null, "rule 3: the request is already paid")
 
     val owner = loginOwner ?: throw ScriptedRefusal("rule 4: no login owner")
     refuseUnless(actions.owner.value == owner, "rule 4: owner is not the login owner")
