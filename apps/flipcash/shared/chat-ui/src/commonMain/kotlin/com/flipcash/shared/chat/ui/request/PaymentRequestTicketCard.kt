@@ -392,10 +392,10 @@ private fun TicketFoot(
     }
 }
 
-/** The paid members' faces, overlapping, each with a small success check. */
+/** The paid members' faces, each with a small success check. */
 @Composable
 private fun PaidFaces(userIds: List<ID>, profileOf: (ID) -> UserProfile?) {
-    Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         userIds.forEach { userId ->
             Box(Modifier.size(PaymentRequestTicketDefaults.FaceSize)) {
                 val face = Modifier.size(PaymentRequestTicketDefaults.FaceSize).clip(CircleShape)

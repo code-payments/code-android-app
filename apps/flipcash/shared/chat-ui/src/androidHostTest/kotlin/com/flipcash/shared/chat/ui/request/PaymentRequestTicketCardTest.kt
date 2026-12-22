@@ -278,6 +278,15 @@ class PaymentRequestTicketCardTest {
     }
 
     @Test
+    fun `five faces and four six dp gaps precede the count even with seventeen payers`() {
+        val status = PaymentRequestTicket.Status.Group(17, List(17) { i -> List(16) { i.toByte() } })
+        show { PaymentRequestTicketCard(payable.copy(status = status), Modifier.width(264.dp)) }
+        val card = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode().boundsInRoot
+        val expected = with(composeRule.density) { (16 + 5 * 24 + 4 * 6 + 8).dp.toPx() }
+        assertEquals(expected, bounds("17 paid").left - card.left, 1f)
+    }
+
+    @Test
     fun `a long amount keeps one line and the label yields`() {
         val long = payable.copy(headline = PaymentRequestTicket.Headline.Amount("$1,234,567,890.12 each"))
         show { PaymentRequestTicketCard(long, Modifier.width(300.dp), onPay = {}) }
