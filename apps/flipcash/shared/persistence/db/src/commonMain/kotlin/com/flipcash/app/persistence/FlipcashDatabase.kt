@@ -514,7 +514,7 @@ abstract class FlipcashDatabase : RoomDatabase() {
             // closeDb() nulls `instance`, so a non-null instance here is current.
             if (instance != null && dbName == targetName) return
 
-            trace("database init start $dbUniqueName", type = TraceType.Process)
+            trace("database init start", type = TraceType.Process)
             instance?.close()
             dbName = targetName
 
