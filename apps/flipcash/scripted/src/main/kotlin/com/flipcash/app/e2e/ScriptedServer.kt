@@ -129,6 +129,10 @@ internal class ScriptedServer(
         try {
             armed.log.append(method, reply.outcome)
             logged = true
+            // grpc tells the server's listener about a client cancel before it tells the client's.
+            // An answer written from the cancel handler can therefore reach the client first and
+            // replace its CANCELLED. The log line above is the whole record of a cancelled call.
+            if ((out as? ServerCallStreamObserver<*>)?.isCancelled == true) return
             when (reply) {
                 is ScriptedReply.Response -> {
                     out.onNext(reply.bytes)

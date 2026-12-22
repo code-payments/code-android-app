@@ -44,6 +44,7 @@ import io.grpc.Status
 import io.grpc.stub.ClientCallStreamObserver
 import io.grpc.stub.ClientCalls
 import io.grpc.stub.ClientResponseObserver
+import io.grpc.stub.ServerCallStreamObserver
 import io.grpc.stub.StreamObserver
 import java.io.File
 import java.io.InputStream
@@ -86,6 +87,36 @@ class ScriptedPaymentTest {
         }
         override fun onError(t: Throwable) { status = Status.fromThrowable(t).code }
         override fun onCompleted() { status = Status.Code.OK }
+    }
+
+    /** A server call that records what the server writes after the client cancelled it. */
+    private class CancellableCall : ServerCallStreamObserver<ByteArray>() {
+        val replies = Replies()
+        val afterCancel = mutableListOf<String>()
+        @Volatile private var closedByClient = false
+        private var onCancel: Runnable? = null
+
+        /** As grpc does on a client cancel: mark the call cancelled, then run the cancel handler. */
+        fun cancel() {
+            closedByClient = true
+            onCancel?.run()
+        }
+
+        private fun note(call: String) {
+            if (closedByClient) afterCancel += call
+        }
+
+        override fun onNext(value: ByteArray) { note("onNext"); replies.onNext(value) }
+        override fun onError(t: Throwable) { note("onError ${Status.fromThrowable(t).code}"); replies.onError(t) }
+        override fun onCompleted() { note("onCompleted"); replies.onCompleted() }
+        override fun isCancelled() = closedByClient
+        override fun setOnCancelHandler(onCancelHandler: Runnable) { onCancel = onCancelHandler }
+        override fun isReady() = true
+        override fun setOnReadyHandler(onReadyHandler: Runnable) = Unit
+        override fun disableAutoInboundFlowControl() = Unit
+        override fun request(count: Int) = Unit
+        override fun setMessageCompression(enable: Boolean) = Unit
+        override fun setCompression(compression: String) = Unit
     }
 
     private val replies = Replies()
@@ -340,6 +371,31 @@ class ScriptedPaymentTest {
     fun `a retry before the release after a cancel past the half-close pays once`() {
         assertEquals(Status.Code.CANCELLED, halfClosed(cancel = true) { stream.onNext(signatures().toByteArray()) })
         assertEquals(Status.Code.OK, replies.status)
+        assertEquals(15_000_000L, balance())
+        assertEquals(listOf("violation", "ok"), payments())
+    }
+
+    // grpc notifies the server's listener of a cancel before the client's, so an answer written to
+    // a cancelled call can reach the client ahead of its own CANCELLED.
+    @Test fun `a cancel after the half-close is logged and freed but answers nothing`() = cancelledCall(halfClosed = true)
+    @Test fun `a cancel before the half-close is logged and freed but answers nothing`() = cancelledCall(halfClosed = false)
+
+    private fun cancelledCall(halfClosed: Boolean) {
+        val out = CancellableCall()
+        val held = server.handle(SUBMIT_INTENT, out)
+        held.onNext(signatures(held, out.replies).toByteArray())
+        if (halfClosed) held.onCompleted()
+        out.cancel()
+        // grpc then reports the cancel to the request side of a call the client had not half-closed.
+        if (!halfClosed) held.onError(Status.CANCELLED.asException())
+        assertEquals(emptyList(), out.afterCancel)
+        assertEquals(listOf("violation"), payments())
+        // The claim is free: a retry is admitted and pays once.
+        val retryOut = Replies()
+        val retry = server.handle(SUBMIT_INTENT, retryOut)
+        retry.onNext(signatures(retry, retryOut).toByteArray())
+        responder.releasePayment()
+        assertEquals(Status.Code.OK, retryOut.status)
         assertEquals(15_000_000L, balance())
         assertEquals(listOf("violation", "ok"), payments())
     }

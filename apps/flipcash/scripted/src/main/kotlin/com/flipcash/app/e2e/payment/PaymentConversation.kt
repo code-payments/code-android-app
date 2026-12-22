@@ -36,9 +36,10 @@ internal fun isPublicPayment(request: ByteArray): Boolean = runCatching {
  * The payment commits when grpc accepts the `Success` message: [settle] writes it, then debits
  * the balance, marks the intent paid and logs `ok`, all under the responder's lock, so no read
  * sees one without the others. A cancel, before or after the client's half-close, ends the stream
- * unpaid with `violation` and frees the claim for a retry; [settle] checks for one before its
- * write. A cancel that lands after that check cannot be seen here: that payment stays committed,
- * as it would on a server that committed first.
+ * unpaid with `violation` and frees the claim for a retry; `ScriptedServer.finish` writes no answer
+ * to a cancelled call, and [settle] checks for one before its write. A cancel that lands after that
+ * check cannot be seen here: that payment stays committed, as it would on a server that committed
+ * first.
  */
 internal class PaymentConversation(
     private val responder: ScriptedResponder,
