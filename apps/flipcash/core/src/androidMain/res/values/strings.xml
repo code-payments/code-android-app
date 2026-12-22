@@ -2486,8 +2486,8 @@
     <!-- Added money hasn't arrived (node 16439:19464). %1$s is the top-up, e.g. "Your $5.00 is still on its way". -->
     <string name="title_payTrayTopUpPending">Your %1$s is still on its way</string>
     <string name="subtitle_payTrayTopUpPending">You won’t be charged again.</string>
-    <!-- The top-up landed but the payment failed (node 16439:19471). %1$s is the top-up, %2$s the balance it sits in ("Dollars"), %3$s the requester's first name. -->
-    <string name="title_payTrayRetry">Your %1$s is safe in your %2$s</string>
+    <!-- The top-up landed but the payment failed (node 16439:19471). %1$s is the top-up in the title and the requester's first name in the subtitle. -->
+    <string name="title_payTrayRetry">Your %1$s is safe</string>
     <string name="subtitle_payTrayRetry">%1$s wasn’t paid. Swipe to try again.</string>
     <!-- Payment Details' first section (node 16439:19337). %1$s is the requester's first name, e.g. "Sam Gets". -->
     <string name="subtitle_payTrayGets">%1$s Gets</string>

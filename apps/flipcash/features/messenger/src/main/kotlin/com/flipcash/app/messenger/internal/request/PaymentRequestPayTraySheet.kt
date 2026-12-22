@@ -209,9 +209,6 @@ private fun PayTrayFrameSheet(
         isRunning = pay.finishing,
         topUpStillOnItsWay = pay.topUpPending,
         topUpSafe = pay.topUpSafe,
-        // Dollars is the one balance a top-up lands in, so the Retry title still reads whole
-        // when the funding plan is gone.
-        dollarsName = frame.funding?.dollarsName ?: resources.getString(R.string.displayName_dollars),
     )
     // Keep the ring and its lock until the failure shake has finished. Restoring a tray
     // already on Retry must not replay either the movement or the haptic.
@@ -441,7 +438,7 @@ internal fun PayTrayContent(
                 message = resources.getString(R.string.subtitle_payTrayTopUpPending),
             )
             is PaymentRequestPayTrayPage.Retry -> TrayPage(
-                title = resources.getString(R.string.title_payTrayRetry, page.topUp, page.currencyName),
+                title = page.title(resources),
                 message = resources.getString(R.string.subtitle_payTrayRetry, payee),
             )
         }

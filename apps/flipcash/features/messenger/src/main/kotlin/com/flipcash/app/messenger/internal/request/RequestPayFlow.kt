@@ -199,7 +199,7 @@ internal class RequestPayFlow(
         /** The tray's "Your $5.00 is still on its way": the added amount, when it hasn't arrived. */
         val topUpPending: String? = null,
         /**
-         * The tray's "Your $5.00 is safe in your Dollars": the added amount, when it landed but the
+         * The tray's "Your $5.00 is safe": the added amount, when it landed but the
          * payment after it was refused and the Dollars are known to be unspent.
          */
         val topUpSafe: String? = null,
@@ -1249,8 +1249,8 @@ internal class RequestPayFlow(
     fun pickCollectionCurrency(mint: Mint) {
         val now = _state.value
         // Not while a top-up or the payment is under way: the page stays live behind the ring, and
-        // a pick would replan the currency that is being paid. A pick also retires the last top-up's
-        // "safe in your Dollars" claim, which names Dollars only.
+        // a pick would replan the currency that is being paid. A pick clears the reassurance
+        // about the last top-up because it only applies to a payment in Dollars.
         if (!now.funding || !now.progress.isIdle || now.finishing) return
         clearLandedTopUp()
         collectionPick.value = mint

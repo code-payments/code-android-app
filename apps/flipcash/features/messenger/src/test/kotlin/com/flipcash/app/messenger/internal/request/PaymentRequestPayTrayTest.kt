@@ -265,14 +265,20 @@ class PaymentRequestPayTrayTest {
     // Phase
 
     @Test
+    fun `retry title reassures the payer about the added amount`() {
+        val retry = PaymentRequestPayTrayPage.Retry("$5.00")
+        assertEquals("Your $5.00 is safe", retry.title(resources))
+    }
+
+    @Test
     fun `paid wins over running, which wins over pending, which wins over retry`() {
         fun phase(paid: Boolean, running: Boolean, pending: String?, safe: String?) =
-            payTrayPhase(paid, running, pending, safe, dollarsName = "Dollars")
+            payTrayPhase(paid, running, pending, safe)
 
         assertEquals(PaymentRequestPayTrayPage.Paid, phase(true, true, "$5.00", "$5.00"))
         assertEquals(PaymentRequestPayTrayPage.Finishing, phase(false, true, "$5.00", "$5.00"))
         assertEquals(PaymentRequestPayTrayPage.TopUpPending("$5.00"), phase(false, false, "$5.00", "$5.00"))
-        assertEquals(PaymentRequestPayTrayPage.Retry("$5.00", "Dollars"), phase(false, false, null, "$5.00"))
+        assertEquals(PaymentRequestPayTrayPage.Retry("$5.00"), phase(false, false, null, "$5.00"))
         assertNull(phase(false, false, null, null))
     }
 
@@ -283,7 +289,7 @@ class PaymentRequestPayTrayTest {
             PaymentRequestPayTrayPage.PaymentDetails,
             PaymentRequestPayTrayPage.AddMoney,
             PaymentRequestPayTrayPage.TopUpPending("$5.00"),
-            PaymentRequestPayTrayPage.Retry("$5.00", "Dollars"),
+            PaymentRequestPayTrayPage.Retry("$5.00"),
         )
         assertTrue(PaymentRequestPayTrayPage.Finishing.holdsTray)
         assertTrue(PaymentRequestPayTrayPage.Paid.holdsTray)
@@ -354,7 +360,7 @@ class PaymentRequestPayTrayTest {
 
     @Test
     fun `the tray buzzes once on entering Paid or Retry and is silent otherwise`() {
-        val retry = PaymentRequestPayTrayPage.Retry("$5.00", DOLLARS)
+        val retry = PaymentRequestPayTrayPage.Retry("$5.00")
         assertEquals(HapticFeedbackType.Confirm, payTrayHaptic(PaymentRequestPayTrayPage.Finishing, PaymentRequestPayTrayPage.Paid))
         assertEquals(HapticFeedbackType.Reject, payTrayHaptic(PaymentRequestPayTrayPage.Pay, retry))
         assertNull(payTrayHaptic(PaymentRequestPayTrayPage.Paid, PaymentRequestPayTrayPage.Paid))
@@ -375,7 +381,7 @@ class PaymentRequestPayTrayTest {
             PaymentRequestPayTrayPage.Pay,
             PaymentRequestPayTrayPage.Finishing,
             PaymentRequestPayTrayPage.Paid,
-            PaymentRequestPayTrayPage.Retry("$5.00", DOLLARS),
+            PaymentRequestPayTrayPage.Retry("$5.00"),
         )
         pages.forEach { first -> assertNull(payTrayHaptic(first, first), "first shown $first") }
     }

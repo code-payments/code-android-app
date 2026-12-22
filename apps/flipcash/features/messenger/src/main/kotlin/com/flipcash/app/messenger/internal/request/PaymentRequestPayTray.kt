@@ -42,10 +42,13 @@ internal sealed interface PaymentRequestPayTrayPage {
     data class TopUpPending(val topUp: String) : PaymentRequestPayTrayPage
 
     /**
-     * The top-up arrived but the payment failed: "Your [topUp] is safe in your [currencyName]" over
+     * The top-up arrived but the payment failed: "Your [topUp] is safe" over
      * "Sam wasn’t paid. Swipe to try again.", with the slot [PaymentRequestPayTraySlot.SwipeToPay].
      */
-    data class Retry(val topUp: String, val currencyName: String) : PaymentRequestPayTrayPage
+    data class Retry(val topUp: String) : PaymentRequestPayTrayPage {
+        fun title(resources: ResourceHelper): String =
+            resources.getString(R.string.title_payTrayRetry, topUp)
+    }
 }
 
 /**
@@ -283,12 +286,9 @@ internal class PaymentRequestPayFunding(
             rail,
             added,
             formatter.amount(left),
-            dollarsName,
+            nameOf(dollarsId),
         )
     }
-
-    /** The name of the balance a top-up lands in, "Dollars". */
-    val dollarsName: String get() = nameOf(dollarsId)
 
     /** The amount, spoken: "90 dollars". */
     val spokenAmount: String get() = formatter.spoken(amountMicros)
@@ -319,19 +319,17 @@ internal class PaymentRequestPayFunding(
  *
  * @param topUpStillOnItsWay the added amount, as "$5.00", when it hasn't arrived.
  * @param topUpSafe the added amount, when it arrived but the payment after it was refused.
- * @param dollarsName the name of the balance a top-up lands in.
  */
 internal fun payTrayPhase(
     isPaid: Boolean,
     isRunning: Boolean,
     topUpStillOnItsWay: String?,
     topUpSafe: String?,
-    dollarsName: String,
 ): PaymentRequestPayTrayPage? = when {
     isPaid -> PaymentRequestPayTrayPage.Paid
     isRunning -> PaymentRequestPayTrayPage.Finishing
     topUpStillOnItsWay != null -> PaymentRequestPayTrayPage.TopUpPending(topUpStillOnItsWay)
-    topUpSafe != null -> PaymentRequestPayTrayPage.Retry(topUpSafe, dollarsName)
+    topUpSafe != null -> PaymentRequestPayTrayPage.Retry(topUpSafe)
     else -> null
 }
 
