@@ -22,8 +22,10 @@ import com.getcode.opencode.model.financial.Rate
 import com.getcode.solana.keys.Mint
 import com.getcode.opencode.model.financial.Token
 import com.getcode.util.resources.ResourceHelper
+import com.getcode.utils.TraceManager
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -35,6 +37,8 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import timber.log.Timber
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -174,6 +178,39 @@ class CashLinkDelegateTest {
             DeeplinkEvents.routed("CashLink", error = null),
             analytics.events.single { it.name == "Deeplink: Routed" },
         )
+    }
+
+    @Test
+    fun `openCashLink keeps the gift card entropy out of the trace log`() = runTest {
+        val entropy = "fake-cash-link-entropy"
+        val log = StringBuilder()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                log.appendLine(message)
+            }
+        }
+
+        mockkObject(TraceManager) {
+            every { TraceManager.initialized } returns true
+            Timber.plant(tree)
+            try {
+                createDelegate().openCashLink(entropy)
+            } finally {
+                Timber.uproot(tree)
+            }
+        }
+
+        verify(exactly = 1) {
+            billController.receiveGiftCard(
+                entropy = entropy,
+                owner = accountCluster,
+                claimIfOwned = false,
+                onReceived = any(),
+                onError = any(),
+            )
+        }
+        assertContains(log, "Claiming gift card")
+        assertFalse(entropy in log, "Gift card entropy leaked into the trace log")
     }
 
     @Test

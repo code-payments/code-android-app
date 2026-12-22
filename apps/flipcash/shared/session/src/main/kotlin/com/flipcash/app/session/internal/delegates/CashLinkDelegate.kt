@@ -152,7 +152,7 @@ class CashLinkDelegate @Inject constructor(
 
         trace(
             tag = "Session",
-            message = "Claiming gift card: $entropy",
+            message = "Claiming gift card",
             type = TraceType.Silent
         )
 
