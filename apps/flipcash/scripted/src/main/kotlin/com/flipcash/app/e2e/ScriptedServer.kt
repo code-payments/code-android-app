@@ -16,6 +16,7 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * One in-process gRPC server that answers every call of an armed scenario.
@@ -28,12 +29,18 @@ import java.util.concurrent.Executors
  */
 internal class ScriptedServer(
     private val armed: ScriptedArming.Armed,
+    manualLaunch: Boolean = false,
     private val onViolation: (String) -> Unit,
 ) {
     private val name = "scripted-${UUID.randomUUID()}"
     private val executor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "scripted-server").apply { isDaemon = true }
     }
+    private val loginTimer = if (manualLaunch && armed.scenario.id == "request-pay") {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "scripted-login").apply { isDaemon = true }
+        }
+    } else null
     private val server: Server = InProcessServerBuilder.forName(name)
         .executor(executor)
         .fallbackHandlerRegistry(Registry())
@@ -45,6 +52,7 @@ internal class ScriptedServer(
 
     fun shutdown() {
         server.shutdownNow()
+        loginTimer?.shutdownNow()
         executor.shutdownNow()
     }
 
@@ -91,7 +99,13 @@ internal class ScriptedServer(
                         .also { it.onNext(value) }
                     return
                 }
-                finish(method, armed.responder.respond(method, value), out)
+                val reply = armed.responder.respond(method, value)
+                if (loginTimer != null && method == "flipcash.account.v1.Account/Login" && reply is ScriptedReply.Response) {
+                    // Let Loading leave composition before it can reroute the login to DisplayName.
+                    loginTimer.schedule({ finish(method, reply, out) }, 1_500, TimeUnit.MILLISECONDS)
+                } else {
+                    finish(method, reply, out)
+                }
             }
 
             override fun onError(t: Throwable) {

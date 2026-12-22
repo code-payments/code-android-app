@@ -96,7 +96,7 @@ object ScriptedMode {
                 stop("scripted feature registration failed")
                 error("scripted process did not terminate")
             }
-            ScriptedServer(armed) { reason -> stop(reason) }.also { server = it }
+            ScriptedServer(armed, manualLaunch) { reason -> stop(reason) }.also { server = it }
         }
         return running.channelBuilder().intercept(defaultClientInterceptors()).build()
     }

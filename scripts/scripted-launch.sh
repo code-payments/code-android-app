@@ -21,5 +21,27 @@ adb -s "$serial" shell "am force-stop $pkg &&
     pidof $pkg"
 
 if [ "$id" = request-pay ]; then
-    echo 'Open Scripted Group, tap Pay on Sam’s $10.00 request, then swipe. Paying holds for five seconds.'
+    loupe tap "$serial" -id nav_wallet -waitMs 20000
+    # Money renders one text node per character between the title and currency picker.
+    attempts=20
+    until loupe ui "$serial" | awk -F'"' '
+        /#money_title/ { money = 1 }
+        /#money_currencies/ { exit }
+        money && /^ Text "/ { balance = balance $2 }
+        END { exit balance != "$25.00" }
+    '; do
+        attempts=$((attempts - 1))
+        if [ "$attempts" -eq 0 ]; then
+            echo 'Timed out waiting for the scripted $25.00 balance' >&2
+            exit 1
+        fi
+        sleep 0.5
+    done
+    loupe sequence "$serial" '[
+        {"action":"tap","match":{"id":"nav_chats","waitMs":10000}},
+        {"action":"tap","match":{"text":"Scripted Group","waitMs":10000}},
+        {"action":"wait","match":{"desc":"From Sam","contains":true,"waitMs":10000}},
+        {"action":"wait","match":{"text":"Pay $10.00","textOnly":true,"waitMs":10000}}
+    ]' -noScreen
+    echo 'Tap Pay on Sam’s $10.00 request, then swipe. Paying holds for five seconds.'
 fi
