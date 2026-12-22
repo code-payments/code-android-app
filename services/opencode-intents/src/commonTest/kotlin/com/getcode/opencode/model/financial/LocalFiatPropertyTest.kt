@@ -5,7 +5,7 @@ import kotlin.random.Random
 import kotlin.random.nextInt
 import kotlin.random.nextLong
 import kotlin.test.Test
-import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Adding and subtracting token amounts, checked over generated inputs.
@@ -28,9 +28,17 @@ class LocalFiatPropertyTest {
             rate = rate,
             mint = Mint.usdf,
         )
-        assertEquals(sum, amount + other, "amount=$amount other=$other")
-        assertEquals(amount, sum - other, "amount=$amount other=$other")
+        val inputs = "amount=${raw(amount)} other=${raw(other)}"
+        assertAmount(sum, amount + other, inputs)
+        assertAmount(amount, sum - other, inputs)
     }
+
+    private fun assertAmount(expected: LocalFiat, actual: LocalFiat, inputs: String) =
+        assertTrue(expected == actual, "$inputs: expected ${raw(expected)}, got ${raw(actual)}")
+
+    /** Printing a [Fiat] formats it, which the JDK behind the Android host tests can't do for JEP. */
+    private fun raw(amount: LocalFiat): String = listOf(amount.underlyingTokenAmount, amount.nativeAmount)
+        .joinToString(" / ") { "${it.quarks} ${it.currencyCode}" } + " at ${amount.rate}"
 
     /** The two sides are drawn apart, so one can be zero while the other is not. */
     private fun anyAmount(rate: Rate) = LocalFiat(

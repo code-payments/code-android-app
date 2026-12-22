@@ -19,13 +19,27 @@ class FiatPropertyTest {
 
     private val random = Random(SEED)
 
+    /**
+     * The JDK behind the Android host tests throws for the digits of [UNKNOWN_TO_THE_JDK]; a phone
+     * doesn't. Any other code that throws stays in the list, and fails the rule.
+     */
+    private val currenciesWithDigits = CurrencyCode.entries.filter { code ->
+        code !in UNKNOWN_TO_THE_JDK || runCatching { code.fractionDigits }.isSuccess
+    }
+
     @Test
     fun adding_then_subtracting_gives_back_the_amount() = repeat(CASES) {
         val currency = anyCurrency()
         val amount = Fiat(anySignedQuarks(), currency)
         val other = Fiat(anySignedQuarks(), currency)
 
-        assertEquals(amount, amount + other - other, "${amount.quarks} + ${other.quarks} - ${other.quarks} $currency")
+        val sum = amount + other
+        val back = sum - other
+        val inputs = "${amount.quarks} + ${other.quarks} - ${other.quarks} $currency"
+
+        assertEquals(amount.quarks + other.quarks, sum.quarks, inputs)
+        assertEquals(amount.quarks, back.quarks, inputs)
+        assertEquals(listOf(currency, currency), listOf(sum.currencyCode, back.currencyCode), inputs)
     }
 
     /** One quark may go missing because [Fiat] truncates a Double: "2.01" becomes 2_009_999. */
@@ -57,7 +71,7 @@ class FiatPropertyTest {
 
     @Test
     fun flooring_drops_less_than_one_unit_and_never_adds() = repeat(CASES) {
-        val currency = anyCurrency()
+        val currency = currenciesWithDigits.random(random)
         val unit = pow10(6 - currency.fractionDigits)
         val nearAUnit = anySignedQuarks() / unit * unit + random.nextLong(-1L..1L)
         val amount = Fiat(if (random.nextBoolean()) nearAUnit else anySignedQuarks(), currency)
@@ -125,5 +139,6 @@ class FiatPropertyTest {
         const val SEED = 20261222
         const val CASES = 1_000
         const val QUARKS = 1_000_000L
+        val UNKNOWN_TO_THE_JDK = setOf(CurrencyCode.BTC, CurrencyCode.GGP, CurrencyCode.IMP, CurrencyCode.JEP)
     }
 }
