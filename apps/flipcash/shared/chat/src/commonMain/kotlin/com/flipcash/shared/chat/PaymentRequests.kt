@@ -553,12 +553,13 @@ class PaymentRequests @Inject constructor(
         written.forEach { cachePayers(it) }
     }
 
-    private suspend fun cachePayers(request: PaymentRequest) = payerWrites.withLock {
+    private suspend fun cachePayers(request: PaymentRequest) {
         if (request.collection == null) return
-        val list = _payers.value[request.id] ?: return
-        if (list.version != request.version || list.payers.size != request.payerSummary?.paidCount) return
-        storeCatching { store.cachePayers(request, list.payers) }
-        Unit
+        payerWrites.withLock {
+            val list = _payers.value[request.id] ?: return
+            if (list.version != request.version || list.payers.size != request.payerSummary?.paidCount) return
+            storeCatching { store.cachePayers(request, list.payers) }
+        }
     }
 
     // The store is a cache of what the network says: a failure to read or write it must not fail
