@@ -71,7 +71,7 @@ def binary_search_raw(lo, hi, target, table):
     return lo
 
 def value_to_tokens(current_supply: int, value: Decimal):
-    """Returns None if at/beyond max supply. Mirrors DiscreteCurveEngine.valueToTokens step-for-step,
+    """Returns None if at max supply or if the buy exceeds it. Mirrors DiscreteCurveEngine.valueToTokens step-for-step,
     including its per-operation rounding (every +/-/*// below happens under the 50-sig-fig context)."""
     if value < 0 or current_supply < 0:
         return None
@@ -96,15 +96,15 @@ def value_to_tokens(current_supply: int, value: Decimal):
     target_scaled = to_scaled_int(target_cumulative)
 
     end_step = binary_search_raw(start_step + 1, TABLE_LEN - 1, target_scaled, cumul)
-    if end_step >= TABLE_LEN:
-        return None
-
     end_step_supply = end_step * STEP
     tokens_from_complete = end_step_supply - start_step_boundary
 
     cumulative_at_end = from_scaled(cumul[end_step])
     value_used = cumulative_at_end - base_cumulative
     remaining_value = remaining_after_start - value_used
+    # The last entry is max supply: the search stops there, so anything left over buys past the max.
+    if end_step == TABLE_LEN - 1 and remaining_value > 0:
+        return None
 
     end_price = from_scaled(price[end_step])
     tokens_in_end_step = remaining_value / end_price
@@ -151,6 +151,12 @@ def tokens_for_value_exchange(current_value: Decimal, value: Decimal):
 assert value_to_tokens(0, Decimal(1)) == Decimal(100), "supply=0 value=1 anchor (spot price 0.01)"
 assert tokens_for_value_exchange(Decimal("100"), Decimal("50"))[0] > 0, "basic exchange sanity"
 
+MAX_SUPPLY = (TABLE_LEN - 1) * STEP
+LAST_STEP_COST = Decimal(STEP) * from_scaled(price[TABLE_LEN - 2])
+WHOLE_SUPPLY_COST = from_scaled(cumul[TABLE_LEN - 1])
+assert value_to_tokens(MAX_SUPPLY - STEP, LAST_STEP_COST) == STEP, "last step anchor"
+assert value_to_tokens(0, WHOLE_SUPPLY_COST) == MAX_SUPPLY, "whole supply anchor"
+
 value_to_tokens_cases = [
     ("v2t supply=0 value=0", "0", "0", "zero value must return zero tokens, not error"),
     ("v2t supply=0 value=0.005", "0", "0.005", "sub-step-cost value: cheaper than completing step 0"),
@@ -159,6 +165,10 @@ value_to_tokens_cases = [
     ("v2t supply=0 value=1000000", "0", "1000000", "large value spanning many steps"),
     ("v2t near-max-supply", str((TABLE_LEN - 2) * STEP), "0.01", "one step short of the table's end"),
     ("v2t at-max-supply", str((TABLE_LEN - 1) * STEP), "0.01", "at the last valid step -- expect null (at max supply)"),
+    ("v2t last-step exact", str(MAX_SUPPLY - STEP), dec_to_str(LAST_STEP_COST), "exact cost of the last 100 tokens -- buys all of them"),
+    ("v2t last-step one quark over", str(MAX_SUPPLY - STEP), dec_to_str(LAST_STEP_COST + Decimal("0.000001")), "one USDF quark more than the last 100 tokens cost -- expect null (exceeds max supply)"),
+    ("v2t whole supply exact", "0", dec_to_str(WHOLE_SUPPLY_COST), "exact cost of the whole supply -- buys all of it"),
+    ("v2t far beyond max supply", "0", "999999999999999999999999999999", "value far above the whole supply's cost -- expect null (exceeds max supply)"),
 ]
 
 vectors_v2t = []

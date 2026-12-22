@@ -28,7 +28,10 @@ object SharedBondingCurve {
         DiscreteCurveEngine.tokensToValue(BigDecimal.parseString(currentSupply), BigDecimal.parseString(tokens))
             ?.toStringExpanded()
 
-    /** Returns null if at/beyond max supply. */
+    /**
+     * Returns null if a positive `value` is spent at or beyond max supply, or costs more than the
+     * supply left. Also null if either input is negative.
+     */
     fun valueToTokens(currentSupply: Int, value: String): String? =
         DiscreteCurveEngine.valueToTokens(currentSupply, BigDecimal.parseString(value))?.toStringExpanded()
 
