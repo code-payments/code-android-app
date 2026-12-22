@@ -143,6 +143,7 @@ include(
     // app containers
     ":apps:desktop",
     ":apps:flipcash:app",
+    ":apps:flipcash:scripted",
     ":apps:flipcash:benchmark",
 
     // flipcash modules

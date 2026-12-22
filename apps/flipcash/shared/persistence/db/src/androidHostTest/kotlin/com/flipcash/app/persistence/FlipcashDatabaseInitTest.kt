@@ -2,6 +2,8 @@ package com.flipcash.app.persistence
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.getcode.utils.TraceManager
+import com.getcode.utils.initialize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
@@ -14,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -28,6 +31,19 @@ class FlipcashDatabaseInitTest {
     @After
     fun tearDown() {
         FlipcashDatabase.closeDb()
+    }
+
+    @Test
+    fun `init keeps the account-specific database name out of the trace log`() {
+        TraceManager.initialize(context)
+
+        FlipcashDatabase.init(context, ENTROPY_A)
+
+        val suffix = "qVa5SjWY"
+        assertEquals("fcash_database-$suffix.db", FlipcashDatabase.requireInstance().openHelper.databaseName)
+        val log = assertNotNull(TraceManager.getLogFile(includeHeader = false)).readText()
+        assertTrue(log.contains("database init start"))
+        assertFalse(log.contains(suffix), "Database name suffix leaked into the trace log")
     }
 
     @Test

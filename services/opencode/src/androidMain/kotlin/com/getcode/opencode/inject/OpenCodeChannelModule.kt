@@ -17,6 +17,7 @@ import io.grpc.ConnectivityState
 import io.grpc.ManagedChannel
 import io.grpc.android.AndroidChannelBuilder
 import io.grpc.okhttp.OkHttpChannelBuilder
+import java.util.Optional
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
@@ -47,8 +48,9 @@ object OpenCodeChannelModule {
         @ApplicationContext context: Context,
         @OpenCodeProtocol
         config: ProtocolConfig,
-    ): ManagedChannel {
-        return AndroidChannelBuilder
+        channelOverride: Optional<ManagedChannelOverride>,
+    ): ManagedChannel = channelOverride.channelOrBuild(ChannelKind.OpenCode) {
+        AndroidChannelBuilder
             .usingBuilder(OkHttpChannelBuilder.forAddress(config.baseUrl, config.port))
             .context(context)
             .userAgent(config.userAgent)
@@ -66,8 +68,9 @@ object OpenCodeChannelModule {
         @ApplicationContext context: Context,
         @OpenCodeProtocol
         config: ProtocolConfig,
-    ): ManagedChannel {
-        return AndroidChannelBuilder
+        channelOverride: Optional<ManagedChannelOverride>,
+    ): ManagedChannel = channelOverride.channelOrBuild(ChannelKind.OpenCodeStreaming) {
+        AndroidChannelBuilder
             .usingBuilder(OkHttpChannelBuilder.forAddress(config.baseUrl, config.port))
             .context(context)
             .userAgent(config.userAgent)

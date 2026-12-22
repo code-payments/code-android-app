@@ -1,0 +1,13 @@
+{
+  "scenario": "scripted-base",
+  "unimplemented": [
+    "flipcash.activity.v1.ActivityFeed/GetPagedNotifications",
+    "flipcash.blob.v1.BlobStorage/GetUploadPolicy",
+    "flipcash.blocklist.v1.Blocklist/GetBlocklist",
+    "flipcash.contact.v1.ContactList/FullUpload",
+    "flipcash.push.v1.Push/AddToken",
+    "flipcash.settings.v1.Settings/UpdateSettings",
+    "ocp.currency.v1.Currency/Discover",
+    "ocp.transaction.v1.Transaction/GetLimits"
+  ]
+}
