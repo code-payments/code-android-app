@@ -21,6 +21,7 @@ import com.getcode.opencode.compose.LocalExchange
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
+import com.getcode.util.format
 import com.getcode.theme.DesignSystem
 import org.junit.Rule
 import org.junit.Test
@@ -168,6 +169,20 @@ class PaymentRequestTicketTest {
     }
 
     @Test
+    fun `a closed group uses the viewer payment date`() {
+        val mine = paid(viewer)
+        val ticket = assertNotNull(ticket(request(status = PaymentRequestStatus.Closed), viewerPayer = mine))
+        assertEquals(Instant.fromEpochSeconds(800).format("MMM d"), assertIs<PaymentRequestTicket.Action.Paid>(ticket.action).paidOn)
+    }
+
+    @Test
+    fun `a closed DM uses the viewer payment date`() {
+        val dm = request(dm = true, status = PaymentRequestStatus.Closed, summary = PayerSummary(1, 1, 0, 46_600_000))
+        val action = assertIs<PaymentRequestTicket.Action.Paid>(ticket(dm, viewerPayer = paid(viewer))?.action)
+        assertEquals(Instant.fromEpochSeconds(800).format("MMM d"), action.paidOn)
+    }
+
+    @Test
     fun `a blank title is no title`() {
         assertNull(assertNotNull(ticket(request(), title = "  ")).title)
     }
@@ -271,7 +286,13 @@ class PaymentRequestTicketTest {
     }
 
     @Test
-    fun `a DM ticket never asks for payers`() {
+    fun `a closed paid DM reads the date from payers`() {
+        val dm = request(dm = true, status = PaymentRequestStatus.Closed, summary = PayerSummary(1, 1, 0, 46_600_000))
+        assertEquals(listOf(dm.id), payersAsked(dm, emptyMap()))
+    }
+
+    @Test
+    fun `an open DM ticket never asks for payers`() {
         assertEquals(emptyList(), payersAsked(request(dm = true), emptyMap()))
     }
 }

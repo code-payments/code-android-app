@@ -36,9 +36,9 @@ class PaymentRequestCards(
     val onOpen: (ID) -> Unit,
     /** Draw collections as cards, as under the Group Money flag; off, they stay unsupported. */
     val collections: Boolean = false,
-    /** Each group collection's paid payers, once the store has read them. */
+    /** Each collection's paid payers, once the store has read them. */
     val payers: Map<ID, PaymentRequests.PaidPayers> = emptyMap(),
-    /** Reads a group collection's paid payers for its ticket; safe to call on every composition. */
+    /** Reads paid rows for group faces and closed tickets' payment dates. */
     val onPayersNeeded: (ID) -> Unit = {},
     /** Opens the Pay tray for a ticket's Pay; null, Pay opens the details as a tap does. */
     val onPay: ((ID) -> Unit)? = null,
@@ -92,7 +92,9 @@ fun PaymentRequestTicketBubble(
     modifier: Modifier = Modifier,
 ) {
     val request = state.ticketRequest() ?: return
-    if (!request.isDm) {
+    val needsDate = !request.isOpen(cards.now) && cards.viewerId != request.creator &&
+        (request.payerSummary?.paidCount ?: 0) > 0
+    if (!request.isDm || needsDate) {
         // Keyed on the whole map, as iOS re-maps on any change: a read that failed is asked for
         // again the next time any ticket's payers land. The view model drops repeats while one runs.
         val needed = cards.payers[id] == null

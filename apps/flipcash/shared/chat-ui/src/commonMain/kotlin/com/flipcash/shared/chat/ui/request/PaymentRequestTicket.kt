@@ -155,7 +155,12 @@ fun PaymentRequest.ticket(
             // A collection always has a total: zero until the summary says otherwise.
             PaymentRequestTicket.Action.Collected(checkNotNull(collectionPaid).ticketText())
         }
-        viewerHasPaid -> PaymentRequestTicket.Action.Paid(amountText, paidOn = null)
+        viewerHasPaid -> {
+            val paidAt = (viewerPayer?.status as? Payer.Status.Paid)?.paid?.paidAt
+            // An unset protobuf timestamp decodes to the Unix epoch.
+            val date = paidAt?.takeIf { !isOpen && it.epochSeconds > 0 }?.let { paymentDate(it) }
+            PaymentRequestTicket.Action.Paid(amountText, paidOn = date)
+        }
         // In a DM the payer summary settles whether the viewer paid; in a group, their own row.
         isOpen && (if (isDm) payerSummary != null else viewerPayer != null) ->
             PaymentRequestTicket.Action.Pay(stringResource(Res.string.action_payShare, amountText))
@@ -198,6 +203,8 @@ fun viewerPayerOf(paid: PaymentRequests.PaidPayers?, viewer: ID?): Payer? {
     return paid.payers.firstOrNull { it.userId == viewer && it.isPaid }
         ?: Payer(userId = viewer, amountDueQuarks = 0, amountPaidQuarks = 0, status = Payer.Status.Unpaid)
 }
+
+internal expect fun paymentDate(instant: Instant): String
 
 /** A ticket's amount: in the viewer's display currency, with its cents (D11). */
 @Composable
