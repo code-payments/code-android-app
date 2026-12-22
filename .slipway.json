@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "flipcash",
+  "label": "Flipcash",
+  "android": {
+    "steps": [["./gradlew", ":apps:flipcash:app:assembleDebug"]],
+    "apk": "apps/flipcash/app/build/outputs/apk/debug/*.apk"
+  }
+}
