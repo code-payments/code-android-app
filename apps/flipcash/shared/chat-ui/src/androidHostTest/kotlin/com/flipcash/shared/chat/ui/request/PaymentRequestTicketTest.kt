@@ -267,7 +267,7 @@ class PaymentRequestTicketTest {
         .config[SemanticsProperties.ContentDescription].single()
 
     @Test
-    fun `a loading group byline reserves its height until the requester is known`() {
+    fun `the group byline distinguishes a loading requester from an unnamed one`() {
         val group = request()
         val profile = mutableStateOf<UserProfile?>(null)
         read {
@@ -289,10 +289,8 @@ class PaymentRequestTicketTest {
         assertEquals(loading, height())
         composeRule.runOnIdle { profile.value = UserProfile.Empty.copy(displayName = "Alexandra-Montgomery") }
         assertTrue("From Alexandra-Montgomery" in spoken())
-        assertEquals(loading, height())
         composeRule.runOnIdle { profile.value = UserProfile.Empty }
         assertTrue("From Flipcash User · anyone in the group" in spoken())
-        assertEquals(loading, height())
     }
 
     @Test

@@ -275,6 +275,20 @@ class PaymentRequestTicketCardTest {
     }
 
     @Test
+    fun `at largest type the group byline wraps without losing any text`() {
+        show {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                PaymentRequestTicketCard(payable, Modifier.width(264.dp))
+            }
+        }
+        val byline = requireNotNull(payable.from)
+        val layout = layoutOf(byline)
+        assertTrue(layout.lineCount > 1, "Expected the group byline to wrap, got ${layout.lineCount} line(s)")
+        assertFalse(layout.hasVisualOverflow)
+        assertEquals(byline.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+    }
+
+    @Test
     fun `at largest type Request stacks above a complete amount`() {
         show {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
@@ -347,12 +361,14 @@ class PaymentRequestTicketCardTest {
     private fun bounds(text: String): androidx.compose.ui.geometry.Rect =
         composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
-    private fun styleOf(text: String): androidx.compose.ui.text.TextStyle {
+    private fun styleOf(text: String) = layoutOf(text).layoutInput.style
+
+    private fun layoutOf(text: String): androidx.compose.ui.text.TextLayoutResult {
         composeRule.waitForIdle()
         val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
         composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
             .config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
-        return layouts.single().layoutInput.style
+        return layouts.single()
     }
 
     @Test

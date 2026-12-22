@@ -288,9 +288,6 @@ private fun TicketHead(
                 text = ticket.from,
                 style = PaymentRequestTicketType.from,
                 color = CodeTheme.colors.textSecondary,
-                // A late group name must not move the perforation or the Pay button.
-                maxLines = if (ticket.audience == PaymentRequestTicket.Audience.Group) 1 else Int.MAX_VALUE,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.revealed(bylineReveal, gap),
             )
         }
