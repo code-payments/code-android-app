@@ -44,6 +44,9 @@ internal class PaymentLedger(
      */
     var releaseAfterMs: Long? = null
 
+    /** Under Android's 15-second idle limit on the submission stream. Tests shorten it. */
+    var holdTimeoutMs = 12_000L
+
     /** The payer once the payment has settled; paid reads answer from this. */
     var paidBy: Common.UserId? = null
         private set
@@ -62,8 +65,10 @@ internal class PaymentLedger(
 
     fun isPayable(intentId: ByteString) = intentId in issued && intentId !in paid
 
+    fun isSettleable(intentId: ByteString) = isPayable(intentId) && paidBy == null
+
     fun settle(intentId: ByteString, payer: Common.UserId): Boolean {
-        if (!isPayable(intentId) || paidBy != null) return false
+        if (!isSettleable(intentId)) return false
         paid += intentId
         paidBy = payer
         return true

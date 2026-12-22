@@ -1,6 +1,7 @@
 package com.flipcash.app.e2e.payment
 
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService as Transaction
+import com.flipcash.app.e2e.ScriptedCallLog
 import com.flipcash.app.e2e.ScriptedRefusal
 import com.flipcash.app.e2e.ScriptedReply
 import com.flipcash.app.e2e.ScriptedResponder
@@ -9,9 +10,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-
-/** Under Android's 15-second idle limit on the submission stream. */
-private const val HOLD_TIMEOUT_MS = 12_000L
 
 private val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
     Thread(runnable, "scripted-payment").apply { isDaemon = true }
@@ -27,15 +25,22 @@ internal fun isPublicPayment(request: ByteArray): Boolean = runCatching {
 /**
  * One payment's `SubmitIntent` stream: `SubmitActions` (rules 1 to 9, counted and admitted by
  * the responder under [SUBMIT_INTENT_PAYMENT]), `ServerParameters`, `SubmitSignatures` (rule
- * 10), the Paying hold, then `Success`. [finish] writes the stream's one log line and its last
- * answer, so every path ends in exactly one of `ok` or `violation`.
+ * 10), the Paying hold, then `Success`. [settle] logs `ok`, and [finish] writes every other
+ * path's log line and last answer, so every path ends in exactly one of `ok` or `violation`.
  *
  * Nothing here answers `Success` except [settle], and [settle] runs only from the hold's release:
  * [releasePayment] in a UI test, or [PaymentLedger.releaseAfterMs] in a manual launch. A hold
  * nobody releases times out to a refusal.
+ *
+ * The payment commits when grpc accepts the `Success` message: [settle] writes it, then debits
+ * the balance, marks the intent paid and logs `ok`, all under the responder's lock, so no read
+ * sees one without the others. grpc throws on a write to a cancelled call, and then nothing is
+ * committed and the stream logs `violation`. A cancel that lands after the write returned cannot
+ * be seen here: that payment stays committed, as it would on a server that committed first.
  */
 internal class PaymentConversation(
     private val responder: ScriptedResponder,
+    private val log: ScriptedCallLog,
     private val out: StreamObserver<ByteArray>,
     private val finish: (ScriptedReply) -> Unit,
 ) : StreamObserver<ByteArray> {
@@ -89,29 +94,47 @@ internal class PaymentConversation(
 
     private fun hold(payment: PendingPayment) {
         var releasedEarly = false
-        val dwell = responder.withState {
+        val (dwell, timeout) = responder.withState {
             releasedEarly = ledger().hold(this@PaymentConversation) { settle(payment) }
-            ledger().releaseAfterMs
+            ledger().releaseAfterMs to ledger().holdTimeoutMs
         }
         if (releasedEarly) return settle(payment)
         timer = if (dwell != null) {
-            scheduler.schedule({ settle(payment) }, dwell.coerceAtMost(HOLD_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+            scheduler.schedule({ settle(payment) }, dwell.coerceAtMost(timeout), TimeUnit.MILLISECONDS)
         } else {
-            scheduler.schedule({ end(ScriptedReply.Refused("Paying hold was not released")) }, HOLD_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            scheduler.schedule({ end(ScriptedReply.Refused("Paying hold was not released")) }, timeout, TimeUnit.MILLISECONDS)
         }
     }
 
     private fun settle(payment: PendingPayment) {
         if (!done.compareAndSet(false, true)) return
         timer?.cancel(false)
-        val paid = responder.withState {
+        val refusal = responder.withState {
             val ledger = ledger()
             ledger.dropHold(this@PaymentConversation)
-            val ok = balance >= payment.quarks && ledger.settle(payment.intentId, user)
-            if (ok) balance -= payment.quarks
-            ok
+            when {
+                balance < payment.quarks || !ledger.isSettleable(payment.intentId) -> "rule 3: intent was paid while held"
+                !delivered(SUCCESS) -> "Success was not delivered"
+                else -> {
+                    ledger.settle(payment.intentId, user)
+                    balance -= payment.quarks
+                    log.append(SUBMIT_INTENT_PAYMENT, "ok")
+                    null
+                }
+            }
         }
-        answer(if (paid) ScriptedReply.Response(SUCCESS) else ScriptedReply.Refused("rule 3: intent was paid while held"))
+        if (refusal != null) return answer(ScriptedReply.Refused(refusal))
+        try {
+            out.onCompleted()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun delivered(message: ByteArray) = try {
+        out.onNext(message)
+        true
+    } catch (_: Exception) {
+        false
     }
 
     private fun end(reply: ScriptedReply) {

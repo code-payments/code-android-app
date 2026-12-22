@@ -95,7 +95,7 @@ internal class ScriptedServer(
                 if (answered) return
                 answered = true
                 if (takesPayments && isPublicPayment(value)) {
-                    payment = PaymentConversation(armed.responder, out) { finish(SUBMIT_INTENT_PAYMENT, it, out) }
+                    payment = PaymentConversation(armed.responder, armed.log, out) { finish(SUBMIT_INTENT_PAYMENT, it, out) }
                         .also { it.onNext(value) }
                     return
                 }

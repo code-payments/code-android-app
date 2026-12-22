@@ -65,8 +65,13 @@ class ScriptedPaymentTest {
 
     private class Replies : StreamObserver<ByteArray> {
         val messages = mutableListOf<ByteArray>()
-        var status: Status.Code? = null
-        override fun onNext(value: ByteArray) { messages += value }
+        @Volatile var status: Status.Code? = null
+        /** Makes the next write throw, as grpc does once the client cancelled. */
+        @Volatile var cancelled = false
+        override fun onNext(value: ByteArray) {
+            if (cancelled) throw Status.CANCELLED.asRuntimeException()
+            messages += value
+        }
         override fun onError(t: Throwable) { status = Status.fromThrowable(t).code }
         override fun onCompleted() { status = Status.Code.OK }
     }
@@ -214,6 +219,53 @@ class ScriptedPaymentTest {
         assertEquals(Status.Code.OK, replies.status)
         assertEquals(15_000_000L, balance())
         assertEquals(listOf("violation", "violation", "ok"), payments())
+    }
+
+    @Test
+    fun `Success that fails to reach the client commits nothing`() {
+        stream.onNext(signatures().toByteArray())
+        replies.cancelled = true
+        responder.releasePayment()
+        assertUnpaid()
+    }
+
+    @Test
+    fun `a stream cancelled while held stays unpaid after release`() {
+        stream.onNext(signatures().toByteArray())
+        replies.cancelled = true
+        stream.onError(Status.CANCELLED.asException())
+        responder.releasePayment()
+        assertUnpaid()
+    }
+
+    @Test
+    fun `manual dwell pays once without a release`() {
+        responder.withState { ledger.releaseAfterMs = 50 }
+        stream.onNext(signatures().toByteArray())
+        assertEquals(Status.Code.OK, awaitStatus())
+        assertEquals(15_000_000L, balance())
+        assertEquals(listOf("ok"), payments())
+    }
+
+    @Test
+    fun `a hold nobody releases times out unpaid`() {
+        responder.withState { ledger.holdTimeoutMs = 50 }
+        stream.onNext(signatures().toByteArray())
+        assertUnpaid()
+    }
+
+    private fun assertUnpaid() {
+        assertEquals(Status.Code.PERMISSION_DENIED, awaitStatus())
+        assertEquals(1, replies.messages.size)
+        assertNull(ledger.paidBy)
+        assertEquals(25_000_000L, balance())
+        assertEquals(listOf("violation"), payments())
+    }
+
+    private fun awaitStatus(): Status.Code? {
+        val until = System.currentTimeMillis() + 5_000
+        while (replies.status == null && System.currentTimeMillis() < until) Thread.sleep(10)
+        return replies.status
     }
 
     private fun payments() = armed.log.lines().filter { it.startsWith(SUBMIT_INTENT_PAYMENT) }.map { it.substringAfterLast(' ') }
