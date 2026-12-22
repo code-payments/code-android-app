@@ -714,7 +714,7 @@ class RealChatCoordinator @Inject constructor(
         lobbyUpdates.clear()
         lobbyAdmission.clearAll()
         rosterUpdates.clear()
-        paymentRequests?.clear()
+        paymentRequests?.logout()
         hostInvites?.clear()
         cluster.value = null
         // Opened photos outlive the session in the image loader, which every account shares. This

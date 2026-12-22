@@ -88,6 +88,8 @@ internal fun AmountTextAnimated(
     contentColor: Color = CodeTheme.colors.textMain,
     /** Where the amount sits within the full width — centred by default, start for the v2 header. */
     horizontalArrangement: Arrangement.Horizontal = Arrangement.Center,
+    /** Applied to the amount itself (its symbol and digits), not the full-width row around it. */
+    amountModifier: Modifier = Modifier,
 ) {
     uiModel ?: return
 
@@ -339,6 +341,7 @@ internal fun AmountTextAnimated(
             textStyle = textStyle,
             textSize = textSize,
             color = contentColor,
+            modifier = amountModifier,
         ) {
             AnimatedPlaceholderDigit(
                 modifier = Modifier.fillMaxHeight(),

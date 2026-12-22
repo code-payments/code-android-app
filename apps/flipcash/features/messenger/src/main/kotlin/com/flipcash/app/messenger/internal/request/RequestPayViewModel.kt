@@ -31,10 +31,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.flipcash.app.analytics.FlipcashAnalytics
+import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.flipcash.shared.payments.request.CollectionTopUp
 import javax.inject.Inject
 
@@ -52,11 +55,13 @@ internal class RequestPayViewModel @Inject constructor(
     transactionController: TransactionController,
     exchange: Exchange,
     userManager: UserManager,
-    resources: ResourceHelper,
+    /** For the Pay tray's strings, which its content model builds outside composition. */
+    val resources: ResourceHelper,
     analytics: FlipcashAnalytics,
     accessKeyBackup: AccessKeyBackupCoordinator,
-    chatCoordinator: ChatCoordinator,
+    private val chatCoordinator: ChatCoordinator,
     chatDrafts: ChatDraftStore,
+    planner: CollectionFundingPlanner,
 ) : ViewModel() {
 
     private val effects = Channel<AppRoute>(Channel.BUFFERED)
@@ -68,6 +73,11 @@ internal class RequestPayViewModel @Inject constructor(
 
     /** The check Coinbase asks for before a top-up, to open for a result and answer [onVerified]. */
     val verifications: Flow<AppRoute.Verification> = verifyEffects.receiveAsFlow()
+
+    private val draftEffects = Channel<String>(Channel.BUFFERED)
+
+    /** A Pay Another Way draft for the chat's composer, on a DM request (R31). */
+    val drafts: Flow<String> = draftEffects.receiveAsFlow()
 
     private val flow = RequestPayFlow(
         scope = viewModelScope,
@@ -83,6 +93,7 @@ internal class RequestPayViewModel @Inject constructor(
         accessKeyBackup = accessKeyBackup,
         openScreen = { route -> effects.trySend(route) },
         verify = { route -> verifyEffects.trySend(route) },
+        composeDraft = { text -> draftEffects.trySend(text) },
         payAnotherWayRoute = payAnotherWayRoute(chatCoordinator, chatDrafts),
         requesterName = { id -> memberName(members.value[id], resources.getString(R.string.title_unnamedUser)) },
         chatKind = { id ->
@@ -92,6 +103,7 @@ internal class RequestPayViewModel @Inject constructor(
                 ChatKind.PRIVATE_GROUP
             }
         },
+        fundingInputs = { amount, token -> planner.inputs(amount, token.address) },
     )
 
     private val chatId = MutableStateFlow<ChatId?>(null)
@@ -115,15 +127,43 @@ internal class RequestPayViewModel @Inject constructor(
 
     fun cancelPaymentMethod() = flow.cancelPaymentMethod()
 
+    /** The Pay tray's plan and the inputs it was made from. */
+    val payFunding: StateFlow<PaymentRequestPayFunding?> get() = flow.payFunding
+
+    fun tryAgain() = flow.tryAgain()
+
+    fun depositUsdcFromTray() = flow.depositUsdcFromTray()
+
+    fun payAnotherWayFromTray(recipientName: String) = flow.payAnotherWayFromTray(recipientName)
+
+    /** The tray's swipe: true when the payment started, false when it was refused before it ran. */
+    fun swipeToPay(): Boolean {
+        flow.confirm()
+        return flow.state.value.progress.loading
+    }
+
+    /** The tray's currency menu: pay in the currency with this id (a mint, base58). */
+    fun pickTrayCurrency(id: String) = flow.pickCollectionCurrency(Mint(id))
+
     /** The chat's members by id, for the creator's name and avatar on the sheet. */
-    val members: StateFlow<Map<ID, ChatMember>> = combine(chatId, rosters.state) { id, all ->
-        all[id].orEmpty().associateBy { it.userId }
+    val members: StateFlow<Map<ID, ChatMember>> = chatId.flatMapLatest { id ->
+        if (id == null) {
+            flowOf(emptyMap())
+        } else {
+            // A tip DM has no roster: its counterpart comes from the chat's own members.
+            combine(rosters.state, chatCoordinator.observeMembers(id)) { all, held ->
+                chatMembersById(all[id], held)
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /** [collections] is the Group Money flag: with it, a collection is funded by conversion when short. */
-    fun pay(chatId: ChatId, requestId: ID, collections: Boolean = false) {
+    /**
+     * [collections] is the Group Money flag: with it, a collection is funded by conversion when
+     * short. [tray] draws a collection in the one Pay tray.
+     */
+    fun pay(chatId: ChatId, requestId: ID, collections: Boolean = false, tray: Boolean = false) {
         this.chatId.value = chatId
         if (rosters.state.value[chatId] == null) viewModelScope.launch { rosters.load(chatId) }
-        flow.start(requestId, fund = collections)
+        flow.start(requestId, fund = collections, tray = tray)
     }
 }

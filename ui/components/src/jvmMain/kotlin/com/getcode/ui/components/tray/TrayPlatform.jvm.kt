@@ -32,6 +32,9 @@ internal actual fun TrayDismissLockEffect(locked: Boolean) = Unit
 internal actual fun rememberTraySheetCycle(): (suspend (swap: () -> Unit) -> Unit)? = null
 
 @Composable
+internal actual fun rememberTrayKeyboard(): TrayKeyboard = TrayKeyboard.None
+
+@Composable
 internal actual fun rememberTrayAnnouncer(): (String) -> Unit = {}
 
 @Composable
@@ -42,6 +45,7 @@ internal actual fun TraySwipeControl(
     testTag: String?,
     action: suspend () -> Unit,
     completion: (suspend () -> Unit)?,
+    accessibilityLabel: String?,
     onInFlightChanged: (Boolean) -> Unit,
     onHoldsTrayChanged: (Boolean) -> Unit,
     modifier: Modifier,

@@ -84,6 +84,34 @@ class PaymentRequestServiceTest {
         assertFalse(collection.hasEndsAt())
     }
 
+    @Test
+    fun `createPaymentRequest for a collection with a sealed title sends it as the encrypted text, never plaintext`() = runTest {
+        val sent = slot<PaymentRequestModel.GroupChatPaymentRequest>()
+        coEvery { api.createPaymentRequest(any(), capture(sent), any()) } returns deniedResponse()
+        val chatId = ChatId(ByteArray(32) { 3 })
+        val nonce = ByteArray(24) { it.toByte() }
+        val ciphertext = ByteArray(40) { (it + 100).toByte() }
+
+        service.createPaymentRequest(
+            owner,
+            NewCollectionRequest(
+                chatId,
+                Fiat(quarks = 10_000_000, currencyCode = CurrencyCode.CAD),
+                PaymentRequestText.Encrypted(PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305, nonce, ciphertext),
+            ),
+            IdempotencyKey(ByteArray(16)),
+        )
+
+        val collection = sent.captured.collection
+        assertEquals(PaymentRequestModel.Collection.TextCase.ENCRYPTED, collection.textCase)
+        assertEquals(PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305, collection.encrypted.schemeValue)
+        assertContentEquals(nonce, collection.encrypted.nonce.toByteArray())
+        assertContentEquals(ciphertext, collection.encrypted.ciphertext.toByteArray())
+        // The amount rides alongside, unchanged.
+        assertTrue(collection.hasFixed())
+        assertEquals(10.0, collection.fixed.nativeAmount)
+    }
+
     private fun deniedResponse() = PaymentrequestService.CreatePaymentRequestResponse.newBuilder()
         .setResult(PaymentrequestService.CreatePaymentRequestResponse.Result.DENIED)
         .build()

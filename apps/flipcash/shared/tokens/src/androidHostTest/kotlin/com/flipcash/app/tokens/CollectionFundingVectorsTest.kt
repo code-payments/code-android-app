@@ -27,7 +27,7 @@ import kotlin.test.fail
  * edit.
  *
  * The fixture's strings say "Apple Pay"; Android pays a top-up with Google Pay, so the expected
- * sublabels are read with that one name swapped.
+ * sublabels and funding lines are read with that one name swapped.
  *
  * Every mismatch across a run is collected, so one failure lists every case that disagrees.
  *
@@ -113,8 +113,23 @@ class CollectionFundingVectorsTest {
             val currencyNames = balances.associate { it.string("id") to it.string("name") } + (DOLLARS to "Dollars")
             val display = formatter.display(plan, input.long("amount_micros")) { currencyNames[it] ?: it }
             val want = case.obj("display")
-            failures.check(name, "short_by", want.stringOrNull("short_by"), display.shortBy)
-            failures.check(name, "add_button", want.stringOrNull("add_button"), display.addButton)
+            // The Pay tray's [CollectionFundingLine]: what shows under the amount, what the screen
+            // reader says for it, and the short note in both forms.
+            val line = formatter.fundingLine(
+                plan = plan,
+                amountMicros = input.long("amount_micros"),
+                balances = balances.map {
+                    FundingBalance(it.string("id"), it.long("fiat_micros"), it.int("sell_fee_bps"))
+                },
+                minimumTopUpMicros = input.long("min_top_up_micros"),
+            ) { currencyNames[it] ?: it }
+            failures.check(name, "funding_line", want.array("funding_line").map { it.jsonPrimitive.content.onAndroid() }, line.lines)
+            failures.check(name, "funding_spoken", want.string("funding_spoken").onAndroid(), line.spoken)
+            failures.check(name, "short_by", want.getValue("short_by").jsonPrimitive.contentOrNull, line.shortBy)
+            failures.check(name, "short_spoken", want.getValue("short_spoken").jsonPrimitive.contentOrNull, line.shortSpoken)
+            val slot = CollectionFundingSlot.fromWire(want.string("slot"))
+            failures.check(name, "slot", slot, line.slot)
+            failures.check(name, "pay_button iff a top-up", plan.topUpMicros > 0, slot == CollectionFundingSlot.PayButton)
             failures.check(name, "top_up", want.stringOrNull("top_up"), display.topUp)
             failures.check(name, "modal_fee", want.stringOrNull("modal_fee"), display.modalFee)
             val details = want.obj("details")
@@ -207,7 +222,7 @@ class CollectionFundingVectorsTest {
         name = string("name"),
         amount = string("amount"),
         sublabels = (get("sublabels") as JsonArray?).orEmpty().map {
-            it.jsonPrimitive.content.replace(" from Apple Pay", " from Google Pay")
+            it.jsonPrimitive.content.onAndroid()
         },
     )
 
@@ -230,6 +245,9 @@ class CollectionFundingVectorsTest {
 
     private companion object {
         const val DOLLARS = "dollars"
+
+        /** A fixture string as Android says it: the rail is Google Pay, not Apple Pay. */
+        fun String.onAndroid(): String = replace("Apple Pay", "Google Pay")
 
         fun JsonObject.obj(key: String): JsonObject = getValue(key).jsonObject
         fun JsonObject.array(key: String): JsonArray = getValue(key).jsonArray

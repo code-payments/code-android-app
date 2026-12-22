@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.getcode.theme.DurationBounce
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
@@ -28,6 +29,9 @@ import kotlin.math.sign
  */
 object TrayMotion {
 
+    /** The swipe thumb seating at the end on a commit: 0.2 s, bounce 0 (request send, R5 2a). */
+    val Seat = DurationBounce(duration = 0.2f, bounce = 0f)
+
     /** How far a page travels along the X axis on a change of step: M3's shared-axis distance. */
     val SharedAxisDistance: Dp = 30.dp
 
@@ -37,6 +41,18 @@ object TrayMotion {
      * and this is not derived from it.
      */
     const val RESIZE_SETTLE_MILLIS: Long = 350L
+
+    /**
+     * How long a card waits for the keyboard to start hiding after a change of step that should
+     * send it away (it holds its height until then, so the top edge moves once), and how long a card
+     * that shrank ahead of a keyboard it expected to show waits for it before it lets the raised
+     * lift go. On an emulator the keyboard started to show 433 ms after the step the first time,
+     * and 116 ms after it later.
+     */
+    const val KEYBOARD_WAIT_MILLIS: Long = 650L
+
+    /** The same wait for the keyboard's very first show, before its lift is known: on a device it began 1.1 s late. */
+    const val COLD_KEYBOARD_WAIT_MILLIS: Long = 2_000L
 
     /**
      * A change of step, M3's shared-axis X: going forward the new page slides in from the end while

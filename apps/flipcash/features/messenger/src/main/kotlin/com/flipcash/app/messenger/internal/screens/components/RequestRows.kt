@@ -106,12 +106,12 @@ internal data class ShareRowDetail(val title: String?, val progress: Float?, val
 
 /**
  * A split's row reads " · title" and its ring as of the payment; while its title is sealed, the ring
- * and a redacted placeholder. A collection's reads neither: it has no title, and with no total
- * asked there is no fraction for a ring.
+ * and a redacted placeholder. A collection's reads neither, even with a title (its ticket shows
+ * that), and with no total asked there is no fraction for a ring.
  */
 internal fun shareRowDetail(state: RequestCardState?, payer: ID?, sentAt: Instant): ShareRowDetail = when (state) {
     is RequestCardState.Ready -> ShareRowDetail(
-        title = state.title.takeIf { it.isNotBlank() },
+        title = state.title.takeIf { it.isNotBlank() && state.request.split != null },
         progress = state.request.split?.paidFractionAfterPayment(payer, sentAt),
     )
     is RequestCardState.AwaitingSeal -> state.request.split?.let { split ->

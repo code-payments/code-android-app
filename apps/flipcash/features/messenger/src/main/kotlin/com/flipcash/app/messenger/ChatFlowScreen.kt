@@ -3,6 +3,7 @@ package com.flipcash.app.messenger
 import com.flipcash.app.messenger.internal.swipepay.SwipePayUiState
 import com.getcode.ui.components.toast.LocalFloatingToastHost
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.rememberCoroutineScope
 import android.os.Parcelable
 import androidx.compose.runtime.Composable
@@ -10,7 +11,9 @@ import androidx.compose.material3.Text
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.flow.map
 import com.flipcash.app.messenger.internal.screens.profile.PrivateLeaveLandingEffect
 import androidx.compose.runtime.getValue
@@ -32,6 +35,8 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import com.flipcash.analytics.ChatKind
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.navigation.LocalNavBarShell
+import com.flipcash.app.core.navigation.NavBarShell
 import com.flipcash.app.core.tokens.TokenInfoEntry
 import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ChatParticipant
@@ -67,6 +72,10 @@ import com.flipcash.app.messenger.internal.invites.InviteLinkState
 import com.flipcash.app.messenger.internal.invites.groupInfoInvite
 import com.getcode.opencode.model.core.ID
 import com.flipcash.shared.chat.GroupCardLinks
+import com.getcode.ui.core.rememberAnimationScale
+import com.flipcash.shared.chat.ui.request.LocalRequestSendFlight
+import com.flipcash.shared.chat.ui.request.RequestSendFlight
+import com.flipcash.shared.chat.ui.request.RequestSendFlightOverlay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -83,7 +92,10 @@ import com.flipcash.app.messenger.internal.screens.ShareToChatsSubject
 import com.flipcash.app.messenger.internal.screens.openGroupInvite
 import com.flipcash.app.messenger.internal.request.ChatRequestsViewModel
 import com.flipcash.app.messenger.internal.request.RequestDetailsScreen
+import com.flipcash.app.messenger.internal.request.RequestCreateTray
 import com.flipcash.app.messenger.internal.request.RequestMoneyScreen
+import com.flipcash.app.messenger.internal.request.RequestMoneyViewModel
+import com.flipcash.app.messenger.internal.request.RequestTicketSettleViewModel
 import com.flipcash.app.messenger.internal.screens.boost.ReactionBoostAmountViewModel
 import com.flipcash.app.messenger.internal.screens.boost.ReactionBoostCurrencySheet
 import com.flipcash.app.messenger.internal.screens.boost.ReactionBoostSheet
@@ -239,26 +251,41 @@ private fun ChatFlowHost(
 ) {
     val navigator = LocalCodeNavigator.current
     val keyboard = rememberKeyboardController()
-    FlowHost<ChatStep, Parcelable>(
-        initialStack = initialStack,
-        resultStateRegistry = resultStateRegistry,
-        // Put the keyboard away before the chat leaves. Every way out of the conversation lands
-        // here — the top bar's up control pops the inner navigator, which at the flow root reaches
-        // onRootReached, and so does system back — so this is the one place that has to do it.
-        // Popping with the IME still up drags the screen behind it out from under the keyboard.
-        onExit = { _, _ -> keyboard.hideIfVisible { navigator.pop() } },
-        entryProvider = chatEntryProvider(openKeyboard, resultStateRegistry),
-        // ChatStep.AmountEntry and ChatStep.InviteToGroup are Sheets, so the
-        // flow needs the sheet strategy to draw them as such; without it the step would fall
-        // through to SinglePane and cover the thread. Amount entry
-        // returns its result inside the flow (resultBackNavigator), so the strategy's own
-        // dismiss-delivers-Canceled path has nothing to address here — hence the null key. A
-        // swipe-dismiss just leaves the pending callback unclaimed, which is what a cancel means.
-        sceneStrategies = listOf(
-            ModalBottomSheetSceneStrategy(navigator.resultStore) { null },
-            SinglePaneSceneStrategy(),
-        ),
-    )
+    // One flight for the flow, above the tray's sheet layer and the thread: the creation tray's
+    // composition ends the moment it is dismissed, so the ticket lives here (R6).
+    // It tells the push ask when a ticket has settled, so the prompt waits for the landing.
+    val ticketSettle = hiltViewModel<RequestTicketSettleViewModel>()
+    val sendFlight = remember(ticketSettle) {
+        RequestSendFlight(onSettled = ticketSettle.observer::ticketSettled)
+    }
+    Box {
+        CompositionLocalProvider(LocalRequestSendFlight provides sendFlight) {
+            FlowHost<ChatStep, Parcelable>(
+                initialStack = initialStack,
+                resultStateRegistry = resultStateRegistry,
+                // Put the keyboard away before the chat leaves. Every way out of the conversation lands
+                // here — the top bar's up control pops the inner navigator, which at the flow root reaches
+                // onRootReached, and so does system back — so this is the one place that has to do it.
+                // Popping with the IME still up drags the screen behind it out from under the keyboard.
+                onExit = { _, _ -> keyboard.hideIfVisible { navigator.pop() } },
+                entryProvider = chatEntryProvider(openKeyboard, resultStateRegistry),
+                // ChatStep.AmountEntry and ChatStep.InviteToGroup are Sheets, so the
+                // flow needs the sheet strategy to draw them as such; without it the step would fall
+                // through to SinglePane and cover the thread. Amount entry
+                // returns its result inside the flow (resultBackNavigator), so the strategy's own
+                // dismiss-delivers-Canceled path has nothing to address here — hence the null key. A
+                // swipe-dismiss just leaves the pending callback unclaimed, which is what a cancel means.
+                sceneStrategies = listOf(
+                    ModalBottomSheetSceneStrategy(navigator.resultStore) { null },
+                    SinglePaneSceneStrategy(),
+                ),
+            )
+        }
+        RequestSendFlightOverlay(
+            flight = sendFlight,
+            reduceMotion = rememberAnimationScale().value == 0f,
+        )
+    }
 }
 
 @Composable
@@ -380,15 +407,31 @@ internal fun chatEntryProvider(
         )
     }
 
+    annotatedEntry<ChatStep.RequestCreate> { step ->
+        val dismissSheet = LocalBottomSheetDismissDispatcher.current
+        val chatViewModel = flowSharedViewModel<ChatViewModel>()
+        val chatKind = rememberChatKind(chatViewModel)
+        // A ticket that never flies (no flight, bounds not measured) is released when the tray
+        // leaves; the one that does fly settles with its flight.
+        val trayFlight = LocalRequestSendFlight.current
+        val requestMoney = hiltViewModel<RequestMoneyViewModel>()
+        DisposableEffect(requestMoney, trayFlight) {
+            onDispose { requestMoney.trayClosed(trayFlight?.requestId) }
+        }
+        RequestCreateTray(
+            chatId = step.chatId,
+            counterpartName = step.counterpartName,
+            chatKind = chatKind,
+            onRetryRequestMessage = chatViewModel::retryPaymentRequestMessage,
+            onClose = { dismissSheet() },
+        )
+    }
+
     annotatedEntry<ChatStep.RequestMoney> { step ->
         val navigator = LocalCodeNavigator.current
         val dismissSheet = LocalBottomSheetDismissDispatcher.current
         val chatViewModel = flowSharedViewModel<ChatViewModel>()
-        val chatState by chatViewModel.stateFlow.collectAsStateWithLifecycle()
-        val chatKind = when (val subject = chatState.subject) {
-            is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
-            else -> ChatKind.DM
-        }
+        val chatKind = rememberChatKind(chatViewModel)
         RequestMoneyScreen(
             chatId = step.chatId,
             counterpartName = step.counterpartName,
@@ -513,6 +556,9 @@ private fun FlowConversationScreen(
             .collect { toastScope.launch { toasts.show(liftedMessage) } }
     }
 
+    // Group Money's flag: a group's request is the creation tray. A tip DM's always is; without
+    // the flag a group keeps the Split flow.
+    val groupMoney by rememberUpdatedState(LocalNavBarShell.current == NavBarShell.GroupMoney)
     LaunchedEffect(viewModel) {
         viewModel.eventFlow
             .filterIsInstance<ChatViewModel.Event.NavigateToRequestMoney>()
@@ -521,7 +567,9 @@ private fun FlowConversationScreen(
                 // A tip DM carries its counterpart's name into the flow; a group has none.
                 val counterpart = viewModel.dmCounterpartFirstName()
                     .takeIf { viewModel.stateFlow.value.offersDmRequest }
-                keyboard.hideIfVisible { navigator.push(ChatStep.RequestMoney(chatId, counterpart)) }
+                val step = if (counterpart != null || groupMoney) ChatStep.RequestCreate(chatId, counterpart)
+                else ChatStep.RequestMoney(chatId, counterpart)
+                keyboard.hideIfVisible { navigator.push(step) }
             }
     }
 
@@ -1255,4 +1303,22 @@ private fun FlowReactionBoostAmountScreen(step: ChatStep.ReactionBoostAmount) {
             }
         },
     )
+}
+
+/**
+ * The kind of chat the money flows open from, collected with the lifecycle. Derived so only a
+ * change of kind recomposes the caller, not every chat state update.
+ */
+@Composable
+private fun rememberChatKind(chatViewModel: ChatViewModel): ChatKind {
+    val chat = chatViewModel.stateFlow.collectAsStateWithLifecycle()
+    val chatKind by remember(chat) {
+        derivedStateOf {
+            when (val subject = chat.value.subject) {
+                is ChatSubject.Group -> if (subject.isPrivate) ChatKind.PRIVATE_GROUP else ChatKind.COMMUNITY
+                else -> ChatKind.DM
+            }
+        }
+    }
+    return chatKind
 }

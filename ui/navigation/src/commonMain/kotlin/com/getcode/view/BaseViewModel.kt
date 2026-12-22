@@ -93,12 +93,16 @@ val SuccessHoldDuration = 500.milliseconds
 val PaymentSuccessHoldDuration = 1.seconds
 
 /**
- * Shows payment success, holds it for [PaymentSuccessHoldDuration], then releases. Cancellation
+ * Shows payment success, holds it for [hold] (default [PaymentSuccessHoldDuration]), then releases. Cancellation
  * during the hold skips [release]. Mirrors iOS `PaymentSuccess.release(after:_:)`.
  */
-suspend inline fun holdPaymentSuccess(show: () -> Unit, release: () -> Unit) {
+suspend inline fun holdPaymentSuccess(
+    hold: Duration = PaymentSuccessHoldDuration,
+    show: () -> Unit,
+    release: () -> Unit,
+) {
     show()
-    delay(PaymentSuccessHoldDuration)
+    delay(hold)
     release()
 }
 

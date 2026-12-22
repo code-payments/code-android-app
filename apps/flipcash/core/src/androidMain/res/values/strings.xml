@@ -1177,6 +1177,9 @@
     <string name="subtitle_requestMoney_dm">Ask %1$s to pay you</string>
     <string name="subtitle_sendMoney_dm">Send money to %1$s</string>
     <string name="title_requestAmount">Request Amount</string>
+    <string name="title_whatsItFor">What\'s It For?</string>
+    <string name="label_perPerson">Per person</string>
+    <string name="action_swipeToRequest">Swipe to Request</string>
     <string name="title_requestConfirm_dm">Request %1$s from %2$s?</string>
     <string name="error_description_requestDenied_dm">You can\'t request money in this chat.</string>
     <string name="label_requestNoPayments">No payments yet</string>
@@ -1226,6 +1229,18 @@
     <string name="action_requestPay">Pay</string>
     <string name="cd_requestPayShare">Pay %1$s</string>
     <string name="cd_requestOwed">You owe %1$s for %2$s, %3$s</string>
+    <!-- The transcript's request ticket (spec R7-R10, R30). -->
+    <string name="label_requestTicket_fromGroup">From %1$s · anyone in the group</string>
+    <string name="label_requestTicket_fromGroupYou">From you · anyone in the group</string>
+    <string name="label_requestTicket_from">From %1$s</string>
+    <string name="label_requestTicket_fromYou">From you</string>
+    <string name="label_requestTicket_nobodyPaid">Nobody\'s paid yet</string>
+    <plurals name="label_requestTicket_paidCount">
+        <item quantity="one">%1$d paid</item>
+        <item quantity="other">%1$d paid</item>
+    </plurals>
+    <string name="label_requestTicket_collected">Collected</string>
+    <string name="label_requestTicket_paidOn">%1$s · %2$s</string>
     <!-- The app-bar deck's front card: "$180 of $520". -->
     <string name="label_requestDeckProgress">%1$s of %2$s</string>
     <!-- Screen reader label for the deck: title, "<paid> of <requested> paid", status line. -->
@@ -1308,7 +1323,6 @@
     <!-- Under the member's name on the Mark as Paid sheet: "$20 · Hasn't paid yet". -->
     <string name="label_shareUnpaidAmount">%1$s · Hasn\'t paid yet</string>
     <string name="action_payShare">Pay %1$s</string>
-    <string name="cd_requestOptions">Request options</string>
     <string name="cd_close">Close</string>
     <string name="action_closeRequest">Close Request</string>
     <string name="title_closeRequestConfirm">Close Request?</string>
@@ -2367,8 +2381,8 @@
     <string name="label_collectionFeeUnderMinor">&lt;%1$s</string>
     <!-- A fee that isn't a whole number of minor units. %1$s is the fee rounded half-up, e.g. "$0.02". -->
     <string name="label_collectionFeeApprox">~%1$s</string>
-    <!-- %1$s is the shortfall rounded up to the minor unit, e.g. "$2.04". -->
-    <string name="title_collectionShortBy">You’re %1$s Short</string>
+    <!-- The Pay tray's red short note, and the old pay sheet's short line. %1$s is the shortfall rounded up to the minor unit, e.g. "$2.04". -->
+    <string name="title_collectionShortBy">You’re %1$s short</string>
     <!-- %1$s is the top-up, %2$s the collection's amount, e.g. "Add $5.00 and Pay $11.00". -->
     <string name="action_collectionAddAndPay">Add %1$s and Pay %2$s</string>
     <!-- Payment Details' last row, the sum of the amounts sold. -->
@@ -2377,6 +2391,60 @@
     <string name="label_collectionFromBalance">%1$s from balance</string>
     <!-- Payment Details, under Dollars. %1$s is the part of the top-up used, %2$s how it is paid ("Google Pay"). -->
     <string name="label_collectionFromTopUp">%1$s from %2$s</string>
+    <!-- The Pay tray's funding line (request-flow spec, "Funding line"; collection_funding.json display.funding_line). -->
+    <!-- The fee after one balance when it converts at no fee. -->
+    <string name="label_collectionFundingNoFee">no fee</string>
+    <!-- The fee after one balance. %1$s is the fee, e.g. "~$0.51", "<$0.01" or "$0.04". -->
+    <string name="label_collectionFundingFee">%1$s fee</string>
+    <!-- The fees after several balances when they convert at no fee. -->
+    <string name="label_collectionFundingNoFees">no fees</string>
+    <!-- The fees after several balances. %1$s is their sum, e.g. "~$0.03". -->
+    <string name="label_collectionFundingInFees">%1$s in fees</string>
+    <!-- %1$s is the amount sold, %2$s the balance's name, %3$s its fee ("no fee", "~$0.08 fee"), e.g. "Uses $7.90 of your Dollars (no fee)". -->
+    <string name="label_collectionFundingUsesOf">Uses %1$s of your %2$s (%3$s)</string>
+    <!-- With a top-up, a balance the payment uses up. %1$s is its name, %2$s its fee, e.g. "Uses all your Jeffy (~$0.04 fee)". -->
+    <string name="label_collectionFundingUsesAll">Uses all your %1$s (%2$s)</string>
+    <!-- %1$s is how many other balances pay (two or more), %2$s their fees ("no fees", "~$0.03 in fees"). -->
+    <plurals name="label_collectionFundingUsesOtherBalances">
+        <item quantity="one">Uses %1$s other balance (%2$s)</item>
+        <item quantity="other">Uses %1$s other balances (%2$s)</item>
+    </plurals>
+    <!-- %1$s is how the top-up is paid ("Google Pay"), %2$s the top-up, e.g. "Google Pay adds $7.90". -->
+    <string name="label_collectionFundingRailAdds">%1$s adds %2$s</string>
+    <!-- A top-up of exactly the least the rail adds. %1$s is how it is paid ("Google Pay"), %2$s the top-up, e.g. "Google Pay adds $5.00, the minimum". -->
+    <string name="label_collectionFundingRailAddsMinimum">%1$s adds %2$s, the minimum</string>
+    <!-- The funding line and short note as the screen reader says them (collection_funding.json display.funding_spoken and display.short_spoken). US dollar amounts are spelled out; another currency is read as shown. -->
+    <!-- Chosen by whether the count is exactly 1, not by the locale's plural rules: a Russian "21" is "one" there but "21 dollars" here. %1$s is a whole number of dollars, grouped ("1,250"). -->
+    <string name="label_collectionSpokenOneDollar">%1$s dollar</string>
+    <string name="label_collectionSpokenDollars">%1$s dollars</string>
+    <!-- Chosen as the dollars are. %1$s is a number of cents. -->
+    <string name="label_collectionSpokenOneCent">%1$s cent</string>
+    <string name="label_collectionSpokenCents">%1$s cents</string>
+    <!-- A rounded fee. %1$s is the spoken fee, e.g. "about 2 cents". -->
+    <string name="label_collectionSpokenAbout">about %1$s</string>
+    <!-- A fee under half the minor unit. %1$s is one minor unit spoken, e.g. "less than 1 cent". -->
+    <string name="label_collectionSpokenLessThan">less than %1$s</string>
+    <string name="label_collectionSpokenNoFee">no fee</string>
+    <!-- %1$s is the spoken fee, e.g. "fee of about 2 cents". -->
+    <string name="label_collectionSpokenFee">fee of %1$s</string>
+    <string name="label_collectionSpokenNoFees">no fees</string>
+    <!-- %1$s is the spoken summed fee, e.g. "about 3 cents in fees". -->
+    <string name="label_collectionSpokenInFees">%1$s in fees</string>
+    <!-- %1$s is the spoken amount, %2$s the balance's name, %3$s the spoken fee part, e.g. "Uses 2 dollars 53 cents of your Jeffy, fee of about 3 cents." -->
+    <string name="label_collectionSpokenUsesOf">Uses %1$s of your %2$s, %3$s.</string>
+    <!-- %1$s is the balance's name, %2$s the spoken fee part, e.g. "Uses all your Jeffy, fee of 2 cents." -->
+    <string name="label_collectionSpokenUsesAll">Uses all your %1$s, %2$s.</string>
+    <!-- %1$s is how many other balances pay, %2$s the spoken fees part, e.g. "Uses 2 other balances, about 3 cents in fees." -->
+    <plurals name="label_collectionSpokenUsesOtherBalances">
+        <item quantity="one">Uses %1$s other balance, %2$s.</item>
+        <item quantity="other">Uses %1$s other balances, %2$s.</item>
+    </plurals>
+    <!-- %1$s is how the top-up is paid ("Google Pay"), %2$s the spoken top-up, e.g. "Google Pay adds 7 dollars 90 cents." -->
+    <string name="label_collectionSpokenRailAdds">%1$s adds %2$s.</string>
+    <!-- %1$s is how the top-up is paid ("Google Pay"), %2$s the spoken top-up, e.g. "Google Pay adds 5 dollars, the minimum." -->
+    <string name="label_collectionSpokenRailAddsMinimum">%1$s adds %2$s, the minimum.</string>
+    <!-- %1$s is the spoken shortfall rounded up, e.g. "You’re 7 dollars 90 cents short." -->
+    <string name="label_collectionSpokenShortBy">You’re %1$s short.</string>
     <!-- Under the short state's button (frames 4.2, 7.2, 8.2). %1$s is how it is paid ("Google Pay"), %2$s the minimum ("$5"). -->
     <string name="label_collectionTopUpMinimum">The minimum you can add with %1$s is %2$s.</string>
     <!-- While a collection's top-up lands and the payment runs (frames 1.3, 4.4, 7.5, 8.4). -->
@@ -2385,6 +2453,48 @@
     <!-- A top-up's Dollars haven't shown yet. It is kept, so trying again waits on it and orders nothing. No frame draws this state. -->
     <string name="error_title_collectionTopUpPending">Money Still on Its Way</string>
     <string name="error_description_collectionTopUpPending">The money you added hasn\'t arrived yet. Try again shortly and you won\'t be charged again.</string>
+
+    <!-- The one Pay tray for a group collection or a tip-DM request (Android nodes 16439:19300 to 16439:19516). %1$s is the requester's first name, e.g. "Pay Sam". -->
+    <string name="title_payTray">Pay %1$s</string>
+    <!-- The Pay page's note. %1$s is the request's title as typed, e.g. "For lift tickets". -->
+    <string name="label_payTrayFor">For %1$s</string>
+    <!-- The red note when the payment would pass today's send limit (node 16439:19478). -->
+    <string name="label_payTrayOverLimit">Over today’s limit</string>
+    <!-- The currency menu's header (node 16439:19326). %1$s is the requester's first name. -->
+    <string name="title_payTrayCurrencyMenu">Pay %1$s In</string>
+    <!-- The screen reader's name for the funding line, which opens Payment Details. -->
+    <string name="cd_payTrayPaymentDetails">Payment details</string>
+    <!-- The swipe's spoken label. %1$s is the requester's first name, %2$s the amount spoken, %3$s the paying currency's name, e.g. "Pay Sam 90 dollars in Dollars." -->
+    <string name="cd_payTraySwipe">Pay %1$s %2$s in %3$s.</string>
+    <!-- The swipe's spoken label with a conversion fee. %4$s is the fee spoken, e.g. "about 51 cents". -->
+    <string name="cd_payTraySwipeWithFee">Pay %1$s %2$s in %3$s, plus %4$s in fees.</string>
+    <!-- The pay button's spoken hint. %1$s is the top-up spoken, %2$s the requester's first name, %3$s the amount spoken, e.g. "Adds 7 dollars 90 cents, then pays Sam 90 dollars." -->
+    <string name="cd_payTrayPayButtonHint">Adds %1$s, then pays %2$s %3$s.</string>
+    <!-- Add Money (node 16439:19419). %1$s is the shortfall, %2$s the requester's first name, e.g. "You need $7.90 more to pay Sam." -->
+    <string name="title_payTrayAddMoney">Add Money</string>
+    <string name="label_payTrayNeedMore">You need %1$s more to pay %2$s.</string>
+    <!-- %1$s is the requester's first name, e.g. "Pay Sam Another Way". -->
+    <string name="action_payTrayAnotherWay">Pay %1$s Another Way</string>
+    <string name="label_payTrayAnotherWaySubtitle">Message %1$s privately to arrange it</string>
+    <!-- The ring while the payment runs (node 16439:19511). Also announced as it starts. -->
+    <string name="title_payTrayPaying">Paying %1$s</string>
+    <string name="subtitle_payTrayPaying">Usually a few seconds</string>
+    <!-- Success (node 16439:19516), held before the tray closes. -->
+    <string name="title_payTrayPaid">Paid</string>
+    <string name="subtitle_payTrayPaid">Payment sent</string>
+    <string name="announce_payTrayPaid">Paid. Payment sent.</string>
+    <!-- Added money hasn't arrived (node 16439:19464). %1$s is the top-up, e.g. "Your $5.00 is still on its way". -->
+    <string name="title_payTrayTopUpPending">Your %1$s is still on its way</string>
+    <string name="subtitle_payTrayTopUpPending">You won’t be charged again.</string>
+    <!-- The top-up landed but the payment failed (node 16439:19471). %1$s is the top-up in the title and the requester's first name in the subtitle. -->
+    <string name="title_payTrayRetry">Your %1$s is safe</string>
+    <string name="subtitle_payTrayRetry">%1$s wasn’t paid. Swipe to try again.</string>
+    <!-- Payment Details' first section (node 16439:19337). %1$s is the requester's first name, e.g. "Sam Gets". -->
+    <string name="subtitle_payTrayGets">%1$s Gets</string>
+    <!-- Payment Details' footer when the top-up is the least the rail adds (R14, node 16224:72759). %1$s is how it is paid ("Google Pay"), %2$s the top-up. -->
+    <string name="label_payTrayDetailsMinimum">%1$s adds %2$s, the least it can add.</string>
+    <!-- Same, when part of the top-up stays in the balance. %3$s is that part, %4$s the balance ("Dollars"). -->
+    <string name="label_payTrayDetailsMinimumLeft">%1$s adds %2$s, the least it can add. The other %3$s stays in your %4$s.</string>
 
     <!-- The blocking Access Key backup prompt -->
     <string name="title_accessKeyBackupPrompt">Save Your Access Key</string>

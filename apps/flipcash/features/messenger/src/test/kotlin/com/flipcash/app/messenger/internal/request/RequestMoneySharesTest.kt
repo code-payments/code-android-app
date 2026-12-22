@@ -102,6 +102,7 @@ class RequestMoneySharesTest {
     @Test
     fun `a collection asks for the cent amount entered, not a quark short of it`() {
         val vm = viewModel(collections = true)
+        vm.collectionTitleChanged("Dinner")
         vm.enter201()
 
         vm.send()

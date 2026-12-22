@@ -15,6 +15,8 @@ import com.flipcash.shared.chat.ui.request.RequestMotion
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -180,5 +182,27 @@ class ChatRequestsViewModelTest {
         // 90 s is between the minute ticks at 60 s and 120 s.
         advanceTimeBy(1.seconds + 1.milliseconds)
         assertEquals(listOf(other), viewModel.deck.value)
+    }
+
+    @Test
+    fun `a ticket's payers are read once while the chat is open`() = withViewModel { viewModel ->
+        val id: ID = List(16) { 9 }
+        coEvery { requests.loadTicketPayers(id) } returns true
+
+        viewModel.loadTicketPayers(id)
+        viewModel.loadTicketPayers(id)
+
+        coVerify(exactly = 1) { requests.loadTicketPayers(id) }
+    }
+
+    @Test
+    fun `a failed payers read is tried again on the next ask`() = withViewModel { viewModel ->
+        val id: ID = List(16) { 9 }
+        coEvery { requests.loadTicketPayers(id) } returns false
+
+        viewModel.loadTicketPayers(id)
+        viewModel.loadTicketPayers(id)
+
+        coVerify(exactly = 2) { requests.loadTicketPayers(id) }
     }
 }

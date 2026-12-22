@@ -25,6 +25,7 @@ import com.flipcash.services.models.paymentrequest.unpaidShareOf
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.chat.GroupRosters
 import com.flipcash.shared.chat.PaymentRequests
+import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.flipcash.shared.payments.request.CollectionTopUp
 import com.flipcash.shared.payments.request.PaymentRequestPaymentDelegate
 import com.flipcash.shared.payments.request.ShareToPay
@@ -86,18 +87,18 @@ internal class RequestDetailsViewModel @Inject constructor(
     private val transactionController: TransactionController,
     private val exchange: Exchange,
     private val userManager: UserManager,
-    private val resources: ResourceHelper,
+    /** For the Pay tray's strings, which its content model builds outside composition. */
+    val resources: ResourceHelper,
     private val analytics: FlipcashAnalytics,
     accessKeyBackup: AccessKeyBackupCoordinator,
     chatCoordinator: ChatCoordinator,
     chatDrafts: ChatDraftStore,
+    planner: CollectionFundingPlanner,
 ) : ViewModel() {
 
     sealed interface Sheet {
         data object None : Sheet
-        /** Frame 33: the creator's "•••". */
-        data object Options : Sheet
-        /** Frame 34. */
+        /** Frame 34, opened straight from the creator's "•••". */
         data object ConfirmClose : Sheet
         /** Frame 28 trimmed to Mark as Paid, for [userId]'s unpaid share. */
         data class Member(val userId: ID) : Sheet
@@ -165,8 +166,15 @@ internal class RequestDetailsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** The chat's members by id, for the creator's and each share's name and avatar. */
-    val members: StateFlow<Map<ID, ChatMember>> = combine(_state, rosters.state) { s, all ->
-        all[s.chatId].orEmpty().associateBy { it.userId }
+    val members: StateFlow<Map<ID, ChatMember>> = _state.map { it.chatId }.distinctUntilChanged().flatMapLatest { id ->
+        if (id == null) {
+            flowOf(emptyMap())
+        } else {
+            // A tip DM has no roster: its counterpart comes from the chat's own members.
+            combine(rosters.state, chatCoordinator.observeMembers(id)) { all, held ->
+                chatMembersById(all[id], held)
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     val token: StateFlow<Token?> get() = payFlow.token
@@ -253,6 +261,7 @@ internal class RequestDetailsViewModel @Inject constructor(
                 ChatKind.PRIVATE_GROUP
             }
         },
+        fundingInputs = { amount, token -> planner.inputs(amount, token.address) },
     )
 
     /** After Pay found a collection already paid, the payer list catches up with the refetch. */
@@ -282,29 +291,38 @@ internal class RequestDetailsViewModel @Inject constructor(
 
     val fundingUi: StateFlow<CollectionFundingUi?> get() = payFlow.fundingUi
 
-    /**
-     * The Pay button as the top-up itself, when no balance funds the collection (sections 1 and 2):
-     * Pay then opens Google Pay without the sheet. Null when Group Money is off, for a split, or when
-     * a balance funds part of it.
-     */
-    val directPay: StateFlow<CollectionDirectPayUi?> = payFlow.directPay(
-        combine(_state, request) { s, request ->
-            request?.let { collectionDetailsOf(it, s.collections) }?.collection?.amountEach
-        },
-    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
     fun pickCollectionCurrency(mint: Mint) = payFlow.pickCollectionCurrency(mint)
 
     val onAddAndPay: () -> Unit get() = payFlow.onAddAndPay
 
     fun onVerified(verified: Boolean) = payFlow.onVerified(verified)
 
-    /** "Send <share>", or a collection's Pay, which tops up without the sheet when nothing funds it. */
+    /** "Send <share>" opens the sheet; a collection's Pay opens the Pay tray (R23). */
     fun payTapped() {
         // A DM request is always a collection, whatever the Group Money flag says.
         val collections = _state.value.collections || request.value?.isDm == true
-        _state.value.requestId?.let { payFlow.start(it, fund = collections, direct = collections) }
+        _state.value.requestId?.let {
+            payFlow.start(it, fund = collections, direct = collections, tray = collections)
+        }
     }
+
+    /** The Pay tray's plan and the inputs it was made from. */
+    val payFunding: StateFlow<PaymentRequestPayFunding?> get() = payFlow.payFunding
+
+    fun tryAgain() = payFlow.tryAgain()
+
+    fun depositUsdcFromTray() = payFlow.depositUsdcFromTray()
+
+    fun payAnotherWayFromTray(recipientName: String) = payFlow.payAnotherWayFromTray(recipientName)
+
+    /** The tray's swipe: true when the payment started, false when it was refused before it ran. */
+    fun swipeToPay(): Boolean {
+        payFlow.confirm()
+        return payFlow.state.value.progress.loading
+    }
+
+    /** The tray's currency menu: pay in the currency with this id (a mint, base58). */
+    fun pickTrayCurrency(id: String) = payFlow.pickCollectionCurrency(Mint(id))
 
     fun confirmPay() = payFlow.confirm()
 
@@ -313,8 +331,6 @@ internal class RequestDetailsViewModel @Inject constructor(
 
     fun payAnotherWay(recipientName: String) = payFlow.payAnotherWay(recipientName)
     fun cancelPaymentMethod() = payFlow.cancelPaymentMethod()
-
-    fun showOptions() = setSheet(Sheet.Options)
 
     fun askClose() = setSheet(Sheet.ConfirmClose)
 

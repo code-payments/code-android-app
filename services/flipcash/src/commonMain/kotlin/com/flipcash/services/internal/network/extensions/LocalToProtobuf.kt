@@ -496,8 +496,8 @@ internal fun Fiat.asWholeMinorUnitsNativeAmount(): Double {
     return minorUnits.toDouble() / scale
 }
 
-// A collection carries no text and no deadline: the contract leaves both unset, and the request
-// stays open until its creator closes it.
+// A collection carries no deadline: the contract leaves it unset, and the request stays open until
+// its creator closes it. Its title goes as the sealed `encrypted` arm, never as plaintext.
 private fun NewCollectionRequest.asGroupChatCollection(): PaymentRequestModel.GroupChatPaymentRequest {
     val collection = PaymentRequestModel.Collection.newBuilder()
         .setCurrency(amount.currencyCode.name.lowercase())
@@ -505,6 +505,14 @@ private fun NewCollectionRequest.asGroupChatCollection(): PaymentRequestModel.Gr
             PaymentRequestModel.Collection.FixedAmount.newBuilder()
                 .setNativeAmount(amount.decimalValue)
         )
+    text?.let { sealed ->
+        collection.setEncrypted(
+            PaymentRequestModel.EncryptedPaymentRequestText.newBuilder()
+                .setSchemeValue(sealed.scheme)
+                .setNonce(sealed.nonce.toByteString())
+                .setCiphertext(sealed.ciphertext.toByteString())
+        )
+    }
     return PaymentRequestModel.GroupChatPaymentRequest.newBuilder()
         .setChatId(chatId.asChatId())
         .setCollection(collection)

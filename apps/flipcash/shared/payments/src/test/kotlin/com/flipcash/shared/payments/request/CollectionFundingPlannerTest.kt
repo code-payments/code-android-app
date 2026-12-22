@@ -83,4 +83,29 @@ class CollectionFundingPlannerTest {
         val paying = held.first().first.address
         assertEquals(listOf(9_999L, 10_000L, 19_998L, 20_000L), planner.balances(usd, paying).map { it.fiatMicros })
     }
+
+    @Test
+    fun `the tray's inputs are the balances and minimum a plan is made from`() {
+        val token = mockk<Token>(relaxed = true) {
+            every { address } returns Mint(List(32) { 7 })
+            every { launchpadMetadata } returns null
+        }
+        val coordinator = mockk<TokenCoordinator> {
+            every { cachedTokens() } returns listOf(token)
+            every { currentBalance(any()) } returns Fiat(2_500_000L, CurrencyCode.USD)
+        }
+        val exchange = mockk<Exchange> { every { rateFor(CurrencyCode.CAD) } returns Rate(1.3712, CurrencyCode.CAD) }
+        val planner = CollectionFundingPlanner(coordinator, exchange)
+
+        val inputs = planner.inputs(Fiat(10_000_000L, CurrencyCode.CAD), Mint.usdf)!!
+
+        assertEquals(planner.balances(Rate(1.3712, CurrencyCode.CAD), Mint.usdf), inputs.balances)
+        assertEquals(6_860_000, inputs.minimumTopUpMicros)
+    }
+
+    @Test
+    fun `no rate gives the tray no inputs`() {
+        val exchange = mockk<Exchange> { every { rateFor(any()) } returns null }
+        assertNull(CollectionFundingPlanner(mockk<TokenCoordinator>(), exchange).inputs(Fiat(1_000_000L, CurrencyCode.USD), Mint.usdf))
+    }
 }

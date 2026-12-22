@@ -282,6 +282,7 @@ play-services-auth-api-phone = { module = "com.google.android.gms:play-services-
 play-services-base = { module = "com.google.android.gms:play-services-base", version.ref = "play-services-base" }
 play-services-blockstore = { module = "com.google.android.gms:play-services-auth-blockstore", version.ref = "play-services-blockstore" }
 play-services-wallet = { module = "com.google.android.gms:play-services-wallet", version = "20.0.0" }
+google-pay-compose-button = { module = "com.google.pay.button:compose-pay-button", version = "1.3.1" }
 
 # Google Play Billing
 google-play-billing-runtime = { module = "com.android.billingclient:billing", version.ref = "google-play-billing" }

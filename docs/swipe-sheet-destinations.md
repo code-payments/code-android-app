@@ -129,6 +129,6 @@ changed here:
 - `StartChattingSheet` (`StartChattingSheet.kt`)
 - `RequestMoneyScreen` (`RequestMoneyScreen.kt`)
 - `TimeToPaySheet` (`TimeToPaySheet.kt`)
-- the confirm and options `ActionSheet` in `RequestDetailsScreen`
+- the close-confirm `ActionSheet` in `RequestDetailsScreen`
 
 They can move to `InWindowBottomSheet` independently if one of them starts raising a bar.

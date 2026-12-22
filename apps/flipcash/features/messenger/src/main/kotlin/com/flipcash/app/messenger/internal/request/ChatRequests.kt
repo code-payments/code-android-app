@@ -11,12 +11,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.flipcash.app.core.chat.ChatParticipant
 import com.flipcash.app.messenger.internal.ChatViewModel
+import com.flipcash.services.models.UserProfile
+import com.flipcash.shared.common.ui.profile.chatterName
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.shared.chat.ui.request.PaymentRequestCards
 import com.getcode.opencode.model.core.ID
+import com.getcode.utils.hexEncodedString
 import kotlin.time.Instant
 
 /**
@@ -44,6 +48,8 @@ internal fun rememberPaymentRequestCards(
     viewModel: ChatRequestsViewModel,
     chatId: ChatId?,
     onOpen: (ChatId, ID) -> Unit,
+    profileOf: (ID) -> UserProfile? = { null },
+    onPay: ((ChatId, ID) -> Unit)? = null,
 ): PaymentRequestCards? {
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(chatId, lifecycleOwner) {
@@ -54,9 +60,12 @@ internal fun rememberPaymentRequestCards(
     val held by viewModel.held.collectAsStateWithLifecycle()
     val missing by viewModel.missing.collectAsStateWithLifecycle()
     val now by viewModel.now.collectAsStateWithLifecycle()
+    val payers by viewModel.payers.collectAsStateWithLifecycle()
+    val viewers by viewModel.ticketViewers.collectAsStateWithLifecycle()
     val open by rememberUpdatedState(onOpen)
+    val pay by rememberUpdatedState(onPay)
     val collections = LocalNavBarShell.current == NavBarShell.GroupMoney
-    return remember(chatId, held, missing, now, collections) {
+    return remember(chatId, held, missing, now, collections, payers, viewers, profileOf) {
         PaymentRequestCards(
             chatId = chatId,
             viewerId = viewModel.viewerId,
@@ -66,9 +75,51 @@ internal fun rememberPaymentRequestCards(
             onNeeded = { viewModel.fetchIfAbsent(it, chatId) },
             onOpen = { open(chatId, it) },
             collections = collections,
+            payers = payers,
+            viewers = viewers,
+            onPayersNeeded = viewModel::loadTicketPayers,
+            requesterName = { ticketFirstName(profileOf(it)) },
+            profileOf = profileOf,
+            // A ticket's Pay opens the Pay tray over the chat, whatever the Group Money flag says: a
+            // tip DM's ticket ships to every user, and a group collection draws as a ticket only
+            // under the flag (see requestCardState), so a flag-off Pay has no group ticket to open.
+            onPay = { id -> pay?.invoke(chatId, id) ?: open(chatId, id) },
         )
     }
 }
+
+/**
+ * Public groups have no private roster, and a private one can arrive after the transcript.
+ * The transcript's sender index covers all stored profiles, including payers who have never posted.
+ */
+internal fun ticketProfiles(
+    state: ChatViewModel.State,
+    senderProfiles: Map<String, UserProfile>,
+): (ID) -> UserProfile? {
+    val counterpart = state.participant as? ChatParticipant.TipUser
+    if (state.chatType == ChatType.TIP_DM || counterpart != null) {
+        return { id -> counterpart?.takeIf { it.userId == id }?.profile }
+    }
+
+    fun UserProfile.hasName() = displayName.isNotBlank() || !username.isNullOrBlank()
+    val members = buildMap {
+        state.knownMembers.forEach { put(it.userId, it.userProfile) }
+        state.members.forEach {
+            // An incomplete roster entry must not hide a name the transcript already has.
+            if (it.userProfile.hasName()) put(it.userId, it.userProfile)
+            else putIfAbsent(it.userId, it.userProfile)
+        }
+    }
+    return { id ->
+        val member = members[id]
+        if (member?.hasName() == true) member else senderProfiles[id.hexEncodedString()] ?: member
+    }
+}
+
+/** The ticket's "From" name: the first word of [profile]'s display name or handle, else null. */
+internal fun ticketFirstName(profile: UserProfile?): String? =
+    profile?.let { chatterName(it.displayName, it.username, "") }
+        ?.trim()?.substringBefore(' ')?.takeIf { it.isNotEmpty() }
 
 /** What the request deck under a group chat's title draws: [cards] front first, at [now]. */
 internal class RequestDeck(

@@ -134,4 +134,31 @@ class CollectionDetailsTest {
         assertNull(payableCollectionAmount(collection(), viewer, now, callerPaid = false, paid = emptyList(), nothingToPay = true))
         assertNull(payableCollectionAmount(split(), viewer, now, callerPaid = false, paid = emptyList()))
     }
+
+    private fun withText(text: PaymentRequestText, dm: Boolean = false): PaymentRequest {
+        val base = collection()
+        val chat = ChatId(ByteArray(32) { 3 })
+        val body = PaymentCollection(text, CurrencyCode.USD, null, CollectionAmount.Fixed(ten))
+        return base.copy(
+            kind = if (dm) PaymentRequest.Kind.DmCollection(chat, body) else PaymentRequest.Kind.GroupCollection(chat, body),
+        )
+    }
+
+    /** R26: the details screen shows a group collection's opened title, and never ciphertext. */
+    @Test
+    fun `details show a group collection's opened title, trimmed`() {
+        assertEquals("Dinner", withText(PaymentRequestText.Plain("  Dinner ", "")).collectionTitle())
+    }
+
+    @Test
+    fun `no title for an untitled collection, a DM, or a title that has not opened`() {
+        assertNull(withText(PaymentRequestText.Plain("   ", "")).collectionTitle())
+        assertNull(withText(PaymentRequestText.Plain("Dinner", ""), dm = true).collectionTitle())
+        assertNull(
+            withText(
+                PaymentRequestText.Encrypted(PaymentRequestText.SCHEME_CHAT_KEY_XCHACHA20POLY1305, ByteArray(24), ByteArray(32)),
+            ).collectionTitle(),
+        )
+        assertNull(withText(PaymentRequestText.Undecryptable).collectionTitle())
+    }
 }

@@ -135,7 +135,6 @@ internal fun RequestDetailsScreen(
     val now by viewModel.now.collectAsStateWithLifecycle()
     val unavailable by viewModel.unavailable.collectAsStateWithLifecycle()
     val paidPayers by viewModel.paidPayers.collectAsStateWithLifecycle()
-    val directPay by viewModel.directPay.collectAsStateWithLifecycle()
     val viewerId = viewModel.viewerId
 
     val current = request
@@ -154,16 +153,16 @@ internal fun RequestDetailsScreen(
                 // sheet of its own, closed the way the share sheet is.
                 onBackIconClicked = onBack.takeIf { pushed },
                 endContent = {
-                    // One capsule for the options and the close, as iOS combines them.
+                    // One capsule for the creator's "•••" and the sheet's close, as iOS combines them.
                     val showsClose = !pushed
                     if (isCreatorOnOpen || showsClose) {
                         ActionCapsule {
                             if (isCreatorOnOpen) {
                                 ActionCapsuleButton(
                                     icon = Icons.Filled.MoreHoriz,
-                                    description = stringResource(R.string.cd_requestOptions),
-                                    onClick = viewModel::showOptions,
-                                    tag = "request_details_options",
+                                    description = stringResource(R.string.action_closeRequest),
+                                    onClick = viewModel::askClose,
+                                    tag = "request_details_close",
                                 )
                             }
                             if (showsClose) {
@@ -195,13 +194,10 @@ internal fun RequestDetailsScreen(
             if (each != null) {
                 val payAmount = if (collection.isDm) each.requestText() else each.inDisplayCurrency().collectionText()
                 CollectionPayButton(
-                    // With no balance to fund it, the button is the top-up: "Pay $10.00" when the
-                    // top-up is the amount (frame 1.1), "Add $5.00 and Pay $2.00" over Google Pay's
-                    // minimum (2.1). It spins while Google Pay is up, and under the pay sheet's
-                    // "Finishing Payment" once the top-up is charged (1.3).
-                    text = directPay?.button
-                        ?: stringResource(R.string.action_payShare, payAmount),
-                    footnote = directPay?.footnote,
+                    // "Pay $X", always: the sheet it opens says what is short and what is added. The
+                    // retired "Add $5.00 and Pay ..." label and its $5 footnote are not drawn.
+                    text = stringResource(R.string.action_payShare, payAmount),
+                    footnote = null,
                     isLoading = pay.preparing || (pay.direct && !pay.progress.isIdle),
                     onClick = viewModel::payTapped,
                 )
@@ -278,19 +274,26 @@ internal fun RequestDetailsScreen(
         onPayAnotherWay = viewModel::payAnotherWay,
         onCancelPaymentMethod = viewModel::cancelPaymentMethod,
     )
+    val payTrayFunding by viewModel.payFunding.collectAsStateWithLifecycle()
+    PaymentRequestPayTraySheet(
+        pay = pay,
+        members = members,
+        funding = payTrayFunding,
+        details = fundingUi?.details,
+        resources = viewModel.resources,
+        onSwipe = viewModel::swipeToPay,
+        onAddAndPay = viewModel.onAddAndPay,
+        onPickCurrency = viewModel::pickTrayCurrency,
+        onTryAgain = viewModel::tryAgain,
+        onDepositUsdc = viewModel::depositUsdcFromTray,
+        onPayAnotherWay = viewModel::payAnotherWayFromTray,
+        onDismiss = viewModel.swipePayActions.onDismiss,
+    )
     // A deposit that lands while the payer is back on the request shows its bill here. Putting it in
     // the wallet leaves them on the request, where the next Pay plans again against the new balance.
     DepositReceiptHost()
     when (val sheet = state.sheet) {
         RequestDetailsViewModel.Sheet.None -> Unit
-        RequestDetailsViewModel.Sheet.Options -> ActionSheet(
-            title = null,
-            body = null,
-            action = stringResource(R.string.action_closeRequest),
-            working = false,
-            onAction = viewModel::askClose,
-            onDismiss = viewModel::dismissSheet,
-        )
         RequestDetailsViewModel.Sheet.ConfirmClose -> ActionSheet(
             title = stringResource(R.string.title_closeRequestConfirm),
             body = stringResource(R.string.description_closeRequestConfirm),
@@ -436,6 +439,16 @@ private fun CollectionDetailsContent(
                 .padding(top = CodeTheme.dimens.grid.x4, bottom = CodeTheme.dimens.grid.x3),
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
         ) {
+            // The creator's title for a group collection, over the summary; a DM has none, and a
+            // sealed title that hasn't opened yet draws nothing rather than ciphertext.
+            request.collectionTitle()?.let { title ->
+                Text(
+                    text = title,
+                    style = CodeTheme.typography.displayCompact,
+                    color = CodeTheme.colors.textMain,
+                    modifier = Modifier.testTag("request_details_title"),
+                )
+            }
             RequestedBy(request, members[request.creator], viewerId)
             Text(
                 text = if (total == null) {
@@ -550,12 +563,12 @@ private fun ShareRow(
     }
 }
 
-/** Frames 28, 29, 33 and 34: an optional title and body, one action, and Cancel. */
+/** Frames 28, 29 and 34: a title and body, one action, and Cancel. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActionSheet(
-    title: String?,
-    body: String?,
+    title: String,
+    body: String,
     action: String,
     working: Boolean,
     onAction: () -> Unit,
@@ -578,12 +591,8 @@ private fun ActionSheet(
                 .padding(bottom = CodeTheme.dimens.grid.x4),
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
         ) {
-            title?.let {
-                Text(text = it, style = CodeTheme.typography.screenTitle, color = CodeTheme.colors.textMain)
-            }
-            body?.let {
-                Text(text = it, style = CodeTheme.typography.textMedium, color = CodeTheme.colors.textSecondary)
-            }
+            Text(text = title, style = CodeTheme.typography.screenTitle, color = CodeTheme.colors.textMain)
+            Text(text = body, style = CodeTheme.typography.textMedium, color = CodeTheme.colors.textSecondary)
             FlipcashButton(
                 modifier = Modifier.fillMaxWidth().testTag("request_action_primary"),
                 text = action,

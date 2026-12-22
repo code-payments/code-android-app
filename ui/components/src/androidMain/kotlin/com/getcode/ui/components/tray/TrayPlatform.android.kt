@@ -19,6 +19,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import com.getcode.navigation.scenes.LocalTraySheetCycle
 import com.getcode.navigation.scenes.LocalTraySheetDismissLock
+import com.getcode.navigation.scenes.LocalTraySheetKeyboard
+import com.getcode.navigation.scenes.TraySheetKeyboard
 import com.getcode.ui.components.SlideToConfirm
 import com.getcode.ui.components.SwipeCommit
 import com.getcode.ui.components.SwipeRetry
@@ -62,6 +64,26 @@ internal actual fun rememberTraySheetCycle(): (suspend (swap: () -> Unit) -> Uni
     LocalTraySheetCycle.current
 
 @Composable
+internal actual fun rememberTrayKeyboard(): TrayKeyboard {
+    val sheet = LocalTraySheetKeyboard.current ?: return TrayKeyboard.None
+    // The card caps its own page by the keyboard and draws no taller than the lifted sheet allows,
+    // so the sheet measures it as if the keyboard were away.
+    DisposableEffect(sheet) {
+        sheet.fitsItself = true
+        onDispose { sheet.fitsItself = false }
+    }
+    return remember(sheet) { SheetTrayKeyboard(sheet) }
+}
+
+private class SheetTrayKeyboard(private val sheet: TraySheetKeyboard) : TrayKeyboard {
+    override val sourceLift: Int get() = sheet.sourceLift
+    override val targetLift: Int get() = sheet.targetLift
+    override val lift: Int get() = sheet.lift
+    override val expectedLift: Int get() = sheet.expectedLift
+    override val expectedLiftRange: IntRange get() = sheet.expectedLiftRange
+}
+
+@Composable
 internal actual fun rememberTrayAnnouncer(): (String) -> Unit {
     val view = LocalView.current
     return remember(view) {
@@ -80,6 +102,7 @@ internal actual fun TraySwipeControl(
     testTag: String?,
     action: suspend () -> Unit,
     completion: (suspend () -> Unit)?,
+    accessibilityLabel: String?,
     onInFlightChanged: (Boolean) -> Unit,
     onHoldsTrayChanged: (Boolean) -> Unit,
     modifier: Modifier,
@@ -138,5 +161,7 @@ internal actual fun TraySwipeControl(
         isWashed = commit.isWashed,
         failureTrigger = if (retry != null) commit.failures else 0,
         label = label,
+        accessibilityLabel = accessibilityLabel.takeUnless { commit.offersRetry && retry != null },
+        seat = TrayMotion.Seat,
     )
 }

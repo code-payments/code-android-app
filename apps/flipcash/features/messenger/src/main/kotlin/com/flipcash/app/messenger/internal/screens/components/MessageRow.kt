@@ -3,7 +3,9 @@ package com.flipcash.app.messenger.internal.screens.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,6 +62,7 @@ import com.flipcash.features.messenger.R
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.MessagePointer
+import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.shared.chat.MessageCapability
 import com.flipcash.shared.chat.models.ChatAction
 import com.flipcash.shared.chat.models.ChatListItem
@@ -81,6 +84,8 @@ import com.flipcash.shared.chat.ui.bubblePositionOf
 import com.flipcash.shared.chat.ui.messageTimeOfDay
 import com.getcode.ui.core.drawnMarker
 import com.flipcash.shared.chat.ui.rememberRendersBare
+import com.flipcash.shared.chat.ui.request.LocalRequestSendFlight
+import com.flipcash.shared.chat.ui.request.RequestSendFlightMotion
 import com.flipcash.shared.common.ui.ContactAvatar
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.FlipcashIcon
@@ -148,6 +153,8 @@ internal fun MessageRow(
     val keyboard = rememberKeyboardController()
     // A status line sits between its bubble and the next, so it ends the bubble run there: the
     // two keep their round corners and the normal gap until the line moves on (iOS #908).
+    // A request's line trades rows in the frame the request lands in rather than a beat later,
+    // when the older rows would drop on their own.
     fun carriesReceipt(at: Int): Boolean {
         val bubble = messages.peek(at) as? ChatListItem.ContentBubble ?: return false
         return shouldShowReceiptLabel(at, bubble, messages, otherReadPointer, settlingKey)
@@ -168,7 +175,24 @@ internal fun MessageRow(
     val foldedShare = item is ChatListItem.SharePayment && shareRun == null
     val drawsNothing = foldedShare || stack?.role == PhotoStack.Role.Middle ||
         (stack?.role == PhotoStack.Role.Last && (item as? ChatListItem.ContentBubble)?.plainText.isNullOrEmpty())
-    val showReceipt = item is ChatListItem.ContentBubble && carriesReceipt(index)
+    // A request ticket still flying to this row keeps its label back until it lands (R6, 2d).
+    val sendFlight = LocalRequestSendFlight.current
+    val flyingRequestId = ((item as? ChatListItem.ContentBubble)?.content as? MessageContent.Widget)
+        ?.let { it.widget as? WidgetContent.PaymentRequest }?.id
+    val labelHeld = flyingRequestId != null && sendFlight?.holdsLabel(flyingRequestId) == true
+    // The held label keeps its line in the row, drawn clear: the row is as tall as it will end up
+    // before the flight measures its slot, and "Delivered" fades in on landing instead of opening
+    // a line that pushes the ticket up.
+    val drawsReceipt = item is ChatListItem.ContentBubble && carriesReceipt(index)
+    // A request still settling holds the line it will show, clear, from the frame it lands, so the
+    // receipt arriving later changes no height (under Reduce Motion that change is a single frame).
+    val reservesLine = item is ChatListItem.ContentBubble && reservesReceiptLine(item, settlingKey)
+    val showReceipt = drawsReceipt || reservesLine
+    val receiptAlpha by animateFloatAsState(
+        targetValue = if (labelHeld || !drawsReceipt) 0f else 1f,
+        animationSpec = tween(durationMillis = RequestSendFlightMotion.LandedFadeMillis, easing = LinearEasing),
+        label = "receiptHold",
+    )
     val receiptAbove = index + 1 < messages.itemCount && carriesReceipt(index + 1)
     // Animated so the gap closes with the line leaving it, instead of snapping a frame ahead of it.
     val bottomSpacing by animateDpAsState(
@@ -608,7 +632,7 @@ internal fun MessageRow(
                                     )
                                 }
                                 AnimatedVisibility(
-                                    visible = showReceipt && effectiveStatus != null,
+                                    visible = showReceipt && (effectiveStatus != null || reservesLine),
                                     // Only a line arriving on a row already on screen animates: a row
                                     // composed with its line (opening the chat, scrolling back) starts
                                     // visible. It grows on the same spring the line above shrinks on,
@@ -616,14 +640,18 @@ internal fun MessageRow(
                                     enter = ChatAnimations.receiptEnter,
                                     exit = ChatAnimations.receiptExit,
                                 ) {
-                                    if (effectiveStatus != null) {
-                                        ReceiptLabel(
-                                            status = effectiveStatus,
-                                            readPointer = otherReadPointer,
-                                            onRetryFailed = if (effectiveStatus == ReceiptStatus.FAILED) {
-                                                { onAction(ChatAction.RetryMessage(item)) }
-                                            } else null,
-                                        )
+                                    if (effectiveStatus != null || reservesLine) {
+                                        Box(Modifier.graphicsLayer { alpha = receiptAlpha }) {
+                                            ReceiptLabel(
+                                                // A line held for a send still in flight is drawn as the
+                                                // delivered line it will become, clear, so it measures the same.
+                                                status = effectiveStatus.takeIf { drawsReceipt } ?: ReceiptStatus.SENT,
+                                                readPointer = otherReadPointer,
+                                                onRetryFailed = if (effectiveStatus == ReceiptStatus.FAILED) {
+                                                    { onAction(ChatAction.RetryMessage(item)) }
+                                                } else null,
+                                            )
+                                        }
                                     }
                                 }
                             }

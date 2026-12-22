@@ -254,6 +254,26 @@ class TraySheetSceneTest {
     }
 
     @Test
+    fun `the cap takes the larger end of a moving keyboard, and none for a card that fits itself`() {
+        val showing = FixedKeyboard(sourceLift = 0, targetLift = 300, lift = 40)
+        assertEquals(300, showing.cappedLift())
+        val hiding = FixedKeyboard(sourceLift = 300, targetLift = 0, lift = 260)
+        assertEquals(300, hiding.cappedLift())
+
+        showing.fitsItself = true
+        assertEquals(0, showing.cappedLift())
+    }
+
+    private class FixedKeyboard(
+        override val sourceLift: Int,
+        override val targetLift: Int,
+        override val lift: Int,
+    ) : TraySheetKeyboard {
+        override var fitsItself: Boolean = false
+        override val expectedLift: Int = 0
+    }
+
+    @Test
     fun `a cycle takes the card off screen, swaps it while hidden, and brings the next one up`() {
         var label by mutableStateOf("first")
         var cardTop = Float.NaN

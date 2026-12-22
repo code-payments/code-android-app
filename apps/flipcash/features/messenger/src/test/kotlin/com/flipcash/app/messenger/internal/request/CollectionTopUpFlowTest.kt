@@ -11,12 +11,18 @@ import com.flipcash.app.tokens.planCollectionFunding
 import com.flipcash.features.messenger.R
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.CollectionFundingError
+import com.flipcash.shared.payments.request.DepositOffer
+import com.flipcash.shared.payments.request.CollectionFundingInputs
 import com.flipcash.shared.payments.request.CollectionFundingPlanner
 import com.flipcash.shared.payments.request.CollectionTopUp
 import com.flipcash.shared.payments.request.CollectionTopUpBlocked
 import com.flipcash.shared.payments.request.CollectionTopUpLocks
 import com.flipcash.shared.payments.request.PaymentNotConfirmed
 import com.flipcash.shared.payments.request.PaymentRequestPaymentDelegate
+import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.paymentrequest.CollectionAmount
+import com.flipcash.services.models.paymentrequest.PaymentRequest
+import com.flipcash.services.models.paymentrequest.PaymentRequestText
 import com.flipcash.shared.payments.request.ShareToPay
 import com.flipcash.shared.payments.request.TopUpBlock
 import com.flipcash.shared.payments.request.TopUpDelivery
@@ -25,6 +31,7 @@ import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionController
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Limits
@@ -33,6 +40,7 @@ import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
 import com.getcode.util.resources.ResourceHelper
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -41,6 +49,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +76,7 @@ import org.robolectric.RobolectricTestRunner
 import java.io.File
 import kotlin.time.Duration
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -193,8 +203,13 @@ class CollectionTopUpFlowTest {
     )
 
     /** A pay flow on its own scope; a new [CollectionTopUp] and locks stand for a new process. */
-    private fun flow(topUp: CollectionTopUp = CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks())): RequestPayFlow {
-        val scope = CoroutineScope(Dispatchers.Unconfined).also(scopes::add)
+    private fun flow(
+        topUp: CollectionTopUp = CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks()),
+        fundingInputs: (Fiat, Token) -> CollectionFundingInputs? = { _, _ -> null },
+        dispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+        composeDraft: (String) -> Unit = {},
+    ): RequestPayFlow {
+        val scope = CoroutineScope(dispatcher).also(scopes::add)
         return RequestPayFlow(
             scope = scope,
             payments = payments,
@@ -212,6 +227,8 @@ class CollectionTopUpFlowTest {
             onPaid = { paid++ },
             payRetryInterval = Duration.ZERO,
             accessKeyBackup = accessKeyBackup,
+            fundingInputs = fundingInputs,
+            composeDraft = composeDraft,
         ).also { f -> scope.launch { f.token.collect {} } }
     }
 
@@ -1613,6 +1630,711 @@ class CollectionTopUpFlowTest {
     }
 
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
+
+    /** The Pay tray (slice 5): a collection opened in the one tray, with Google Pay offered. */
+    private fun openTray(f: RequestPayFlow = flow(), offersRail: Boolean = true): RequestPayFlow = f.also {
+        coEvery { payer.awaitOnRampSettled() } returns offersRail
+        every { payer.onRampIsOff() } returns !offersRail
+        it.start(REQUEST_ID, fund = true, tray = true)
+        assertTrue(it.state.value.open)
+        assertTrue(it.state.value.tray)
+    }
+
+    private fun overLimit() {
+        val limit = mockk<SendLimit>(relaxed = true) { every { nextTransaction } returns 1.0 }
+        every { transactionController.limits } returns MutableStateFlow<Limits?>(
+            mockk<Limits>(relaxed = true) { every { sendLimitFor(any()) } returns limit },
+        )
+    }
+
+    @Test
+    fun `the tray's Google Pay tops up and pays once, with no notice left`() {
+        useCase("s8-short-over-min")
+        val f = openTray()
+        assertTrue(f.state.value.offersRail)
+
+        f.onAddAndPay()
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertEquals(1, paid)
+        assertNull(f.state.value.topUpSafe)
+        assertNull(f.state.value.topUpPending)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    /**
+     * D4/R15/R18: the tray's ring (Finishing) is the payment, not Google Pay opening. It stays off
+     * while Google Pay is up, though the tray is locked (loading); it starts when the charge lands.
+     */
+    @Test
+    fun `the tray shows no ring while Google Pay is open, and starts it once the charge lands`() {
+        useCase("s8-short-over-min")
+        rail.googlePay = CompletableDeferred()
+        rail.delivery = CompletableDeferred()
+        val f = openTray()
+
+        f.onAddAndPay()
+        assertTrue(f.state.value.progress.loading)
+        assertFalse(f.state.value.finishing)
+
+        rail.googlePay!!.complete(Unit)
+        assertTrue(f.state.value.finishing)
+        assertEquals(0, paid)
+
+        rail.delivery!!.complete(Unit)
+        assertEquals(1, paid)
+    }
+
+    @Test
+    fun `the tray's Try Again resuming a kept top-up shows the ring while it lands`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+        f.onAddAndPay()
+        assertEquals(1, store.topUps.size)
+        assertFalse(f.state.value.finishing)
+
+        rail.deliveryResult = TopUpDelivery.Delivered
+        rail.delivery = CompletableDeferred()
+        f.tryAgain()
+        assertTrue(f.state.value.progress.loading)
+        assertTrue(f.state.value.finishing)
+
+        rail.delivery!!.complete(Unit)
+        assertEquals(1, paid)
+    }
+
+    @Test
+    fun `the tray's Try Again paying from the balances shows the ring while it pays`() {
+        useCase("s3-sufficient-dollars")
+        val submitted = CompletableDeferred<Unit>()
+        coEvery { payments.pay(any(), any(), any(), any()) } coAnswers {
+            submitted.await()
+            Result.success(Unit)
+        }
+        val f = openTray()
+        assertFalse(f.state.value.finishing)
+
+        f.tryAgain()
+        assertTrue(f.state.value.progress.loading)
+        assertTrue(f.state.value.finishing)
+
+        submitted.complete(Unit)
+        assertEquals(1, paid)
+    }
+
+    private fun heldRecheck(): Pair<RequestPayFlow, CompletableDeferred<Result<ShareToPay>>> {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        val answer = CompletableDeferred<Result<ShareToPay>>()
+        var attempts = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            attempts++
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        }
+        coEvery { payments.prepare(any(), any()) } coAnswers {
+            if (attempts == FAILS_EVERY_ATTEMPT) answer.await() else Result.success(request)
+        }
+        val f = openTray()
+        f.onAddAndPay()
+        assertEquals(FAILS_EVERY_ATTEMPT, attempts)
+        assertTrue(f.state.value.finishing && f.state.value.progress.loading, "keep the locked ring until the recheck returns")
+        f.confirm()
+        f.dismiss()
+        assertTrue(f.state.value.open)
+        assertEquals(FAILS_EVERY_ATTEMPT, attempts)
+        return f to answer
+    }
+
+    @Test
+    fun `an unpaid recheck unlocks directly on Retry`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.success(request))
+        assertNotNull(f.state.value.topUpSafe)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `a failed recheck unlocks directly on Retry`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.failure(IllegalStateException("offline")))
+        assertNotNull(f.state.value.topUpSafe)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `a silent final recheck unlocks at the delegate deadline`() {
+        useCase("s8-short-over-min")
+        val requests = mockk<com.flipcash.shared.chat.PaymentRequests>()
+        every { request.request.collection?.amount } returns CollectionAmount.Fixed(request.amount)
+        every { requests.state } returns MutableStateFlow(mapOf(REQUEST_ID to request.request))
+        coEvery { requests.paymentIntentId(REQUEST_ID) } coAnswers { awaitCancellation() }
+        val delegate = PaymentRequestPaymentDelegate(
+            mockk(), transactionController, tokenCoordinator, mockk(), exchange, requests, mockk(),
+        )
+        var attempts = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            attempts++
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        }
+        coEvery { payments.prepare(any(), any()) } coAnswers {
+            if (attempts < FAILS_EVERY_ATTEMPT) Result.success(request)
+            else kotlinx.coroutines.withContext(mainCoroutineRule.dispatcher) {
+                delegate.prepare(REQUEST_ID, listOf(2))
+            }
+        }
+        val f = openTray()
+        f.onAddAndPay()
+        val clock = mainCoroutineRule.dispatcher.scheduler
+        clock.advanceTimeBy(59_999)
+        assertTrue(f.state.value.finishing && f.state.value.progress.loading)
+        clock.advanceTimeBy(1)
+        clock.runCurrent()
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+        assertNotNull(f.state.value.topUpSafe)
+        coVerify(exactly = 1) { requests.paymentIntentId(REQUEST_ID) }
+    }
+
+    @Test
+    fun `a cancelled recheck releases the tray`() {
+        val (f, answer) = heldRecheck()
+        answer.cancel()
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `a paid recheck closes the tray`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.success(ShareToPay.NothingToPay(request.request)))
+        assertFalse(f.state.value.open)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `an unavailable recheck closes the tray`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.success(ShareToPay.Unavailable(request.request)))
+        assertFalse(f.state.value.open)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    @Test
+    fun `a closed recheck closes the tray`() {
+        val (f, answer) = heldRecheck()
+        answer.complete(Result.success(ShareToPay.Closed(request.request)))
+        assertFalse(f.state.value.open)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+    }
+
+    /**
+     * iOS red-team: the Dollars a top-up added are known unspent only when the server refused every
+     * payment from them. The tray then says they are safe, and no error dialog shows.
+     */
+    @Test
+    fun `a refused payment after the top-up lands says the Dollars are safe instead of an error`() {
+        useCase("s8-short-over-min")
+        coEvery { payments.pay(any(), any(), any(), any()) } returns
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertEquals(0, paid)
+        assertNotNull(f.state.value.topUpSafe)
+        assertTrue(BottomBarManager.messages.value.isEmpty(), "no error dialog over the retry page")
+        assertTrue(f.state.value.progress.isIdle)
+        assertEquals(listOf(1204L), rail.orders, "one order only")
+    }
+
+    @Test
+    fun `a second refusal keeps the known unspent Dollars on Retry without another order`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        coEvery { payments.pay(any(), any(), any(), any()) } returns
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        val f = openTray()
+        f.onAddAndPay()
+        val safe = assertNotNull(f.state.value.topUpSafe)
+        f.confirm()
+        assertEquals(safe, f.state.value.topUpSafe)
+        assertTrue(f.state.value.progress.isIdle && !f.state.value.finishing)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+        assertEquals(listOf(1204L), rail.orders)
+        coVerify(exactly = FAILS_EVERY_ATTEMPT + 1) { payments.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `an uncertain retry loses the safe claim even after a later refusal`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        var calls = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            if (++calls == FAILS_EVERY_ATTEMPT + 1) Result.failure(IllegalStateException("unknown"))
+            else Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        }
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpSafe)
+        f.confirm()
+        assertNull(f.state.value.topUpSafe)
+        f.confirm()
+        assertNull(f.state.value.topUpSafe)
+        assertEquals(listOf(1204L), rail.orders)
+    }
+
+    @Test
+    fun `a payment that failed for an unknown reason never says the Dollars are safe`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        payFailures = FAILS_EVERY_ATTEMPT
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertEquals(0, paid)
+        assertNull(f.state.value.topUpSafe)
+        assertEquals(1, BottomBarManager.messages.value.size, "the payment error")
+    }
+
+    @Test
+    fun `a refusal after an unknown failure in the same chain never says the Dollars are safe`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        var calls = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            calls++
+            Result.failure(
+                if (calls == 1) IllegalStateException("timed out") else SubmitIntentError.Denied(listOf("denied")),
+            )
+        }
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertNull(f.state.value.topUpSafe)
+    }
+
+    @Test
+    fun `an intent that already exists is not a refusal`() {
+        useCase("s8-short-over-min")
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        coEvery { payments.pay(any(), any(), any(), any()) } returns
+            Result.failure(SubmitIntentError.StaleState(listOf("intent already exists")))
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertNull(f.state.value.topUpSafe)
+    }
+
+    @Test
+    fun `a top-up still on its way shows in the tray, not as an error`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+
+        f.onAddAndPay()
+
+        assertEquals(0, paid)
+        assertNotNull(f.state.value.topUpPending)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+        assertTrue(f.state.value.progress.isIdle)
+    }
+
+    /** Try Again on "still on its way" waits on the kept top-up: it never orders a second one. */
+    @Test
+    fun `Try Again after a top-up still on its way orders nothing more`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpPending)
+
+        rail.deliveryResult = TopUpDelivery.Delivered
+        f.tryAgain()
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertNull(f.state.value.topUpPending)
+        assertEquals(1, paid)
+    }
+
+    @Test
+    fun `taps while a top-up lands order and pay once, one funding at a time`() {
+        useCase("s8-short-over-min")
+        rail.delivery = CompletableDeferred()
+        val f = openTray()
+
+        f.onAddAndPay()
+        f.onAddAndPay()
+        f.confirm()
+        f.tryAgain()
+        rail.delivery!!.complete(Unit)
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertEquals(1, paid)
+        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `over today's limit at open, the tray says so and alerts nothing`() {
+        useCase("s8-short-over-min")
+        overLimit()
+        val f = openTray()
+
+        assertTrue(f.state.value.overLimit)
+        f.onAddAndPay()
+        f.confirm()
+
+        assertTrue(rail.orders.isEmpty())
+        coVerify(exactly = 0) { payments.pay(any(), any(), any(), any()) }
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+    }
+
+    @Test
+    fun `a limit that appears while the top-up lands turns the tray over-limit without an alert`() {
+        useCase("s4-add-then-pay")
+        rail.delivery = CompletableDeferred()
+        val f = openTray()
+        f.onAddAndPay()
+        overLimit()
+
+        rail.delivery!!.complete(Unit)
+
+        assertEquals(0, paid)
+        assertTrue(f.state.value.overLimit)
+        assertTrue(BottomBarManager.messages.value.isEmpty())
+        assertTrue(f.state.value.progress.isIdle)
+        assertEquals(false, f.state.value.finishing)
+    }
+
+    @Test
+    fun `with no rail the tray never opens the payment method sheet`() {
+        useCase("s8-short-over-min")
+        val f = openTray(offersRail = false)
+        assertEquals(false, f.state.value.offersRail)
+
+        f.confirm()
+
+        assertNull(f.state.value.paymentMethod)
+        assertTrue(f.state.value.open)
+        assertTrue(rail.orders.isEmpty())
+    }
+
+    @Test
+    fun `the tray's swipe on a covered collection pays once and orders nothing`() {
+        useCase("s3-sufficient-dollars")
+        val f = openTray()
+
+        f.confirm()
+
+        assertEquals(1, paid)
+        assertTrue(rail.orders.isEmpty())
+        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any()) }
+    }
+
+    /** Details and the chat each own a flow: a swipe in the second refetches and finds it paid. */
+    @Test
+    fun `a second flow's swipe after the first paid pays nothing`() {
+        useCase("s3-sufficient-dollars")
+        val topUp = CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks())
+        val chat = openTray(flow(topUp))
+        val details = openTray(flow(topUp))
+
+        chat.confirm()
+        details.confirm()
+
+        assertEquals(1, paid)
+        coVerify(exactly = 1) { payments.pay(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a swipe from the retry page pays from the landed Dollars without a second order`() {
+        useCase("s8-short-over-min")
+        var refusals = FAILS_EVERY_ATTEMPT
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            if (refusals-- > 0) Result.failure(SubmitIntentError.Denied(listOf("denied"))) else Result.success(Unit)
+        }
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpSafe)
+
+        f.confirm()
+
+        assertEquals(1, paid)
+        assertEquals(listOf(1204L), rail.orders)
+        assertNull(f.state.value.topUpSafe)
+    }
+
+    /** "You won't be charged again": with the kept top-up gone, Try Again never orders another. */
+    @Test
+    fun `Try Again with no kept top-up and still short orders nothing`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpPending)
+        store.topUps.clear()
+
+        f.tryAgain()
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertEquals(0, paid)
+        assertTrue(f.state.value.progress.isIdle)
+        assertNull(f.state.value.topUpPending)
+    }
+
+    @Test
+    fun `a tray opened with a kept top-up resumes it and orders nothing new`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        openTray().onAddAndPay()
+        assertEquals(1, store.topUps.size)
+
+        rail.deliveryResult = TopUpDelivery.Delivered
+        openTray(flow(CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks())))
+
+        assertEquals(listOf(1204L), rail.orders)
+        assertEquals(1, paid)
+    }
+
+    @Test
+    fun `the tray's funding is drawn from the planner's inputs`() {
+        useCase("s8-short-over-min")
+        val inputs = CollectionFundingInputs(
+            balances = listOf(FundingBalance(Mint.usdf.base58(), dollarsMicros, 0)),
+            minimumTopUpMicros = input.getLong("min_top_up_micros"),
+        )
+        val f = flow(fundingInputs = { _, _ -> inputs })
+        val seen = mutableListOf<PaymentRequestPayFunding?>()
+        scopes.last().launch { f.payFunding.collect { seen += it } }
+
+        openTray(f)
+
+        val funding = assertNotNull(seen.lastOrNull())
+        assertEquals(input.getLong("amount_micros"), funding.amountMicros)
+        assertEquals(inputs.balances, funding.balances)
+
+        f.dismiss()
+        assertNull(seen.last())
+    }
+
+    @Test
+    fun `closing the tray clears its state`() {
+        useCase("s8-short-over-min")
+        rail.deliveryResult = TopUpDelivery.TimedOut
+        val f = openTray()
+        f.onAddAndPay()
+
+        f.dismiss()
+
+        val s = f.state.value
+        assertEquals(false, s.tray)
+        assertEquals(false, s.overLimit)
+        assertNull(s.topUpPending)
+        assertNull(s.topUpSafe)
+    }
+
+    /** The tray's request, as [useCase] made it, with what the note and Pay Another Way read. */
+    private fun trayRequest(
+        isDm: Boolean,
+        title: String? = "lift tickets",
+        chatId: ChatId? = ChatId(ByteArray(32) { 7 }),
+    ) {
+        val amount = request.amount
+        val text = if (title == null) mockk<PaymentRequestText.Encrypted>() else PaymentRequestText.Plain(title, "")
+        val asked: PaymentRequest = mockk(relaxed = true) {
+            every { id } returns REQUEST_ID
+            every { this@mockk.isDm } returns isDm
+            every { requestChatId } returns chatId
+            every { collection } returns mockk(relaxed = true) {
+                every { this@mockk.text } returns text
+                every { this@mockk.amount } returns CollectionAmount.Fixed(amount)
+            }
+        }
+        request = ShareToPay.Ready(request = asked, amount = amount, intentId = mockk(relaxed = true))
+    }
+
+    @Test
+    fun `the tray's note is a group collection's title, and a DM has none`() {
+        useCase("s8-short-over-min")
+        trayRequest(isDm = false)
+        val group = openTray()
+        assertEquals("lift tickets", group.state.value.title)
+        group.dismiss()
+        assertNull(group.state.value.title)
+
+        trayRequest(isDm = true)
+        assertNull(openTray().state.value.title)
+    }
+
+    @Test
+    fun `a title the viewer can't read leaves the tray without a note`() {
+        useCase("s8-short-over-min")
+        trayRequest(isDm = false, title = null)
+        assertNull(openTray().state.value.title)
+    }
+
+    @Test
+    fun `Pay Another Way is offered only where it opens something`() {
+        useCase("s8-short-over-min")
+        // Fixed is the only amount kind, so the "no fixed amount" branch has no test input.
+        fun offered(isDm: Boolean, chatId: ChatId? = ChatId(ByteArray(32) { 7 })): Boolean {
+            trayRequest(isDm = isDm, chatId = chatId)
+            val f = openTray()
+            return f.state.value.offersAnotherWay.also { f.dismiss() }
+        }
+        assertTrue(offered(isDm = false))
+        assertFalse(offered(isDm = false, chatId = null))
+        // A DM drafts in its own chat, which needs only the fixed amount.
+        assertTrue(offered(isDm = true, chatId = null))
+    }
+
+    // R31: Pay Another Way on a tip DM's tray leaves the draft in the chat's composer.
+    @Test
+    fun `a DM request's Pay Another Way hands its draft to the composer`() {
+        useCase("s8-short-over-min")
+        trayRequest(isDm = true)
+        val drafts = mutableListOf<String>()
+        val f = openTray(flow(composeDraft = { drafts += it }))
+        f.payAnotherWayFromTray("Sam")
+        assertEquals(1, drafts.size)
+        assertTrue(drafts.single().startsWith("Hey, can I send you the"), drafts.single())
+        assertFalse(f.state.value.open)
+    }
+
+    @Test
+    fun `the tray's swipe pays once`() {
+        useCase("s3-sufficient-dollars")
+        val f = openTray()
+        f.confirm()
+        assertEquals(1, paid)
+        assertTrue(rail.orders.isEmpty())
+    }
+
+    @Test
+    fun `a DM request pays from the tray with no note`() {
+        useCase("s3-sufficient-dollars")
+        trayRequest(isDm = true)
+        val f = openTray()
+        assertTrue(f.state.value.isDm)
+        assertNull(f.state.value.title)
+        f.confirm()
+        assertEquals(1, paid)
+        assertTrue(rail.orders.isEmpty())
+    }
+
+    @Test
+    fun `over today's limit the tray's swipe stays on the tray unpaid`() {
+        useCase("s3-sufficient-dollars")
+        overLimit()
+        val f = openTray()
+        assertTrue(f.state.value.overLimit)
+        f.confirm()
+        assertTrue(f.state.value.open)
+        assertTrue(f.state.value.overLimit)
+        assertTrue(f.state.value.progress.isIdle)
+        assertEquals(0, paid)
+    }
+
+    /**
+     * A refusal in Dollars says they are safe; a later refusal in Moony must not. The claim is
+     * retired by a pick, by a swipe, and by the failure itself, and the Dollars-only guard in
+     * [RequestPayFlow] backs them up.
+     */
+    @Test
+    fun `a Dollars top-up's safe claim does not carry to a refusal in another currency`() {
+        useMoonyCase()
+        holdsMoony = true
+        every { resources.getString(any<Int>()) } answers { "string ${firstArg<Int>()}" }
+        var calls = 0
+        coEvery { payments.pay(any(), any(), any(), any()) } answers {
+            calls++
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        }
+        val f = openTray()
+        f.pickCollectionCurrency(Mint.usdf)
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpSafe, "the refused Dollars are safe")
+        val inDollars = calls
+
+        dollarsMicros = 10_000_000L
+        f.pickCollectionCurrency(MOONY.address)
+        f.tryAgain()
+
+        assertEquals(inDollars + 1, calls, "the Moony payment was tried")
+        assertNull(f.state.value.topUpSafe, "a refusal in Moony says nothing about the Dollars")
+    }
+
+    @Test
+    fun `a swipe the tray blocks clears the retry page it was swiped from`() {
+        useCase("s8-short-over-min")
+        coEvery { payments.pay(any(), any(), any(), any()) } returns
+            Result.failure(SubmitIntentError.Denied(listOf("denied")))
+        val f = openTray()
+        f.onAddAndPay()
+        assertNotNull(f.state.value.topUpSafe)
+
+        overLimit()
+        f.confirm()
+
+        assertNull(f.state.value.topUpSafe, "the Pay page shows the block, not a dead Retry swipe")
+        assertNull(f.state.value.topUpPending)
+        assertTrue(f.state.value.overLimit)
+    }
+
+    @Test
+    fun `the currency pill does nothing while the tray's payment is under way`() {
+        useMoonyCase()
+        holdsMoony = true
+        val submitted = CompletableDeferred<Unit>()
+        coEvery { payments.pay(any(), any(), any(), any()) } coAnswers {
+            submitted.await()
+            Result.success(Unit)
+        }
+        val f = openTray()
+        f.pickCollectionCurrency(Mint.usdf)
+        f.onAddAndPay()
+        assertTrue(f.state.value.progress.loading)
+        val before = f.token.value
+
+        f.pickCollectionCurrency(MOONY.address)
+
+        assertEquals(before, f.token.value)
+        submitted.complete(Unit)
+    }
+
+    @Test
+    fun `the tray holds its Paid page for one second before closing`() {
+        useCase("s3-sufficient-dollars")
+        val dispatcher = mainCoroutineRule.dispatcher
+        val f = openTray(flow(dispatcher = dispatcher))
+
+        f.confirm()
+        assertTrue(f.state.value.progress.success)
+
+        dispatcher.scheduler.advanceTimeBy(999)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(f.state.value.open, "the tray is still open at 999 ms")
+        assertTrue(f.state.value.progress.success)
+
+        dispatcher.scheduler.advanceTimeBy(1)
+        dispatcher.scheduler.runCurrent()
+        assertFalse(f.state.value.open, "the tray closes at 1 second")
+    }
+
+    @Test
+    fun `Deposit USDC from an Add Money page the balances now cover refreshes them instead of doing nothing`() {
+        useCase("s3-sufficient-dollars")
+        every { payments.collectionDepositOffer(any(), any()) } returns DepositOffer.Covered
+        val f = openTray()
+        io.mockk.clearMocks(tokenCoordinator, answers = false, recordedCalls = true, childMocks = false)
+
+        f.depositUsdcFromTray()
+
+        coVerify(exactly = 1) { tokenCoordinator.update() }
+        assertTrue(screens.isEmpty(), "no deposit screen opens")
+        assertTrue(f.state.value.open, "the tray stays up for the refreshed plan")
+    }
 
     private companion object {
         const val FIXTURE = "../../shared/tokens/src/androidHostTest/resources/collection_funding.json"

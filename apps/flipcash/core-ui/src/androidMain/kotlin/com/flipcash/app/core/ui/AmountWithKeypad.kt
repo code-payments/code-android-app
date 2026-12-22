@@ -128,11 +128,14 @@ fun BoxScope.AmountEntryField(
     isError: Boolean = false,
     /** The hint's opacity, read at draw time; amount entry dims it under a travelling swipe. */
     hintAlpha: () -> Float = { 1f },
+    /** Applied to the amount itself (its symbol and digits), not the field around it. */
+    amountModifier: Modifier = Modifier,
 ) {
     val networkObserver = LocalNetworkObserver.current
     val networkState by networkObserver.state.collectAsStateWithLifecycle()
 
     AmountArea(
+        amountModifier = amountModifier,
         modifier = Modifier
             .fillMaxWidth()
             .align(Alignment.Center)

@@ -61,6 +61,14 @@ class ChatCoordinatorTeardownTest {
     private val imageCache = mockk<SentImageCache>(relaxed = true)
     private lateinit var coordinator: RealChatCoordinator
 
+    private var paymentRequests: PaymentRequests? = null
+
+    internal suspend fun teardownWith(requests: PaymentRequests) {
+        paymentRequests = requests
+        setUp()
+        coordinator.teardown()
+    }
+
     @BeforeTest
     fun setUp() {
         val userManager = mockk<UserManager>(relaxed = true)
@@ -139,6 +147,7 @@ class ChatCoordinatorTeardownTest {
             markedUnreadStore = markedUnreadStore,
             hostInvites = hostInvites,
             groupKeyEnvelopes = groupKeyEnvelopes,
+            paymentRequests = paymentRequests,
             imageCache = imageCache,
         )
     }

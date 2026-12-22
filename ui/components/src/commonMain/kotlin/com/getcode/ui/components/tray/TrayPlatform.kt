@@ -1,6 +1,7 @@
 package com.getcode.ui.components.tray
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
 import com.getcode.ui.components.SwipeRetry
 import kotlinx.coroutines.flow.Flow
@@ -37,6 +38,47 @@ internal expect fun TrayDismissLockEffect(locked: Boolean)
 @Composable
 internal expect fun rememberTraySheetCycle(): (suspend (swap: () -> Unit) -> Unit)?
 
+/**
+ * The keyboard under the tray's sheet, in pixels of lift: how far the sheet raises the card for it.
+ * All zero where nothing lifts the card (desktop, a bare [TrayStack]).
+ */
+@Stable
+internal interface TrayKeyboard {
+
+    /** The lift the keyboard's current show or hide started from; [targetLift] while it rests. */
+    val sourceLift: Int
+
+    /** The lift the keyboard is heading to, or rests at. Changes once per show or hide. */
+    val targetLift: Int
+
+    /** The lift right now, on every frame of a show or hide: never read it in a measure. */
+    val lift: Int
+
+    /** The lift a keyboard that is about to show should reach: what the last one did, or a guess short of it. */
+    val expectedLift: Int
+
+    /**
+     * The lifts a keyboard about to show may reach: one lift once a real keyboard has shown, a span
+     * before. A span means the next show is the keyboard's first, which starts late.
+     */
+    val expectedLiftRange: IntRange get() = expectedLift..expectedLift
+
+    /** No keyboard lifts the card. */
+    object None : TrayKeyboard {
+        override val sourceLift: Int get() = 0
+        override val targetLift: Int get() = 0
+        override val lift: Int get() = 0
+        override val expectedLift: Int get() = 0
+    }
+}
+
+/**
+ * The enclosing tray sheet's keyboard, or [TrayKeyboard.None] when the tray is not in a sheet. A
+ * card that asks for it takes over keeping its top below the status bar while the keyboard is up.
+ */
+@Composable
+internal expect fun rememberTrayKeyboard(): TrayKeyboard
+
 /** Returns a callback that posts an accessibility announcement; no-op on desktop. */
 @Composable
 internal expect fun rememberTrayAnnouncer(): (String) -> Unit
@@ -56,6 +98,7 @@ internal expect fun TraySwipeControl(
     testTag: String?,
     action: suspend () -> Unit,
     completion: (suspend () -> Unit)?,
+    accessibilityLabel: String?,
     onInFlightChanged: (Boolean) -> Unit,
     onHoldsTrayChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,

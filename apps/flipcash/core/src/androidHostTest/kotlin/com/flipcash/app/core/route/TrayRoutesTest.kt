@@ -1,6 +1,7 @@
 package com.flipcash.app.core.route
 
 import com.flipcash.app.core.AppRoute
+import com.flipcash.app.core.chat.ChatStep
 import com.getcode.navigation.NavMetadataKeys
 import com.getcode.navigation.metadata
 import kotlin.reflect.KClass
@@ -20,6 +21,7 @@ class TrayRoutesTest {
         AppRoute.Messaging.E2eeDmInfo::class,
         AppRoute.Messaging.E2eeGroupInfo::class,
         AppRoute.Messaging.E2eePrivateGroupInfo::class,
+        ChatStep.RequestCreate::class,
     )
 
     @Test

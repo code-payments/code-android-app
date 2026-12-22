@@ -88,9 +88,14 @@ class PaymentRequests @Inject constructor(
 
     /**
      * The paid payers of each request whose details have asked for them ([loadPayers]), kept current
-     * by the stream's payer updates. Per-process like [missing]: payers are never stored.
+     * by the stream's payer updates. Complete collection lists share the request's cache row.
      */
     val payers: StateFlow<Map<ID, PaidPayers>> = _payers.asStateFlow()
+
+    // The caller's own row is independent of pagination. Only the matching version can settle Pay.
+    data class TicketViewer(val version: Long, val payer: Payer?, val known: Boolean = true, val readEnded: Boolean = false)
+    private val _viewers = MutableStateFlow<Map<ID, TicketViewer>>(emptyMap())
+    val ticketViewers = _viewers.asStateFlow()
 
     private val inFlight = MutableStateFlow<Set<ID>>(emptySet())
 
@@ -118,16 +123,30 @@ class PaymentRequests @Inject constructor(
      * merge that landed is taken back: a skipped one wrote nothing, and what the map holds by then
      * arrived under the new epoch.
      */
-    private fun mergeUnder(epoch: Epoch, chatId: ChatId?, incoming: List<PaymentRequest>) {
+    private fun mergeUnder(
+        epoch: Epoch,
+        chatId: ChatId?,
+        incoming: List<PaymentRequest>,
+        cached: Map<ID, PaidPayers>,
+    ) {
         if (incoming.isEmpty()) return
+        // Publish faces before the summary. Even an equal-version server list wins over disk.
+        if (cached.isNotEmpty()) _payers.update { held ->
+            if (epochOf(chatId) != epoch) held else cached.filter { (id, list) ->
+                (requests.value[id]?.version ?: list.version) <= list.version
+            } + held
+        }
         var merged = false
         requests.update { held ->
             merged = epochOf(chatId) == epoch
             if (merged) incoming.fold(held, ::merge) else held
         }
-        if (merged && epochOf(chatId) != epoch) {
-            val ids = incoming.map { it.id }.toSet()
-            requests.update { held -> held - ids }
+        if (epochOf(chatId) != epoch) {
+            if (merged) {
+                val ids = incoming.map { it.id }.toSet()
+                requests.update { held -> held - ids }
+            }
+            _payers.update { held -> held.filterNot { (id, row) -> cached[id] === row } }
         }
     }
 
@@ -147,7 +166,8 @@ class PaymentRequests @Inject constructor(
         if (stored != null) withTimeoutOrNull(HYDRATE_WAIT) { stored.join() }
         launch {
             stored?.join()
-            openHeld { it.chatId == chatId }
+            // A group collection's sealed title opens too, though only splits are listed here.
+            openHeld { it.groupChatId == chatId }
         }
         requests.map { all -> all.values.filter { it.chatId == chatId } }.distinctUntilChanged().collect { send(it) }
     }
@@ -236,9 +256,20 @@ class PaymentRequests @Inject constructor(
      * NOT_FOUND then marks it [missing] for that chat, whose [loadChat] retries it. Without one
      * the mark stays until the request arrives by another path.
      */
-    suspend fun fetch(id: ID, chatId: ChatId? = null): Result<PaymentRequestDetails> =
-        controller.getPaymentRequest(id)
-            .onSuccess { ingest(listOf(it.paymentRequest)) }
+    suspend fun fetch(id: ID, chatId: ChatId? = null): Result<PaymentRequestDetails> {
+        val session = sessionEpoch.value
+        return controller.getPaymentRequest(id)
+            .onSuccess { details ->
+                val request = details.paymentRequest
+                if (request.collection != null) _viewers.update { held ->
+                    if (session != sessionEpoch.value || (held[id]?.version ?: 0) > request.version) held
+                    else {
+                        val ended = held[id]?.takeIf { it.version == request.version }?.readEnded == true
+                        held + (id to TicketViewer(request.version, details.callerPayer, readEnded = ended))
+                    }
+                }
+                ingest(listOf(request))
+            }
             .onFailure {
                 if (it is GetPaymentRequestError.Denied || it is GetPaymentRequestError.NotFound) {
                     // The chat goes in first, so a mark is never seen without the chat that retries it.
@@ -249,6 +280,30 @@ class PaymentRequests @Inject constructor(
                     failedIn.update { held -> held + (id to chatId) }
                 }
             }
+    }
+
+    /** A missing row on a failed or capped list says nothing about the viewer. Ask once. */
+    suspend fun loadTicketPayers(id: ID): Boolean {
+        val request = requests.value[id] ?: return false
+        val chat = request.requestChatId
+        val epoch = epochOf(chat)
+        val list = withTimeoutOrNull(10_000L) { loadPayers(id).getOrNull() }
+        val version = request.version
+        if (epochOf(chat) != epoch || requests.value[id]?.version != version) return false
+        if (list != null && list.version >= version && list.payers.size >= (request.payerSummary?.paidCount ?: 0)) return true
+        fun publish(answer: TicketViewer) = _viewers.update { held ->
+            val prior = held[id]?.takeIf { it.version == version && it.known }
+            if (epochOf(chat) != epoch || requests.value[id]?.version != version) held
+            else held + (id to (prior ?: answer).copy(readEnded = true))
+        }
+        publish(TicketViewer(version, null, known = false))
+        if (!request.isDm && _viewers.value[id]?.known == false) {
+            val details = withTimeoutOrNull(5_000L) { controller.getPaymentRequest(id).getOrNull() }
+            if (details?.paymentRequest?.version != version) return false
+            publish(TicketViewer(version, details.callerPayer))
+        }
+        return list != null && list.version >= version
+    }
 
     /**
      * Fetches [id] for a card in [chatId] that has nothing to show, once: not while a fetch for
@@ -275,13 +330,16 @@ class PaymentRequests @Inject constructor(
      * more.
      */
     suspend fun loadPayers(id: ID): Result<PaidPayers> {
-        val loaded = readPayers(id)
+        val chat = requests.value[id]?.requestChatId
+        val epoch = epochOf(chat)
+        val loaded = readPayers(id, chat, epoch)
+        if (epochOf(chat) != epoch) return loaded
         val requestVersion = requests.value[id]?.version ?: return loaded
         val listVersion = loaded.getOrNull()?.version ?: return loaded
-        return if (requestVersion > listVersion) readPayers(id) else loaded
+        return if (requestVersion > listVersion) readPayers(id, chat, epoch) else loaded
     }
 
-    private suspend fun readPayers(id: ID): Result<PaidPayers> = runCatching {
+    private suspend fun readPayers(id: ID, chat: ChatId?, epoch: Epoch): Result<PaidPayers> = runCatching {
         var page = controller.getPayers(id, PayerSection.PAID, QueryOptions(limit = PAYER_PAGE)).getOrThrow()
         // Updates past the first page's version go on top, so it is the list's version.
         val version = page.version
@@ -297,7 +355,13 @@ class PaymentRequests @Inject constructor(
     }.onSuccess { loaded ->
         _payers.update { held ->
             val current = held[id]
-            if (current != null && current.version > loaded.version) held else held + (id to loaded)
+            if (epochOf(chat) != epoch || (current != null && current.version > loaded.version)) held
+            else held + (id to loaded)
+        }
+        if (epochOf(chat) != epoch) {
+            _payers.update { if (it[id] === loaded) it - setOf(id) else it }
+        } else if (_payers.value[id] == loaded) {
+            requests.value[id]?.let { cachePayers(it) }
         }
     }.onFailure { if (it is CancellationException) throw it }
 
@@ -349,8 +413,6 @@ class PaymentRequests @Inject constructor(
                             ?.takeIf { it !== held[update.paymentRequestId] }
                         outcome.requests
                     }
-                    // The whole request at its new version, which the store keeps if it is newer.
-                    applied?.let { persist(listOf(it)) }
                     if (stale) refetch += update.paymentRequestId
                     if (kind is PaymentRequestUpdate.Kind.Updates) {
                         var gap = false
@@ -362,6 +424,8 @@ class PaymentRequests @Inject constructor(
                         }
                         if (gap) refetch += update.paymentRequestId
                     }
+                    // Apply both parts before suspending for the cache write.
+                    applied?.let { persist(listOf(it)) }
                 }
             }
         }
@@ -386,6 +450,14 @@ class PaymentRequests @Inject constructor(
         }
     }
 
+    // Serialize logout with writes already inside Room. Queued writes recheck the cleared map.
+    private val payerWrites = Mutex()
+
+    suspend fun logout() {
+        clear()
+        payerWrites.withLock { storeCatching { store.clearPayers() } }
+    }
+
     /** Drops what the session holds; the stored requests stay for the account's next session. */
     fun clear() {
         sessionEpoch.update { it + 1 }
@@ -396,6 +468,7 @@ class PaymentRequests @Inject constructor(
         missingIn.value = emptyMap()
         failedIn.value = emptyMap()
         _payers.value = emptyMap()
+        _viewers.value = emptyMap()
         hydrated.value = emptySet()
     }
 
@@ -417,6 +490,7 @@ class PaymentRequests @Inject constructor(
         missingIn.update { it - gone }
         failedIn.update { it - gone }
         _payers.update { it - gone }
+        _viewers.update { it - gone }
         hydrated.update { it - chatId }
     }
 
@@ -448,14 +522,19 @@ class PaymentRequests @Inject constructor(
             lock.withLock {
                 if (chatId in hydrated.value) return@withLock
                 val epoch = epochOf(chatId)
-                val stored = storeCatching { store.inChat(chatId) }
+                val cached = mutableMapOf<ID, PaidPayers>()
+                val stored = storeCatching {
+                    store.inChat(chatId) { request, rows ->
+                        cached[request.id] = PaidPayers(request.version, rows, fromCache = true)
+                    }
+                }
                 if (stored != null) {
-                    mergeUnder(epoch, chatId, stored)
+                    mergeUnder(epoch, chatId, stored, cached)
                     coroutineScope {
-                        stored.filter { it.split?.text is PaymentRequestText.Encrypted }.forEach { request ->
+                        stored.filter { it.text is PaymentRequestText.Encrypted }.forEach { request ->
                             launch {
                                 val opened = open(request, localOnly = true)
-                                if (opened.split?.text !is PaymentRequestText.Encrypted) {
+                                if (opened.text !is PaymentRequestText.Encrypted) {
                                     requests.update { held -> mergeIfHeld(held, opened) }
                                 }
                             }
@@ -477,10 +556,13 @@ class PaymentRequests @Inject constructor(
         // The chat isn't known until the row is read, so every chat's epoch is taken before it.
         val session = sessionEpoch.value
         val chats = chatEpochs.value
-        val stored = storeCatching { store.find(id) } ?: return
+        val cached = mutableMapOf<ID, PaidPayers>()
+        val stored = storeCatching {
+            store.find(id) { request, rows -> cached[id] = PaidPayers(request.version, rows, fromCache = true) }
+        } ?: return
         val chatId = stored.requestChatId
         val epoch = Epoch(session, chatId?.let { chats[it] } ?: 0L)
-        mergeUnder(epoch, chatId, listOf(open(stored, localOnly = true)))
+        mergeUnder(epoch, chatId, listOf(open(stored, localOnly = true)), cached)
     }
 
     /**
@@ -489,7 +571,7 @@ class PaymentRequests @Inject constructor(
      * couldn't open is open before the chat is. Offline it waits for a connection.
      */
     suspend fun openSealed(chatId: ChatId) {
-        withContext(dispatchers.IO) { openHeld { it.chatId == chatId } }
+        withContext(dispatchers.IO) { openHeld { it.groupChatId == chatId } }
     }
 
     /**
@@ -497,9 +579,9 @@ class PaymentRequests @Inject constructor(
      * fetched stays sealed; a copy that arrived meanwhile wins by [merge]'s rules.
      */
     private suspend fun openHeld(which: (PaymentRequest) -> Boolean) {
-        val sealed = requests.value.values.filter { which(it) && it.split?.text is PaymentRequestText.Encrypted }
+        val sealed = requests.value.values.filter { which(it) && it.text is PaymentRequestText.Encrypted }
         if (sealed.isEmpty()) return
-        val opened = sealed.map { open(it) }.filter { it.split?.text !is PaymentRequestText.Encrypted }
+        val opened = sealed.map { open(it) }.filter { it.text !is PaymentRequestText.Encrypted }
         requests.update { held -> opened.fold(held, ::mergeIfHeld) }
     }
 
@@ -510,6 +592,16 @@ class PaymentRequests @Inject constructor(
 
     private suspend fun persist(written: List<PaymentRequest>) {
         storeCatching { store.merge(written) }
+        written.forEach { cachePayers(it) }
+    }
+
+    private suspend fun cachePayers(request: PaymentRequest) {
+        if (request.collection == null) return
+        payerWrites.withLock {
+            val list = _payers.value[request.id] ?: return
+            if (list.version != request.version || list.payers.size != request.payerSummary?.paidCount) return
+            storeCatching { store.cachePayers(request, list.payers) }
+        }
     }
 
     // The store is a cache of what the network says: a failure to read or write it must not fail
@@ -528,13 +620,18 @@ class PaymentRequests @Inject constructor(
     }
 
     private suspend fun open(request: PaymentRequest, localOnly: Boolean = false): PaymentRequest {
-        val kind = request.kind as? PaymentRequest.Kind.GroupSplit ?: return request
-        val sealed = kind.split.text as? PaymentRequestText.Encrypted ?: return request
+        // A group split or collection carries text; a DM collection and an unknown arm carry none.
+        val chatId = when (val kind = request.kind) {
+            is PaymentRequest.Kind.GroupSplit -> kind.chatId
+            is PaymentRequest.Kind.GroupCollection -> kind.chatId
+            is PaymentRequest.Kind.DmCollection, PaymentRequest.Kind.Unsupported -> return request
+        }
+        val sealed = request.text as? PaymentRequestText.Encrypted ?: return request
         // A key that can't be fetched yet leaves the text sealed; a later fetch opens it.
-        val text = crypto.openPaymentRequestText(kind.chatId, request.creator, sealed, localOnly)
+        val text = crypto.openPaymentRequestText(chatId, request.creator, sealed, localOnly)
             .getOrElse { return request }
         // The sealed form rides along so storage keeps the text as received.
-        return request.copy(kind = kind.copy(split = kind.split.copy(text = text, sealedText = sealed)))
+        return request.withText(text, sealed)
     }
 
     /** [requests] after an update, and whether the request must be refetched to reconcile it. */
@@ -544,7 +641,7 @@ class PaymentRequests @Inject constructor(
      * A request's paid payers as of [version], newest paid first (ties by user id), as `GetPayers`
      * section PAID lists them.
      */
-    data class PaidPayers(val version: Long, val payers: List<Payer>)
+    data class PaidPayers(val version: Long, val payers: List<Payer>, val fromCache: Boolean = false)
 
     /** [payers] after an update, and whether one was skipped so the list must be reloaded. */
     data class PayersOutcome(val payers: PaidPayers, val gap: Boolean)
@@ -579,7 +676,7 @@ class PaymentRequests @Inject constructor(
                 if (payer.isPaid) byUser[payer.userId] = payer else byUser.remove(payer.userId)
             }
             return PayersOutcome(
-                payers = PaidPayers(update.version, byUser.values.sortedWith(newestPaidFirst)),
+                payers = held.copy(version = update.version, payers = byUser.values.sortedWith(newestPaidFirst)),
                 gap = update.version > held.version + 1,
             )
         }
@@ -604,8 +701,8 @@ class PaymentRequests @Inject constructor(
             val current = held[incoming.id]
             val sealedOverOpened = current != null &&
                 current.version == incoming.version &&
-                incoming.split?.text is PaymentRequestText.Encrypted &&
-                current.split?.text !is PaymentRequestText.Encrypted
+                incoming.text is PaymentRequestText.Encrypted &&
+                current.text !is PaymentRequestText.Encrypted
             if (sealedOverOpened) return held
             return held + (incoming.id to newerOf(current, incoming))
         }

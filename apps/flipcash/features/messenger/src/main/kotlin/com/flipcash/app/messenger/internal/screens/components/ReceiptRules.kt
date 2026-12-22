@@ -3,6 +3,7 @@ package com.flipcash.app.messenger.internal.screens.components
 import androidx.paging.compose.LazyPagingItems
 import com.flipcash.services.models.chat.MessageContent
 import com.flipcash.services.models.chat.MessagePointer
+import com.flipcash.services.models.chat.WidgetContent
 import com.flipcash.shared.chat.models.ChatListItem
 import com.flipcash.shared.chat.models.ReceiptStatus
 
@@ -28,6 +29,26 @@ internal fun effectiveReceiptStatus(
 
 private fun ChatListItem.ContentBubble.isSettling(settlingKey: Any?): Boolean =
     settlingKey != null && messageKey == settlingKey
+
+/**
+ * Whether a viewer's request ticket holds a receipt line it does not draw yet.
+ *
+ * A request lands in the chat with a ticket that flies into its row, and the row has to be as tall
+ * as it will end up from the frame it appears in: "Delivered" arriving later must not open a line
+ * (under Reduce Motion that is one frame, so the whole stack above it jumps). Until the hold
+ * releases, the row keeps the line open and clear; from then on the real line takes the same space.
+ * A failed or denied send already shows its own line, and a text send keeps the plain hand-off.
+ */
+internal fun reservesReceiptLine(bubble: ChatListItem.ContentBubble, settlingKey: Any?): Boolean {
+    if (!bubble.carriesReceipt || !bubble.isLastRow) return false
+    val request = (bubble.content as? MessageContent.Widget)?.widget is WidgetContent.PaymentRequest
+    if (!request) return false
+    return when (bubble.receiptStatus) {
+        ReceiptStatus.FAILED, ReceiptStatus.DENIED, null -> false
+        ReceiptStatus.SENDING -> true
+        else -> bubble.isSettling(settlingKey)
+    }
+}
 
 /** A confirmed send of the viewer's that can hold a line: not a tombstone, not settling. */
 private fun ChatListItem.confirmedStatus(
@@ -58,6 +79,11 @@ internal fun shouldShowReceiptLabel(
  * it stays put, so the receipt moves down in one step when the hold releases rather than dropping
  * at confirmation and reappearing a beat later.
  *
+ * A newer request that holds a line takes it from this row at once instead of at the hold's
+ * release; see [reservesReceiptLine]. Left to the hold, the line above collapses a beat after the
+ * request lands and drops every older row by the line's height: in one frame with animations off,
+ * as a visible drift on the spring with them on.
+ *
  * Rows are newest first, as the reversed transcript holds them: [peek] of `index - 1` is newer.
  */
 internal fun shouldShowReceiptLabel(
@@ -77,6 +103,11 @@ internal fun shouldShowReceiptLabel(
     // Walking toward the newest: it keeps its line while nothing newer takes it -- no newer send
     // at all, or, for a read one, only newer sends that are delivered.
     for (i in index - 1 downTo 0) {
+        // The hold would release later, dropping every older row by the line's height. A request
+        // that holds a line takes it from the row above at once, in the frame it lands, when the
+        // stack is already moving.
+        val holder = peek(i) as? ChatListItem.ContentBubble
+        if (holder != null && reservesReceiptLine(holder, settlingKey)) return false
         val newer = peek(i)?.confirmedStatus(otherReadPointer, settlingKey) ?: continue
         if (newer == ReceiptStatus.READ || confirmed != ReceiptStatus.READ) return false
     }

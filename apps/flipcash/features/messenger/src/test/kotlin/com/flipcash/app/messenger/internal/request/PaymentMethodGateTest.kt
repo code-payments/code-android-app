@@ -165,6 +165,7 @@ class PaymentMethodGateTest {
             onPaid = {},
             payRetryInterval = Duration.ZERO,
             requesterName = requesterName,
+            composeDraft = {},
         ).also { f -> scope.launch { f.token.collect {} } }
     }
 

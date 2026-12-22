@@ -112,4 +112,164 @@ class FirstMessagePushAskTest {
         val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
         assertEquals(false, ask.begin())
     }
+
+    // ---------------------------------------------------------------
+    // Ticket hold: a payment request sent from the tray waits for its ticket to settle
+    // ---------------------------------------------------------------
+
+    private val ticket = listOf<Byte>(1, 2, 3)
+    private val otherTicket = listOf<Byte>(9, 9, 9)
+
+    @Test
+    fun `ticket hold - the real order raises the ask only after the ticket settles`() = runTest {
+        val store = MemoryPushPromptStore()
+        val ask = FirstMessagePushAsk(store, allowsPushAsk = { true })
+
+        // Arm before the send, accept while the flight does not exist yet, settle when it lands.
+        ask.holdForTicket(ticket)
+        ask.messageAccepted()
+        assertFalse(ask.pending.value, "accepted but the ticket is still in the air")
+        assertFalse(ask.begin())
+
+        ask.ticketSettled(ticket)
+        assertTrue(ask.pending.value)
+        assertTrue(ask.begin())
+        assertFalse(store.askDone)
+    }
+
+    @Test
+    fun `ticket hold - a settle before the server accepts raises nothing then acceptance raises at once`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+
+        ask.holdForTicket(ticket)
+        ask.ticketSettled(ticket)
+        assertFalse(ask.pending.value)
+
+        ask.messageAccepted()
+        assertTrue(ask.pending.value)
+    }
+
+    @Test
+    fun `ticket hold - a failed send releases without raising and a retry asks at once`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+
+        // The send never reached the server: the hold is released with nothing accepted.
+        ask.holdForTicket(ticket)
+        ask.ticketSettled(ticket)
+        assertFalse(ask.pending.value)
+
+        // The manual retry carries no hold, so its acceptance raises immediately.
+        ask.messageAccepted()
+        assertTrue(ask.pending.value)
+    }
+
+    @Test
+    fun `ticket hold - a duplicate settle raises the ask once`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+
+        ask.holdForTicket(ticket)
+        ask.messageAccepted()
+        ask.ticketSettled(ticket)
+        assertTrue(ask.begin())
+        ask.ticketSettled(ticket)
+
+        assertFalse(ask.pending.value)
+        assertFalse(ask.begin())
+    }
+
+    @Test
+    fun `ticket hold - a settle for another request is ignored`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+
+        ask.holdForTicket(ticket)
+        ask.messageAccepted()
+        ask.ticketSettled(otherTicket)
+        assertFalse(ask.pending.value)
+
+        ask.ticketSettled(ticket)
+        assertTrue(ask.pending.value)
+    }
+
+    @Test
+    fun `ticket hold - a closed gate at acceptance parks nothing`() = runTest {
+        var gateOpen = false
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { gateOpen })
+
+        ask.holdForTicket(ticket)
+        ask.messageAccepted()
+        gateOpen = true
+        ask.ticketSettled(ticket)
+
+        assertFalse(ask.pending.value)
+    }
+
+    @Test
+    fun `ticket hold - a gate that closes while parked still drops the ask at begin`() = runTest {
+        val store = MemoryPushPromptStore()
+        var gateOpen = true
+        val ask = FirstMessagePushAsk(store, allowsPushAsk = { gateOpen })
+
+        ask.holdForTicket(ticket)
+        ask.messageAccepted()
+        gateOpen = false
+        ask.ticketSettled(ticket)
+
+        assertTrue(ask.pending.value)
+        assertFalse(ask.begin())
+        assertFalse(store.askDone)
+    }
+
+    @Test
+    fun `ticket hold - an ordinary message accepted during the hold waits and raises once`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+
+        ask.holdForTicket(ticket)
+        ask.messageAccepted()
+        ask.messageAccepted()
+        assertFalse(ask.pending.value)
+
+        ask.ticketSettled(ticket)
+        assertTrue(ask.begin())
+        assertFalse(ask.begin())
+    }
+
+    @Test
+    fun `ticket hold - a newer hold replaces the older and the older id no longer releases`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+
+        ask.holdForTicket(ticket)
+        ask.holdForTicket(otherTicket)
+        ask.messageAccepted()
+        ask.ticketSettled(ticket)
+        assertFalse(ask.pending.value)
+
+        ask.ticketSettled(otherTicket)
+        assertTrue(ask.pending.value)
+    }
+
+    @Test
+    fun `ticket hold - an acceptance parked before a newer hold carries over to it`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+
+        ask.holdForTicket(ticket)
+        ask.messageAccepted()
+        ask.holdForTicket(otherTicket)
+        ask.ticketSettled(ticket)
+        assertFalse(ask.pending.value, "the older id no longer releases")
+
+        ask.ticketSettled(otherTicket)
+        assertTrue(ask.pending.value, "the parked acceptance survived the replacement")
+        assertTrue(ask.begin())
+        assertFalse(ask.begin())
+    }
+
+    @Test
+    fun `ticket hold - messages with no hold are unchanged`() = runTest {
+        val ask = FirstMessagePushAsk(MemoryPushPromptStore(), allowsPushAsk = { true })
+
+        ask.ticketSettled(ticket)
+        ask.messageAccepted()
+
+        assertTrue(ask.pending.value)
+    }
 }
