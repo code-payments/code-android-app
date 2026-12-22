@@ -261,6 +261,20 @@ class PaymentRequestTicketCardTest {
     }
 
     @Test
+    fun `default type rounds an odd height difference like the original centered Row`() {
+        show {
+            CompositionLocalProvider(LocalDensity provides Density(1.5f, 1f)) {
+                PaymentRequestTicketCard(payable, Modifier.width(264.dp))
+            }
+        }
+        val label = bounds("Request")
+        val amount = bounds("$46.60 each")
+        val difference = (amount.height - label.height).toInt()
+        assertEquals(1, difference % 2, "fixture needs odd heights $label and $amount")
+        assertEquals(amount.top + (difference + 1) / 2, label.top)
+    }
+
+    @Test
     fun `at largest type Request stacks above a complete amount`() {
         show {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
