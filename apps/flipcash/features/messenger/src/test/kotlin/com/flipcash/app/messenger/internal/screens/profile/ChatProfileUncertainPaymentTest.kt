@@ -1,6 +1,7 @@
 package com.flipcash.app.messenger.internal.screens.profile
 
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.blocklist.BlocklistCoordinator
 import com.flipcash.app.contacts.ContactCoordinator
@@ -44,6 +45,9 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
@@ -51,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -76,6 +81,9 @@ class ChatProfileUncertainPaymentTest {
 
     @get:Rule
     var mainCoroutineRule = MainCoroutineRule(UnconfinedTestDispatcher())
+
+    private val store = ViewModelStore()
+    private val profileJobs = mutableListOf<Job>()
 
     private val viewer: List<Byte> = List(16) { 1 }
     private val theirId: List<Byte> = List(16) { 2 }
@@ -132,11 +140,17 @@ class ChatProfileUncertainPaymentTest {
         )
     }
 
+    // The profile watches members too. Signal only the delegate's subscription.
+    private val settlementDm = CompletableDeferred<ChatId>()
     private val tips = TipPaymentDelegate(
         resolverController,
         transactionController,
         tokenCoordinator,
-        chatCoordinator,
+        object : ChatCoordinator by chatCoordinator {
+            override fun observeMembers(chatId: ChatId) = membersOf(chatId).onSubscription {
+                settlementDm.complete(chatId)
+            }
+        },
         exchange,
         mockk<UserFlagsCoordinator>(relaxed = true),
     )
@@ -175,13 +189,22 @@ class ChatProfileUncertainPaymentTest {
         e2eePolicy = mockk<E2eePolicy>(),
         startChattingPayer = payer,
         analytics = RecordingAnalytics(),
-    )
+    ).also { model ->
+        store.put(Any(), model)
+        profileJobs += model.viewModelScope.coroutineContext.job
+    }
 
     @Before
     fun setUp() = BottomBarManager.clear()
 
     @After
-    fun tearDown() = BottomBarManager.clear()
+    fun tearDown() = runTest {
+        // A hold released on Default can already be resuming a profile's collectors.
+        // Clearing the store cancels them, but Main must stay installed until they finish.
+        store.clear()
+        profileJobs.joinAll()
+        BottomBarManager.clear()
+    }
 
     private fun transferFails(cause: Throwable) {
         coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } returns
@@ -358,9 +381,7 @@ class ChatProfileUncertainPaymentTest {
     @Test
     fun `a profile closed while the DM is awaited opens nothing`() = runTest {
         transferFails(IllegalStateException("stream timeout"))
-        val store = ViewModelStore()
         val model = viewModel()
-        store.put("profile", model)
         show(model, theirId)
         val seen = events(model)
 
@@ -385,9 +406,7 @@ class ChatProfileUncertainPaymentTest {
             answer.await()
             Result.success(mockk(relaxed = true))
         }
-        val store = ViewModelStore()
         val first = viewModel()
-        store.put("profile", first)
         show(first, theirId)
         first.confirm()
         // Closed while the transfer is out: whether it landed is unknown.
@@ -409,9 +428,7 @@ class ChatProfileUncertainPaymentTest {
     @Test
     fun `a transfer with no answer holds the person for a reopened profile until the DM shows`() = runTest {
         transferFails(IllegalStateException("stream timeout"))
-        val store = ViewModelStore()
         val first = viewModel()
-        store.put("profile", first)
         show(first, theirId)
         first.confirm()
         advanceTimeBy(2_000)
@@ -434,9 +451,7 @@ class ChatProfileUncertainPaymentTest {
     @Test
     fun `a refused transfer frees the person for a reopened profile`() = runTest {
         transferFails(SubmitIntentError.Denied(listOf("insufficient balance")))
-        val store = ViewModelStore()
         val first = viewModel()
-        store.put("profile", first)
         show(first, theirId)
         first.confirm()
         store.clear()
@@ -454,9 +469,7 @@ class ChatProfileUncertainPaymentTest {
         coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(mockk(relaxed = true))
         every { tokenCoordinator.balanceForToken(any<Token>()) } returns Fiat(0, CurrencyCode.USD)
-        val store = ViewModelStore()
         val first = viewModel()
-        store.put("profile", first)
         show(first, theirId)
         first.confirm()
         store.clear()
@@ -488,9 +501,6 @@ class ChatProfileUncertainPaymentTest {
         transfers(2)
     }
 
-    /** Gives the delegate's own scope, which runs in real time, a moment to act on a DM. */
-    private suspend fun letSettle() = withContext(Dispatchers.Default) { kotlinx.coroutines.delay(300) }
-
     /** The transfer as TransactionController makes it: a price with no proof is never sent. */
     private fun transfersNeedProof() {
         coEvery { transactionController.directTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
@@ -516,9 +526,7 @@ class ChatProfileUncertainPaymentTest {
         transfersNeedProof()
         // A USDF price can come back without the proof the transfer must carry.
         coEvery { calculator.compute(any(), any(), any(), any()) } returns priced(proof = null)
-        val store = ViewModelStore()
         val first = viewModel()
-        store.put("profile", first)
         show(first, theirId)
 
         first.confirm()
@@ -548,16 +556,14 @@ class ChatProfileUncertainPaymentTest {
             liveAccount = secondAccount
             Result.failure(IllegalStateException("stream timeout"))
         }
-        val store = ViewModelStore()
         val first = viewModel()
-        store.put("profile", first)
         show(first, theirId)
         val seen = events(first)
         first.confirm()
+        assertEquals(dmChatId, settlementDm.await())
         advanceTimeBy(11_000)
-        letSettle()
-        store.clear()
         assertFalse(seen.any { it is ChatProfileViewModel.Event.OpenChat && it.chatId == secondDm })
+        store.clear()
 
         // Back on the paying account: the payment may have landed, so it is not offered again.
         liveAccount = viewer
@@ -585,14 +591,12 @@ class ChatProfileUncertainPaymentTest {
             answer.await()
             Result.success(mockk(relaxed = true))
         }
-        val store = ViewModelStore()
         val first = viewModel()
-        store.put("profile", first)
         show(first, theirId)
         first.confirm()
         // Closed while the transfer is out, after the switch: whether it landed is unknown.
         store.clear()
-        letSettle()
+        assertEquals(dmChatId, settlementDm.await())
 
         liveAccount = viewer
         val payer = payer()
@@ -617,12 +621,10 @@ class ChatProfileUncertainPaymentTest {
             liveAccount = secondAccount
             Result.success(mockk<PublicKey>(relaxed = true))
         }
-        val store = ViewModelStore()
         val first = viewModel()
-        store.put("profile", first)
         show(first, theirId)
         first.confirm()
-        letSettle()
+        assertTrue(theirId !in tips.startChatHolds(viewer).first())
         store.clear()
         transfers(0)
 
