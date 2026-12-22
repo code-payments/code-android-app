@@ -73,10 +73,12 @@ internal class PaymentConversation(
     }
 
     private fun open(value: ByteArray) {
-        val reply = responder.respond(SUBMIT_INTENT_PAYMENT, value)
+        // One lock for the admission and its record, so another stream cannot take or reset it.
+        val (reply, admitted) = responder.withState {
+            responder.respond(SUBMIT_INTENT_PAYMENT, value) to ledger().takeAdmitted()
+        }
         if (reply !is ScriptedReply.Response) return end(reply)
-        val payment = responder.withState { ledger().admitted.also { ledger().admitted = null } }
-            ?: return end(ScriptedReply.Refused("payment was admitted without a record"))
+        val payment = admitted ?: return end(ScriptedReply.Refused("payment was admitted without a record"))
         pending = payment
         try {
             out.onNext(reply.bytes)
@@ -88,7 +90,7 @@ internal class PaymentConversation(
     private fun hold(payment: PendingPayment) {
         var releasedEarly = false
         val dwell = responder.withState {
-            releasedEarly = ledger().hold { settle(payment) }
+            releasedEarly = ledger().hold(this@PaymentConversation) { settle(payment) }
             ledger().releaseAfterMs
         }
         if (releasedEarly) return settle(payment)
@@ -104,7 +106,7 @@ internal class PaymentConversation(
         timer?.cancel(false)
         val paid = responder.withState {
             val ledger = ledger()
-            ledger.takeHold()
+            ledger.dropHold(this@PaymentConversation)
             val ok = balance >= payment.quarks && ledger.settle(payment.intentId, user)
             if (ok) balance -= payment.quarks
             ok
@@ -115,7 +117,7 @@ internal class PaymentConversation(
     private fun end(reply: ScriptedReply) {
         if (!done.compareAndSet(false, true)) return
         timer?.cancel(false)
-        responder.withState { (featureState as? PaymentLedger)?.takeHold() }
+        responder.withState { (featureState as? PaymentLedger)?.dropHold(this@PaymentConversation) }
         answer(reply)
     }
 

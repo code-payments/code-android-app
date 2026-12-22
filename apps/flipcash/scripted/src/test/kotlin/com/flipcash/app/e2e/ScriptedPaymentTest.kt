@@ -202,6 +202,23 @@ class ScriptedPaymentTest {
     }
 
     @Test
+    fun `a rejected second stream leaves the held payment's release`() {
+        stream.onNext(signatures().toByteArray())
+        for ((second, code) in listOf(original to Status.Code.FAILED_PRECONDITION, payment { setIsWithdrawal(true) } to Status.Code.PERMISSION_DENIED)) {
+            val out = Replies()
+            server.handle(SUBMIT_INTENT, out).apply { onNext(second.toByteArray()); onCompleted() }
+            assertEquals(code, out.status)
+        }
+        assertNull(replies.status)
+        responder.releasePayment()
+        assertEquals(Status.Code.OK, replies.status)
+        assertEquals(15_000_000L, balance())
+        assertEquals(listOf("violation", "violation", "ok"), payments())
+    }
+
+    private fun payments() = armed.log.lines().filter { it.startsWith(SUBMIT_INTENT_PAYMENT) }.map { it.substringAfterLast(' ') }
+
+    @Test
     fun `release before the signatures still requires both signed messages`() {
         responder.releasePayment()
         val signed = signatures()

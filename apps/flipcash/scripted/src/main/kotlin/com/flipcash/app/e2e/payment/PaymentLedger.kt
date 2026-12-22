@@ -29,11 +29,14 @@ internal class PaymentLedger(
     private val issued = mutableSetOf<ByteString>()
     private val paid = mutableSetOf<ByteString>()
     private val servedRates = mutableSetOf<ByteString>()
+    private var holder: Any? = null
     private var release: (() -> Unit)? = null
     private var releasedEarly = false
 
-    /** A payment that passed rules 1 to 9, waiting for its `ServerParameters`. */
+    /** A payment that passed rules 1 to 9. [takeAdmitted] reads it under the same lock as the admission. */
     internal var admitted: PendingPayment? = null
+
+    fun takeAdmitted(): PendingPayment? = admitted.also { admitted = null }
 
     /**
      * When set, the Paying hold releases itself after this many milliseconds: manual launches
@@ -66,17 +69,25 @@ internal class PaymentLedger(
         return true
     }
 
-    /** Holds a verified payment until [releasePayment]. Returns true when a release came first. */
-    fun hold(onRelease: () -> Unit): Boolean {
+    /**
+     * Holds [owner]'s verified payment until [releasePayment]. Returns true when a release came
+     * first.
+     */
+    fun hold(owner: Any, onRelease: () -> Unit): Boolean {
         if (releasedEarly) return true.also { releasedEarly = false }
+        holder = owner
         release = onRelease
         return false
     }
 
-    fun takeHold(): (() -> Unit)? = release.also { release = null }
+    /** Drops [owner]'s hold. Another stream's hold stays, so a rejected stream cannot clear it. */
+    fun dropHold(owner: Any) {
+        if (holder === owner) holder = null.also { release = null }
+    }
 
     /** A release with no payment held yet applies to the next payment that passes rule 10. */
-    fun releaseOrLatch(): (() -> Unit)? = takeHold() ?: null.also { releasedEarly = true }
+    fun releaseOrLatch(): (() -> Unit)? =
+        release?.also { holder = null; release = null } ?: null.also { releasedEarly = true }
 }
 
 /** One admitted payment: the accounts rules 5 and 6 checked and the nonce the server handed out. */
