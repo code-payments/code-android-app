@@ -32,7 +32,8 @@ class ScriptedRequestPaySmokeTest : ScriptedUiTest("request-pay") {
 
         await("Paying Sam") { visible("Paying Sam") && visible("Usually a few seconds") }
         ScriptedMode.releasePayment()
-        // The tray dismisses after 500 ms. Check both lines before doing any other work.
+        // The tray dismisses 1 s after Paid shows (PaymentSuccessHoldDuration). Check both lines
+        // before doing any other work.
         await("Paid confirmation") { visible("Paid") && visible("Payment sent") }
         val paid = ticket and hasContentDescription("1 paid", substring = true) and
             hasContentDescription("You paid \$10.00", substring = true) and
