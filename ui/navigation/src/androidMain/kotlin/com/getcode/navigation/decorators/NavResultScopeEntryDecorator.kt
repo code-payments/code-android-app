@@ -11,6 +11,7 @@ import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import com.getcode.navigation.NavContentKey
+import com.getcode.navigation.core.routeNameOf
 import com.getcode.navigation.results.LocalNavKey
 import com.getcode.navigation.results.NavResultStateRegistry
 import com.getcode.navigation.results.NavResultStore
@@ -39,7 +40,7 @@ fun NavResultScopeEntryDecorator(
         val key = NavContentKey(entry.contentKey as String)
 
         LaunchedEffect(key, persistedVm.handle) {
-            Timber.d("ResultStateRegistry created for key=$key")
+            Timber.d("ResultStateRegistry created for route=${routeNameOf(key.contentKey)}")
             resultStateRegistry[key] = persistedVm.handle
         }
 
