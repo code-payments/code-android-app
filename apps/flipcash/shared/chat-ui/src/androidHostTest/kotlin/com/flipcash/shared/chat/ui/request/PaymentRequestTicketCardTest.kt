@@ -268,6 +268,7 @@ class PaymentRequestTicketCardTest {
             }
         }
         assertTrue(bounds("Request").bottom <= bounds("$46.60 each").top)
+        assertEquals(bounds("Request").left, bounds("$46.60 each").left)
         for (text in listOf("Request", "$46.60 each")) {
             val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()

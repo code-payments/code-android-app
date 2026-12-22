@@ -257,8 +257,8 @@ private fun TicketHead(
             val name = label.measure(constraints.copy(minWidth = if (stack) 0 else remaining))
             val height = if (stack) name.height + amount.height else maxOf(name.height, amount.height)
             layout(width, height) {
-                name.placeRelative(0, if (stack) 0 else (height - name.height) / 2)
-                amount.placeRelative(width - amount.width, if (stack) name.height else (height - amount.height) / 2)
+                name.placeRelative(0, if (stack) 0 else Alignment.CenterVertically.align(name.height, height))
+                amount.placeRelative(if (stack) 0 else remaining, if (stack) name.height else Alignment.CenterVertically.align(amount.height, height))
             }
         }
         val titleStyle = PaymentRequestTicketType.title
