@@ -5,6 +5,7 @@ import com.flipcash.app.e2e.ScriptedCallLog
 import com.flipcash.app.e2e.ScriptedRefusal
 import com.flipcash.app.e2e.ScriptedReply
 import com.flipcash.app.e2e.ScriptedResponder
+import io.grpc.stub.ServerCallStreamObserver
 import io.grpc.stub.StreamObserver
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -34,9 +35,10 @@ internal fun isPublicPayment(request: ByteArray): Boolean = runCatching {
  *
  * The payment commits when grpc accepts the `Success` message: [settle] writes it, then debits
  * the balance, marks the intent paid and logs `ok`, all under the responder's lock, so no read
- * sees one without the others. grpc throws on a write to a cancelled call, and then nothing is
- * committed and the stream logs `violation`. A cancel that lands after the write returned cannot
- * be seen here: that payment stays committed, as it would on a server that committed first.
+ * sees one without the others. A cancel, before or after the client's half-close, ends the stream
+ * unpaid with `violation` and frees the claim for a retry; [settle] checks for one before its
+ * write. A cancel that lands after that check cannot be seen here: that payment stays committed,
+ * as it would on a server that committed first.
  */
 internal class PaymentConversation(
     private val responder: ScriptedResponder,
@@ -67,9 +69,11 @@ internal class PaymentConversation(
         hold(payment)
     }
 
-    /** A cancel before the client half-closed. After it, grpc reports a cancel only by failing [settle]'s write. */
+    override fun onError(t: Throwable) = cancelled()
+
+    /** The call's cancel handler: a cancel at any point, before or after the client half-closed. */
     @Synchronized
-    override fun onError(t: Throwable) {
+    fun cancelled() {
         if (pending != null) end(ScriptedReply.Refused("payment stream was cancelled"))
     }
 
@@ -122,6 +126,8 @@ internal class PaymentConversation(
             ledger.dropHold(this@PaymentConversation)
             when {
                 balance < payment.quarks || !ledger.isSettleable(payment.intentId) -> "rule 3: intent was paid while held"
+                // With a cancel handler set, grpc drops a write to a cancelled call without throwing.
+                (out as? ServerCallStreamObserver<*>)?.isCancelled == true -> "payment stream was cancelled"
                 !delivered(SUCCESS) -> "Success was not delivered"
                 else -> {
                     ledger.settle(payment.intentId, user)

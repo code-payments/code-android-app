@@ -10,6 +10,7 @@ import io.grpc.ServerMethodDefinition
 import io.grpc.Status
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
+import io.grpc.stub.ServerCallStreamObserver
 import io.grpc.stub.ServerCalls
 import io.grpc.stub.StreamObserver
 import java.io.ByteArrayInputStream
@@ -88,6 +89,11 @@ internal class ScriptedServer(
         return object : StreamObserver<ByteArray> {
             private var answered = false
             private var payment: PaymentConversation? = null
+
+            init {
+                // grpc skips onError for a cancel after the half-close, so a payment hears it here.
+                if (takesPayments) (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler { payment?.cancelled() }
+            }
 
             @Synchronized
             override fun onNext(value: ByteArray) {

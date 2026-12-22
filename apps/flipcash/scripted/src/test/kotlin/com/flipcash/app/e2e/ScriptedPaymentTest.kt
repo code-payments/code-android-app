@@ -295,7 +295,7 @@ class ScriptedPaymentTest {
     }
 
     /** Signs, half-closes and optionally cancels over the real in-process transport, then releases. */
-    private fun halfClosed(cancel: Boolean): Status.Code {
+    private fun halfClosed(cancel: Boolean, beforeRelease: () -> Unit = {}): Status.Code {
         val channel = server.channelBuilder().build()
         val method = MethodDescriptor.newBuilder(Bytes, Bytes)
             .setType(MethodDescriptor.MethodType.BIDI_STREAMING).setFullMethodName(SUBMIT_INTENT).build()
@@ -316,6 +316,7 @@ class ScriptedPaymentTest {
         // Let the server read the signatures and the half-close, so the cancel lands after both.
         Thread.sleep(300)
         if (cancel) call.cancel("client cancelled", null).also { Thread.sleep(300) }
+        beforeRelease()
         responder.releasePayment()
         return status.get(5, TimeUnit.SECONDS).also { channel.shutdownNow() }
     }
@@ -333,6 +334,14 @@ class ScriptedPaymentTest {
         assertNull(ledger.paidBy)
         assertEquals(25_000_000L, balance())
         assertEquals(listOf("violation"), payments())
+    }
+
+    @Test
+    fun `a retry before the release after a cancel past the half-close pays once`() {
+        assertEquals(Status.Code.CANCELLED, halfClosed(cancel = true) { stream.onNext(signatures().toByteArray()) })
+        assertEquals(Status.Code.OK, replies.status)
+        assertEquals(15_000_000L, balance())
+        assertEquals(listOf("violation", "ok"), payments())
     }
 
     @Test
