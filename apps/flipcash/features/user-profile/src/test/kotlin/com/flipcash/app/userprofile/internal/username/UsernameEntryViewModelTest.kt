@@ -1,23 +1,27 @@
 package com.flipcash.app.userprofile.internal.username
 
+import androidx.lifecycle.viewModelScope
 import com.flipcash.analytics.AnalyticsEvent
 import com.flipcash.analytics.ProfileField
 import com.flipcash.analytics.events.ProfileEvents
 import com.flipcash.app.analytics.RecordingAnalytics
 import com.flipcash.app.core.MainCoroutineRule
+import com.flipcash.app.userprofile.internal.username.UsernameEntryViewModel.Event
 import com.flipcash.services.controllers.ProfileController
 import com.flipcash.services.user.UserManager
+import com.getcode.manager.BottomBarManager
 import com.getcode.util.resources.FakeResourceHelper
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
@@ -29,7 +33,7 @@ import kotlin.test.assertEquals
 class UsernameEntryViewModelTest {
 
     @get:Rule
-    var mainCoroutineRule = MainCoroutineRule(UnconfinedTestDispatcher())
+    val mainCoroutineRule = MainCoroutineRule(UnconfinedTestDispatcher())
 
     private val analytics = RecordingAnalytics()
     // Mockito for the Result-returning suspend method (MockK double-boxes Result inline class)
@@ -48,18 +52,26 @@ class UsernameEntryViewModelTest {
         )
     }
 
-    // The base ViewModel dispatches events on Dispatchers.Default, so the test scheduler can't
-    // drain them; wait in real time instead.
-    private suspend fun awaitRealTime(condition: () -> Boolean) = withContext(Dispatchers.Default) {
-        withTimeout(5_000) { while (!condition()) delay(10) }
+    @After
+    fun tearDown() = BottomBarManager.clear()
+
+    // BaseViewModel publishes on Default. Subscribe before sending the command, then
+    // join the model's jobs before MainCoroutineRule resets Main.
+    private suspend fun checkUsername(expected: Event) {
+        val model = createViewModel()
+        try {
+            model.eventFlow.onSubscription { model.dispatchEvent(Event.CheckUsername) }
+                .first { it == expected }
+        } finally {
+            model.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
     }
 
     @Test
     fun `a claimed username sends Profile Field Saved for the username`() = runTest(mainCoroutineRule.dispatcher) {
         whenever(profileController.setUsername(any())).thenReturn(Result.success(Unit))
 
-        createViewModel().dispatchEvent(UsernameEntryViewModel.Event.CheckUsername)
-        awaitRealTime { analytics.events.isNotEmpty() }
+        checkUsername(Event.OnUsernameApproved)
 
         assertEquals(listOf<AnalyticsEvent>(ProfileEvents.fieldSaved(ProfileField.USERNAME)), analytics.events)
     }
@@ -68,9 +80,7 @@ class UsernameEntryViewModelTest {
     fun `a failed username claim sends nothing`() = runTest(mainCoroutineRule.dispatcher) {
         whenever(profileController.setUsername(any())).thenReturn(Result.failure(IllegalStateException("boom")))
 
-        createViewModel().dispatchEvent(UsernameEntryViewModel.Event.CheckUsername)
-        // No event to wait for on the failure path; give the pipeline time to run to its end.
-        withContext(Dispatchers.Default) { delay(500) }
+        checkUsername(Event.UpdateProcessingState())
 
         assertEquals(emptyList<AnalyticsEvent>(), analytics.events)
     }
