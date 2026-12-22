@@ -1,5 +1,8 @@
 package com.flipcash.app.e2e
 
+import com.flipcash.app.e2e.payment.PaymentConversation
+import com.flipcash.app.e2e.payment.SUBMIT_INTENT_PAYMENT
+import com.flipcash.app.e2e.payment.isPublicPayment
 import io.grpc.HandlerRegistry
 import io.grpc.MethodDescriptor
 import io.grpc.Server
@@ -67,18 +70,37 @@ internal class ScriptedServer(
             finish(method, armed.responder.respond(method, ByteArray(0)), out)
             return Ignore
         }
+        // The payment pseudo-method is only reached through SubmitIntent below, never on the wire.
+        if (method == SUBMIT_INTENT_PAYMENT) {
+            finish(method, ScriptedReply.Violation("$method is not a wire method"), out)
+            return Ignore
+        }
+        // A scenario that scripts a payment holds the payment's whole SubmitIntent conversation.
+        val takesPayments = method == SUBMIT_INTENT && SUBMIT_INTENT_PAYMENT in armed.scenario.calls
         return object : StreamObserver<ByteArray> {
             private var answered = false
+            private var payment: PaymentConversation? = null
 
             @Synchronized
             override fun onNext(value: ByteArray) {
+                payment?.let { return it.onNext(value) }
                 if (answered) return
                 answered = true
+                if (takesPayments && isPublicPayment(value)) {
+                    payment = PaymentConversation(armed.responder, out) { finish(SUBMIT_INTENT_PAYMENT, it, out) }
+                        .also { it.onNext(value) }
+                    return
+                }
                 finish(method, armed.responder.respond(method, value), out)
             }
 
-            override fun onError(t: Throwable) = Unit
-            override fun onCompleted() = Unit
+            override fun onError(t: Throwable) {
+                payment?.onError(t)
+            }
+
+            override fun onCompleted() {
+                payment?.onCompleted()
+            }
         }
     }
 

@@ -1,0 +1,98 @@
+package com.flipcash.app.e2e.payment
+
+import com.codeinc.flipcash.gen.common.v1.Common
+import com.codeinc.opencode.gen.currency.v1.OcpCurrencyService as Currency
+import com.flipcash.app.e2e.ScriptedResponder
+import com.getcode.solana.keys.Hash
+import com.getcode.solana.keys.PublicKey
+import com.google.protobuf.ByteString
+import java.security.SecureRandom
+
+/** The pseudo-method a public payment's `SubmitIntent` stream is scripted and logged under. */
+internal const val SUBMIT_INTENT_PAYMENT = "ocp.transaction.v1.Transaction/SubmitIntentPayment"
+
+/**
+ * The request-pay session's payment state. It lives in `ScriptedState.featureState` and is read
+ * and written only under the responder's lock. It holds public values only: ids, served rate
+ * messages, accounts and the server's nonce.
+ */
+internal class PaymentLedger(
+    val chatId: ByteString,
+    val requestId: ByteString,
+    val creatorOwner: PublicKey,
+    val vmAuthority: PublicKey,
+    val quarks: Long,
+    val nativeAmount: Double,
+    val payingDwellMs: Long,
+) {
+    private val random = SecureRandom()
+    private val issued = mutableSetOf<ByteString>()
+    private val paid = mutableSetOf<ByteString>()
+    private val servedRates = mutableSetOf<ByteString>()
+    private var release: (() -> Unit)? = null
+    private var releasedEarly = false
+
+    /** A payment that passed rules 1 to 9, waiting for its `ServerParameters`. */
+    internal var admitted: PendingPayment? = null
+
+    /**
+     * When set, the Paying hold releases itself after this many milliseconds: manual launches
+     * only. A UI test leaves it null and calls [releasePayment] once it sees Paying.
+     */
+    var releaseAfterMs: Long? = null
+
+    /** The payer once the payment has settled; paid reads answer from this. */
+    var paidBy: Common.UserId? = null
+        private set
+
+    fun randomBytes(size: Int): ByteArray = ByteArray(size).also(random::nextBytes)
+
+    fun issue(): ByteString = ByteString.copyFrom(randomBytes(32)).also { issued += it }
+
+    /** Call with every rate message a `StreamLiveMintData` response serves, before it is sent. */
+    fun recordServedRate(rate: Currency.VerifiedCoreMintFiatExchangeRate) {
+        servedRates += rate.toByteString()
+    }
+
+    fun isServed(rate: Currency.VerifiedCoreMintFiatExchangeRate) = rate.toByteString() in servedRates
+
+    fun isPayable(intentId: ByteString) = intentId in issued && intentId !in paid
+
+    fun settle(intentId: ByteString, payer: Common.UserId): Boolean {
+        if (!isPayable(intentId) || paidBy != null) return false
+        paid += intentId
+        paidBy = payer
+        return true
+    }
+
+    /** Holds a verified payment until [releasePayment]. Returns true when a release came first. */
+    fun hold(onRelease: () -> Unit): Boolean {
+        if (releasedEarly) return true.also { releasedEarly = false }
+        release = onRelease
+        return false
+    }
+
+    fun takeHold(): (() -> Unit)? = release.also { release = null }
+
+    /** A release with no payment held yet applies to the next payment that passes rule 10. */
+    fun releaseOrLatch(): (() -> Unit)? = takeHold() ?: null.also { releasedEarly = true }
+}
+
+/** One admitted payment: the accounts rules 5 and 6 checked and the nonce the server handed out. */
+internal class PendingPayment(
+    val intentId: ByteString,
+    val owner: ByteString,
+    val source: PublicKey,
+    val destination: PublicKey,
+    val quarks: Long,
+    val nonce: PublicKey,
+    val blockhash: Hash,
+)
+
+/**
+ * Releases the Paying hold. A UI test calls it once it sees Paying, which can be before the
+ * signatures arrive; that release then applies as soon as rule 10 passes.
+ */
+internal fun ScriptedResponder.releasePayment() {
+    withState { (featureState as? PaymentLedger)?.releaseOrLatch() }?.invoke()
+}

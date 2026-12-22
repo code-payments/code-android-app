@@ -13,6 +13,10 @@ import com.codeinc.flipcash.gen.resolver.v1.ResolverService
 import com.codeinc.opencode.gen.common.v1.Model.SolanaAccountId
 import com.codeinc.opencode.gen.currency.v1.OcpCurrencyService as Currency
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService as Transaction
+import com.flipcash.app.e2e.payment.PaymentLedger
+import com.flipcash.app.e2e.payment.SUBMIT_INTENT_PAYMENT
+import com.flipcash.app.e2e.payment.admit
+import com.flipcash.app.e2e.payment.serverParameters
 import com.getcode.opencode.annotations.InternalOpenCodeApi
 import com.getcode.opencode.internal.solana.extensions.deriveVirtualMachineAccount
 import com.getcode.opencode.internal.solana.extensions.deriveVmOmnibusAddress
@@ -26,7 +30,7 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
-import java.security.SecureRandom
+import java.math.BigDecimal
 import java.time.Instant
 import javax.inject.Inject
 import kotlinx.serialization.Serializable
@@ -103,6 +107,15 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
                 .setCollection(Payment.Collection.newBuilder().setCurrency("usd")
                     .setFixed(Payment.Collection.FixedAmount.newBuilder().setNativeAmount(amount))))
             .build()
+        val ledger = PaymentLedger(
+            chatId = chatId.value,
+            requestId = requestId.value,
+            creatorOwner = PublicKey(group.creatorOwner.hexBytes().toList()),
+            vmAuthority = PublicKey(group.vmAuthority.hexBytes().toList()),
+            quarks = BigDecimal(group.request.amountUsd).movePointRight(USDF_DECIMALS).longValueExact(),
+            nativeAmount = amount,
+            payingDwellMs = group.payingDwellMs,
+        ).also { state.featureState = it }
         val viewer = Payment.Payer.newBuilder().setUserId(state.user).setNativeAmountDue(amount)
             .setUnpaid(Payment.Payer.Unpaid.getDefaultInstance()).build()
 
@@ -127,9 +140,8 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
         }
         reply("flipcash.paymentrequest.v1.PaymentRequest/GetPaymentIntentId") {
             require(Requests.GetPaymentIntentIdRequest.parseFrom(request).paymentRequestId == requestId)
-            val value = ByteString.copyFrom(ByteArray(32).also { SecureRandom().nextBytes(it) })
             Requests.GetPaymentIntentIdResponse.newBuilder()
-                .setPaymentIntentId(Common.IntentId.newBuilder().setValue(value)).build().toByteArray()
+                .setPaymentIntentId(Common.IntentId.newBuilder().setValue(ledger.issue())).build().toByteArray()
         }
         reply("flipcash.resolver.v1.Resolver/Resolve") {
             require(ResolverService.ResolveRequest.parseFrom(request).identifier.userId == creator)
@@ -145,10 +157,11 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
             ).build().toByteArray()
         }
         reply("ocp.currency.v1.Currency/GetMints") { usdfWithVm(group.vmAuthority) }
+        // Every rate message this stream serves goes through ledger.recordServedRate first (rule 8).
         hold("ocp.currency.v1.Currency/StreamLiveMintData")
-        // Record only through the Pay tray. The wire method retains the base open-accounts guard.
-        reply("ocp.transaction.v1.Transaction/SubmitIntentPayment") {
-            throw ScriptedRefusal("payment submission is unavailable in the record fixture")
+        // A public payment's SubmitIntent stream; the conversation is in payment/PaymentConversation.
+        reply(SUBMIT_INTENT_PAYMENT, admit = { ledger.admit(request, state.owner) }) {
+            serverParameters(checkNotNull(ledger.admitted))
         }
     }
 
@@ -208,7 +221,7 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
         val vm = PublicKey.deriveVirtualMachineAccount(Mint.usdf, authority, 21u).publicKey
         val omnibus = PublicKey.deriveVmOmnibusAddress(vm).publicKey
         val mint = Currency.Mint.newBuilder().setAddress(Mint.usdf.accountId())
-            .setDecimals(6).setName("USDF").setSymbol("USDF")
+            .setDecimals(USDF_DECIMALS).setName("USDF").setSymbol("USDF")
             .setVmMetadata(Currency.VmMetadata.newBuilder().setAuthority(authority.accountId())
                 .setVm(vm.accountId()).setOmnibus(omnibus.accountId()).setLockDurationInDays(21))
         return Currency.GetMintsResponse.newBuilder().putMetadataByAddress(Mint.usdf.base58(), mint.build())
@@ -217,4 +230,8 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
 
     private fun PublicKey.accountId() = SolanaAccountId.newBuilder().setValue(ByteString.copyFrom(bytes.toByteArray())).build()
     private fun String.asBytes() = ByteString.copyFrom(hexBytes())
+
+    private companion object {
+        const val USDF_DECIMALS = 6
+    }
 }

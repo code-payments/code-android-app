@@ -1,0 +1,140 @@
+package com.flipcash.app.e2e.payment
+
+import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService as Transaction
+import com.flipcash.app.e2e.ScriptedRefusal
+import com.flipcash.app.e2e.ScriptedReply
+import com.flipcash.app.e2e.ScriptedResponder
+import io.grpc.stub.StreamObserver
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Under Android's 15-second idle limit on the submission stream. */
+private const val HOLD_TIMEOUT_MS = 12_000L
+
+private val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+    Thread(runnable, "scripted-payment").apply { isDaemon = true }
+}
+
+/** True for a `SubmitActions` that opens a public payment. Never throws. */
+internal fun isPublicPayment(request: ByteArray): Boolean = runCatching {
+    val parsed = Transaction.SubmitIntentRequest.parseFrom(request)
+    parsed.requestCase == Transaction.SubmitIntentRequest.RequestCase.SUBMIT_ACTIONS &&
+        parsed.submitActions.metadata.typeCase == Transaction.Metadata.TypeCase.SEND_PUBLIC_PAYMENT
+}.getOrDefault(false)
+
+/**
+ * One payment's `SubmitIntent` stream: `SubmitActions` (rules 1 to 9, counted and admitted by
+ * the responder under [SUBMIT_INTENT_PAYMENT]), `ServerParameters`, `SubmitSignatures` (rule
+ * 10), the Paying hold, then `Success`. [finish] writes the stream's one log line and its last
+ * answer, so every path ends in exactly one of `ok` or `violation`.
+ *
+ * Nothing here answers `Success` except [settle], and [settle] runs only from the hold's release:
+ * [releasePayment] in a UI test, or [PaymentLedger.releaseAfterMs] in a manual launch. A hold
+ * nobody releases times out to a refusal.
+ */
+internal class PaymentConversation(
+    private val responder: ScriptedResponder,
+    private val out: StreamObserver<ByteArray>,
+    private val finish: (ScriptedReply) -> Unit,
+) : StreamObserver<ByteArray> {
+    private val done = AtomicBoolean(false)
+    private var pending: PendingPayment? = null
+    private var signed = false
+
+    @Volatile
+    private var timer: ScheduledFuture<*>? = null
+
+    @Synchronized
+    override fun onNext(value: ByteArray) {
+        if (done.get()) return
+        val payment = pending ?: return open(value)
+        if (signed) return end(ScriptedReply.Refused("payment sent a message after its signatures"))
+        signed = true
+        try {
+            payment.verifySignatures(value)
+        } catch (refusal: ScriptedRefusal) {
+            return end(ScriptedReply.Refused(refusal.reason))
+        } catch (_: Exception) {
+            return end(ScriptedReply.Refused("rule 10: signatures do not decode"))
+        }
+        hold(payment)
+    }
+
+    @Synchronized
+    override fun onError(t: Throwable) = closed()
+
+    @Synchronized
+    override fun onCompleted() = closed()
+
+    private fun closed() {
+        if (pending != null) end(ScriptedReply.Refused("payment stream closed before Success"))
+    }
+
+    private fun open(value: ByteArray) {
+        val reply = responder.respond(SUBMIT_INTENT_PAYMENT, value)
+        if (reply !is ScriptedReply.Response) return end(reply)
+        val payment = responder.withState { ledger().admitted.also { ledger().admitted = null } }
+            ?: return end(ScriptedReply.Refused("payment was admitted without a record"))
+        pending = payment
+        try {
+            out.onNext(reply.bytes)
+        } catch (_: Exception) {
+            end(ScriptedReply.Refused("server parameters were not delivered"))
+        }
+    }
+
+    private fun hold(payment: PendingPayment) {
+        var releasedEarly = false
+        val dwell = responder.withState {
+            releasedEarly = ledger().hold { settle(payment) }
+            ledger().releaseAfterMs
+        }
+        if (releasedEarly) return settle(payment)
+        timer = if (dwell != null) {
+            scheduler.schedule({ settle(payment) }, dwell.coerceAtMost(HOLD_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+        } else {
+            scheduler.schedule({ end(ScriptedReply.Refused("Paying hold was not released")) }, HOLD_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun settle(payment: PendingPayment) {
+        if (!done.compareAndSet(false, true)) return
+        timer?.cancel(false)
+        val paid = responder.withState {
+            val ledger = ledger()
+            ledger.takeHold()
+            val ok = balance >= payment.quarks && ledger.settle(payment.intentId, user)
+            if (ok) balance -= payment.quarks
+            ok
+        }
+        answer(if (paid) ScriptedReply.Response(SUCCESS) else ScriptedReply.Refused("rule 3: intent was paid while held"))
+    }
+
+    private fun end(reply: ScriptedReply) {
+        if (!done.compareAndSet(false, true)) return
+        timer?.cancel(false)
+        responder.withState { (featureState as? PaymentLedger)?.takeHold() }
+        answer(reply)
+    }
+
+    // A closed client stream makes the last answer throw; the log line is already written.
+    private fun answer(reply: ScriptedReply) {
+        try {
+            finish(reply)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun com.flipcash.app.e2e.ScriptedState.ledger() = featureState as PaymentLedger
+
+    private companion object {
+        val SUCCESS: ByteArray = Transaction.SubmitIntentResponse.newBuilder()
+            .setSuccess(
+                Transaction.SubmitIntentResponse.Success.newBuilder()
+                    .setCode(Transaction.SubmitIntentResponse.Success.Code.OK),
+            )
+            .build().toByteArray()
+    }
+}

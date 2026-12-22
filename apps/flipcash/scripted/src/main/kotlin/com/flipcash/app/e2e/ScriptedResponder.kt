@@ -1,6 +1,7 @@
 package com.flipcash.app.e2e
 
 import com.codeinc.flipcash.gen.common.v1.Common
+import com.google.protobuf.ByteString
 import io.grpc.Status
 import kotlinx.serialization.json.JsonObject
 
@@ -55,6 +56,9 @@ class ScriptedState internal constructor(scenario: ScriptedScenario) {
     val profiles = mutableMapOf(user to scenario.account.displayName)
     var balance = scenario.balance.usdfQuarks
     internal var featureState: Any? = null
+
+    /** The login's owner public key, in memory only. The payment rules check the payer against it. */
+    internal var owner: ByteString? = null
 }
 
 class ScriptedCalls internal constructor(val state: ScriptedState, val seed: JsonObject) {
@@ -131,7 +135,7 @@ internal class ScriptedResponder(
     }
 
     @Synchronized
-    internal fun withState(block: ScriptedState.() -> Unit) = state.block()
+    internal fun <T> withState(block: ScriptedState.() -> T): T = state.block()
 
     /** Admission, counting and building a reply share the same session lock, across all channels. */
     @Synchronized
