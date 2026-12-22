@@ -36,6 +36,7 @@ import com.getcode.opencode.model.core.bytes
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -50,11 +51,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -150,7 +153,7 @@ class ChatTranscriptRequestsTest {
 
     @Test
     fun `a stored request draws filled in the transcript's first page`() = runTest(mainCoroutineRule.dispatcher) {
-        coEvery { store.inChat(chatId) } coAnswers {
+        coEvery { store.inChat(chatId, any()) } coAnswers {
             delay(100)
             listOf(closed)
         }
@@ -174,7 +177,7 @@ class ChatTranscriptRequestsTest {
 
     @Test
     fun `a group opened from a notification draws its stored card on the first frame`() = runTest(mainCoroutineRule.dispatcher) {
-        coEvery { store.inChat(chatId) } coAnswers {
+        coEvery { store.inChat(chatId, any()) } coAnswers {
             delay(100)
             listOf(closed)
         }
@@ -211,12 +214,16 @@ class ChatTranscriptRequestsTest {
 
     @Test
     fun `a direct chat's transcript doesn't wait for stored requests`() = runTest(mainCoroutineRule.dispatcher) {
-        coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { awaitCancellation() }
         val vm = viewModel()
         // Opened from the feed: the chat id is known first, its type after a local lookup.
         vm.dispatchEvent(ChatViewModel.Event.ChatFound(chatId))
         val started = currentTime
         val page = async { vm.messages.first() }
+        runCurrent()
+        coVerify { store.inChat(chatId, any()) }
+        assertFalse(page.isCompleted)
+
         vm.dispatchEvent(ChatViewModel.Event.OnTipDmDetected)
 
         page.await()
@@ -225,7 +232,7 @@ class ChatTranscriptRequestsTest {
 
     @Test
     fun `a contact DM in the feed doesn't wait for stored requests while its lookup runs`() = runTest(mainCoroutineRule.dispatcher) {
-        coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { awaitCancellation() }
         val row = mockk<ChatMetadata>(relaxed = true) {
             every { this@mockk.chatId } returns this@ChatTranscriptRequestsTest.chatId
             every { type } returns ChatType.CONTACT_DM
@@ -248,6 +255,7 @@ class ChatTranscriptRequestsTest {
 
         vm.messages.first()
 
+        coVerify(exactly = 0) { store.inChat(chatId, any()) }
         assertEquals(ChatType.UNKNOWN, vm.stateFlow.value.chatType)
         assertEquals(0, currentTime - started)
     }
