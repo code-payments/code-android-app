@@ -152,18 +152,19 @@ internal fun RowScope.SendCashButton(
             .semantics { if (isTyping) contentDescription = sendCash }
             .addIf(!canType) { Modifier.weight(1f) }
             .testTag(SendCashButtonTag)
-            // Match the chat input's single-line height (~54dp; driven by its trailing send-icon
-            // stack). Equal min width keeps the collapsed "$" state a square with even padding
-            // instead of a short rectangle; the expanded "Send $" content grows past it.
+            // The composer gives the symbol a fixed square. Only the full-width button needs
+            // padding, which would otherwise clip the scaled glyph inside that square.
             .defaultMinSize(minWidth = ChatInputDefaults.OutsideSize, minHeight = ChatInputDefaults.OutsideSize)
             .graphicsLayer { alpha = if (enabled) 1f else PendingAccessoryAlpha }
             .clip(shape)
             .background(backgroundColor, shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(
-                horizontal = CodeTheme.dimens.staticGrid.x3,
-                vertical = CodeTheme.dimens.staticGrid.x2,
-            ),
+            .addIf(!canType) {
+                Modifier.padding(
+                    horizontal = CodeTheme.dimens.staticGrid.x3,
+                    vertical = CodeTheme.dimens.staticGrid.x2,
+                )
+            },
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
