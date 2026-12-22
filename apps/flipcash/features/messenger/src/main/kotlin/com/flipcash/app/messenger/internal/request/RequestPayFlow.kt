@@ -1283,7 +1283,7 @@ internal class RequestPayFlow(
         if (safe != null && viewer != null) {
             clearLandedTopUp()
             try {
-                showRefetched(payments.prepare(pending.request.id, viewer).getOrNull())
+                showRefetched(payments.prepare(pending.request.id, viewer).getOrNull(), close = ::resetSheet)
             } finally {
                 // A terminal answer already dismissed the tray. Cancellation must also release it.
                 _state.update {
@@ -1321,15 +1321,15 @@ internal class RequestPayFlow(
      * What a refetch after a failed payment found: true while there may still be a share to pay
      * (the refetch failed, or found one), false once the sheet closed with the outcome shown.
      */
-    private fun showRefetched(found: ShareToPay?): Boolean {
+    private fun showRefetched(found: ShareToPay?, close: () -> Unit = ::dismiss): Boolean {
         when (found) {
             is ShareToPay.Closed -> {
-                resetSheet()
+                close()
                 presentClosed()
             }
-            is ShareToPay.NothingToPay -> resetSheet()
+            is ShareToPay.NothingToPay -> close()
             is ShareToPay.Unavailable -> {
-                resetSheet()
+                close()
                 onUnavailable()
             }
             is ShareToPay.Ready -> {
