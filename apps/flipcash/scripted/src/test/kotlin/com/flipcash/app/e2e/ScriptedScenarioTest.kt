@@ -586,6 +586,42 @@ class ScriptedScenarioTest {
         assertTrue(File(dir, ScriptedSessionGuard.MARKER).exists())
     }
 
+    private fun writeCredentialsSentinel(dir: File) =
+        File(dir, "files/datastore/credentials.preferences_pb").apply {
+            parentFile.mkdirs()
+            writeText("sentinel")
+        }
+
+    @Test
+    fun `the next armed launch wipes scripted credentials and keeps the marker`() {
+        val dir = scriptedDir()
+        val credentials = writeCredentialsSentinel(dir)
+        assertEquals(ScriptedSessionGuard.Outcome.Reset, ScriptedSessionGuard.apply(dir, armed = true))
+        assertFalse(credentials.exists())
+        assertEquals(ScriptedSessionGuard.MARKER_CONTENT, File(dir, ScriptedSessionGuard.MARKER).readText())
+    }
+
+    @Test
+    fun `the next plain launch wipes scripted credentials and removes the marker`() {
+        val dir = scriptedDir()
+        val credentials = writeCredentialsSentinel(dir)
+        assertEquals(ScriptedSessionGuard.Outcome.Cleared, ScriptedSessionGuard.apply(dir, armed = false))
+        assertFalse(credentials.exists())
+        assertFalse(File(dir, ScriptedSessionGuard.MARKER).exists())
+    }
+
+    @Test
+    fun `neither launch wipes credentials without a scripted marker`() {
+        val dir = dataDir()
+        val credentials = writeCredentialsSentinel(dir)
+        assertEquals(ScriptedSessionGuard.Outcome.Untouched, ScriptedSessionGuard.apply(dir, armed = false))
+        assertEquals("sentinel", credentials.readText())
+        assertFalse(File(dir, ScriptedSessionGuard.MARKER).exists())
+        assertFailsWith<ScriptedViolation> { ScriptedSessionGuard.apply(dir, armed = true) }
+        assertEquals("sentinel", credentials.readText())
+        assertFalse(File(dir, ScriptedSessionGuard.MARKER).exists())
+    }
+
     @Test
     fun `a marker that is not exactly the scripted one wipes nothing and refuses the launch`() {
         listOf("", "scripted", "scripted\nextra\n", "real-user\n").forEach { content ->
