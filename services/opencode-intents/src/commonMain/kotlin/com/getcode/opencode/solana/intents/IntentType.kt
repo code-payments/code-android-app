@@ -2,8 +2,6 @@ package com.getcode.opencode.solana.intents
 
 import com.getcode.opencode.solana.intents.actions.ActionType
 import com.getcode.opencode.model.transactions.TransactionMetadata
-import com.getcode.opencode.solana.Message
-import com.getcode.opencode.solana.SolanaTransaction
 import com.getcode.solana.keys.Hash
 import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.Signature
@@ -35,16 +33,6 @@ abstract class IntentType {
         return actions.flatMap { it.compactMessages() }
             .flatMap { it.toList() }
             .take(32).let { Hash(it) }
-    }
-
-    fun transaction(): SolanaTransaction {
-        val message = actions.flatMap { it.transactions() }.map { it.message }
-            .let {
-                Message.newInstance(it.map { it.encode().toList() }.flatten())
-            }!!
-        val sigs = actions.flatMap { it.signatures() }
-
-        return SolanaTransaction(message, sigs)
     }
 
     val signatures: List<Signature>
