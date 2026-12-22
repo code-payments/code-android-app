@@ -60,7 +60,6 @@ import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.util.resources.ResourceHelper
 import com.getcode.view.LoadingSuccessState
-import com.getcode.view.PaymentSuccessHoldDuration
 import com.getcode.view.holdPaymentSuccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -83,7 +82,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -714,7 +712,6 @@ internal class RequestPayFlow(
                 // Outside the caller's lock, so the hold doesn't keep another screen's Pay waiting.
                 scope.launch {
                     holdPaymentSuccess(
-                        hold = if (_state.value.tray) TRAY_PAID_HOLD else PaymentSuccessHoldDuration,
                         show = {
                             _state.update { it.copy(progress = LoadingSuccessState(success = true), finishing = false) }
                         },
@@ -1599,9 +1596,6 @@ private val Throwable.isRefusal: Boolean
 
 /** How many more times a payment that failed after a top-up landed is sent before the sheet asks for a swipe. */
 internal const val PAY_RETRIES_AFTER_TOP_UP = 3
-
-/** How long the tray's Paid page holds before it closes into the ticket (R19); iOS holds 500 ms. */
-internal val TRAY_PAID_HOLD = 500.milliseconds
 
 /**
  * Whether a payment that failed after a top-up is worth sending again unasked. Not one the server

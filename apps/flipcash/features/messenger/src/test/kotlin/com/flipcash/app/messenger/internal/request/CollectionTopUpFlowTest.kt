@@ -49,6 +49,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
@@ -205,9 +206,10 @@ class CollectionTopUpFlowTest {
     private fun flow(
         topUp: CollectionTopUp = CollectionTopUp(rail, store, tokenCoordinator, CollectionTopUpLocks()),
         fundingInputs: (Fiat, Token) -> CollectionFundingInputs? = { _, _ -> null },
+        dispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
         composeDraft: (String) -> Unit = {},
     ): RequestPayFlow {
-        val scope = CoroutineScope(Dispatchers.Unconfined).also(scopes::add)
+        val scope = CoroutineScope(dispatcher).also(scopes::add)
         return RequestPayFlow(
             scope = scope,
             payments = payments,
@@ -2302,17 +2304,22 @@ class CollectionTopUpFlowTest {
     }
 
     @Test
-    fun `the tray holds its Paid page for 500 ms, not the second the sheets hold`() {
+    fun `the tray holds its Paid page for one second before closing`() {
         useCase("s3-sufficient-dollars")
-        val f = openTray()
+        val dispatcher = mainCoroutineRule.dispatcher
+        val f = openTray(flow(dispatcher = dispatcher))
 
         f.confirm()
-        assertTrue(f.state.value.progress.success, "paid")
-        assertTrue(f.state.value.open)
+        assertTrue(f.state.value.progress.success)
 
-        val deadline = System.nanoTime() + 900_000_000L
-        while (f.state.value.open && System.nanoTime() < deadline) Thread.sleep(25)
-        assertFalse(f.state.value.open, "the tray closed within 900 ms of Paid")
+        dispatcher.scheduler.advanceTimeBy(999)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(f.state.value.open, "the tray is still open at 999 ms")
+        assertTrue(f.state.value.progress.success)
+
+        dispatcher.scheduler.advanceTimeBy(1)
+        dispatcher.scheduler.runCurrent()
+        assertFalse(f.state.value.open, "the tray closes at 1 second")
     }
 
     @Test
