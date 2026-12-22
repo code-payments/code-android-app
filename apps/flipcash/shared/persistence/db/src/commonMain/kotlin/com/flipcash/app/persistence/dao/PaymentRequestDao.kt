@@ -48,6 +48,11 @@ interface PaymentRequestDao {
         request = entity.request,
     )
 
+    // A delayed payer read can only fill its own version, never replace a newer summary or
+    // recreate a request removed on logout or leaving a chat.
+    @Query("UPDATE payment_requests SET request = :bytes WHERE id_hex = :id AND version = :version AND status = :status")
+    suspend fun cachePayers(id: String, version: Long, status: String, bytes: ByteArray)
+
     @Query("SELECT * FROM payment_requests WHERE id_hex = :idHex")
     suspend fun find(idHex: String): PaymentRequestEntity?
 

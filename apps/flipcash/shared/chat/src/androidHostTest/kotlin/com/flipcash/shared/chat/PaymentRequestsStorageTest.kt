@@ -8,6 +8,10 @@ import com.flipcash.app.persistence.sources.PaymentRequestDataSource
 import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.controllers.PaymentRequestController
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.paymentrequest.CollectionAmount
+import com.flipcash.services.models.paymentrequest.Payer
+import com.flipcash.services.models.paymentrequest.PayerSummary
+import com.flipcash.services.models.paymentrequest.PaymentCollection
 import com.flipcash.services.models.paymentrequest.PaidShare
 import com.flipcash.services.models.paymentrequest.PayerPage
 import com.flipcash.services.models.paymentrequest.PayerSection
@@ -147,6 +151,69 @@ class PaymentRequestsStorageTest {
         requests(page(request(version = 4))).loadChat(chatId).getOrThrow()
 
         assertEquals(5, store.find(id)!!.version)
+    }
+
+    private val payer = Payer(alice, 0, 10_000_000, Payer.Status.Paid(PaidShare(Instant.fromEpochSeconds(500), PaidShare.How.Payment)))
+
+    private fun collection(version: Long) = request(version).copy(
+        kind = PaymentRequest.Kind.GroupCollection(
+            chatId,
+            PaymentCollection(sealed, CurrencyCode.USD, null, CollectionAmount.Fixed(Fiat(quarks = 10_000_000, currencyCode = CurrencyCode.USD))),
+        ),
+        payerSummary = PayerSummary(1, 1, 0, payer.amountPaidQuarks),
+    )
+
+    @Test
+    fun `a restarted ticket has its paid rows on the first stored emission and loses them on logout`() = runBlocking {
+        val (live, controller) = payersAt(6)
+        coEvery { controller.getPayers(id, PayerSection.PAID, any()) } returns
+            Result.success(PayerPage(listOf(payer), null, false, 6))
+        live.ingest(listOf(collection(6)))
+        live.loadPayers(id).getOrThrow()
+        live.clear()
+
+        val restarted = requests(page())
+        restarted.hydrate(chatId)
+        assertEquals(6, restarted.state.value.getValue(id).version)
+        assertEquals(listOf(payer), restarted.payers.value[id]?.payers)
+        restarted.clearStored()
+        restarted.clear()
+        restarted.hydrate(chatId)
+        assertTrue(restarted.payers.value.isEmpty())
+    }
+
+    @Test
+    fun `hydrating by id restores stream arrivals without replacing fresh rows`() = runBlocking {
+        val (live, controller) = payersAt(6)
+        live.ingest(listOf(collection(6).copy(payerSummary = PayerSummary(0, 0, 0, 0))))
+        live.loadPayers(id).getOrThrow()
+        live.onUpdates(listOf(PaymentRequestUpdate(id, PaymentRequestUpdate.Kind.Updates(7, listOf(
+            PaymentRequestUpdate.Change.PayerChanged(payer),
+            PaymentRequestUpdate.Change.PayerSummaryChanged(collection(7).payerSummary!!),
+        )))))
+        val restarted = requests(page())
+        assertEquals(7, restarted.request(id).first()?.version)
+        assertEquals(listOf(payer), restarted.payers.value[id]?.payers)
+        val fresh = PaymentRequests(controller, crypto, store, InlineDispatchers)
+        val newer = payer.copy(userId = List(16) { 8 })
+        coEvery { controller.getPayers(id, PayerSection.PAID, any()) } returns
+            Result.success(PayerPage(listOf(newer), null, false, 8))
+        fresh.loadPayers(id).getOrThrow()
+        fresh.hydrate(chatId)
+        assertEquals(listOf(newer), fresh.payers.value[id]?.payers)
+    }
+
+    @Test
+    fun `a late payer write cannot downgrade a newer summary or recreate a cleared row`() = runBlocking {
+        store.merge(listOf(collection(7)))
+        store.cachePayers(collection(6), listOf(payer))
+        val restarted = requests(page())
+        restarted.hydrate(chatId)
+        assertEquals(7, restarted.state.value.getValue(id).version)
+        assertTrue(restarted.payers.value.isEmpty())
+        store.clear()
+        store.cachePayers(collection(7), listOf(payer))
+        assertEquals(null, store.find(id))
     }
 
     private fun payersAt(vararg versions: Long): Pair<PaymentRequests, PaymentRequestController> {

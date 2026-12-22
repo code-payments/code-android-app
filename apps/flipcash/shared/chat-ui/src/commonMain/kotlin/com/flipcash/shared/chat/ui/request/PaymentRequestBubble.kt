@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import com.flipcash.app.core.ui.shimmer
+import com.flipcash.shared.chat.ui.ChatStyle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -92,26 +96,34 @@ fun PaymentRequestTicketBubble(
     modifier: Modifier = Modifier,
 ) {
     val request = state.ticketRequest() ?: return
+    val count = request.payerSummary?.paidCount
+    val paid = cards.payers[id]?.takeIf { it.version >= request.version }
     val needsDate = !request.isOpen(cards.now) && cards.viewerId != request.creator &&
         (request.payerSummary?.paidCount ?: 0) > 0
     if (!request.isDm || needsDate) {
         // Keyed on the whole map, as iOS re-maps on any change: a read that failed is asked for
         // again the next time any ticket's payers land. The view model drops repeats while one runs.
-        val needed = cards.payers[id] == null
-        LaunchedEffect(id, needed, cards.payers) { if (needed) cards.onPayersNeeded(id) }
+        val needed = paid == null || paid.fromCache
+        LaunchedEffect(id, request.version, needed, cards.payers) { if (needed) cards.onPayersNeeded(id) }
     }
-    val paid = cards.payers[id]
     val ticket = request.ticket(
         viewer = cards.viewerId,
         requesterFirstName = cards.requesterName(request.creator) ?: stringResource(Res.string.title_unnamedUser),
         title = (state as? RequestCardState.Ready)?.title,
         paidPayers = paid?.payers.orEmpty().filter { it.isPaid },
-        viewerPayer = viewerPayerOf(paid, cards.viewerId),
+        viewerPayer = paid?.let { list ->
+            viewerPayerOf(list, cards.viewerId)?.takeIf { it.isPaid || (count ?: 0) <= list.payers.size }
+        },
         now = cards.now,
     ) ?: return
+    // Until we know who paid, measure a paid foot but expose no partial ticket or Pay action.
+    val pending = !request.isDm && paid == null && (count ?: 0) > 0
     PaymentRequestTicketCard(
         ticket = ticket,
-        modifier = modifier,
+        modifier = if (pending) {
+            modifier.shimmer(RoundedCornerShape(ChatStyle.cardRadius)).alpha(0f)
+        } else modifier,
+        waitingForPayers = pending,
         sealedTitle = (state as? RequestCardState.AwaitingSeal)?.placeholderTitle,
         profileOf = cards.profileOf,
         onPay = if (interactive) ({ (cards.onPay ?: cards.onOpen)(id) }) else null,

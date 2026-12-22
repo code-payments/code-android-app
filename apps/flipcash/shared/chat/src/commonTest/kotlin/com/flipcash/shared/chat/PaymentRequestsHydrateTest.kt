@@ -107,7 +107,7 @@ class PaymentRequestsHydrateTest {
     @Test
     fun `a reader that starts while another reads the store gets the stored requests first`() = runTest {
         val read = CompletableDeferred<List<PaymentRequest>>()
-        coEvery { store.inChat(chatId) } coAnswers { read.await() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { read.await() }
         val requests = requests()
 
         val deck = async { requests.inChat(chatId).first() }
@@ -117,13 +117,13 @@ class PaymentRequestsHydrateTest {
 
         assertEquals(listOf(stored), deck.await())
         assertEquals(listOf(stored), transcript.await())
-        coVerify(exactly = 1) { store.inChat(chatId) }
+        coVerify(exactly = 1) { store.inChat(chatId, any()) }
     }
 
     @Test
     fun `the transcript starting while the poll reads the store gets the stored requests first`() = runTest {
         val read = CompletableDeferred<List<PaymentRequest>>()
-        coEvery { store.inChat(chatId) } coAnswers { read.await() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { read.await() }
         val requests = requests()
 
         val poll = launch { requests.loadChat(chatId) }
@@ -138,7 +138,7 @@ class PaymentRequestsHydrateTest {
     @Test
     fun `a reader waiting on the stored read doesn't wait for the first caller's thread to come back`() = runTest {
         val read = CompletableDeferred<List<PaymentRequest>>()
-        coEvery { store.inChat(chatId) } coAnswers { read.await() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { read.await() }
         val requests = requests()
         // The first caller's dispatcher never runs again once it suspends, like a main thread busy
         // with the chat's first frames.
@@ -157,7 +157,7 @@ class PaymentRequestsHydrateTest {
 
     @Test
     fun `a store that never answers holds the first emission for 250 ms and no longer`() = runTest {
-        coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { awaitCancellation() }
         val requests = requests()
 
         val started = currentTime
@@ -168,7 +168,7 @@ class PaymentRequestsHydrateTest {
     @Test
     fun `opening stored text that never answers holds the first emission for 250 ms and no longer`() = runTest {
         val unopened = request(text = sealed)
-        coEvery { store.inChat(chatId) } returns listOf(unopened)
+        coEvery { store.inChat(chatId, any()) } returns listOf(unopened)
         decryptNeverAnswers()
         val requests = requests()
 
@@ -181,7 +181,7 @@ class PaymentRequestsHydrateTest {
     fun `stored text that never opens doesn't hold back a readable request`() = runTest {
         val unopened = request(text = sealed)
         val readable = request(id = List(16) { 4 })
-        coEvery { store.inChat(chatId) } returns listOf(unopened, readable)
+        coEvery { store.inChat(chatId, any()) } returns listOf(unopened, readable)
         decryptNeverAnswers()
         val requests = requests()
 
@@ -197,7 +197,7 @@ class PaymentRequestsHydrateTest {
     @Test
     fun `stored text this device holds the key for is open in the first emission`() = runTest {
         val text = PaymentRequestText.Plain("Dinner", "Tacos")
-        coEvery { store.inChat(chatId) } returns listOf(request(text = sealed))
+        coEvery { store.inChat(chatId, any()) } returns listOf(request(text = sealed))
         coEvery { crypto.openPaymentRequestText(chatId, any(), sealed, true) } returns Result.success(text)
         val requests = requests()
 
@@ -218,7 +218,7 @@ class PaymentRequestsHydrateTest {
         // The store decodes its rows inside inChat, so where inChat runs is where they decode.
         var readOn: ContinuationInterceptor? = null
         var openedOn: ContinuationInterceptor? = null
-        coEvery { store.inChat(chatId) } coAnswers {
+        coEvery { store.inChat(chatId, any()) } coAnswers {
             readOn = currentCoroutineContext()[ContinuationInterceptor]
             listOf(request(text = sealed))
         }
@@ -237,7 +237,7 @@ class PaymentRequestsHydrateTest {
     @Test
     fun `stored requests that land after the wait still reach the reader`() = runTest {
         val read = CompletableDeferred<List<PaymentRequest>>()
-        coEvery { store.inChat(chatId) } coAnswers { read.await() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { read.await() }
         val requests = requests()
         val emissions = mutableListOf<List<PaymentRequest>>()
 
@@ -254,7 +254,7 @@ class PaymentRequestsHydrateTest {
     @Test
     fun `a reader that leaves mid-read leaves the stored requests for the next one to load`() = runTest {
         var reads = 0
-        coEvery { store.inChat(chatId) } coAnswers { if (reads++ == 0) awaitCancellation() else listOf(stored) }
+        coEvery { store.inChat(chatId, any()) } coAnswers { if (reads++ == 0) awaitCancellation() else listOf(stored) }
         val requests = requests()
 
         val left = launch { requests.inChat(chatId).collect {} }
@@ -267,7 +267,7 @@ class PaymentRequestsHydrateTest {
 
     @Test
     fun `the poll goes to the network when the store never answers`() = runTest {
-        coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { awaitCancellation() }
         val fetched = request(version = 2)
         val requests = requests(fetched = listOf(fetched))
 
@@ -277,7 +277,7 @@ class PaymentRequestsHydrateTest {
 
     @Test
     fun `the poll fetches at once and merges the fetch after the store's wait`() = runTest {
-        coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { awaitCancellation() }
         val requests = requests()
         val fetchedAt = mutableListOf<Long>()
         coEvery { controller.getChatPaymentRequests(any(), any(), any()) } coAnswers {
@@ -292,7 +292,7 @@ class PaymentRequestsHydrateTest {
 
     @Test
     fun `a fetch that returns before the stored read still merges after it`() = runTest {
-        coEvery { store.inChat(chatId) } coAnswers {
+        coEvery { store.inChat(chatId, any()) } coAnswers {
             delay(100)
             listOf(stored)
         }
@@ -306,19 +306,19 @@ class PaymentRequestsHydrateTest {
 
     @Test
     fun `a chat the list already read opens with its requests at once`() = runTest {
-        coEvery { store.inChat(chatId) } returns listOf(stored)
+        coEvery { store.inChat(chatId, any()) } returns listOf(stored)
         val requests = requests()
         requests.hydrate(chatId)
 
         val started = currentTime
         assertEquals(listOf(stored), requests.inChat(chatId).first())
         assertEquals(0, currentTime - started)
-        coVerify(exactly = 1) { store.inChat(chatId) }
+        coVerify(exactly = 1) { store.inChat(chatId, any()) }
     }
 
     @Test
     fun `an open doesn't wait past the cap for a list read that never answers`() = runTest {
-        coEvery { store.inChat(chatId) } coAnswers { awaitCancellation() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { awaitCancellation() }
         val requests = requests()
         backgroundScope.launch { requests.hydrate(chatId) }
         runCurrent()
@@ -349,7 +349,7 @@ class PaymentRequestsHydrateTest {
     // A DM request has no ends_at, so the OPEN listing never returns it: it is refetched by id.
     @Test
     fun `an open DM request held for the chat is refetched by id, and a failed refetch leaves it held`() = runTest {
-        coEvery { store.inChat(chatId) } returns emptyList()
+        coEvery { store.inChat(chatId, any()) } returns emptyList()
         val refreshed = List<Byte>(16) { 5 }
         val failing = List<Byte>(16) { 6 }
         val closed = List<Byte>(16) { 7 }
@@ -382,7 +382,7 @@ class PaymentRequestsHydrateTest {
     // stay stuck loading until the user leaves and re-enters the conversation.
     @Test
     fun `a DM request whose first read failed transiently is retried on poll and cleared on forget`() = runTest {
-        coEvery { store.inChat(chatId) } returns emptyList()
+        coEvery { store.inChat(chatId, any()) } returns emptyList()
         val transientId = List<Byte>(16) { 10 }
         val forgottenId = List<Byte>(16) { 11 }
         val loaded = dmRequest(transientId)

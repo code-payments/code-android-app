@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -151,6 +152,7 @@ fun PaymentRequestTicketCard(
     onPay: (() -> Unit)? = null,
     bylineReveal: Float = 1f,
     head: PaymentRequestTicketHead = PaymentRequestTicketHead.None,
+    waitingForPayers: Boolean = false,
 ) {
     val density = LocalDensity.current
     var perforationY by remember { mutableFloatStateOf(0f) }
@@ -161,7 +163,7 @@ fun PaymentRequestTicketCard(
             cornerRadius = ChatStyle.cardRadius,
         )
     }
-    val spoken = ticket.spokenText()
+    val spoken = ticket.spokenText(includeFoot = !waitingForPayers)
     val pay = ticket.action as? PaymentRequestTicket.Action.Pay
 
     Column(
@@ -197,6 +199,7 @@ fun PaymentRequestTicketCard(
             profileOf = profileOf,
             onPay = onPay,
             modifier = Modifier.padding(PaymentRequestTicketDefaults.Padding),
+            waitingForPayers = waitingForPayers,
         )
     }
 }
@@ -315,13 +318,15 @@ private fun TicketFoot(
     profileOf: (ID) -> UserProfile?,
     onPay: (() -> Unit)?,
     modifier: Modifier,
+    waitingForPayers: Boolean,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
+            modifier = Modifier.fillMaxWidth().heightIn(min = if (waitingForPayers) PaymentRequestTicketDefaults.FaceSize else 0.dp)
+                .clearAndSetSemantics {},
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -387,7 +392,16 @@ private fun TicketFoot(
                     maxLines = 1,
                 )
             }
-            PaymentRequestTicket.Action.None -> Unit
+            PaymentRequestTicket.Action.None -> {
+                if (waitingForPayers) {
+                    Text(
+                        text = ticket.headline.text(),
+                        style = CodeTheme.typography.textMedium,
+                        maxLines = 1,
+                        modifier = Modifier.heightIn(min = 18.dp).clearAndSetSemantics {},
+                    )
+                }
+            }
         }
     }
 }

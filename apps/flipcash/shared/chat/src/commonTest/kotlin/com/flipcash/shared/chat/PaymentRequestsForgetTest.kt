@@ -72,7 +72,7 @@ class PaymentRequestsForgetTest {
     @Test
     fun `a stored read that lands after the chat is left doesn't bring its requests back`() = runTest {
         val read = CompletableDeferred<List<PaymentRequest>>()
-        coEvery { store.inChat(chatId) } coAnswers { read.await() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { read.await() }
         val requests = requests()
         reading(requests)
         runCurrent()
@@ -87,7 +87,7 @@ class PaymentRequestsForgetTest {
     @Test
     fun `a single request's stored read that lands after the chat is left doesn't bring it back`() = runTest {
         val read = CompletableDeferred<PaymentRequest?>()
-        coEvery { store.find(request().id) } coAnswers { read.await() }
+        coEvery { store.find(request().id, any()) } coAnswers { read.await() }
         val requests = requests()
         backgroundScope.launch { requests.request(request().id).collect {} }
         runCurrent()
@@ -102,7 +102,7 @@ class PaymentRequestsForgetTest {
     @Test
     fun `a single request's stored read from before a leave doesn't take back what arrived after it`() = runTest {
         val read = CompletableDeferred<PaymentRequest?>()
-        coEvery { store.find(request().id) } coAnswers { read.await() }
+        coEvery { store.find(request().id, any()) } coAnswers { read.await() }
         val requests = requests()
         backgroundScope.launch { requests.request(request().id).collect {} }
         runCurrent()
@@ -119,7 +119,7 @@ class PaymentRequestsForgetTest {
     @Test
     fun `a stored read from before logout doesn't take back what the next session holds`() = runTest {
         val read = CompletableDeferred<List<PaymentRequest>>()
-        coEvery { store.inChat(chatId) } coAnswers { read.await() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { read.await() }
         val requests = requests()
         reading(requests)
         runCurrent()
@@ -136,7 +136,7 @@ class PaymentRequestsForgetTest {
     fun `a stored read from before logout doesn't un-mark the next session's load`() = runTest {
         val first = CompletableDeferred<List<PaymentRequest>>()
         var reads = 0
-        coEvery { store.inChat(chatId) } coAnswers { if (reads++ == 0) first.await() else listOf(request()) }
+        coEvery { store.inChat(chatId, any()) } coAnswers { if (reads++ == 0) first.await() else listOf(request()) }
         val requests = requests()
         reading(requests)
         runCurrent()
@@ -148,13 +148,13 @@ class PaymentRequestsForgetTest {
 
         // Loaded once in this session, so the next reader reads nothing again.
         requests.hydrate(chatId)
-        coVerify(exactly = 2) { store.inChat(chatId) }
+        coVerify(exactly = 2) { store.inChat(chatId, any()) }
     }
 
     @Test
     fun `a stored read that lands after logout doesn't bring its requests back`() = runTest {
         val read = CompletableDeferred<List<PaymentRequest>>()
-        coEvery { store.inChat(chatId) } coAnswers { read.await() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { read.await() }
         val requests = requests()
         reading(requests)
         runCurrent()
@@ -169,7 +169,7 @@ class PaymentRequestsForgetTest {
     @Test
     fun `a read cut short by leaving the chat doesn't mark it loaded`() = runTest {
         val read = CompletableDeferred<List<PaymentRequest>>()
-        coEvery { store.inChat(chatId) } coAnswers { read.await() }
+        coEvery { store.inChat(chatId, any()) } coAnswers { read.await() }
         val requests = requests()
         reading(requests)
         runCurrent()
@@ -179,13 +179,13 @@ class PaymentRequestsForgetTest {
 
         // Rejoining reads the store again instead of trusting the read the leave cut short.
         assertEquals(listOf(request()), requests.inChat(chatId).first())
-        coVerify(exactly = 2) { store.inChat(chatId) }
+        coVerify(exactly = 2) { store.inChat(chatId, any()) }
     }
 
     @Test
     fun `text opened after the chat is left doesn't bring its request back`() = runTest {
         val opened = CompletableDeferred<Result<PaymentRequestText>>()
-        coEvery { store.inChat(chatId) } returns listOf(request(text = sealed))
+        coEvery { store.inChat(chatId, any()) } returns listOf(request(text = sealed))
         coEvery { crypto.openPaymentRequestText(chatId, any(), sealed, any()) } coAnswers { opened.await() }
         val requests = requests()
         reading(requests)
@@ -202,7 +202,7 @@ class PaymentRequestsForgetTest {
     @Test
     fun `the next account's reader doesn't wait on a read the logout left hanging`() = runTest {
         var reads = 0
-        coEvery { store.inChat(chatId) } coAnswers {
+        coEvery { store.inChat(chatId, any()) } coAnswers {
             if (reads++ == 0) awaitCancellation() else listOf(request())
         }
         val requests = requests()

@@ -174,6 +174,17 @@ class PaymentRequestStorageTest {
     }
 
     @Test
+    fun `cached payers round trip with sealed metadata and no payment intent`() {
+        val req = collection(null, encrypted).copy(payerSummary = PayerSummary(1, 1, 0, 5_000_000))
+        val paid = Payer(alice, 0, 5_000_000, Payer.Status.Paid(PaidShare(Instant.fromEpochSeconds(300, 8), PaidShare.How.Payment)))
+        var rows = emptyList<Payer>()
+        val stored = decodePaymentRequest(req.encodePaymentRequest(listOf(paid))) { _, list -> rows = list }
+        assertIs<PaymentRequestText.Encrypted>(stored?.text)
+        assertEquals(listOf(paid), rows)
+        assertNull(decodePaymentRequest(byteArrayOf(0, 0x0a, 0x01)))
+    }
+
+    @Test
     fun `empty text is written unset and reads back empty`() {
         val request = request(PaymentRequestText.Plain("", ""))
 

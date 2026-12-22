@@ -201,7 +201,7 @@ fun viewerPayerOf(paid: PaymentRequests.PaidPayers?, viewer: ID?): Payer? {
     paid ?: return null
     viewer ?: return null
     return paid.payers.firstOrNull { it.userId == viewer && it.isPaid }
-        ?: Payer(userId = viewer, amountDueQuarks = 0, amountPaidQuarks = 0, status = Payer.Status.Unpaid)
+        ?: if (paid.fromCache) null else Payer(userId = viewer, amountDueQuarks = 0, amountPaidQuarks = 0, status = Payer.Status.Unpaid)
 }
 
 internal expect fun paymentDate(instant: Instant): String
@@ -240,7 +240,7 @@ fun PaymentRequestTicket.Action.Paid.text(): String {
  * From Sam · anyone in the group, 1 paid, Pay $46.60". A sealed title is never spoken.
  */
 @Composable
-fun PaymentRequestTicket.spokenText(): String {
+fun PaymentRequestTicket.spokenText(includeFoot: Boolean = true): String {
     val action = when (val action = action) {
         is PaymentRequestTicket.Action.Pay -> action.label
         is PaymentRequestTicket.Action.Paid -> action.text()
@@ -253,7 +253,7 @@ fun PaymentRequestTicket.spokenText(): String {
         headline.text(),
         title.orEmpty(),
         from.orEmpty(),
-        status.text(),
-        action,
+        if (includeFoot) status.text() else "",
+        if (includeFoot) action else "",
     ).filter { it.isNotEmpty() }.joinToString(", ")
 }

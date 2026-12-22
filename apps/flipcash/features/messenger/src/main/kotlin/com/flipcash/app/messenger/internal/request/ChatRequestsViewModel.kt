@@ -75,7 +75,7 @@ internal class ChatRequestsViewModel(
     val payers: StateFlow<Map<ID, PaymentRequests.PaidPayers>> = requests.payers
 
     /** Collections whose payers this screen has read, so a ticket reads them once per open. */
-    private val readTicketPayers = mutableSetOf<ID>()
+    private val readTicketPayers = mutableMapOf<ID, Long?>()
 
     private val _deck = MutableStateFlow<List<PaymentRequest>>(emptyList())
 
@@ -183,14 +183,16 @@ internal class ChatRequestsViewModel(
     }
 
     /**
-     * Reads [id]'s paid payers once per open, so the ticket can say who paid and whether the viewer
+     * Reads [id]'s paid payers once per requested version, so the ticket can say who paid and whether the viewer
      * may pay. A failed read forgets [id], and the ticket's next appearance tries again.
      */
     fun loadTicketPayers(id: ID) {
-        if (!readTicketPayers.add(id)) return
+        val version = requests.state.value[id]?.version
+        if (id in readTicketPayers && readTicketPayers[id] == version) return
+        readTicketPayers[id] = version
         viewModelScope.launch {
             val result = runCatching { requests.loadPayers(id).getOrThrow() }
-            if (result.isFailure) readTicketPayers.remove(id)
+            if (result.isFailure && readTicketPayers[id] == version) readTicketPayers.remove(id)
         }
     }
 

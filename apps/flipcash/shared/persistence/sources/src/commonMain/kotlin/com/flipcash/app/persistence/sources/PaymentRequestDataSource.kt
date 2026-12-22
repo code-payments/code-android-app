@@ -3,6 +3,7 @@ package com.flipcash.app.persistence.sources
 import com.flipcash.app.persistence.FlipcashDatabase
 import com.flipcash.app.persistence.entities.PaymentRequestEntity
 import com.flipcash.services.models.chat.ChatId
+import com.flipcash.services.models.paymentrequest.Payer
 import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.services.models.paymentrequest.PaymentRequestStatus
 import com.flipcash.services.models.paymentrequest.decodePaymentRequest
@@ -34,20 +35,28 @@ class PaymentRequestDataSource @Inject constructor() {
         requests.forEach { dao.mergeIfNewer(it.toEntity()) }
     }
 
-    suspend fun inChat(chatId: ChatId): List<PaymentRequest> =
+    suspend fun cachePayers(request: PaymentRequest, payers: List<Payer>) {
+        db?.paymentRequestDao()?.cachePayers(
+            request.id.hexEncodedString(), request.version, request.status.toColumn(), request.encodePaymentRequest(payers),
+        )
+    }
+
+    suspend fun inChat(
+        chatId: ChatId,
+        onPayers: (PaymentRequest, List<Payer>) -> Unit = { _, _ -> },
+    ): List<PaymentRequest> =
         db?.paymentRequestDao()?.inChat(chatId.bytes.toList().hexEncodedString())
-            ?.mapNotNull { it.toRequest() }
+            ?.mapNotNull { decodePaymentRequest(it.request, onPayers) }
             .orEmpty()
 
-    suspend fun find(id: ID): PaymentRequest? =
-        db?.paymentRequestDao()?.find(id.hexEncodedString())?.toRequest()
+    suspend fun find(
+        id: ID,
+        onPayers: (PaymentRequest, List<Payer>) -> Unit = { _, _ -> },
+    ): PaymentRequest? = db?.paymentRequestDao()?.find(id.hexEncodedString())?.let { decodePaymentRequest(it.request, onPayers) }
 
     suspend fun clear() {
         db?.paymentRequestDao()?.deleteAll()
     }
-
-    // A row whose bytes no longer parse reads as absent; the next fetch replaces it.
-    private fun PaymentRequestEntity.toRequest(): PaymentRequest? = decodePaymentRequest(request)
 
     private fun PaymentRequest.toEntity() = PaymentRequestEntity(
         idHex = id.hexEncodedString(),

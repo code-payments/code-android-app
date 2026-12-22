@@ -3,11 +3,14 @@ package com.flipcash.services.models.paymentrequest
 import com.codeinc.flipcash.gen.common.v1.Common
 import com.codeinc.flipcash.gen.paymentrequest.v1.Model as PaymentRequestModel
 import com.flipcash.services.internal.network.extensions.toByteString
+import com.flipcash.services.internal.network.extensions.toPayer
 import com.flipcash.services.internal.network.extensions.toPaymentRequest
 import com.flipcash.services.models.chat.ChatId
 import com.getcode.opencode.model.financial.Fiat
 import com.google.protobuf.ByteString
-import com.google.protobuf.InvalidProtocolBufferException
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import com.google.protobuf.Timestamp
 import kotlin.time.Instant
 
@@ -24,12 +27,40 @@ import kotlin.time.Instant
  * A request of a kind the app doesn't know is written without its kind and reads back as
  * [PaymentRequest.Kind.Unsupported], which is how it renders anyway.
  */
-fun PaymentRequest.encodePaymentRequest(): ByteArray = toMetadata().toByteArray()
+fun PaymentRequest.encodePaymentRequest(payers: List<Payer>? = null): ByteArray {
+    if (payers == null) return toMetadata().toByteArray()
+    // Zero is never a valid first protobuf tag. A tagged cache row contains length-delimited
+    // metadata followed by its paid rows at that same version. Old rows stay readable.
+    val output = ByteArrayOutputStream()
+    output.write(0)
+    toMetadata().writeDelimitedTo(output)
+    for (payer in payers) {
+        val paid = (payer.status as? Payer.Status.Paid)?.paid ?: continue
+        PaymentRequestModel.Payer.newBuilder()
+            .setUserId(Common.UserId.newBuilder().setValue(payer.userId.toByteString()))
+            .setNativeAmountDue(payer.amountDueQuarks / Fiat.MULTIPLIER)
+            .setNativeAmountPaid(payer.amountPaidQuarks / Fiat.MULTIPLIER)
+            .setPaid(paid.toProto())
+            .build().writeDelimitedTo(output)
+    }
+    return output.toByteArray()
+}
 
-/** The request [encodePaymentRequest] wrote, or null when [bytes] no longer parse. */
-fun decodePaymentRequest(bytes: ByteArray): PaymentRequest? = try {
-    PaymentRequestModel.PaymentRequestMetadata.parseFrom(bytes).toPaymentRequest()
-} catch (_: InvalidProtocolBufferException) {
+/** Decode both the original metadata-only rows and rows with a complete paid list. */
+fun decodePaymentRequest(
+    bytes: ByteArray,
+    onPayers: (PaymentRequest, List<Payer>) -> Unit = { _, _ -> },
+): PaymentRequest? = try {
+    if (bytes.firstOrNull() != 0.toByte()) {
+        PaymentRequestModel.PaymentRequestMetadata.parseFrom(bytes).toPaymentRequest()
+    } else {
+        val input = ByteArrayInputStream(bytes, 1, bytes.size - 1)
+        PaymentRequestModel.PaymentRequestMetadata.parseDelimitedFrom(input)?.toPaymentRequest()?.also { request ->
+            val payers = generateSequence { PaymentRequestModel.Payer.parseDelimitedFrom(input)?.toPayer() }.toList()
+            if (payers.size == request.payerSummary?.paidCount && payers.all { it.isPaid }) onPayers(request, payers)
+        }
+    }
+} catch (_: IOException) {
     null
 }
 

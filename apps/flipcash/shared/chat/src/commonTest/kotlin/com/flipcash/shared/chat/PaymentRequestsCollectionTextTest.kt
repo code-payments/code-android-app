@@ -64,7 +64,7 @@ class PaymentRequestsCollectionTextTest {
     private fun TestScope.requests(): PaymentRequests {
         coEvery { controller.getChatPaymentRequests(any(), any(), any()) } returns
             Result.success(PaymentRequestPage(emptyList(), null, false))
-        coEvery { store.inChat(chatId) } returns emptyList()
+        coEvery { store.inChat(chatId, any()) } returns emptyList()
         return PaymentRequests(controller, crypto, store, TestDispatchers(testScheduler))
     }
 
@@ -123,7 +123,7 @@ class PaymentRequestsCollectionTextTest {
 
     @Test
     fun `a stored sealed collection opens on hydrate from the local key only`() = runTest {
-        coEvery { store.inChat(chatId) } returns listOf(collection(sealed))
+        coEvery { store.inChat(chatId, any()) } returns listOf(collection(sealed))
         coEvery { controller.getChatPaymentRequests(any(), any(), any()) } returns
             Result.success(PaymentRequestPage(emptyList(), null, false))
         coEvery { crypto.openPaymentRequestText(any(), any(), any(), any()) } returns

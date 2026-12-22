@@ -2,6 +2,8 @@ package com.flipcash.shared.chat.ui.request
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.paymentrequest.CollectionAmount
@@ -274,6 +276,15 @@ class PaymentRequestTicketTest {
     }
 
     @Test
+    fun `cached rows can prove the viewer paid but cannot offer Pay`() {
+        val stored = PaymentRequests.PaidPayers(1, listOf(paid(other)), fromCache = true)
+        assertNull(viewerPayerOf(stored, viewer))
+        assertEquals(paid(other), viewerPayerOf(stored, other))
+        val group = request()
+        assertEquals(listOf(group.id), payersAsked(group, mapOf(group.id to stored)))
+    }
+
+    @Test
     fun `a group ticket asks for its payers until they are read`() {
         val group = request()
         assertEquals(listOf(group.id), payersAsked(group, emptyMap()))
@@ -289,6 +300,17 @@ class PaymentRequestTicketTest {
     fun `a closed paid DM reads the date from payers`() {
         val dm = request(dm = true, status = PaymentRequestStatus.Closed, summary = PayerSummary(1, 1, 0, 46_600_000))
         assertEquals(listOf(dm.id), payersAsked(dm, emptyMap()))
+    }
+
+    @Test
+    fun `a newer summary never offers Pay from an older empty list`() {
+        val group = request(summary = PayerSummary(1, 1, 0, 46_600_000))
+        val stale = PaymentRequests.PaidPayers(0, emptyList())
+        val asked = payersAsked(group, mapOf(group.id to stale))
+        val spoken = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode()
+            .config[SemanticsProperties.ContentDescription].single()
+        assertFalse("Pay $" in spoken || "1 paid" in spoken, spoken)
+        assertEquals(listOf(group.id), asked)
     }
 
     @Test

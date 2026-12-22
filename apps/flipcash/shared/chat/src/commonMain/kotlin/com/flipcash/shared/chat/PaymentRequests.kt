@@ -88,7 +88,7 @@ class PaymentRequests @Inject constructor(
 
     /**
      * The paid payers of each request whose details have asked for them ([loadPayers]), kept current
-     * by the stream's payer updates. Per-process like [missing]: payers are never stored.
+     * by the stream's payer updates. Complete collection lists share the request's cache row.
      */
     val payers: StateFlow<Map<ID, PaidPayers>> = _payers.asStateFlow()
 
@@ -118,16 +118,30 @@ class PaymentRequests @Inject constructor(
      * merge that landed is taken back: a skipped one wrote nothing, and what the map holds by then
      * arrived under the new epoch.
      */
-    private fun mergeUnder(epoch: Epoch, chatId: ChatId?, incoming: List<PaymentRequest>) {
+    private fun mergeUnder(
+        epoch: Epoch,
+        chatId: ChatId?,
+        incoming: List<PaymentRequest>,
+        cached: Map<ID, PaidPayers>,
+    ) {
         if (incoming.isEmpty()) return
+        // Publish faces before the summary. Even an equal-version server list wins over disk.
+        if (cached.isNotEmpty()) _payers.update { held ->
+            if (epochOf(chatId) != epoch) held else cached.filter { (id, list) ->
+                (requests.value[id]?.version ?: list.version) <= list.version
+            } + held
+        }
         var merged = false
         requests.update { held ->
             merged = epochOf(chatId) == epoch
             if (merged) incoming.fold(held, ::merge) else held
         }
-        if (merged && epochOf(chatId) != epoch) {
-            val ids = incoming.map { it.id }.toSet()
-            requests.update { held -> held - ids }
+        if (epochOf(chatId) != epoch) {
+            if (merged) {
+                val ids = incoming.map { it.id }.toSet()
+                requests.update { held -> held - ids }
+            }
+            _payers.update { held -> held.filterNot { (id, row) -> cached[id] === row } }
         }
     }
 
@@ -276,13 +290,16 @@ class PaymentRequests @Inject constructor(
      * more.
      */
     suspend fun loadPayers(id: ID): Result<PaidPayers> {
-        val loaded = readPayers(id)
+        val chat = requests.value[id]?.requestChatId
+        val epoch = epochOf(chat)
+        val loaded = readPayers(id, chat, epoch)
+        if (epochOf(chat) != epoch) return loaded
         val requestVersion = requests.value[id]?.version ?: return loaded
         val listVersion = loaded.getOrNull()?.version ?: return loaded
-        return if (requestVersion > listVersion) readPayers(id) else loaded
+        return if (requestVersion > listVersion) readPayers(id, chat, epoch) else loaded
     }
 
-    private suspend fun readPayers(id: ID): Result<PaidPayers> = runCatching {
+    private suspend fun readPayers(id: ID, chat: ChatId?, epoch: Epoch): Result<PaidPayers> = runCatching {
         var page = controller.getPayers(id, PayerSection.PAID, QueryOptions(limit = PAYER_PAGE)).getOrThrow()
         // Updates past the first page's version go on top, so it is the list's version.
         val version = page.version
@@ -298,7 +315,13 @@ class PaymentRequests @Inject constructor(
     }.onSuccess { loaded ->
         _payers.update { held ->
             val current = held[id]
-            if (current != null && current.version > loaded.version) held else held + (id to loaded)
+            if (epochOf(chat) != epoch || (current != null && current.version > loaded.version)) held
+            else held + (id to loaded)
+        }
+        if (epochOf(chat) != epoch) {
+            _payers.update { if (it[id] === loaded) it - setOf(id) else it }
+        } else if (_payers.value[id] == loaded) {
+            requests.value[id]?.let { cachePayers(it) }
         }
     }.onFailure { if (it is CancellationException) throw it }
 
@@ -350,8 +373,6 @@ class PaymentRequests @Inject constructor(
                             ?.takeIf { it !== held[update.paymentRequestId] }
                         outcome.requests
                     }
-                    // The whole request at its new version, which the store keeps if it is newer.
-                    applied?.let { persist(listOf(it)) }
                     if (stale) refetch += update.paymentRequestId
                     if (kind is PaymentRequestUpdate.Kind.Updates) {
                         var gap = false
@@ -363,6 +384,8 @@ class PaymentRequests @Inject constructor(
                         }
                         if (gap) refetch += update.paymentRequestId
                     }
+                    // Apply both parts before suspending for the cache write.
+                    applied?.let { persist(listOf(it)) }
                 }
             }
         }
@@ -449,9 +472,14 @@ class PaymentRequests @Inject constructor(
             lock.withLock {
                 if (chatId in hydrated.value) return@withLock
                 val epoch = epochOf(chatId)
-                val stored = storeCatching { store.inChat(chatId) }
+                val cached = mutableMapOf<ID, PaidPayers>()
+                val stored = storeCatching {
+                    store.inChat(chatId) { request, rows ->
+                        cached[request.id] = PaidPayers(request.version, rows, fromCache = true)
+                    }
+                }
                 if (stored != null) {
-                    mergeUnder(epoch, chatId, stored)
+                    mergeUnder(epoch, chatId, stored, cached)
                     coroutineScope {
                         stored.filter { it.text is PaymentRequestText.Encrypted }.forEach { request ->
                             launch {
@@ -478,10 +506,13 @@ class PaymentRequests @Inject constructor(
         // The chat isn't known until the row is read, so every chat's epoch is taken before it.
         val session = sessionEpoch.value
         val chats = chatEpochs.value
-        val stored = storeCatching { store.find(id) } ?: return
+        val cached = mutableMapOf<ID, PaidPayers>()
+        val stored = storeCatching {
+            store.find(id) { request, rows -> cached[id] = PaidPayers(request.version, rows, fromCache = true) }
+        } ?: return
         val chatId = stored.requestChatId
         val epoch = Epoch(session, chatId?.let { chats[it] } ?: 0L)
-        mergeUnder(epoch, chatId, listOf(open(stored, localOnly = true)))
+        mergeUnder(epoch, chatId, listOf(open(stored, localOnly = true)), cached)
     }
 
     /**
@@ -511,6 +542,14 @@ class PaymentRequests @Inject constructor(
 
     private suspend fun persist(written: List<PaymentRequest>) {
         storeCatching { store.merge(written) }
+        written.forEach { cachePayers(it) }
+    }
+
+    private suspend fun cachePayers(request: PaymentRequest) {
+        if (request.collection == null) return
+        val list = _payers.value[request.id] ?: return
+        if (list.version != request.version || list.payers.size != request.payerSummary?.paidCount) return
+        storeCatching { store.cachePayers(request, list.payers) }
     }
 
     // The store is a cache of what the network says: a failure to read or write it must not fail
@@ -550,7 +589,7 @@ class PaymentRequests @Inject constructor(
      * A request's paid payers as of [version], newest paid first (ties by user id), as `GetPayers`
      * section PAID lists them.
      */
-    data class PaidPayers(val version: Long, val payers: List<Payer>)
+    data class PaidPayers(val version: Long, val payers: List<Payer>, val fromCache: Boolean = false)
 
     /** [payers] after an update, and whether one was skipped so the list must be reloaded. */
     data class PayersOutcome(val payers: PaidPayers, val gap: Boolean)
@@ -585,7 +624,7 @@ class PaymentRequests @Inject constructor(
                 if (payer.isPaid) byUser[payer.userId] = payer else byUser.remove(payer.userId)
             }
             return PayersOutcome(
-                payers = PaidPayers(update.version, byUser.values.sortedWith(newestPaidFirst)),
+                payers = held.copy(version = update.version, payers = byUser.values.sortedWith(newestPaidFirst)),
                 gap = update.version > held.version + 1,
             )
         }

@@ -8,7 +8,7 @@ import androidx.room.PrimaryKey
 /**
  * A payment request as the viewer last received it, one row per request.
  *
- * [request] is the serialized `paymentrequest.v1.PaymentRequestMetadata`, text still in its
+ * [request] holds the serialized metadata and optionally its version-matched paid rows, text in its
  * encrypted form where the chat is private (the same rule `chat_messages` follows: the database
  * is not encrypted, so only what the server sent in the clear is stored in the clear). The other
  * columns are read for queries and for the merge in `PaymentRequestDao.mergeIfNewer`; the proto
