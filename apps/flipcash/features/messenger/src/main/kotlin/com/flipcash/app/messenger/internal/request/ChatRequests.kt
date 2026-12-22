@@ -60,10 +60,11 @@ internal fun rememberPaymentRequestCards(
     val missing by viewModel.missing.collectAsStateWithLifecycle()
     val now by viewModel.now.collectAsStateWithLifecycle()
     val payers by viewModel.payers.collectAsStateWithLifecycle()
+    val viewers by viewModel.ticketViewers.collectAsStateWithLifecycle()
     val open by rememberUpdatedState(onOpen)
     val pay by rememberUpdatedState(onPay)
     val collections = LocalNavBarShell.current == NavBarShell.GroupMoney
-    return remember(chatId, held, missing, now, collections, payers, profiles) {
+    return remember(chatId, held, missing, now, collections, payers, viewers, profiles) {
         PaymentRequestCards(
             chatId = chatId,
             viewerId = viewModel.viewerId,
@@ -74,6 +75,7 @@ internal fun rememberPaymentRequestCards(
             onOpen = { open(chatId, it) },
             collections = collections,
             payers = payers,
+            viewers = viewers,
             onPayersNeeded = viewModel::loadTicketPayers,
             requesterName = { ticketFirstName(profiles[it]) },
             profileOf = { profiles[it] },

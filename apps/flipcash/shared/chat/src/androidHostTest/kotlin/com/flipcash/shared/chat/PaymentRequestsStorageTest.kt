@@ -9,6 +9,7 @@ import com.flipcash.services.chat.GroupContentCrypto
 import com.flipcash.services.controllers.PaymentRequestController
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.paymentrequest.CollectionAmount
+import com.flipcash.services.models.paymentrequest.PaymentRequestDetails
 import com.flipcash.services.models.paymentrequest.Payer
 import com.flipcash.services.models.paymentrequest.PayerSummary
 import com.flipcash.services.models.paymentrequest.PaymentCollection
@@ -243,6 +244,42 @@ class PaymentRequestsStorageTest {
         store.clear()
         store.cachePayers(collection(7), listOf(payer))
         assertEquals(null, store.find(id))
+    }
+
+    @Test
+    fun `first list failure ends loading and a retry restores faces while the viewer owes`() = runBlocking {
+        val (live, controller) = payersAt(6)
+        val request = collection(6)
+        live.ingest(listOf(request))
+        coEvery { controller.getPayers(id, PayerSection.PAID, any()) } returnsMany listOf(
+            Result.failure(IllegalStateException("offline")),
+            Result.success(PayerPage(listOf(payer), null, false, 6)),
+        )
+        coEvery { controller.getPaymentRequest(id) } returns Result.success(PaymentRequestDetails(request, null))
+        assertTrue(!live.loadTicketPayers(id))
+        assertEquals(PaymentRequests.TicketViewer(6, null, readEnded = true), live.ticketViewers.value[id])
+        assertTrue(live.payers.value.isEmpty())
+        assertTrue(live.loadTicketPayers(id))
+        assertEquals(listOf(payer), live.payers.value[id]?.payers)
+        coVerify(exactly = 1) { controller.getPaymentRequest(id) }
+    }
+
+    @Test
+    fun `a capped list resolves the unpaid caller with one bounded lookup`() = runBlocking {
+        val (live, controller) = payersAt(6)
+        val request = collection(6).copy(payerSummary = PayerSummary(501, 501, 0, 501))
+        live.ingest(listOf(request))
+        var i = 0
+        coEvery { controller.getPayers(id, PayerSection.PAID, any()) } coAnswers {
+            val page = List(100) { payer.copy(userId = listOf((i / 256).toByte(), (i++).toByte())) }
+            Result.success(PayerPage(page, listOf(1), true, 6))
+        }
+        coEvery { controller.getPaymentRequest(id) } returns Result.success(PaymentRequestDetails(request, null))
+        assertTrue(live.loadTicketPayers(id))
+        assertEquals(500, live.payers.value[id]?.payers?.size)
+        assertEquals(PaymentRequests.TicketViewer(6, null, readEnded = true), live.ticketViewers.value[id])
+        coVerify(exactly = 5) { controller.getPayers(id, PayerSection.PAID, any()) }
+        coVerify(exactly = 1) { controller.getPaymentRequest(id) }
     }
 
     private fun payersAt(vararg versions: Long): Pair<PaymentRequests, PaymentRequestController> {

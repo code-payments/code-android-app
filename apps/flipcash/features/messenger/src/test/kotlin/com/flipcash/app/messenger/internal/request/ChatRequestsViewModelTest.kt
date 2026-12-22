@@ -187,22 +187,22 @@ class ChatRequestsViewModelTest {
     @Test
     fun `a ticket's payers are read once while the chat is open`() = withViewModel { viewModel ->
         val id: ID = List(16) { 9 }
-        coEvery { requests.loadPayers(id) } returns Result.success(PaymentRequests.PaidPayers(1, emptyList()))
+        coEvery { requests.loadTicketPayers(id) } returns true
 
         viewModel.loadTicketPayers(id)
         viewModel.loadTicketPayers(id)
 
-        coVerify(exactly = 1) { requests.loadPayers(id) }
+        coVerify(exactly = 1) { requests.loadTicketPayers(id) }
     }
 
     @Test
     fun `a failed payers read is tried again on the next ask`() = withViewModel { viewModel ->
         val id: ID = List(16) { 9 }
-        coEvery { requests.loadPayers(id) } returns Result.failure(IllegalStateException("offline"))
+        coEvery { requests.loadTicketPayers(id) } returns false
 
         viewModel.loadTicketPayers(id)
         viewModel.loadTicketPayers(id)
 
-        coVerify(exactly = 2) { requests.loadPayers(id) }
+        coVerify(exactly = 2) { requests.loadTicketPayers(id) }
     }
 }

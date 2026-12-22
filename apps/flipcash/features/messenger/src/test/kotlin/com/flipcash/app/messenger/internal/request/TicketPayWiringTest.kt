@@ -32,6 +32,7 @@ class TicketPayWiringTest {
         every { held } returns MutableStateFlow(emptyMap())
         every { missing } returns MutableStateFlow(emptySet())
         every { now } returns MutableStateFlow(Instant.fromEpochSeconds(500))
+        every { ticketViewers } returns MutableStateFlow(emptyMap())
         every { payers } returns MutableStateFlow(emptyMap())
     }
 

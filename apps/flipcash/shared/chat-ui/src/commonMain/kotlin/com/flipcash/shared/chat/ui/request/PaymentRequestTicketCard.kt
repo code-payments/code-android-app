@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -163,7 +164,7 @@ fun PaymentRequestTicketCard(
             cornerRadius = ChatStyle.cardRadius,
         )
     }
-    val spoken = ticket.spokenText(includeFoot = !waitingForPayers)
+    val spoken = ticket.spokenText()
     val pay = ticket.action as? PaymentRequestTicket.Action.Pay
 
     Column(
@@ -325,13 +326,13 @@ private fun TicketFoot(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = if (waitingForPayers) PaymentRequestTicketDefaults.FaceSize else 0.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(min = if (waitingForPayers && ticket.status is PaymentRequestTicket.Status.Group) PaymentRequestTicketDefaults.FaceSize else 0.dp)
                 .clearAndSetSemantics {},
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val status = ticket.status
-            val hasFaces = status is PaymentRequestTicket.Status.Group && status.paidPayers.isNotEmpty()
+            val hasFaces = status is PaymentRequestTicket.Status.Group && (status.paidPayers.isNotEmpty() || waitingForPayers)
             if (status is PaymentRequestTicket.Status.Group && hasFaces) {
                 PaidFaces(status.paidPayers.take(PaymentRequestTicketDefaults.MAX_FACES), profileOf)
             }
@@ -398,7 +399,7 @@ private fun TicketFoot(
                         text = ticket.headline.text(),
                         style = CodeTheme.typography.textMedium,
                         maxLines = 1,
-                        modifier = Modifier.heightIn(min = 18.dp).clearAndSetSemantics {},
+                        modifier = Modifier.heightIn(min = 18.dp).alpha(0f).clearAndSetSemantics {},
                     )
                 }
             }

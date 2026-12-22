@@ -73,6 +73,7 @@ internal class ChatRequestsViewModel(
 
     /** Each collection's paid payers, as the store holds them; kept current by stream updates. */
     val payers: StateFlow<Map<ID, PaymentRequests.PaidPayers>> = requests.payers
+    val ticketViewers = requests.ticketViewers
 
     /** Collections whose payers this screen has read, so a ticket reads them once per open. */
     private val readTicketPayers = mutableMapOf<ID, Long?>()
@@ -191,8 +192,8 @@ internal class ChatRequestsViewModel(
         if (id in readTicketPayers && readTicketPayers[id] == version) return
         readTicketPayers[id] = version
         viewModelScope.launch {
-            val result = runCatching { requests.loadPayers(id).getOrThrow() }
-            if (result.isFailure && readTicketPayers[id] == version) readTicketPayers.remove(id)
+            val complete = runCatching { requests.loadTicketPayers(id) }.getOrDefault(false)
+            if (!complete && readTicketPayers[id] == version) readTicketPayers.remove(id)
         }
     }
 

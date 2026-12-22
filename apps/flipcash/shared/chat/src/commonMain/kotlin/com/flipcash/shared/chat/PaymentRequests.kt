@@ -92,6 +92,11 @@ class PaymentRequests @Inject constructor(
      */
     val payers: StateFlow<Map<ID, PaidPayers>> = _payers.asStateFlow()
 
+    // The caller's own row is independent of pagination. Only the matching version can settle Pay.
+    data class TicketViewer(val version: Long, val payer: Payer?, val known: Boolean = true, val readEnded: Boolean = false)
+    private val _viewers = MutableStateFlow<Map<ID, TicketViewer>>(emptyMap())
+    val ticketViewers = _viewers.asStateFlow()
+
     private val inFlight = MutableStateFlow<Set<ID>>(emptySet())
 
     private val hydrated = MutableStateFlow<Set<ChatId>>(emptySet())
@@ -251,9 +256,20 @@ class PaymentRequests @Inject constructor(
      * NOT_FOUND then marks it [missing] for that chat, whose [loadChat] retries it. Without one
      * the mark stays until the request arrives by another path.
      */
-    suspend fun fetch(id: ID, chatId: ChatId? = null): Result<PaymentRequestDetails> =
-        controller.getPaymentRequest(id)
-            .onSuccess { ingest(listOf(it.paymentRequest)) }
+    suspend fun fetch(id: ID, chatId: ChatId? = null): Result<PaymentRequestDetails> {
+        val session = sessionEpoch.value
+        return controller.getPaymentRequest(id)
+            .onSuccess { details ->
+                val request = details.paymentRequest
+                if (request.collection != null) _viewers.update { held ->
+                    if (session != sessionEpoch.value || (held[id]?.version ?: 0) > request.version) held
+                    else {
+                        val ended = held[id]?.takeIf { it.version == request.version }?.readEnded == true
+                        held + (id to TicketViewer(request.version, details.callerPayer, readEnded = ended))
+                    }
+                }
+                ingest(listOf(request))
+            }
             .onFailure {
                 if (it is GetPaymentRequestError.Denied || it is GetPaymentRequestError.NotFound) {
                     // The chat goes in first, so a mark is never seen without the chat that retries it.
@@ -264,6 +280,30 @@ class PaymentRequests @Inject constructor(
                     failedIn.update { held -> held + (id to chatId) }
                 }
             }
+    }
+
+    /** A missing row on a failed or capped list says nothing about the viewer. Ask once. */
+    suspend fun loadTicketPayers(id: ID): Boolean {
+        val request = requests.value[id] ?: return false
+        val chat = request.requestChatId
+        val epoch = epochOf(chat)
+        val list = withTimeoutOrNull(10_000L) { loadPayers(id).getOrNull() }
+        val version = request.version
+        if (epochOf(chat) != epoch || requests.value[id]?.version != version) return false
+        if (list != null && list.version >= version && list.payers.size >= (request.payerSummary?.paidCount ?: 0)) return true
+        fun publish(answer: TicketViewer) = _viewers.update { held ->
+            val prior = held[id]?.takeIf { it.version == version && it.known }
+            if (epochOf(chat) != epoch || requests.value[id]?.version != version) held
+            else held + (id to (prior ?: answer).copy(readEnded = true))
+        }
+        publish(TicketViewer(version, null, known = false))
+        if (!request.isDm && _viewers.value[id]?.known == false) {
+            val details = withTimeoutOrNull(5_000L) { controller.getPaymentRequest(id).getOrNull() }
+            if (details?.paymentRequest?.version != version) return false
+            publish(TicketViewer(version, details.callerPayer))
+        }
+        return list != null && list.version >= version
+    }
 
     /**
      * Fetches [id] for a card in [chatId] that has nothing to show, once: not while a fetch for
@@ -428,6 +468,7 @@ class PaymentRequests @Inject constructor(
         missingIn.value = emptyMap()
         failedIn.value = emptyMap()
         _payers.value = emptyMap()
+        _viewers.value = emptyMap()
         hydrated.value = emptySet()
     }
 
@@ -449,6 +490,7 @@ class PaymentRequests @Inject constructor(
         missingIn.update { it - gone }
         failedIn.update { it - gone }
         _payers.update { it - gone }
+        _viewers.update { it - gone }
         hydrated.update { it - chatId }
     }
 

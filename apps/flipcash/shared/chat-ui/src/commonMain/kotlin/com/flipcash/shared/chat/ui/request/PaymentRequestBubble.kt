@@ -4,10 +4,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.alpha
-import com.flipcash.app.core.ui.shimmer
-import com.flipcash.shared.chat.ui.ChatStyle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -50,6 +46,7 @@ class PaymentRequestCards(
     val requesterName: (ID) -> String? = { null },
     /** A paid member's profile, for the ticket's faces; null draws a blank face. */
     val profileOf: (ID) -> UserProfile? = { null },
+    val viewers: Map<ID, PaymentRequests.TicketViewer> = emptyMap(),
 ) {
     fun stateOf(id: ID, isFromSelf: Boolean, senderId: ID?): RequestCardState = requestCardState(
         request = requests[id],
@@ -96,34 +93,38 @@ fun PaymentRequestTicketBubble(
     modifier: Modifier = Modifier,
 ) {
     val request = state.ticketRequest() ?: return
-    val count = request.payerSummary?.paidCount
-    val paid = cards.payers[id]?.takeIf { it.version >= request.version }
-    val needsDate = !request.isOpen(cards.now) && cards.viewerId != request.creator &&
-        (request.payerSummary?.paidCount ?: 0) > 0
+    val count = request.payerSummary?.paidCount ?: 0
+    val faces = cards.payers[id]
+    val current = faces?.takeIf { it.version >= request.version }
+    val caller = cards.viewers[id]?.takeIf { it.version == request.version }
+    val needsDate = request.isDm && !request.isOpen(cards.now) && cards.viewerId != request.creator && count > 0
+    val incomplete = current == null || current.payers.size < count
     if (!request.isDm || needsDate) {
-        // Keyed on the whole map, as iOS re-maps on any change: a read that failed is asked for
-        // again the next time any ticket's payers land. The view model drops repeats while one runs.
-        val needed = paid == null || paid.fromCache
-        LaunchedEffect(id, request.version, needed, cards.payers) { if (needed) cards.onPayersNeeded(id) }
+        val needed = incomplete || current?.fromCache == true
+        // After failure, retry on reappearance or the next clock tick, never on our own error.
+        LaunchedEffect(id, request.version, needed, cards.now) { if (needed) cards.onPayersNeeded(id) }
+    }
+    val row = viewerPayerOf(current, cards.viewerId)
+    val viewer = when {
+        row?.isPaid == true -> row
+        caller?.known == true -> caller.payer ?: cards.viewerId?.let { unpaidPayer(it) }
+        !incomplete -> row
+        else -> null
     }
     val ticket = request.ticket(
         viewer = cards.viewerId,
         requesterFirstName = cards.requesterName(request.creator) ?: stringResource(Res.string.title_unnamedUser),
         title = (state as? RequestCardState.Ready)?.title,
-        paidPayers = paid?.payers.orEmpty().filter { it.isPaid },
-        viewerPayer = paid?.let { list ->
-            viewerPayerOf(list, cards.viewerId)?.takeIf { it.isPaid || (count ?: 0) <= list.payers.size }
-        },
+        paidPayers = faces?.payers.orEmpty().filter { it.isPaid },
+        viewerPayer = viewer,
         now = cards.now,
     ) ?: return
-    // Until we know who paid, measure a paid foot but expose no partial ticket or Pay action.
-    val pending = !request.isDm && paid == null && (count ?: 0) > 0
+    val waiting = caller?.readEnded != true && incomplete
+    val deferDate = needsDate && waiting && (ticket.action as? PaymentRequestTicket.Action.Paid)?.paidOn == null
     PaymentRequestTicketCard(
-        ticket = ticket,
-        modifier = if (pending) {
-            modifier.shimmer(RoundedCornerShape(ChatStyle.cardRadius)).alpha(0f)
-        } else modifier,
-        waitingForPayers = pending,
+        ticket = if (deferDate) ticket.copy(action = PaymentRequestTicket.Action.None) else ticket,
+        modifier = modifier,
+        waitingForPayers = deferDate || (!request.isDm && faces == null && count > 0 && waiting),
         sealedTitle = (state as? RequestCardState.AwaitingSeal)?.placeholderTitle,
         profileOf = cards.profileOf,
         onPay = if (interactive) ({ (cards.onPay ?: cards.onOpen)(id) }) else null,

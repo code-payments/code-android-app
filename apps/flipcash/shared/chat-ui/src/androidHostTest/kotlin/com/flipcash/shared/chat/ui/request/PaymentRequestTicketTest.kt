@@ -2,6 +2,8 @@ package com.flipcash.shared.chat.ui.request
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -34,6 +36,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 import kotlin.time.Instant
 
@@ -256,6 +259,70 @@ class PaymentRequestTicketTest {
         assertNull(viewerPayerOf(PaymentRequests.PaidPayers(1, emptyList()), null))
     }
 
+    private fun spoken() = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode()
+        .config[SemanticsProperties.ContentDescription].single()
+
+    @Test
+    fun `a drawn ticket keeps faces and lets the confirmed unpaid viewer pay through a version change`() {
+        val group = request(summary = PayerSummary(1, 1, 0, 46_600_000))
+        val updated = group.copy(version = 2, payerSummary = PayerSummary(2, 2, 0, 93_200_000))
+        val current = mutableStateOf(group)
+        val caller = mutableStateOf(PaymentRequests.TicketViewer(1, paid(viewer)))
+        val faces = mutableListOf<Pair<Long, ID>>()
+        var clicks = 0
+        read {
+            val version = current.value.version
+            val cards = PaymentRequestCards(
+                chat, viewer, mapOf(group.id to current.value), emptySet(), now, {}, {}, collections = true,
+                payers = mapOf(group.id to PaymentRequests.PaidPayers(1, listOf(paid(viewer)))),
+                viewers = mapOf(group.id to caller.value), onPay = { clicks++ }, profileOf = { faces.add(version to it); null },
+            )
+            PaymentRequestTicketBubble(group.id, RequestCardState.Ready(current.value, "Lift tickets"), cards, true)
+        }
+        assertTrue("You paid" in spoken())
+        composeRule.runOnIdle { faces.clear(); current.value = updated }
+        assertTrue("2 paid" in spoken() && "You paid" !in spoken() && "Pay $" !in spoken())
+        assertTrue(2L to viewer in faces)
+        composeRule.runOnIdle { caller.value = PaymentRequests.TicketViewer(2, null) }
+        assertTrue("Pay $" in spoken())
+        composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_PAY_TAG, useUnmergedTree = true).performClick()
+        composeRule.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @Test
+    fun `a failed first read and a partial retry both keep Pay tappable for an unpaid caller`() {
+        val group = request(summary = PayerSummary(501, 501, 0, 501))
+        val rows = mutableStateOf<Map<ID, PaymentRequests.PaidPayers>>(emptyMap())
+        var clicks = 0
+        read {
+            val cards = PaymentRequestCards(
+                chat, viewer, mapOf(group.id to group), emptySet(), now, {}, {}, collections = true,
+                payers = rows.value, viewers = mapOf(group.id to PaymentRequests.TicketViewer(1, null, readEnded = true)),
+                onPay = { clicks++ },
+            )
+            PaymentRequestTicketBubble(group.id, RequestCardState.Ready(group, "Lift tickets"), cards, true)
+        }
+        repeat(2) {
+            assertTrue("501 paid" in spoken() && "Pay $" in spoken())
+            composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_PAY_TAG, useUnmergedTree = true).performClick()
+            composeRule.runOnIdle { rows.value = mapOf(group.id to PaymentRequests.PaidPayers(1, listOf(paid(other)))) }
+        }
+        assertEquals(2, clicks)
+    }
+
+    @Test
+    fun `a closed DM still says You paid when the date read fails`() {
+        val dm = request(dm = true, status = PaymentRequestStatus.Closed, summary = PayerSummary(1, 1, 0, 46_600_000))
+        read {
+            val cards = PaymentRequestCards(
+                chat, viewer, mapOf(dm.id to dm), emptySet(), now, {}, {}, collections = true,
+                viewers = mapOf(dm.id to PaymentRequests.TicketViewer(1, null, known = false, readEnded = true)),
+            )
+            PaymentRequestTicketBubble(dm.id, RequestCardState.Ready(dm, ""), cards, true)
+        }
+        assertTrue("You paid" in spoken())
+    }
+
     private fun payersAsked(request: PaymentRequest, payers: Map<ID, PaymentRequests.PaidPayers>): List<ID> {
         val asked = mutableListOf<ID>()
         val cards = PaymentRequestCards(
@@ -309,8 +376,25 @@ class PaymentRequestTicketTest {
         val asked = payersAsked(group, mapOf(group.id to stale))
         val spoken = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode()
             .config[SemanticsProperties.ContentDescription].single()
-        assertFalse("Pay $" in spoken || "1 paid" in spoken, spoken)
+        assertFalse("Pay $" in spoken || "You paid" in spoken, spoken)
+        assertTrue("1 paid" in spoken, spoken)
         assertEquals(listOf(group.id), asked)
+    }
+
+    @Test
+    fun `a list shorter than the summary asks for a fresh viewer answer`() {
+        val group = request(summary = PayerSummary(501, 501, 0, 501))
+        val partial = PaymentRequests.PaidPayers(1, listOf(paid(other)))
+        assertEquals(listOf(group.id), payersAsked(group, mapOf(group.id to partial)))
+    }
+
+    @Test
+    fun `a closed DM waits for the date before showing the paid line`() {
+        val dm = request(dm = true, status = PaymentRequestStatus.Closed, summary = PayerSummary(1, 1, 0, 46_600_000))
+        payersAsked(dm, emptyMap())
+        val spoken = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode()
+            .config[SemanticsProperties.ContentDescription].single()
+        assertTrue("Paid" in spoken && "You paid" !in spoken, spoken)
     }
 
     @Test
