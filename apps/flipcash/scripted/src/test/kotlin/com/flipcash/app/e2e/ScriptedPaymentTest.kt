@@ -45,6 +45,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -78,6 +79,18 @@ class ScriptedPaymentTest {
         stream.onCompleted()
         server.shutdown()
         log.delete()
+    }
+
+    @Test
+    fun `request-pay cannot override a second method on the base allowlist`() {
+        val arming = ScriptedArming({ path ->
+            val text = File("src/main/assets", path).readText()
+            if (path == "e2e/scripted-base.allow.json") {
+                text.replace("ocp.currency.v1.Currency/Discover", requests + "GetPaymentRequest")
+            } else text
+        }, log)
+        val error = assertFailsWith<ScriptedViolation> { arming.arm("request-pay") }
+        assertEquals("allowlist repeats scripted methods", error.reason)
     }
 
     private fun call(method: String, request: MessageLite): ByteArray {
