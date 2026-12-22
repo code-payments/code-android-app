@@ -3,6 +3,7 @@ package com.getcode.opencode.internal.network.executors
 import com.getcode.opencode.internal.network.extensions.requestToSubmitSignatures
 import com.getcode.opencode.internal.network.extensions.requestToSubmitActions
 import com.getcode.opencode.internal.network.extensions.newInstance
+import com.getcode.opencode.internal.network.extensions.toSignature
 import com.getcode.utils.BuildFlags
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService.SubmitIntentRequest
@@ -10,10 +11,9 @@ import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService.SubmitInten
 import com.getcode.ed25519kmp.Ed25519.KeyPair
 import com.getcode.opencode.internal.bidi.BidirectionalStreamReference
 import com.getcode.opencode.internal.bidi.openBidirectionalStreamForResult
+import com.getcode.opencode.internal.extensions.toHash
 import com.getcode.opencode.internal.network.api.TransactionApi
 import com.getcode.opencode.model.core.errors.SubmitIntentError
-import com.getcode.opencode.solana.SolanaTransaction
-import com.getcode.opencode.solana.diff
 import com.getcode.opencode.solana.intents.IntentType
 import com.getcode.opencode.solana.intents.ServerParameter
 import com.getcode.solana.keys.base58
@@ -142,17 +142,16 @@ class IntentExecutor(
                 }
 
                 SubmitIntentResponse.ResponseCase.ERROR -> {
-                    val errors = handleErrors(
-                        intent,
-                        response.error.errorDetailsList
-                    )
+                    // Deliver before logging: a slow log line must not use up the stream's timeout.
+                    streamRef.complete()
+                    onResult(Result.failure(SubmitIntentError.typed(response.error)))
+
+                    val errors = handleErrors(response.error.errorDetailsList)
                     trace(
                         tag = "SubmitIntent",
                         message = "Error: ($intent) ${errors.joinToString("\n")}",
                         type = TraceType.Error
                     )
-                    streamRef.complete()
-                    onResult(Result.failure(SubmitIntentError.typed(response.error)))
                 }
 
                 SubmitIntentResponse.ResponseCase.RESPONSE_NOT_SET -> Unit
@@ -191,7 +190,6 @@ class IntentExecutor(
     }
 
     private fun handleErrors(
-        intent: IntentType,
         errorDetails: List<OcpTransactionService.ErrorDetails>
     ): List<String> {
         val errors = mutableListOf<String>()
@@ -203,22 +201,15 @@ class IntentExecutor(
                 }
 
                 OcpTransactionService.ErrorDetails.TypeCase.INVALID_SIGNATURE -> {
-                    val expected = SolanaTransaction.fromList(error.invalidSignature.expectedTransaction.value.toByteArray().toList())
-                    val produced = intent.transaction()
-                    errors.addAll(
-                        listOf(
-                            "Action index: ${error.invalidSignature.actionId}",
-                            "Invalid signature: ${
-                                com.getcode.solana.keys.Signature(
-                                    error.invalidSignature.providedSignature.value.toByteArray()
-                                        .toList()
-                                ).base58()}",
-                            "Transaction bytes: ${error.invalidSignature.expectedTransaction.value}",
-                            "Transaction expected: $expected",
-                        )
-                    )
-
-                    expected?.diff(produced)
+                    // Nothing here may throw: the caller has its result, but nothing catches a throw,
+                    // so it would take the app down.
+                    val details = error.invalidSignature
+                    errors.add("Action index: ${details.actionId}")
+                    errors.add("Invalid signature: ${details.providedSignature.toSignature().base58()}")
+                    if (details.hasExpectedVixnHash()) {
+                        val expected = details.expectedVixnHash.value.toByteArray().toHash()
+                        errors.add("Expected hash: ${expected.base58()}")
+                    }
                 }
 
                 OcpTransactionService.ErrorDetails.TypeCase.DENIED -> {
