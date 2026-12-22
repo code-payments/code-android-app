@@ -552,11 +552,14 @@ internal fun MessengerScreen(viewModel: ChatViewModel) {
     // Above the ticket cards, whose Pay opens its tray.
     val requestPay = hiltViewModel<RequestPayViewModel>()
     val moderation = hiltViewModel<MemberModerationViewModel>()
+    val senderProfiles by viewModel.senderProfiles.collectAsStateWithLifecycle()
     val requestCards = rememberPaymentRequestCards(
         viewModel = requestsViewModel,
         chatId = requestCardsChatId(state),
         onOpen = { chatId, id -> keyboard.hideIfVisible { navigator.push(ChatStep.RequestDetails(chatId, id.base58)) } },
-        profiles = remember(state.members, state.knownMembers, state.participant) { ticketProfiles(state) },
+        profileOf = remember(state.chatType, state.members, state.knownMembers, state.participant, senderProfiles) {
+            ticketProfiles(state, senderProfiles ?: viewModel.cachedSenderProfiles.orEmpty())
+        },
         onPay = { chatId, id ->
             keyboard.hideIfVisible { requestPay.pay(chatId, id, collections = true, tray = true) }
         },

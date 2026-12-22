@@ -20,6 +20,7 @@ import com.flipcash.services.models.chat.ChatType
 import com.flipcash.services.models.paymentrequest.PaymentRequest
 import com.flipcash.shared.chat.ui.request.PaymentRequestCards
 import com.getcode.opencode.model.core.ID
+import com.getcode.utils.hexEncodedString
 import kotlin.time.Instant
 
 /**
@@ -47,7 +48,7 @@ internal fun rememberPaymentRequestCards(
     viewModel: ChatRequestsViewModel,
     chatId: ChatId?,
     onOpen: (ChatId, ID) -> Unit,
-    profiles: Map<ID, UserProfile> = emptyMap(),
+    profileOf: (ID) -> UserProfile? = { null },
     onPay: ((ChatId, ID) -> Unit)? = null,
 ): PaymentRequestCards? {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -64,7 +65,7 @@ internal fun rememberPaymentRequestCards(
     val open by rememberUpdatedState(onOpen)
     val pay by rememberUpdatedState(onPay)
     val collections = LocalNavBarShell.current == NavBarShell.GroupMoney
-    return remember(chatId, held, missing, now, collections, payers, viewers, profiles) {
+    return remember(chatId, held, missing, now, collections, payers, viewers, profileOf) {
         PaymentRequestCards(
             chatId = chatId,
             viewerId = viewModel.viewerId,
@@ -77,8 +78,8 @@ internal fun rememberPaymentRequestCards(
             payers = payers,
             viewers = viewers,
             onPayersNeeded = viewModel::loadTicketPayers,
-            requesterName = { ticketFirstName(profiles[it]) },
-            profileOf = { profiles[it] },
+            requesterName = { ticketFirstName(profileOf(it)) },
+            profileOf = profileOf,
             // A ticket's Pay opens the Pay tray over the chat, whatever the Group Money flag says: a
             // tip DM's ticket ships to every user, and a group collection draws as a ticket only
             // under the flag (see requestCardState), so a flag-off Pay has no group ticket to open.
@@ -88,12 +89,31 @@ internal fun rememberPaymentRequestCards(
 }
 
 /**
- * The people a request ticket can name and show, by user id: the group's roster (or, while the
- * server won't list it, the members this device knows) and a tip DM's counterpart.
+ * Public groups have no private roster, and a private one can arrive after the transcript.
+ * The transcript's sender index covers all stored profiles, including payers who have never posted.
  */
-internal fun ticketProfiles(state: ChatViewModel.State): Map<ID, UserProfile> = buildMap {
-    state.members.ifEmpty { state.knownMembers }.forEach { put(it.userId, it.userProfile) }
-    (state.participant as? ChatParticipant.TipUser)?.let { put(it.userId, it.profile) }
+internal fun ticketProfiles(
+    state: ChatViewModel.State,
+    senderProfiles: Map<String, UserProfile>,
+): (ID) -> UserProfile? {
+    val counterpart = state.participant as? ChatParticipant.TipUser
+    if (state.chatType == ChatType.TIP_DM || counterpart != null) {
+        return { id -> counterpart?.takeIf { it.userId == id }?.profile }
+    }
+
+    fun UserProfile.hasName() = displayName.isNotBlank() || !username.isNullOrBlank()
+    val members = buildMap {
+        state.knownMembers.forEach { put(it.userId, it.userProfile) }
+        state.members.forEach {
+            // An incomplete roster entry must not hide a name the transcript already has.
+            if (it.userProfile.hasName()) put(it.userId, it.userProfile)
+            else putIfAbsent(it.userId, it.userProfile)
+        }
+    }
+    return { id ->
+        val member = members[id]
+        if (member?.hasName() == true) member else senderProfiles[id.hexEncodedString()] ?: member
+    }
 }
 
 /** The ticket's "From" name: the first word of [profile]'s display name or handle, else null. */

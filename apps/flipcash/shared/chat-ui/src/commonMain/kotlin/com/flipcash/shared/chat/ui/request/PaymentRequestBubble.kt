@@ -42,9 +42,9 @@ class PaymentRequestCards(
     val onPayersNeeded: (ID) -> Unit = {},
     /** Opens the Pay tray for a ticket's Pay; null, Pay opens the details as a tap does. */
     val onPay: ((ID) -> Unit)? = null,
-    /** A requester's first name for a ticket's From line; null reads as the unnamed user. */
+    /** A requester's first name, or null when absent or still loading. */
     val requesterName: (ID) -> String? = { null },
-    /** A paid member's profile, for the ticket's faces; null draws a blank face. */
+    /** The requester's or a payer's profile, or null until the device knows them. */
     val profileOf: (ID) -> UserProfile? = { null },
     val viewers: Map<ID, PaymentRequests.TicketViewer> = emptyMap(),
 ) {
@@ -112,9 +112,14 @@ fun PaymentRequestTicketBubble(
         // Payments only move from unpaid to paid, so only a paid row survives a version change.
         else -> viewerPayerOf(faces, cards.viewerId)?.takeIf { it.isPaid }
     }
+    // As on iOS, leave a group requester's name empty until their profile arrives.
+    val requester = cards.requesterName(request.creator) ?: when {
+        !request.isDm && cards.profileOf(request.creator) == null -> ""
+        else -> stringResource(Res.string.title_unnamedUser)
+    }
     val ticket = request.ticket(
         viewer = cards.viewerId,
-        requesterFirstName = cards.requesterName(request.creator) ?: stringResource(Res.string.title_unnamedUser),
+        requesterFirstName = requester,
         title = (state as? RequestCardState.Ready)?.title,
         paidPayers = faces?.payers.orEmpty().filter { it.isPaid },
         viewerPayer = viewer,

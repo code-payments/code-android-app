@@ -1,12 +1,16 @@
 package com.flipcash.shared.chat.ui.request
 
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import com.flipcash.services.models.UserProfile
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.paymentrequest.CollectionAmount
 import com.flipcash.services.models.paymentrequest.PaidShare
@@ -261,6 +265,35 @@ class PaymentRequestTicketTest {
 
     private fun spoken() = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode()
         .config[SemanticsProperties.ContentDescription].single()
+
+    @Test
+    fun `a loading group byline reserves its height until the requester is known`() {
+        val group = request()
+        val profile = mutableStateOf<UserProfile?>(null)
+        read {
+            val current = profile.value
+            val cards = PaymentRequestCards(
+                chat, viewer, mapOf(group.id to group), emptySet(), now, {}, {}, collections = true,
+                requesterName = { current?.displayName?.takeIf(String::isNotBlank) },
+                profileOf = { current },
+            )
+            PaymentRequestTicketBubble(
+                group.id, RequestCardState.Ready(group, "Lift tickets"), cards, true, Modifier.width(240.dp),
+            )
+        }
+        fun height() = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode().size.height
+        val loading = height()
+        assertFalse("Flipcash User" in spoken())
+        composeRule.runOnIdle { profile.value = UserProfile.Empty.copy(displayName = "Sam") }
+        assertTrue("From Sam · anyone in the group" in spoken())
+        assertEquals(loading, height())
+        composeRule.runOnIdle { profile.value = UserProfile.Empty.copy(displayName = "Alexandra-Montgomery") }
+        assertTrue("From Alexandra-Montgomery" in spoken())
+        assertEquals(loading, height())
+        composeRule.runOnIdle { profile.value = UserProfile.Empty }
+        assertTrue("From Flipcash User · anyone in the group" in spoken())
+        assertEquals(loading, height())
+    }
 
     @Test
     fun `a ticket keeps You paid across versions until a fresh unpaid answer offers Pay`() {

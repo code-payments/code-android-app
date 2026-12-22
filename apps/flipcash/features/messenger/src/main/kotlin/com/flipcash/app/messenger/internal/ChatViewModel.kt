@@ -1651,7 +1651,7 @@ internal class ChatViewModel @AssistedInject constructor(
     private val gatedLandingMessage = MutableStateFlow<ChatMessage?>(null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val senderProfiles: StateFlow<Map<String, UserProfile>?> =
+    internal val senderProfiles: StateFlow<Map<String, UserProfile>?> =
         stateFlow.map { it.chatType == ChatType.GROUP }
             .distinctUntilChanged()
             .flatMapLatest { isGroup ->
@@ -1667,6 +1667,9 @@ internal class ChatViewModel @AssistedInject constructor(
             // stream is using is the one to answer from — looking the sender up again would be a
             // second source for an identity already on screen.
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    // A stored ticket can draw before the chat's kind has activated senderProfiles.
+    internal val cachedSenderProfiles get() = chatCoordinator.currentSenderProfiles()
 
     /**
      * The member behind [userId], as a participant a profile screen can be opened on.
