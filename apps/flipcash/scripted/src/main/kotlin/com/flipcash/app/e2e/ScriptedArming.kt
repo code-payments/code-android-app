@@ -75,7 +75,9 @@ class ScriptedArming internal constructor(
             }
             val list = ScriptedAllowlist.decode(text)
             if (list.scenario != name) throw ScriptedViolation("wrong allowlist for $name")
-            list.unimplemented
+            if (name == base && id == "request-pay" && GET_LIMITS in scenario.featureMethods) {
+                list.unimplemented - GET_LIMITS
+            } else list.unimplemented
         }.toSet()
         if (allowlisted.any { it in scenario.calls }) throw ScriptedViolation("allowlist repeats scripted methods")
         val log = ScriptedCallLog(logFile)
@@ -105,6 +107,7 @@ class ScriptedArming internal constructor(
     }
 
     companion object {
+        private const val GET_LIMITS = "ocp.transaction.v1.Transaction/GetLimits"
         internal const val ASSET_DIR = "e2e"
         const val EXTRA_UI_TESTING = "ui_testing"
         const val EXTRA_SCENARIO = "e2e_scenario"

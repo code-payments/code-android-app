@@ -1,5 +1,8 @@
 package com.flipcash.app.e2e
 
+import com.flipcash.app.e2e.payment.PaymentConversation
+import com.flipcash.app.e2e.payment.SUBMIT_INTENT_PAYMENT
+import com.flipcash.app.e2e.payment.isPublicPayment
 import io.grpc.HandlerRegistry
 import io.grpc.MethodDescriptor
 import io.grpc.Server
@@ -7,12 +10,14 @@ import io.grpc.ServerMethodDefinition
 import io.grpc.Status
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
+import io.grpc.stub.ServerCallStreamObserver
 import io.grpc.stub.ServerCalls
 import io.grpc.stub.StreamObserver
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * One in-process gRPC server that answers every call of an armed scenario.
@@ -25,12 +30,18 @@ import java.util.concurrent.Executors
  */
 internal class ScriptedServer(
     private val armed: ScriptedArming.Armed,
+    manualLaunch: Boolean = false,
     private val onViolation: (String) -> Unit,
 ) {
     private val name = "scripted-${UUID.randomUUID()}"
     private val executor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "scripted-server").apply { isDaemon = true }
     }
+    private val loginTimer = if (manualLaunch && armed.scenario.id == "request-pay") {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "scripted-login").apply { isDaemon = true }
+        }
+    } else null
     private val server: Server = InProcessServerBuilder.forName(name)
         .executor(executor)
         .fallbackHandlerRegistry(Registry())
@@ -42,6 +53,7 @@ internal class ScriptedServer(
 
     fun shutdown() {
         server.shutdownNow()
+        loginTimer?.shutdownNow()
         executor.shutdownNow()
     }
 
@@ -60,25 +72,55 @@ internal class ScriptedServer(
         }
     }
 
-    private fun handle(method: String, out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
+    internal fun handle(method: String, out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
         val entry = armed.scenario.calls[method]
         if (entry == null || method in armed.scenario.hold) {
             // Nothing to wait for: an unlisted, allowlisted or held method is decided from its name.
             finish(method, armed.responder.respond(method, ByteArray(0)), out)
             return Ignore
         }
+        // The payment pseudo-method is only reached through SubmitIntent below, never on the wire.
+        if (method == SUBMIT_INTENT_PAYMENT) {
+            finish(method, ScriptedReply.Violation("$method is not a wire method"), out)
+            return Ignore
+        }
+        // A scenario that scripts a payment holds the payment's whole SubmitIntent conversation.
+        val takesPayments = method == SUBMIT_INTENT && SUBMIT_INTENT_PAYMENT in armed.scenario.calls
         return object : StreamObserver<ByteArray> {
             private var answered = false
+            private var payment: PaymentConversation? = null
+
+            init {
+                // grpc skips onError for a cancel after the half-close, so a payment hears it here.
+                if (takesPayments) (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler { payment?.cancelled() }
+            }
 
             @Synchronized
             override fun onNext(value: ByteArray) {
+                payment?.let { return it.onNext(value) }
                 if (answered) return
                 answered = true
-                finish(method, armed.responder.respond(method, value), out)
+                if (takesPayments && isPublicPayment(value)) {
+                    payment = PaymentConversation(armed.responder, armed.log, out) { finish(SUBMIT_INTENT_PAYMENT, it, out) }
+                        .also { it.onNext(value) }
+                    return
+                }
+                val reply = armed.responder.respond(method, value)
+                if (loginTimer != null && method == "flipcash.account.v1.Account/Login" && reply is ScriptedReply.Response) {
+                    // Let Loading leave composition before it can reroute the login to DisplayName.
+                    loginTimer.schedule({ finish(method, reply, out) }, 1_500, TimeUnit.MILLISECONDS)
+                } else {
+                    finish(method, reply, out)
+                }
             }
 
-            override fun onError(t: Throwable) = Unit
-            override fun onCompleted() = Unit
+            override fun onError(t: Throwable) {
+                payment?.onError(t)
+            }
+
+            override fun onCompleted() {
+                payment?.onCompleted()
+            }
         }
     }
 
@@ -93,7 +135,7 @@ internal class ScriptedServer(
                     out.onCompleted()
                 }
                 is ScriptedReply.Failure -> out.onError(reply.code.toStatus().asException())
-                ScriptedReply.Hold -> Unit
+                is ScriptedReply.Hold -> reply.first?.let(out::onNext)
                 ScriptedReply.Unimplemented, ScriptedReply.Unscripted ->
                     out.onError(Status.UNIMPLEMENTED.asException())
                 is ScriptedReply.Refused ->

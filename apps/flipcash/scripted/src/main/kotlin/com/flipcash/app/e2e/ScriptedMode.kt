@@ -6,6 +6,8 @@ import android.util.Log
 import com.flipcash.app.auth.internal.accounts.AccountStore
 import com.flipcash.app.auth.internal.accounts.AccountStoreOverride
 import com.flipcash.app.auth.internal.accounts.processMemoryAccountStore
+import com.flipcash.app.e2e.payment.PaymentLedger
+import com.flipcash.app.e2e.payment.releasePayment
 import com.getcode.opencode.inject.ChannelKind
 import com.getcode.opencode.inject.ManagedChannelOverride
 import com.getcode.opencode.utils.network.defaultClientInterceptors
@@ -33,6 +35,7 @@ object ScriptedMode {
     private val process = ScriptedProcessState()
     private val arming: ScriptedArming? get() = process.arming
     private var server: ScriptedServer? = null
+    private var manualLaunch = false
 
     /** Where the call log is copied when the app is about to stop, set by the runner. */
     @Volatile
@@ -57,8 +60,14 @@ object ScriptedMode {
 
     @Synchronized
     internal fun prepareSession(context: Context) {
-        prepareSession(context.dataDir, isArmed) { spec -> arm(context, spec) }
+        prepareSession(context.dataDir, isArmed) { spec ->
+            arm(context, spec)
+            manualLaunch = true
+        }
     }
+
+    /** The UI test calls this only after both lines of the Paying page are visible. */
+    fun releasePayment() = checkNotNull(arming?.armed).responder.releasePayment()
 
     /** Dispatches the user's retry [click] through [dispatch], opening the responder's gate inside it. */
     fun retryTap(dispatch: (() -> Unit) -> Unit, click: () -> Boolean) {
@@ -78,13 +87,16 @@ object ScriptedMode {
         val armed = arming?.armed ?: return null
         val running = server ?: run {
             try {
-                armed.resolve(features.get())
+                val responder = armed.resolve(features.get())
+                if (manualLaunch) responder.withState {
+                    (featureState as? PaymentLedger)?.let { it.releaseAfterMs = it.payingDwellMs }
+                }
             } catch (_: Exception) {
                 // Never return null here. That would select a real channel.
                 stop("scripted feature registration failed")
                 error("scripted process did not terminate")
             }
-            ScriptedServer(armed) { reason -> stop(reason) }.also { server = it }
+            ScriptedServer(armed, manualLaunch) { reason -> stop(reason) }.also { server = it }
         }
         return running.channelBuilder().intercept(defaultClientInterceptors()).build()
     }

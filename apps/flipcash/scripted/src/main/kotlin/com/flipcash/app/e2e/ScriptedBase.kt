@@ -35,7 +35,9 @@ internal fun ScriptedCalls.registerBase() {
     }
 
     reply("flipcash.account.v1.Account/Login") {
-        FlipcashAccountService.LoginRequest.parseFrom(request)
+        val auth = FlipcashAccountService.LoginRequest.parseFrom(request).auth
+        // The first login's owner key is the payer; a later login with another key cannot pay.
+        if (state.owner == null && auth.hasKeyPair()) state.owner = auth.keyPair.pubKey.value.takeIf { it.size() == 32 }
         FlipcashAccountService.LoginResponse.newBuilder()
             .setResult(FlipcashAccountService.LoginResponse.Result.OK)
             .setUserId(state.user)
