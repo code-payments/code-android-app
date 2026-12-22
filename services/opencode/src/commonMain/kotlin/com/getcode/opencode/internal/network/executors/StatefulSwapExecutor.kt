@@ -159,14 +159,16 @@ internal class SwapExecutor(
                 }
 
                 OcpTransactionService.StatefulSwapResponse.ResponseCase.ERROR -> {
+                    // Deliver before logging: this stream has no timeout, so an error that logging
+                    // held up or lost would leave the swap waiting.
+                    streamRef.complete()
+                    onResult(Result.failure(SwapError.typed(response.error)))
                     val errors = handleErrors(intent, response.error.errorDetailsList)
                     trace(
                         tag = "Swap",
                         message = "Error: ($intent) (${response.error.code}) ${errors.joinToString("\n")}",
                         type = TraceType.Error
                     )
-                    streamRef.complete()
-                    onResult(Result.failure(SwapError.typed(response.error)))
                 }
 
                 OcpTransactionService.StatefulSwapResponse.ResponseCase.RESPONSE_NOT_SET -> Unit
@@ -236,9 +238,14 @@ private fun handleErrors(
                 val expected = SolanaTransaction.fromBytes(
                     error.invalidSignature.expectedTransaction.value
                 )
-                val produced = intent.transaction(intent.parameters!!)
-
-                expected?.diff(produced)
+                // Nothing here may throw: the caller has its result, but nothing catches a throw, so
+                // it would take the app down. The error can arrive before any parameters, and the
+                // builder refuses parameters that don't fit the route.
+                val comparison = runCatching {
+                    val produced = intent.parameters?.let(intent::transaction)
+                    if (produced != null) expected?.diff(produced)
+                    "Android produced: $produced"
+                }.getOrElse { "Comparison failed: ${it::class.simpleName}" }
 
                 errors.addAll(
                     listOf(
@@ -248,7 +255,7 @@ private fun handleErrors(
                         }",
                         "Transaction bytes: ${error.invalidSignature.expectedTransaction.value}",
                         "Transaction expected: $expected",
-                        "Android produced: $produced"
+                        comparison
                     )
                 )
             }
