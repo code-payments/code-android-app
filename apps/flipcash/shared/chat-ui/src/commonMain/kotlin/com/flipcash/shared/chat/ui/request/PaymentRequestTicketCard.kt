@@ -332,17 +332,17 @@ private fun TicketFoot(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val status = ticket.status
-            val hasFaces = status is PaymentRequestTicket.Status.Group && (status.paidPayers.isNotEmpty() || waitingForPayers)
-            if (status is PaymentRequestTicket.Status.Group && hasFaces) {
+            // The count stays at the trailing edge even if the payer lookup fails.
+            val trailCount = status is PaymentRequestTicket.Status.Group && status.paidCount > 0
+            if (status is PaymentRequestTicket.Status.Group && status.paidPayers.isNotEmpty()) {
                 PaidFaces(status.paidPayers.take(PaymentRequestTicketDefaults.MAX_FACES), profileOf)
             }
             Text(
                 text = status.text(),
                 style = PaymentRequestTicketType.from,
                 color = CodeTheme.colors.textSecondary,
-                // With faces the count trails them; alone it leads the row.
-                modifier = if (hasFaces) Modifier.weight(1f) else Modifier,
-                textAlign = if (hasFaces) TextAlign.End else TextAlign.Start,
+                modifier = if (trailCount) Modifier.weight(1f) else Modifier,
+                textAlign = if (trailCount) TextAlign.End else TextAlign.Start,
             )
         }
         when (val action = ticket.action) {

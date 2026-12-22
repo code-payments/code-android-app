@@ -330,7 +330,34 @@ class PaymentRequestTicketCardTest {
     }
 
     @Test
-    fun `the paid count trails the faces and a lone status leads`() {
+    fun `a positive count still trails after the payer list fails to load`() {
+        val ticket = payable.copy(
+            status = PaymentRequestTicket.Status.Group(paidCount = 1, paidPayers = emptyList()),
+            action = PaymentRequestTicket.Action.None,
+        )
+        show { PaymentRequestTicketCard(ticket, Modifier.width(300.dp)) }
+
+        val count = bounds("1 paid")
+        val lineRight = count.left + layoutOf("1 paid").getLineRight(0)
+        assertEquals(bounds("$46.60 each").right, lineRight, 1f)
+    }
+
+    @Test
+    fun `a closed group ticket without faces keeps its count trailing`() {
+        val ticket = payable.copy(
+            headline = PaymentRequestTicket.Headline.Closed,
+            status = PaymentRequestTicket.Status.Group(paidCount = 1, paidPayers = emptyList()),
+            action = PaymentRequestTicket.Action.None,
+        )
+        show { PaymentRequestTicketCard(ticket, Modifier.width(300.dp)) }
+
+        val count = bounds("1 paid")
+        val lineRight = count.left + layoutOf("1 paid").getLineRight(0)
+        assertEquals(bounds("Closed").right, lineRight, 1f)
+    }
+
+    @Test
+    fun `the paid count trails the faces`() {
         val withFaces = payable.copy(
             status = PaymentRequestTicket.Status.Group(paidCount = 2, paidPayers = listOf(List(16) { 2 }, List(16) { 3 })),
         )
@@ -344,10 +371,9 @@ class PaymentRequestTicketCardTest {
     @Test
     fun `nobody paid yet leads the foot`() {
         show { PaymentRequestTicketCard(payable, Modifier.width(300.dp), onPay = {}) }
-        val card = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode().boundsInRoot
         val status = bounds("Nobody's paid yet")
-        val pad = 16f * composeRule.density.density
-        assertTrue(status.left <= card.left + pad + 1f, "status $status card $card")
+        val lineLeft = status.left + layoutOf("Nobody's paid yet").getLineLeft(0)
+        assertEquals(bounds("Request").left, lineLeft, 1f)
     }
 
     @Test
