@@ -1,6 +1,7 @@
 package com.getcode.opencode.solana
 
 import com.getcode.opencode.internal.solana.ShortVec
+import com.getcode.opencode.internal.solana.utils.DataSlice.canConsume
 import com.getcode.opencode.internal.solana.utils.DataSlice.chunk
 import com.getcode.opencode.internal.solana.utils.DataSlice.consume
 import com.getcode.opencode.internal.solana.utils.DataSlice.tail
@@ -48,12 +49,13 @@ data class LegacyMessage(
             var payload: List<Byte> = list
 
             // Decode `header`
+            if (!payload.canConsume(MessageHeader.length)) return null
             val headerConsumed = payload.consume(MessageHeader.length)
             val header = MessageHeader.fromList(headerConsumed.consumed)
             payload = headerConsumed.remaining
 
             // Decode `accountKeys`
-            val (accountCount, accountData) = ShortVec.decodeLen(payload)
+            val (accountCount, accountData) = ShortVec.decodeLenOrNull(payload) ?: return null
             val messageAccounts = accountData.chunk(com.getcode.solana.keys.LENGTH_32, accountCount) {
                 com.getcode.solana.keys.PublicKey(
                     it
@@ -64,25 +66,24 @@ data class LegacyMessage(
             payload = accountData.tail(com.getcode.solana.keys.LENGTH_32 * accountCount)
 
             // Decode `recentBlockHash`
+            if (!payload.canConsume(com.getcode.solana.keys.LENGTH_32)) return null
             val hashConsumed = payload.consume(com.getcode.solana.keys.LENGTH_32)
             val hash = com.getcode.solana.keys.Hash(hashConsumed.consumed)
 
             payload = hashConsumed.remaining
 
             // Decode `instructions`
-            var (instructionCount, remainingData) = ShortVec.decodeLen(payload)
+            var (instructionCount, remainingData) = ShortVec.decodeLenOrNull(payload) ?: return null
             val compiledInstructions = mutableListOf<CompiledInstruction>()
 
             for (i in 0 until instructionCount) {
                 val instruction = CompiledInstruction.fromList(remainingData) ?: return null
 
-                if (instruction.programIndex >= messageAccounts.size) {
-                    return null
-                }
-
                 remainingData = remainingData.tail(instruction.byteLength)
                 compiledInstructions.add(instruction)
             }
+
+            if (!header.fits(messageAccounts.size, loadedAccounts = 0, compiledInstructions)) return null
 
             val metaAccounts = messageAccounts.mapIndexed { index, account ->
                 AccountMeta(

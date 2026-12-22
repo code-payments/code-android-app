@@ -3,6 +3,8 @@ package com.getcode.opencode.solana
 import com.getcode.opencode.internal.solana.ShortVec
 import com.getcode.opencode.internal.solana.model.MessageAddressLookupTable
 import com.getcode.opencode.internal.solana.utils.DataSlice.byteToUnsignedInt
+import com.getcode.opencode.internal.solana.utils.DataSlice.canConsume
+import com.getcode.opencode.internal.solana.utils.DataSlice.chunk
 import com.getcode.opencode.internal.solana.utils.DataSlice.consume
 import com.getcode.opencode.internal.solana.utils.DataSlice.prefix
 import com.getcode.opencode.internal.solana.utils.DataSlice.tail
@@ -56,6 +58,9 @@ data class VersionedMessageV0(
     }
 
     companion object {
+        /** Accounts are referred to by an unsigned byte. */
+        private const val MAX_ACCOUNTS = 256
+
         fun newInstance(data: List<Byte>): VersionedMessageV0? {
             if (data.isEmpty()) {
                 trace(type = TraceType.Error, message = "data is empty")
@@ -73,31 +78,37 @@ data class VersionedMessageV0(
                 return null
             }
             // Decode Header (manually, without decompiling instructions)
+            if (!remainingPayload.canConsume(MessageHeader.length)) {
+                trace(type = TraceType.Error, message = "not enough data for header")
+                return null
+            }
             val (headerBytes, remainingPayload1) = remainingPayload.consume(MessageHeader.length)
             payload = remainingPayload1
             val header = MessageHeader.fromList(headerBytes)
 
             // Decode static account keys
-            val (accountCount, accountData) = ShortVec.decodeLen(payload)
+            val (accountCount, accountData) = ShortVec.decodeLenOrNull(payload) ?: return null
             trace(type = TraceType.Process, message = "static account count: $accountCount")
 
-            val staticKeys = accountData.chunked(LENGTH_32).mapNotNull { chunk ->
-                runCatching { PublicKey(chunk) }.getOrNull()
+            val staticKeys = accountData.chunk(LENGTH_32, accountCount) { PublicKey(it) }
+            if (staticKeys == null) {
+                trace(type = TraceType.Error, message = "not enough data for static account keys")
+                return null
             }
 
             payload = accountData.tail(LENGTH_32 * accountCount)
 
             // Decode recent blockhash
-            val (hashBytes, remainingPayload2) = payload.consume(LENGTH_32)
-            payload = remainingPayload2
-            val hash = runCatching { Hash(hashBytes) }.getOrNull()
-            if (hash == null) {
-                trace(type = TraceType.Error, message = "failed to decode blockhash")
+            if (!payload.canConsume(LENGTH_32)) {
+                trace(type = TraceType.Error, message = "not enough data for blockhash")
                 return null
             }
+            val (hashBytes, remainingPayload2) = payload.consume(LENGTH_32)
+            payload = remainingPayload2
+            val hash = Hash(hashBytes)
 
             // Decode compiled instructions (without decompiling yet)
-            val (instructionCount, instructionsData) = ShortVec.decodeLen(payload)
+            val (instructionCount, instructionsData) = ShortVec.decodeLenOrNull(payload) ?: return null
             trace(type = TraceType.Process, message = "instruction count: $instructionCount")
 
             var remainingInstructionsData = instructionsData
@@ -117,7 +128,7 @@ data class VersionedMessageV0(
             payload = remainingInstructionsData
 
             // Decode Address Table Lookups
-            val (altCount, lookupData) = ShortVec.decodeLen(payload)
+            val (altCount, lookupData) = ShortVec.decodeLenOrNull(payload) ?: return null
             var remaining = lookupData
 
             val alts = mutableListOf<MessageAddressLookupTable>()
@@ -137,7 +148,7 @@ data class VersionedMessageV0(
                 }
 
                 // writable indexes
-                val (writableIndexLength, writableRemaining) = ShortVec.decodeLen(remaining)
+                val (writableIndexLength, writableRemaining) = ShortVec.decodeLenOrNull(remaining) ?: return null
                 remaining = writableRemaining
 
                 if (remaining.count() < writableIndexLength) {
@@ -152,7 +163,7 @@ data class VersionedMessageV0(
                 remaining = remaining.drop(writableIndexLength)
 
                 // readonly indexes
-                val (readonlyIndexLength, readonlyRemaining) = ShortVec.decodeLen(remaining)
+                val (readonlyIndexLength, readonlyRemaining) = ShortVec.decodeLenOrNull(remaining) ?: return null
                 remaining = readonlyRemaining
 
                 if (remaining.count() < readonlyIndexLength) {
@@ -174,6 +185,15 @@ data class VersionedMessageV0(
                 )
 
                 alts.add(lookup)
+            }
+
+            val loadedAccounts = alts.sumOf { it.writableIndexes.size + it.readonlyIndexes.size }
+            if (alts.any { it.writableIndexes.isEmpty() && it.readonlyIndexes.isEmpty() } ||
+                staticKeys.size + loadedAccounts > MAX_ACCOUNTS ||
+                !header.fits(staticKeys.size, loadedAccounts, compiledInstructions)
+            ) {
+                trace(type = TraceType.Error, message = "Solana would refuse this message")
+                return null
             }
 
             // now we have everything, return the v0 message

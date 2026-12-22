@@ -92,12 +92,9 @@ data class CompiledInstruction(
     }
 
     fun decompile(accounts: List<AccountMeta>): Instruction? {
-        if (accounts.size < accountIndexes.size + 1) { // +1 for program
-            return null
-        }
-
-        val program = accounts[programIndex.toInt()].publicKey
-        val accountsD = accountIndexes.map { accounts[it.toInt()] }
+        // Indexes are unsigned bytes on the wire.
+        val program = accounts.getOrNull(programIndex.toInt() and 0xFF)?.publicKey ?: return null
+        val accountsD = accountIndexes.map { accounts.getOrNull(it.toInt() and 0xFF) ?: return null }
 
         return Instruction(
             program = program,
@@ -118,14 +115,14 @@ data class CompiledInstruction(
             val index = indexConsumed.consumed.first()
             payload = indexConsumed.remaining
 
-            var (accountCount, accountData) = ShortVec.decodeLen(payload)
+            var (accountCount, accountData) = ShortVec.decodeLenOrNull(payload) ?: return null
             if (accountData.size < accountCount) return null
 
             val accountIndexesConsumed = accountData.consume(accountCount)
             accountData = accountIndexesConsumed.remaining
             val accountIndexes = accountIndexesConsumed.consumed
 
-            val (opaqueCount, opaqueData) = ShortVec.decodeLen(accountData)
+            val (opaqueCount, opaqueData) = ShortVec.decodeLenOrNull(accountData) ?: return null
             if(opaqueData.size < opaqueCount) return null
 
             return CompiledInstruction(
