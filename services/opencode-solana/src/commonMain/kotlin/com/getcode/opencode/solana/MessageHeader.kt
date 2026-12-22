@@ -17,6 +17,26 @@ open class MessageHeader(
         )
     }
 
+    /**
+     * Whether a message with this header, these account counts and these [instructions] passes the
+     * checks that Solana's `Message::sanitize` makes for legacy and v0 alike.
+     */
+    internal fun fits(
+        staticAccounts: Int,
+        loadedAccounts: Int,
+        instructions: List<CompiledInstruction>,
+    ): Boolean {
+        if (requiredSignatures + readOnly > staticAccounts) return false
+        // The first signer pays the fee, so it has to be writable.
+        if (readOnlySigners >= requiredSignatures) return false
+
+        return instructions.all { instruction ->
+            // A program can't be the fee payer, or come from a lookup table.
+            instruction.programIndex.byteToUnsignedInt() in 1 until staticAccounts &&
+                    instruction.accountIndexes.all { it.byteToUnsignedInt() < staticAccounts + loadedAccounts }
+        }
+    }
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other == null || this::class != other::class) return false

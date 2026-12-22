@@ -115,14 +115,14 @@ data class CompiledInstruction(
             val index = indexConsumed.consumed.first()
             payload = indexConsumed.remaining
 
-            var (accountCount, accountData) = ShortVec.decodeLen(payload)
+            var (accountCount, accountData) = ShortVec.decodeLenOrNull(payload) ?: return null
             if (accountData.size < accountCount) return null
 
             val accountIndexesConsumed = accountData.consume(accountCount)
             accountData = accountIndexesConsumed.remaining
             val accountIndexes = accountIndexesConsumed.consumed
 
-            val (opaqueCount, opaqueData) = ShortVec.decodeLen(accountData)
+            val (opaqueCount, opaqueData) = ShortVec.decodeLenOrNull(accountData) ?: return null
             if(opaqueData.size < opaqueCount) return null
 
             return CompiledInstruction(

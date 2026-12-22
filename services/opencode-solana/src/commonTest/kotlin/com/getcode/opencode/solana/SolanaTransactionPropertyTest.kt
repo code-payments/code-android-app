@@ -5,10 +5,12 @@ import com.getcode.opencode.internal.solana.ShortVec
 import com.getcode.opencode.internal.solana.extensions.deriveAssociatedAccount
 import com.getcode.opencode.internal.solana.extensions.deriveDepositAccount
 import com.getcode.opencode.internal.solana.extensions.deriveVirtualMachineAccount
+import com.getcode.opencode.internal.solana.model.MessageAddressLookupTable
 import com.getcode.opencode.model.transactions.AddressLookupTable
 import com.getcode.solana.keys.AccountMeta
 import com.getcode.solana.keys.Hash
 import com.getcode.solana.keys.PublicKey
+import com.getcode.solana.keys.Signature
 import com.getcode.solana.keys.base58
 import kotlin.random.Random
 import kotlin.random.nextInt
@@ -38,12 +40,29 @@ class SolanaTransactionPropertyTest {
     }
 
     @Test
+    fun a_length_not_in_its_shortest_form_is_refused() = repeat(CASES) {
+        val length = anyLength()
+        val shortest = ShortVec.encodeLen(length)
+        val padded = shortest.dropLast(1) + (shortest.last().toInt() or 0x80).toByte() + 0
+        val tooLarge = random.nextInt(MAX_LENGTH + 1..0x1F_FFFF)
+        val rest = anyBytes(random.nextInt(0..4))
+
+        assertNull(ShortVec.decodeLenOrNull(padded + rest), "length=$length encoded as $padded")
+        assertNull(ShortVec.decodeLenOrNull(ShortVec.encodeLen(tooLarge) + rest), "length=$tooLarge")
+
+        // Data shorter than its length would be refused anyway, so give the instruction all of it.
+        val instruction = listOf<Byte>(1, 0) + padded + anyBytes(length)
+        assertNull(CompiledInstruction.fromList(instruction), "an instruction with $length bytes, encoded as $padded")
+    }
+
+    @Test
     fun a_transaction_survives_encode_and_decode() = repeat(CASES) {
         val built = anyTransaction()
         val encoded = built.transaction.encode()
         val decoded = assertNotNull(SolanaTransaction.fromList(encoded), "refused $built")
 
         assertEquals(built.transaction.message.accountKeys, decoded.message.accountKeys, "account keys of $built")
+        assertEquals(built.transaction.signatures.toList(), decoded.signatures.toList(), "signatures of $built")
         assertEquals(encoded, decoded.encode(), "encoded again: $built")
     }
 
@@ -52,7 +71,8 @@ class SolanaTransactionPropertyTest {
         val built = anyTransaction()
         val encoded = built.transaction.encode()
         // Few random cuts land where the signature count and the header are, so aim some of them there.
-        val messageStart = encoded.size - built.transaction.message.encode().size
+        val message = built.transaction.message.encode()
+        val messageStart = encoded.size - message.size
         val kept = when (random.nextInt(4)) {
             0 -> random.nextInt(5)
             1 -> messageStart + random.nextInt(5)
@@ -60,6 +80,65 @@ class SolanaTransactionPropertyTest {
         }
 
         assertNull(SolanaTransaction.fromList(encoded.take(kept)), "decoded $kept of ${encoded.size} bytes of $built")
+
+        // Each decoder says null itself, rather than leaving a caller to catch what it throws.
+        val messageKept = if (random.nextBoolean()) random.nextInt(5) else random.nextInt(message.size)
+        val cutMessage = message.take(messageKept)
+        val decodedMessage =
+            if (built.tables == null) LegacyMessage.newInstance(cutMessage) else VersionedMessageV0.newInstance(cutMessage)
+        assertNull(decodedMessage, "decoded $messageKept of ${message.size} bytes of the message in $built")
+
+        for (instruction in built.transaction.message.instructions.map { it.encode() }) {
+            val cut = instruction.take(random.nextInt(instruction.size))
+            assertNull(CompiledInstruction.fromList(cut), "decoded $cut, cut from $instruction")
+        }
+    }
+
+    @Test
+    fun a_transaction_with_the_wrong_number_of_signatures_is_refused() = repeat(CASES) {
+        val built = anyTransaction()
+        val required = built.transaction.message.header.requiredSignatures
+        val count = if (random.nextInt(4) == 0) 0 else (0..required + 3).filter { it != required }.random(random)
+        val signatures = MutableList(count) { Signature(anyBytes(64)) }
+
+        assertNull(
+            SolanaTransaction.fromList(built.transaction.copy(signatures = signatures).encode()),
+            "decoded with $count signatures, needs $required: $built",
+        )
+    }
+
+    /** The checks Solana's own `sanitize` makes before it runs a message. */
+    @Test
+    fun a_message_with_an_impossible_header_or_index_is_refused() = repeat(CASES) {
+        val built = anyTransaction()
+        val message = MessageParts(built.transaction.message)
+        val static = message.keys.size
+        val loadable = static + message.lookups.sumOf { it.writableIndexes.size + it.readonlyIndexes.size }
+        assertEquals(built.transaction.message.encode(), message.encode(), "assembled $built")
+        assertNotNull(Message.newInstance(message.encode()), "refused before any change: $built")
+
+        val header = message.header
+        val changes = mutableMapOf(
+            "more signers and read-only accounts than accounts" to
+                message.copy(header = header.with(readOnly = static - header.requiredSignatures + random.nextInt(1..3))),
+            "every signer read-only" to
+                message.copy(header = header.with(readOnlySigners = header.requiredSignatures + random.nextInt(0..3))),
+            "the payer as a program" to message.withAnInstruction(program = 0),
+            "a program outside the message's own accounts" to
+                message.withAnInstruction(program = random.nextInt(static..loadable + 3)),
+            "an account that isn't there" to
+                message.withAnInstruction(program = static - 1, account = random.nextInt(loadable..loadable + 3)),
+        )
+        if (built.tables != null) {
+            changes["a lookup that loads nothing"] =
+                message.copy(lookups = message.lookups + MessageAddressLookupTable(anyKey(), emptyList(), emptyList()))
+            changes["more accounts than an index can reach"] =
+                message.copy(lookups = message.lookups + MessageAddressLookupTable(anyKey(), anyBytes(257 - loadable), emptyList()))
+        }
+
+        for ((change, changed) in changes) {
+            assertNull(Message.newInstance(changed.encode()), "decoded with $change: $built")
+        }
     }
 
     @Test
@@ -112,6 +191,40 @@ class SolanaTransactionPropertyTest {
 
     private data class RequestedInstruction(val program: PublicKey, val accounts: List<PublicKey>, val data: List<Byte>)
 
+    /** A message taken apart, so that a test can put it back together wrongly. */
+    private data class MessageParts(
+        val version: MessageVersion,
+        val header: MessageHeader,
+        val keys: List<PublicKey>,
+        val blockhash: Hash,
+        val instructions: List<CompiledInstruction>,
+        val lookups: List<MessageAddressLookupTable>,
+    ) {
+        constructor(message: Message) : this(
+            message.version,
+            message.header,
+            message.accountKeys,
+            message.recentBlockhash,
+            message.instructions,
+            message.addressLookupTables,
+        )
+
+        fun withAnInstruction(program: Int, account: Int = 0): MessageParts =
+            copy(instructions = instructions + CompiledInstruction(program.toByte(), listOf(account.toByte()), emptyList()))
+
+        fun encode(): List<Byte> {
+            val body = header.encode().toList() + ShortVec.encodeList(keys.map { it.bytes }) + blockhash.bytes +
+                ShortVec.encodeList(instructions.map { it.encode() })
+            return when (version) {
+                MessageVersion.legacy -> body
+                MessageVersion.v0 -> listOf(0x80.toByte()) + body + ShortVec.encodeList(lookups.map { it.encode() })
+            }
+        }
+    }
+
+    private fun MessageHeader.with(readOnlySigners: Int = this.readOnlySigners, readOnly: Int = this.readOnly) =
+        MessageHeader(requiredSignatures, readOnlySigners, readOnly)
+
     private class Built(
         val payer: PublicKey,
         val instructions: List<Instruction>,
@@ -162,7 +275,7 @@ class SolanaTransactionPropertyTest {
         val poolSize = if (random.nextInt(20) == 0) random.nextInt(125..200) else random.nextInt(1..12)
         val pool = List(poolSize) { anyKey() }
 
-        val instructions = List(random.nextInt(1..4)) { index ->
+        val instructions = List(random.nextInt(0..4)) { index ->
             // The pool is used in full once it is large, and repeats accounts otherwise.
             val keys = if (index == 0 && poolSize >= 125) pool else List(random.nextInt(0..8)) { pool.random(random) }
             val accounts = keys.map { key ->
@@ -197,11 +310,12 @@ class SolanaTransactionPropertyTest {
 
         val blockhash = Hash(anyBytes(32))
         val tables = if (random.nextBoolean()) List(random.nextInt(0..3)) { anyTable(pool) } else null
-        val transaction = if (tables == null) {
+        val unsigned = if (tables == null) {
             SolanaTransaction.newInstance(payer, blockhash, instructions)
         } else {
             SolanaTransaction.newV0Instance(payer, blockhash, tables, instructions)
         }
+        val transaction = unsigned.copy(signatures = MutableList(unsigned.signatures.size) { Signature(anyBytes(64)) })
         return Built(payer, instructions, tables, requested, transaction)
     }
 

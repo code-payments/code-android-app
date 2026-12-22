@@ -105,14 +105,15 @@ sealed interface Message {
                 return null
             }
 
-            return try {
-                when (version) {
-                    MessageVersion.legacy -> LegacyMessage.newInstance(data)?.let(::Legacy)
-                    MessageVersion.v0 -> VersionedMessageV0.newInstance(data)?.let(::VersionedV0)
+            return when (version) {
+                MessageVersion.legacy -> {
+                    val message = LegacyMessage.newInstance(data) ?: return null
+                    Legacy(message)
                 }
-            } catch (_: IllegalArgumentException) {
-                // ShortVec refused a length: the data ends inside one, or it isn't a length at all.
-                null
+                MessageVersion.v0 -> {
+                    val message = VersionedMessageV0.newInstance(data) ?: return null
+                    VersionedV0(message)
+                }
             }
         }
     }

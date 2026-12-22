@@ -6,46 +6,36 @@ import com.getcode.opencode.internal.solana.utils.DataSlice.tail
 @InternalOpenCodeApi public object ShortVec {
     /** Solana lengths are 16-bit, which takes three groups of 7 bits. */
     private const val MAX_LEN_BYTES = 3
+    private const val MAX_LEN = 0xFFFF
 
     /**
-     * decodeLen decodes a ShortVec encoded length from the [input].
+     * Decodes a ShortVec encoded length from the start of the [input], as strictly as Solana does.
      *
-     * @param input - the bytes the length is encoded in
-     * @return - returns the decoded length of the ShortVec and Offset
-     * @throws IllegalArgumentException if the input ends mid-length, or the length runs past [MAX_LEN_BYTES]
+     * @param input - the input list that the length is encoded in
+     * @return - returns the decoded length of the ShortVec and the bytes after it, or null if the
+     * input ends mid-length, or the length is above [MAX_LEN] or takes more bytes than it needs
      */
-    private fun decodeLen(input: ByteArray): Pair<Int, Int> {
-        var offset = 0
+    fun decodeLenOrNull(input: List<Byte>): Pair<Int, List<Byte>>? {
         var value = 0
 
-        while (true) {
-            require(offset < input.size) { "The input ends inside a length" }
-            require(offset < MAX_LEN_BYTES) { "A length takes at most $MAX_LEN_BYTES bytes" }
-            val byte = input[offset].toInt()
+        for (offset in 0 until MAX_LEN_BYTES) {
+            val byte = input.getOrNull(offset)?.toInt() ?: return null
+            if (byte == 0 && offset > 0) return null
 
             value = value or (byte and 0x7f shl (offset * 7))
-            offset++
 
             if ((byte and 0x80) == 0) {
-                break
+                return if (value <= MAX_LEN) Pair(value, input.tail(offset + 1)) else null
             }
         }
 
-        return Pair(value, offset)
+        return null
     }
 
-    /**
-     * decodeLen decodes a ShortVec encoded length from the [input].
-     *
-     * @param input - the input list that the length is encoded in
-     * @return - returns the decoded length of the ShortVec and the bytes after it
-     * @throws IllegalArgumentException if the input ends mid-length, or the length is too long
-     */
+    /** [decodeLenOrNull], for input that is known to start with a length. */
     fun decodeLen(input: List<Byte>): Pair<Int, List<Byte>> {
-        val l = decodeLen(input.toByteArray())
-        return Pair(l.first, input.tail(l.second))
+        return requireNotNull(decodeLenOrNull(input)) { "The input doesn't start with a length" }
     }
-
 
     /**
      * encodeLen ShortVec encodes [length].

@@ -55,7 +55,7 @@ data class LegacyMessage(
             payload = headerConsumed.remaining
 
             // Decode `accountKeys`
-            val (accountCount, accountData) = ShortVec.decodeLen(payload)
+            val (accountCount, accountData) = ShortVec.decodeLenOrNull(payload) ?: return null
             val messageAccounts = accountData.chunk(com.getcode.solana.keys.LENGTH_32, accountCount) {
                 com.getcode.solana.keys.PublicKey(
                     it
@@ -73,19 +73,17 @@ data class LegacyMessage(
             payload = hashConsumed.remaining
 
             // Decode `instructions`
-            var (instructionCount, remainingData) = ShortVec.decodeLen(payload)
+            var (instructionCount, remainingData) = ShortVec.decodeLenOrNull(payload) ?: return null
             val compiledInstructions = mutableListOf<CompiledInstruction>()
 
             for (i in 0 until instructionCount) {
                 val instruction = CompiledInstruction.fromList(remainingData) ?: return null
 
-                if (instruction.programIndex.toInt() and 0xFF >= messageAccounts.size) {
-                    return null
-                }
-
                 remainingData = remainingData.tail(instruction.byteLength)
                 compiledInstructions.add(instruction)
             }
+
+            if (!header.fits(messageAccounts.size, loadedAccounts = 0, compiledInstructions)) return null
 
             val metaAccounts = messageAccounts.mapIndexed { index, account ->
                 AccountMeta(
