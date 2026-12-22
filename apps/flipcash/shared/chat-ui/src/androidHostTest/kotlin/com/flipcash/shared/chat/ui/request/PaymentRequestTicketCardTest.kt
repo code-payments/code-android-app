@@ -17,6 +17,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -255,6 +257,23 @@ class PaymentRequestTicketCardTest {
         for (step in listOf(0.3f, 0.6f, 1f)) {
             reveal = step
             assertEquals(closed, footGap(), "the foot slid against the card's bottom at $step")
+        }
+    }
+
+    @Test
+    fun `at largest type Request stacks above a complete amount`() {
+        show {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                PaymentRequestTicketCard(payable, Modifier.width(264.dp))
+            }
+        }
+        assertTrue(bounds("Request").bottom <= bounds("$46.60 each").top)
+        for (text in listOf("Request", "$46.60 each")) {
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+            assertFalse(layouts.single().hasVisualOverflow)
+            assertEquals(1, layouts.single().lineCount)
         }
     }
 

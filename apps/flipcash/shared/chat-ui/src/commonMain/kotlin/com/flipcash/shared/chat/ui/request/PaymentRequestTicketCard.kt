@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.CornerRadius
@@ -223,16 +225,14 @@ private fun TicketHead(
     // the line itself (see [revealed]); a spaced Column would hold the gap open at zero height.
     val gap = PaymentRequestTicketDefaults.HeadGap
     Column(modifier = modifier.fillMaxWidth().clearAndSetSemantics {}) {
-        // One split row: "Request" yields to the headline, so a long amount or a large font scale
-        // never wraps the label or pushes the amount off the card.
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Keep the original split row until its two unbroken strings no longer fit.
+        Layout(content = {
             Text(
                 text = stringResource(Res.string.label_paymentRequest_card),
                 style = PaymentRequestTicketType.label,
                 color = CodeTheme.colors.textSecondary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).then(head.label),
+                modifier = head.label,
             )
             Text(
                 text = ticket.headline.text(),
@@ -243,8 +243,20 @@ private fun TicketHead(
                     CodeTheme.colors.textMain
                 },
                 maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = PaymentRequestTicketType.headline.fontSize),
                 modifier = head.headline,
             )
+        }) { (label, headline), constraints ->
+            val width = constraints.maxWidth
+            val amount = headline.measure(constraints.copy(minWidth = 0))
+            val remaining = width - amount.width
+            val stack = label.maxIntrinsicWidth(constraints.maxHeight) > remaining
+            val name = label.measure(constraints.copy(minWidth = if (stack) 0 else remaining))
+            val height = if (stack) name.height + amount.height else maxOf(name.height, amount.height)
+            layout(width, height) {
+                name.placeRelative(0, if (stack) 0 else (height - name.height) / 2)
+                amount.placeRelative(width - amount.width, if (stack) name.height else (height - amount.height) / 2)
+            }
         }
         val titleStyle = PaymentRequestTicketType.title
         when {
