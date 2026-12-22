@@ -1,6 +1,7 @@
 package com.getcode.opencode.solana
 
 import com.getcode.opencode.internal.solana.ShortVec
+import com.getcode.opencode.internal.solana.utils.DataSlice.canConsume
 import com.getcode.opencode.internal.solana.utils.DataSlice.chunk
 import com.getcode.opencode.internal.solana.utils.DataSlice.consume
 import com.getcode.opencode.internal.solana.utils.DataSlice.tail
@@ -48,6 +49,7 @@ data class LegacyMessage(
             var payload: List<Byte> = list
 
             // Decode `header`
+            if (!payload.canConsume(MessageHeader.length)) return null
             val headerConsumed = payload.consume(MessageHeader.length)
             val header = MessageHeader.fromList(headerConsumed.consumed)
             payload = headerConsumed.remaining
@@ -64,6 +66,7 @@ data class LegacyMessage(
             payload = accountData.tail(com.getcode.solana.keys.LENGTH_32 * accountCount)
 
             // Decode `recentBlockHash`
+            if (!payload.canConsume(com.getcode.solana.keys.LENGTH_32)) return null
             val hashConsumed = payload.consume(com.getcode.solana.keys.LENGTH_32)
             val hash = com.getcode.solana.keys.Hash(hashConsumed.consumed)
 
@@ -76,7 +79,7 @@ data class LegacyMessage(
             for (i in 0 until instructionCount) {
                 val instruction = CompiledInstruction.fromList(remainingData) ?: return null
 
-                if (instruction.programIndex >= messageAccounts.size) {
+                if (instruction.programIndex.toInt() and 0xFF >= messageAccounts.size) {
                     return null
                 }
 

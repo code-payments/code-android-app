@@ -92,12 +92,9 @@ data class CompiledInstruction(
     }
 
     fun decompile(accounts: List<AccountMeta>): Instruction? {
-        if (accounts.size < accountIndexes.size + 1) { // +1 for program
-            return null
-        }
-
-        val program = accounts[programIndex.toInt()].publicKey
-        val accountsD = accountIndexes.map { accounts[it.toInt()] }
+        // Indexes are unsigned bytes on the wire.
+        val program = accounts.getOrNull(programIndex.toInt() and 0xFF)?.publicKey ?: return null
+        val accountsD = accountIndexes.map { accounts.getOrNull(it.toInt() and 0xFF) ?: return null }
 
         return Instruction(
             program = program,

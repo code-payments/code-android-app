@@ -3,6 +3,8 @@ package com.getcode.opencode.solana
 import com.getcode.opencode.internal.solana.ShortVec
 import com.getcode.opencode.internal.solana.model.MessageAddressLookupTable
 import com.getcode.opencode.internal.solana.utils.DataSlice.byteToUnsignedInt
+import com.getcode.opencode.internal.solana.utils.DataSlice.canConsume
+import com.getcode.opencode.internal.solana.utils.DataSlice.chunk
 import com.getcode.opencode.internal.solana.utils.DataSlice.consume
 import com.getcode.opencode.internal.solana.utils.DataSlice.prefix
 import com.getcode.opencode.internal.solana.utils.DataSlice.tail
@@ -73,6 +75,10 @@ data class VersionedMessageV0(
                 return null
             }
             // Decode Header (manually, without decompiling instructions)
+            if (!remainingPayload.canConsume(MessageHeader.length)) {
+                trace(type = TraceType.Error, message = "not enough data for header")
+                return null
+            }
             val (headerBytes, remainingPayload1) = remainingPayload.consume(MessageHeader.length)
             payload = remainingPayload1
             val header = MessageHeader.fromList(headerBytes)
@@ -81,20 +87,22 @@ data class VersionedMessageV0(
             val (accountCount, accountData) = ShortVec.decodeLen(payload)
             trace(type = TraceType.Process, message = "static account count: $accountCount")
 
-            val staticKeys = accountData.chunked(LENGTH_32).mapNotNull { chunk ->
-                runCatching { PublicKey(chunk) }.getOrNull()
+            val staticKeys = accountData.chunk(LENGTH_32, accountCount) { PublicKey(it) }
+            if (staticKeys == null) {
+                trace(type = TraceType.Error, message = "not enough data for static account keys")
+                return null
             }
 
             payload = accountData.tail(LENGTH_32 * accountCount)
 
             // Decode recent blockhash
-            val (hashBytes, remainingPayload2) = payload.consume(LENGTH_32)
-            payload = remainingPayload2
-            val hash = runCatching { Hash(hashBytes) }.getOrNull()
-            if (hash == null) {
-                trace(type = TraceType.Error, message = "failed to decode blockhash")
+            if (!payload.canConsume(LENGTH_32)) {
+                trace(type = TraceType.Error, message = "not enough data for blockhash")
                 return null
             }
+            val (hashBytes, remainingPayload2) = payload.consume(LENGTH_32)
+            payload = remainingPayload2
+            val hash = Hash(hashBytes)
 
             // Decode compiled instructions (without decompiling yet)
             val (instructionCount, instructionsData) = ShortVec.decodeLen(payload)

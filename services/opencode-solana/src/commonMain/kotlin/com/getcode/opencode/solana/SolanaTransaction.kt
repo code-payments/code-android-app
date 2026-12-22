@@ -116,7 +116,7 @@ data class SolanaTransaction(val message: Message, val signatures: List<Signatur
 
     companion object {
         fun fromList(list: List<Byte>): SolanaTransaction? {
-            val (signatureCount, payload) = ShortVec.decodeLen(list)
+            val (signatureCount, payload) = runCatching { ShortVec.decodeLen(list) }.getOrNull() ?: return null
 
             if (payload.size < signatureCount * LENGTH_64) {
                 return null

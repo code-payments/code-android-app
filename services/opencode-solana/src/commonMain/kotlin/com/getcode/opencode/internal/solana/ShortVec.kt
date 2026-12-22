@@ -4,26 +4,29 @@ import com.getcode.opencode.annotations.InternalOpenCodeApi
 import com.getcode.opencode.internal.solana.utils.DataSlice.tail
 
 @InternalOpenCodeApi public object ShortVec {
+    /** Solana lengths are 16-bit, which takes three groups of 7 bits. */
+    private const val MAX_LEN_BYTES = 3
+
     /**
      * decodeLen decodes a ShortVec encoded length from the [input].
      *
      * @param input - the bytes the length is encoded in
      * @return - returns the decoded length of the ShortVec and Offset
+     * @throws IllegalArgumentException if the input ends mid-length, or the length runs past [MAX_LEN_BYTES]
      */
     private fun decodeLen(input: ByteArray): Pair<Int, Int> {
         var offset = 0
-        var position = 0
-        val valBuf = ByteArray(1)
         var value = 0
 
         while (true) {
-            // Reads like ByteArrayInputStream.read(valBuf) did: past the end, valBuf keeps its byte.
-            if (position < input.size) valBuf[0] = input[position++]
+            require(offset < input.size) { "The input ends inside a length" }
+            require(offset < MAX_LEN_BYTES) { "A length takes at most $MAX_LEN_BYTES bytes" }
+            val byte = input[offset].toInt()
 
-            value = value or (valBuf[0].toInt() and 0x7f shl (offset * 7))
+            value = value or (byte and 0x7f shl (offset * 7))
             offset++
 
-            if ((valBuf[0].toInt() and 0x80) == 0) {
+            if ((byte and 0x80) == 0) {
                 break
             }
         }
@@ -35,7 +38,8 @@ import com.getcode.opencode.internal.solana.utils.DataSlice.tail
      * decodeLen decodes a ShortVec encoded length from the [input].
      *
      * @param input - the input list that the length is encoded in
-     * @return - returns the decoded length of the ShortVec and Offset
+     * @return - returns the decoded length of the ShortVec and the bytes after it
+     * @throws IllegalArgumentException if the input ends mid-length, or the length is too long
      */
     fun decodeLen(input: List<Byte>): Pair<Int, List<Byte>> {
         val l = decodeLen(input.toByteArray())
