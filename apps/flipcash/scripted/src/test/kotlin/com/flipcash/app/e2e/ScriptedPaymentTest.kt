@@ -178,9 +178,13 @@ class ScriptedPaymentTest {
         assertEquals(1, replies.messages.size)
         assertFalse(armed.log.lines().any { it.startsWith(SUBMIT_INTENT_PAYMENT) })
         assertEquals(25_000_000L, balance())
-        assertTrue(ticket().callerPayer.hasUnpaid())
-        assertEquals(1, payers(Section.UNPAID).payersCount)
+        // A collection owes nothing: no caller row or unpaid payer until someone contributes.
+        val unpaid = ticket()
+        assertFalse(unpaid.hasCallerPayer())
+        assertEquals(Payment.PayerSummary.getDefaultInstance(), unpaid.paymentRequest.payerSummary)
+        assertEquals(0, payers(Section.UNPAID).payersCount)
         assertEquals(0, payers(Section.PAID).payersCount)
+        assertEquals(0, openRequests().paymentRequestsCount)
 
         responder.releasePayment()
         responder.releasePayment()
@@ -190,21 +194,26 @@ class ScriptedPaymentTest {
         assertEquals(1, armed.log.lines().count { it == "$SUBMIT_INTENT_PAYMENT ok" })
         assertEquals(15_000_000L, balance())
         val read = ticket()
-        assertEquals(1, read.paymentRequest.payerSummary.paidCount)
-        assertEquals(10.0, read.paymentRequest.payerSummary.nativeAmountPaid)
+        assertEquals(
+            Payment.PayerSummary.newBuilder().setPayerCount(1).setPaidCount(1).setNativeAmountPaid(10.0).build(),
+            read.paymentRequest.payerSummary,
+        )
         assertEquals(10.0, read.callerPayer.nativeAmountPaid)
+        assertEquals(0.0, read.callerPayer.nativeAmountDue)
         assertEquals(actions.submitActions.id.value, read.callerPayer.paid.intent.value)
         assertEquals(0, payers(Section.UNPAID).payersCount)
         val paid = payers(Section.PAID)
         assertEquals(2L, paid.version)
         assertEquals(paid.version, read.paymentRequest.version)
         assertEquals(read.callerPayer, paid.payersList.single())
-        val page = Requests.GetChatPaymentRequestsResponse.parseFrom(call(
-            requests + "GetChatPaymentRequests", Requests.GetChatPaymentRequestsRequest.newBuilder()
-                .setChatId(chatId).setSection(Requests.GetChatPaymentRequestsRequest.Section.OPEN).build(),
-        ))
-        assertEquals(read.paymentRequest, page.paymentRequestsList.single())
+        // With no ends_at, OPEN never lists it: the widget message is the way in.
+        assertEquals(0, openRequests().paymentRequestsCount)
     }
+
+    private fun openRequests() = Requests.GetChatPaymentRequestsResponse.parseFrom(call(
+        requests + "GetChatPaymentRequests", Requests.GetChatPaymentRequestsRequest.newBuilder()
+            .setChatId(chatId).setSection(Requests.GetChatPaymentRequestsRequest.Section.OPEN).build(),
+    ))
 
     @Test
     fun `a rejected second stream leaves the held payment's release`() {

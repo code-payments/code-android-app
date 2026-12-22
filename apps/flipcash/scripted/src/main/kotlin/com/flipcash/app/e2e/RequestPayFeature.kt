@@ -103,7 +103,7 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
         val ticket = Payment.PaymentRequestMetadata.newBuilder()
             .setPaymentRequestId(requestId).setCreator(creator).setCreatedAt(created).setVersion(1)
             .setStatus(Payment.PaymentRequestStatus.PAYMENT_REQUEST_STATUS_OPEN)
-            .setPayerSummary(Payment.PayerSummary.newBuilder().setPayerCount(1).setNativeAmountDue(amount))
+            .setPayerSummary(Payment.PayerSummary.getDefaultInstance())
             .setGroupChat(Payment.GroupChatPaymentRequest.newBuilder().setChatId(chatId)
                 .setCollection(Payment.Collection.newBuilder().setCurrency("usd")
                     .setFixed(Payment.Collection.FixedAmount.newBuilder().setNativeAmount(amount))))
@@ -117,40 +117,38 @@ internal class RequestPayFeature @Inject constructor() : ScriptedFeature {
             nativeAmount = amount,
             payingDwellMs = group.payingDwellMs,
         ).also { state.featureState = it }
-        val viewer = Payment.Payer.newBuilder().setUserId(state.user).setNativeAmountDue(amount)
-            .setUnpaid(Payment.Payer.Unpaid.getDefaultInstance()).build()
-        // The collection stays open for other members. Both payer sections share the new version.
+        // A collection owes nothing (paymentrequest/v1 model.proto): a member becomes a payer only
+        // by contributing, so nothing is due and every payer is paid. Both payer sections share
+        // the paid version, and the collection stays open for other members.
         val paidTicket = ticket.toBuilder().setVersion(2)
-            .setPayerSummary(ticket.payerSummary.toBuilder().setPaidCount(1).setNativeAmountPaid(amount))
+            .setPayerSummary(Payment.PayerSummary.newBuilder().setPayerCount(1).setPaidCount(1).setNativeAmountPaid(amount))
             .build()
         val paidViewer by lazy {
-            viewer.toBuilder().setNativeAmountPaid(amount).setPaid(
+            Payment.Payer.newBuilder().setUserId(state.user).setNativeAmountPaid(amount).setPaid(
                 Payment.Paid.newBuilder().setPaidAt(now())
                     .setIntent(Common.IntentId.newBuilder().setValue(checkNotNull(ledger.paidIntentId))),
             ).build()
         }
-        fun currentTicket() = if (ledger.paidBy == state.user) paidTicket else ticket
-        fun currentViewer() = if (ledger.paidBy == state.user) paidViewer else viewer
+        fun isPaid() = ledger.paidBy == state.user
+        fun currentTicket() = if (isPaid()) paidTicket else ticket
 
+        // With no ends_at, the collection is never in OPEN: the widget message is the only way in.
         reply("flipcash.paymentrequest.v1.PaymentRequest/GetChatPaymentRequests") {
-            val query = Requests.GetChatPaymentRequestsRequest.parseFrom(request)
-            require(query.chatId == chatId)
-            Requests.GetChatPaymentRequestsResponse.newBuilder().apply {
-                if (query.section == Requests.GetChatPaymentRequestsRequest.Section.OPEN) addPaymentRequests(currentTicket())
-            }.build().toByteArray()
+            require(Requests.GetChatPaymentRequestsRequest.parseFrom(request).chatId == chatId)
+            Requests.GetChatPaymentRequestsResponse.getDefaultInstance().toByteArray()
         }
+        // An unset caller_payer means the caller has not contributed; the client draws the Pay row.
         reply("flipcash.paymentrequest.v1.PaymentRequest/GetPaymentRequest") {
             require(Requests.GetPaymentRequestRequest.parseFrom(request).paymentRequestId == requestId)
-            Requests.GetPaymentRequestResponse.newBuilder().setPaymentRequest(currentTicket()).setCallerPayer(currentViewer())
-                .build().toByteArray()
+            Requests.GetPaymentRequestResponse.newBuilder().setPaymentRequest(currentTicket())
+                .apply { if (isPaid()) setCallerPayer(paidViewer) }.build().toByteArray()
         }
+        // A collection's UNPAID section is always empty.
         reply("flipcash.paymentrequest.v1.PaymentRequest/GetPayers") {
             val query = Requests.GetPayersRequest.parseFrom(request)
             require(query.paymentRequestId == requestId)
-            val payer = currentViewer()
-            val section = if (payer.hasPaid()) Requests.GetPayersRequest.Section.PAID else Requests.GetPayersRequest.Section.UNPAID
             Requests.GetPayersResponse.newBuilder().setVersion(currentTicket().version).apply {
-                if (query.section == section) addPayers(payer)
+                if (query.section == Requests.GetPayersRequest.Section.PAID && isPaid()) addPayers(paidViewer)
             }.build().toByteArray()
         }
         reply("flipcash.paymentrequest.v1.PaymentRequest/GetPaymentIntentId") {
