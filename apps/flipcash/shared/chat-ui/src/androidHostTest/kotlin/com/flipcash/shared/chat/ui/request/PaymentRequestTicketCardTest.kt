@@ -272,8 +272,12 @@ class PaymentRequestTicketCardTest {
             val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
                 .config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
-            assertFalse(layouts.single().hasVisualOverflow)
-            assertEquals(1, layouts.single().lineCount)
+            val result = layouts.single()
+            assertEquals(1, result.lineCount)
+            assertFalse(result.isLineEllipsized(0))
+            assertEquals(text.length, result.getLineEnd(0, visibleEnd = true))
+            assertTrue(result.getLineRight(0) <= result.size.width + 0.5f)
+            assertTrue(result.getLineBottom(0) <= result.size.height + 0.5f)
         }
     }
 

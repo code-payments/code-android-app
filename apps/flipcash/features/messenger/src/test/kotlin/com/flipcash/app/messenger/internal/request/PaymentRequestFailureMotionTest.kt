@@ -3,6 +3,7 @@ package com.flipcash.app.messenger.internal.request
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -58,7 +59,10 @@ class PaymentRequestFailureMotionTest {
         val ring = rule.onNodeWithTag(PAY_TRAY_RING_TAG, useUnmergedTree = true)
         val swipe = rule.onNodeWithTag(PAY_TRAY_SWIPE_TAG, useUnmergedTree = true)
         val start = ring.fetchSemanticsNode().boundsInRoot.center.x
-        rule.runOnIdle { pay.value = pay.value.copy(finishing = false, topUpSafe = "$5.00") }
+        rule.runOnIdle {
+            pay.value = pay.value.copy(finishing = false, topUpSafe = "$5.00")
+            Snapshot.sendApplyNotifications()
+        }
         rule.mainClock.advanceTimeBy(64)
         rule.waitForIdle()
         assertEquals(listOf(HapticFeedbackType.Reject), calls)
