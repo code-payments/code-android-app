@@ -66,6 +66,7 @@ import com.flipcash.services.models.chat.ChatMember
 import com.getcode.opencode.model.core.ID
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.SwipeMetrics
 import com.getcode.theme.DurationBounce
 import com.getcode.ui.components.FlipcashIcon
 import com.getcode.util.resources.icons.CentralIcon
@@ -82,6 +83,8 @@ import com.getcode.util.resources.ResourceHelper
 import com.google.pay.button.ButtonTheme
 import com.google.pay.button.ButtonType
 import com.google.pay.button.PayButton
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -201,7 +204,7 @@ private fun PayTrayFrameSheet(
     val pay = frame.pay
     // The ring is the payment itself (D4/R15/R18): not Google Pay opening, only a charge that landed
     // or a payment that started. The tray stays locked from Google Pay's open all the same.
-    val shown = payTrayPhase(
+    val target = payTrayPhase(
         isPaid = pay.progress.success,
         isRunning = pay.finishing,
         topUpStillOnItsWay = pay.topUpPending,
@@ -210,6 +213,14 @@ private fun PayTrayFrameSheet(
         // when the funding plan is gone.
         dollarsName = frame.funding?.dollarsName ?: resources.getString(R.string.displayName_dollars),
     )
+    // Keep the ring and its lock until the failure shake has finished. Restoring a tray
+    // already on Retry must not replay either the movement or the haptic.
+    val reduced = rememberAnimationScale().value == 0f
+    var heard by remember { mutableStateOf(target) }
+    val shake = remember { Animatable(0f) }
+    val retry = target is PaymentRequestPayTrayPage.Retry
+    val shaking = retry && heard !is PaymentRequestPayTrayPage.Retry && !reduced
+    val shown = if (shaking) PaymentRequestPayTrayPage.Finishing else target
     val locked = shown?.holdsTray == true || pay.progress.loading
     val currentHolds by rememberUpdatedState(locked)
     val sheet = rememberInWindowSheetState(isLocked = { currentHolds })
@@ -233,11 +244,13 @@ private fun PayTrayFrameSheet(
     // The success haptic as the ring lands on Paid (R19), the failure haptic as the Retry page
     // takes over (R21), as iOS fires them from the tray view on the same two pages.
     val haptics = LocalHapticFeedback.current
-    // Seeded with the first page shown, so a first show or a rotation is silent; a later null -> Retry is not.
-    var heard by remember { mutableStateOf(shown) }
-    LaunchedEffect(shown) {
-        payTrayHaptic(heard, shown)?.let(haptics::performHapticFeedback)
-        heard = shown
+    LaunchedEffect(retry, target == PaymentRequestPayTrayPage.Paid) {
+        payTrayHaptic(heard, target)?.let(haptics::performHapticFeedback)
+        if (shaking) {
+            shake.snapTo(0f)
+            shake.animateTo(1f, tween(SwipeMetrics.ShakeDurationMillis, easing = LinearEasing))
+        }
+        heard = target
     }
 
     // TalkBack hears "Paying Sam" as the ring starts, then "Paid. Payment sent."
@@ -265,6 +278,11 @@ private fun PayTrayFrameSheet(
         PayTrayContent(
             flow = flow,
             shown = shown ?: flow.current,
+            ringModifier = if (!shaking) Modifier else Modifier.graphicsLayer {
+                val p = shake.value
+                translationX = SwipeMetrics.ShakeDistance.toPx() *
+                    sin(p * SwipeMetrics.ShakeCount * 2f * PI.toFloat()) * (1f - p)
+            },
             pay = pay,
             payee = payee,
             creator = creator,
@@ -288,6 +306,7 @@ private fun PayTrayFrameSheet(
 internal fun PayTrayContent(
     flow: TrayFlow<PaymentRequestPayTrayPage>,
     shown: PaymentRequestPayTrayPage,
+    ringModifier: Modifier = Modifier,
     pay: RequestPayFlow.State,
     payee: String,
     creator: ChatMember?,
@@ -412,7 +431,7 @@ internal fun PayTrayContent(
             PaymentRequestPayTrayPage.Finishing -> TrayPage(
                 title = resources.getString(R.string.title_payTrayPaying, payee),
                 message = resources.getString(R.string.subtitle_payTrayPaying),
-            ) { PayRing(creator = creator, paid = false) }
+            ) { Box(ringModifier) { PayRing(creator = creator, paid = false) } }
             PaymentRequestPayTrayPage.Paid -> TrayPage(
                 title = resources.getString(R.string.title_payTrayPaid),
                 message = resources.getString(R.string.subtitle_payTrayPaid),
