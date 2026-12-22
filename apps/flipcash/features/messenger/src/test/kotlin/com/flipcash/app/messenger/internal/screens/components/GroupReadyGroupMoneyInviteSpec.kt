@@ -9,12 +9,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
 import androidx.paging.PagingData
@@ -169,14 +176,17 @@ class GroupReadyGroupMoneyInviteSpec {
         composeRule.onNodeWithText("1 person").assertIsDisplayed()
     }
 
-    private fun showComposer(shell: NavBarShell, roles: AccentRoles? = null) {
+    private fun showComposer(shell: NavBarShell, roles: AccentRoles? = null, fontScale: Float = 1f) {
         composeRule.setContent {
             CompositionLocalProvider(LocalNavBarShell provides shell) {
                 FlipcashPreview(showBackground = true) {
                     // FlipcashPreview is always dark; follow the `+night` qualifier instead.
                     FlipcashTheme(darkTheme = isSystemInDarkTheme()) {
                         val provided = roles ?: LocalAccentRoles.current
-                        CompositionLocalProvider(LocalAccentRoles provides provided) {
+                        CompositionLocalProvider(
+                            LocalAccentRoles provides provided,
+                            LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                        ) {
                             UserControlBottomBar(
                                 state = chatState(memberCount = 1L),
                                 hazeState = HazeState(),
@@ -190,6 +200,23 @@ class GroupReadyGroupMoneyInviteSpec {
         }
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `the composer dollar fits the cash button at double font scale`() {
+        showComposer(NavBarShell.GroupMoney, fontScale = 2f)
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("$", useUnmergedTree = true).fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        val layout = layouts.single()
+        assertTrue(
+            !layout.hasVisualOverflow,
+            "Dollar needs ${layout.multiParagraph.width} x ${layout.multiParagraph.height} px, got ${layout.size}",
+        )
+        composeRule.onNodeWithTag(SendCashButtonTag)
+            .assertTouchWidthIsEqualTo(48.dp)
+            .assertTouchHeightIsEqualTo(48.dp)
     }
 
     @Test
