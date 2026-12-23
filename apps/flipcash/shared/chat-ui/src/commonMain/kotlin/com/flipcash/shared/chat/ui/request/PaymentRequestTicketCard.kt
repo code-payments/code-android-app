@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,7 +59,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -70,10 +70,13 @@ import com.flipcash.core.resources.Res
 import com.flipcash.core.resources.label_paymentRequest_card
 import com.flipcash.core.resources.label_requestTicket_collected
 import com.flipcash.services.models.UserProfile
+import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.chat.ui.ChatStyle
 import com.flipcash.shared.common.ui.ContactAvatar
+import com.flipcash.shared.common.ui.profile.chatterName
 import com.getcode.opencode.model.core.ID
 import com.getcode.theme.CodeTheme
+import com.getcode.theme.LocalDarkColorScheme
 import com.getcode.ui.components.button.FlipcashButton
 import com.getcode.ui.components.button.FlipcashButtonSize
 import org.jetbrains.compose.resources.stringResource
@@ -89,6 +92,7 @@ object PaymentRequestTicketDefaults {
     val NotchRadius: Dp = 10.dp
     val Padding: Dp = 16.dp
     val FaceSize: Dp = 24.dp
+    val FaceGap: Dp = 6.dp
     const val MAX_FACES = 5
 
     /** The gap between the head's rows (node 16439:18980's band gap). */
@@ -332,17 +336,25 @@ private fun TicketFoot(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val status = ticket.status
-            // The count stays at the trailing edge even if the payer lookup fails.
-            val trailCount = status is PaymentRequestTicket.Status.Group && status.paidCount > 0
-            if (status is PaymentRequestTicket.Status.Group && status.paidPayers.isNotEmpty()) {
-                PaidFaces(status.paidPayers.take(PaymentRequestTicketDefaults.MAX_FACES), profileOf)
+            // Measure the label first. The weighted space keeps it trailing even if the lookup fails.
+            if (status is PaymentRequestTicket.Status.Group && status.paidCount > 0) {
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val slots = with(LocalDensity.current) {
+                        val size = PaymentRequestTicketDefaults.FaceSize.roundToPx()
+                        val gap = PaymentRequestTicketDefaults.FaceGap.roundToPx()
+                        (1..PaymentRequestTicketDefaults.MAX_FACES).count { n ->
+                            n * size + (n - 1) * gap <= constraints.maxWidth
+                        }
+                    }
+                    if (slots > 0 && status.paidPayers.isNotEmpty()) {
+                        PaidFaces(status, slots, profileOf)
+                    }
+                }
             }
             Text(
                 text = status.text(),
                 style = PaymentRequestTicketType.from,
                 color = CodeTheme.colors.textSecondary,
-                modifier = if (trailCount) Modifier.weight(1f) else Modifier,
-                textAlign = if (trailCount) TextAlign.End else TextAlign.Start,
             )
         }
         when (val action = ticket.action) {
@@ -407,18 +419,26 @@ private fun TicketFoot(
     }
 }
 
-/** The paid members' faces, each with a small success check. */
+/** Reserve the last slot for overflow only when the full count exceeds the available slots. */
 @Composable
-private fun PaidFaces(userIds: List<ID>, profileOf: (ID) -> UserProfile?) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        userIds.forEach { userId ->
+private fun PaidFaces(status: PaymentRequestTicket.Status.Group, slots: Int, profileOf: (ID) -> UserProfile?) {
+    val overflow = status.paidCount > slots
+    val faces = status.paidPayers.take(if (overflow) slots - 1 else status.paidCount)
+    Row(horizontalArrangement = Arrangement.spacedBy(PaymentRequestTicketDefaults.FaceGap)) {
+        faces.forEach { userId ->
             Box(Modifier.size(PaymentRequestTicketDefaults.FaceSize)) {
                 val face = Modifier.size(PaymentRequestTicketDefaults.FaceSize).clip(CircleShape)
                 val profile = profileOf(userId)
-                if (profile != null) {
-                    ContactAvatar(userProfile = profile, modifier = face)
-                } else {
-                    ContactAvatar(photoUri = null, displayName = "", modifier = face)
+                val name = chatterName(profile?.displayName, profile?.username, fallback = "")
+                when {
+                    profile == null -> ContactAvatar(photoUri = null, displayName = "", modifier = face)
+                    name.isEmpty() -> ContactAvatar(userProfile = profile, modifier = face)
+                    else -> ContactAvatar(
+                        image = profile.profilePicture,
+                        displayName = name,
+                        access = BlobAccessContext.profile(userId),
+                        modifier = face,
+                    )
                 }
                 Icon(
                     imageVector = Icons.Filled.CheckCircle,
@@ -432,6 +452,28 @@ private fun PaidFaces(userIds: List<ID>, profileOf: (ID) -> UserProfile?) {
                 )
             }
         }
+        if (overflow) PaidOverflow(status.paidCount - faces.size)
+    }
+}
+
+@Composable
+private fun PaidOverflow(count: Int) {
+    val size = PaymentRequestTicketDefaults.FaceSize
+    val colors = LocalDarkColorScheme.current
+    // Match ContactAvatar's monogram at any font scale, shrinking longer counts to fit.
+    val fontSize = with(LocalDensity.current) { (size * 0.38f).toSp() }
+    Box(
+        modifier = Modifier.size(size).background(colors.surfaceContainerHighest, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "+$count",
+            modifier = Modifier.padding(horizontal = 2.dp),
+            style = CodeTheme.typography.textSmall.copy(fontSize = fontSize, lineHeight = fontSize),
+            color = colors.textMain,
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = fontSize * 0.5f, maxFontSize = fontSize),
+        )
     }
 }
 
