@@ -3,6 +3,7 @@ package com.flipcash.app.e2e
 import com.codeinc.flipcash.gen.account.v1.FlipcashAccountService
 import com.codeinc.flipcash.gen.common.v1.Common
 import com.codeinc.opencode.gen.account.v1.OcpAccountService
+import com.codeinc.opencode.gen.account.v1.OcpAccountService.GetTokenAccountInfosRequest as AccountsRequest
 import com.codeinc.opencode.gen.common.v1.Model.Signature
 import com.codeinc.opencode.gen.common.v1.Model.SolanaAccountId
 import com.codeinc.opencode.gen.currency.v1.OcpCurrencyService as Currency
@@ -54,6 +55,7 @@ import kotlin.test.assertFailsWith
 private const val TX = "ocp.transaction.v1.Transaction"
 internal const val USER_FLAGS = "flipcash.account.v1.Account/GetUserFlags"
 internal const val CAN_WITHDRAW = "$TX/CanWithdrawToAccount"
+internal const val TOKEN_ACCOUNTS = "ocp.account.v1.Account/GetTokenAccountInfos"
 internal const val GET_MINTS = "ocp.currency.v1.Currency/GetMints"
 
 internal class Replies : StreamObserver<ByteArray> {
@@ -123,6 +125,8 @@ internal class WithdrawRun(
     log: File,
     ticket: RestartTicket? = null,
     val signer: Ed25519.KeyPair = Ed25519.createKeyPair(),
+    /** An hour, so only a test that asks for repeated pings sees more than the opening one. */
+    pingMillis: Long = 3_600_000,
 ) {
     init {
         // The app loads the curve tables when it starts. Sales are priced on them.
@@ -132,7 +136,7 @@ internal class WithdrawRun(
     val armed = ScriptedArming({ File("src/main/assets", it).readText() }, log).arm(id, ticket)
     val responder = armed.resolve(setOf(WithdrawFeature(id)))
     val violations = CopyOnWriteArrayList<String>()
-    val server = ScriptedServer(armed) { violations += it }
+    val server = ScriptedServer(armed, pingMillis = pingMillis) { violations += it }
     val ledger: WithdrawLedger = responder.withState { withdrawal!! }
     val steps get() = ledger.steps
     val owner: ByteString = ByteString.copyFrom(signer.publicKeyBytes)
@@ -173,12 +177,28 @@ internal class WithdrawRun(
     ).metadataByAddressMap
 
     /** The balance the app reads for each mint. */
-    fun balances(): Map<ByteString, Long> = OcpAccountService.GetTokenAccountInfosResponse.parseFrom(
-        call(
-            "ocp.account.v1.Account/GetTokenAccountInfos",
-            OcpAccountService.GetTokenAccountInfosRequest.newBuilder().setOwner(accountId(owner)).build(),
-        ),
-    ).tokenAccountInfosMap.values.associate { it.mint.value to it.balance }
+    fun balances(): Map<ByteString, Long> =
+        accounts().tokenAccountInfosMap.values.associate { it.mint.value to it.balance }
+
+    fun accounts(filter: AccountsRequest.Builder.() -> Unit = {}): OcpAccountService.GetTokenAccountInfosResponse =
+        OcpAccountService.GetTokenAccountInfosResponse.parseFrom(call(TOKEN_ACCOUNTS, accountsRequest(filter = filter)))
+
+    /** The request `AccountApi` sends: both owners sign it before either signature is set. */
+    fun accountsRequest(
+        by: Ed25519.KeyPair = signer,
+        requestedBy: Ed25519.KeyPair = signer,
+        filter: AccountsRequest.Builder.() -> Unit = {},
+    ): AccountsRequest {
+        val unsigned = AccountsRequest.newBuilder()
+            .setOwner(accountId(ByteString.copyFrom(by.publicKeyBytes)))
+            .setRequestingOwner(accountId(ByteString.copyFrom(requestedBy.publicKeyBytes)))
+            .apply(filter)
+            .build()
+        return unsigned.edit {
+            signature = sign(unsigned, by)
+            requestingOwnerSignature = sign(unsigned, requestedBy)
+        }
+    }
 
     /** Asks as Withdraw v2 does: both apps name the mint they pay out, which is USDF. */
     fun canWithdrawTo(account: ByteString): Transaction.CanWithdrawToAccountResponse =
@@ -353,7 +373,7 @@ internal class WithdrawRun(
 
     fun close() = server.shutdown()
 
-    private fun sign(message: MessageLite, by: Ed25519.KeyPair = signer): Signature = Signature.newBuilder()
+    fun sign(message: MessageLite, by: Ed25519.KeyPair = signer): Signature = Signature.newBuilder()
         .setValue(ByteString.copyFrom(Ed25519.sign(message.toByteArray(), by)))
         .build()
 

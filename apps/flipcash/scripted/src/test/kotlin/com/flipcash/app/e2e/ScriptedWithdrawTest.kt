@@ -1,6 +1,12 @@
 package com.flipcash.app.e2e
 
 import com.codeinc.flipcash.gen.account.v1.FlipcashAccountService.GetUserFlagsResponse
+import com.codeinc.opencode.gen.account.v1.OcpAccountService.GetTokenAccountInfosRequest as AccountsRequest
+import com.codeinc.opencode.gen.account.v1.OcpAccountService.GetTokenAccountInfosResponse as AccountsResponse
+import com.codeinc.opencode.gen.account.v1.OcpAccountService.TokenAccountInfo
+import com.codeinc.opencode.gen.common.v1.Model.AccountType
+import com.codeinc.opencode.gen.common.v1.Model.ClientPong
+import com.codeinc.opencode.gen.currency.v1.OcpCurrencyService as Currency
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService as Transaction
 import com.flipcash.app.e2e.withdraw.NOT_WIRE_METHODS
 import com.flipcash.app.e2e.withdraw.RESTART_SCENARIOS
@@ -20,10 +26,21 @@ import com.getcode.opencode.internal.network.api.intents.IntentStatefulSwap
 import com.getcode.opencode.internal.network.extensions.initiate
 import com.getcode.opencode.internal.network.extensions.requestToSubmitActions
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.base58
 import com.google.protobuf.ByteString
+import com.google.protobuf.Timestamp
+import io.grpc.CallOptions
+import io.grpc.MethodDescriptor
 import io.grpc.Status
+import io.grpc.stub.ClientCallStreamObserver
+import io.grpc.stub.ClientCalls
+import io.grpc.stub.ClientResponseObserver
 import java.io.File
+import java.io.InputStream
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,8 +56,8 @@ internal val WITHDRAW_LOGS = File("build/withdraw-logs")
 class ScriptedWithdrawTest {
     private val runs = mutableListOf<WithdrawRun>()
 
-    private fun run(id: String, log: File = Files.createTempFile(id, ".log").toFile()) =
-        WithdrawRun(id, log).also { runs += it }
+    private fun run(id: String, log: File = Files.createTempFile(id, ".log").toFile(), pingMillis: Long = 3_600_000) =
+        WithdrawRun(id, log, pingMillis = pingMillis).also { runs += it }
 
     @AfterTest
     fun close() = runs.forEach { it.close() }
@@ -585,6 +602,222 @@ class ScriptedWithdrawTest {
     }
 
     @Test
+    fun `a cancel while a money stream opens commits nothing and frees the step`() {
+        fun calls() = listOf(CancelledCall(cancelled = true), CancelledCall(cancelOnWrite = true))
+        val run = run("withdraw-dollars")
+        run.login()
+        val before = run.balances()
+        val step = run.steps.single()
+
+        calls().forEachIndexed { index, call ->
+            run.server.handle(STATEFUL_SWAP, call).onNext(run.swap(step).initiate().toByteArray())
+            assertEquals("$SEND_SWAP violation", run.lines.last())
+            assertEquals(index + 1, run.count(SEND_SWAP), "one line for each cancelled call")
+        }
+        val swap = run.swap(step)
+        assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+
+        calls().forEachIndexed { index, call ->
+            run.server.handle(SUBMIT_INTENT, call)
+                .onNext(run.funding(swap).requestToSubmitActions(run.signer).toByteArray())
+            assertEquals("$SEND_FUNDING violation", run.lines.last())
+            assertEquals(index + 1, run.count(SEND_FUNDING), "one line for each cancelled call")
+        }
+        assertEquals(before, run.balances())
+        assertEquals(Status.Code.OK, run.sendFunding(run.funding(swap)).status)
+        assertNotEquals(before, run.balances())
+        assertEquals(emptyList(), run.violations)
+    }
+
+    // Accounts
+
+    @Test
+    fun `accounts are the owner's locked primary vaults on the service's ledger`() {
+        val run = run("withdraw-two-sales")
+        run.login()
+        val response = run.accounts()
+        assertEquals(AccountsResponse.Result.OK, response.result)
+        assertEquals(run.ledger.holdings().size, response.tokenAccountInfosCount)
+        run.ledger.holdings().forEach { (token, quarks) ->
+            val vault = run.ledger.vault(run.owner, token)
+            val account = response.tokenAccountInfosMap.getValue(vault.base58())
+            assertEquals(vault.key(), account.address.value)
+            assertEquals(run.owner, account.owner.value)
+            assertEquals(run.owner, account.authority.value)
+            assertEquals(token.address.key(), account.mint.value)
+            assertEquals(AccountType.PRIMARY, account.accountType)
+            assertEquals(TokenAccountInfo.BalanceSource.BALANCE_SOURCE_CACHE, account.balanceSource)
+            assertEquals(TokenAccountInfo.ManagementState.MANAGEMENT_STATE_LOCKED, account.managementState)
+            assertEquals(quarks, account.balance)
+        }
+    }
+
+    @Test
+    fun `an empty Dollars account is still listed, and a finalized sale is in the next read`() {
+        val run = run("withdraw-two-sales")
+        run.login()
+        fun dollars() = run.accounts { filterByMintAddress = accountId(Mint.usdf.key()) }.tokenAccountInfosMap.values.single()
+        assertEquals(0L, dollars().balance)
+        assertEquals(TokenAccountInfo.BalanceSource.BALANCE_SOURCE_CACHE, dollars().balanceSource)
+
+        var credited = 0L
+        for (sale in run.steps.filter { it.isSale }) {
+            val swap = run.swap(sale)
+            assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+            assertEquals(credited, dollars().balance, "an unfunded sale credits nothing")
+            assertEquals(Status.Code.OK, run.sendFunding(run.funding(swap)).status)
+            assertEquals(Transaction.SwapMetadata.State.FINALIZED, state(run, swap.swapId()))
+            credited += sale.deliveredQuarks!!
+            assertEquals(credited, dollars().balance)
+        }
+        assertEquals(10_000_000L, credited)
+    }
+
+    @Test
+    fun `accounts honor the request's filter`() {
+        val run = run("withdraw-mixed")
+        run.login()
+        val token = run.steps.first().token
+        val vault = run.ledger.vault(run.owner, token)
+        fun mints(filter: AccountsRequest.Builder.() -> Unit) =
+            run.accounts(filter).tokenAccountInfosMap.values.map { it.mint.value }.toSet()
+
+        assertEquals(run.balances().keys, mints { filterByAccountType = AccountType.PRIMARY })
+        assertEquals(setOf(token.address.key()), mints { filterByMintAddress = accountId(token.address.key()) })
+        assertEquals(setOf(token.address.key()), mints { filterByTokenAddress = accountId(vault.key()) })
+
+        val unmatched = listOf<AccountsRequest.Builder.() -> Unit>(
+            // The deposit sweep looks for a USDC account, which this owner does not have.
+            { filterByMintAddress = accountId(Mint.usdc.key()) },
+            { filterByAccountType = AccountType.ASSOCIATED_TOKEN_ACCOUNT },
+            { filterByTokenAddress = accountId(run.owner) },
+        )
+        for (filter in unmatched) {
+            val response = run.accounts(filter)
+            assertEquals(AccountsResponse.Result.NOT_FOUND, response.result)
+            assertEquals(0, response.tokenAccountInfosCount)
+        }
+    }
+
+    @Test
+    fun `accounts need the login owner and both signatures`() {
+        val run = run("withdraw-dollars")
+        val stranger = Ed25519.createKeyPair()
+        val signed = run.accountsRequest()
+        assertEquals(Status.Code.PERMISSION_DENIED, run.attempt(TOKEN_ACCOUNTS, signed).status, "before the login")
+        run.login()
+
+        val refused = mapOf(
+            "unsigned" to signed.edit { clearSignature(); clearRequestingOwnerSignature() },
+            "no owner signature" to signed.edit { clearSignature() },
+            "no requesting signature" to signed.edit { clearRequestingOwnerSignature() },
+            "requesting signature without its owner" to signed.edit { clearRequestingOwner() },
+            "signed by another key" to signed.edit { signature = run.sign(signed, stranger) },
+            "requesting signature by another key" to signed.edit { requestingOwnerSignature = run.sign(signed, stranger) },
+            "filter added after signing" to signed.edit { filterByAccountType = AccountType.PRIMARY },
+            "another owner" to run.accountsRequest(by = stranger, requestedBy = stranger),
+            "another requesting owner" to run.accountsRequest(requestedBy = stranger),
+        )
+        for ((why, request) in refused) {
+            val lines = run.lines
+            assertEquals(Status.Code.PERMISSION_DENIED, run.attempt(TOKEN_ACCOUNTS, request).status, why)
+            assertEquals(lines + "$TOKEN_ACCOUNTS violation", run.lines, why)
+        }
+        assertEquals(Status.Code.OK, run.attempt(TOKEN_ACCOUNTS, signed).status)
+        assertEquals("$TOKEN_ACCOUNTS ok", run.lines.last())
+        assertEquals(emptyList(), run.violations)
+    }
+
+    // Pings
+
+    @Test
+    fun `an open price stream is pinged until the client cancels it`() {
+        val run = run("withdraw-dollars", pingMillis = 200)
+        // The run opened its own stream, which holds the prices and then one ping.
+        val prices = run.prices.messages.size - 1
+        val received = LinkedBlockingQueue<ByteArray>()
+        val ended = CompletableFuture<Status.Code>()
+        val channel = run.server.channelBuilder().build()
+        val method = MethodDescriptor.newBuilder(Bytes, Bytes)
+            .setType(MethodDescriptor.MethodType.BIDI_STREAMING).setFullMethodName(LIVE_MINT_DATA).build()
+        lateinit var call: ClientCallStreamObserver<ByteArray>
+        ClientCalls.asyncBidiStreamingCall(
+            channel.newCall(method, CallOptions.DEFAULT),
+            object : ClientResponseObserver<ByteArray, ByteArray> {
+                override fun beforeStart(requestStream: ClientCallStreamObserver<ByteArray>) { call = requestStream }
+                override fun onNext(value: ByteArray) { received += value }
+                override fun onError(t: Throwable) { ended.complete(Status.fromThrowable(t).code) }
+                override fun onCompleted() { ended.complete(Status.Code.OK) }
+            },
+        )
+        try {
+            fun next() = received.poll(5, TimeUnit.SECONDS) ?: error("no message")
+            assertTrue(prices > 0)
+            repeat(prices) {
+                assertTrue(Currency.StreamLiveMintDataResponse.parseFrom(next()).hasData(), "the prices come first")
+            }
+            repeat(5) { number ->
+                val response = Currency.StreamLiveMintDataResponse.parseFrom(next())
+                assertTrue(response.hasPing())
+                assertTrue(response.ping.timestamp.seconds > 0)
+                assertEquals(200_000_000, response.ping.pingDelay.nanos)
+                // The app answers each ping, and a half-close does not end the stream.
+                if (number < 2) call.onNext(pong())
+                if (number == 2) call.onCompleted()
+            }
+            // The run's own stream is the other one.
+            assertEquals(2, run.server.openLiveStreams.first)
+
+            call.cancel("client cancelled", null)
+            assertEquals(Status.Code.CANCELLED, ended.get(5, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (run.server.openLiveStreams.first != 1 && System.nanoTime() < deadline) Thread.sleep(5)
+            assertEquals(1, run.server.openLiveStreams.first)
+            assertEquals(List(2) { "$LIVE_MINT_DATA held" }, run.lines, "pings and pongs are not calls")
+            assertEquals(emptyList(), run.violations)
+        } finally {
+            channel.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a stream that closed or a server that stopped sends no more pings`() {
+        val run = run("withdraw-dollars", pingMillis = 20)
+        val dead = CancelledCall(cancelled = true)
+        val dying = CancelledCall(cancelOnWrite = true)
+        val closed = CancelledCall()
+        listOf(dead, dying, closed).forEach { run.server.handle(LIVE_MINT_DATA, it) }
+        closed.cancel()
+        assertEquals(1, run.server.openLiveStreams.first)
+        val written = listOf(dead, dying, closed).map { it.written }
+        val pushed = run.prices.messages.size
+        Thread.sleep(200)
+        assertEquals(written, listOf(dead, dying, closed).map { it.written })
+        assertTrue(run.prices.messages.size > pushed, "the open stream is still pinged")
+
+        run.close()
+        Thread.sleep(100)
+        val last = run.prices.messages.size
+        Thread.sleep(200)
+        assertEquals(last, run.prices.messages.size)
+        assertEquals(0, run.server.openLiveStreams.second)
+    }
+
+    @Test
+    fun `the app is told to expect a ping every five seconds`() {
+        val run = run("withdraw-dollars")
+        val server = ScriptedServer(run.armed) { run.violations += it }
+        try {
+            val out = Replies().also { server.handle(LIVE_MINT_DATA, it) }
+            val ping = Currency.StreamLiveMintDataResponse.parseFrom(out.messages.last()).ping
+            assertEquals(5, ping.pingDelay.seconds)
+            assertEquals(0, ping.pingDelay.nanos)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun `a closed price stream gets no new prices`() {
         val run = run("withdraw-changed-terms")
         val closed = CancelledCall()
@@ -637,6 +870,15 @@ class ScriptedWithdrawTest {
         assertEquals(Status.Code.PERMISSION_DENIED, run.attempt("ocp.transaction.v1.Transaction/GetPendingSwaps", early).status)
         assertFalse(run.canWithdrawTo(run.owner).isValidPaymentDestination)
         assertTrue(run.canWithdrawTo(run.destination()).isValidPaymentDestination)
+    }
+
+    private fun pong() = Currency.StreamLiveMintDataRequest.newBuilder()
+        .setPong(ClientPong.newBuilder().setTimestamp(Timestamp.newBuilder().setSeconds(1)))
+        .build().toByteArray()
+
+    private object Bytes : MethodDescriptor.Marshaller<ByteArray> {
+        override fun stream(value: ByteArray): InputStream = value.inputStream()
+        override fun parse(stream: InputStream): ByteArray = stream.readBytes()
     }
 
     /** Why [swap]'s funding is refused with [edit] made to what it says it is worth, and signed again. */

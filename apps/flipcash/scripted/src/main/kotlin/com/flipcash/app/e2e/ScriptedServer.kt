@@ -1,5 +1,7 @@
 package com.flipcash.app.e2e
 
+import com.codeinc.opencode.gen.common.v1.Model as OcpCommonModel
+import com.codeinc.opencode.gen.currency.v1.OcpCurrencyService as Currency
 import com.flipcash.app.e2e.payment.PaymentConversation
 import com.flipcash.app.e2e.payment.SUBMIT_INTENT_PAYMENT
 import com.flipcash.app.e2e.payment.isPublicPayment
@@ -8,11 +10,14 @@ import com.flipcash.app.e2e.withdraw.SEND_FUNDING
 import com.flipcash.app.e2e.withdraw.SEND_SWAP
 import com.flipcash.app.e2e.withdraw.SESSION_RELEASE
 import com.flipcash.app.e2e.withdraw.STATEFUL_SWAP
+import com.flipcash.app.e2e.withdraw.WITHDRAW_SCENARIOS
 import com.flipcash.app.e2e.withdraw.WithdrawConversation
 import com.flipcash.app.e2e.withdraw.fundingAlias
 import com.flipcash.app.e2e.withdraw.openFunding
 import com.flipcash.app.e2e.withdraw.openSwap
 import com.flipcash.app.e2e.withdraw.swapAlias
+import com.google.protobuf.Duration
+import com.google.protobuf.Timestamp
 import io.grpc.HandlerRegistry
 import io.grpc.MethodDescriptor
 import io.grpc.Server
@@ -25,8 +30,11 @@ import io.grpc.stub.ServerCalls
 import io.grpc.stub.StreamObserver
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /**
@@ -41,6 +49,7 @@ import java.util.concurrent.TimeUnit
 internal class ScriptedServer(
     private val armed: ScriptedArming.Armed,
     manualLaunch: Boolean = false,
+    private val pingMillis: Long = 5_000,
     private val onViolation: (String) -> Unit,
 ) {
     private val name = "scripted-${UUID.randomUUID()}"
@@ -53,8 +62,15 @@ internal class ScriptedServer(
         }
     } else null
 
-    /** A withdrawal's open price streams. Read and changed under the responder's lock. */
-    private val liveStreams = mutableSetOf<StreamObserver<ByteArray>>()
+    /** Keeps a withdrawal's price streams alive: the app reopens one that goes too long without a ping. */
+    private val pings = if (armed.scenario.id in WITHDRAW_SCENARIOS) {
+        ScheduledThreadPoolExecutor(1) { runnable ->
+            Thread(runnable, "scripted-pings").apply { isDaemon = true }
+        }.apply { removeOnCancelPolicy = true }
+    } else null
+
+    /** A withdrawal's open price streams and their pings. Read and changed under the responder's lock. */
+    private val liveStreams = mutableMapOf<StreamObserver<ByteArray>, ScheduledFuture<*>>()
     private val server: Server = InProcessServerBuilder.forName(name)
         .executor(executor)
         .fallbackHandlerRegistry(Registry())
@@ -64,8 +80,13 @@ internal class ScriptedServer(
     /** A channel to this server. The caller installs the same interceptors the real channels use. */
     fun channelBuilder(): InProcessChannelBuilder = InProcessChannelBuilder.forName(name)
 
+    /** How many price streams are open, and how many pings are waiting to be sent on them. */
+    internal val openLiveStreams: Pair<Int, Int>
+        get() = armed.responder.withState { liveStreams.size to (pings?.queue?.size ?: 0) }
+
     fun shutdown() {
         server.shutdownNow()
+        pings?.shutdownNow()
         loginTimer?.shutdownNow()
         executor.shutdownNow()
     }
@@ -105,6 +126,8 @@ internal class ScriptedServer(
         return object : StreamObserver<ByteArray> {
             private var answered = false
             private var payment: PaymentConversation? = null
+
+            @Volatile
             private var funding: WithdrawConversation? = null
 
             init {
@@ -127,7 +150,9 @@ internal class ScriptedServer(
                 if (takesFunding && isPublicPayment(value)) {
                     funding = WithdrawConversation(
                         armed.responder, armed.log, out, ::fundingAlias, { request, owner -> openFunding(request, owner) }, ::publishPrices,
-                    ) { alias, reply -> finish(alias, reply, out) }.also { it.onNext(value) }
+                    ) { alias, reply -> finish(alias, reply, out) }
+                    // Set before the opening message is read, so a cancel during it finds the conversation.
+                    funding?.onNext(value)
                     return
                 }
                 if (armed.responder.withState { withdrawal } != null) {
@@ -164,16 +189,40 @@ internal class ScriptedServer(
         return conversation
     }
 
-    /** Opens a withdrawal's held price stream and keeps it, so a sale or a release can send new prices on it. */
+    /**
+     * Opens a withdrawal's held price stream and keeps it, so a sale or a release can send new
+     * prices on it. As the service does, it pings the stream now and then every [pingMillis], and
+     * reads the client's pongs without answering them. Pings are not calls, so none is logged.
+     */
     private fun live(out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
-        (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler { armed.responder.withState { liveStreams -= out } }
+        (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler {
+            armed.responder.withState { liveStreams.remove(out)?.cancel(false) }
+        }
         armed.responder.withState {
             finish(LIVE_MINT_DATA, armed.responder.respond(LIVE_MINT_DATA, ByteArray(0)), out)
+            if (!isCancelled(out)) ping(out)
             // The cancel handler of a call that is already cancelled may have run, and runs once.
-            if ((out as? ServerCallStreamObserver<*>)?.isCancelled != true) liveStreams += out
+            if (!isCancelled(out)) {
+                liveStreams[out] = pings!!.scheduleWithFixedDelay(
+                    { armed.responder.withState { if (out in liveStreams) ping(out) } },
+                    pingMillis, pingMillis, TimeUnit.MILLISECONDS,
+                )
+            }
         }
         return Ignore
     }
+
+    private fun ping(out: StreamObserver<ByteArray>) {
+        val now = Instant.now()
+        val ping = Currency.StreamLiveMintDataResponse.newBuilder().setPing(
+            OcpCommonModel.ServerPing.newBuilder()
+                .setTimestamp(Timestamp.newBuilder().setSeconds(now.epochSecond).setNanos(now.nano))
+                .setPingDelay(Duration.newBuilder().setSeconds(pingMillis / 1_000).setNanos((pingMillis % 1_000).toInt() * 1_000_000)),
+        ).build()
+        runCatching { out.onNext(ping.toByteArray()) }
+    }
+
+    private fun isCancelled(out: StreamObserver<ByteArray>) = (out as? ServerCallStreamObserver<*>)?.isCancelled == true
 
     /**
      * Moves a withdrawal scenario to its `release` answers and sends the new prices to every open
@@ -188,7 +237,7 @@ internal class ScriptedServer(
 
     private fun publishPrices() = armed.responder.withState {
         val messages = armed.responder.heldMessages(LIVE_MINT_DATA)
-        liveStreams.forEach { stream -> messages.forEach { runCatching { stream.onNext(it) } } }
+        liveStreams.keys.forEach { stream -> messages.forEach { runCatching { stream.onNext(it) } } }
     }
 
     internal fun finish(method: String, reply: ScriptedReply, out: StreamObserver<ByteArray>) {
@@ -199,7 +248,7 @@ internal class ScriptedServer(
             // grpc tells the server's listener about a client cancel before it tells the client's.
             // An answer written from the cancel handler can therefore reach the client first and
             // replace its CANCELLED. The log line above is the whole record of a cancelled call.
-            if ((out as? ServerCallStreamObserver<*>)?.isCancelled == true) return
+            if (isCancelled(out)) return
             when (reply) {
                 is ScriptedReply.Response -> {
                     out.onNext(reply.bytes)

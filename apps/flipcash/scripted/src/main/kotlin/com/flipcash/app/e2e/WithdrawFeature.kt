@@ -1,6 +1,7 @@
 package com.flipcash.app.e2e
 
 import com.codeinc.opencode.gen.account.v1.OcpAccountService
+import com.codeinc.opencode.gen.account.v1.OcpAccountService.GetTokenAccountInfosRequest.FilterCase
 import com.codeinc.opencode.gen.common.v1.Model as OcpCommonModel
 import com.codeinc.opencode.gen.currency.v1.OcpCurrencyService as Currency
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService as Transaction
@@ -67,15 +68,26 @@ internal class WithdrawFeature(override val id: String) : ScriptedFeature {
                 .build().toByteArray()
         }
         reply("ocp.account.v1.Account/GetTokenAccountInfos") {
-            val owner = OcpAccountService.GetTokenAccountInfosRequest.parseFrom(request).owner.value
-            if (state.owner != null && owner != state.owner) throw ScriptedRefusal("not the login owner's accounts")
-            val response = OcpAccountService.GetTokenAccountInfosResponse.newBuilder()
-                .setResult(OcpAccountService.GetTokenAccountInfosResponse.Result.OK)
-            ledger.holdings().forEach { (token, quarks) ->
-                val vault = ledger.vault(owner, token)
-                response.putTokenAccountInfos(vault.base58(), accountInfo(owner, vault, token, quarks))
+            val parsed = OcpAccountService.GetTokenAccountInfosRequest.parseFrom(request)
+            val owner = parsed.owner.value
+            // `AccountApi` signs for both owners before it sets either signature.
+            val unsigned = parsed.toBuilder().clearSignature().clearRequestingOwnerSignature().build().toByteArray()
+            admitOwner(owner, parsed.signature.value, unsigned)
+            if (parsed.hasRequestingOwner() || parsed.hasRequestingOwnerSignature()) {
+                admitOwner(parsed.requestingOwner.value, parsed.requestingOwnerSignature.value, unsigned)
             }
-            response.build().toByteArray()
+            val accounts = ledger.holdings()
+                .map { (token, quarks) -> accountInfo(owner, ledger.vault(owner, token), token, quarks) }
+                .filter { parsed.selects(it) }
+            val result = if (accounts.isEmpty()) {
+                OcpAccountService.GetTokenAccountInfosResponse.Result.NOT_FOUND
+            } else {
+                OcpAccountService.GetTokenAccountInfosResponse.Result.OK
+            }
+            OcpAccountService.GetTokenAccountInfosResponse.newBuilder()
+                .setResult(result)
+                .putAllTokenAccountInfos(accounts.associateBy { PublicKey(it.address.value.toByteArray().toList()).base58() })
+                .build().toByteArray()
         }
         reply("ocp.currency.v1.Currency/GetMints") {
             val asked = Currency.GetMintsRequest.parseFrom(request).addressesList.map { it.value }
@@ -114,7 +126,7 @@ internal class WithdrawFeature(override val id: String) : ScriptedFeature {
 }
 
 private fun ScriptedCalls.Call.admitOwner(owner: ByteString, signature: ByteString, unsigned: ByteArray) {
-    if (state.owner == null || owner != state.owner) throw ScriptedRefusal("not the login owner's swaps")
+    if (state.owner == null || owner != state.owner) throw ScriptedRefusal("not the login owner")
     if (signature.size() != 64 || !Ed25519.verify(signature.toByteArray(), unsigned, owner.toByteArray())) {
         throw ScriptedRefusal("the owner's signature does not verify")
     }
@@ -145,6 +157,18 @@ private fun WithdrawLedger.metadata(swap: RecordedSwap): Transaction.SwapMetadat
     .setSignature(OcpCommonModel.Signature.newBuilder().setValue(swap.proof))
     .build()
 
+private fun OcpAccountService.GetTokenAccountInfosRequest.selects(account: OcpAccountService.TokenAccountInfo): Boolean =
+    when (filterCase) {
+        FilterCase.FILTER_BY_TOKEN_ADDRESS -> account.address == filterByTokenAddress
+        FilterCase.FILTER_BY_ACCOUNT_TYPE -> account.accountType == filterByAccountType
+        FilterCase.FILTER_BY_MINT_ADDRESS -> account.mint == filterByMintAddress
+        FilterCase.FILTER_NOT_SET, null -> true
+    }
+
+/**
+ * The owner's primary vault for [token], as the service reports an account it manages: the balance
+ * comes from its own ledger, which a swap credits before the swap reads as finalized.
+ */
 private fun accountInfo(owner: ByteString, vault: PublicKey, token: Token, quarks: Long): OcpAccountService.TokenAccountInfo {
     val ownerId = OcpCommonModel.SolanaAccountId.newBuilder().setValue(owner).build()
     return OcpAccountService.TokenAccountInfo.newBuilder()
@@ -153,7 +177,7 @@ private fun accountInfo(owner: ByteString, vault: PublicKey, token: Token, quark
         .setAuthority(ownerId)
         .setMint(token.address.accountId())
         .setAccountType(OcpCommonModel.AccountType.PRIMARY)
-        .setBalanceSource(OcpAccountService.TokenAccountInfo.BalanceSource.BALANCE_SOURCE_BLOCKCHAIN)
+        .setBalanceSource(OcpAccountService.TokenAccountInfo.BalanceSource.BALANCE_SOURCE_CACHE)
         .setManagementState(OcpAccountService.TokenAccountInfo.ManagementState.MANAGEMENT_STATE_LOCKED)
         .setBlockchainState(OcpAccountService.TokenAccountInfo.BlockchainState.BLOCKCHAIN_STATE_EXISTS)
         .setBalance(quarks)

@@ -31,6 +31,7 @@ internal class WithdrawConversation(
     private val done = AtomicBoolean(false)
     private var alias: String? = null
     private var exchange: MoneyExchange? = null
+    private val isCancelled get() = (out as? ServerCallStreamObserver<*>)?.isCancelled == true
 
     @Synchronized
     override fun onNext(value: ByteArray) {
@@ -60,7 +61,9 @@ internal class WithdrawConversation(
             attempt("request does not decode") { exchange = ledger.admit(value, owner) }
         }
         if (refusal != null) return end(refusal)
-        if (!delivered(exchange!!.parameters)) end("server parameters were not delivered")
+        if (!delivered(exchange!!.parameters)) return end("server parameters were not delivered")
+        // A cancel handler that ran before `exchange` was set found nothing to end, and runs once.
+        if (isCancelled) end("stream was cancelled")
     }
 
     private fun settle(open: MoneyExchange) {
@@ -69,7 +72,7 @@ internal class WithdrawConversation(
             withdrawal!!.drop(this@WithdrawConversation)
             when {
                 // With a cancel handler set, grpc drops a write to a cancelled call without throwing.
-                (out as? ServerCallStreamObserver<*>)?.isCancelled == true -> "stream was cancelled"
+                isCancelled -> "stream was cancelled"
                 !delivered(open.success) -> "Success was not delivered"
                 else -> {
                     open.commit()
