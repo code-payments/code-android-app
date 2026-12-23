@@ -453,4 +453,92 @@ class WithdrawReviewModelTest {
         assertEquals(ReviewPhase.Unavailable, flip.state.phase)
         flip.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
+
+    // --- hold: a refused swipe must never re-arm stale terms, and a periodic refresh must not erase a drop ---
+
+    private fun stop(rig: Rig) {
+        rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `a periodic emission overlapping the shake keeps the 1 percent baseline and Accept after the hold`() = runTest {
+        val rig = tenDollarRig(this)
+        // The fee-change refresh starts landing a >1% drop (975 to 956) ...
+        rig.emit(ten(445_000))
+        assertEquals(ReviewPhase.Refreshing, rig.state.phase)
+        val before = rig.state.generation
+        // ... and the shake ends with a hold while it is still in flight.
+        rig.model.hold()
+        assertEquals(ReviewPhase.Unavailable, rig.state.phase)
+        assertTrue(rig.state.generation > before)
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Unavailable, rig.state.phase, "a cancelled refresh must not land")
+        assertFalse(rig.model.onConfirm(rig.state.generation))
+        // The next periodic emission lands against the old baseline, so the drop is still a drop.
+        rig.emit(ten(445_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        assertEquals(QuoteDrop(975, 956), rig.state.drop)
+        assertTrue(rig.state.showsAccept && !rig.state.canSwipe)
+        assertFalse(rig.model.onConfirm(rig.state.generation))
+        // Only an explicit Accept re-arms it, on a fresh generation, and the swipe carries the shown inputs.
+        val dropped = rig.state.generation
+        rig.model.onAccept()
+        assertEquals(ReviewPhase.Ready, rig.state.phase)
+        assertTrue(rig.state.generation > dropped)
+        assertTrue(rig.model.onConfirm(rig.state.generation))
+        assertEquals(listOf(ten(445_000)), rig.confirmations.map { it.inputs })
+        stop(rig)
+    }
+
+    @Test
+    fun `a hold after a drop landed keeps the drop and its Accept through the next periodic emission`() = runTest {
+        val rig = tenDollarRig(this)
+        rig.emit(ten(445_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        rig.model.hold()
+        assertFalse(rig.state.canSwipe)
+        rig.emit(ten(445_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        assertEquals(QuoteDrop(975, 956), rig.state.drop)
+        assertTrue(rig.state.showsAccept)
+        assertTrue(rig.confirmations.isEmpty())
+        stop(rig)
+    }
+
+    @Test
+    fun `a hold with no fresh terms never arms the swipe, and the old generation cannot submit`() = runTest {
+        val rig = tenDollarRig(this)
+        val armed = rig.state.generation
+        rig.model.hold()
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS * 10)
+        assertEquals(ReviewPhase.Unavailable, rig.state.phase)
+        assertFalse(rig.state.canSwipe)
+        assertFalse(rig.model.onConfirm(armed))
+        assertFalse(rig.model.onConfirm(rig.state.generation))
+        assertTrue(rig.confirmations.isEmpty())
+        stop(rig)
+    }
+
+    @Test
+    fun `a Dollars-only hold re-arms on fresh terms as a new gesture with no pill or Accept`() = runTest {
+        val rig = Rig(this, inputs(), 3_000_000)
+        val armed = rig.state.generation
+        rig.model.hold()
+        assertFalse(rig.state.canSwipe)
+        assertFalse(rig.model.onConfirm(armed))
+        // A 25 -> 50 cent flat fee: the numbers update quietly, 3.6 only, never 3.5 or 3.5c.
+        rig.emit(inputs(flat = 500_000))
+        assertEquals(ReviewPhase.Ready, rig.state.phase)
+        assertEquals(QuotePill.None, rig.state.pill)
+        assertFalse(rig.state.showsAccept)
+        assertNull(rig.state.drop)
+        assertTrue(rig.state.generation > armed)
+        assertFalse(rig.model.onConfirm(armed), "the swipe that began on the refused terms cannot submit")
+        assertTrue(rig.model.onConfirm(rig.state.generation))
+        assertEquals(inputs(flat = 500_000), rig.confirmations.single().inputs)
+        stop(rig)
+    }
 }
