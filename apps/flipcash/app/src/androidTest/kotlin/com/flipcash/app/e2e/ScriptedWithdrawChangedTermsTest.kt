@@ -15,7 +15,7 @@ import org.junit.Test
 class ScriptedWithdrawChangedTermsTest : ScriptedWithdrawTest("withdraw-changed-terms") {
     @Test
     fun newAmountIsAcceptedThenSent() {
-        openReview("14")
+        openReview("14", currency = "CAD" to "Canadian Dollar")
         hold("review before the rate moves")
 
         ScriptedMode.releaseWithdrawal()

@@ -21,7 +21,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.test.platform.app.InstrumentationRegistry
+import com.flipcash.app.FlipcashApp
 import com.flipcash.app.debug.WithdrawFlowDebugActivity
+import com.getcode.opencode.model.financial.Currency
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -79,12 +82,13 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
     }
 
     /** Signs in, opens the flow and enters [digits] and the scenario's address, ending on Review. */
-    protected fun openReview(digits: String) {
+    protected fun openReview(digits: String, currency: Pair<String, String>? = null) {
         goOffline()
         assertOffline()
         launch()
         walkOnboarding()
         await("Money tab") { hasTag("nav_wallet") }
+        currency?.let { (code, name) -> choosePreferredCurrency(code, name) }
 
         flow = instrumentation.startActivitySync(
             Intent().setClass(instrumentation.targetContext, WithdrawFlowDebugActivity::class.java)
@@ -108,6 +112,15 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
         await("Review warning") { hasText(WARNING) }
         saveScreenshot("withdraw-review.png")
         assertOffline()
+    }
+
+    /**
+     * Picks the amount-entry currency the way the region picker does, through the same controller call,
+     * because a scenario priced in another currency is only read in it once the person has chosen it.
+     */
+    private fun choosePreferredCurrency(code: String, name: String) {
+        val app = instrumentation.targetContext.applicationContext as FlipcashApp
+        runBlocking { app.preferredCurrencyController.get().updateSelection(Currency(code = code, name = name)) }
     }
 
     protected fun swipeToWithdraw() {

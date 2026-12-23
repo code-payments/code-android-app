@@ -28,6 +28,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Assume.assumeTrue
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Login keys stay in the target process. Never print a semantics tree on the access-key screen.
  * Compose waits advance the test clock so composition-scoped delays can finish. */
@@ -43,6 +46,9 @@ abstract class ScriptedUiTest(private val scenario: String) {
     val compose = createEmptyComposeRule()
 
     private var activity: Activity? = null
+
+    /** The device log outlives a run, so a check has to start at this test, not at the last boot. */
+    private val startedAt = System.currentTimeMillis()
 
     /** Set once the tab bar is up: no screen after it shows a secret, so a failure may capture it. */
     private var pastOnboarding = false
@@ -231,9 +237,11 @@ abstract class ScriptedUiTest(private val scenario: String) {
         putExtra(ScriptedArming.EXTRA_SCENARIO, scenario)
     }
 
-    /** The device log, held in memory only to be counted. */
+    /** This test's slice of the device log, held in memory only to be counted. */
     private fun logcat(): String {
-        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("logcat -d")
+        val since = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date(startedAt))
+        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("logcat -d -T '$since'")
         return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
     }
 
