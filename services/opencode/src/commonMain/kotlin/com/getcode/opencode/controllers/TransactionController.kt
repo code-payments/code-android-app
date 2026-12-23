@@ -243,6 +243,8 @@ class TransactionController @Inject constructor(
         destination: PublicKey,
         destinationOwner: PublicKey,
         fee: LocalFiat,
+        swapId: SwapId?,
+        source: SwapFundingSource.SubmitIntent?,
     ): Result<SwapId> {
         trace(
             tag = "TransactionController",
@@ -265,7 +267,9 @@ class TransactionController @Inject constructor(
             amount = amount.localFiat,
             fee = fee,
             destinationOwner = destinationOwner,
-            verifiedState = verifiedState
+            verifiedState = verifiedState,
+            swapId = swapId,
+            source = source,
         ).onSuccess { refreshAccountState() }.onFailure { error ->
             trace(
                 tag = "TransactionController",

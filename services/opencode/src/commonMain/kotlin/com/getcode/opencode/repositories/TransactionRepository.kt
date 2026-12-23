@@ -102,6 +102,8 @@ interface TransactionRepository {
         owner: AccountCluster,
         destinationOwner: PublicKey,
         verifiedState: VerifiedState,
+        swapId: SwapId? = null,
+        source: SwapFundingSource.SubmitIntent? = null,
     ): Result<SwapId>
 
     suspend fun sweepUsdc(

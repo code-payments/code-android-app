@@ -157,6 +157,8 @@ internal class InternalTransactionRepository @Inject constructor(
         owner: AccountCluster,
         destinationOwner: PublicKey,
         verifiedState: VerifiedState,
+        swapId: SwapId?,
+        source: SwapFundingSource.SubmitIntent?,
     ): Result<SwapId> = service.withdrawUsdf(
         scope = scope,
         amount = amount,
@@ -164,6 +166,8 @@ internal class InternalTransactionRepository @Inject constructor(
         owner = owner,
         destinationOwner = destinationOwner,
         verifiedState = verifiedState,
+        swapId = swapId,
+        source = source,
     ).onFailure { ErrorUtils.handleError(it) }
 
     override suspend fun sweepUsdc(

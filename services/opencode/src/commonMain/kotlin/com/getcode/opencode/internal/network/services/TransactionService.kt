@@ -300,17 +300,19 @@ internal class TransactionService @Inject constructor(
         owner: AccountCluster,
         destinationOwner: PublicKey,
         verifiedState: VerifiedState,
+        swapId: SwapId? = null,
+        source: SwapFundingSource.SubmitIntent? = null,
     ): Result<SwapId> {
 
         val netAmount = amount - (fee ?: LocalFiat.Zero)
         val request = StatefulSwapRequest(
             owner = owner,
-            swapId = SwapId.generate(),
+            swapId = swapId ?: SwapId.generate(),
             swapAuthority = Ed25519.createKeyPair(),
             program = SwapProgram.Stablecoin(
                 fromMint = Mint.usdf,
                 toMint = Mint.usdc,
-                fundingSource = SwapFundingSource.SubmitIntent(),
+                fundingSource = source ?: SwapFundingSource.SubmitIntent(),
                 destinationOwner = destinationOwner
             ),
             route = SwapRoute.WithdrawUsdc,

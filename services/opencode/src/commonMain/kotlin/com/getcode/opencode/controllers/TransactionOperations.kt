@@ -104,12 +104,19 @@ interface TransactionOperations {
         scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
     ): Result<IntentType>
 
+    /**
+     * Withdraws [amount] of Dollars as USDC to [destinationOwner], less [fee]. Pass [swapId] and
+     * [source] to start the swap under ids the caller kept, as [sell] takes them; left out, each
+     * call mints its own.
+     */
     suspend fun withdrawUsdf(
         amount: VerifiedFiat,
         owner: AccountCluster,
         destination: PublicKey,
         destinationOwner: PublicKey,
         fee: LocalFiat,
+        swapId: SwapId? = null,
+        source: SwapFundingSource.SubmitIntent? = null,
     ): Result<SwapId>
 
     suspend fun checkWithdrawalAvailability(
