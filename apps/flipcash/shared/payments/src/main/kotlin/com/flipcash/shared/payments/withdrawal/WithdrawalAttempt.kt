@@ -10,6 +10,7 @@ import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
+import kotlin.math.abs
 
 /**
  * The account a withdrawal belongs to. The attempt is stored under it and only its keys sign, so a
@@ -19,12 +20,14 @@ val AccountCluster.withdrawalAccount: String get() = authorityPublicKey.base58()
 
 /**
  * One conversion the user reviewed: exactly [quarks] of [from], which delivered [proceedsUsdMicros]
- * after its sell fee when it was priced.
+ * after a sell fee of [sellFeeBps] when it was priced. [sellFeeBps] is null only on a record written
+ * before the fee was kept, which matches no pool, so that review can't sell again.
  */
 data class AuthorizedSell(
     val from: Mint,
     val quarks: Long,
     val proceedsUsdMicros: Long,
+    val sellFeeBps: Int? = null,
 )
 
 /**
@@ -93,13 +96,20 @@ data class WithdrawalSellRecord(
     val state: WithdrawalSellState = WithdrawalSellState.Dispatched,
 ) {
     /**
-     * Whether balances read after the sale include it. The Dollars rising by the priced proceeds is
-     * proof on its own, because a refresh keeps the cached quarks of an account the server leaves out.
-     * Otherwise (the pool moved, or Dollars were spent since) both balances must have moved.
+     * Whether balances read after the sale include it: [quarks] have left, and Dollars rose by the
+     * priced proceeds, give or take the 1% a review allows (Q45). The server reports neither a sale's
+     * actual proceeds nor when they land, so any other movement, such as a deposit or a spend, proves
+     * nothing about this sale and leaves it waiting, for good if need be.
      */
-    fun settledBy(heldQuarksNow: Long, dollarsUsdMicrosNow: Long): Boolean =
-        dollarsUsdMicrosNow >= dollarsUsdMicros + proceedsUsdMicros ||
-            (dollarsUsdMicrosNow != dollarsUsdMicros && heldQuarksNow <= heldQuarks - quarks)
+    fun settledBy(heldQuarksNow: Long, dollarsUsdMicrosNow: Long): Boolean {
+        val credited = dollarsUsdMicrosNow - dollarsUsdMicros
+        return heldQuarksNow <= heldQuarks - quarks &&
+            abs(credited - proceedsUsdMicros) <= proceedsUsdMicros / PROCEEDS_TOLERANCE_DIVISOR
+    }
+
+    private companion object {
+        const val PROCEEDS_TOLERANCE_DIVISOR = 100
+    }
 }
 
 /** The Dollars to USDC withdrawal, under ids chosen before the call. What it signs is the authorization. */
@@ -123,8 +133,9 @@ data class WithdrawalAttempt(
 }
 
 /**
- * How an attempt ended. [failure] is null when it was sent. [reported] is set once its outcome has
- * been handed to a caller to report, so analytics hear about it once.
+ * How the swipe at [startedAtMillis] ended. [failure] is null when it was sent. [reported] is set once its
+ * outcome is in analytics, and [seen] once a screen has shown it. Until both are, an outcome lost with
+ * the process is delivered again.
  */
 data class WithdrawalResult(
     val authorization: WithdrawalAuthorization,
@@ -133,4 +144,8 @@ data class WithdrawalResult(
     val completedSells: Int = 0,
     val balanceAtOrBelowFee: Boolean = false,
     val reported: Boolean = false,
-)
+    val seen: Boolean = false,
+) {
+    /** It moved money, so this authorization never runs again and nothing replaces this result. */
+    val isFinal: Boolean get() = failure == null || completedSells > 0
+}

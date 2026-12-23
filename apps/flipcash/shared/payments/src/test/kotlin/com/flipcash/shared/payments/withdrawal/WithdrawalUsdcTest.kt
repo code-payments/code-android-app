@@ -4,9 +4,6 @@ import com.flipcash.app.currency.PreferredCurrencyController
 import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.fiatMicrosFromUsd
-import com.flipcash.app.userflags.FieldOverride
-import com.flipcash.app.userflags.ResolvedFlag
-import com.flipcash.app.userflags.ResolvedUserFlags
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -167,12 +164,7 @@ class WithdrawalUsdcTest {
             every { observeRates() } returns MutableStateFlow(emptyMap())
         }
         val flags = mockk<UserFlagsCoordinator> {
-            every { resolvedFlags } returns MutableStateFlow(
-                mockk<ResolvedUserFlags> {
-                    every { withdrawalFeeAmount } returns
-                        ResolvedFlag(Fiat(500_000L, CurrencyCode.USD), FieldOverride.None)
-                },
-            )
+            every { withdrawalFee } returns MutableStateFlow(Fiat(500_000L, CurrencyCode.USD))
         }
         val chosen = mockk<PreferredCurrencyController> {
             every { observePreferredCurrency() } returns flowOf("CAD")
@@ -187,6 +179,30 @@ class WithdrawalUsdcTest {
         runCurrent()
 
         assertEquals(CurrencyCode.CAD, seen.last()?.currency)
+        collecting.cancel()
+    }
+
+    @Test
+    fun `there is no funding until the fee loads, and a fee of zero is one that has`() = runTest {
+        val fee = MutableStateFlow<Fiat?>(null)
+        val flags = mockk<UserFlagsCoordinator> { every { withdrawalFee } returns fee }
+        val exchange = mockk<Exchange> {
+            every { observePreferredRate() } returns MutableStateFlow(Rate.oneToOne)
+            every { observeRates() } returns MutableStateFlow(emptyMap())
+        }
+        val chosen = mockk<PreferredCurrencyController> {
+            every { observePreferredCurrency() } returns flowOf("USD")
+        }
+        val seen = mutableListOf<WithdrawalFundingInputs?>()
+        val collecting = launch { funding(Rate.oneToOne, exchange = exchange, flags = flags, chosen = chosen).observe().toList(seen) }
+        runCurrent()
+        assertTrue(seen.isNotEmpty())
+        assertTrue(seen.all { it == null })
+
+        fee.value = Fiat(0L, CurrencyCode.USD)
+        runCurrent()
+
+        assertEquals(0L, seen.last()?.flatFeeUsdMicros)
         collecting.cancel()
     }
 

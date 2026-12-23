@@ -30,7 +30,8 @@ import javax.inject.Inject
  * precision, the flat withdrawal fee, how many fraction digits the currency's smallest unit has, and
  * the exact [usdRate] (display units per USD) they were valued at, so a display amount can be turned
  * back into the USDC the send pays out. [flatFeeUsdMicros] is the fee as it is signed. There is no
- * default rate: a missing one is no inputs at all.
+ * default rate: a missing one is no inputs at all. [unpriced] are the held balances left out because
+ * they couldn't be priced, so a shortfall may be theirs.
  */
 data class WithdrawalFundingInputs(
     val currency: CurrencyCode,
@@ -39,6 +40,7 @@ data class WithdrawalFundingInputs(
     val balances: List<WithdrawalBalance>,
     val usdRate: Rational,
     val flatFeeUsdMicros: Long = usdMicros(flatFeeMicros, usdRate),
+    val unpriced: List<String> = emptyList(),
 ) {
     val dollarsId: String get() = WithdrawalFunding.DOLLARS_ID
 
@@ -109,15 +111,16 @@ class WithdrawalFunding @Inject constructor(
     /**
      * Re-emits when the wallet, a rate, the chosen currency or the fee flag changes. Null when the
      * wallet can't be valued in the currency the user chose: the exchange falls back to USD while it has
-     * no rate for that currency, and a withdrawal in USD isn't what they asked for.
+     * no rate for that currency, and a withdrawal in USD isn't what they asked for. Null too while the
+     * fee isn't known.
      */
     fun observe(): Flow<WithdrawalFundingInputs?> = combine(
         tokenCoordinator.tokenBalances,
         exchange.observePreferredRate(),
         exchange.observeRates(),
         chosenCurrency(),
-        userFlags.resolvedFlags.map { it.withdrawalFeeAmount.effectiveValue },
-    ) { _, rate, _, chosen, fee -> if (rate.currency == chosen) inputs(rate, fee.quarks) else null }
+        userFlags.withdrawalFee,
+    ) { _, rate, _, chosen, fee -> if (fee != null && rate.currency == chosen) inputs(rate, fee.quarks) else null }
 
     private fun chosenCurrency(): Flow<CurrencyCode?> = flow { emitAll(preferredCurrency.observePreferredCurrency()) }
         .map<String, CurrencyCode?> { CurrencyCode.tryValueOf(it) ?: CurrencyCode.USD }
@@ -125,7 +128,8 @@ class WithdrawalFunding @Inject constructor(
         .distinctUntilChanged()
 
     /**
-     * [flatFeeUsdMicros] is the flat fee in USD micros. Null when [rate] can't value the wallet: an
+     * The wallet as cached, for entering an amount. A review is built from the server's own answer
+     * instead ([WithdrawalAuthorizer.review]). [flatFeeUsdMicros] is the flat fee in USD micros. Null when [rate] can't value the wallet: an
      * unusable fraction, or a rate other than the verified one the exchange holds for its currency. That
      * rules out the 1:1 placeholder for a currency with no rate, which would price local money as
      * dollars, and keeps a currency that is verified at par.

@@ -65,9 +65,21 @@ class WithdrawalExecutorTest {
         to: PublicKey = destination,
         toOwner: PublicKey = destinationOwner,
     ): WithdrawalAuthorization {
-        transport.syncWallet()
-        val inputs = assertNotNull(transport.inputs(transport.verifiedRate!!, transport.fee))
-        return WithdrawalAuthorizer(transport).authorize(owner, inputs, amount, to, toOwner).getOrThrow()
+        val authorizer = WithdrawalAuthorizer(transport)
+        val inputs = authorizer.review(owner, transport.verifiedRate!!.currency).getOrThrow()
+        return authorizer.authorize(owner, inputs, amount, to, toOwner).getOrThrow()
+    }
+
+    /** What the app does with an outcome: analytics takes it, then a screen shows it. */
+    private suspend fun deliver(outcome: WithdrawalOutcome): Boolean {
+        val (id, at) = when (outcome) {
+            is WithdrawalOutcome.Sent -> outcome.receipt.authorizationId to outcome.startedAtMillis
+            is WithdrawalOutcome.Failed -> outcome.authorizationId to outcome.startedAtMillis
+            else -> error("nothing to deliver in $outcome")
+        }
+        val reported = executor.acknowledge(owner, id, at) {}
+        executor.seen(owner, id, at)
+        return reported
     }
 
     private suspend fun submit(authorization: WithdrawalAuthorization, at: Long = SWIPE) =
@@ -143,10 +155,13 @@ class WithdrawalExecutorTest {
 
         assertEquals(listOf(moony, bits), transport.sells.map { it.from })
         assertEquals(authorization.sells.map { it.quarks }, transport.sells.map { it.quarks })
+        // The card and the check both price, so how often doesn't matter, only when.
+        val steps = transport.events.filter { it in setOf("price", "sell", "await", "withdraw") }
         assertEquals(
-            listOf("price", "price", "sell", "await", "price", "sell", "await", "withdraw", "await"),
-            transport.events.filter { it in setOf("price", "sell", "await", "withdraw") },
+            listOf("price", "sell", "await", "price", "sell", "await", "price", "withdraw", "await"),
+            steps.filterIndexed { index, step -> index == 0 || steps[index - 1] != step },
         )
+        assertTrue(steps.indexOf("sell") >= 2)
         val send = transport.events.indexOf("withdraw")
         val lastSettled = transport.events.subList(0, send).lastIndexOf("await")
         assertTrue("refresh" in transport.events.subList(lastSettled, send))
@@ -222,8 +237,8 @@ class WithdrawalExecutorTest {
         assertEquals(1_000_002, authorization.dollarsUsdMicros)
         assertEquals(
             listOf(
-                AuthorizedSell(moony, quarks = 24_903_966_599, proceedsUsdMicros = 2_000_002),
-                AuthorizedSell(bits, quarks = 805_779_486, proceedsUsdMicros = 64_711),
+                AuthorizedSell(moony, quarks = 24_903_966_599, proceedsUsdMicros = 2_000_002, sellFeeBps = 0),
+                AuthorizedSell(bits, quarks = 805_779_486, proceedsUsdMicros = 64_711, sellFeeBps = 0),
             ),
             authorization.sells,
         )
@@ -267,9 +282,9 @@ class WithdrawalExecutorTest {
 
         val failed = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
 
-        val short = assertIs<WithdrawalError.DollarsShort>(failed.cause)
-        assertEquals(8_000_000, short.neededUsdMicros)
-        assertTrue(short.heldUsdMicros < 8_000_000)
+        val changed = assertIs<WithdrawalError.SellChanged>(failed.cause)
+        assertEquals(bits, changed.from)
+        assertTrue(changed.currentUsdMicros < changed.reviewedUsdMicros)
         assertNothingStarted()
     }
 
@@ -290,7 +305,7 @@ class WithdrawalExecutorTest {
         transport.hold(moony, 3_000_000)
         transport.hold(bits, 10_000_000)
         val authorization = review(5_010_000)
-        assertEquals(AuthorizedSell(bits, 124_519_709, 10_000), authorization.sells[1])
+        assertEquals(AuthorizedSell(bits, 124_519_709, 10_000, sellFeeBps = 0), authorization.sells[1])
         val reviewedSupply = transport.pools.getValue(bits).supply
 
         transport.pools.getValue(bits).supply -= 100 * TOKEN
@@ -468,7 +483,7 @@ class WithdrawalExecutorTest {
 
         transport.verifiedRate = null
         assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id))
         recreateProcess()
         val restarted = assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 2))
         assertEquals(SWIPE, restarted.startedAtMillis)
@@ -538,7 +553,7 @@ class WithdrawalExecutorTest {
         transport.onWithdraw = { transport.pendingLookupError = IOException("offline") }
 
         assertIs<WithdrawalOutcome.Pending>(submit(authorization))
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id))
 
         assertNotNull(store.attempts[account]?.withdrawal)
         assertEquals(1, transport.withdrawals.size)
@@ -595,7 +610,7 @@ class WithdrawalExecutorTest {
         assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
         recreateProcess()
         assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 2))
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id))
         assertEquals(1, transport.sells.size)
         assertEquals(0, transport.withdrawals.size)
 
@@ -652,6 +667,7 @@ class WithdrawalExecutorTest {
 
         val partial = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.PartialConversion)
         assertTrue(partial.firstReport)
+        assertTrue(deliver(partial))
         transport.priceSellErrors.clear()
         recreateProcess()
 
@@ -843,10 +859,10 @@ class WithdrawalExecutorTest {
 
         assertIs<WithdrawalOutcome.Pending>(submit(authorization))
         assertEquals(emptySet(), store.results.keys)
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id))
 
         transport.account = account
-        val sent = assertIs<WithdrawalOutcome.Sent>(executor.status(owner))
+        val sent = assertIs<WithdrawalOutcome.Sent>(executor.status(owner, authorization.id))
         assertTrue(sent.firstReport)
         assertEquals(1, transport.withdrawals.size)
     }
@@ -875,7 +891,7 @@ class WithdrawalExecutorTest {
 
         val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
         assertSame(cause, pending.cause)
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id))
         assertIs<StoredWithdrawal.Unreadable>(executor.kept(owner))
 
         store.unreadable = null
@@ -910,19 +926,22 @@ class WithdrawalExecutorTest {
         assertIs<WithdrawalError.StaleAttempt>(stopped.cause)
         assertEquals(second.id, stopped.authorizationId)
         assertTrue(stopped.firstReport)
+        assertTrue(deliver(stopped))
         assertEquals(1, transport.withdrawals.size)
 
-        val sent = assertIs<WithdrawalOutcome.Sent>(executor.status(owner))
+        val sent = assertIs<WithdrawalOutcome.Sent>(executor.reconcile(owner))
         assertTrue(sent.firstReport)
         assertEquals(first.id, sent.receipt.authorizationId)
         assertEquals(destination, sent.receipt.destination)
-        assertIs<WithdrawalOutcome.Idle>(executor.status(owner))
+        assertTrue(deliver(sent))
+        assertIs<WithdrawalOutcome.Idle>(executor.reconcile(owner))
     }
 
     @Test
     fun `the same swipe delivered again gets its own receipt without a second send or report`() = runTest {
         val authorization = reviewDollarsOnly()
         val first = assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        assertTrue(deliver(first))
         recreateProcess()
 
         val second = assertIs<WithdrawalOutcome.Sent>(submit(authorization))
@@ -930,15 +949,16 @@ class WithdrawalExecutorTest {
         assertTrue(first.firstReport)
         assertFalse(second.firstReport)
         assertEquals(first.receipt, second.receipt)
+        assertFalse(deliver(second))
         assertEquals(1, transport.withdrawals.size)
-        assertIs<WithdrawalOutcome.Idle>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Idle>(executor.reconcile(owner))
     }
 
     @Test
     fun `a failed swipe delivered again replays, and a new swipe on it runs`() = runTest {
         val authorization = reviewDollarsOnly()
         transport.refreshSucceeds = false
-        assertTrue(assertIs<WithdrawalOutcome.Failed>(submit(authorization)).firstReport)
+        assertTrue(deliver(assertIs<WithdrawalOutcome.Failed>(submit(authorization))))
         transport.refreshSucceeds = true
 
         assertFalse(assertIs<WithdrawalOutcome.Failed>(submit(authorization)).firstReport)
@@ -954,15 +974,15 @@ class WithdrawalExecutorTest {
         transport.onAwait = { waiting.await() }
         val swipe = async { submit(authorization) }
         runCurrent()
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id))
         transport.finalize(transport.withdrawals.single().swapId)
 
-        val checked = assertIs<WithdrawalOutcome.Sent>(executor.status(owner))
+        val checked = assertIs<WithdrawalOutcome.Sent>(executor.status(owner, authorization.id))
         waiting.complete(Unit)
         val submitted = assertIs<WithdrawalOutcome.Sent>(swipe.await())
 
-        assertTrue(checked.firstReport)
-        assertFalse(submitted.firstReport)
+        assertTrue(deliver(checked))
+        assertFalse(deliver(submitted))
         assertEquals(checked.receipt, submitted.receipt)
         assertEquals(1, store.results.getValue(account).size)
     }
@@ -1139,21 +1159,21 @@ class WithdrawalExecutorTest {
         transport.withdrawScripts += Submit.Accept(Await.Hang)
         assertIs<WithdrawalOutcome.Pending>(submit(reviewDollarsOnly()))
         recreateProcess()
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Pending>(executor.reconcile(owner))
         transport.finalize(transport.withdrawals.single().swapId)
 
-        assertTrue(assertIs<WithdrawalOutcome.Sent>(executor.status(owner)).firstReport)
-        assertIs<WithdrawalOutcome.Idle>(executor.status(owner))
+        assertTrue(deliver(assertIs<WithdrawalOutcome.Sent>(executor.reconcile(owner))))
+        assertIs<WithdrawalOutcome.Idle>(executor.reconcile(owner))
         assertEquals(1, transport.withdrawals.size)
     }
 
     @Test
     fun `Check Status never funds a created swap or starts a missing one`() = runTest {
         leaveSendCreated()
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Pending>(executor.reconcile(owner))
         transport.getSwapMissing = true
         transport.pendingMissing = true
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Pending>(executor.reconcile(owner))
 
         assertEquals(emptyList(), transport.funded)
         assertEquals(1, transport.withdrawals.size)
@@ -1166,7 +1186,7 @@ class WithdrawalExecutorTest {
         assertIs<WithdrawalOutcome.Pending>(submit(authorization))
         transport.finalize(transport.sells.single().swapId)
 
-        val failed = assertFailed(executor.status(owner), WithdrawalFailure.PreSend, WithdrawalScreen.PartialConversion)
+        val failed = assertFailed(executor.status(owner, authorization.id), WithdrawalFailure.PreSend, WithdrawalScreen.PartialConversion)
 
         assertEquals(authorization.id, failed.authorizationId)
         assertEquals(1, transport.sells.size)
@@ -1179,12 +1199,12 @@ class WithdrawalExecutorTest {
         assertIs<WithdrawalOutcome.Pending>(submit(reviewDollarsOnly()))
         transport.fail(transport.withdrawals.single().swapId)
 
-        assertFailed(executor.status(owner), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed)
+        assertFailed(executor.reconcile(owner), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed)
     }
 
     @Test
     fun `Check Status with nothing kept is idle`() = runTest {
-        assertIs<WithdrawalOutcome.Idle>(executor.status(owner))
+        assertIs<WithdrawalOutcome.Idle>(executor.reconcile(owner))
     }
 
     @Test

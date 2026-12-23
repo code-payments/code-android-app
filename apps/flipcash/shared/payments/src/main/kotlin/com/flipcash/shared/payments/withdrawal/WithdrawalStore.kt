@@ -19,13 +19,24 @@ import javax.inject.Singleton
 
 /** What the store holds for an account. */
 sealed interface StoredWithdrawal {
-    /** @property results the latest outcomes, oldest first. */
+    /**
+     * @property results one per swipe that ended, oldest first. None is dropped or replaced: a review can
+     *   be swiped again long after others, and its result is what stops that sending twice.
+     */
     data class Available(
         val attempt: WithdrawalAttempt?,
         val results: List<WithdrawalResult>,
     ) : StoredWithdrawal {
+        /** The latest swipe's result on [authorizationId]. A final one is always the latest. */
         fun result(authorizationId: String): WithdrawalResult? =
-            results.firstOrNull { it.authorization.id == authorizationId }
+            results.lastOrNull { it.authorization.id == authorizationId }
+
+        /** The result of the swipe at [startedAtMillis] on [authorizationId]. */
+        fun result(authorizationId: String, startedAtMillis: Long): WithdrawalResult? =
+            results.firstOrNull { it.answers(authorizationId, startedAtMillis) }
+
+        /** The oldest outcome that isn't both reported and seen. */
+        val undelivered: WithdrawalResult? get() = results.firstOrNull { !it.reported || !it.seen }
     }
 
     /**
@@ -47,14 +58,52 @@ interface WithdrawalStore {
     suspend fun replace(account: String, expected: WithdrawalAttempt?, next: WithdrawalAttempt): Boolean
 
     /**
-     * Removes [expected] and keeps [result] under its authorization id, in one write. False, writing
-     * nothing, when the record isn't [expected] or the write fails.
+     * Removes [expected] and adds [result], in one write. False, writing nothing, when the record isn't
+     * [expected], the write fails, that swipe already has a result, or its authorization has a
+     * [final][WithdrawalResult.isFinal] one.
      */
     suspend fun finish(account: String, expected: WithdrawalAttempt?, result: WithdrawalResult): Boolean
 
-    /** Marks the result of [authorizationId] reported. True only for the call that marked it. */
-    suspend fun markReported(account: String, authorizationId: String): Boolean
+    /**
+     * Marks the result of [authorizationId] for the swipe at [startedAtMillis] as having reached [delivery].
+     * True only for the call that marked it. Another swipe's result under the same id is left as it is.
+     */
+    suspend fun mark(
+        account: String,
+        authorizationId: String,
+        startedAtMillis: Long,
+        delivery: WithdrawalDelivery,
+    ): Boolean
 }
+
+/** Where a result has got to. The two are separate so that dying between them loses neither. */
+enum class WithdrawalDelivery {
+    /** It is in analytics. */
+    Reported,
+
+    /** A screen has shown it. */
+    Seen,
+}
+
+internal fun WithdrawalResult.reached(delivery: WithdrawalDelivery): Boolean = when (delivery) {
+    WithdrawalDelivery.Reported -> reported
+    WithdrawalDelivery.Seen -> seen
+}
+
+internal fun WithdrawalResult.marked(delivery: WithdrawalDelivery): WithdrawalResult = when (delivery) {
+    WithdrawalDelivery.Reported -> copy(reported = true)
+    WithdrawalDelivery.Seen -> copy(seen = true)
+}
+
+/** Whether this is the result of [authorizationId] for the swipe at [startedAtMillis]. */
+internal fun WithdrawalResult.answers(authorizationId: String, startedAtMillis: Long): Boolean =
+    authorization.id == authorizationId && this.startedAtMillis == startedAtMillis
+
+/** Whether [result] may be kept in place of [expected]. Shared by every [WithdrawalStore.finish]. */
+internal fun StoredWithdrawal.Available.accepts(expected: WithdrawalAttempt?, result: WithdrawalResult): Boolean =
+    attempt == expected &&
+        result(result.authorization.id)?.isFinal != true &&
+        result(result.authorization.id, result.startedAtMillis) == null
 
 @Singleton
 internal class DataStoreWithdrawalStore(
@@ -75,28 +124,32 @@ internal class DataStoreWithdrawalStore(
     }
 
     override suspend fun replace(account: String, expected: WithdrawalAttempt?, next: WithdrawalAttempt): Boolean =
-        update(account, expected) { prefs, _ ->
+        update(account, { it.attempt == expected }) { prefs, _ ->
             require(next.authorization.account == account) { "attempt belongs to another account" }
             prefs[attemptKey(account)] = WithdrawalCodec.encode(next)
         }
 
     override suspend fun finish(account: String, expected: WithdrawalAttempt?, result: WithdrawalResult): Boolean =
-        update(account, expected) { prefs, stored ->
+        update(account, { it.accepts(expected, result) }) { prefs, stored ->
             require(result.authorization.account == account) { "result belongs to another account" }
             prefs.remove(attemptKey(account))
-            val others = stored.results.filter { it.authorization.id != result.authorization.id }
-            prefs[resultsKey(account)] = WithdrawalCodec.encode((others + result).takeLast(KEPT_RESULTS))
+            prefs[resultsKey(account)] = WithdrawalCodec.encode(stored.results + result)
         }
 
-    override suspend fun markReported(account: String, authorizationId: String): Boolean {
+    override suspend fun mark(
+        account: String,
+        authorizationId: String,
+        startedAtMillis: Long,
+        delivery: WithdrawalDelivery,
+    ): Boolean {
         var marked = false
         val written = edit { prefs ->
             marked = false
             val results = prefs.stored(account).results
             val updated = results.map { result ->
-                if (result.authorization.id != authorizationId || result.reported) return@map result
+                if (!result.answers(authorizationId, startedAtMillis) || result.reached(delivery)) return@map result
                 marked = true
-                result.copy(reported = true)
+                result.marked(delivery)
             }
             if (marked) prefs[resultsKey(account)] = WithdrawalCodec.encode(updated)
         }
@@ -105,14 +158,14 @@ internal class DataStoreWithdrawalStore(
 
     private suspend fun update(
         account: String,
-        expected: WithdrawalAttempt?,
+        accepts: (StoredWithdrawal.Available) -> Boolean,
         write: (MutablePreferences, StoredWithdrawal.Available) -> Unit,
     ): Boolean {
         var matched = false
         val written = edit { prefs ->
             // Decoding first: a record that can't be read throws here, and is left as it is.
             val stored = prefs.stored(account)
-            matched = stored.attempt == expected
+            matched = accepts(stored)
             if (matched) write(prefs, stored)
         }
         return written && matched
@@ -138,9 +191,6 @@ internal class DataStoreWithdrawalStore(
 
     internal companion object {
         const val DATASTORE_NAME = "withdrawal_attempts"
-
-        /** Enough for a swipe delivered again after others; older results are only history. */
-        const val KEPT_RESULTS = 16
 
         fun attemptKey(account: String) = stringPreferencesKey("attempt-$account")
         fun resultsKey(account: String) = stringPreferencesKey("results-$account")
@@ -173,7 +223,7 @@ internal object WithdrawalCodec {
         for (result in results) {
             row(
                 "result", result.startedAtMillis, result.failure?.name ?: SENT, result.completedSells,
-                result.balanceAtOrBelowFee, result.reported,
+                result.balanceAtOrBelowFee, result.reported, result.seen,
             )
             authorization(result.authorization)
         }
@@ -208,7 +258,7 @@ internal object WithdrawalCodec {
         val rows = Rows(text)
         val results = buildList {
             while (rows.next == "result") {
-                val fields = rows.take("result", 5)
+                val fields = rows.take("result", 5..6)
                 add(
                     WithdrawalResult(
                         startedAtMillis = fields[0].toLong(),
@@ -216,6 +266,8 @@ internal object WithdrawalCodec {
                         completedSells = fields[2].toInt(),
                         balanceAtOrBelowFee = fields[3].toBooleanStrict(),
                         reported = fields[4].toBooleanStrict(),
+                        // Five fields: written when one mark meant both.
+                        seen = (fields.getOrNull(5) ?: fields[4]).toBooleanStrict(),
                         authorization = rows.authorization(),
                     ),
                 )
@@ -231,7 +283,9 @@ internal object WithdrawalCodec {
             value.fx.toRawBits(), value.grossUsdMicros, value.feeUsdMicros, value.dollarsUsdMicros,
             value.destination.base58(), value.destinationOwner.base58(),
         )
-        for (sell in value.sells) row("leg", sell.from.base58(), sell.quarks, sell.proceedsUsdMicros)
+        for (sell in value.sells) {
+            row("leg", sell.from.base58(), sell.quarks, sell.proceedsUsdMicros, sell.sellFeeBps ?: NO_FEE)
+        }
     }
 
     private fun Rows.authorization(): WithdrawalAuthorization {
@@ -247,7 +301,11 @@ internal object WithdrawalCodec {
             dollarsUsdMicros = fields[7].toLong(),
             destination = PublicKey(fields[8]),
             destinationOwner = PublicKey(fields[9]),
-            sells = all("leg", 3).map { AuthorizedSell(Mint(it[0]), it[1].toLong(), it[2].toLong()) },
+            sells = all("leg", 3..4).map {
+                // Three fields: written before the sell fee was kept.
+                val feeBps = it.getOrNull(3)?.takeIf { field -> field != NO_FEE }?.toInt()
+                AuthorizedSell(Mint(it[0]), it[1].toLong(), it[2].toLong(), feeBps)
+            },
         )
     }
 
@@ -275,14 +333,18 @@ internal object WithdrawalCodec {
 
         val next: String? get() = lines.firstOrNull()?.substringBefore('=')
 
-        fun take(name: String, count: Int): List<String> {
+        fun take(name: String, count: Int): List<String> = take(name, count..count)
+
+        fun take(name: String, count: IntRange): List<String> {
             require(next == name) { "expected $name" }
             val fields = lines.removeFirst().substringAfter('=').split(SEPARATOR)
-            require(fields.size == count) { "$name has ${fields.size} fields" }
+            require(fields.size in count) { "$name has ${fields.size} fields" }
             return fields
         }
 
-        fun all(name: String, count: Int): List<List<String>> = buildList {
+        fun all(name: String, count: Int): List<List<String>> = all(name, count..count)
+
+        fun all(name: String, count: IntRange): List<List<String>> = buildList {
             while (next == name) add(take(name, count))
         }
 
@@ -290,4 +352,5 @@ internal object WithdrawalCodec {
     }
 
     private const val SENT = "Sent"
+    private const val NO_FEE = "none"
 }

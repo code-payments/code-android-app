@@ -27,10 +27,8 @@ class WithdrawalAuthorizerTest {
     private val destinationOwner = PublicKey(List(32) { 21 })
     private val transport = FakeWithdrawalTransport(accountKey.base58())
 
-    private fun reviewed(): WithdrawalFundingInputs {
-        transport.syncWallet()
-        return assertNotNull(transport.inputs(transport.verifiedRate!!, transport.fee))
-    }
+    private suspend fun reviewed(): WithdrawalFundingInputs =
+        WithdrawalAuthorizer(transport).review(owner, transport.verifiedRate!!.currency).getOrThrow()
 
     private suspend fun authorize(reviewed: WithdrawalFundingInputs, amount: Long) =
         WithdrawalAuthorizer(transport).authorize(owner, reviewed, amount, destination, destinationOwner)
@@ -86,7 +84,6 @@ class WithdrawalAuthorizerTest {
         transport.fee = 500_000
 
         transport.serverDollars = 4_000_000
-        transport.syncWallet()
         assertOutdated("funding", authorize(card, 6_000_000))
     }
 

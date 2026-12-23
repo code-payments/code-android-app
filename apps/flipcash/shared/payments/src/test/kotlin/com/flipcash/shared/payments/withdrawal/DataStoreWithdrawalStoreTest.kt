@@ -18,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -41,8 +42,8 @@ class DataStoreWithdrawalStoreTest {
         feeUsdMicros = 500_000,
         dollarsUsdMicros = 1_000_002,
         sells = listOf(
-            AuthorizedSell(moony, 24_903_966_599, 2_000_002),
-            AuthorizedSell(bits, 35_289_000_000, 2_834_155),
+            AuthorizedSell(moony, 24_903_966_599, 2_000_002, sellFeeBps = 100),
+            AuthorizedSell(bits, 35_289_000_000, 2_834_155, sellFeeBps = 0),
         ),
         destination = PublicKey(List(32) { 22 }),
         destinationOwner = PublicKey(List(32) { 21 }),
@@ -116,7 +117,7 @@ class DataStoreWithdrawalStoreTest {
         assertIs<StoredWithdrawal.Unreadable>(store.read(ACCOUNT))
         assertFalse(store.replace(ACCOUNT, null, attempt))
         assertFalse(store.finish(ACCOUNT, null, WithdrawalResult(attempt.authorization, 1)))
-        assertFalse(store.markReported(ACCOUNT, "review-1"))
+        assertFalse(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Reported))
 
         assertEquals("garbage", dataStore.data.first()[key])
     }
@@ -171,24 +172,65 @@ class DataStoreWithdrawalStoreTest {
     }
 
     @Test
-    fun `a result is marked reported once`() = runTest {
+    fun `a result is marked reported once and seen once, each on its own`() = runTest {
         store.finish(ACCOUNT, null, WithdrawalResult(attempt.authorization, 1))
 
-        assertTrue(store.markReported(ACCOUNT, "review-1"))
-        assertFalse(store.markReported(ACCOUNT, "review-1"))
-        assertFalse(store.markReported(ACCOUNT, "review-2"))
-        assertEquals(true, read().result("review-1")?.reported)
+        assertTrue(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Reported))
+        assertFalse(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Reported))
+        assertFalse(store.mark(ACCOUNT, "review-1", 2, WithdrawalDelivery.Reported))
+        assertFalse(store.mark(ACCOUNT, "review-2", 1, WithdrawalDelivery.Reported))
+        assertEquals(WithdrawalResult(attempt.authorization, 1, reported = true), read().undelivered)
+
+        assertTrue(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Seen))
+        assertFalse(store.mark(ACCOUNT, "review-1", 1, WithdrawalDelivery.Seen))
+        assertEquals(WithdrawalResult(attempt.authorization, 1, reported = true, seen = true), read().result("review-1"))
+        assertNull(read().undelivered)
     }
 
     @Test
-    fun `the newest 16 results are kept, one for each review`() = runTest {
-        for (index in 1..20) {
+    fun `every result is kept, and nothing replaces a final one`() = runTest {
+        for (index in 1..40) {
             assertTrue(store.finish(ACCOUNT, null, WithdrawalResult(authorization(ACCOUNT, "review-$index"), index.toLong())))
         }
-        assertTrue(store.finish(ACCOUNT, null, WithdrawalResult(authorization(ACCOUNT, "review-5"), 21)))
+        val again = WithdrawalResult(authorization(ACCOUNT, "review-1"), 41)
+        assertFalse(store.finish(ACCOUNT, null, again))
+        assertFalse(store.finish(ACCOUNT, null, again.copy(failure = WithdrawalFailure.PreSend)))
 
-        assertEquals((6..20).map { "review-$it" } + "review-5", read().results.map { it.authorization.id })
-        assertEquals(21, read().results.last().startedAtMillis)
+        assertEquals((1..40).map { "review-$it" }, read().results.map { it.authorization.id })
+        assertEquals(1, read().result("review-1")?.startedAtMillis)
+    }
+
+    @Test
+    fun `a review that sold something and stopped is final, and one that didn't takes a later swipe`() = runTest {
+        val partial = WithdrawalResult(authorization(ACCOUNT, "partial"), 1, WithdrawalFailure.StaleRate, completedSells = 1)
+        val nothing = WithdrawalResult(authorization(ACCOUNT, "nothing"), 2, WithdrawalFailure.StaleRate)
+        assertTrue(store.finish(ACCOUNT, null, partial))
+        assertTrue(store.finish(ACCOUNT, null, nothing))
+
+        assertFalse(store.finish(ACCOUNT, null, partial.copy(startedAtMillis = 3, failure = null)))
+        assertFalse(store.finish(ACCOUNT, null, nothing.copy(failure = null)))
+        assertTrue(store.finish(ACCOUNT, null, nothing.copy(startedAtMillis = 3, failure = null)))
+
+        assertEquals(partial, read().result("partial"))
+        assertEquals(nothing, read().result("nothing", 2))
+        assertEquals(3, read().result("nothing")?.startedAtMillis)
+    }
+
+    @Test
+    fun `records from before the sell fee and the seen mark still read`() = runTest {
+        store.finish(ACCOUNT, null, WithdrawalResult(attempt.authorization, 1, reported = true))
+        val key = DataStoreWithdrawalStore.resultsKey(ACCOUNT)
+        val written = dataStore.data.first()[key].orEmpty()
+        val older = written.lines().joinToString("\n") { row ->
+            if (row.startsWith("leg=") || row.startsWith("result=")) row.substringBeforeLast('|') else row
+        }
+        assertNotEquals(written, older)
+        dataStore.edit { it[key] = older }
+
+        val result = read().results.single()
+        assertEquals(listOf(null, null), result.authorization.sells.map { it.sellFeeBps })
+        assertEquals(attempt.authorization.sells.map { it.quarks }, result.authorization.sells.map { it.quarks })
+        assertTrue(result.reported && result.seen)
     }
 
     @Test

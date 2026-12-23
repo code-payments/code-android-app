@@ -14,11 +14,14 @@ import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.opencode.utils.generate
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -73,7 +76,7 @@ enum class WithdrawalScreen {
 
 /** What a submit or status check found. */
 sealed interface WithdrawalOutcome {
-    /** No withdrawal is kept for this account. */
+    /** Nothing is kept for the withdrawal asked about: it never started. */
     data object Idle : WithdrawalOutcome
 
     /**
@@ -83,19 +86,20 @@ sealed interface WithdrawalOutcome {
     data class Pending(val startedAtMillis: Long, val cause: Throwable? = null) : WithdrawalOutcome
 
     /**
-     * The withdrawal finalised on chain. [firstReport] is true for the one call that reports it to
-     * analytics; a repeat of the same submission gets the same [receipt] with it false.
+     * The withdrawal swiped at [startedAtMillis] finalised on chain. [firstReport] is true until a
+     * consumer [acknowledges][WithdrawalExecutor.acknowledge] it, however many calls return it.
      */
     data class Sent(
         val amount: LocalFiat,
         val receipt: WithdrawalReceipt,
+        val startedAtMillis: Long,
         val firstReport: Boolean,
     ) : WithdrawalOutcome
 
     /**
      * The withdrawal stopped. [completedSells] counts conversions into Dollars that finalised for
      * it, which stay in Dollars. [balanceAtOrBelowFee] says the whole balance is at or below the
-     * fee, so "Done" is the only action (Q46). [firstReport] as for [Sent].
+     * fee, so "Done" is the only action (Q46). [startedAtMillis] and [firstReport] as for [Sent].
      */
     data class Failed(
         val authorizationId: String,
@@ -104,6 +108,7 @@ sealed interface WithdrawalOutcome {
         val balanceAtOrBelowFee: Boolean,
         val amount: LocalFiat,
         val cause: Throwable?,
+        val startedAtMillis: Long,
         val firstReport: Boolean,
     ) : WithdrawalOutcome {
         val screen: WithdrawalScreen get() = WithdrawalExecutor.route(failure, completedSells)
@@ -133,6 +138,9 @@ sealed class WithdrawalError(message: String) : Exception(message) {
     /** No verified rate for the reviewed currency. */
     class NoRate : WithdrawalError("no verified rate")
 
+    /** The server hasn't said what the flat fee is, which isn't the same as a zero one. */
+    class FeeUnavailable : WithdrawalError("no withdrawal fee from the server")
+
     /** The rate, fee or balances moved since the card was built, so it has to be built again. */
     class ReviewOutdated(what: String) : WithdrawalError("$what changed since the review")
 
@@ -155,6 +163,17 @@ sealed class WithdrawalError(message: String) : Exception(message) {
     /** A sell prices under the server's minimum transfer. */
     class SellBelowMinimum(val from: Mint, val nativeMicros: Long, val minimumMicros: Long) :
         WithdrawalError("sell is $nativeMicros, under $minimumMicros")
+
+    /** A sell's fee isn't the one reviewed, or it delivers less than reviewed. */
+    class SellChanged(
+        val from: Mint,
+        val reviewedUsdMicros: Long,
+        val currentUsdMicros: Long,
+        val reviewedFeeBps: Int?,
+        val currentFeeBps: Int,
+    ) : WithdrawalError(
+        "sell went from $reviewedUsdMicros at $reviewedFeeBps bps to $currentUsdMicros at $currentFeeBps bps",
+    )
 
     /** The Dollars, with what the sells still to run deliver, don't cover the withdrawal. */
     class DollarsShort(val neededUsdMicros: Long, val heldUsdMicros: Long) :
@@ -196,7 +215,11 @@ sealed class WithdrawalError(message: String) : Exception(message) {
  * Q3), and a swap with a kept id is never started again: the server doesn't promise to refuse a second
  * start, and a lookup that finds nothing may only be behind. Such a swap is looked up by both ids, waited
  * on, or funded under the id the server recorded. Until a read settles it the outcome is
- * [WithdrawalOutcome.Pending]. [status] only reads: it never submits or funds (Q17, Q35).
+ * [WithdrawalOutcome.Pending], for good if none ever does. [status] and [reconcile] only read: they
+ * never submit or fund (Q17, Q35).
+ *
+ * A result stays kept under its authorization id, so a review that moved money is never run again, and is
+ * returned by [reconcile] until it is both in analytics ([acknowledge]) and shown ([seen]).
  */
 @Singleton
 class WithdrawalExecutor @Inject constructor(
@@ -207,6 +230,9 @@ class WithdrawalExecutor @Inject constructor(
 
     /** Held by whichever submit or status is changing the record. */
     private val mutex = Mutex()
+
+    /** Held while a consumer takes an outcome, so two callers with the same one don't both take it. */
+    private val delivery = Mutex()
 
     /** How long to wait between balance reads for converted Dollars to show; tests shorten it. */
     @VisibleForTesting
@@ -254,15 +280,11 @@ class WithdrawalExecutor @Inject constructor(
             is StoredWithdrawal.Available -> read
         }
         val kept = stored.attempt
-        if (kept != null) {
-            return if (kept.authorization == authorization) run(kept, owner) else replaceKept(kept, fresh, owner)
-        }
-        val earlier = stored.result(authorization.id)
-        if (earlier != null &&
-            (earlier.failure == null || earlier.completedSells > 0 || earlier.startedAtMillis == swipedAtMillis)
-        ) {
-            return replay(earlier)
-        }
+        val resumes = kept?.authorization?.id == authorization.id
+        // Before the kept attempt: this review may have ended long before that one started.
+        stored.result(authorization.id)?.takeIf { it.isFinal }?.let { return replay(it) }
+        if (!resumes) stored.result(authorization.id, swipedAtMillis)?.let { return replay(it) }
+        if (kept != null) return if (resumes) run(kept, owner) else replaceKept(kept, fresh, owner)
         if (!store.replace(account, expected = null, next = fresh)) {
             return fresh.result(WithdrawalFailure.PreSend).outcome(WithdrawalError.NotKept(), firstReport = true)
         }
@@ -270,49 +292,113 @@ class WithdrawalExecutor @Inject constructor(
     }
 
     /**
-     * What happened to the kept attempt, for Check Status and for a resume after the app was away.
-     * Reads only: lookups and a balance reload, never a submit or a fund. An attempt with nothing in
-     * flight that never reached its send has stopped, and is reported as that. While a submit runs this
-     * reports only a send that finalised.
+     * What happened to the withdrawal on [authorizationId], for Check Status. Reads only: lookups and a
+     * balance reload, never a submit or a fund. An attempt with nothing in flight that never reached its
+     * send has stopped, and is reported as that. While a submit runs this reports only a send that
+     * finalised. It never answers with another authorization's outcome: when a different attempt is kept
+     * it is pending until that one settles, whose own result waits for [reconcile].
      */
-    suspend fun status(owner: AccountCluster): WithdrawalOutcome {
+    suspend fun status(owner: AccountCluster, authorizationId: String): WithdrawalOutcome =
+        reading(owner, whileSubmitting = { statusWhileSubmitting(owner, authorizationId) }) { stored ->
+            val attempt = stored.attempt
+            if (attempt?.authorization?.id == authorizationId) return@reading settled(attempt, owner)
+            stored.result(authorizationId)?.let { return@reading replay(it) }
+            when (val other = attempt?.let { settled(it, owner) }) {
+                is WithdrawalOutcome.Pending -> other
+                else -> WithdrawalOutcome.Idle
+            }
+        }
+
+    /**
+     * The account's outcome still to be delivered, for a resume that no longer knows which authorization it
+     * was waiting on: the kept attempt's, or else the oldest result that isn't both
+     * [acknowledged][acknowledge] and [seen]. Reads only, as [status] does. The outcome names its own
+     * authorization; mark it [seen] once it is shown, then call again for the next one.
+     */
+    suspend fun reconcile(owner: AccountCluster): WithdrawalOutcome =
+        reading(owner, whileSubmitting = { runningOutcome(owner) }) { stored ->
+            stored.attempt?.let { settled(it, owner) }
+                ?: stored.undelivered?.let { replay(it) }
+                ?: WithdrawalOutcome.Idle
+        }
+
+    /**
+     * Keeps that a screen has shown the outcome of [authorizationId] for the swipe at [startedAtMillis], so
+     * [reconcile] stops returning it. True only for the first call.
+     */
+    suspend fun seen(owner: AccountCluster, authorizationId: String, startedAtMillis: Long): Boolean =
+        store.mark(owner.withdrawalAccount, authorizationId, startedAtMillis, WithdrawalDelivery.Seen)
+
+    /**
+     * Hands an outcome to [consume], for analytics, then keeps that it was taken. Nothing happens, and it returns false,
+     * when the outcome of [authorizationId] for the swipe at [startedAtMillis] was already taken. A process
+     * that dies between the two leaves it unacknowledged, so it is delivered again rather than lost.
+     */
+    suspend fun acknowledge(
+        owner: AccountCluster,
+        authorizationId: String,
+        startedAtMillis: Long,
+        consume: () -> Unit,
+    ): Boolean = delivery.withLock {
+        val account = owner.withdrawalAccount
+        val result = (store.read(account) as? StoredWithdrawal.Available)?.result(authorizationId, startedAtMillis)
+        if (result?.reported == true) return@withLock false
+        consume()
+        if (result != null) store.mark(account, authorizationId, startedAtMillis, WithdrawalDelivery.Reported)
+        true
+    }
+
+    /** Runs [read] on what is kept for [owner] once nothing else is changing it, or [whileSubmitting] during a submit. */
+    private suspend fun reading(
+        owner: AccountCluster,
+        whileSubmitting: suspend () -> WithdrawalOutcome,
+        read: suspend (StoredWithdrawal.Available) -> WithdrawalOutcome,
+    ): WithdrawalOutcome {
         while (!mutex.tryLock()) {
-            if (submitting.get()) return statusWhileSubmitting(owner)
+            if (submitting.get()) return whileSubmitting()
             delay(STATUS_RETRY)
         }
         try {
-            val stored = when (val read = readFor(owner)) {
-                is StoredWithdrawal.Unreadable -> return WithdrawalOutcome.Pending(0L, read.cause)
-                is StoredWithdrawal.Available -> read
-            }
-            val attempt = stored.attempt
-            if (attempt == null) {
-                val unreported = stored.results.lastOrNull { !it.reported } ?: return WithdrawalOutcome.Idle
-                return replay(unreported)
-            }
-            return when (val end = readOnly(attempt, owner)) {
-                is Step.End -> finish(end)
-                is Step.Wait -> WithdrawalOutcome.Pending(attempt.startedAtMillis, end.cause)
-                is Step.Next -> WithdrawalOutcome.Pending(attempt.startedAtMillis)
+            return when (val stored = readFor(owner)) {
+                is StoredWithdrawal.Unreadable -> WithdrawalOutcome.Pending(0L, stored.cause)
+                is StoredWithdrawal.Available -> read(stored)
             }
         } finally {
             mutex.unlock()
         }
     }
 
-    private suspend fun statusWhileSubmitting(owner: AccountCluster): WithdrawalOutcome {
+    /** Where [attempt] ended, as far as reading can tell. */
+    private suspend fun settled(attempt: WithdrawalAttempt, owner: AccountCluster): WithdrawalOutcome =
+        when (val end = readOnly(attempt, owner)) {
+            is Step.End -> finish(end)
+            is Step.Wait -> WithdrawalOutcome.Pending(attempt.startedAtMillis, end.cause)
+            is Step.Next -> WithdrawalOutcome.Pending(attempt.startedAtMillis)
+        }
+
+    /** [reconcile] while a submit runs: that submit returns its own outcome, so there is nothing to recover yet. */
+    private suspend fun runningOutcome(owner: AccountCluster): WithdrawalOutcome =
+        when (val stored = readFor(owner)) {
+            is StoredWithdrawal.Unreadable -> WithdrawalOutcome.Pending(0L, stored.cause)
+            is StoredWithdrawal.Available ->
+                stored.attempt?.let { WithdrawalOutcome.Pending(it.startedAtMillis) } ?: WithdrawalOutcome.Idle
+        }
+
+    private suspend fun statusWhileSubmitting(owner: AccountCluster, authorizationId: String): WithdrawalOutcome {
         val stored = when (val read = readFor(owner)) {
             is StoredWithdrawal.Unreadable -> return WithdrawalOutcome.Pending(0L, read.cause)
             is StoredWithdrawal.Available -> read
         }
-        val attempt = stored.attempt ?: return WithdrawalOutcome.Idle
-        val send = attempt.withdrawal ?: return WithdrawalOutcome.Pending(attempt.startedAtMillis)
-        val found = transport.swap(owner, send.swapId).getOrNull()
-        return if (found?.id == send.swapId && found.state == SwapState.FINALIZED) {
-            finish(Step.End(attempt, failure = null))
-        } else {
-            WithdrawalOutcome.Pending(attempt.startedAtMillis)
+        val attempt = stored.attempt
+        if (attempt?.authorization?.id != authorizationId) {
+            return stored.result(authorizationId)?.let { replay(it) }
+                ?: attempt?.let { WithdrawalOutcome.Pending(it.startedAtMillis) }
+                ?: WithdrawalOutcome.Idle
         }
+        val pending = WithdrawalOutcome.Pending(attempt.startedAtMillis)
+        if (attempt.withdrawal == null) return pending
+        val found = lookup(attempt, owner) as? Lookup.Found ?: return pending
+        return if (found.swap.state == SwapState.FINALIZED) finish(Step.End(attempt, failure = null)) else pending
     }
 
     private suspend fun readFor(owner: AccountCluster): StoredWithdrawal =
@@ -324,7 +410,7 @@ class WithdrawalExecutor @Inject constructor(
 
     /**
      * Ends the attempt a new swipe found in its place. Its result is kept under its own id for [status]
-     * to report. The new swipe gets no part of it: it was reviewed on balances the old one may have
+     * and [reconcile] to report. The new swipe gets no part of it: it was reviewed on balances the old one may have
      * moved, so it stops with nothing sent.
      */
     private suspend fun replaceKept(
@@ -345,7 +431,7 @@ class WithdrawalExecutor @Inject constructor(
         if (transport.activeAccount() != account || !store.finish(account, end.attempt, old)) {
             return WithdrawalOutcome.Pending(kept.startedAtMillis, WithdrawalError.NotKept())
         }
-        store.finish(account, expected = null, result = new.copy(reported = true))
+        store.finish(account, expected = null, result = new)
         return new.outcome(WithdrawalError.StaleAttempt(), firstReport = true)
     }
 
@@ -420,12 +506,14 @@ class WithdrawalExecutor @Inject constructor(
             dollarsUsdMicros = ready.dollarsUsdMicros,
         )
         val dispatched = attempt.copy(sells = attempt.sells + record)
-        if (!store.replace(attempt.authorization.account, attempt, dispatched)) {
+        if (!recorded(attempt, dispatched)) {
             return Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.NotKept())
         }
+        stoppedBeforeDispatch(attempt, dispatched)?.let { return it }
         val error = transport.sell(owner, record.from, sell.priced.amount, record.swapId, record.fundingIntentId)
             .exceptionOrNull()
             ?: return afterSell(await(dispatched, owner))
+        if (error is WithdrawalTransportError.AccountChanged) return undispatch(attempt, dispatched)
         return afterRefusal(dispatched, owner, error) ?: afterSell(resume(dispatched, owner))
     }
 
@@ -441,9 +529,10 @@ class WithdrawalExecutor @Inject constructor(
         if (transport.activeAccount() != terms.account) return Step.Wait(WithdrawalError.AccountChanged())
         val record = WithdrawalSendRecord(SwapId.generate(), PublicKey.generate().bytes)
         val dispatched = attempt.copy(withdrawal = record)
-        if (!store.replace(terms.account, attempt, dispatched)) {
+        if (!recorded(attempt, dispatched)) {
             return Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.NotKept())
         }
+        stoppedBeforeDispatch(attempt, dispatched)?.let { return it }
         val error = transport.withdraw(
             owner = owner,
             priced = priced,
@@ -452,7 +541,33 @@ class WithdrawalExecutor @Inject constructor(
             swapId = record.swapId,
             fundingIntentId = record.fundingIntentId,
         ).exceptionOrNull() ?: return afterSend(await(dispatched, owner))
+        if (error is WithdrawalTransportError.AccountChanged) return undispatch(attempt, dispatched)
         return afterRefusal(dispatched, owner, error) ?: afterSend(resume(dispatched, owner))
+    }
+
+    /**
+     * Writes [dispatched] down before it goes out. Cancelling can't interrupt it: a write that lands after its
+     * caller gave up would leave a swap to wait on that was never sent.
+     */
+    private suspend fun recorded(attempt: WithdrawalAttempt, dispatched: WithdrawalAttempt): Boolean =
+        withContext(NonCancellable) { store.replace(attempt.authorization.account, attempt, dispatched) }
+
+    /**
+     * Writing the record suspends, so the account and the caller are checked once more before [dispatched]
+     * goes out. Null when it may.
+     */
+    private suspend fun stoppedBeforeDispatch(attempt: WithdrawalAttempt, dispatched: WithdrawalAttempt): Step? {
+        val context = currentCoroutineContext()
+        if (context.isActive && transport.activeAccount() == attempt.authorization.account) return null
+        val stopped = withContext(NonCancellable) { undispatch(attempt, dispatched) }
+        context.ensureActive()
+        return stopped
+    }
+
+    /** Puts back [attempt] for a swap that was recorded and then provably never sent, so it isn't waited on. */
+    private suspend fun undispatch(attempt: WithdrawalAttempt, dispatched: WithdrawalAttempt): Step.Wait {
+        store.replace(attempt.authorization.account, expected = dispatched, next = attempt)
+        return Step.Wait(WithdrawalError.AccountChanged())
     }
 
     /**
@@ -463,7 +578,7 @@ class WithdrawalExecutor @Inject constructor(
         // The controllers hand cancellation back as a failed result; it isn't an answer.
         currentCoroutineContext().ensureActive()
         val refused = error is WithdrawalTransportError ||
-            (error.refusesStart && lookup(attempt.current(), owner) is Lookup.Missing)
+            (error.refusesStart && lookup(attempt, owner) is Lookup.Missing)
         if (!refused) return null
         return Step.End(attempt, classifyRefusal(error, sell = attempt.withdrawal == null), error)
     }
@@ -497,12 +612,11 @@ class WithdrawalExecutor @Inject constructor(
         val sell = attempt.sells.last()
         repeat(checks) { index ->
             if (index > 0) delay(settleInterval)
-            val refreshed = transport.refreshBalances()
-            val held = transport.heldQuarks(sell.from) ?: 0L
-            val dollars = transport.dollarsUsdMicros()
-            // Checked after the reads: the wallet belongs to whoever is signed in.
+            val holdings = transport.holdings(owner).getOrNull()
             if (transport.activeAccount() != owner.withdrawalAccount) return Step.Wait(WithdrawalError.AccountChanged())
-            if (refreshed && sell.settledBy(held, dollars)) return mark(attempt, WithdrawalSellState.Settled)
+            if (holdings != null && sell.settledBy(holdings.heldQuarks(sell.from), holdings.dollarsUsdMicros)) {
+                return mark(attempt, WithdrawalSellState.Settled)
+            }
         }
         return Step.Wait(WithdrawalError.ProceedsNotVisible())
     }
@@ -534,13 +648,21 @@ class WithdrawalExecutor @Inject constructor(
         withdrawal?.let { SwapIds(it.swapId, it.fundingIntentId) }
             ?: sells.last().let { SwapIds(it.swapId, it.fundingIntentId) }
 
-    /** GetSwap and GetPendingSwaps together: either can be behind the other, so the further one counts. */
-    private suspend fun lookup(ids: SwapIds, owner: AccountCluster): Lookup {
+    /**
+     * The attempt's last swap by GetSwap and GetPendingSwaps together: either can be behind the other, so
+     * the further one counts. Every record either returns has to be the swap this attempt signed, and two
+     * final ones have to agree; otherwise nothing is known.
+     */
+    private suspend fun lookup(attempt: WithdrawalAttempt, owner: AccountCluster): Lookup {
+        val ids = attempt.current()
         val direct = transport.swap(owner, ids.swapId)
         val pending = transport.pendingSwaps(owner)
         val matches = listOfNotNull(direct.getOrNull()) +
             pending.getOrNull().orEmpty().filter { it.id == ids.swapId || it.fundingIntentId == ids.fundingIntentId }
-        if (matches.any { it.id != ids.swapId }) return Lookup.Unknown(WithdrawalError.SwapMismatch())
+        val conflicting = matches.map { it.state }.filter { it.ended }.distinct().size > 1
+        if (conflicting || matches.any { !attempt.authorises(it) }) {
+            return Lookup.Unknown(WithdrawalError.SwapMismatch())
+        }
         matches.maxByOrNull { it.state.progress }?.let { return Lookup.Found(it) }
         val error = direct.exceptionOrNull()?.takeIf { it !is GetSwapError.NotFound } ?: pending.exceptionOrNull()
         return if (error == null) Lookup.Missing else Lookup.Unknown(error)
@@ -548,7 +670,7 @@ class WithdrawalExecutor @Inject constructor(
 
     /** Where the last swap is now, without waiting for it or changing it. */
     private suspend fun look(attempt: WithdrawalAttempt, owner: AccountCluster): Landing =
-        when (val found = lookup(attempt.current(), owner)) {
+        when (val found = lookup(attempt, owner)) {
             is Lookup.Found -> Landing(attempt, found.swap.state.takeIf { it.ended })
             is Lookup.Missing -> Landing(attempt, null, WithdrawalError.SwapNotVisible())
             is Lookup.Unknown -> Landing(attempt, null, found.cause)
@@ -556,10 +678,10 @@ class WithdrawalExecutor @Inject constructor(
 
     /** Finds the last swap and sees it through, funding it if that is all it lacks. Never starts it. */
     private suspend fun resume(attempt: WithdrawalAttempt, owner: AccountCluster): Landing =
-        when (val found = lookup(attempt.current(), owner)) {
+        when (val found = lookup(attempt, owner)) {
             is Lookup.Found -> when {
                 found.swap.state.ended -> Landing(attempt, found.swap.state)
-                found.swap.state == SwapState.CREATED -> fundRecorded(attempt, owner, found.swap)
+                found.swap.state == SwapState.CREATED -> fundRecorded(attempt, owner)
                 else -> await(attempt, owner)
             }
             is Lookup.Missing -> Landing(attempt, null, WithdrawalError.SwapNotVisible())
@@ -567,23 +689,23 @@ class WithdrawalExecutor @Inject constructor(
         }
 
     private suspend fun await(attempt: WithdrawalAttempt, owner: AccountCluster): Landing {
-        val ids = attempt.current()
-        val result = transport.awaitFinalized(owner, ids.swapId)
+        val result = transport.awaitFinalized(owner, attempt.current().swapId)
         currentCoroutineContext().ensureActive()
         result.getOrNull()?.let { swap ->
-            return Landing(attempt, swap.state.takeIf { swap.id == ids.swapId && it.ended })
+            if (!attempt.authorises(swap)) return Landing(attempt, null, WithdrawalError.SwapMismatch())
+            return Landing(attempt, swap.state.takeIf { it.ended })
         }
         val error = result.exceptionOrNull()
-        return Landing(attempt, (error as? SwapError.Terminal)?.state?.takeIf { it.ended }, error)
+        // A final state comes back as an error without the record it belongs to, so that is read first.
+        return if (error is SwapError.Terminal) look(attempt, owner) else Landing(attempt, null, error)
     }
 
     /**
-     * Funds a swap the server holds CREATED, if its record is exactly what was authorised and the same
+     * Funds a swap the server holds CREATED, whose record [lookup] matched to what was authorised, if the same
      * checks as before a new swap still pass. Anything else leaves it as it is.
      */
-    private suspend fun fundRecorded(attempt: WithdrawalAttempt, owner: AccountCluster, created: SwapView): Landing {
+    private suspend fun fundRecorded(attempt: WithdrawalAttempt, owner: AccountCluster): Landing {
         fun unresolved(cause: Throwable) = Landing(attempt, null, cause)
-        if (!attempt.authorises(created)) return unresolved(WithdrawalError.SwapMismatch())
         val ready = when (val check = check(attempt, owner)) {
             is Check.Ready -> check
             is Check.Stop -> return unresolved(check.cause)
@@ -610,18 +732,29 @@ class WithdrawalExecutor @Inject constructor(
             attempt.copy(sells = attempt.sells.dropLast(1) + sell)
         }
         // It may have moved on during the checks; only a swap that is still CREATED is paid for.
-        val again = (lookup(attempt.current(), owner) as? Lookup.Found)?.swap
-            ?: return unresolved(WithdrawalError.SwapNotVisible())
+        val again = when (val found = lookup(attempt, owner)) {
+            is Lookup.Found -> found.swap
+            is Lookup.Missing -> return unresolved(WithdrawalError.SwapNotVisible())
+            is Lookup.Unknown -> return unresolved(found.cause)
+        }
         if (again.state.ended) return Landing(attempt, again.state)
         if (again.state != SwapState.CREATED) return await(attempt, owner)
-        if (!attempt.authorises(again)) return unresolved(WithdrawalError.SwapMismatch())
         if (transport.activeAccount() != terms.account) return unresolved(WithdrawalError.AccountChanged())
         if (rebased != attempt && !store.replace(terms.account, attempt, rebased)) {
             return unresolved(WithdrawalError.NotKept())
         }
+        // Writing suspends, so once more. The record stays: the server has this swap.
+        currentCoroutineContext().ensureActive()
+        if (transport.activeAccount() != terms.account) {
+            return Landing(rebased, null, WithdrawalError.AccountChanged())
+        }
         val error = transport.fund(owner, from, amount, attempt.current().fundingIntentId).exceptionOrNull()
         currentCoroutineContext().ensureActive()
-        return if (error == null) await(rebased, owner) else Landing(rebased, null, error)
+        return when (error) {
+            null -> await(rebased, owner)
+            is WithdrawalTransportError.AccountChanged -> Landing(rebased, null, WithdrawalError.AccountChanged())
+            else -> Landing(rebased, null, error)
+        }
     }
 
     /** Whether the server's record of the last swap is the one this attempt signed. */
@@ -630,12 +763,14 @@ class WithdrawalExecutor @Inject constructor(
         if (swap.id != ids.swapId || swap.fundingIntentId != ids.fundingIntentId) return false
         if (withdrawal != null) {
             return swap.from == Mint.usdf &&
+                swap.to == Mint.usdc &&
                 swap.withdrawalTo == authorization.destinationOwner &&
                 swap.swapQuarks == authorization.netUsdMicros &&
                 swap.feeQuarks == authorization.feeUsdMicros
         }
         val sell = sells.last()
-        return swap.from == sell.from && swap.to == Mint.usdf && swap.swapQuarks + swap.feeQuarks == sell.quarks
+        return swap.from == sell.from && swap.to == Mint.usdf && swap.withdrawalTo == null &&
+            swap.swapQuarks == sell.quarks && swap.feeQuarks == 0L
     }
 
     // endregion
@@ -666,17 +801,23 @@ class WithdrawalExecutor @Inject constructor(
         if (pending.any { it.withdrawalTo == terms.destinationOwner && it.id != attempt.withdrawal?.swapId }) {
             return Check.Stop(WithdrawalFailure.PreSend, WithdrawalError.OtherWithdrawalPending())
         }
-        if (!transport.refreshBalances()) {
+        val holdings = transport.holdings(owner).getOrElse {
+            currentCoroutineContext().ensureActive()
             return Check.Stop(WithdrawalFailure.PreSend, WithdrawalError.BalancesUnavailable())
         }
         val rate = transport.rate(terms.currency)
             ?: return Check.Stop(WithdrawalFailure.StaleRate, WithdrawalError.NoRate())
         val fee = transport.feeUsdMicros()
-        val inputs = transport.inputs(rate, fee)
+            ?: return Check.Stop(WithdrawalFailure.PreSend, WithdrawalError.FeeUnavailable())
+        val inputs = transport.valued(holdings, rate, fee)
             ?: return Check.Stop(WithdrawalFailure.StaleRate, WithdrawalError.NoRate())
         // First, because then no smaller amount would work either and the tray offers only Done (Q46).
         val plan = inputs.plan(terms.amountMicros)
         if (plan.moneyState != WithdrawalMoneyState.Spendable) {
+            // A balance nobody could price may be worth more than the fee.
+            if (inputs.unpriced.isNotEmpty()) {
+                return Check.Stop(WithdrawalFailure.StaleRate, ComputeVerifiedFiatError.StaleRate())
+            }
             val cause = WithdrawalError.Unplannable(plan.status, plan.failure)
             return Check.Stop(WithdrawalFailure.FeeExceedsAmount, cause, balanceAtOrBelowFee = true)
         }
@@ -691,7 +832,7 @@ class WithdrawalExecutor @Inject constructor(
 
         val done = attempt.completedSells
         val sells = terms.sells.drop(done).map { sell ->
-            val held = transport.heldQuarks(sell.from) ?: 0L
+            val held = holdings.heldQuarks(sell.from)
             if (held < sell.quarks) {
                 val cause = WithdrawalError.HoldingShort(sell.from, sell.quarks, held)
                 return Check.Stop(WithdrawalFailure.BalanceChanged, cause)
@@ -703,10 +844,22 @@ class WithdrawalExecutor @Inject constructor(
                 val cause = WithdrawalError.SellBelowMinimum(sell.from, priced.nativeMicros, minimum)
                 return Check.Stop(WithdrawalFailure.BalanceChanged, cause)
             }
+            // Dollars that turned up since don't make up for a row that changed: the card showed this one.
+            val feeChanged = sell.sellFeeBps != null && priced.market.feeBps != sell.sellFeeBps
+            if (feeChanged || priced.netUsdMicros < sell.proceedsUsdMicros) {
+                val cause = WithdrawalError.SellChanged(
+                    from = sell.from,
+                    reviewedUsdMicros = sell.proceedsUsdMicros,
+                    currentUsdMicros = priced.netUsdMicros,
+                    reviewedFeeBps = sell.sellFeeBps,
+                    currentFeeBps = priced.market.feeBps,
+                )
+                return Check.Stop(WithdrawalFailure.StaleRate, cause)
+            }
             CheckedSell(sell.from, priced, held)
         }
-        val dollars = transport.dollarsUsdMicros()
-        // The wallet reads above belong to whoever is signed in, so this comes after all of them.
+        val dollars = holdings.dollarsUsdMicros
+        // Last, after every read: someone else may have signed in meanwhile.
         if (transport.activeAccount() != terms.account) return Check.AccountChanged
 
         if (done == 0 && dollars < terms.dollarsUsdMicros) {
@@ -726,7 +879,7 @@ class WithdrawalExecutor @Inject constructor(
 
     // region Outcomes
 
-    /** Keeps the result in the attempt's place. Whoever does that first reports it; anyone after reads it back. */
+    /** Keeps the result in the attempt's place, unreported. Whoever comes second reads the first one's back. */
     private suspend fun finish(end: Step.End): WithdrawalOutcome {
         // A cancelled swipe has no outcome yet; finishing here would drop the kept ids.
         currentCoroutineContext().ensureActive()
@@ -735,18 +888,16 @@ class WithdrawalExecutor @Inject constructor(
         if (transport.activeAccount() != account) {
             return WithdrawalOutcome.Pending(attempt.startedAtMillis, WithdrawalError.AccountChanged())
         }
-        val result = attempt.result(end.failure, end.balanceAtOrBelowFee).copy(reported = true)
+        val result = attempt.result(end.failure, end.balanceAtOrBelowFee)
         if (store.finish(account, attempt, result)) return result.outcome(end.cause, firstReport = true)
-        val earlier = (store.read(account) as? StoredWithdrawal.Available)?.result(attempt.authorization.id)
-            ?.takeIf { it.startedAtMillis == attempt.startedAtMillis }
+        val earlier = (store.read(account) as? StoredWithdrawal.Available)
+            ?.result(attempt.authorization.id, attempt.startedAtMillis)
         return earlier?.let { replay(it) }
             ?: WithdrawalOutcome.Pending(attempt.startedAtMillis, WithdrawalError.NotKept())
     }
 
-    private suspend fun replay(result: WithdrawalResult): WithdrawalOutcome {
-        val first = !result.reported && store.markReported(result.authorization.account, result.authorization.id)
-        return result.outcome(cause = null, firstReport = first)
-    }
+    private fun replay(result: WithdrawalResult): WithdrawalOutcome =
+        result.outcome(cause = null, firstReport = !result.reported)
 
     private fun WithdrawalAttempt.result(failure: WithdrawalFailure?, balanceAtOrBelowFee: Boolean = false) =
         WithdrawalResult(
@@ -768,6 +919,7 @@ class WithdrawalExecutor @Inject constructor(
                     destination = authorization.destination,
                     destinationOwner = authorization.destinationOwner,
                 ),
+                startedAtMillis = startedAtMillis,
                 firstReport = firstReport,
             )
         } else {
@@ -778,6 +930,7 @@ class WithdrawalExecutor @Inject constructor(
                 balanceAtOrBelowFee = balanceAtOrBelowFee,
                 amount = authorization.analyticsAmount(),
                 cause = cause,
+                startedAtMillis = startedAtMillis,
                 firstReport = firstReport,
             )
         }
