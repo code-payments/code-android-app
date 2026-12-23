@@ -57,6 +57,8 @@ data class SwapView(
     /** What it swaps, in [from]'s quarks, without [feeQuarks]. */
     val swapQuarks: Long = 0L,
     val feeQuarks: Long = 0L,
+    /** Whether the server described it as a trade against a currency's reserve, which every sell is. */
+    val reserve: Boolean = false,
 )
 
 /** A sell of exactly [quarks], priced from a verified rate and reserve. */
@@ -153,9 +155,6 @@ data class WithdrawalHoldings(val quarks: Map<Mint, Long>) {
     val dollarsUsdMicros: Long get() = heldQuarks(Mint.usdf)
 
     fun heldQuarks(mint: Mint): Long = quarks[mint] ?: 0L
-
-    /** Whether the server listed [mint] at all. A row it left out says nothing about what was sold. */
-    fun lists(mint: Mint): Boolean = mint in quarks
 }
 
 /**
@@ -186,6 +185,14 @@ interface WithdrawalTransport {
      * when the reload does, when it runs out of time, or when the answer isn't one to spend from.
      */
     suspend fun holdings(owner: AccountCluster): Result<WithdrawalHoldings>
+
+    /**
+     * What [owner]'s own vaults for [mints] hold, in quarks, from a request that starts during this call.
+     * Stricter than [holdings]: the server has to list each one once, at the address [owner]'s key derives, under
+     * [owner]'s key, locked, and with the balance it tracks itself. Only such a balance is updated together
+     * with a sale's record. Fails with [WithdrawalTransportError.UnusableAccounts] otherwise.
+     */
+    suspend fun vaults(owner: AccountCluster, mints: Set<Mint>): Result<Map<Mint, Long>>
 
     /**
      * Prices a sell of exactly [quarks] of [from], never capped to the balance, at the sell fee the server
@@ -319,6 +326,19 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         }
         return bounded("reading balances") { tokenController.fetchPrimaryAccounts(owner) }
             .mapCatching { it.withdrawalHoldings(owner) }
+    }
+
+    override suspend fun vaults(owner: AccountCluster, mints: Set<Mint>): Result<Map<Mint, Long>> {
+        val tokens = (mints - Mint.usdf).let { others ->
+            if (others.isEmpty()) emptyMap() else currentTokens(others).getOrElse { return Result.failure(it) }
+        }
+        val addresses = mints.associateWith { mint ->
+            val token = if (mint == Mint.usdf) Token.usdf else tokens.pool(mint).getOrElse { return Result.failure(it) }
+            owner.withTimelockForToken(token).vaultPublicKey
+        }
+        // Last, so the balances are no older than anything read before this call.
+        return bounded("reading vaults") { tokenController.fetchPrimaryAccounts(owner) }
+            .mapCatching { it.trackedVaults(owner, addresses) }
     }
 
     override suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> =
@@ -514,6 +534,29 @@ internal fun List<AccountInfo>.withdrawalHoldings(owner: AccountCluster): Withdr
     return WithdrawalHoldings(quarks)
 }
 
+/**
+ * The balances of [owner]'s vaults at [addresses], as [WithdrawalTransport.vaults] promises them. Unlike
+ * [withdrawalHoldings] a key the server left out isn't given the benefit of the doubt.
+ */
+internal fun List<AccountInfo>.trackedVaults(owner: AccountCluster, addresses: Map<Mint, PublicKey>): Map<Mint, Long> {
+    fun unusable(why: String): Nothing = throw WithdrawalTransportError.UnusableAccounts(why)
+    val rows = filter { it.accountType == AccountType.Primary }.groupBy { it.mint }
+    rows.forEach { (mint, listed) -> if (listed.size > 1) unusable("${mint.base58()} is listed twice") }
+    return addresses.mapValues { (mint, address) ->
+        val name = mint.base58()
+        val vault = rows[mint]?.single() ?: unusable("$name isn't listed")
+        when {
+            listOf(vault.owner, vault.authority).any { !it.isProvided() || it != owner.authorityPublicKey } ->
+                unusable("$name isn't shown to be the owner's")
+            vault.address != address -> unusable("$name is at another address")
+            vault.balanceSource != AccountInfo.BalanceSource.Cache -> unusable("$name isn't tracked by the server")
+            vault.managementState != AccountInfo.ManagementState.Locked -> unusable("$name is ${vault.managementState}")
+            vault.balance < 0L -> unusable("$name has no usable balance")
+        }
+        vault.balance
+    }
+}
+
 /** The server may leave a key out, which reaches here as one with no bytes. */
 private fun PublicKey?.isProvided(): Boolean = this != null && bytes.isNotEmpty()
 
@@ -529,5 +572,6 @@ internal fun SwapMetadata.view(): SwapView {
         fundingIntentId = (verifiedMetadata.fundingSource as? SwapFundingSource.SubmitIntent)?.id,
         swapQuarks = verifiedMetadata.swapAmount.quarks,
         feeQuarks = verifiedMetadata.feeAmount?.quarks ?: 0L,
+        reserve = verifiedMetadata is VerifiedSwapMetadata.Reserve,
     )
 }

@@ -21,7 +21,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -52,8 +51,7 @@ class WithdrawalPricingApprovalTest {
         transport.fee = fee
         transport.serverDollars = dollars
         transport.show(sources)
-        val executor = WithdrawalExecutor(transport, InMemoryWithdrawalStore())
-        executor.settleInterval = Duration.ZERO
+        val executor = WithdrawalExecutor(transport, InMemoryWithdrawalStore(), trust = { true })
         return Wallet(transport, executor)
     }
 
@@ -291,7 +289,7 @@ class WithdrawalPricingApprovalTest {
                 transport.serverDollars = 1_065_049
                 transport.hold(mint("jeffy"), 2_000_001, feeBps)
                 transport.hold(mint("mock"), 9_000_000, feeBps)
-                val wallet = Wallet(transport, WithdrawalExecutor(transport, InMemoryWithdrawalStore()))
+                val wallet = Wallet(transport, WithdrawalExecutor(transport, InMemoryWithdrawalStore(), trust = { true }))
                 val card = wallet.review()
                 // From just past the Dollars and the first sale, to the ceiling.
                 val from = WithdrawalPricing.displayMicros(3_100_000, card.usdRate) / unit + 1
@@ -323,8 +321,7 @@ class WithdrawalPricingApprovalTest {
                 val held = least + offset
                 transport.serverDollars = 5_000_000
                 transport.serverTokens[jeffy] = held
-                val wallet = Wallet(transport, WithdrawalExecutor(transport, InMemoryWithdrawalStore()))
-                wallet.executor.settleInterval = Duration.ZERO
+                val wallet = Wallet(transport, WithdrawalExecutor(transport, InMemoryWithdrawalStore(), trust = { true }))
                 val what = "${rate.currency} $offset"
                 val price = transport.priceSell(jeffy, held, rate).getOrThrow()
                 val card = wallet.review()

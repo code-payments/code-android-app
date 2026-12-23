@@ -27,6 +27,10 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.usdf
+import com.getcode.opencode.model.transactions.SwapFundingSource
+import com.getcode.opencode.model.transactions.SwapMetadata
+import com.getcode.opencode.model.transactions.SwapState
+import com.getcode.opencode.model.transactions.VerifiedSwapMetadata
 import com.getcode.opencode.repositories.SwapRepository
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
@@ -205,8 +209,6 @@ class OpenCodeWithdrawalTransportTest {
             coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.success(listOf(account))
             val holdings = transport.holdings(owner).getOrThrow()
             assertEquals(5_000_000L, holdings.dollarsUsdMicros, "${account.balanceSource} ${account.managementState}")
-            assertTrue(holdings.lists(Mint.usdf))
-            assertFalse(holdings.lists(moony))
         }
     }
 
@@ -218,6 +220,92 @@ class OpenCodeWithdrawalTransportTest {
         coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.success(listOf(account(Mint.usdf, 1L)))
         coEvery { tokens.refresh() } returns false
         assertTrue(transport.holdings(owner).isFailure)
+    }
+
+    // endregion
+
+    // region vaults: only what the server tracks, for this owner, at its own address
+
+    private val dollarsVault = PublicKey(List(32) { 60 })
+    private val moonyVault = PublicKey(List(32) { 61 })
+    private val both = setOf(Mint.usdf, moony)
+
+    private fun deriveVaults() {
+        every { owner.withTimelockForToken(any()) } answers {
+            val vault = if (firstArg<Token>().address == Mint.usdf) dollarsVault else moonyVault
+            mockk { every { vaultPublicKey } returns vault }
+        }
+    }
+
+    private fun tracked(mint: Mint, balance: Long) = account(mint, balance).copy(
+        address = if (mint == Mint.usdf) dollarsVault else moonyVault,
+        balanceSource = AccountInfo.BalanceSource.Cache,
+    )
+
+    @Test
+    fun `tracked vaults answer with their balances, read last and anew each time`() = runTest {
+        deriveVaults()
+        val order = mutableListOf<String>()
+        onMetadata = { order += "metadata" }
+        var dollars = 5_000_000L
+        coEvery { tokenController.fetchPrimaryAccounts(owner) } coAnswers {
+            order += "accounts"
+            Result.success(listOf(tracked(Mint.usdf, dollars), tracked(moony, 500L)))
+        }
+
+        assertEquals(mapOf(Mint.usdf to 5_000_000L, moony to 500L), transport.vaults(owner, both).getOrThrow())
+        dollars = 9_000_000L
+        assertEquals(9_000_000L, transport.vaults(owner, both).getOrThrow()[Mint.usdf])
+
+        assertEquals(listOf("metadata", "accounts", "metadata", "accounts"), order)
+    }
+
+    @Test
+    fun `a vault that is missing, duplicated, unlocked, untracked or someone else's proves nothing`() = runTest {
+        deriveVaults()
+        val good = mapOf(Mint.usdf to tracked(Mint.usdf, 5_000_000L), moony to tracked(moony, 500L))
+        val nowhere = PublicKey(List(32) { 62 })
+        val changes: Map<String, (AccountInfo) -> List<AccountInfo>> = mapOf<String, (AccountInfo) -> List<AccountInfo>>(
+            "missing" to { emptyList() },
+            "another account type" to { listOf(it.copy(accountType = AccountType.Swap)) },
+            "listed twice" to { listOf(it, it) },
+            "another owner" to { listOf(it.copy(owner = other.authorityPublicKey)) },
+            "another authority" to { listOf(it.copy(authority = other.authorityPublicKey)) },
+            "no owner" to { listOf(it.copy(owner = null)) },
+            "no authority" to { listOf(it.copy(authority = null)) },
+            "another address" to { listOf(it.copy(address = nowhere)) },
+            "negative" to { listOf(it.copy(balance = -1L)) },
+        ) + AccountInfo.BalanceSource.entries.filter { it != AccountInfo.BalanceSource.Cache }.associate { source ->
+            "balance from $source" to { row: AccountInfo -> listOf(row.copy(balanceSource = source)) }
+        } + AccountInfo.ManagementState.entries.filter { it != AccountInfo.ManagementState.Locked }.associate { state ->
+            "$state" to { row: AccountInfo -> listOf(row.copy(managementState = state)) }
+        }
+        for (mint in both) {
+            for ((why, change) in changes) {
+                val rows = good.flatMap { (listed, row) -> if (listed == mint) change(row) else listOf(row) }
+                coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.success(rows)
+                val where = "$why, ${if (mint == moony) "moony" else "Dollars"}"
+                assertIs<WithdrawalTransportError.UnusableAccounts>(
+                    transport.vaults(owner, both).exceptionOrNull(),
+                    where,
+                )
+            }
+        }
+        coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.failure(IllegalStateException("offline"))
+        assertTrue(transport.vaults(owner, both).isFailure)
+    }
+
+    @Test
+    fun `only a reserve swap reads back as one`() {
+        val funding = SwapFundingSource.SubmitIntent(fundingId)
+        val amount = Fiat(SOLD, CurrencyCode.USD)
+        val sale = VerifiedSwapMetadata.Reserve(swapId, moony, Mint.usdf, amount, null, funding)
+        val stable = VerifiedSwapMetadata.StableCoin(
+            swapId, moony, Mint.usdf, amount, null, funding, destinationOwner,
+        )
+
+        assertTrue(SwapMetadata(sale, SwapState.FINALIZED, emptyList()).view().reserve)
+        assertFalse(SwapMetadata(stable, SwapState.FINALIZED, emptyList()).view().reserve)
     }
 
     // endregion

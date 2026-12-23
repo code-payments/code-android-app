@@ -1,6 +1,5 @@
 package com.flipcash.shared.payments.withdrawal
 
-import androidx.annotation.VisibleForTesting
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
@@ -25,9 +24,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 /** The Q43 class of a withdrawal that ended without sending, by when and why it stopped. */
 enum class WithdrawalFailure {
@@ -194,11 +191,11 @@ sealed class WithdrawalError(message: String) : Exception(message) {
     /** The server's record of a kept swap isn't what was authorised, so it isn't funded. */
     class SwapMismatch : WithdrawalError("the recorded swap differs from the authorised one")
 
-    /** A finalised sell doesn't show in the balances yet. */
-    class ProceedsNotVisible : WithdrawalError("converted Dollars aren't visible yet")
-
-    /** A sell finalised, but nothing the server answers says whether the Dollars balance includes it yet. */
+    /** A sell finalised, but nothing proves the Dollars balance includes it yet. */
     class ProceedsUnproven : WithdrawalError("nothing shows the converted Dollars are in the balance")
+
+    /** Withdrawals that need a sale are paused, so nothing was sold or paid for. */
+    class ConversionsPaused : WithdrawalError("withdrawals that convert balances are paused")
 
     /** An earlier withdrawal stopped before it was sent, so this swipe sent nothing. */
     class StaleAttempt : WithdrawalError("an earlier withdrawal stopped before it was sent")
@@ -214,12 +211,13 @@ sealed class WithdrawalError(message: String) : Exception(message) {
  * or adds a leg (Q1). The transport checks those terms once more as each request goes out, and one that no
  * longer holds is taken back and checked from the start.
  *
- * After a sell finalises it waits for a balance read consistent with the proceeds before going on. That
- * read isn't proof: other Dollars can arrive in the same amount, and the server doesn't say when a
- * finalised swap is in the balance it reports. It is enough to carry on, since what is left to sign is
- * fixed by the authorization. It isn't enough to let go: a new review on Dollars from before the sale would
- * sell again for what was already converted. So once a sell has finalised, an attempt that can't go on
- * stays [WithdrawalOutcome.Pending] unless its own send ended.
+ * A sell's Dollars count only once they are proven to be in the balance ([prove]). How far a balance moved
+ * is never proof: a deposit of the same amount looks the same. The proof holds only on a server that
+ * [WithdrawalSettlementTrust] vouches for, and the app can't vouch for the one it talks to. Until it can, a
+ * withdrawal that needs a sell stops before the first one ([availability]), a sell or send left CREATED for
+ * one isn't paid for, and an attempt with a finalised sell stays [WithdrawalOutcome.Pending] unless its send
+ * finalised: letting go would let a new review, on Dollars from before the sale, sell again for what was
+ * already converted. With every sell proven, an attempt that can't go on ends as a partial conversion.
  *
  * Every swap id and funding intent id is kept in [WithdrawalStore] before its swap is submitted (Q2,
  * Q3), and a swap with a kept id is never started again: the server doesn't promise to refuse a second
@@ -235,6 +233,7 @@ sealed class WithdrawalError(message: String) : Exception(message) {
 class WithdrawalExecutor @Inject constructor(
     private val transport: WithdrawalTransport,
     private val store: WithdrawalStore,
+    private val trust: WithdrawalSettlementTrust = WithdrawalSettlementTrust.Unattested,
 ) {
     private val submitting = AtomicBoolean(false)
 
@@ -244,9 +243,12 @@ class WithdrawalExecutor @Inject constructor(
     /** Held while a consumer takes an outcome, so two callers with the same one don't both take it. */
     private val delivery = Mutex()
 
-    /** How long to wait between balance reads for converted Dollars to show; tests shorten it. */
-    @VisibleForTesting
-    internal var settleInterval: Duration = 1.seconds
+    /**
+     * What a new withdrawal can draw on. A review with sells submitted while this is
+     * [WithdrawalAvailability.DollarsOnly] ends with [WithdrawalError.ConversionsPaused] and sells nothing.
+     */
+    fun availability(): WithdrawalAvailability =
+        if (trust.attested()) WithdrawalAvailability.All else WithdrawalAvailability.DollarsOnly
 
     /**
      * What is kept for [owner]. The attempt's start time drives the Still Processing clock. An unreadable
@@ -303,8 +305,9 @@ class WithdrawalExecutor @Inject constructor(
 
     /**
      * What happened to the withdrawal on [authorizationId], for Check Status. Reads only: lookups, never a
-     * submit or a fund. An attempt with nothing in flight that never sold or sent has stopped, and is
-     * reported as that; one that sold and never sent is pending. While a submit runs this reports only a send that
+     * submit or a fund, and the kept attempt isn't rewritten with what they find. An attempt with nothing in
+     * flight that never sent has stopped, and is reported as that, unless a sell's Dollars aren't proven yet:
+     * then it is pending. While a submit runs this reports only a send that
      * finalised. It never answers with another authorization's outcome: when a different attempt is kept
      * it is pending until that one settles, whose own result waits for [reconcile].
      */
@@ -381,7 +384,7 @@ class WithdrawalExecutor @Inject constructor(
     /** Where [attempt] ended, as far as reading can tell. */
     private suspend fun settled(attempt: WithdrawalAttempt, owner: AccountCluster): WithdrawalOutcome =
         when (val end = readOnly(attempt, owner)) {
-            is Step.End -> finish(end)
+            is Step.End -> finish(end, kept = attempt)
             is Step.Wait -> WithdrawalOutcome.Pending(attempt.startedAtMillis, end.cause)
             is Step.Next, is Step.Recheck -> WithdrawalOutcome.Pending(attempt.startedAtMillis)
         }
@@ -438,7 +441,7 @@ class WithdrawalExecutor @Inject constructor(
         val moved = end.failure == null || end.attempt.completedSells > 0
         val old = end.attempt.result(end.failure, end.balanceAtOrBelowFee)
         val new = fresh.result(if (moved) WithdrawalFailure.BalanceChanged else WithdrawalFailure.PreSend)
-        if (transport.activeAccount() != account || !store.finish(account, end.attempt, old)) {
+        if (transport.activeAccount() != account || !store.finish(account, kept, old)) {
             return WithdrawalOutcome.Pending(kept.startedAtMillis, WithdrawalError.NotKept())
         }
         store.finish(account, expected = null, result = new)
@@ -467,14 +470,10 @@ class WithdrawalExecutor @Inject constructor(
 
         /**
          * This step, or a wait when it would let go of a finalised sell whose Dollars may not be in the
-         * balance yet. A send that ended doesn't wait: it was only signed with those Dollars in the balance.
+         * balance yet.
          */
         fun held(): Step =
-            if (this is End && failure != null && attempt.completedSells > 0 && cause !is WithdrawalError.SendEnded) {
-                Wait(cause)
-            } else {
-                this
-            }
+            if (this is End && failure != null && attempt.firstUnproven >= 0) Wait(cause) else this
     }
 
     private suspend fun run(start: WithdrawalAttempt, owner: AccountCluster): WithdrawalOutcome {
@@ -486,7 +485,9 @@ class WithdrawalExecutor @Inject constructor(
             val step = when {
                 attempt.withdrawal != null -> afterSend(resume(attempt, owner))
                 last?.state == WithdrawalSellState.Dispatched -> afterSell(resume(attempt, owner))
-                last?.state == WithdrawalSellState.Finalized -> settle(attempt, owner)
+                attempt.firstUnproven >= 0 -> prove(attempt, owner)
+                attempt.isMixed && !trust.attested() ->
+                    Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.ConversionsPaused())
                 attempt.sells.size < attempt.authorization.sells.size -> startSell(attempt, owner)
                 else -> startSend(attempt, owner)
             }
@@ -504,15 +505,15 @@ class WithdrawalExecutor @Inject constructor(
         }
     }
 
-    /** As far as [start] can be settled by reading alone. */
+    /** As far as [start] can be settled by reading alone. What it finds on the way isn't written down. */
     private suspend fun readOnly(start: WithdrawalAttempt, owner: AccountCluster): Step {
         var attempt = start
         while (true) {
             val last = attempt.sells.lastOrNull()
             val step = when {
                 attempt.withdrawal != null -> afterSend(look(attempt, owner))
-                last?.state == WithdrawalSellState.Dispatched -> afterSell(look(attempt, owner))
-                attempt.completedSells > 0 -> Step.Wait(WithdrawalError.ProceedsUnproven())
+                last?.state == WithdrawalSellState.Dispatched -> afterSell(look(attempt, owner), keep = false)
+                attempt.firstUnproven >= 0 -> prove(attempt, owner, keep = false)
                 else -> Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.StaleAttempt())
             }
             if (step !is Step.Next) return step.held()
@@ -626,11 +627,11 @@ class WithdrawalExecutor @Inject constructor(
         return Step.End(attempt, classifyRefusal(error, sell = attempt.withdrawal == null), error)
     }
 
-    private suspend fun afterSell(landing: Landing): Step {
+    private suspend fun afterSell(landing: Landing, keep: Boolean = true): Step {
         val attempt = landing.attempt
         return when (val state = landing.ended) {
             null -> Step.Wait(landing.cause)
-            SwapState.FINALIZED -> mark(attempt, WithdrawalSellState.Finalized)
+            SwapState.FINALIZED -> mark(attempt, attempt.sells.lastIndex, WithdrawalSellState.Finalized, keep)
             else -> Step.End(attempt, WithdrawalFailure.PostSend, WithdrawalError.SellEnded(state))
         }
     }
@@ -641,9 +642,11 @@ class WithdrawalExecutor @Inject constructor(
         else -> Step.End(landing.attempt, WithdrawalFailure.PostSend, WithdrawalError.SendEnded(state))
     }
 
-    private suspend fun mark(attempt: WithdrawalAttempt, state: WithdrawalSellState): Step {
-        val next = attempt.copy(sells = attempt.sells.dropLast(1) + attempt.sells.last().copy(state = state))
-        return if (store.replace(attempt.authorization.account, attempt, next)) {
+    /** [attempt] with the sell at [index] in [state], written down first when [keep] is set. */
+    private suspend fun mark(attempt: WithdrawalAttempt, index: Int, state: WithdrawalSellState, keep: Boolean): Step {
+        val sells = attempt.sells.mapIndexed { at, sell -> if (at == index) sell.copy(state = state) else sell }
+        val next = attempt.copy(sells = sells)
+        return if (!keep || store.replace(attempt.authorization.account, attempt, next)) {
             Step.Next(next)
         } else {
             Step.Wait(WithdrawalError.NotKept())
@@ -651,22 +654,31 @@ class WithdrawalExecutor @Inject constructor(
     }
 
     /**
-     * Reads balances a few times for ones the last sell's proceeds could be in. Both accounts have to be
-     * listed: a missing one would read as sold out, or as no Dollars.
+     * Proves that the first finalised sell not yet proven is in the Dollars balance. On an
+     * [attested][WithdrawalSettlementTrust] server the credit is committed before the swap reads as FINALIZED,
+     * so once GetSwap has answered that for exactly this sell, a balance request started afterwards includes it.
+     * The order matters: balances asked for before that answer could predate the credit. It holds only for
+     * vaults the server tracks, so both are checked in that same response. One look, never a retry: whatever
+     * isn't shown leaves the attempt waiting.
      */
-    private suspend fun settle(attempt: WithdrawalAttempt, owner: AccountCluster): Step {
-        val sell = attempt.sells.last()
-        repeat(SETTLE_CHECKS) { index ->
-            if (index > 0) delay(settleInterval)
-            val holdings = transport.holdings(owner).getOrNull()
-            if (transport.activeAccount() != owner.withdrawalAccount) return Step.Wait(WithdrawalError.AccountChanged())
-            if (holdings != null && holdings.lists(sell.from) && holdings.lists(Mint.usdf) &&
-                sell.settledBy(holdings.heldQuarks(sell.from), holdings.dollarsUsdMicros)
-            ) {
-                return mark(attempt, WithdrawalSellState.Settled)
-            }
+    private suspend fun prove(attempt: WithdrawalAttempt, owner: AccountCluster, keep: Boolean = true): Step {
+        if (!trust.attested()) return Step.Wait(WithdrawalError.ProceedsUnproven())
+        val index = attempt.firstUnproven
+        val sell = attempt.sells[index]
+        val account = attempt.authorization.account
+        val swap = transport.swap(owner, sell.swapId).getOrElse {
+            currentCoroutineContext().ensureActive()
+            return Step.Wait(it)
         }
-        return Step.Wait(WithdrawalError.ProceedsNotVisible())
+        if (!sell.matches(swap)) return Step.Wait(WithdrawalError.SwapMismatch())
+        if (swap.state != SwapState.FINALIZED) return Step.Wait(WithdrawalError.ProceedsUnproven())
+        if (transport.activeAccount() != account) return Step.Wait(WithdrawalError.AccountChanged())
+        transport.vaults(owner, setOf(Mint.usdf, sell.from)).onFailure {
+            currentCoroutineContext().ensureActive()
+            return Step.Wait(it)
+        }
+        if (transport.activeAccount() != account) return Step.Wait(WithdrawalError.AccountChanged())
+        return mark(attempt, index, WithdrawalSellState.Proven, keep)
     }
 
     // endregion
@@ -750,10 +762,13 @@ class WithdrawalExecutor @Inject constructor(
 
     /**
      * Funds a swap the server holds CREATED, whose record [lookup] matched to what was authorised, if the same
-     * checks as before a new swap still pass. Anything else leaves it as it is.
+     * checks as before a new swap still pass. Anything else leaves it as it is, and so does a withdrawal with a
+     * sell while those are paused, or with one whose Dollars aren't proven.
      */
     private suspend fun fundRecorded(attempt: WithdrawalAttempt, owner: AccountCluster): Landing {
         fun unresolved(cause: Throwable) = Landing(attempt, null, cause)
+        if (attempt.isMixed && !trust.attested()) return unresolved(WithdrawalError.ConversionsPaused())
+        if (attempt.firstUnproven >= 0) return unresolved(WithdrawalError.ProceedsUnproven())
         val ready = when (val check = check(attempt, owner)) {
             is Check.Ready -> check
             is Check.Stop -> return unresolved(check.cause)
@@ -766,17 +781,6 @@ class WithdrawalExecutor @Inject constructor(
         } else {
             ready.sells.first().approved
         }
-        // The balances to settle against are the ones just before it is paid for.
-        val rebased = if (send) {
-            attempt
-        } else {
-            val sell = attempt.sells.last().copy(
-                proceedsUsdMicros = ready.sells.first().priced.netUsdMicros,
-                heldQuarks = ready.sells.first().heldQuarks,
-                dollarsUsdMicros = ready.dollarsUsdMicros,
-            )
-            attempt.copy(sells = attempt.sells.dropLast(1) + sell)
-        }
         // It may have moved on during the checks; only a swap that is still CREATED is paid for.
         val again = when (val found = lookup(attempt, owner)) {
             is Lookup.Found -> found.swap
@@ -785,22 +789,15 @@ class WithdrawalExecutor @Inject constructor(
         }
         if (again.state.ended) return Landing(attempt, again.state)
         if (again.state != SwapState.CREATED) return await(attempt, owner)
-        if (transport.activeAccount() != terms.account) return unresolved(WithdrawalError.AccountChanged())
-        if (rebased != attempt && !store.replace(terms.account, attempt, rebased)) {
-            return unresolved(WithdrawalError.NotKept())
-        }
-        // Writing suspends, so once more. The record stays: the server has this swap.
         currentCoroutineContext().ensureActive()
-        if (transport.activeAccount() != terms.account) {
-            return Landing(rebased, null, WithdrawalError.AccountChanged())
-        }
+        if (transport.activeAccount() != terms.account) return unresolved(WithdrawalError.AccountChanged())
         val error = transport.fund(owner, debit, attempt.current().fundingIntentId).exceptionOrNull()
         currentCoroutineContext().ensureActive()
         return when (error) {
-            null -> await(rebased, owner)
-            is WithdrawalTransportError.AccountChanged -> Landing(rebased, null, WithdrawalError.AccountChanged())
-            is WithdrawalTransportError.NotDispatched -> Landing(rebased, null, error.cause)
-            else -> Landing(rebased, null, error)
+            null -> await(attempt, owner)
+            is WithdrawalTransportError.AccountChanged -> unresolved(WithdrawalError.AccountChanged())
+            is WithdrawalTransportError.NotDispatched -> unresolved(error.cause)
+            else -> unresolved(error)
         }
     }
 
@@ -815,10 +812,14 @@ class WithdrawalExecutor @Inject constructor(
                 swap.swapQuarks == authorization.netUsdMicros &&
                 swap.feeQuarks == authorization.feeUsdMicros
         }
-        val sell = sells.last()
-        return swap.from == sell.from && swap.to == Mint.usdf && swap.withdrawalTo == null &&
-            swap.swapQuarks == sell.quarks && swap.feeQuarks == 0L
+        return sells.last().matches(swap)
     }
+
+    /** Whether [swap] is the server's record of exactly this sell: a reserve trade into Dollars, with no fee. */
+    private fun WithdrawalSellRecord.matches(swap: SwapView): Boolean =
+        swap.id == swapId && swap.fundingIntentId == fundingIntentId && swap.reserve &&
+            swap.from == from && swap.to == Mint.usdf && swap.withdrawalTo == null &&
+            swap.swapQuarks == quarks && swap.feeQuarks == 0L
 
     // endregion
 
@@ -848,9 +849,21 @@ class WithdrawalExecutor @Inject constructor(
         if (pending.any { it.withdrawalTo == terms.destinationOwner && it.id != attempt.withdrawal?.swapId }) {
             return Check.Stop(WithdrawalFailure.PreSend, WithdrawalError.OtherWithdrawalPending())
         }
-        val holdings = transport.holdings(owner).getOrElse {
+        val listed = transport.holdings(owner).getOrElse {
             currentCoroutineContext().ensureActive()
             return Check.Stop(WithdrawalFailure.PreSend, WithdrawalError.BalancesUnavailable())
+        }
+        // A sell's Dollars can only be proven in vaults that were tracked and locked before it ran, and only a
+        // read that starts after the last proof is sure to include them. So these replace what was listed.
+        val holdings = if (attempt.isMixed) {
+            val needed = terms.sells.drop(attempt.completedSells).mapTo(mutableSetOf(Mint.usdf)) { it.from }
+            val vaults = transport.vaults(owner, needed).getOrElse {
+                currentCoroutineContext().ensureActive()
+                return Check.Stop(WithdrawalFailure.PreSend, it)
+            }
+            listed.copy(quarks = listed.quarks + vaults)
+        } else {
+            listed
         }
         val rate = transport.rate(terms.currency)
             ?: return Check.Stop(WithdrawalFailure.StaleRate, WithdrawalError.NoRate())
@@ -924,8 +937,11 @@ class WithdrawalExecutor @Inject constructor(
 
     // region Outcomes
 
-    /** Keeps the result in the attempt's place, unreported. Whoever comes second reads the first one's back. */
-    private suspend fun finish(end: Step.End): WithdrawalOutcome {
+    /**
+     * Keeps the result in the place of [kept], the attempt as stored, unreported. Whoever comes second reads the
+     * first one's back.
+     */
+    private suspend fun finish(end: Step.End, kept: WithdrawalAttempt = end.attempt): WithdrawalOutcome {
         // A cancelled swipe has no outcome yet; finishing here would drop the kept ids.
         currentCoroutineContext().ensureActive()
         val attempt = end.attempt
@@ -934,7 +950,7 @@ class WithdrawalExecutor @Inject constructor(
             return WithdrawalOutcome.Pending(attempt.startedAtMillis, WithdrawalError.AccountChanged())
         }
         val result = attempt.result(end.failure, end.balanceAtOrBelowFee)
-        if (store.finish(account, attempt, result)) return result.outcome(end.cause, firstReport = true)
+        if (store.finish(account, kept, result)) return result.outcome(end.cause, firstReport = true)
         val earlier = (store.read(account) as? StoredWithdrawal.Available)
             ?.result(attempt.authorization.id, attempt.startedAtMillis)
         return earlier?.let { replay(it) }
@@ -985,8 +1001,6 @@ class WithdrawalExecutor @Inject constructor(
     companion object {
         /** How long after the swipe the UI opens Still Processing (Q14, Q48). */
         const val STILL_PROCESSING_MILLIS = 30_000L
-
-        private const val SETTLE_CHECKS = 5
 
         /** How many debits stopped at dispatch a run checks again before it gives up. */
         private const val MAX_RECHECKS = 2

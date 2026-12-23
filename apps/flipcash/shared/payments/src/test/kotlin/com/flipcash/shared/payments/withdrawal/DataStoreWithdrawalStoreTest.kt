@@ -93,6 +93,17 @@ class DataStoreWithdrawalStoreTest {
     }
 
     @Test
+    fun `every sell state reads back as itself`() = runTest {
+        var kept: WithdrawalAttempt? = null
+        for (state in WithdrawalSellState.entries) {
+            val next = attempt.copy(sells = attempt.sells.map { it.copy(state = state) })
+            assertTrue(store.replace(ACCOUNT, kept, next), "$state")
+            assertEquals(next, read().attempt)
+            kept = next
+        }
+    }
+
+    @Test
     fun `an attempt that has started nothing reads back`() = runTest {
         val fresh = attempt.copy(
             authorization = attempt.authorization.copy(sells = emptyList()),

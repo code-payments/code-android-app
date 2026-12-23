@@ -37,7 +37,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import kotlin.time.Duration
 
 /**
  * The red-team probes on 78c46c83e2, one region each. They run the real authorizer and executor over the
@@ -61,6 +60,7 @@ class WithdrawalExecutorRegressionTest {
     private val transport = FakeWithdrawalTransport(account)
     private var process: Job = SupervisorJob()
     private var store = openStore()
+    private var trusted = true
     private var executor = newExecutor()
 
     private fun openStore() = HookedStore(
@@ -72,7 +72,7 @@ class WithdrawalExecutorRegressionTest {
         ),
     )
 
-    private fun newExecutor() = WithdrawalExecutor(transport, store).also { it.settleInterval = Duration.ZERO }
+    private fun newExecutor() = WithdrawalExecutor(transport, store, trust = { trusted })
 
     /** Ends the process and starts another on the same file. */
     private suspend fun recreateProcess() {
@@ -193,7 +193,7 @@ class WithdrawalExecutorRegressionTest {
 
     // endregion
 
-    // region 2: balances come from the server now, and a sale's Dollars have to be its own
+    // region 2: balances come from the server now, and a sale's Dollars have to be proven
 
     @Test
     fun `Dollars the account list leaves out are zero, not the last ones seen`() = runTest {
@@ -215,29 +215,38 @@ class WithdrawalExecutorRegressionTest {
 
         val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
 
-        assertIs<WithdrawalError.DollarsShort>(failed.cause)
+        assertIs<WithdrawalTransportError.UnusableAccounts>(failed.cause)
         assertNothingStarted()
     }
 
-    /** One sale is final on the server and its Dollars aren't in the account list yet. */
-    private suspend fun leaveSaleUnpaid(): WithdrawalAuthorization {
+    /** One sale is final on the server, and the vaults that would prove its Dollars can't be trusted. */
+    private suspend fun leaveSaleUnproven(): WithdrawalAuthorization {
         val authorization = reviewOneSell()
-        transport.lagAfterSale = Int.MAX_VALUE
-        val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
-        assertIs<WithdrawalError.ProceedsNotVisible>(pending.cause)
+        blockVaultsAfterSale()
+        assertIs<WithdrawalTransportError.UnusableAccounts>(
+            assertIs<WithdrawalOutcome.Pending>(submit(authorization)).cause,
+        )
         return authorization
     }
 
-    @Test
-    fun `Dollars that move for another reason never stand in for a sale's`() = runTest {
-        val authorization = leaveSaleUnpaid()
+    private fun blockVaultsAfterSale() {
+        transport.onSell = { transport.vaultError = WithdrawalTransportError.UnusableAccounts("scripted") }
+    }
 
-        // A spend, then deposits short of and beyond the $4 the sale is owed.
-        for (shown in listOf(500_000L, 1_500_000L, 3_000_000L, 7_000_000L)) {
-            transport.shownDollars = shown
-            assertIs<WithdrawalError.ProceedsNotVisible>(assertIs<WithdrawalOutcome.Pending>(submit(authorization)).cause)
-            val status = executor.status(owner, authorization.id)
-            assertIs<WithdrawalError.ProceedsUnproven>(assertIs<WithdrawalOutcome.Pending>(status).cause)
+    private fun unblockVaults() {
+        transport.onSell = {}
+        transport.vaultError = null
+    }
+
+    @Test
+    fun `Dollars that move never stand in for a sale's`() = runTest {
+        val authorization = leaveSaleUnproven()
+
+        // A spend, then deposits short of, equal to and beyond the $4 the sale is owed.
+        for (held in listOf(500_000L, 1_500_000L, 3_000_000L, 5_000_000L, 7_000_000L)) {
+            transport.serverDollars = held
+            assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+            assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id))
             recreateProcess()
             assertIs<WithdrawalOutcome.Pending>(submit(authorization))
         }
@@ -247,10 +256,10 @@ class WithdrawalExecutorRegressionTest {
     }
 
     @Test
-    fun `a late sale is sent on once its own Dollars arrive`() = runTest {
-        val authorization = leaveSaleUnpaid()
+    fun `a sale proven after a restart is sent on`() = runTest {
+        val authorization = leaveSaleUnproven()
         recreateProcess()
-        transport.lag = 0
+        unblockVaults()
 
         assertIs<WithdrawalOutcome.Sent>(submit(authorization))
 
@@ -259,17 +268,21 @@ class WithdrawalExecutorRegressionTest {
     }
 
     @Test
-    fun `a sale mixed up with a spend stays pending rather than guessed at`() = runTest {
-        val authorization = leaveSaleUnpaid()
+    fun `a proven sale whose Dollars were spent elsewhere ends as a partial conversion`() = runTest {
+        val authorization = leaveSaleUnproven()
         transport.serverDollars -= 500_000
-        transport.lag = 0
+        unblockVaults()
 
-        repeat(3) { assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + it)) }
+        val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
+
+        assertIs<WithdrawalError.DollarsShort>(failed.cause)
+        assertEquals(WithdrawalScreen.PartialConversion, failed.screen)
+        assertEquals(1, failed.completedSells)
         recreateProcess()
-        assertIs<WithdrawalOutcome.Pending>(executor.status(owner, authorization.id))
-
+        repeat(2) { assertIs<WithdrawalOutcome.Failed>(submit(authorization, SWIPE + 1 + it)) }
+        assertEquals(1, transport.sells.size)
         assertEquals(emptyList(), transport.withdrawals)
-        assertNotNull(stored().attempt)
+        assertNull(stored().attempt)
     }
 
     // endregion
@@ -328,12 +341,13 @@ class WithdrawalExecutorRegressionTest {
         transport.serverDollars += 1_000_000
         transport.onSell = { transport.pools.getValue(bits).feeBps = 100 }
 
-        val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
 
-        val changed = assertIs<WithdrawalError.SellChanged>(pending.cause)
+        val changed = assertIs<WithdrawalError.SellChanged>(failed.cause)
         assertEquals(0, changed.reviewedFeeBps)
         assertEquals(100, changed.currentFeeBps)
-        assertEquals(1, stored().attempt?.completedSells)
+        assertEquals(WithdrawalScreen.PartialConversion, failed.screen)
+        assertEquals(1, failed.completedSells)
         assertEquals(listOf(moony), transport.sells.map { it.from })
         assertEquals(emptyList(), transport.withdrawals)
     }
@@ -586,25 +600,16 @@ class WithdrawalExecutorRegressionTest {
 
     private suspend fun assertSwitchFundsNothing(authorization: WithdrawalAuthorization) {
         leaveCreated(authorization)
-        // Funding a sell writes its new baseline first; make it differ, so that write happens.
-        if (authorization.sells.isNotEmpty()) transport.serverDollars += 10_000
         var reached = 0
-        val points = listOf<() -> Unit>(
-            { transport.onDispatch = { reached++; switchAccount() } },
-            // Seen before the transport is asked, not only by its own check.
-            { store.before = { reached++; switchAccount() }; transport.onDispatch = { fail("asked to fund") } },
-            { store.after = { reached++; switchAccount() }; transport.onDispatch = { fail("asked to fund") } },
-        ).take(if (authorization.sells.isEmpty()) 1 else 3)
-        for (switch in points) {
-            transport.serverDollars += 1
-            switch()
-            val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
-            assertIs<WithdrawalError.AccountChanged>(pending.cause)
-            assertEquals(emptyList(), transport.funded)
-            clearHooks()
-            transport.account = account
-        }
-        assertEquals(points.size, reached)
+        transport.onDispatch = { reached++; switchAccount() }
+
+        val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+
+        assertIs<WithdrawalError.AccountChanged>(pending.cause)
+        assertEquals(1, reached)
+        assertEquals(emptyList(), transport.funded)
+        clearHooks()
+        transport.account = account
         assertIs<WithdrawalOutcome.Sent>(submit(authorization))
         assertEquals(authorization.sells.size, transport.sells.size)
         assertEquals(1, transport.withdrawals.size)
@@ -786,36 +791,53 @@ class WithdrawalExecutorRegressionTest {
     }
 
     @Test
-    fun `an unrelated deposit during a late $4 sale never lets go of it, across restarts and missing rows`() = runTest {
-        val authorization = leaveSaleUnpaid()
+    fun `an unrelated deposit during a $4 sale never lets go of it, across restarts and missing rows`() = runTest {
+        val authorization = leaveSaleUnproven()
         val kept = assertNotNull(stored().attempt)
-        val before = transport.shownDollars
+        val before = transport.serverDollars
+        // Without a server to trust, vaults that answer perfectly prove nothing. With one, they have to answer.
+        val unproven = listOf(
+            Triple(false, false, emptySet()),
+            Triple(false, false, setOf(moony, Mint.usdf)),
+            Triple(true, true, emptySet()),
+            Triple(true, false, setOf(moony)),
+            Triple(true, false, setOf(Mint.usdf)),
+            Triple(true, false, setOf(moony, Mint.usdf)),
+        )
 
-        // Just under the tolerance, just over it, the probe's $3.98, and the proceeds to the micro.
+        // Just under the old tolerance, just over it, a sale less its fee, and the proceeds to the micro.
         for (credit in listOf(3_959_999L, 3_960_000L, 3_980_000L, 4_000_000L)) {
-            for (missing in listOf(emptySet(), setOf(moony), setOf(Mint.usdf), setOf(moony, Mint.usdf))) {
-                val where = "$credit credited, missing ${missing.size} rows ${missing.map { it == moony }}"
-                transport.shownDollars = before + credit
+            for ((attested, blocked, missing) in unproven) {
+                val where = "$credit credited, attested $attested, blocked $blocked, missing ${missing.size}"
+                transport.serverDollars = before + credit
                 transport.omitted.clear()
                 // The second $5 is reviewed on Dollars that aren't the sale's, which is what sold twice.
                 val second = review(5_000_000)
                 transport.omitted += missing
+                unblockVaults()
+                if (blocked) transport.vaultError = WithdrawalTransportError.UnusableAccounts("scripted")
+                trusted = attested
                 recreateProcess()
 
                 for (outcome in listOf(executor.reconcile(owner), executor.status(owner, authorization.id))) {
                     val pending = assertIs<WithdrawalOutcome.Pending>(outcome, where)
-                    assertIs<WithdrawalError.ProceedsUnproven>(pending.cause, where)
+                    if (attested) {
+                        assertIs<WithdrawalTransportError.UnusableAccounts>(pending.cause, where)
+                    } else {
+                        assertIs<WithdrawalError.ProceedsUnproven>(pending.cause, where)
+                    }
                     assertEquals(SWIPE, pending.startedAtMillis, where)
                 }
+                assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1), where)
                 assertIs<WithdrawalOutcome.Pending>(submit(second, SWIPE + 1), where)
                 assertIs<WithdrawalOutcome.Pending>(executor.status(owner, second.id), where)
                 assertSaleHeld(kept, where)
             }
         }
 
-        // Its own Dollars, and nothing else, finish it.
+        // Only the proof finishes it.
         transport.omitted.clear()
-        transport.lag = 0
+        unblockVaults()
         recreateProcess()
         val sent = assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
         assertEquals(SWIPE, sent.startedAtMillis)
@@ -825,30 +847,10 @@ class WithdrawalExecutorRegressionTest {
     }
 
     @Test
-    fun `a sale whose row or Dollars the server leaves out isn't settled by the swipe either`() = runTest {
-        val authorization = leaveSaleUnpaid()
-        val kept = assertNotNull(stored().attempt)
-        transport.lag = 0
-
-        for (missing in listOf(moony, Mint.usdf)) {
-            transport.omitted += missing
-            recreateProcess()
-            val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
-            assertIs<WithdrawalError.ProceedsNotVisible>(pending.cause)
-            assertSaleHeld(kept, "$missing")
-            transport.omitted.clear()
-        }
-
-        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
-        assertEquals(1, transport.withdrawals.size)
-    }
-
-    @Test
-    fun `a deposit taken for a sale's Dollars only ever pays for the withdrawal that was signed`() = runTest {
-        val authorization = leaveSaleUnpaid()
-        // $4 from someone else, while the sale's own $4 still doesn't show.
+    fun `an unrelated deposit next to a proven sale only ever pays for the withdrawal that was signed`() = runTest {
+        val authorization = leaveSaleUnproven()
         transport.serverDollars += 4_000_000
-        transport.shownDollars += 4_000_000
+        unblockVaults()
 
         assertIs<WithdrawalOutcome.Sent>(submit(authorization))
         assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
@@ -865,7 +867,7 @@ class WithdrawalExecutorRegressionTest {
         transport.hold(moony, 9_000_000)
         val b = review(1_000_000)
         val a = review(5_000_000)
-        transport.lagAfterSale = Int.MAX_VALUE
+        blockVaultsAfterSale()
         assertIs<WithdrawalOutcome.Pending>(submit(a))
         val kept = assertNotNull(stored().attempt)
 
@@ -877,7 +879,7 @@ class WithdrawalExecutorRegressionTest {
             recreateProcess()
         }
 
-        transport.lag = 0
+        unblockVaults()
         assertIs<WithdrawalOutcome.Sent>(submit(a))
         assertEquals(a.id, assertIs<WithdrawalOutcome.Sent>(executor.status(owner, a.id)).receipt.authorizationId)
         assertEquals(WithdrawalOutcome.Idle, executor.status(owner, b.id))
@@ -1020,7 +1022,7 @@ class WithdrawalExecutorRegressionTest {
     }
 
     @Test
-    fun `terms that change once a second sell is written down hold the first, and it goes on when they are back`() = runTest {
+    fun `terms that change once a second sell is written down end as a partial conversion, and are not retried`() = runTest {
         for ((what, drift) in drifts) {
             transport.verifiedRate = cad(1.40)
             transport.serverDollars = 2_000_000
@@ -1030,18 +1032,18 @@ class WithdrawalExecutorRegressionTest {
             val (sells, sends) = transport.sells.size to transport.withdrawals.size
             store.after = { if (it.sells.size == 2) drift.first() }
 
-            assertIs<WithdrawalOutcome.Pending>(submit(authorization), what)
-            // The sell that didn't go out left no id behind to wait for.
-            assertEquals(listOf(transport.sells.last().swapId), stored().attempt?.sells?.map { it.swapId }, what)
-            assertEquals(sells + 1, transport.sells.size, what)
-            assertEquals(sends, transport.withdrawals.size, what)
+            val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization), what)
+            assertEquals(WithdrawalScreen.PartialConversion, failed.screen, what)
+            assertEquals(1, failed.completedSells, what)
+            assertNull(stored().attempt, what)
 
             clearHooks()
             drift.second()
             recreateProcess()
-            assertIs<WithdrawalOutcome.Sent>(submit(authorization), what)
-            assertEquals(authorization.sells.map { it.quarks }, transport.sells.drop(sells).map { it.quarks }, what)
-            assertEquals(sends + 1, transport.withdrawals.size, what)
+            // The terms are back, and the review that converted is still finished with.
+            assertIs<WithdrawalOutcome.Failed>(submit(authorization, SWIPE + 1), what)
+            assertEquals(authorization.sells.take(1).map { it.quarks }, transport.sells.drop(sells).map { it.quarks }, what)
+            assertEquals(sends, transport.withdrawals.size, what)
         }
     }
 
@@ -1152,8 +1154,8 @@ class WithdrawalExecutorRegressionTest {
             acknowledge(next.id, at)
             executor.seen(owner, next.id, at)
         }
-        val held = leaveSaleUnpaid()
-        transport.shownDollars += 4_000_000
+        val held = leaveSaleUnproven()
+        transport.serverDollars += 4_000_000
         recreateProcess()
 
         assertEquals(a.id, assertIs<WithdrawalOutcome.Sent>(submit(a, SWIPE + 100)).receipt.authorizationId)

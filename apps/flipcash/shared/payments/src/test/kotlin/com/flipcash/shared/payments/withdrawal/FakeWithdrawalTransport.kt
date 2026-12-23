@@ -62,8 +62,9 @@ internal fun launchpadToken(mint: Mint, supply: Long = SUPPLY, feeBps: Int = 0):
 
 /**
  * A server in memory. It holds token quarks and Dollars, and its account list can trail a sale's
- * Dollars. A call that moves money keeps the transport's contract on the signed-in account. Sells price on the real curve: a token is worth nothing
- * like its quark count, which is what the first version of this fake hid.
+ * Dollars, though its vaults never do: they are tracked and locked unless [vaultError] says otherwise. A call
+ * that moves money keeps the transport's contract on the signed-in account. Sells price on the real curve: a
+ * token is worth nothing like its quark count, which is what the first version of this fake hid.
  */
 class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
@@ -132,6 +133,8 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
     val sellScripts = ArrayDeque<Submit>()
     val withdrawScripts = ArrayDeque<Submit>()
+    /** Why the server's vaults can't be used, when they can't. */
+    var vaultError: Throwable? = null
     val priceSellErrors = mutableMapOf<Mint, Throwable>()
     var priceWithdrawalError: Throwable? = null
     var fundError: Throwable? = null
@@ -157,6 +160,9 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     var onRefresh: suspend () -> Unit = {}
     var onPriceSell: suspend () -> Unit = {}
     var onAwait: suspend () -> Unit = {}
+
+    /** Runs as a vault request goes out, before the server reads anything for it. */
+    var onVaults: suspend () -> Unit = {}
 
     init {
         curves
@@ -192,6 +198,18 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
             shownDollars = serverDollars
         }
         return Result.success(WithdrawalHoldings(serverTokens + (Mint.usdf to shownDollars) - omitted))
+    }
+
+    /** Always the server's own figures: it credits a sale before it calls it finalised. */
+    override suspend fun vaults(owner: AccountCluster, mints: Set<Mint>): Result<Map<Mint, Long>> {
+        onVaults()
+        events += "vaults"
+        vaultError?.let { return Result.failure(it) }
+        val held = serverTokens + (Mint.usdf to serverDollars) - omitted
+        (mints - held.keys).firstOrNull()?.let {
+            return Result.failure(WithdrawalTransportError.UnusableAccounts("$it isn't listed"))
+        }
+        return Result.success(held.filterKeys { it in mints })
     }
 
     override suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> {
@@ -232,7 +250,7 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         sells += Sold(owner.withdrawalAccount, from, quarks, swapId, fundingIntentId)
         onSell()
         val net = WithdrawalSellSizing.netUsdMicros(quarks, pools.getValue(from).market)!!
-        val view = SwapView(swapId, SwapState.FUNDED, null, from, Mint.usdf, fundingIntentId, quarks, 0)
+        val view = SwapView(swapId, SwapState.FUNDED, null, from, Mint.usdf, fundingIntentId, quarks, 0, reserve = true)
         return answer(sellScripts.removeFirstOrNull() ?: Submit.Accept(), view, net)
     }
 

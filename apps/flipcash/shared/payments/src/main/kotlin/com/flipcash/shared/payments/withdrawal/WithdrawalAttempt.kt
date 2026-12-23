@@ -10,7 +10,6 @@ import com.getcode.opencode.model.financial.usdf
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
-import kotlin.math.abs
 
 /**
  * The account a withdrawal belongs to. The attempt is stored under it and only its keys sign, so a
@@ -78,15 +77,22 @@ enum class WithdrawalSellState {
     Finalized,
 
     /**
-     * A later balance read is consistent with its proceeds, so the rest of the same authorization can go on.
-     * That isn't proof it includes them, so it never lets go of the attempt.
+     * Only on records written by earlier builds, which took a balance that moved by about the right amount for
+     * the sale's proceeds. A deposit looks the same, so it counts for no more than [Finalized].
      */
     Settled,
+
+    /**
+     * The server reported it finalised, and a balance read that started after that answer came from Dollars
+     * the server tracks. Any balance read from then on includes its proceeds.
+     */
+    Proven,
 }
 
 /**
  * A sell of [AuthorizedSell.quarks] under ids chosen before the call. [heldQuarks] of [from] and
- * [dollarsUsdMicros] are the balances just before it, for [settledBy] to compare later ones with.
+ * [dollarsUsdMicros] are the balances just before it. They are a record only: how far a balance has moved
+ * since says nothing about this sale.
  */
 data class WithdrawalSellRecord(
     val from: Mint,
@@ -97,23 +103,7 @@ data class WithdrawalSellRecord(
     val heldQuarks: Long,
     val dollarsUsdMicros: Long,
     val state: WithdrawalSellState = WithdrawalSellState.Dispatched,
-) {
-    /**
-     * Whether balances read after the sale could include it: [quarks] have left, and Dollars rose by the
-     * priced proceeds, give or take the 1% a review allows (Q45). The server reports neither a sale's
-     * actual proceeds nor when they land, so any other movement, such as a deposit or a spend, leaves it
-     * waiting, for good if need be. A match isn't proof either: a deposit of the same amount looks the same.
-     */
-    fun settledBy(heldQuarksNow: Long, dollarsUsdMicrosNow: Long): Boolean {
-        val credited = dollarsUsdMicrosNow - dollarsUsdMicros
-        return heldQuarksNow <= heldQuarks - quarks &&
-            abs(credited - proceedsUsdMicros) <= proceedsUsdMicros / PROCEEDS_TOLERANCE_DIVISOR
-    }
-
-    private companion object {
-        const val PROCEEDS_TOLERANCE_DIVISOR = 100
-    }
-}
+)
 
 /** The Dollars to USDC withdrawal, under ids chosen before the call. What it signs is the authorization. */
 data class WithdrawalSendRecord(
@@ -133,6 +123,15 @@ data class WithdrawalAttempt(
 ) {
     /** Sells known to be final. Any at all makes a failure a partial conversion (4.3d). */
     val completedSells: Int get() = sells.count { it.state != WithdrawalSellState.Dispatched }
+
+    /** Whether the review needs a sale, however many have already run. */
+    internal val isMixed: Boolean get() = authorization.sells.isNotEmpty()
+
+    /** The first final sell whose Dollars may not be in the balance yet, or -1. */
+    internal val firstUnproven: Int
+        get() = sells.indexOfFirst {
+            it.state == WithdrawalSellState.Finalized || it.state == WithdrawalSellState.Settled
+        }
 }
 
 /**
