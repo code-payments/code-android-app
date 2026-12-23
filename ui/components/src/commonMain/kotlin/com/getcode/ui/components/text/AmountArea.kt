@@ -68,6 +68,8 @@ fun AmountArea(
     captionAlpha: () -> Float = { 1f },
     /** Applied to the animated amount itself (its symbol and digits), not the row around it. */
     amountModifier: Modifier = Modifier,
+    /** With [isAnimated], false draws each digit at once instead of rolling it in and out. */
+    digitTransitions: Boolean = true,
     onClick: () -> Unit = {}
 ) {
     Column(
@@ -123,6 +125,7 @@ fun AmountArea(
                             Arrangement.Center
                         },
                         amountModifier = amountModifier,
+                        digitTransitions = digitTransitions,
                     )
                 }
             }

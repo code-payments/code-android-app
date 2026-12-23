@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.LocalTextStyle
@@ -33,6 +34,8 @@ internal fun Digit(
     enter: EnterTransition? = null,
     exit: ExitTransition? = null,
     color: Color = CodeTheme.colors.textMain,
+    /** False draws the target state at once, with no enter, exit or size transition. */
+    animated: Boolean = true,
 ) {
     val staticX4 = CodeTheme.dimens.staticGrid.x4
     val defaultEnter = defaultDigitEnter(initialOffsetY = with(density) { -(staticX4).roundToPx() })
@@ -45,6 +48,15 @@ internal fun Digit(
         exit ?: defaultExit
     }
 
+    if (!animated) {
+        Box(modifier = modifier) {
+            if (isVisible) {
+                DigitText(text = text, fontSize = fontSize, color = color)
+            }
+        }
+        return
+    }
+
     Row(
         modifier = modifier,
     ) {
@@ -53,16 +65,20 @@ internal fun Digit(
             transitionSpec = { enterTransition togetherWith exitTransition }
         ) { visible ->
             if (visible) {
-                Text(
-                    text = text,
-                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                    fontSize = fontSize,
-                    fontWeight = FontWeight.SemiBold,
-                    color = color
-                )
+                DigitText(text = text, fontSize = fontSize, color = color)
             } else {
                 Spacer(modifier = Modifier)
             }
         }
     }
+}
+@Composable
+internal fun DigitText(text: String, fontSize: TextUnit, color: Color) {
+    Text(
+        text = text,
+        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+        fontSize = fontSize,
+        fontWeight = FontWeight.SemiBold,
+        color = color
+    )
 }

@@ -36,6 +36,8 @@ fun AmountEntryScreen(
     accessory: (@Composable () -> Unit)? = null,
     /** Optional text rendered directly under the amount. [largeHeader] layouts only. */
     headerCaption: (@Composable () -> Unit)? = null,
+    /** False draws typed digits at once instead of rolling them in and out. */
+    digitTransitions: Boolean = true,
 ) {
     val delegateState by controller.state.collectAsStateWithLifecycle()
     val config by controller.config.collectAsStateWithLifecycle()
@@ -127,6 +129,7 @@ fun AmountEntryScreen(
                     decimalPlaces = delegateState.currency.fractionUnits,
                     caption = headerCaption,
                     hintAlpha = hintAlpha,
+                    digitTransitions = digitTransitions,
                 )
             } else {
                 AmountEntryField(
@@ -137,6 +140,7 @@ fun AmountEntryScreen(
                     isError = isError,
                     decimalPlaces = delegateState.currency.fractionUnits,
                     hintAlpha = hintAlpha,
+                    digitTransitions = digitTransitions,
                 )
             }
         }

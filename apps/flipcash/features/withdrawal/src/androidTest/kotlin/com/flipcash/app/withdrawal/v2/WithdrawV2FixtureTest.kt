@@ -1,7 +1,12 @@
 package com.flipcash.app.withdrawal.v2
 
 import androidx.compose.ui.test.assertIsDisplayed
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -414,6 +419,56 @@ class WithdrawV2FixtureTest {
         rule.onNodeWithText("Fixture Coin 54").assertIsDisplayed()
     }
 
+    @Test
+    fun typedDigitsAppearAtOnce() {
+        open(WithdrawV2Fixture.Amount)
+        awaitText(string(R.string.withdrawV2_amount_title))
+        // Hold the clock so each frame after a key can be read; any roll or size spring would show as a
+        // picture that is neither the one before the key nor the one it settles to.
+        rule.mainClock.autoAdvance = false
+        settle()
+
+        for (key in listOf("5", ".", "1", "0")) {
+            val before = amountBandPicture()
+            keypadKey(key).performClick()
+            val frames = List(SAMPLED_FRAMES) {
+                rule.mainClock.advanceTimeByFrame()
+                amountBandPicture()
+            }
+            settle()
+            val settled = amountBandPicture()
+
+            assertTrue("key $key changed nothing in the amount band", before != settled)
+            // One frame of lag is the hand-off from the typed state to the shown digits.
+            frames.drop(LAG_FRAMES).forEachIndexed { i, frame ->
+                assertEquals(
+                    "key $key: the amount band was still moving at frame ${i + LAG_FRAMES + 1}",
+                    settled, frame,
+                )
+            }
+        }
+    }
+
+    private fun settle() = repeat(SETTLE_FRAMES) { rule.mainClock.advanceTimeByFrame() }
+
+    /** The keypad key, not an amount digit of the same character: the key is the lowest match. */
+    private fun keypadKey(key: String): SemanticsNodeInteraction {
+        val nodes = rule.onAllNodesWithText(key).fetchSemanticsNodes()
+        val lowest = nodes.indices.maxByOrNull { nodes[it].boundsInRoot.top }!!
+        return rule.onAllNodesWithText(key)[lowest]
+    }
+
+    /** What is drawn between the app bar and the keypad: the amount and its hint. */
+    private fun amountBandPicture(): Int {
+        val top = rule.onNodeWithText(string(R.string.withdrawV2_amount_title)).fetchSemanticsNode().boundsInRoot.bottom
+        val bottom = keypadKey("1").fetchSemanticsNode().boundsInRoot.top
+        val full = rule.onRoot().captureToImage().asAndroidBitmap()
+        val band = Bitmap.createBitmap(full, 0, top.toInt(), full.width, (bottom - top).toInt())
+        val pixels = IntArray(band.width * band.height)
+        band.getPixels(pixels, 0, band.width, 0, 0, band.width, band.height)
+        return pixels.contentHashCode()
+    }
+
     private fun shownText(): String = rule.onNode(hasSetTextAction()).fetchSemanticsNode()
         .config[SemanticsProperties.EditableText].text
 
@@ -438,5 +493,11 @@ class WithdrawV2FixtureTest {
     private fun awaitText(text: String) {
         rule.waitUntil(timeoutMillis = 10_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText(text).assertIsDisplayed()
+    }
+
+    private companion object {
+        const val SAMPLED_FRAMES = 40
+        const val SETTLE_FRAMES = 180
+        const val LAG_FRAMES = 2
     }
 }

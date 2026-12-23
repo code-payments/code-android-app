@@ -32,6 +32,8 @@ internal fun WithdrawAmountContent(
                     onBackIconClicked = onBack,
                 )
             },
+            // A7: typed digits appear at once.
+            digitTransitions = false,
         )
     }
 }
