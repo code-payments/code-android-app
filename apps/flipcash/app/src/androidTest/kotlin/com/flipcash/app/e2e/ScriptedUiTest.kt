@@ -249,6 +249,11 @@ abstract class ScriptedUiTest(private val scenario: String) {
 
         val LOGIN_PATH_KEY = Regex("login/e=")
         val LOGIN_FRAGMENT_KEY = Regex("login#/?e=")
-        val UNREDACTED_SEED = Regex("seed=(?!<redacted>|null)")
+        /**
+         * A login seed in a route or link. A launchpad's `seed` is a public account address that the app's
+         * RPC log prints inside `LaunchpadMetadata { ..., seed=<address>, sellFeeBps=... }`, so that field
+         * is the one shape let through; any other `seed=` still counts.
+         */
+        val UNREDACTED_SEED = Regex("seed=(?!<redacted>|null|[1-9A-HJ-NP-Za-km-z]{32,44}, sellFeeBps=)")
     }
 }
