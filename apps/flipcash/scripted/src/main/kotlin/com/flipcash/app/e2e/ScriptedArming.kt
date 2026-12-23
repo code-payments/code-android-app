@@ -1,5 +1,7 @@
 package com.flipcash.app.e2e
 
+import com.flipcash.app.e2e.withdraw.SESSION_RESUME
+import com.flipcash.app.e2e.withdraw.bytes
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -20,18 +22,33 @@ class ScriptedArming internal constructor(
         val allowlisted: Set<String>,
         val log: ScriptedCallLog,
         val isRecording: Boolean,
+        /** Set when this process continues a run after its one restart. */
+        private val ticket: RestartTicket? = null,
     ) {
+        private val linesWhenArmed = log.lines().size
         private var resolved: ScriptedResponder? = null
         val responder: ScriptedResponder get() = checkNotNull(resolved)
 
         fun resolve(features: Set<ScriptedFeature>): ScriptedResponder {
-            if (resolved != null || log.lines().any { it != RECORD_MARKER_LINE }) {
-                throw ScriptedViolation("late feature registration")
+            if (resolved != null || !isUnserved()) throw ScriptedViolation("late feature registration")
+            val responder = ScriptedResponder(scenario, allowlisted, isRecording, features)
+            if (ticket != null) {
+                responder.withState {
+                    owner = ticket.snapshot.owner.bytes()
+                    val ledger = withdrawal ?: throw ScriptedViolation("${scenario.id} is not a withdrawal")
+                    ledger.resume(ticket.snapshot)
+                }
+                log.append(SESSION_RESUME, "ok")
             }
-            return ScriptedResponder(scenario, allowlisted, isRecording, features).also { resolved = it }
+            return responder.also { resolved = it }
         }
 
-        fun canRearm() = resolved == null && log.lines().none { it != RECORD_MARKER_LINE }
+        val isResumed get() = ticket != null
+
+        fun canRearm() = ticket == null && resolved == null && isUnserved()
+
+        private fun isUnserved() =
+            if (ticket != null) log.lines().size == linesWhenArmed else log.lines().none { it != RECORD_MARKER_LINE }
     }
 
     @Volatile
@@ -50,12 +67,14 @@ class ScriptedArming internal constructor(
     /**
      * Arms the scenario named by [spec], `<id>` or `<id>:record`.
      * A record run answers unlisted methods UNIMPLEMENTED and logs them `unscripted`.
+     * With a [ticket] the run continues after its restart, on the log it already has.
      */
     @Synchronized
-    internal fun arm(spec: String): Armed {
+    internal fun arm(spec: String, ticket: RestartTicket? = null): Armed {
         if (realChannelBuilt) throw ScriptedViolation("armed after a real channel was built")
         if (armed != null) throw ScriptedViolation("already armed")
         val (id, record) = parseSpec(spec)
+        if (ticket != null && (record || id != ticket.scenario)) throw ScriptedViolation("the restart ticket is for another run")
         val base = ScriptedScenario.BASE
         val scenario = try {
             ScriptedScenario.decode(
@@ -80,7 +99,7 @@ class ScriptedArming internal constructor(
             } else list.unimplemented
         }.toSet()
         if (allowlisted.any { it in scenario.calls }) throw ScriptedViolation("allowlist repeats scripted methods")
-        val log = ScriptedCallLog(logFile)
+        val log = ScriptedCallLog(logFile, keep = ticket != null)
         // A record run answers anything unlisted, so its log must never pass as a run of the
         // scenario: the checker rejects an `unscripted` outcome, even when every call was covered.
         if (record) log.append(RECORD_MARKER_METHOD, RECORD_MARKER_OUTCOME)
@@ -89,6 +108,7 @@ class ScriptedArming internal constructor(
             allowlisted = allowlisted,
             log = log,
             isRecording = record,
+            ticket = ticket,
         )
         armed = result
         return result
@@ -150,10 +170,19 @@ internal class ScriptedProcessState {
     /** Arms [spec], or switches an armed run to it, making the arming with [newArming] if needed. */
     @Synchronized
     fun arm(spec: String, newArming: () -> ScriptedArming): ScriptedArming.Armed {
-        val state = arming ?: newArming().also {
-            if (realChannelBeforeSetup) it.noteRealChannel()
-            arming = it
-        }
+        val state = arming ?: create(newArming)
         return if (state.armed == null) state.arm(spec) else state.rearm(spec)
+    }
+
+    /** Arms the run [ticket] continues. Only the first arm of a process can. */
+    @Synchronized
+    fun resume(ticket: RestartTicket, newArming: () -> ScriptedArming): ScriptedArming.Armed {
+        if (arming != null) throw ScriptedViolation("resumed after arming")
+        return create(newArming).arm(ticket.scenario, ticket)
+    }
+
+    private fun create(newArming: () -> ScriptedArming) = newArming().also {
+        if (realChannelBeforeSetup) it.noteRealChannel()
+        arming = it
     }
 }

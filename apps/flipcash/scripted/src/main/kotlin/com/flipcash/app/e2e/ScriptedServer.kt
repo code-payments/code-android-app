@@ -3,6 +3,16 @@ package com.flipcash.app.e2e
 import com.flipcash.app.e2e.payment.PaymentConversation
 import com.flipcash.app.e2e.payment.SUBMIT_INTENT_PAYMENT
 import com.flipcash.app.e2e.payment.isPublicPayment
+import com.flipcash.app.e2e.withdraw.NOT_WIRE_METHODS
+import com.flipcash.app.e2e.withdraw.SEND_FUNDING
+import com.flipcash.app.e2e.withdraw.SEND_SWAP
+import com.flipcash.app.e2e.withdraw.SESSION_RELEASE
+import com.flipcash.app.e2e.withdraw.STATEFUL_SWAP
+import com.flipcash.app.e2e.withdraw.WithdrawConversation
+import com.flipcash.app.e2e.withdraw.fundingAlias
+import com.flipcash.app.e2e.withdraw.openFunding
+import com.flipcash.app.e2e.withdraw.openSwap
+import com.flipcash.app.e2e.withdraw.swapAlias
 import io.grpc.HandlerRegistry
 import io.grpc.MethodDescriptor
 import io.grpc.Server
@@ -42,6 +52,9 @@ internal class ScriptedServer(
             Thread(runnable, "scripted-login").apply { isDaemon = true }
         }
     } else null
+
+    /** A withdrawal's open price streams. Read and changed under the responder's lock. */
+    private val liveStreams = mutableSetOf<StreamObserver<ByteArray>>()
     private val server: Server = InProcessServerBuilder.forName(name)
         .executor(executor)
         .fallbackHandlerRegistry(Registry())
@@ -73,36 +86,53 @@ internal class ScriptedServer(
     }
 
     internal fun handle(method: String, out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
+        if (method == STATEFUL_SWAP && SEND_SWAP in armed.scenario.calls) return swap(out)
+        if (method == LIVE_MINT_DATA && armed.responder.withState { withdrawal } != null) return live(out)
         val entry = armed.scenario.calls[method]
         if (entry == null || method in armed.scenario.hold) {
             // Nothing to wait for: an unlisted, allowlisted or held method is decided from its name.
             finish(method, armed.responder.respond(method, ByteArray(0)), out)
             return Ignore
         }
-        // The payment pseudo-method is only reached through SubmitIntent below, never on the wire.
-        if (method == SUBMIT_INTENT_PAYMENT) {
+        // These names only label log lines. The calls they stand for arrive under other methods.
+        if (method == SUBMIT_INTENT_PAYMENT || method in NOT_WIRE_METHODS) {
             finish(method, ScriptedReply.Violation("$method is not a wire method"), out)
             return Ignore
         }
         // A scenario that scripts a payment holds the payment's whole SubmitIntent conversation.
         val takesPayments = method == SUBMIT_INTENT && SUBMIT_INTENT_PAYMENT in armed.scenario.calls
+        val takesFunding = method == SUBMIT_INTENT && SEND_FUNDING in armed.scenario.calls
         return object : StreamObserver<ByteArray> {
             private var answered = false
             private var payment: PaymentConversation? = null
+            private var funding: WithdrawConversation? = null
 
             init {
                 // grpc skips onError for a cancel after the half-close, so a payment hears it here.
                 if (takesPayments) (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler { payment?.cancelled() }
+                if (takesFunding) (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler { funding?.cancelled() }
             }
 
             @Synchronized
             override fun onNext(value: ByteArray) {
                 payment?.let { return it.onNext(value) }
+                funding?.let { return it.onNext(value) }
                 if (answered) return
                 answered = true
                 if (takesPayments && isPublicPayment(value)) {
                     payment = PaymentConversation(armed.responder, armed.log, out) { finish(SUBMIT_INTENT_PAYMENT, it, out) }
                         .also { it.onNext(value) }
+                    return
+                }
+                if (takesFunding && isPublicPayment(value)) {
+                    funding = WithdrawConversation(
+                        armed.responder, armed.log, out, ::fundingAlias, { request, owner -> openFunding(request, owner) },
+                    ) { alias, reply -> finish(alias, reply, out) }.also { it.onNext(value) }
+                    return
+                }
+                if (armed.responder.withState { withdrawal } != null) {
+                    // A read answered before a release must not be logged after it.
+                    armed.responder.withState { finish(method, armed.responder.respond(method, value), out) }
                     return
                 }
                 val reply = armed.responder.respond(method, value)
@@ -116,12 +146,44 @@ internal class ScriptedServer(
 
             override fun onError(t: Throwable) {
                 payment?.onError(t)
+                funding?.onError(t)
             }
 
             override fun onCompleted() {
                 payment?.onCompleted()
+                funding?.onCompleted()
             }
         }
+    }
+
+    private fun swap(out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
+        val conversation = WithdrawConversation(
+            armed.responder, armed.log, out, ::swapAlias, { request, owner -> openSwap(request, owner) },
+        ) { alias, reply -> finish(alias, reply, out) }
+        (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler(conversation::cancelled)
+        return conversation
+    }
+
+    /** Opens a withdrawal's held price stream and keeps it, so a release can send new prices on it. */
+    private fun live(out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
+        (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler { armed.responder.withState { liveStreams -= out } }
+        armed.responder.withState {
+            finish(LIVE_MINT_DATA, armed.responder.respond(LIVE_MINT_DATA, ByteArray(0)), out)
+            liveStreams += out
+        }
+        return Ignore
+    }
+
+    /**
+     * Moves a withdrawal scenario to its `release` answers and sends the new prices to every open
+     * price stream. Only the scenarios that script [SESSION_RELEASE] log it.
+     */
+    fun releaseWithdrawal() = armed.responder.withState {
+        val ledger = withdrawal ?: throw ScriptedViolation("${armed.scenario.id} is not a withdrawal")
+        ledger.release()
+        if (SESSION_RELEASE in armed.scenario.calls) armed.log.append(SESSION_RELEASE, "ok")
+        val messages = armed.responder.heldMessages(LIVE_MINT_DATA)
+        liveStreams.forEach { stream -> messages.forEach { runCatching { stream.onNext(it) } } }
     }
 
     internal fun finish(method: String, reply: ScriptedReply, out: StreamObserver<ByteArray>) {
@@ -139,7 +201,7 @@ internal class ScriptedServer(
                     out.onCompleted()
                 }
                 is ScriptedReply.Failure -> out.onError(reply.code.toStatus().asException())
-                is ScriptedReply.Hold -> reply.first?.let(out::onNext)
+                is ScriptedReply.Hold -> reply.first.forEach(out::onNext)
                 ScriptedReply.Unimplemented, ScriptedReply.Unscripted ->
                     out.onError(Status.UNIMPLEMENTED.asException())
                 is ScriptedReply.Refused ->

@@ -4,15 +4,16 @@ import java.io.File
 
 /**
  * The scripted run's call log: one `<service>/<method> <outcome>` line per call, which
- * `test-vectors/scenarios/check_call_log.py` judges. The file is truncated when a run is armed.
+ * `test-vectors/scenarios/check_call_log.py` judges. The file is truncated when a run is armed, unless
+ * [keep] says the run continues one that a restart interrupted.
  * Lines carry method names and outcomes only, never request contents.
  */
-internal class ScriptedCallLog(val file: File) {
+internal class ScriptedCallLog(val file: File, keep: Boolean = false) {
     private val lock = Any()
 
     init {
         file.parentFile?.mkdirs()
-        file.writeText("")
+        if (!keep) file.writeText("")
     }
 
     fun append(method: String, outcome: String) {

@@ -1,0 +1,463 @@
+package com.flipcash.app.e2e
+
+import com.codeinc.flipcash.gen.account.v1.FlipcashAccountService.GetUserFlagsResponse
+import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService as Transaction
+import com.flipcash.app.e2e.withdraw.NOT_WIRE_METHODS
+import com.flipcash.app.e2e.withdraw.RESTART_SCENARIOS
+import com.flipcash.app.e2e.withdraw.SALE_FUNDING
+import com.flipcash.app.e2e.withdraw.SALE_SWAP
+import com.flipcash.app.e2e.withdraw.SEND_FUNDING
+import com.flipcash.app.e2e.withdraw.SEND_SWAP
+import com.flipcash.app.e2e.withdraw.SESSION_RELEASE
+import com.flipcash.app.e2e.withdraw.STATEFUL_SWAP
+import com.flipcash.app.e2e.withdraw.WITHDRAW_SCENARIOS
+import com.flipcash.app.e2e.withdraw.openFunding
+import com.flipcash.app.e2e.withdraw.openSwap
+import com.getcode.ed25519kmp.Ed25519
+import com.getcode.opencode.annotations.InternalOpenCodeApi
+import com.getcode.opencode.internal.network.extensions.initiate
+import com.getcode.opencode.internal.network.extensions.requestToSubmitActions
+import com.getcode.solana.keys.Mint
+import com.google.protobuf.ByteString
+import io.grpc.Status
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+/** Where the full runs leave their logs, for `check_call_log.py` to judge. */
+internal val WITHDRAW_LOGS = File("build/withdraw-logs")
+
+@OptIn(InternalOpenCodeApi::class)
+class ScriptedWithdrawTest {
+    private val runs = mutableListOf<WithdrawRun>()
+
+    private fun run(id: String, log: File = Files.createTempFile(id, ".log").toFile()) =
+        WithdrawRun(id, log).also { runs += it }
+
+    @AfterTest
+    fun close() = runs.forEach { it.close() }
+
+    private fun state(run: WithdrawRun, id: ByteString) = run.getSwap(id).swap.state
+
+    @Test
+    fun `hilt registers exactly the twelve scenarios`() {
+        val ids = WithdrawModule::class.java.declaredMethods
+            .filter { it.returnType == ScriptedFeature::class.java }
+            .map { (it.invoke(WithdrawModule) as ScriptedFeature).id }
+        assertEquals(12, ids.size)
+        assertEquals(WITHDRAW_SCENARIOS, ids.toSet())
+    }
+
+    // Whole runs
+
+    @Test
+    fun `each scenario that pays accepts exactly its scripted money calls in order`() {
+        val paying = WITHDRAW_SCENARIOS - RESTART_SCENARIOS - ZERO_MONEY
+        assertEquals(5, paying.size)
+        for (id in paying) {
+            val run = run(id, WITHDRAW_LOGS.resolve("$id.log"))
+            run.login()
+            run.readEverything()
+            if (id == "withdraw-changed-terms") run.server.releaseWithdrawal()
+            val before = run.balances()
+            val swaps = run.steps.map { run.complete(it) }
+
+            val expected = run.steps.flatMap {
+                if (it.isSale) listOf("$SALE_SWAP ok", "$SALE_FUNDING ok") else listOf("$SEND_SWAP ok", "$SEND_FUNDING ok")
+            }
+            assertEquals(expected, run.lines.filter { it.substringBefore(' ') in NOT_WIRE_METHODS }, id)
+            for (alias in listOf(SALE_SWAP, SALE_FUNDING, SEND_SWAP, SEND_FUNDING)) {
+                assertEquals(run.armed.scenario.calls[alias]?.script?.size ?: 0, run.count(alias), "$id $alias")
+            }
+
+            val after = run.balances()
+            val seed = run.ledger.seed
+            assertEquals(
+                before.getValue(Mint.usdf.key()) + seed.sales.sumOf { it.deliveredUsdfQuarks } - seed.send!!.usdfQuarks,
+                after.getValue(Mint.usdf.key()),
+                id,
+            )
+            run.steps.filter { it.isSale }.forEach {
+                val mint = it.token.address.key()
+                assertEquals(before.getValue(mint) - it.swapQuarks, after.getValue(mint), id)
+            }
+
+            if (id == "withdraw-pending") {
+                assertEquals(Transaction.SwapMetadata.State.SUBMITTING, state(run, swaps.last()))
+                assertEquals(1, run.pendingSwaps().swapsCount)
+                run.server.releaseWithdrawal()
+            }
+            swaps.forEach { assertEquals(Transaction.SwapMetadata.State.FINALIZED, state(run, it), id) }
+            assertEquals(Transaction.GetPendingSwapsResponse.Result.NOT_FOUND, run.pendingSwaps().result)
+            assertEquals(0, run.count(SESSION_RELEASE), id)
+            assertEquals(emptyList(), run.violations, id)
+        }
+    }
+
+    @Test
+    fun `a changed flat fee is served only after the release`() {
+        val run = run("withdraw-flat-fee-changed", WITHDRAW_LOGS.resolve("withdraw-flat-fee-changed.log"))
+        run.login()
+        run.readEverything()
+        assertEquals(250_000, run.userFlags().userFlags.withdrawalFeeAmount)
+        run.server.releaseWithdrawal()
+        assertEquals("$SESSION_RELEASE ok", run.lines.last())
+        assertEquals(500_000, run.userFlags().userFlags.withdrawalFeeAmount)
+        assertFailsWith<ScriptedViolation> { run.server.releaseWithdrawal() }
+        assertEquals(1, run.count(SESSION_RELEASE))
+        assertEquals(emptyList(), run.violations)
+    }
+
+    @Test
+    fun `an unavailable flat fee still lets the login read it first`() {
+        val run = run("withdraw-flat-fee-unavailable", WITHDRAW_LOGS.resolve("withdraw-flat-fee-unavailable.log"))
+        run.login()
+        run.readEverything()
+        val before = run.userFlags()
+        assertEquals(GetUserFlagsResponse.Result.OK, before.result)
+        assertTrue(before.userFlags.isRegisteredAccount)
+        assertEquals(250_000, before.userFlags.withdrawalFeeAmount)
+        run.server.releaseWithdrawal()
+        val after = run.userFlags()
+        assertEquals(GetUserFlagsResponse.Result.DENIED, after.result)
+        assertFalse(after.hasUserFlags())
+        assertEquals(emptyList(), run.violations)
+    }
+
+    @Test
+    fun `a changed pool fee is served by the next mint read`() {
+        val run = run("withdraw-pool-fee-changed", WITHDRAW_LOGS.resolve("withdraw-pool-fee-changed.log"))
+        run.login()
+        run.readEverything()
+        fun fee() = run.mints().values.single { it.hasLaunchpadMetadata() }.launchpadMetadata.sellFeeBps
+        assertEquals(100, fee())
+        run.server.releaseWithdrawal()
+        assertEquals(101, fee())
+        assertEquals(emptyList(), run.violations)
+    }
+
+    @Test
+    fun `the fee scenarios take no money call`() {
+        for (id in ZERO_MONEY) {
+            val run = run(id)
+            run.login()
+            assertEquals(emptyList(), run.steps, id)
+            val out = Replies().also { run.server.handle(STATEFUL_SWAP, it) }
+            assertEquals(Status.Code.FAILED_PRECONDITION, out.status, id)
+            assertEquals("$STATEFUL_SWAP violation", run.lines.last(), id)
+            assertEquals(1, run.violations.size, id)
+        }
+    }
+
+    // Prices
+
+    @Test
+    fun `new terms reach the open price stream and the old rate stops paying`() {
+        val run = run("withdraw-changed-terms")
+        run.login()
+        val old = run.rate()
+        assertEquals(1.4, old.exchangeRate.exchangeRate)
+        val sale = run.steps.first()
+        val stale = run.swap(sale)
+        run.server.releaseWithdrawal()
+        assertEquals(1.6, run.rate().exchangeRate.exchangeRate)
+        assertEquals(null, run.prices.status)
+
+        assertEquals(Status.Code.OK, run.sendSwap(stale).status)
+        val funding = run.funding(stale).requestToSubmitActions(run.signer).toByteArray()
+        assertEquals("funding rate is not one this server serves", run.refusal { openFunding(funding, it) })
+    }
+
+    @Test
+    fun `terms cannot change once money moved`() {
+        val run = run("withdraw-changed-terms")
+        run.login()
+        run.complete(run.steps.first())
+        assertFailsWith<ScriptedViolation> { run.server.releaseWithdrawal() }
+    }
+
+    @Test
+    fun `reserve states cover every token the scenario holds`() {
+        val run = run("withdraw-two-sales")
+        for (token in run.ledger.seed.tokens) {
+            val mint = run.ledger.tokens.getValue(token.id).address
+            assertEquals(token.supplyQuarks, run.reserve(mint).reserveState.supplyFromBonding)
+        }
+    }
+
+    // Refusals
+
+    @Test
+    fun `a sale with other terms is refused`() {
+        val run = run("withdraw-mixed")
+        run.login()
+        val swap = run.swap(run.steps.first())
+        fun reason(edit: Transaction.StatefulSwapRequest.Initiate.Builder.() -> Unit): String {
+            val request = run.edited(swap, edit)
+            return run.refusal { openSwap(request, it) }
+        }
+        assertEquals("sale amount is not the scenario's", reason { reserve = reserve.edit { swapAmount += 1 } })
+        assertEquals("sale is of the wrong token", reason { reserve = reserve.edit { fromMint = accountId(Mint.usdc.key()) } })
+        assertEquals("sale does not pay out USDF", reason { reserve = reserve.edit { toMint = accountId(Mint.usdc.key()) } })
+        assertEquals("a sale carries no fee", reason { reserve = reserve.edit { feeAmount = 1 } })
+        assertEquals("swap authority is not its own key", reason { swapAuthority = accountId(run.owner) })
+        assertEquals("swap proof signature does not verify", reason { proofSignature = proofSignature.edit { value = ByteString.copyFrom(ByteArray(64)) } })
+    }
+
+    @Test
+    fun `a send with other terms is refused`() {
+        val run = run("withdraw-dollars")
+        run.login()
+        val swap = run.swap(run.steps.single())
+        fun reason(edit: Transaction.StatefulSwapRequest.Initiate.Builder.() -> Unit): String {
+            val request = run.edited(swap, edit)
+            return run.refusal { openSwap(request, it) }
+        }
+        assertEquals("send goes to the wrong destination", reason { stablecoin = stablecoin.edit { destinationOwner = accountId(run.owner) } })
+        assertEquals("send amount is not the scenario's", reason { stablecoin = stablecoin.edit { swapAmount -= 1 } })
+        assertEquals("send fee is not the scenario's", reason { stablecoin = stablecoin.edit { feeAmount += 1 } })
+        assertEquals("send does not pay out USDC", reason { stablecoin = stablecoin.edit { toMint = accountId(Mint.usdf.key()) } })
+    }
+
+    @Test
+    fun `a swap signed by another owner is refused`() {
+        val run = run("withdraw-dollars")
+        run.login()
+        val stranger = WithdrawRun("withdraw-dollars", Files.createTempFile("stranger", ".log").toFile()).also { runs += it }
+        val request = stranger.swap(stranger.steps.single()).initiate()
+        assertEquals("swap owner is not the login owner", run.refusal { openSwap(request.toByteArray(), it) })
+        val claimed = request.edit { initiate = initiate.edit { owner = accountId(run.owner) } }
+        assertEquals("Initiate signature does not verify", run.refusal { openSwap(claimed.toByteArray(), it) })
+        assertEquals("no login owner", run.refusal { openSwap(request.toByteArray(), null) })
+    }
+
+    @Test
+    fun `money steps run in order and only once`() {
+        val run = run("withdraw-two-sales")
+        run.login()
+        val (first, second, send) = run.steps
+        val early = run.swap(send).initiate().toByteArray()
+        assertEquals("a sale is due, not a send", run.refusal { openSwap(early, it) })
+        val wrongSale = run.swap(second).initiate().toByteArray()
+        assertEquals("sale is of the wrong token", run.refusal { openSwap(wrongSale, it) })
+
+        val swap = run.swap(first)
+        assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+        val again = run.swap(first).initiate().toByteArray()
+        assertEquals("this step already has a swap", run.refusal { openSwap(again, it) })
+        val funding = run.funding(swap)
+        assertEquals(Status.Code.OK, run.sendFunding(funding).status)
+        val repeated = run.funding(swap).requestToSubmitActions(run.signer).toByteArray()
+        assertEquals("the swap is already funded", run.refusal { openFunding(repeated, it) })
+
+        run.complete(second)
+        val lateSale = run.swap(first).initiate().toByteArray()
+        assertEquals("the send is due, not a sale", run.refusal { openSwap(lateSale, it) })
+        run.complete(send)
+        val extra = run.swap(send).initiate().toByteArray()
+        assertEquals("every money step is done", run.refusal { openSwap(extra, it) })
+        assertEquals(emptyList(), run.violations)
+    }
+
+    @Test
+    fun `a used swap or funding id is refused`() {
+        val run = run("withdraw-mixed")
+        run.login()
+        val (sale, send) = run.steps
+        val sold = run.swap(sale)
+        assertEquals(Status.Code.OK, run.sendSwap(sold).status)
+        assertEquals(Status.Code.OK, run.sendFunding(run.funding(sold)).status)
+        val used = sold.initiate().initiate.reserve
+        fun reason(edit: Transaction.StatefulSwapRequest.Initiate.Builder.() -> Unit): String {
+            val request = run.edited(run.swap(send)) {
+                edit()
+                // The proof covers the swap's terms, so it is signed again too.
+                val terms = Transaction.VerifiedSwapMetadata.newBuilder().setStablecoin(
+                    Transaction.VerifiedCoinbaseStableSwapperSwapMetadata.newBuilder().setClientParameters(stablecoin),
+                ).build()
+                proofSignature = proofSignature.edit { value = ByteString.copyFrom(Ed25519.sign(terms.toByteArray(), run.signer)) }
+            }
+            return run.refusal { openSwap(request, it) }
+        }
+        assertEquals("swap id is missing or already used", reason { stablecoin = stablecoin.edit { id = used.id } })
+        assertEquals("funding id is missing or already used", reason { stablecoin = stablecoin.edit { fundingId = used.fundingId } })
+    }
+
+    @Test
+    fun `funding must match the swap it names`() {
+        val run = run("withdraw-dollars")
+        run.login()
+        val swap = run.swap(run.steps.single())
+        val unnamed = run.funding(swap).requestToSubmitActions(run.signer).toByteArray()
+        assertEquals("funding names no accepted swap", run.refusal { openFunding(unnamed, it) })
+        assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+
+        fun reason(edit: Transaction.SubmitIntentRequest.SubmitActions.Builder.() -> Unit): String {
+            val request = run.edited(run.funding(swap), edit)
+            return run.refusal { openFunding(request, it) }
+        }
+        assertEquals("funding is not a withdrawal", reason { metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit { isWithdrawal = false } } })
+        assertEquals(
+            "funding destination is not the swap account",
+            reason { metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit { destination = accountId(run.destination()) } } },
+        )
+        assertEquals(
+            "funding amount is not the swap plus its fee",
+            reason { setActions(0, getActions(0).edit { noPrivacyTransfer = noPrivacyTransfer.edit { amount -= 250_000 } }) },
+        )
+        assertEquals(
+            "native amount does not match its rate",
+            reason { metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit { clientExchangeData = clientExchangeData.edit { nativeAmount = 9.0 } } } },
+        )
+        assertEquals(
+            "funding rate is not one this server serves",
+            reason {
+                metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit { 
+                    clientExchangeData = clientExchangeData.edit {
+                        coreMintFiatExchangeRate = coreMintFiatExchangeRate.edit {
+                            exchangeRate = exchangeRate.edit { exchangeRate = 2.0 }
+                        }
+                    }
+                } }
+            },
+        )
+        assertEquals("not exactly one funding action", reason { addActions(getActions(0)) })
+    }
+
+    @Test
+    fun `a sale is funded only at a reserve state this server sent`() {
+        val run = run("withdraw-mixed")
+        run.login()
+        val swap = run.swap(run.steps.first())
+        assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+        val request = run.edited(run.funding(swap)) {
+            metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit { 
+                clientExchangeData = clientExchangeData.edit {
+                    launchpadCurrencyReserveState = launchpadCurrencyReserveState.edit {
+                        reserveState = reserveState.edit { supplyFromBonding += 1 }
+                    }
+                }
+            } }
+        }
+        assertEquals("funding reserve state is not one this server served", run.refusal { openFunding(request, it) })
+    }
+
+    @Test
+    fun `a refused swap is logged once, moves nothing and leaves the step open`() {
+        val run = run("withdraw-dollars")
+        run.login()
+        val before = run.balances()
+        val swap = run.swap(run.steps.single())
+        val refused = run.sendSwap(swap) { sent ->
+            sent.edit {
+                submitSignatures = submitSignatures.edit { setTransactionSignatures(1, getTransactionSignatures(0)) }
+            }
+        }
+        assertEquals(Status.Code.PERMISSION_DENIED, refused.status)
+        assertEquals("$SEND_SWAP violation", run.lines.last())
+        assertEquals(before, run.balances())
+        assertEquals(Transaction.GetSwapResponse.Result.NOT_FOUND, run.getSwap(swap.swapId()).result)
+
+        val short = run.sendSwap(run.swap(run.steps.single())) { sent ->
+            sent.edit { submitSignatures = submitSignatures.edit { removeTransactionSignatures(1) } }
+        }
+        assertEquals(Status.Code.PERMISSION_DENIED, short.status)
+        assertEquals(2, run.count(SEND_SWAP))
+
+        run.complete(run.steps.single())
+        assertNotEquals(before, run.balances())
+        assertEquals(emptyList(), run.violations)
+    }
+
+    @Test
+    fun `only one money stream opens at a time`() {
+        val run = run("withdraw-dollars")
+        run.login()
+        val waiting = Replies()
+        val stream = run.server.handle(STATEFUL_SWAP, waiting)
+        stream.onNext(run.swap(run.steps.single()).initiate().toByteArray())
+        assertEquals(null, waiting.status)
+        assertEquals(Status.Code.PERMISSION_DENIED, run.sendSwap(run.swap(run.steps.single())).status)
+        stream.onCompleted()
+        assertEquals(Status.Code.PERMISSION_DENIED, waiting.status)
+        run.complete(run.steps.single())
+    }
+
+    @Test
+    fun `a cancel before the signatures commits nothing and frees the step`() {
+        val run = run("withdraw-dollars")
+        run.login()
+        val before = run.balances()
+        val step = run.steps.single()
+
+        val swapCall = CancelledCall()
+        run.server.handle(STATEFUL_SWAP, swapCall).onNext(run.swap(step).initiate().toByteArray())
+        assertEquals(1, swapCall.written)
+        swapCall.cancel()
+        assertEquals("$SEND_SWAP violation", run.lines.last())
+
+        val swap = run.swap(step)
+        assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+        val fundingCall = CancelledCall()
+        run.server.handle(SUBMIT_INTENT, fundingCall)
+            .onNext(run.funding(swap).requestToSubmitActions(run.signer).toByteArray())
+        assertEquals(1, fundingCall.written)
+        fundingCall.cancel()
+        assertEquals("$SEND_FUNDING violation", run.lines.last())
+        assertEquals(before, run.balances())
+
+        assertEquals(Status.Code.OK, run.sendFunding(run.funding(swap)).status)
+        assertNotEquals(before, run.balances())
+        assertEquals(emptyList(), run.violations)
+    }
+
+    @Test
+    fun `a closed price stream gets no new prices`() {
+        val run = run("withdraw-changed-terms")
+        val closed = CancelledCall()
+        run.server.handle(LIVE_MINT_DATA, closed)
+        val written = closed.written
+        assertTrue(written > 0)
+        closed.cancel()
+        run.server.releaseWithdrawal()
+        assertEquals(written, closed.written)
+        assertEquals(1.6, run.rate().exchangeRate.exchangeRate)
+    }
+
+    @Test
+    fun `the log names cannot be called`() {
+        for (id in WITHDRAW_SCENARIOS) {
+            val run = run(id)
+            val names = run.armed.scenario.calls.keys.filter { it in NOT_WIRE_METHODS }
+            assertTrue(names.isNotEmpty(), id)
+            for (name in names) {
+                val out = Replies()
+                run.server.handle(name, out)
+                assertEquals(Status.Code.FAILED_PRECONDITION, out.status, "$id $name")
+                assertEquals("$name violation", run.lines.last())
+            }
+            assertEquals(names.size, run.violations.size, id)
+        }
+    }
+
+    @Test
+    fun `reads need the login owner`() {
+        val run = run("withdraw-dollars")
+        val early = Transaction.GetPendingSwapsRequest.newBuilder().setOwner(accountId(run.owner)).build()
+        assertEquals(Status.Code.PERMISSION_DENIED, run.attempt("ocp.transaction.v1.Transaction/GetPendingSwaps", early).status)
+        run.login()
+        assertEquals(Status.Code.PERMISSION_DENIED, run.attempt("ocp.transaction.v1.Transaction/GetPendingSwaps", early).status)
+        assertFalse(run.canWithdrawTo(run.owner).isValidPaymentDestination)
+        assertTrue(run.canWithdrawTo(run.destination()).isValidPaymentDestination)
+    }
+
+    private companion object {
+        val ZERO_MONEY = setOf("withdraw-flat-fee-changed", "withdraw-flat-fee-unavailable", "withdraw-pool-fee-changed")
+    }
+}

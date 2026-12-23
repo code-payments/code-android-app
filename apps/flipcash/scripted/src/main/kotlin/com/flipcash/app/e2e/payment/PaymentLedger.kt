@@ -4,6 +4,7 @@ import com.codeinc.flipcash.gen.common.v1.Common
 import com.codeinc.opencode.gen.currency.v1.OcpCurrencyService as Currency
 import com.flipcash.app.e2e.ScriptedResponder
 import com.getcode.solana.keys.Hash
+import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.google.protobuf.ByteString
 import java.security.SecureRandom
@@ -117,6 +118,7 @@ internal class PendingPayment(
     val quarks: Long,
     val nonce: PublicKey,
     val blockhash: Hash,
+    val mint: Mint = Mint.usdf,
 )
 
 /**

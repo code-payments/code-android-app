@@ -25,6 +25,7 @@ import com.flipcash.app.MainActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Assume.assumeTrue
 
@@ -76,6 +77,20 @@ abstract class ScriptedUiTest(private val scenario: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         activity = instrumentation.startActivitySync(loginIntent(instrumentation.targetContext))
         assertNotNull("the scripted login trigger did not fire", ScriptedLogin.keyOccurrences(""))
+    }
+
+    /**
+     * Opens the app in the process after [ScriptedMode.prepareRestart]. The app has to come back
+     * by itself, so this sends no login trigger. The key made before the restart died with its
+     * process, so [tearDown] can only look for the login patterns here, not for the key.
+     */
+    protected fun launchResumed() {
+        assumeTrue("run with -e e2e_scenario $scenario", ScriptedMode.armedScenarioId == scenario)
+        assertTrue("this process continues no earlier run", ScriptedMode.isResumed)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        activity = instrumentation.startActivitySync(
+            Intent(Intent.ACTION_MAIN).scripted(instrumentation.targetContext),
+        )
     }
 
     /**
@@ -202,12 +217,14 @@ abstract class ScriptedUiTest(private val scenario: String) {
 
     /** The trigger and the two extras the debug cross-check needs. No key: see the class doc. */
     private fun loginIntent(context: Context): Intent =
-        Intent(Intent.ACTION_VIEW, Uri.parse(ScriptedLogin.TRIGGER)).apply {
-            setClass(context, MainActivity::class.java)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            putExtra(ScriptedArming.EXTRA_UI_TESTING, true)
-            putExtra(ScriptedArming.EXTRA_SCENARIO, scenario)
-        }
+        Intent(Intent.ACTION_VIEW, Uri.parse(ScriptedLogin.TRIGGER)).scripted(context)
+
+    private fun Intent.scripted(context: Context): Intent = apply {
+        setClass(context, MainActivity::class.java)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        putExtra(ScriptedArming.EXTRA_UI_TESTING, true)
+        putExtra(ScriptedArming.EXTRA_SCENARIO, scenario)
+    }
 
     /** The device log, held in memory only to be counted. */
     private fun logcat(): String {

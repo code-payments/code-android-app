@@ -44,14 +44,68 @@ object ScriptedMode {
     /** Arms [spec] (`<id>` or `<id>:record`). Throws [ScriptedViolation] when it cannot. */
     @Synchronized
     fun arm(context: Context, spec: String) {
-        val assets = context.assets
-        process.arm(spec) {
-            ScriptedArming(
-                readAsset = { path -> assets.open(path).bufferedReader().use { it.readText() } },
-                logFile = File(context.cacheDir, "e2e/${ScriptedCallLog.EXPORT_NAME}"),
-            )
-        }
+        process.arm(spec) { newArming(context) }
     }
+
+    private fun newArming(context: Context): ScriptedArming {
+        val assets = context.assets
+        return ScriptedArming(
+            readAsset = { path -> assets.open(path).bufferedReader().use { it.readText() } },
+            logFile = logFile(context),
+        )
+    }
+
+    private fun logFile(context: Context) = File(context.cacheDir, "e2e/${ScriptedCallLog.EXPORT_NAME}")
+
+    /**
+     * The runner's first step, before it can read its arguments: continues the run a restart
+     * ticket names, or arms [defaultSpec]. [confirmRun] then checks the arguments.
+     */
+    @Synchronized
+    fun beginRun(context: Context, defaultSpec: String) {
+        val ticket = RestartTicket.take(context.dataDir, logFile(context), processIdentity())
+        if (ticket == null) arm(context, defaultSpec) else process.resume(ticket) { newArming(context) }
+    }
+
+    /**
+     * Applies the runner's `e2e_scenario`. A resumed process must be asked for the run it
+     * continues. Anything else wipes the kept data and stops before `Application.onCreate`.
+     */
+    @Synchronized
+    fun confirmRun(context: Context, spec: String?) {
+        if (!isResumed) {
+            if (spec != null) arm(context, spec)
+            return
+        }
+        if (spec == armedScenarioId) return
+        val problem = try {
+            ScriptedSessionGuard.apply(context.dataDir, armed = true)
+            "the restart is for another scenario"
+        } catch (violation: ScriptedViolation) {
+            violation.reason
+        }
+        stop("scripted.session: $problem")
+    }
+
+    /**
+     * Ends this process's money calls and leaves the ticket that lets the next runner process
+     * continue the run. Call it once the send is funded, as the last step before the process ends.
+     */
+    @Synchronized
+    fun prepareRestart(context: Context) {
+        val armed = arming?.armed ?: throw ScriptedViolation("not armed")
+        if (armed.isRecording || manualLaunch) throw ScriptedViolation("only a strict run restarts")
+        val snapshot = armed.responder.withState {
+            val ledger = withdrawal ?: throw ScriptedViolation("${armed.scenario.id} is not a withdrawal")
+            ledger.sealForRestart(owner)
+        }
+        RestartTicket(armed.scenario.id, processIdentity(), armed.log.lines().size, snapshot).write(context.dataDir)
+    }
+
+    /** True in the process that continues a run after its restart. */
+    val isResumed: Boolean get() = arming?.armed?.isResumed == true
+
+    private fun processIdentity() = "${Process.myPid()}@${Process.getStartElapsedRealtime()}"
 
     /** The armed scenario's id, or null when this launch is not scripted. */
     val armedScenarioId: String? get() = arming?.armed?.scenario?.id
@@ -60,7 +114,7 @@ object ScriptedMode {
 
     @Synchronized
     internal fun prepareSession(context: Context) {
-        prepareSession(context.dataDir, isArmed) { spec ->
+        prepareSession(context.dataDir, isArmed, isResumed) { spec ->
             arm(context, spec)
             manualLaunch = true
         }
@@ -68,6 +122,9 @@ object ScriptedMode {
 
     /** The UI test calls this only after both lines of the Paying page are visible. */
     fun releasePayment() = checkNotNull(arming?.armed).responder.releasePayment()
+
+    /** Moves a withdrawal to its scenario's `release` answers and sends new prices to the app. */
+    fun releaseWithdrawal() = checkNotNull(server) { "nothing is served yet" }.releaseWithdrawal()
 
     /** Dispatches the user's retry [click] through [dispatch], opening the responder's gate inside it. */
     fun retryTap(dispatch: (() -> Unit) -> Unit, click: () -> Boolean) {

@@ -35,7 +35,7 @@ internal object ScriptedSessionGuard {
     /** Directories under the data dir that hold sign-in state, prefs and history. */
     val wiped = listOf("databases", "shared_prefs", "files", "no_backup")
 
-    enum class Outcome { Started, Reset, Cleared, Untouched }
+    enum class Outcome { Started, Reset, Cleared, Untouched, Resumed }
 
     /**
      * Applies the isolation rules for one launch.
@@ -70,6 +70,18 @@ internal object ScriptedSessionGuard {
             }
             else -> Outcome.Untouched
         }
+    }
+
+    /**
+     * The one launch that keeps an earlier scripted run's data: the restart a [RestartTicket]
+     * allows. The marker and directories must pass the same checks as before a wipe.
+     */
+    fun resume(dataDir: File): Outcome {
+        val marker = File(dataDir, MARKER)
+        if (!exists(marker, FileOps.Real)) throw ScriptedViolation("a resumed run has no scripted marker")
+        requireTrustedMarker(marker, FileOps.Real)
+        requireWipeable(dataDir, FileOps.Real)
+        return Outcome.Resumed
     }
 
     /** A check that cannot tell is a violation: only a missing path counts as absent. */
@@ -225,7 +237,14 @@ internal fun scriptedLaunchProblem(
 internal const val MANUAL_REQUEST = "scripted-launch.request"
 
 /** Consume once, even when malformed. Only the session guard can authorize a wipe. */
-internal fun prepareSession(dataDir: File, armed: Boolean, arm: (String) -> Unit): ScriptedSessionGuard.Outcome {
+internal fun prepareSession(
+    dataDir: File,
+    armed: Boolean,
+    resumed: Boolean = false,
+    arm: (String) -> Unit,
+): ScriptedSessionGuard.Outcome {
+    // The runner has already taken its ticket. One still here belongs to a run that never resumed.
+    RestartTicket.discard(dataDir)
     val request = File(dataDir, MANUAL_REQUEST)
     val files = ScriptedSessionGuard.FileOps.Real
     val spec = try {
@@ -246,6 +265,7 @@ internal fun prepareSession(dataDir: File, armed: Boolean, arm: (String) -> Unit
         if (!ScriptedArming.parseSpec(spec).second) throw ScriptedViolation("manual launch requires record mode")
         arm(spec)
     }
+    if (resumed) return ScriptedSessionGuard.resume(dataDir)
     return ScriptedSessionGuard.apply(dataDir, armed || spec != null)
 }
 
@@ -282,7 +302,7 @@ class ScriptedSessionProvider : ContentProvider() {
                 armedId = ScriptedMode.armedScenarioId,
                 has = { key -> extras?.containsKey(key) ?: false },
                 get = { key -> extras?.get(key) },
-            )
+            ) ?: scriptedResumeProblem(ScriptedMode.isResumed, activity.intent?.dataString)
             if (problem != null) {
                 ScriptedMode.stop("scripted.launch: $problem")
                 return
