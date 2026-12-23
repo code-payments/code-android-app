@@ -357,28 +357,29 @@ class WithdrawalExecutorTest {
     }
 
     @Test
-    fun `a rate move within 1 percent sends the reviewed debit, not a new one`() = runTest {
+    fun `a rate move within 1 percent needs a new review too`() = runTest {
         transport.verifiedRate = Rate(1.4, CurrencyCode.CAD)
         transport.serverDollars = 90_000_000
         val authorization = review(100_000_000)
         transport.verifiedRate = Rate(1.405, CurrencyCode.CAD)
 
-        val sent = assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
 
-        assertEquals(71_428_571, transport.withdrawals.single().grossUsdMicros)
-        assertEquals(70_928_571, sent.receipt.netUsdMicros)
+        assertIs<WithdrawalError.ReviewOutdated>(failed.cause)
+        assertNothingStarted()
     }
 
     @Test
-    fun `a rate that falls, so more lands, sends the reviewed debit`() = runTest {
+    fun `a rate that falls, so more lands, needs a new review`() = runTest {
         transport.verifiedRate = Rate(1.4, CurrencyCode.CAD)
         transport.serverDollars = 90_000_000
         val authorization = review(100_000_000)
         transport.verifiedRate = Rate(1.3, CurrencyCode.CAD)
 
-        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
 
-        assertEquals(71_428_571, transport.withdrawals.single().grossUsdMicros)
+        assertIs<WithdrawalError.ReviewOutdated>(failed.cause)
+        assertNothingStarted()
     }
 
     /** Shared vector `exec-refreshed-dollars-one-micro-short-mixed`. */

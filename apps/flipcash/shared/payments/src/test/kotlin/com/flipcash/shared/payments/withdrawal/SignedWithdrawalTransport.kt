@@ -47,6 +47,12 @@ class SignedWithdrawalTransport(
     /** Runs as a sell, send or funding reaches the shipped transport, before it reads anything. */
     var onDispatch: suspend () -> Unit = {}
 
+    /** The ids each funding was signed under, in step with [signedFundings]. */
+    val fundingIntents = mutableListOf<List<Byte>>()
+
+    /** The server's answer to a signed funding. A failure here leaves the swap as [fake] has it. */
+    var onFund: suspend () -> Result<Unit> = { Result.success(Unit) }
+
     var now: Instant = Instant.fromEpochSeconds(1_800_000_000)
     private val proofs = proofCache(object : Clock {
         override fun now(): Instant = this@SignedWithdrawalTransport.now
@@ -63,7 +69,8 @@ class SignedWithdrawalTransport(
         }
         coEvery { fundSwap(any(), any(), any(), any()) } coAnswers {
             signedFundings += thirdArg<VerifiedFiat>()
-            Result.success(Unit)
+            fundingIntents += arg<List<Byte>>(3)
+            onFund()
         }
     }
 

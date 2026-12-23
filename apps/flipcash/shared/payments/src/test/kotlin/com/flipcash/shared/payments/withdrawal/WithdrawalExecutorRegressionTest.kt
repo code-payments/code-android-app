@@ -1089,18 +1089,18 @@ class WithdrawalExecutorRegressionTest {
     }
 
     @Test
-    fun `a newer rate that keeps the amount signs its own proof, for the same debit`() = runTest {
+    fun `a rate that moves once the send is written takes it back and sends nothing`() = runTest {
         transport.verifiedRate = cad(1.40)
         transport.serverDollars = 10_000_000
         val authorization = review(7_000_000)
         var writes = 0
         store.after = { if (it.withdrawal != null && writes++ == 0) transport.verifiedRate = cad(1.401) }
 
-        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
 
-        // Written, taken back, and written again under new ids. Only the second went out.
-        assertTrue(writes > 1)
-        assertEquals(authorization.grossUsdMicros, transport.withdrawals.single().grossUsdMicros)
+        assertEquals(WithdrawalFailure.StaleRate to WithdrawalScreen.StaleRate, failed.failure to failed.screen)
+        assertEquals(1, writes)
+        assertEquals(emptyList(), transport.withdrawals)
     }
 
     private fun WithdrawalAuthorization.withoutPoolFees() = copy(sells = sells.map { it.copy(sellFeeBps = null) })

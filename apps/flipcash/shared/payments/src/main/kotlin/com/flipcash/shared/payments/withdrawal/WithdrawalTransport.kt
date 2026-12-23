@@ -113,7 +113,7 @@ sealed interface ApprovedDebit {
  * @property after the sales the review still has to run after this one. They are priced again with it, so a
  *   later sale that no longer holds stops this one too.
  * @property reviewedFeesUsdMicros the conversion fee the review showed, over every sale.
- * @property chargedFeesUsdMicros what the sales that already ran were signed at in fees.
+ * @property chargedFeesUsdMicros the most the sales that already ran may have been charged in fees.
  */
 data class ApprovedSell(
     val sell: AuthorizedSell,
@@ -133,14 +133,13 @@ data class ApprovedSell(
     fun mismatch(prices: Map<Mint, PricedSell>): WithdrawalError? {
         val sales = listOf(sell) + after
         for (sale in sales) sale.mismatch(prices.getValue(sale.from))?.let { return it }
+        val exceeded = WithdrawalError.SellExceedsReview(from, ReviewFigure.ConversionFee)
         val fees = sales.fold(chargedFeesUsdMicros) { sum, sale ->
-            Math.addExact(sum, prices.getValue(sale.from).feeUsdMicros)
+            val fee = prices.getValue(sale.from).feeUsdMicros
+            if (fee > Long.MAX_VALUE - sum) return exceeded
+            sum + fee
         }
-        return if (rises(reviewedFeesUsdMicros, fees)) {
-            WithdrawalError.SellExceedsReview(from, ReviewFigure.ConversionFee)
-        } else {
-            null
-        }
+        return if (rises(reviewedFeesUsdMicros, fees)) exceeded else null
     }
 
     private fun AuthorizedSell.mismatch(priced: PricedSell): WithdrawalError? {
@@ -161,6 +160,7 @@ data class ApprovedSell(
         val reviewedFee = feeUsdMicros ?: return changed
         if (sellFeeBps == null || priced.quarks != quarks) return changed
         if (priced.market.feeBps > sellFeeBps || priced.netUsdMicros < proceedsUsdMicros) return changed
+        if (priced.feeUsdMicros < 0) return changed
         if (rises(reviewedSold, priced.soldUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.Sold)
         if (rises(reviewedFee, priced.feeUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.SellFee)
 
@@ -181,7 +181,7 @@ data class ApprovedSell(
     companion object {
         /**
          * The approval for the first of [sells], the whole review's in order, that hasn't run yet. [charged] is
-         * the fee each one before it was signed at. Null when they have all run.
+         * the most each one before it may have been charged in fees. Null when they have all run.
          */
         fun next(
             sells: List<AuthorizedSell>,
@@ -330,7 +330,8 @@ interface WithdrawalTransport {
 
     /**
      * Pays [debit] into a swap the server holds CREATED, under the funding id it recorded. Never starts a
-     * swap. An intent the server already has counts as funded. [willSign] is asked only for a sell.
+     * swap. An intent the server already has counts as funded, though maybe at the price of an earlier try.
+     * [willSign] is asked only for a sell.
      */
     suspend fun fund(
         owner: AccountCluster,

@@ -1,6 +1,5 @@
 package com.flipcash.shared.payments.withdrawal
 
-import com.flipcash.app.tokens.Rational
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -31,9 +30,13 @@ data class AuthorizedSell(
     val sellFeeBps: Int? = null,
     val soldUsdMicros: Long? = null,
 ) {
-    /** The fee the review showed for this sale; null when the record doesn't say. */
-    internal val feeUsdMicros: Long? get() = soldUsdMicros?.let { it - proceedsUsdMicros }
+    /** The fee the review showed for this sale; null when the record doesn't say, or can't be right. */
+    internal val feeUsdMicros: Long? get() = saleFee(soldUsdMicros, proceedsUsdMicros)
 }
+
+/** What a sale takes in fees. Null when that isn't recorded, or when no sale could have both figures. */
+private fun saleFee(soldUsdMicros: Long?, proceedsUsdMicros: Long): Long? =
+    soldUsdMicros?.takeIf { proceedsUsdMicros in 0..it }?.minus(proceedsUsdMicros)
 
 /**
  * The money one review authorises, all of it in the units that are signed. A submit sells exactly
@@ -65,18 +68,9 @@ data class WithdrawalAuthorization(
     /** [netUsdMicros] as the card and receipt show it. Q45 compares this figure. */
     val netUsdcCents: Long get() = WithdrawalUsdc.centsOfUsd(netUsdMicros)
 
-    /**
-     * The send at [rate]. At the reviewed rate it shows the amount that was entered. At another one, which only a
-     * withdrawal from Dollars alone can reach, the same debit shows as what it is worth there.
-     */
-    internal fun send(rate: Rate): ApprovedSend? {
-        val amount = if (rate.fx == fx) {
-            amountMicros
-        } else {
-            WithdrawalPricing.displayMicros(grossUsdMicros, Rational.fromRate(rate.fx) ?: return null)
-        }
-        return ApprovedSend(grossUsdMicros, amount, feeUsdMicros, rate)
-    }
+    /** The send, for the amount entered. Null when [rate] isn't the reviewed one, which only a new review can change. */
+    internal fun send(rate: Rate): ApprovedSend? =
+        if (rate.fx == fx) ApprovedSend(grossUsdMicros, amountMicros, feeUsdMicros, rate) else null
 
     /** The amount the shipped `Withdrawal` event reports. */
     internal fun analyticsAmount(): LocalFiat = LocalFiat(
@@ -109,8 +103,9 @@ enum class WithdrawalSellState {
 }
 
 /**
- * A sell of [AuthorizedSell.quarks] under ids chosen before the call. It was last priced at [soldUsdMicros],
- * delivering [proceedsUsdMicros]; [soldUsdMicros] is null on a record written before it was kept. [heldQuarks] of [from] and
+ * A sell of [AuthorizedSell.quarks] under ids chosen before the call. It was priced at [soldUsdMicros],
+ * delivering [proceedsUsdMicros]. When it may have been signed at more than one price, these are the ones with
+ * the highest fee. [soldUsdMicros] is null on a record written before it was kept. [heldQuarks] of [from] and
  * [dollarsUsdMicros] are the balances just before it. They are a record only: how far a balance has moved
  * since says nothing about this sale.
  */
@@ -125,8 +120,8 @@ data class WithdrawalSellRecord(
     val state: WithdrawalSellState = WithdrawalSellState.Dispatched,
     val soldUsdMicros: Long? = null,
 ) {
-    /** The conversion fee it was last signed at; null when the record doesn't say. */
-    internal val feeUsdMicros: Long? get() = soldUsdMicros?.let { it - proceedsUsdMicros }
+    /** The highest conversion fee it may have been charged; null when the record doesn't say, or can't be right. */
+    internal val feeUsdMicros: Long? get() = saleFee(soldUsdMicros, proceedsUsdMicros)
 }
 
 /** The Dollars to USDC withdrawal, under ids chosen before the call. What it signs is the authorization. */

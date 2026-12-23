@@ -442,11 +442,12 @@ class WithdrawalPricingApprovalTest {
     /**
      * The same refreshes found when a first swap the server holds CREATED is resumed: it is paid for at the worth
      * it has then, or not at all, and not at all either when a later sale can't run as approved. The record keeps
-     * the quantities and says what was paid for.
+     * the quantities. The first try may have been paid, so of the two prices it says the one with the higher fee.
      */
     @Test
     fun `every approval holds as its first sale, left created, is paid for`() = runTest(timeout = 2.minutes) {
         val decisions = mutableMapOf<String, Int>()
+        val keptEarlier = mutableListOf<String>()
         for (case in PricingVectors.fixture.getJSONArray("pricing_approvals").objects()) {
             val expected = case.getJSONObject("expected")
             val sources = expected.getJSONArray("sources").objects()
@@ -480,8 +481,16 @@ class WithdrawalPricingApprovalTest {
                 val native = BigDecimal(source.getString("signed_sale_native")).movePointRight(6)
                 assertEquals(native.setScale(0, RoundingMode.HALF_UP).toLong(), paid.nativeAmount.quarks, "$name signs")
                 val last = kept.last()
-                assertEquals(source.getLong("approved_now_sold_usdf_quarks"), last.soldUsdMicros, "$name kept worth")
-                assertEquals(source.getLong("approved_now_delivers_usdf_quarks"), last.proceedsUsdMicros, "$name kept proceeds")
+                val sold = source.getLong("approved_now_sold_usdf_quarks")
+                val delivers = source.getLong("approved_now_delivers_usdf_quarks")
+                val earlier = created.sells.first()
+                val price = if (earlier.soldUsdMicros!! - earlier.proceedsUsdMicros > sold - delivers) {
+                    keptEarlier += name
+                    earlier.soldUsdMicros to earlier.proceedsUsdMicros
+                } else {
+                    sold to delivers
+                }
+                assertEquals(price, last.soldUsdMicros to last.proceedsUsdMicros, "$name kept price")
                 assertEquals(authorization.sells.first().quarks, last.quarks, "$name kept quantity")
             } else {
                 assertIs<WithdrawalOutcome.Pending>(outcome, name)
@@ -501,6 +510,7 @@ class WithdrawalPricingApprovalTest {
             ),
             decisions,
         )
+        assertTrue("approve-pool-fee-lower" in keptEarlier, "$keptEarlier")
     }
 
     /** The approval carries the card's figures whatever has happened since, or isn't given at all. */

@@ -172,8 +172,8 @@ sealed class WithdrawalError(message: String) : Exception(message) {
     class SellMisstated(val from: Mint, val checkedUnits: Long, val signedUnits: Long) :
         WithdrawalError("sell would be signed as $signedUnits minor units, checked at $checkedUnits")
 
-    /** A finished sell has no record of the fee it was signed at, so the fees left can't be checked. */
-    class SellFeeUnknown(val from: Mint) : WithdrawalError("no record of what a finished sell was charged")
+    /** The record of a sell that went out doesn't say what fee it was signed at, so the fees left can't be checked. */
+    class SellFeeUnknown(val from: Mint) : WithdrawalError("no usable record of what a sell was charged")
 
     /** A sell's fee is higher than the one reviewed, or it delivers less than reviewed. */
     class SellChanged(
@@ -221,9 +221,10 @@ sealed class WithdrawalError(message: String) : Exception(message) {
  *
  * It signs a [WithdrawalAuthorization] and nothing else. Before every sell, and again before the send,
  * it re-reads the rate, fee and balances and prices every sell still to run at its exact quantity. If
- * the authorised quantities no longer cover the authorised debit it stops there: it never resizes, skips
- * or adds a leg (Q1). The transport checks those terms once more as each request goes out, and one that no
- * longer holds is taken back and checked from the start.
+ * the rate isn't the reviewed one, or the authorised quantities no longer cover the authorised debit, it
+ * stops there: it never resizes, skips or adds a leg (Q1), and only a new review can take a new rate. The
+ * transport checks those terms once more as each request goes out, and one that no longer holds is taken
+ * back and checked from the start.
  *
  * A sell's Dollars count only once they are proven to be in the balance ([prove]). How far a balance moved
  * is never proof: a deposit of the same amount looks the same. The proof holds only on a server that
@@ -557,7 +558,7 @@ class WithdrawalExecutor @Inject constructor(
             return Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.NotKept())
         }
         stoppedBeforeDispatch(attempt, dispatched)?.let { return it }
-        val signed = SignedSale(dispatched)
+        val signed = SignedSale(dispatched, mayBePaid = false)
         val error = transport.sell(owner, sell.approved, record.swapId, record.fundingIntentId, signed::keep)
             .exceptionOrNull()
             ?: return afterSell(await(signed.attempt, owner))
@@ -575,7 +576,7 @@ class WithdrawalExecutor @Inject constructor(
         }
         val terms = attempt.authorization
         val send = terms.send(ready.rate)
-            ?: return Step.End(attempt, WithdrawalFailure.StaleRate, WithdrawalError.NoRate())
+            ?: return Step.End(attempt, WithdrawalFailure.StaleRate, WithdrawalError.ReviewOutdated("rate"))
         // Priced again as it goes out. This one is so an amount that can't be signed never gets a record.
         transport.priceWithdrawal(send)
             .onFailure { return Step.End(attempt, classifyPricing(it), it) }
@@ -608,17 +609,25 @@ class WithdrawalExecutor @Inject constructor(
     /**
      * [attempt], as stored, while its last sell goes out. The price can move after that was written, and later
      * sells are held to what this one is really charged, so [keep] writes down the price about to be signed.
+     *
+     * With [mayBePaid] an earlier funding under the same ids may have gone through at the price on record, and
+     * nothing the server says about this one tells which was charged. So the one with the higher fee is kept.
      */
-    private inner class SignedSale(attempt: WithdrawalAttempt) {
+    private inner class SignedSale(attempt: WithdrawalAttempt, private val mayBePaid: Boolean) {
         var attempt: WithdrawalAttempt = attempt
             private set
 
-        /** Whether the record, still the one this swipe wrote and under the same ids, now has [priced]. */
+        /** Whether the record, still the one this swipe wrote and under the same ids, now covers [priced]. */
         suspend fun keep(priced: PricedSell): Boolean {
-            val signed = attempt.copy(
-                sells = attempt.sells.dropLast(1) + attempt.sells.last()
-                    .copy(proceedsUsdMicros = priced.netUsdMicros, soldUsdMicros = priced.soldUsdMicros),
-            )
+            val sale = attempt.sells.last()
+            val signed = if (mayBePaid && (sale.feeUsdMicros ?: return false) > priced.feeUsdMicros) {
+                attempt
+            } else {
+                attempt.copy(
+                    sells = attempt.sells.dropLast(1) +
+                        sale.copy(proceedsUsdMicros = priced.netUsdMicros, soldUsdMicros = priced.soldUsdMicros),
+                )
+            }
             return recorded(attempt, signed).also { if (it) attempt = signed }
         }
     }
@@ -814,7 +823,7 @@ class WithdrawalExecutor @Inject constructor(
         val terms = attempt.authorization
         val debit = when (attempt.withdrawal) {
             null -> checkNotNull(ready.sell).approved
-            else -> terms.send(ready.rate) ?: return unresolved(WithdrawalError.NoRate())
+            else -> terms.send(ready.rate) ?: return unresolved(WithdrawalError.ReviewOutdated("rate"))
         }
         // It may have moved on during the checks; only a swap that is still CREATED is paid for.
         val again = when (val found = lookup(attempt, owner)) {
@@ -826,10 +835,10 @@ class WithdrawalExecutor @Inject constructor(
         if (again.state != SwapState.CREATED) return await(attempt, owner)
         currentCoroutineContext().ensureActive()
         if (transport.activeAccount() != terms.account) return unresolved(WithdrawalError.AccountChanged())
-        val signed = SignedSale(attempt)
+        val signed = SignedSale(attempt, mayBePaid = true)
         val error = transport.fund(owner, debit, attempt.current().fundingIntentId, signed::keep).exceptionOrNull()
         if (error is WithdrawalTransportError && signed.attempt != attempt) {
-            // Nothing was paid, so the record goes back to what it was.
+            // Nothing was signed at this price, so the record goes back to what it was, which has any before it.
             if (!recorded(signed.attempt, attempt)) return Landing(signed.attempt, null, WithdrawalError.NotKept())
         }
         currentCoroutineContext().ensureActive()
@@ -885,16 +894,27 @@ class WithdrawalExecutor @Inject constructor(
         data class Hold(val cause: WithdrawalError) : Check
     }
 
+    /**
+     * The first sell sent whose record can't say what it was charged, or puts it at more than can be added up.
+     * The review's fee is a guess at that and today's price another, so neither stands in for it.
+     */
+    private fun WithdrawalAttempt.sellWithoutFee(): WithdrawalSellRecord? {
+        var left = Long.MAX_VALUE - authorization.sells.sumOf { it.feeUsdMicros ?: 0L }
+        return sells.firstOrNull { sell ->
+            val fee = sell.feeUsdMicros
+            if (fee == null || fee > left) return@firstOrNull true
+            left -= fee
+            false
+        }
+    }
+
     /** Re-reads everything [attempt] relies on and prices what it has left to do. Changes nothing. */
     private suspend fun check(attempt: WithdrawalAttempt, owner: AccountCluster): Check {
         val terms = attempt.authorization
         val done = attempt.completedSells
         val remaining = terms.sells.drop(done)
-        // The review's fee is a guess at what a finished sell was charged, not a record of it.
-        val charged = if (remaining.isEmpty()) {
-            emptyList()
-        } else {
-            attempt.sells.take(done).map { it.feeUsdMicros ?: return Check.Hold(WithdrawalError.SellFeeUnknown(it.from)) }
+        if (remaining.isNotEmpty()) {
+            attempt.sellWithoutFee()?.let { return Check.Hold(WithdrawalError.SellFeeUnknown(it.from)) }
         }
         val pending = transport.pendingSwaps(owner).getOrElse { return Check.Stop(WithdrawalFailure.PreSend, it) }
         if (pending.any { it.withdrawalTo == terms.destinationOwner && it.id != attempt.withdrawal?.swapId }) {
@@ -941,8 +961,8 @@ class WithdrawalExecutor @Inject constructor(
             return Check.Stop(WithdrawalFailure.StaleRate, WithdrawalError.QuoteDropped(terms.netUsdcCents, cents))
         }
 
-        // The review's figures were at its own rate, so a sale at any other can't be held to them.
-        if (remaining.isNotEmpty() && rate.fx != terms.fx) {
+        // The amount typed and every figure on the review are at its own rate, so at any other nothing goes out.
+        if (rate.fx != terms.fx) {
             return Check.Stop(WithdrawalFailure.StaleRate, WithdrawalError.ReviewOutdated("rate"))
         }
         remaining.forEach { sell ->
@@ -955,7 +975,12 @@ class WithdrawalExecutor @Inject constructor(
         val prices = transport.priceSells(remaining.associate { it.from to it.quarks }, rate)
             .mapValues { (_, price) -> price.getOrElse { return Check.Stop(classifyPricing(it), it) } }
         // Dollars that turned up since don't make up for a row that changed: the card showed this one.
-        val approved = if (remaining.isEmpty()) null else ApprovedSell.next(terms.sells, charged, rate, fee)
+        val approved = if (remaining.isEmpty()) {
+            null
+        } else {
+            val charged = attempt.sells.take(done).map { checkNotNull(it.feeUsdMicros) }
+            ApprovedSell.next(terms.sells, charged, rate, fee)
+        }
         approved?.mismatch(prices)?.let { return Check.Stop(classifyPricing(it), it) }
         val sell = approved?.let { CheckedSell(it, prices.getValue(it.from), holdings.heldQuarks(it.from)) }
         val dollars = holdings.dollarsUsdMicros
