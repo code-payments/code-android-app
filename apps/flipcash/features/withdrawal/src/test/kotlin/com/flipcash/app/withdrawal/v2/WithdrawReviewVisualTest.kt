@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import com.flipcash.app.theme.FlipcashTheme
@@ -220,6 +222,24 @@ class WithdrawReviewVisualTest {
         val edge = card[0, card.height / 2]
         assertNotEquals(interior, edge, "the card has an outline")
         assertTrue(edge.red > interior.red, "the outline is lighter than the fill")
+    }
+
+    // The two rows of a mixed card that open something. Their visual row is 44dp; the touch bounds the
+    // semantics report are read apart from it, so a row drawn tall but clicked short would fail here. mdpi, so a
+    // dp is a pixel.
+    @Test
+    fun theMixedCardRowsAreAtLeast44dpToTouch() {
+        show(readyState())
+
+        for (label in listOf("Withdrawal amount", "Conversion fees")) {
+            val node = rule.onNode(hasClickAction() and hasText(label, substring = true)).fetchSemanticsNode()
+            val drawn = node.boundsInRoot
+            val touch = node.touchBoundsInRoot
+            assertTrue(drawn.height >= 44f, "$label row is drawn ${drawn.height}dp tall")
+            assertTrue(touch.height >= 44f, "$label row's touch bounds are ${touch.height}dp tall")
+            assertTrue(touch.width >= 44f, "$label row's touch bounds are ${touch.width}dp wide")
+            println("touch-target $label drawn=${drawn.width}x${drawn.height} touch=${touch.width}x${touch.height}")
+        }
     }
 
     private companion object {

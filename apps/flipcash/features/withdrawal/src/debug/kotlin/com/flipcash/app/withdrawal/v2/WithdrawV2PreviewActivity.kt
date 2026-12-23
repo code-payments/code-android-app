@@ -249,13 +249,13 @@ internal object ReviewFixtures {
     /** Every row of the 54-currency wallet withdrawn at the ceiling. */
     fun manyRows(): List<BreakdownRow> {
         val inputs = manyInputs()
-        return WithdrawBreakdown.rows(inputs.plan(inputs.ceilingMicros()).legs, ::name)
+        return WithdrawBreakdown.rows(inputs.shownLegs(inputs.plan(inputs.ceilingMicros())), ::name)
     }
 
     /** A little under the ceiling, so the last row is a partial one: "used of balance" beside a long name. */
     fun longRows(): List<BreakdownRow> {
         val inputs = manyInputs(long = true)
-        return WithdrawBreakdown.rows(inputs.plan(inputs.ceilingMicros() - 1_230_000L).legs, ::name)
+        return WithdrawBreakdown.rows(inputs.shownLegs(inputs.plan(inputs.ceilingMicros() - 1_230_000L)), ::name)
     }
 
     /**
@@ -825,10 +825,10 @@ private fun BreakdownFixture(fixture: WithdrawV2Fixture, onBack: () -> Unit) {
         when (fixture) {
             WithdrawV2Fixture.BreakdownLong -> ReviewFixtures.longRows()
             WithdrawV2Fixture.BreakdownMany -> ReviewFixtures.manyRows()
-            else -> WithdrawBreakdown.rows(
-                ReviewFixtures.inputs().plan(fixture.amountMicros).legs,
-                ReviewFixtures::name,
-            )
+            else -> {
+                val inputs = ReviewFixtures.inputs()
+                WithdrawBreakdown.rows(inputs.shownLegs(inputs.plan(fixture.amountMicros)), ReviewFixtures::name)
+            }
         }
     }
     val bottom = WithdrawV2Fixtures.bottomInsetDp
