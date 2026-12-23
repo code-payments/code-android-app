@@ -50,6 +50,7 @@ internal class ScriptedServer(
     private val armed: ScriptedArming.Armed,
     manualLaunch: Boolean = false,
     private val pingMillis: Long = 5_000,
+    private val onShutdown: () -> Unit = {},
     private val onViolation: (String) -> Unit,
 ) {
     private val name = "scripted-${UUID.randomUUID()}"
@@ -80,6 +81,8 @@ internal class ScriptedServer(
     /** A channel to this server. The caller installs the same interceptors the real channels use. */
     fun channelBuilder(): InProcessChannelBuilder = InProcessChannelBuilder.forName(name)
 
+    val isRunning: Boolean get() = !server.isShutdown
+
     /** How many price streams are open, and how many pings are waiting to be sent on them. */
     internal val openLiveStreams: Pair<Int, Int>
         get() = armed.responder.withState { liveStreams.size to (pings?.queue?.size ?: 0) }
@@ -89,6 +92,7 @@ internal class ScriptedServer(
         pings?.shutdownNow()
         loginTimer?.shutdownNow()
         executor.shutdownNow()
+        onShutdown()
     }
 
     private inner class Registry : HandlerRegistry() {

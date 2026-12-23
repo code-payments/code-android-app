@@ -6,11 +6,11 @@ import android.util.Log
 import com.flipcash.app.auth.internal.accounts.AccountStore
 import com.flipcash.app.auth.internal.accounts.AccountStoreOverride
 import com.flipcash.app.auth.internal.accounts.processMemoryAccountStore
-import com.flipcash.app.e2e.payment.PaymentLedger
 import com.flipcash.app.e2e.payment.releasePayment
 import com.getcode.opencode.inject.ChannelKind
 import com.getcode.opencode.inject.ManagedChannelOverride
-import com.getcode.opencode.utils.network.defaultClientInterceptors
+import com.getcode.utils.network.NetworkConnectivityListener
+import com.getcode.utils.network.NetworkObserverOverride
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -32,10 +32,8 @@ import javax.inject.Singleton
 object ScriptedMode {
     private const val TAG = "ScriptedMode"
 
-    private val process = ScriptedProcessState()
+    internal val process = ScriptedProcessState()
     private val arming: ScriptedArming? get() = process.arming
-    private var server: ScriptedServer? = null
-    private var manualLaunch = false
 
     /** Where the call log is copied when the app is about to stop, set by the runner. */
     @Volatile
@@ -94,7 +92,7 @@ object ScriptedMode {
     @Synchronized
     fun prepareRestart(context: Context) {
         val armed = arming?.armed ?: throw ScriptedViolation("not armed")
-        if (armed.isRecording || manualLaunch) throw ScriptedViolation("only a strict run restarts")
+        if (armed.isRecording || process.manualLaunch) throw ScriptedViolation("only a strict run restarts")
         val snapshot = armed.responder.withState {
             val ledger = withdrawal ?: throw ScriptedViolation("${armed.scenario.id} is not a withdrawal")
             ledger.sealForRestart(owner)
@@ -116,7 +114,7 @@ object ScriptedMode {
     internal fun prepareSession(context: Context) {
         prepareSession(context.dataDir, isArmed, isResumed) { spec ->
             arm(context, spec)
-            manualLaunch = true
+            process.noteManualLaunch()
         }
     }
 
@@ -124,7 +122,7 @@ object ScriptedMode {
     fun releasePayment() = checkNotNull(arming?.armed).responder.releasePayment()
 
     /** Moves a withdrawal to its scenario's `release` answers and sends new prices to the app. */
-    fun releaseWithdrawal() = checkNotNull(server) { "nothing is served yet" }.releaseWithdrawal()
+    fun releaseWithdrawal() = checkNotNull(process.server) { "nothing is served yet" }.releaseWithdrawal()
 
     /** Dispatches the user's retry [click] through [dispatch], opening the responder's gate inside it. */
     fun retryTap(dispatch: (() -> Unit) -> Unit, click: () -> Boolean) {
@@ -140,23 +138,7 @@ object ScriptedMode {
     internal fun noteRealChannel() = process.noteRealChannel()
 
     @Synchronized
-    internal fun channel(features: Provider<Set<ScriptedFeature>>): ManagedChannel? {
-        val armed = arming?.armed ?: return null
-        val running = server ?: run {
-            try {
-                val responder = armed.resolve(features.get())
-                if (manualLaunch) responder.withState {
-                    (featureState as? PaymentLedger)?.let { it.releaseAfterMs = it.payingDwellMs }
-                }
-            } catch (_: Exception) {
-                // Never return null here. That would select a real channel.
-                stop("scripted feature registration failed")
-                error("scripted process did not terminate")
-            }
-            ScriptedServer(armed, manualLaunch) { reason -> stop(reason) }.also { server = it }
-        }
-        return running.channelBuilder().intercept(defaultClientInterceptors()).build()
-    }
+    internal fun channel(features: Provider<Set<ScriptedFeature>>): ManagedChannel? = process.channel(features, ::stop)
 
     /** Copies the call log to the harness's output directory, if one was given. */
     fun exportLog() {
@@ -227,6 +209,11 @@ internal object ScriptedAccountStoreOverride : AccountStoreOverride {
         if (ScriptedMode.isArmed) processMemoryAccountStore() else null
 }
 
+/** The debug [NetworkObserverOverride]: see [ScriptedNetworkObserver]. Unarmed, it changes nothing. */
+internal class ScriptedNetworkObserverOverride(private val process: ScriptedProcessState) : NetworkObserverOverride {
+    override fun observer(real: NetworkConnectivityListener) = process.networkObserver(real)
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 internal object ScriptedModeModule {
@@ -239,6 +226,11 @@ internal object ScriptedModeModule {
     @Provides
     @Singleton
     fun provideAccountStoreOverride(): AccountStoreOverride = ScriptedAccountStoreOverride
+
+    @Provides
+    @Singleton
+    fun provideNetworkObserverOverride(): NetworkObserverOverride =
+        ScriptedNetworkObserverOverride(ScriptedMode.process)
 }
 
 @Module
