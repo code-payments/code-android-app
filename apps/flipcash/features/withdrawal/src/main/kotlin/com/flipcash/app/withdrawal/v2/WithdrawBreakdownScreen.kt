@@ -1,0 +1,96 @@
+package com.flipcash.app.withdrawal.v2
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.flipcash.features.withdrawal.R as WithdrawalR
+import com.getcode.theme.CodeTheme
+import com.getcode.ui.components.AppBarWithTitle
+import com.getcode.ui.theme.CodeScaffold
+
+/**
+ * 3.7, "Withdrawal Amount": what the withdrawal uses of each balance, Dollars first and then from the
+ * smallest balance to the largest, fee included. Only the last row can be partial and it reads "$1.10 of
+ * $4.50". Stateless; every row is in a lazy list so a long wallet scrolls to its last row.
+ */
+@Composable
+internal fun WithdrawBreakdownContent(
+    rows: List<BreakdownRow>,
+    currencyCode: String,
+    onBack: () -> Unit,
+) {
+    CodeScaffold(
+        topBar = {
+            AppBarWithTitle(
+                title = stringResource(WithdrawalR.string.withdrawV2_breakdown_title),
+                titleAlignment = Alignment.CenterHorizontally,
+                onBackIconClicked = onBack,
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                horizontal = CodeTheme.dimens.inset,
+                vertical = CodeTheme.dimens.grid.x2,
+            ),
+            verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
+        ) {
+            item(key = "lead") {
+                Text(
+                    modifier = Modifier.padding(bottom = CodeTheme.dimens.grid.x2),
+                    text = stringResource(WithdrawalR.string.withdrawV2_breakdown_lead),
+                    style = CodeTheme.typography.textMedium,
+                    color = CodeTheme.colors.textSecondary,
+                )
+            }
+            items(rows, key = { it.source }) { row -> BreakdownRowItem(row, currencyCode) }
+        }
+    }
+}
+
+@Composable
+private fun BreakdownRowItem(row: BreakdownRow, currencyCode: String) {
+    val used = WithdrawReviewCopy.money(row.usedMicros, currencyCode)
+    val value = if (row.partial) {
+        stringResource(
+            WithdrawalR.string.withdrawV2_breakdown_partial,
+            used,
+            WithdrawReviewCopy.money(row.balanceMicros, currencyCode),
+        )
+    } else {
+        used
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            modifier = Modifier.weight(1f).padding(end = CodeTheme.dimens.grid.x2),
+            text = row.name,
+            style = CodeTheme.typography.textMedium,
+            color = CodeTheme.colors.textMain,
+        )
+        Text(
+            text = value,
+            style = CodeTheme.typography.textMedium,
+            color = CodeTheme.colors.textMain,
+        )
+    }
+}

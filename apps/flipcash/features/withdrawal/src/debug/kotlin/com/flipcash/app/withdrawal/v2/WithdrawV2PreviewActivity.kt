@@ -27,12 +27,14 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -45,9 +47,13 @@ import com.flipcash.shared.amountentry.AmountEntryController
 import com.flipcash.shared.amountentry.AmountEntryDelegate
 import com.flipcash.shared.amountentry.AmountEntryHint
 import com.flipcash.shared.amountentry.AmountEntryLabel
+import com.flipcash.shared.payments.withdrawal.WithdrawalBalance
+import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
+import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.model.financial.Currency
+import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.transactions.WithdrawalAvailability
 import com.getcode.solana.keys.PublicKey
 import com.getcode.theme.CodeTheme
@@ -55,12 +61,16 @@ import com.getcode.theme.DesignSystem
 import com.getcode.ui.components.bars.BottomBarContainer
 import com.getcode.ui.components.bars.rememberBarManager
 import com.getcode.ui.components.text.NumberInputHelper
+import com.getcode.util.resources.AndroidSettingsHelper
+import com.getcode.util.resources.LocalSystemSettings
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.io.IOException
 import kotlin.math.roundToLong
 
@@ -91,6 +101,74 @@ internal object WithdrawV2Fixtures {
     const val CHECK_MS = 1_500L
 }
 
+/** What the review fixtures stand in for the funding stream with. */
+internal object ReviewFixtures {
+    const val DOLLARS_ONLY_MICROS = 3_000_000L
+    const val MIXED_MICROS = 10_000_000L
+
+    /** Held long enough that a screenshot finds the pill still up. */
+    const val HOLD_MS = 3_600_000L
+
+    /** The flat fee at rest: 10.00 withdrawn receives 9.73, the callout's example. */
+    const val FEE_REST = 270_000L
+    const val FEE_RISE = 200_000L
+    const val FEE_DIP = 350_000L
+    const val FEE_DROP = 500_000L
+
+    const val TOKEN_A = "fixture-coin-a"
+    const val TOKEN_B = "fixture-coin-b"
+    const val TOKEN_C = "fixture-coin-c"
+
+    fun name(id: String): String = when {
+        id == WithdrawalFunding.DOLLARS_ID -> "Dollars"
+        id == TOKEN_A -> "Fixture Coin A"
+        id == TOKEN_B -> "Fixture Coin B"
+        id == TOKEN_C -> "Fixture Coin C"
+        id.startsWith("tok-") -> "Fixture Coin ${id.removePrefix("tok-")}"
+        else -> id
+    }
+
+    /** Dollars 4.00 and three other balances: 10.00 is mixed, 3.00 is Dollars-only. */
+    fun inputs(flat: Long = FEE_REST) = WithdrawalFundingInputs(
+        currency = CurrencyCode.USD,
+        minorDigits = 2,
+        flatFeeMicros = flat,
+        balances = listOf(
+            WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 4_000_000, null),
+            WithdrawalBalance(TOKEN_C, 20_000_000, null),
+            WithdrawalBalance(TOKEN_A, 3_000_000, null),
+            WithdrawalBalance(TOKEN_B, 4_500_000, null),
+        ),
+    )
+
+    /** Dollars 1.00 and 54 balances: the breakdown at the ceiling lists all 55 and scrolls. */
+    fun manyInputs() = WithdrawalFundingInputs(
+        currency = CurrencyCode.USD,
+        minorDigits = 2,
+        flatFeeMicros = FEE_REST,
+        balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 1_000_000, null)) +
+            (1..54).map { WithdrawalBalance("tok-%02d".format(it), 2_000_000L + it * 10_000L, null) },
+    )
+}
+
+/** What a review fixture does after it opens. */
+internal enum class ReviewScript {
+    /** Nothing: the review at rest. */
+    Rest,
+
+    /** The funding changes once and the quote stays refreshing: 3.5. */
+    Refreshing,
+
+    /** The funding rises once and "Updated" stays up: 3.5b. */
+    Updated,
+
+    /** The funding drops once: 3.5c. */
+    Dropped,
+
+    /** Taps on the screen change the funding and everything runs at its real pace. */
+    Live,
+}
+
 /**
  * One row of the picker. [label] is what the picker shows and a device check taps; [key] is the
  * optional `state` intent extra that opens the row directly.
@@ -105,6 +183,7 @@ internal enum class WithdrawV2Fixture(
     /** Whether the address step starts with [clip] pasted. */
     val pasted: Boolean = false,
     val amountMicros: Long = WithdrawV2Fixtures.AMOUNT_MICROS,
+    val script: ReviewScript? = null,
 ) {
     Amount("Fixture: amount", "amount"),
     AmountOver("Fixture: amount over ceiling", "amount-over", typed = "250"),
@@ -143,9 +222,49 @@ internal enum class WithdrawV2Fixture(
         pasted = true,
         amountMicros = 200_000L,
     ),
+    ReviewDollars(
+        "Fixture: review, Dollars only",
+        "review-dollars",
+        amountMicros = ReviewFixtures.DOLLARS_ONLY_MICROS,
+        script = ReviewScript.Rest,
+    ),
+    ReviewMixed(
+        "Fixture: review, mixed",
+        "review-mixed",
+        amountMicros = ReviewFixtures.MIXED_MICROS,
+        script = ReviewScript.Rest,
+    ),
+    ReviewRefreshing(
+        "Fixture: review, updating quote",
+        "review-refreshing",
+        amountMicros = ReviewFixtures.MIXED_MICROS,
+        script = ReviewScript.Refreshing,
+    ),
+    ReviewUpdated(
+        "Fixture: review, quote updated",
+        "review-updated",
+        amountMicros = ReviewFixtures.MIXED_MICROS,
+        script = ReviewScript.Updated,
+    ),
+    ReviewDropped(
+        "Fixture: review, receive amount changed",
+        "review-dropped",
+        amountMicros = ReviewFixtures.MIXED_MICROS,
+        script = ReviewScript.Dropped,
+    ),
+    ReviewLive(
+        "Fixture: review, live quote",
+        "review-live",
+        amountMicros = ReviewFixtures.MIXED_MICROS,
+        script = ReviewScript.Live,
+    ),
+    BreakdownMixed("Fixture: breakdown", "breakdown", amountMicros = ReviewFixtures.MIXED_MICROS),
+    BreakdownMany("Fixture: breakdown, 54 currencies", "breakdown-many"),
     ;
 
     val isAmount: Boolean get() = key.startsWith("amount")
+    val isReview: Boolean get() = script != null
+    val isBreakdown: Boolean get() = key.startsWith("breakdown")
 }
 
 /**
@@ -170,12 +289,15 @@ class WithdrawV2PreviewActivity : ComponentActivity() {
             WithdrawV2Fixture.entries.firstOrNull { it.key == key }
         }
         setContent {
-            DesignSystem {
-                Box(modifier = Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
-                    Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
-                        WithdrawV2FixtureHost(initial)
+            // The app provides the system settings in MainActivity; without them Reduce Motion reads as off.
+            CompositionLocalProvider(LocalSystemSettings provides AndroidSettingsHelper(this)) {
+                DesignSystem {
+                    Box(modifier = Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
+                        Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
+                            WithdrawV2FixtureHost(initial)
+                        }
+                        BottomBarContainer(rememberBarManager().barMessages)
                     }
-                    BottomBarContainer(rememberBarManager().barMessages)
                 }
             }
         }
@@ -185,7 +307,7 @@ class WithdrawV2PreviewActivity : ComponentActivity() {
 private sealed interface FixtureScreen {
     data object Picker : FixtureScreen
     data class Show(val fixture: WithdrawV2Fixture, val amountMicros: Long = fixture.amountMicros) : FixtureScreen
-    data class Review(val address: String, val amountMicros: Long) : FixtureScreen
+    data class Review(val address: String, val amountMicros: Long, val fixture: WithdrawV2Fixture) : FixtureScreen
 }
 
 @Composable
@@ -202,7 +324,16 @@ private fun WithdrawV2FixtureHost(initial: WithdrawV2Fixture?) {
     when (val current = screen) {
         FixtureScreen.Picker -> Picker(onPick = { screen = FixtureScreen.Show(it) })
 
-        is FixtureScreen.Show -> if (current.fixture.isAmount) {
+        is FixtureScreen.Show -> if (current.fixture.isReview) {
+            ReviewFixture(
+                fixture = current.fixture,
+                address = WithdrawV2Fixtures.VALID,
+                amountMicros = current.amountMicros,
+                onBack = toPicker,
+            )
+        } else if (current.fixture.isBreakdown) {
+            BreakdownFixture(current.fixture, onBack = toPicker)
+        } else if (current.fixture.isAmount) {
             AmountFixture(
                 fixture = current.fixture,
                 onBack = toPicker,
@@ -214,12 +345,18 @@ private fun WithdrawV2FixtureHost(initial: WithdrawV2Fixture?) {
                 amountMicros = current.amountMicros,
                 onBack = toPicker,
                 onChangeAmount = { screen = FixtureScreen.Show(WithdrawV2Fixture.Amount) },
-                onReview = { address -> screen = FixtureScreen.Review(address, current.amountMicros) },
+                onReview = { address ->
+                    screen = FixtureScreen.Review(address, current.amountMicros, WithdrawV2Fixture.ReviewMixed)
+                },
             )
         }
 
-        is FixtureScreen.Review -> FixtureNote(
-            "Fixture: review opens with ${current.address} and ${current.amountMicros} micros",
+        // Back from the review is the address step, with the address kept (3.1).
+        is FixtureScreen.Review -> ReviewFixture(
+            fixture = current.fixture,
+            address = current.address,
+            amountMicros = current.amountMicros,
+            onBack = { screen = FixtureScreen.Show(WithdrawV2Fixture.AddressValid, current.amountMicros) },
         )
     }
 }
@@ -327,6 +464,105 @@ private fun AddressFixture(
         onNoWallet = { showWalletTray(context.resources) },
         onBack = onBack,
     )
+}
+
+/**
+ * The review, the breakdown it opens and the conversion-fees tray, on [WithdrawReviewModel] with a funding
+ * stream this host drives. The swipe commits nowhere: D1 has no submit.
+ */
+@Composable
+private fun ReviewFixture(
+    fixture: WithdrawV2Fixture,
+    address: String,
+    amountMicros: Long,
+    onBack: () -> Unit,
+) {
+    val resources = LocalContext.current.resources
+    val scope = rememberCoroutineScope()
+    val script = fixture.script ?: ReviewScript.Rest
+    val feed = remember(fixture, amountMicros) { MutableSharedFlow<WithdrawalFundingInputs?>() }
+    val model = remember(fixture, amountMicros, address) {
+        WithdrawReviewModel(
+            scope = scope,
+            address = address,
+            amountMicros = amountMicros,
+            initial = ReviewFixtures.inputs(),
+            funding = feed,
+            refreshMillis = if (script == ReviewScript.Refreshing) {
+                ReviewFixtures.HOLD_MS
+            } else {
+                WithdrawReviewModel.DEFAULT_REFRESH_MILLIS
+            },
+            pillMillis = if (script == ReviewScript.Updated) {
+                ReviewFixtures.HOLD_MS
+            } else {
+                WithdrawReviewModel.UPDATED_PILL_MILLIS
+            },
+        )
+    }
+    val state by model.state.collectAsStateWithLifecycle()
+    var showBreakdown by remember(model) { mutableStateOf(false) }
+
+    LaunchedEffect(model) {
+        delay(400)
+        when (script) {
+            ReviewScript.Refreshing, ReviewScript.Updated -> feed.emit(ReviewFixtures.inputs(ReviewFixtures.FEE_RISE))
+            ReviewScript.Dropped -> feed.emit(ReviewFixtures.inputs(ReviewFixtures.FEE_DROP))
+            ReviewScript.Rest, ReviewScript.Live -> Unit
+        }
+    }
+
+    BackHandler(enabled = showBreakdown) { showBreakdown = false }
+    if (showBreakdown) {
+        WithdrawBreakdownContent(
+            rows = WithdrawBreakdown.rows(state.legs, ReviewFixtures::name),
+            currencyCode = state.currencyCode,
+            onBack = { showBreakdown = false },
+        )
+        return
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        WithdrawReviewContent(
+            state = state,
+            onConfirm = { generation -> model.onConfirm(generation) },
+            onAccept = model::onAccept,
+            onShowBreakdown = { showBreakdown = true },
+            onShowFeesInfo = { showConversionFeesTray(resources, state.conversionRateBps) },
+            onBack = onBack,
+        )
+        if (script == ReviewScript.Live) {
+            Column(modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 190.dp, start = 16.dp)) {
+                listOf(
+                    "Fixture: fee rises" to ReviewFixtures.FEE_RISE,
+                    "Fixture: fee dips" to ReviewFixtures.FEE_DIP,
+                    "Fixture: fee drops" to ReviewFixtures.FEE_DROP,
+                    "Fixture: fee resets" to ReviewFixtures.FEE_REST,
+                ).forEach { (label, fee) ->
+                    Text(
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clickable { scope.launch { feed.emit(ReviewFixtures.inputs(fee)) } }
+                            .wrapContentHeight(),
+                        text = label,
+                        style = CodeTheme.typography.caption,
+                        color = CodeTheme.colors.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 3.7 on its own: the mixed plan's rows, or all 55 rows at the ceiling. */
+@Composable
+private fun BreakdownFixture(fixture: WithdrawV2Fixture, onBack: () -> Unit) {
+    val rows = remember(fixture) {
+        val many = fixture == WithdrawV2Fixture.BreakdownMany
+        val inputs = if (many) ReviewFixtures.manyInputs() else ReviewFixtures.inputs()
+        val amount = if (many) inputs.ceilingMicros() else fixture.amountMicros
+        WithdrawBreakdown.rows(inputs.plan(amount).legs, ReviewFixtures::name)
+    }
+    WithdrawBreakdownContent(rows = rows, currencyCode = "USD", onBack = onBack)
 }
 
 /** Tray 2.9, as `WithdrawAddressViewModel.showNoWalletTray` raises it. */

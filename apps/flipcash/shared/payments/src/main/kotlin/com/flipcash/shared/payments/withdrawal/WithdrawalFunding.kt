@@ -28,17 +28,35 @@ data class WithdrawalFundingInputs(
 ) {
     val dollarsId: String get() = WithdrawalFunding.DOLLARS_ID
 
-    fun ceilingMicros(): Long = WithdrawalPlanner.ceilingMicros(minorDigits, dollarsId, balances)
+    /** The Dollars held now, 0 with none. */
+    val dollarsMicros: Long get() = balances.firstOrNull { it.id == dollarsId }?.fiatMicros ?: 0L
 
-    fun plan(amountMicros: Long): WithdrawalPlan =
-        WithdrawalPlanner.plan(amountMicros, minorDigits, flatFeeMicros, dollarsId, balances)
+    /**
+     * The most that can be entered: Dollars plus the other balances the apps can sell, less their
+     * sell fees. Balances the server would refuse to swap are left out ([WithdrawalExecutablePlanner]).
+     */
+    fun ceilingMicros(): Long = WithdrawalExecutablePlanner.ceilingMicros(minorDigits, dollarsId, balances)
+
+    /**
+     * What [amountMicros] comes to over the balances the apps can send. [refreshedDollarsMicros] is
+     * the Dollars read at preflight; before a send it is the balance held now.
+     */
+    fun plan(amountMicros: Long, refreshedDollarsMicros: Long = dollarsMicros): ExecutableWithdrawalPlan =
+        WithdrawalExecutablePlanner.plan(
+            amountMicros = amountMicros,
+            minorDigits = minorDigits,
+            flatFeeMicros = flatFeeMicros,
+            dollarsId = dollarsId,
+            balances = balances,
+            refreshedDollarsMicros = refreshedDollarsMicros,
+        )
 }
 
 /**
  * Turns the wallet and the `withdrawal_fee_amount` flag into [WithdrawalFundingInputs]. Balances are
  * valued exactly as the collection-funding planner values them (every held token, floored to the
- * micro), and they are not trimmed to the server's minimum transfer here: that decision is left to
- * [WithdrawalMinimumTransfer] pending review.
+ * micro). Trimming to what the server will swap happens in [WithdrawalFundingInputs.plan] and
+ * [WithdrawalFundingInputs.ceilingMicros] through [WithdrawalExecutablePlanner].
  */
 class WithdrawalFunding @Inject constructor(
     private val tokenCoordinator: TokenCoordinator,

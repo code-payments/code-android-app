@@ -4,9 +4,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flipcash.features.withdrawal.R
 import com.getcode.manager.BottomBarManager
@@ -184,13 +189,112 @@ class WithdrawV2FixtureTest {
     }
 
     @Test
-    fun nextOnAValidAddressHandsTheAddressOn() {
+    fun nextOnAValidAddressOpensTheReviewAndBackKeepsTheAddress() {
         open(WithdrawV2Fixture.AddressValid)
         awaitText(string(R.string.withdrawV2_address_valid))
 
         next.performClick()
 
-        awaitText("Fixture: review opens with ${WithdrawV2Fixtures.VALID} and ${WithdrawV2Fixtures.AMOUNT_MICROS} micros")
+        awaitText(string(R.string.withdrawV2_review_title))
+        rule.onNodeWithText(WithdrawV2Fixtures.VALID).assertIsDisplayed()
+
+        rule.onNodeWithTag("action_back").performClick()
+
+        awaitText(string(R.string.withdrawV2_address_title))
+        rule.onNodeWithText(WithdrawV2Fixtures.VALID).assertIsDisplayed()
+    }
+
+    @Test
+    fun aDollarsOnlyReviewHasNoChevronNoConversionFeesAndEveryLine() {
+        open(WithdrawV2Fixture.ReviewDollars)
+
+        awaitText(string(R.string.withdrawV2_review_title))
+        rule.onNodeWithText(string(R.string.withdrawV2_review_toAddress)).assertIsDisplayed()
+        rule.onNodeWithText(WithdrawV2Fixtures.VALID).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_amount)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_fee)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_receive)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_conversionFees)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_estimatedReceive)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_warning)).assertIsDisplayed()
+        // Not tappable: it stays where it is.
+        rule.onNodeWithText(string(R.string.withdrawV2_review_amount)).performClick()
+        rule.onNodeWithText(string(R.string.withdrawV2_breakdown_title)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_title)).assertIsDisplayed()
+    }
+
+    @Test
+    fun aMixedReviewOpensTheBreakdownFromTheAmountRowAndBackReturnsToIt() {
+        open(WithdrawV2Fixture.ReviewMixed)
+
+        awaitText(string(R.string.withdrawV2_review_estimatedReceive))
+        rule.onNodeWithText(string(R.string.withdrawV2_review_conversionFees)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_fee)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_warning)).assertIsDisplayed()
+
+        rule.onNodeWithText(string(R.string.withdrawV2_review_amount)).performClick()
+
+        awaitText(string(R.string.withdrawV2_breakdown_title))
+        rule.onNodeWithText(string(R.string.withdrawV2_breakdown_lead)).assertIsDisplayed()
+        rule.onNodeWithText("Dollars").assertIsDisplayed()
+
+        rule.onNodeWithTag("action_back").performClick()
+
+        awaitText(string(R.string.withdrawV2_review_title))
+    }
+
+    @Test
+    fun theConversionFeesRowRaisesTheTrayWithTheRateAndOk() {
+        open(WithdrawV2Fixture.ReviewMixed)
+        awaitText(string(R.string.withdrawV2_review_conversionFees))
+
+        rule.onNodeWithText(string(R.string.withdrawV2_review_conversionFees)).performClick()
+
+        awaitText(string(R.string.withdrawV2_tray_fees_title))
+        rule.onNodeWithText(string(R.string.withdrawV2_tray_fees_body, "1%")).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_tray_ok)).assertIsDisplayed()
+    }
+
+    @Test
+    fun aQuoteRefreshShowsTheUpdatingPillAndKeepsTheSwipeOutOfReach() {
+        open(WithdrawV2Fixture.ReviewRefreshing)
+
+        awaitText(string(R.string.withdrawV2_review_updating))
+        rule.onNodeWithContentDescription(string(R.string.withdrawV2_review_swipe)).assertIsNotEnabled()
+    }
+
+    @Test
+    fun aLandedQuoteShowsUpdatedAndReArmsTheSwipe() {
+        open(WithdrawV2Fixture.ReviewUpdated)
+
+        awaitText(string(R.string.withdrawV2_review_updated))
+        rule.onNodeWithContentDescription(string(R.string.withdrawV2_review_swipe)).assertIsEnabled()
+    }
+
+    @Test
+    fun aDropOverOnePercentAsksForAcceptanceAndAcceptingReArmsTheSwipe() {
+        open(WithdrawV2Fixture.ReviewDropped)
+
+        awaitText(string(R.string.withdrawV2_review_changed_title))
+        rule.onNodeWithText("Updated from \$9.73 to \$9.50 USDC (-\$0.23). Accept the new amount to continue.")
+            .assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_warning)).assertDoesNotExist()
+        rule.onNodeWithContentDescription(string(R.string.withdrawV2_review_swipe)).assertDoesNotExist()
+
+        rule.onNodeWithText(string(R.string.withdrawV2_review_accept)).performClick()
+
+        rule.onNodeWithText(string(R.string.withdrawV2_review_changed_title)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.withdrawV2_review_warning)).assertIsDisplayed()
+        rule.onNodeWithContentDescription(string(R.string.withdrawV2_review_swipe)).assertIsEnabled()
+    }
+
+    @Test
+    fun theBreakdownOfFiftyFiveBalancesReachesItsLastRow() {
+        open(WithdrawV2Fixture.BreakdownMany)
+
+        awaitText(string(R.string.withdrawV2_breakdown_title))
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText("Fixture Coin 54"))
+        rule.onNodeWithText("Fixture Coin 54").assertIsDisplayed()
     }
 
     private val next get() = rule.onNodeWithText(string(R.string.withdrawV2_amount_next))

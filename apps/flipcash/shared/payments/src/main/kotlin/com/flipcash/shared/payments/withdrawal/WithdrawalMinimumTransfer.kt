@@ -1,14 +1,11 @@
 package com.flipcash.shared.payments.withdrawal
 
 /**
- * The server's minimum transfer, kept apart from [WithdrawalPlanner] on purpose.
- *
- * The raw plan counts a balance from half a minor unit and can end on a partial sale of a few
- * micros, but the server refuses a swap worth under one minor unit (`CollectionFunder.kt` legSends,
- * iOS `CollectionFundingExecutor.legSwaps`). So a raw plan can name a sale no send can run.
- * Whether the withdrawal's ceiling, plan or review step should be bound by that is still under
- * review, and nothing here decides it: these helpers only report what the minimum would touch.
- * Nothing in the withdrawal screens calls them, and a leg is never raised to the minimum.
+ * The server's minimum transfer: it refuses a swap worth under one minor unit (`CollectionFunder.kt`
+ * legSends, iOS `CollectionFundingExecutor.legSwaps`). The raw plan counts a balance from half a minor
+ * unit and can end on a partial sale of a few micros, so [WithdrawalExecutablePlanner] uses these to
+ * leave unsellable balances out of the entry ceiling and to fail a plan whose sale is too small before
+ * any conversion starts. A leg is never raised to the minimum.
  */
 object WithdrawalMinimumTransfer {
 

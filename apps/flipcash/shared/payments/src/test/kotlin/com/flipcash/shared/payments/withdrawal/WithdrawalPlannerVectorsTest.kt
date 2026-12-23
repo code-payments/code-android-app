@@ -11,8 +11,8 @@ import kotlin.test.assertTrue
 
 /**
  * Runs every `cases` entry of the shared `test-vectors/withdraw_v2.json`, a verbatim copy of the
- * orchestrator's. A failure is either a regression or drift from iOS. `quote_landings` belong to the
- * review step and are not read here.
+ * orchestrator's. A failure is either a regression or drift from iOS. `executable_cases` and
+ * `quote_landings` are read by `WithdrawalExecutableVectorsTest`.
  */
 @RunWith(RobolectricTestRunner::class)
 class WithdrawalPlannerVectorsTest {
