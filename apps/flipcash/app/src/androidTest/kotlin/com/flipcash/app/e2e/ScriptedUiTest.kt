@@ -60,14 +60,19 @@ abstract class ScriptedUiTest(private val scenario: String) {
 
         val logcat = logcat()
         val keyHits = ScriptedLogin.keyOccurrences(logcat)
+        val pathHits = LOGIN_PATH_KEY.findAll(logcat).count()
+        val fragmentHits = LOGIN_FRAGMENT_KEY.findAll(logcat).count()
+        val seedHits = UNREDACTED_SEED.findAll(logcat).count()
         Log.i(
             TAG,
             "logcat check: bytes=${logcat.length} keyHits=$keyHits " +
-                "loginPathHits=${LOGIN_PATH_KEY.findAll(logcat).count()} " +
-                "loginFragmentHits=${LOGIN_FRAGMENT_KEY.findAll(logcat).count()} " +
-                "seedHits=${UNREDACTED_SEED.findAll(logcat).count()}",
+                "loginPathHits=$pathHits loginFragmentHits=$fragmentHits seedHits=$seedHits",
         )
+        // Only counts are reported: the matching text could be the secret itself.
         assertEquals("the login key reached logcat", 0, keyHits ?: 0)
+        assertEquals("a login link path reached logcat", 0, pathHits)
+        assertEquals("a login link fragment reached logcat", 0, fragmentHits)
+        assertEquals("an unredacted seed reached logcat", 0, seedHits)
     }
 
     protected fun launch() {
@@ -82,7 +87,7 @@ abstract class ScriptedUiTest(private val scenario: String) {
     /**
      * Opens the app in the process after [ScriptedMode.prepareRestart]. The app has to come back
      * by itself, so this sends no login trigger. The key made before the restart died with its
-     * process, so [tearDown] can only look for the login patterns here, not for the key.
+     * process, so [tearDown] cannot look for the key here. It still fails on the login patterns.
      */
     protected fun launchResumed() {
         assumeTrue("run with -e e2e_scenario $scenario", ScriptedMode.armedScenarioId == scenario)

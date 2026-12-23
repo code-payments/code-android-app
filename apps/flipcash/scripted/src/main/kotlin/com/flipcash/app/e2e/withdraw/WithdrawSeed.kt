@@ -49,7 +49,6 @@ internal val WITHDRAW_SCENARIOS = RESTART_SCENARIOS + setOf(
     "withdraw-two-sales",
 )
 
-internal const val USDF_DECIMALS = 6
 private const val LOCKOUT_DAYS = 21
 
 /** The rate the vectors price a pool at when the seed leaves its sell fee null. */
@@ -59,6 +58,8 @@ private const val HOUSE_SELL_FEE_BPS = 100
 internal class WithdrawSeed(
     val currency: String,
     val fxRate: String,
+    /** What the send is worth in [currency], fee included, at the rate the send is priced at. */
+    val amount: String,
     val withdrawalFeeUsdfQuarks: Long,
     val dollarsUsdfQuarks: Long,
     val tokens: List<Token>,

@@ -14,6 +14,7 @@ import com.getcode.opencode.annotations.InternalOpenCodeApi
 import com.getcode.opencode.internal.extensions.toHash
 import com.getcode.opencode.internal.solana.extensions.timelockSwapAccounts
 import com.getcode.opencode.internal.solana.programs.CoinbaseStableSwapperProgram
+import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.transactions.StatefulSwapResponseServerParameters
 import com.getcode.opencode.model.transactions.SwapRoute
 import com.getcode.opencode.solana.SolanaTransaction
@@ -24,14 +25,13 @@ import com.getcode.solana.keys.base58
 import com.google.protobuf.ByteString
 import java.security.SecureRandom
 import kotlin.math.abs
-import kotlin.math.pow
 
 private const val COMPUTE_UNIT_LIMIT = 200_000
 private const val COMPUTE_UNIT_PRICE = 1_000L
 private const val MEMO = "scripted"
 
-/** A fiat amount is rounded to cents, and once more when it is converted back. */
-private const val NATIVE_TOLERANCE = 0.02
+/** The app truncates the swap and the fee to millionths before adding them, so the sum can be two millionths short. */
+private const val NATIVE_TOLERANCE = 0.0000025
 
 /** The rest of an admitted money stream: what to answer, what to check, and what then changes. */
 internal class MoneyExchange(
@@ -39,6 +39,8 @@ internal class MoneyExchange(
     val success: ByteArray,
     val verify: (ByteArray) -> Unit,
     val commit: () -> Unit,
+    /** True when [commit] changes a currency's supply, which every open price stream then hears. */
+    val changesSupply: Boolean = false,
 )
 
 private fun refuseUnless(condition: Boolean, reason: String) {
@@ -247,6 +249,7 @@ internal fun WithdrawLedger.openFunding(request: ByteArray, loginOwner: ByteStri
     refuseUnless(actions.metadata.typeCase == Transaction.Metadata.TypeCase.SEND_PUBLIC_PAYMENT, "funding is not a public payment")
     val payment = actions.metadata.sendPublicPayment
     refuseUnless(payment.isWithdrawal && !payment.isIndirectSend, "funding is not a withdrawal")
+    refuseUnless(!actions.metadata.hasAppMetadata(), "funding carries app metadata")
 
     val owner = loginOwner ?: throw ScriptedRefusal("no login owner")
     refuseUnless(actions.owner.value == owner, "funding owner is not the login owner")
@@ -294,18 +297,7 @@ internal fun WithdrawLedger.openFunding(request: ByteArray, loginOwner: ByteStri
         "funding amount is not the swap plus its fee",
     )
     refuseUnless(balance(mint) >= step.fundedQuarks, "balance does not cover the funding")
-    refuseUnless(isServed(exchange.coreMintFiatExchangeRate), "funding rate is not one this server serves")
-    refuseUnless(exchange.nativeAmount.isFinite() && exchange.nativeAmount > 0, "funding has no native amount")
-    if (step.isSale) {
-        val reserve = exchange.launchpadCurrencyReserveState
-        refuseUnless(
-            exchange.hasLaunchpadCurrencyReserveState() && isServed(reserve) && reserve.reserveState.mint.value == mint.value(),
-            "funding reserve state is not one this server served",
-        )
-    } else {
-        val expected = step.fundedQuarks / 10.0.pow(USDF_DECIMALS) * exchange.coreMintFiatExchangeRate.exchangeRate.exchangeRate
-        refuseUnless(abs(exchange.nativeAmount - expected) <= NATIVE_TOLERANCE, "native amount does not match its rate")
-    }
+    checkTerms(exchange, step)
 
     val pending = PendingPayment(
         intentId = intentId,
@@ -322,7 +314,41 @@ internal fun WithdrawLedger.openFunding(request: ByteArray, loginOwner: ByteStri
         success = INTENT_SUCCESS,
         verify = { pending.verifySignatures(it) },
         commit = { fund(swap) },
+        changesSupply = step.isSale,
     )
+}
+
+/**
+ * Checks what a funding says it is worth. The rate must be the scenario's currency at its current
+ * value, with a proof this server sent. The send is worth the scenario's amount. A sale is worth
+ * its own tokens on the curve, before the pool fee, at the supply the server last published.
+ */
+private fun WithdrawLedger.checkTerms(exchange: Transaction.VerifiedExchangeData, step: Step) {
+    refuseUnless(!awaitsNewRate, "funding is priced before the terms changed")
+    val proof = exchange.coreMintFiatExchangeRate
+    val rate = currentRate
+    refuseUnless(
+        proof.exchangeRate.currencyCode.equals(rate.currency.name, ignoreCase = true),
+        "funding is not priced in ${rate.currency.name}",
+    )
+    refuseUnless(isServed(proof), "funding rate is not one this server serves")
+    refuseUnless(proof.exchangeRate.exchangeRate == rate.fx, "funding rate is not the current one")
+
+    val worth = if (step.isSale) {
+        val mint = step.token.address
+        val reserve = exchange.launchpadCurrencyReserveState
+        refuseUnless(
+            exchange.hasLaunchpadCurrencyReserveState() && isServed(reserve) && reserve.reserveState.mint.value == mint.value(),
+            "funding reserve state is not one this server served",
+        )
+        refuseUnless(reserve.reserveState.supplyFromBonding == supply(mint), "funding reserve state is not the current one")
+        Fiat.tokenBalance(step.swapQuarks, step.token, supply(mint)).convertingTo(rate).decimalValue
+    } else {
+        refuseUnless(!exchange.hasLaunchpadCurrencyReserveState(), "a send of USDF has no reserve state")
+        seed.amount.toDouble()
+    }
+    // Written so that NaN is refused too.
+    refuseUnless(abs(exchange.nativeAmount - worth) <= NATIVE_TOLERANCE, "native amount is not what the funding is worth")
 }
 
 private val SWAP_SUCCESS: ByteArray = StatefulSwapResponse.newBuilder()

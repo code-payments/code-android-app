@@ -46,13 +46,16 @@ internal class WithdrawFeature(override val id: String) : ScriptedFeature {
         val ledger = state.withdrawal ?: throw ScriptedViolation("$id has no withdrawal state")
 
         reply("$TX/CanWithdrawToAccount") {
-            val account = Transaction.CanWithdrawToAccountRequest.parseFrom(request).account.value
-            ledger.canWithdrawTo(account).toByteArray()
+            val asked = Transaction.CanWithdrawToAccountRequest.parseFrom(request)
+            // Withdraw v2 pays out USDF only, so its address check names that mint.
+            if (asked.mint.value != ledger.usdf.address.value()) throw ScriptedRefusal("the destination is checked for the wrong mint")
+            ledger.canWithdrawTo(asked.account.value).toByteArray()
         }
         reply("$TX/GetPendingSwaps") {
             val parsed = Transaction.GetPendingSwapsRequest.parseFrom(request)
             admitOwner(parsed.owner.value, parsed.signature.value, parsed.toBuilder().clearSignature().build().toByteArray())
-            val pending = ledger.allSwaps().filter { ledger.stateOf(it) !in TERMINAL }
+            // The service lists only swaps still waiting for their funding, not every unfinished one.
+            val pending = ledger.allSwaps().filter { !it.isFunded }
             val result = if (pending.isEmpty()) {
                 Transaction.GetPendingSwapsResponse.Result.NOT_FOUND
             } else {
@@ -107,10 +110,6 @@ internal class WithdrawFeature(override val id: String) : ScriptedFeature {
         }
         check(NOT_WIRE_METHODS.containsAll(names))
         names.forEach { name -> reply(name) { throw ScriptedViolation("$name is not a wire method") } }
-    }
-
-    private companion object {
-        val TERMINAL = setOf("finalized", "failed", "cancelled")
     }
 }
 
@@ -173,7 +172,7 @@ private fun WithdrawLedger.mints(): List<Currency.Mint> =
                 .setAuthority(launchpad.authority.accountId())
                 .setMintVault(launchpad.mintVault.accountId())
                 .setCoreMintVault(launchpad.coreMintVault.accountId())
-                .setSupplyFromBonding(launchpad.currentCirculatingSupplyQuarks)
+                .setSupplyFromBonding(supply(token.address))
                 .setSellFeeBps(sellFeeBps(seeded.id)),
         ).build()
     }

@@ -10,11 +10,13 @@ import com.flipcash.app.e2e.withdraw.SEND_FUNDING
 import com.flipcash.app.e2e.withdraw.SEND_SWAP
 import com.flipcash.app.e2e.withdraw.SESSION_RELEASE
 import com.flipcash.app.e2e.withdraw.STATEFUL_SWAP
+import com.flipcash.app.e2e.withdraw.Step
 import com.flipcash.app.e2e.withdraw.WITHDRAW_SCENARIOS
 import com.flipcash.app.e2e.withdraw.openFunding
 import com.flipcash.app.e2e.withdraw.openSwap
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.opencode.annotations.InternalOpenCodeApi
+import com.getcode.opencode.internal.network.api.intents.IntentStatefulSwap
 import com.getcode.opencode.internal.network.extensions.initiate
 import com.getcode.opencode.internal.network.extensions.requestToSubmitActions
 import com.getcode.solana.keys.Mint
@@ -90,7 +92,7 @@ class ScriptedWithdrawTest {
 
             if (id == "withdraw-pending") {
                 assertEquals(Transaction.SwapMetadata.State.SUBMITTING, state(run, swaps.last()))
-                assertEquals(1, run.pendingSwaps().swapsCount)
+                assertEquals(0, run.pendingSwaps().swapsCount, "a funded send is not pending")
                 run.server.releaseWithdrawal()
             }
             swaps.forEach { assertEquals(Transaction.SwapMetadata.State.FINALIZED, state(run, it), id) }
@@ -178,8 +180,169 @@ class ScriptedWithdrawTest {
     fun `terms cannot change once money moved`() {
         val run = run("withdraw-changed-terms")
         run.login()
-        run.complete(run.steps.first())
+        assertEquals(Status.Code.OK, run.sendSwap(run.swap(run.steps.first())).status)
         assertFailsWith<ScriptedViolation> { run.server.releaseWithdrawal() }
+        assertEquals(1.4, run.rate().exchangeRate.exchangeRate)
+    }
+
+    @Test
+    fun `nothing is funded before the scenario's terms change`() {
+        val run = run("withdraw-changed-terms")
+        run.login()
+        val before = run.balances()
+        val swap = run.swap(run.steps.first())
+        assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+        val funding = run.funding(swap)
+        val request = funding.requestToSubmitActions(run.signer).toByteArray()
+        assertEquals("funding is priced before the terms changed", run.refusal { openFunding(request, it) })
+        assertEquals(Status.Code.PERMISSION_DENIED, run.sendFunding(funding).status)
+        assertEquals(before, run.balances())
+    }
+
+    @Test
+    fun `the changed send is worth fourteen Canadian dollars at the new rate`() {
+        val run = run("withdraw-changed-terms")
+        run.login()
+        val old = run.rate()
+        run.server.releaseWithdrawal()
+        val (sale, send) = run.steps
+        run.complete(sale)
+        val swap = run.swap(send)
+        assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+        val sent = run.funding(swap).requestToSubmitActions(run.signer).submitActions.metadata.sendPublicPayment.clientExchangeData
+        assertEquals("cad", sent.coreMintFiatExchangeRate.exchangeRate.currencyCode.lowercase())
+        assertEquals(1.6, sent.coreMintFiatExchangeRate.exchangeRate.exchangeRate)
+        assertEquals(14.0, sent.nativeAmount, 0.0000025)
+        assertFalse(sent.hasLaunchpadCurrencyReserveState())
+
+        fun reason(edit: Transaction.VerifiedExchangeData.Builder.() -> Unit) = run.termsRefusal(swap, edit)
+        val worth = "native amount is not what the funding is worth"
+        assertEquals("funding is not priced in CAD", reason { coreMintFiatExchangeRate = run.rate("usd"); nativeAmount = 8.75 })
+        assertEquals("funding rate is not one this server serves", reason { coreMintFiatExchangeRate = old; nativeAmount = 12.25 })
+        assertEquals("funding rate is not one this server serves", reason { coreMintFiatExchangeRate = old })
+        for (wrong in listOf(12.25, 8.75, 13.6, 13.99, 14.01, 14.00001, 0.0, -14.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertEquals(worth, reason { nativeAmount = wrong }, "$wrong")
+        }
+        assertEquals(
+            "a send of USDF has no reserve state",
+            reason { launchpadCurrencyReserveState = run.reserve(sale.token.address) },
+        )
+        assertEquals(Status.Code.OK, run.sendFunding(run.funding(swap)).status)
+    }
+
+    @Test
+    fun `a sale is worth its own tokens, not what it delivers or the whole amount`() {
+        val run = run("withdraw-changed-terms")
+        run.login()
+        run.server.releaseWithdrawal()
+        val sale = run.steps.first()
+        val swap = run.swap(sale)
+        assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+        val delivered = sale.deliveredQuarks!! / 1_000_000.0 * 1.6
+        val gross = run.funding(swap).requestToSubmitActions(run.signer)
+            .submitActions.metadata.sendPublicPayment.clientExchangeData.nativeAmount
+        assertTrue(gross > delivered, "the curve value is before the pool fee")
+        for (wrong in listOf(delivered, 14.0, gross / 1.6, gross / 1.6 * 1.4, gross + 0.00001)) {
+            assertEquals("native amount is not what the funding is worth", run.termsRefusal(swap) { nativeAmount = wrong }, "$wrong")
+        }
+        assertEquals("funding is not priced in CAD", run.termsRefusal(swap) { coreMintFiatExchangeRate = run.rate("usd") })
+        assertEquals(
+            "funding reserve state is not one this server served",
+            run.termsRefusal(swap) { clearLaunchpadCurrencyReserveState() },
+        )
+        assertEquals(Status.Code.OK, run.sendFunding(run.funding(swap)).status)
+    }
+
+    @Test
+    fun `a sale lowers the supply in mint reads and on the open price stream`() {
+        val run = run("withdraw-two-sales")
+        run.login()
+        val late = Replies().also { run.server.handle(LIVE_MINT_DATA, it) }
+        fun read(step: Step) = run.mints().values
+            .single { it.address.value == step.token.address.key() }.launchpadMetadata.supplyFromBonding
+        fun streamed(step: Step) = run.reserve(step.token.address).reserveState.supplyFromBonding
+        val (first, second, send) = run.steps
+        val supplies = mutableMapOf(first to streamed(first), second to streamed(second))
+
+        for (sale in listOf(first, second)) {
+            val swap = run.swap(sale)
+            val pushed = run.prices.messages.size
+            assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+            assertEquals(pushed, run.prices.messages.size, "an unfunded swap sells nothing")
+            assertEquals(supplies[sale], read(sale))
+            val lines = run.lines
+            assertEquals(Status.Code.OK, run.sendFunding(run.funding(swap)).status)
+            assertEquals(lines + "$SALE_FUNDING ok", run.lines, "the new prices are not logged")
+            supplies[sale] = supplies.getValue(sale) - sale.swapQuarks
+            assertEquals(supplies, mapOf(first to streamed(first), second to streamed(second)))
+            assertEquals(supplies, mapOf(first to read(first), second to read(second)))
+        }
+        assertEquals(run.prices.messages.map { it.toList() }.takeLast(2), late.messages.map { it.toList() }.takeLast(2))
+
+        val pushed = run.prices.messages.size
+        run.complete(send)
+        assertEquals(pushed, run.prices.messages.size, "a send changes no supply")
+        assertEquals(null, run.prices.status)
+        assertEquals(emptyList(), run.violations)
+    }
+
+    @Test
+    fun `a sale that is not funded leaves the supply and the price stream alone`() {
+        val run = run("withdraw-mixed")
+        run.login()
+        val sale = run.steps.first()
+        val swap = run.swap(sale)
+        assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+        val supply = run.reserve(sale.token.address).reserveState.supplyFromBonding
+        val pushed = run.prices.messages.size
+
+        val refused = Replies()
+        val tagged = run.edited(run.funding(swap)) {
+            metadata = metadata.edit { appMetadata = appMetadata.edit { value = ByteString.copyFromUtf8("x") } }
+        }
+        run.server.handle(SUBMIT_INTENT, refused).onNext(tagged)
+        assertEquals(Status.Code.PERMISSION_DENIED, refused.status)
+        val cancelled = CancelledCall()
+        run.server.handle(SUBMIT_INTENT, cancelled).onNext(run.funding(swap).requestToSubmitActions(run.signer).toByteArray())
+        cancelled.cancel()
+        assertEquals(listOf("$SALE_FUNDING violation", "$SALE_FUNDING violation"), run.lines.takeLast(2))
+
+        assertEquals(pushed, run.prices.messages.size)
+        val mint = run.mints().values.single { it.address.value == sale.token.address.key() }
+        assertEquals(supply, mint.launchpadMetadata.supplyFromBonding)
+        assertEquals(Status.Code.OK, run.sendFunding(run.funding(swap)).status)
+        assertEquals(supply - sale.swapQuarks, run.reserve(sale.token.address).reserveState.supplyFromBonding)
+    }
+
+    @Test
+    fun `only a swap waiting for its funding is pending`() {
+        val run = run("withdraw-mixed")
+        run.login()
+        assertEquals(Transaction.GetPendingSwapsResponse.Result.NOT_FOUND, run.pendingSwaps().result)
+        for (step in run.steps) {
+            val swap = run.swap(step)
+            assertEquals(Status.Code.OK, run.sendSwap(swap).status)
+            val pending = run.pendingSwaps()
+            assertEquals(Transaction.GetPendingSwapsResponse.Result.OK, pending.result)
+            assertEquals(run.getSwap(swap.swapId()).swap, pending.swapsList.single())
+            assertEquals(Transaction.SwapMetadata.State.CREATED, pending.swapsList.single().state)
+            assertEquals(Status.Code.OK, run.sendFunding(run.funding(swap)).status)
+            assertEquals(Transaction.GetPendingSwapsResponse.Result.NOT_FOUND, run.pendingSwaps().result)
+        }
+    }
+
+    @Test
+    fun `a destination is checked for the USDF mint only`() {
+        val run = run("withdraw-dollars")
+        run.login()
+        val request = run.canWithdrawRequest(run.destination())
+        for (mint in listOf(null, Mint.usdc)) {
+            mint?.let { request.setMint(accountId(it.key())) }
+            assertEquals(Status.Code.PERMISSION_DENIED, run.attempt(CAN_WITHDRAW, request.build()).status, "$mint")
+            assertEquals("$CAN_WITHDRAW violation", run.lines.last())
+        }
+        assertEquals(emptyList(), run.violations)
+        assertTrue(run.canWithdrawTo(run.destination()).isValidPaymentDestination)
     }
 
     @Test
@@ -312,13 +475,13 @@ class ScriptedWithdrawTest {
             reason { setActions(0, getActions(0).edit { noPrivacyTransfer = noPrivacyTransfer.edit { amount -= 250_000 } }) },
         )
         assertEquals(
-            "native amount does not match its rate",
+            "native amount is not what the funding is worth",
             reason { metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit { clientExchangeData = clientExchangeData.edit { nativeAmount = 9.0 } } } },
         )
         assertEquals(
             "funding rate is not one this server serves",
             reason {
-                metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit { 
+                metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit {
                     clientExchangeData = clientExchangeData.edit {
                         coreMintFiatExchangeRate = coreMintFiatExchangeRate.edit {
                             exchangeRate = exchangeRate.edit { exchangeRate = 2.0 }
@@ -326,6 +489,10 @@ class ScriptedWithdrawTest {
                     }
                 } }
             },
+        )
+        assertEquals(
+            "funding carries app metadata",
+            reason { metadata = metadata.edit { appMetadata = appMetadata.edit { value = ByteString.copyFromUtf8("x") } } },
         )
         assertEquals("not exactly one funding action", reason { addActions(getActions(0)) })
     }
@@ -337,7 +504,7 @@ class ScriptedWithdrawTest {
         val swap = run.swap(run.steps.first())
         assertEquals(Status.Code.OK, run.sendSwap(swap).status)
         val request = run.edited(run.funding(swap)) {
-            metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit { 
+            metadata = metadata.edit { sendPublicPayment = sendPublicPayment.edit {
                 clientExchangeData = clientExchangeData.edit {
                     launchpadCurrencyReserveState = launchpadCurrencyReserveState.edit {
                         reserveState = reserveState.edit { supplyFromBonding += 1 }
@@ -431,6 +598,21 @@ class ScriptedWithdrawTest {
     }
 
     @Test
+    fun `a price stream that ends while it opens gets no new prices`() {
+        val run = run("withdraw-changed-terms")
+        val dead = CancelledCall(cancelled = true)
+        val dying = CancelledCall(cancelOnWrite = true)
+        run.server.handle(LIVE_MINT_DATA, dead)
+        run.server.handle(LIVE_MINT_DATA, dying)
+        val written = listOf(dead.written, dying.written)
+        run.server.releaseWithdrawal()
+        run.login()
+        run.complete(run.steps.first())
+        assertEquals(written, listOf(dead.written, dying.written))
+        assertEquals(1.6, run.rate().exchangeRate.exchangeRate)
+    }
+
+    @Test
     fun `the log names cannot be called`() {
         for (id in WITHDRAW_SCENARIOS) {
             val run = run(id)
@@ -455,6 +637,19 @@ class ScriptedWithdrawTest {
         assertEquals(Status.Code.PERMISSION_DENIED, run.attempt("ocp.transaction.v1.Transaction/GetPendingSwaps", early).status)
         assertFalse(run.canWithdrawTo(run.owner).isValidPaymentDestination)
         assertTrue(run.canWithdrawTo(run.destination()).isValidPaymentDestination)
+    }
+
+    /** Why [swap]'s funding is refused with [edit] made to what it says it is worth, and signed again. */
+    private fun WithdrawRun.termsRefusal(
+        swap: IntentStatefulSwap,
+        edit: Transaction.VerifiedExchangeData.Builder.() -> Unit,
+    ): String {
+        val request = edited(funding(swap)) {
+            metadata = metadata.edit {
+                sendPublicPayment = sendPublicPayment.edit { clientExchangeData = clientExchangeData.edit(edit) }
+            }
+        }
+        return refusal { openFunding(request, it) }
     }
 
     private companion object {

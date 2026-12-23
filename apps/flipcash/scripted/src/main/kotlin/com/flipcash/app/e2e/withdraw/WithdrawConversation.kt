@@ -24,6 +24,8 @@ internal class WithdrawConversation(
     private val out: StreamObserver<ByteArray>,
     private val aliasOf: (ByteArray) -> String,
     private val admit: WithdrawLedger.(ByteArray, ByteString?) -> MoneyExchange,
+    /** Sends the current prices to every open price stream. Runs under the responder's lock. */
+    private val publishPrices: () -> Unit,
     private val finish: (String, ScriptedReply) -> Unit,
 ) : StreamObserver<ByteArray> {
     private val done = AtomicBoolean(false)
@@ -72,6 +74,7 @@ internal class WithdrawConversation(
                 else -> {
                     open.commit()
                     log.append(alias!!, "ok")
+                    if (open.changesSupply) publishPrices()
                     null
                 }
             }

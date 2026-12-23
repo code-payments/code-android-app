@@ -21,4 +21,6 @@ dependencies {
     implementation(project(":libs:encryption:base58"))
     implementation(project(":services:opencode"))
     implementation(project(":services:flipcash"))
+
+    testImplementation(project(":libs:currency-math:test-fixtures"))
 }

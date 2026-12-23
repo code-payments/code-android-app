@@ -8,6 +8,8 @@ import com.flipcash.app.e2e.ScriptedViolation
 import com.flipcash.app.e2e.hexBytes
 import com.getcode.opencode.annotations.InternalOpenCodeApi
 import com.getcode.opencode.internal.solana.extensions.newInstance
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.solana.keys.TimelockDerivedAccounts
@@ -69,6 +71,9 @@ internal class WithdrawLedger(private val scenarioId: String, seedJson: JsonObje
     private val balances = linkedMapOf<Mint, Long>(usdf.address to seed.dollarsUsdfQuarks).apply {
         seed.tokens.forEach { put(tokens.getValue(it.id).address, it.tokenQuarks) }
     }
+
+    /** Each currency's circulating supply. A funded sale burns what it sold. */
+    private val supplies = seed.tokens.associateTo(linkedMapOf()) { tokens.getValue(it.id).address to it.supplyQuarks }
     private val swaps = linkedMapOf<ByteString, RecordedSwap>()
     private val servedRates = mutableListOf<Currency.VerifiedCoreMintFiatExchangeRate>()
     private val servedReserves = mutableListOf<Currency.VerifiedLaunchpadCurrencyReserveState>()
@@ -131,6 +136,8 @@ internal class WithdrawLedger(private val scenarioId: String, seedJson: JsonObje
 
     fun balance(mint: Mint): Long = balances[mint] ?: 0
 
+    fun supply(mint: Mint): Long = supplies.getValue(mint)
+
     fun record(swap: RecordedSwap) {
         check(swaps.put(swap.id, swap) == null)
     }
@@ -138,8 +145,15 @@ internal class WithdrawLedger(private val scenarioId: String, seedJson: JsonObje
     fun fund(swap: RecordedSwap) {
         val step = steps[swap.step]
         balances[step.token.address] = balance(step.token.address) - step.fundedQuarks
-        step.deliveredQuarks?.let { balances[usdf.address] = balance(usdf.address) + it }
+        step.deliveredQuarks?.let {
+            balances[usdf.address] = balance(usdf.address) + it
+            burn(step)
+        }
         swap.isFunded = true
+    }
+
+    private fun burn(sale: Step) {
+        supplies[sale.token.address] = supply(sale.token.address) - sale.swapQuarks
     }
 
     /** The lifecycle state [swap] reads as: a funded sale is final, a funded send follows the timeline. */
@@ -152,6 +166,16 @@ internal class WithdrawLedger(private val scenarioId: String, seedJson: JsonObje
     private fun sendIsFunded() = steps.indices.lastOrNull()?.let { swapFor(it)?.isFunded } == true
 
     // Reads
+
+    /** The rate every payment has to be priced at now. */
+    val currentRate: Rate
+        get() = Rate(
+            fx = fxRate.toDouble(),
+            currency = CurrencyCode.tryValueOf(seed.currency) ?: throw ScriptedViolation("unknown currency ${seed.currency}"),
+        )
+
+    /** True while the scenario still has to change its rate, so nothing may be paid at the old one. */
+    val awaitsNewRate: Boolean get() = !isReleased && moment("release")?.fxRate != null
 
     fun vault(owner: ByteString, token: Token): PublicKey =
         TimelockDerivedAccounts.newInstance(PublicKey(owner.toByteArray().toList()), token).vault.publicKey
@@ -181,7 +205,7 @@ internal class WithdrawLedger(private val scenarioId: String, seedJson: JsonObje
                 )
             },
         )
-        val reserves = seed.tokens.map { reserve(tokens.getValue(it.id).address, it.supplyQuarks) }
+        val reserves = supplies.map { (mint, supply) -> reserve(mint, supply) }
         if (reserves.isNotEmpty()) {
             servedReserves += reserves
             messages += live {
@@ -287,6 +311,8 @@ internal class WithdrawLedger(private val scenarioId: String, seedJson: JsonObje
         snapshot.swaps.forEach {
             record(RecordedSwap(it.id.bytes(), it.step, it.metadata.bytes(), it.proof.bytes(), it.fundingId, isFunded = true))
         }
+        // Every sale is funded by now, so the supplies follow from the steps and need no saved copy.
+        steps.filter { it.isSale }.forEach(::burn)
         isResumed = true
         moment("resume")?.let(::apply) ?: throw ScriptedViolation("$scenarioId has no resume state")
     }

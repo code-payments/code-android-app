@@ -13,6 +13,7 @@ import com.flipcash.app.e2e.withdraw.NOT_WIRE_METHODS
 import com.flipcash.app.e2e.withdraw.STATEFUL_SWAP
 import com.flipcash.app.e2e.withdraw.Step
 import com.flipcash.app.e2e.withdraw.WithdrawLedger
+import com.flipcash.libs.currency.math.CurveTestInitializer
 import com.getcode.crypt.DerivePath
 import com.getcode.crypt.DerivedKey
 import com.getcode.ed25519kmp.Ed25519
@@ -52,6 +53,7 @@ import kotlin.test.assertFailsWith
 
 private const val TX = "ocp.transaction.v1.Transaction"
 internal const val USER_FLAGS = "flipcash.account.v1.Account/GetUserFlags"
+internal const val CAN_WITHDRAW = "$TX/CanWithdrawToAccount"
 internal const val GET_MINTS = "ocp.currency.v1.Currency/GetMints"
 
 internal class Replies : StreamObserver<ByteArray> {
@@ -73,11 +75,16 @@ internal class Replies : StreamObserver<ByteArray> {
     }
 }
 
-/** A server call the client can cancel, counting the messages written to it. */
-internal class CancelledCall : ServerCallStreamObserver<ByteArray>() {
+/**
+ * A server call the client can cancel, counting the messages written to it. [cancelled] is a call
+ * that ended before the server saw it, and [cancelOnWrite] one that ends during its first message.
+ */
+internal class CancelledCall(
+    private var cancelled: Boolean = false,
+    private val cancelOnWrite: Boolean = false,
+) : ServerCallStreamObserver<ByteArray>() {
     var written = 0
         private set
-    private var cancelled = false
     private var onCancel: Runnable? = null
 
     /** As grpc does on a client cancel: mark the call cancelled, then run the cancel handler. */
@@ -88,6 +95,7 @@ internal class CancelledCall : ServerCallStreamObserver<ByteArray>() {
 
     override fun onNext(value: ByteArray) {
         written += 1
+        if (cancelOnWrite && !cancelled) cancel()
     }
 
     override fun onError(t: Throwable) = Unit
@@ -116,6 +124,11 @@ internal class WithdrawRun(
     ticket: RestartTicket? = null,
     val signer: Ed25519.KeyPair = Ed25519.createKeyPair(),
 ) {
+    init {
+        // The app loads the curve tables when it starts. Sales are priced on them.
+        CurveTestInitializer.initialize()
+    }
+
     val armed = ScriptedArming({ File("src/main/assets", it).readText() }, log).arm(id, ticket)
     val responder = armed.resolve(setOf(WithdrawFeature(id)))
     val violations = CopyOnWriteArrayList<String>()
@@ -167,13 +180,14 @@ internal class WithdrawRun(
         ),
     ).tokenAccountInfosMap.values.associate { it.mint.value to it.balance }
 
+    /** Asks as Withdraw v2 does: both apps name the mint they pay out, which is USDF. */
     fun canWithdrawTo(account: ByteString): Transaction.CanWithdrawToAccountResponse =
         Transaction.CanWithdrawToAccountResponse.parseFrom(
-            call(
-                "$TX/CanWithdrawToAccount",
-                Transaction.CanWithdrawToAccountRequest.newBuilder().setAccount(accountId(account)).build(),
-            ),
+            call(CAN_WITHDRAW, canWithdrawRequest(account).setMint(accountId(Mint.usdf.key())).build()),
         )
+
+    fun canWithdrawRequest(account: ByteString): Transaction.CanWithdrawToAccountRequest.Builder =
+        Transaction.CanWithdrawToAccountRequest.newBuilder().setAccount(accountId(account))
 
     fun getSwap(id: ByteString): Transaction.GetSwapResponse {
         val unsigned = Transaction.GetSwapRequest.newBuilder()
@@ -208,11 +222,11 @@ internal class WithdrawRun(
 
     // Prices
 
-    fun rate(): Currency.VerifiedCoreMintFiatExchangeRate = prices.messages
+    fun rate(currency: String = ledger.seed.currency): Currency.VerifiedCoreMintFiatExchangeRate = prices.messages
         .map { Currency.StreamLiveMintDataResponse.parseFrom(it).data }
         .last { it.hasCoreMintFiatExchangeRates() }
         .coreMintFiatExchangeRates.exchangeRatesList
-        .single { it.exchangeRate.currencyCode.equals(ledger.seed.currency, ignoreCase = true) }
+        .single { it.exchangeRate.currencyCode.equals(currency, ignoreCase = true) }
 
     fun reserve(mint: Mint): Currency.VerifiedLaunchpadCurrencyReserveState = prices.messages
         .map { Currency.StreamLiveMintDataResponse.parseFrom(it).data }
@@ -230,7 +244,11 @@ internal class WithdrawRun(
         val swapId = SwapId.generate()
         val cluster = AccountCluster.newInstance(DerivedKey(DerivePath.primary, signer), step.token)
         val request = if (step.isSale) {
-            val value = LocalFiat.fromUsd(Fiat(quarks = step.deliveredQuarks!!), fx)
+            // A sale is priced on the curve before the pool fee, as `TransactionService` prices it.
+            val reserve = reserve(step.token.address)
+            val value = LocalFiat.fromUsd(
+                Fiat.tokenBalance(step.swapQuarks, step.token, reserve.reserveState.supplyFromBonding), fx,
+            )
             StatefulSwapRequest(
                 owner = cluster,
                 swapAuthority = Ed25519.createKeyPair(),
@@ -239,7 +257,7 @@ internal class WithdrawRun(
                 swapAmount = value.copy(underlyingTokenAmount = Fiat(quarks = step.swapQuarks), mint = step.token.address),
                 feeAmount = null,
                 swapId = swapId,
-                verifiedState = VerifiedState(rate, reserve(step.token.address)),
+                verifiedState = VerifiedState(rate, reserve),
             )
         } else {
             StatefulSwapRequest(

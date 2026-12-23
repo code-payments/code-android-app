@@ -1,10 +1,12 @@
 package com.flipcash.app.e2e
 
 import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService as Transaction
+import com.codeinc.opencode.gen.transaction.v1.OcpTransactionService.SubmitIntentRequest
 import com.flipcash.app.e2e.withdraw.RESTART_SCENARIOS
 import com.flipcash.app.e2e.withdraw.SESSION_RESUME
 import com.flipcash.app.e2e.withdraw.WITHDRAW_SCENARIOS
 import com.flipcash.app.e2e.withdraw.hex
+import com.flipcash.app.e2e.withdraw.openFunding
 import com.flipcash.app.e2e.withdraw.openSwap
 import com.getcode.opencode.annotations.InternalOpenCodeApi
 import com.google.protobuf.ByteString
@@ -67,6 +69,7 @@ class ScriptedRestartTest {
             assertEquals(Transaction.SwapMetadata.State.SUBMITTING, first.run.getSwap(first.swaps.last()).swap.state)
             val before = first.run.getSwap(first.swaps.last()).swap
             val balances = first.run.balances()
+            val supplies = supplies(first.run)
             seal(first.run).write(dir)
             val lines = first.run.lines
 
@@ -75,6 +78,7 @@ class ScriptedRestartTest {
             assertTrue(second.armed.isResumed)
             assertEquals(lines + "$SESSION_RESUME ok", second.lines.take(lines.size + 1))
             assertEquals(balances, second.balances())
+            assertEquals(supplies, supplies(second), id)
             val read = second.getSwap(first.swaps.last()).swap
             assertEquals(before.verifiedMetadata, read.verifiedMetadata)
             assertEquals(before.signature, read.signature)
@@ -83,7 +87,7 @@ class ScriptedRestartTest {
             }
             if ("failed" in id) {
                 assertEquals(Transaction.SwapMetadata.State.SUBMITTING, read.state)
-                assertEquals(1, second.pendingSwaps().swapsCount)
+                assertEquals(0, second.pendingSwaps().swapsCount, "a funded send is not pending")
                 second.server.releaseWithdrawal()
                 assertEquals(Transaction.SwapMetadata.State.FAILED, second.getSwap(first.swaps.last()).swap.state)
             } else {
@@ -94,6 +98,56 @@ class ScriptedRestartTest {
             assertEquals(1, second.count(SESSION_RESUME))
             assertEquals(emptyList(), first.run.violations + second.violations, id)
         }
+    }
+
+    /** Each currency's supply, which a mint read and the open price stream must agree on. */
+    private fun supplies(run: WithdrawRun): Map<ByteString, Long> {
+        val streamed = run.ledger.seed.tokens.map { run.ledger.tokens.getValue(it.id).address }
+            .associate { it.key() to run.reserve(it).reserveState.supplyFromBonding }
+        val read = run.mints().values.filter { it.hasLaunchpadMetadata() }
+            .associate { it.address.value to it.launchpadMetadata.supplyFromBonding }
+        assertEquals(streamed, read, run.id)
+        return read
+    }
+
+    @Test
+    fun `both converted restarts keep a supply below the seeded one`() {
+        val converted = RESTART_SCENARIOS.filter { "converted" in it }
+        assertEquals(2, converted.size)
+        for (id in converted) {
+            val run = paid(id, File(dir, "$id.log")).run
+            val seeded = run.ledger.seed.tokens.sumOf { it.supplyQuarks }
+            val sold = run.steps.filter { it.isSale }.sumOf { it.swapQuarks }
+            assertTrue(sold > 0, id)
+            assertEquals(seeded - sold, supplies(run).values.sum(), id)
+        }
+    }
+
+    @Test
+    fun `no SubmitIntent is taken once the run is sealed or resumed`() {
+        val first = paid("withdraw-restart-success").run
+        val openAccounts = SubmitIntentRequest.newBuilder().setSubmitActions(
+            SubmitIntentRequest.SubmitActions.newBuilder().setMetadata(
+                Transaction.Metadata.newBuilder().setOpenAccounts(Transaction.OpenAccountsMetadata.getDefaultInstance()),
+            ),
+        ).build()
+        assertEquals(Status.Code.OK, first.attempt(SUBMIT_INTENT, openAccounts).status)
+        val step = first.steps.single()
+        val funding = first.funding(first.swap(step))
+
+        seal(first).write(dir)
+        assertEquals(Status.Code.PERMISSION_DENIED, first.attempt(SUBMIT_INTENT, openAccounts).status)
+        assertEquals("$SUBMIT_INTENT violation", first.lines.last())
+        assertEquals(Status.Code.PERMISSION_DENIED, first.sendFunding(funding).status)
+        assertEquals("the run is sealed for its restart", first.refusal { openFunding(ByteArray(0), it) })
+
+        val second = WithdrawRun(first.id, log, RestartTicket.take(dir, log, "2@200"), first.signer).also { runs += it }
+        val balances = second.balances()
+        assertEquals(Status.Code.PERMISSION_DENIED, second.attempt(SUBMIT_INTENT, openAccounts).status)
+        assertEquals("$SUBMIT_INTENT violation", second.lines.last())
+        assertEquals(Status.Code.PERMISSION_DENIED, second.sendFunding(second.funding(second.swap(step))).status)
+        assertEquals("a restarted run may only read", second.refusal { openFunding(ByteArray(0), it) })
+        assertEquals(balances, second.balances())
     }
 
     @Test

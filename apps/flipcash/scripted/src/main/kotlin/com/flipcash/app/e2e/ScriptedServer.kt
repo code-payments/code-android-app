@@ -126,7 +126,7 @@ internal class ScriptedServer(
                 }
                 if (takesFunding && isPublicPayment(value)) {
                     funding = WithdrawConversation(
-                        armed.responder, armed.log, out, ::fundingAlias, { request, owner -> openFunding(request, owner) },
+                        armed.responder, armed.log, out, ::fundingAlias, { request, owner -> openFunding(request, owner) }, ::publishPrices,
                     ) { alias, reply -> finish(alias, reply, out) }.also { it.onNext(value) }
                     return
                 }
@@ -158,18 +158,19 @@ internal class ScriptedServer(
 
     private fun swap(out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
         val conversation = WithdrawConversation(
-            armed.responder, armed.log, out, ::swapAlias, { request, owner -> openSwap(request, owner) },
+            armed.responder, armed.log, out, ::swapAlias, { request, owner -> openSwap(request, owner) }, ::publishPrices,
         ) { alias, reply -> finish(alias, reply, out) }
         (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler(conversation::cancelled)
         return conversation
     }
 
-    /** Opens a withdrawal's held price stream and keeps it, so a release can send new prices on it. */
+    /** Opens a withdrawal's held price stream and keeps it, so a sale or a release can send new prices on it. */
     private fun live(out: StreamObserver<ByteArray>): StreamObserver<ByteArray> {
         (out as? ServerCallStreamObserver<ByteArray>)?.setOnCancelHandler { armed.responder.withState { liveStreams -= out } }
         armed.responder.withState {
             finish(LIVE_MINT_DATA, armed.responder.respond(LIVE_MINT_DATA, ByteArray(0)), out)
-            liveStreams += out
+            // The cancel handler of a call that is already cancelled may have run, and runs once.
+            if ((out as? ServerCallStreamObserver<*>)?.isCancelled != true) liveStreams += out
         }
         return Ignore
     }
@@ -182,6 +183,10 @@ internal class ScriptedServer(
         val ledger = withdrawal ?: throw ScriptedViolation("${armed.scenario.id} is not a withdrawal")
         ledger.release()
         if (SESSION_RELEASE in armed.scenario.calls) armed.log.append(SESSION_RELEASE, "ok")
+        publishPrices()
+    }
+
+    private fun publishPrices() = armed.responder.withState {
         val messages = armed.responder.heldMessages(LIVE_MINT_DATA)
         liveStreams.forEach { stream -> messages.forEach { runCatching { stream.onNext(it) } } }
     }
