@@ -12,6 +12,11 @@ dependencies {
     testImplementation(project(":ui:resources:test-fixtures"))
     testImplementation(libs.bundles.compose.ui.testing)
 
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.testing.androidx.compose.test.junit4)
+
     implementation(project(":apps:flipcash:shared:amount-entry"))
     implementation(project(":apps:flipcash:shared:featureflags"))
     implementation(project(":apps:flipcash:shared:transaction-history"))
