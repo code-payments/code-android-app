@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug builds only: shows the Withdraw v2 amount and address steps from fixture state, with no
+             account behind them. Start it with an intent string extra named state, e.g. address-valid. -->
+        <activity
+            android:name="com.flipcash.app.withdrawal.v2.WithdrawV2PreviewActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>

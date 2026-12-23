@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Withdraw to Wallet v2. Copy as drawn, mixed apostrophes included. -->
+    <string name="withdrawV2_amount_title">Amount to Withdraw</string>
+    <string name="withdrawV2_amount_next">Next</string>
+    <string name="withdrawV2_amount_enterUpTo">Enter up to %1$s</string>
+    <string name="withdrawV2_amount_minimum">Minimum withdrawal %1$s</string>
+    <string name="withdrawV2_amount_tooSmall_title">Withdrawal Amount Too Small</string>
+    <string name="withdrawV2_amount_tooSmall_body">Your withdrawal amount is too small to cover the fee. Please try a different amount</string>
+
+    <string name="withdrawV2_address_title">Withdraw to Wallet</string>
+    <string name="withdrawV2_address_heading">You’ll receive USDC on Solana</string>
+    <string name="withdrawV2_address_body">In your wallet or exchange, choose Receive or Deposit. Copy your address for USDC on Solana.</string>
+    <string name="withdrawV2_address_label">Solana address</string>
+    <string name="withdrawV2_address_placeholder">Enter address</string>
+    <string name="withdrawV2_address_paste">Paste</string>
+    <string name="withdrawV2_address_clear">Clear</string>
+    <string name="withdrawV2_address_noWallet">I Don’t Have a Wallet</string>
+    <string name="withdrawV2_address_next">Next</string>
+    <string name="withdrawV2_address_checking">Checking address…</string>
+    <string name="withdrawV2_address_valid">Valid Solana address</string>
+    <string name="withdrawV2_address_invalid">That isn’t a valid Solana address. Check it and try again.</string>
+    <string name="withdrawV2_address_tokenAccount">That’s a token account. Enter your wallet’s main address.</string>
+    <string name="withdrawV2_address_checkFailed">Couldn’t check this address. Try again.</string>
+    <string name="withdrawV2_address_retry">Retry</string>
+
+    <string name="withdrawV2_tray_wallet_title">You’ll Need a Wallet</string>
+    <string name="withdrawV2_tray_wallet_body">To withdraw, you’ll need a wallet or exchange that accepts USDC on Solana. You can keep your money in Flipcash until you’re ready.</string>
+    <string name="withdrawV2_tray_ok">OK</string>
+
+    <string name="withdrawV2_tray_larger_title">Enter a Larger Amount</string>
+    <string name="withdrawV2_tray_larger_body">The %1$s fee covers your entire %2$s withdrawal. Enter a larger amount to continue.</string>
+    <string name="withdrawV2_tray_larger_cancel">Cancel</string>
+    <string name="withdrawV2_tray_larger_change">Change Amount</string>
+</resources>
