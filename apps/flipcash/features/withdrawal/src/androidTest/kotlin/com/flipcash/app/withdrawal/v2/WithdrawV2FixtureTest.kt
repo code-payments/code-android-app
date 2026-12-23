@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.height
@@ -314,6 +315,9 @@ class WithdrawV2FixtureTest {
         rule.onNode(hasSetTextAction()).assertIsNotFocused()
         assertEquals(shortenAddress(WithdrawV2Fixtures.VALID), shownText())
         assertEquals(WithdrawV2Fixtures.VALID, heldText())
+
+        // The address step checks the address again when it reopens; "Next" comes on once that lands.
+        awaitText(string(R.string.withdrawV2_address_valid))
         next.assertIsEnabled()
     }
 
@@ -423,8 +427,10 @@ class WithdrawV2FixtureTest {
 
     private val enterUpTo get() = string(R.string.withdrawV2_amount_enterUpTo, WithdrawV2Fixtures.CEILING_TEXT)
 
+    // The picker is a scrolling column: on a 1080x2400 screen its last rows start below the fold,
+    // where a click lands on nothing.
     private fun open(fixture: WithdrawV2Fixture) {
-        rule.onNodeWithText(fixture.label).performClick()
+        rule.onNodeWithText(fixture.label).performScrollTo().performClick()
     }
 
     private fun string(id: Int, vararg args: Any): String = rule.activity.getString(id, *args)
