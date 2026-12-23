@@ -10,8 +10,10 @@ import java.math.BigInteger
  * converted back through the same exact rate that valued the balances (CA$299.30 at 1.40 CAD per USD
  * is $213.79 USDC, not CA$299.30 labelled USDC).
  *
- * The conversion is one exact division, rounded once to the cent that is shown, half up: going through
- * USD micros first would round twice and can land a cent away on a sub-cent boundary. The cent is the
+ * The conversion rounds the way iOS does (`WithdrawEntryFunds.usdcMicros`, then
+ * `WithdrawReviewModel.displayedCents`): one exact division half up to the USDC micro, then that micro
+ * figure half up to the cent. The two steps can land a cent away from a single division inside the
+ * half-micro below a cent boundary, so they are kept to stay identical across the apps. The cent is the
  * unit Q45 compares in, so the callout's previous, new and difference are always the figures on screen.
  */
 object WithdrawalUsdc {
@@ -23,14 +25,15 @@ object WithdrawalUsdc {
 
     /**
      * [fiatMicros] of the display currency as whole USDC cents at [usdRate] (display units per USD),
-     * rounded half up. Null for a negative amount or one past signed 64 bits.
+     * rounded half up in two steps as above. Null for a negative amount or one past signed 64 bits.
      */
     fun cents(fiatMicros: Long, usdRate: Rational): Long? {
         if (fiatMicros < 0L) return null
         val numerator = BigInteger.valueOf(fiatMicros) * usdRate.denominator
-        val denominator = usdRate.numerator * CENT
-        val rounded = (numerator * TWO + denominator) / (denominator * TWO)
-        return if (rounded.bitLength() <= 63) rounded.toLong() else null
+        val denominator = usdRate.numerator
+        val micros = (numerator * TWO + denominator) / (denominator * TWO)
+        val cents = (micros * TWO + CENT) / (CENT * TWO)
+        return if (cents.bitLength() <= 63) cents.toLong() else null
     }
 
     /** [cents] in micros of USDC, the unit [WithdrawalFundingInputs] amounts and the copy's money use. */

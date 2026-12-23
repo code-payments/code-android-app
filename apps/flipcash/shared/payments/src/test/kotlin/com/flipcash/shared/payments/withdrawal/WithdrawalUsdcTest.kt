@@ -48,13 +48,17 @@ class WithdrawalUsdcTest {
     }
 
     @Test
-    fun `it matches an exact half-up quotient on long rates and sub-cent amounts`() {
-        // Converting to USD micros first (floor) and then to cents would round twice; one division
-        // must agree with exact decimal arithmetic.
+    fun `it matches iOS and rounds to the micro half up before the cent`() {
+        // iOS: usdcMicros rounds half up to the micro, displayedCents rounds that half up to the cent.
+        // 9_999 micros at rate 2 is 4_999.5 USDC micros: the micro step carries it to 5_000, which the
+        // cent step carries to 1. A single division would read 0.49995 cents and give 0.
+        assertEquals(1L, WithdrawalUsdc.cents(9_999L, rate("2")))
+        assertEquals(0L, WithdrawalUsdc.cents(9_997L, rate("2")))
         for (text in listOf("1.000003", "1.3721", "0.65432", "151.2345", "7.8")) {
             for (micros in listOf(1L, 14_999L, 15_000L, 15_001L, 299_300_000L, 123_456_789L)) {
                 val exact = java.math.BigDecimal(micros)
                     .divide(java.math.BigDecimal(text), 30, java.math.RoundingMode.HALF_UP)
+                    .setScale(0, java.math.RoundingMode.HALF_UP)
                     .divide(java.math.BigDecimal(10_000), 0, java.math.RoundingMode.HALF_UP)
                     .toLong()
                 assertEquals(exact, WithdrawalUsdc.cents(micros, rate(text)), "$micros at $text")
