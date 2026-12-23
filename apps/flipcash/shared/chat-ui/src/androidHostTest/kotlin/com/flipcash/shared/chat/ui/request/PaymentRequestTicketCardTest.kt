@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.flipcash.app.theme.FlipcashTheme
+import com.flipcash.services.models.UserProfile
 import com.getcode.opencode.compose.ExchangeStub
 import com.getcode.opencode.compose.LocalExchange
 import com.getcode.theme.CodeTheme
@@ -310,13 +311,103 @@ class PaymentRequestTicketCardTest {
         }
     }
 
+    private fun showPayers(count: Int, loaded: Int = count, width: Int = 264, scale: Float = 1f) {
+        val status = PaymentRequestTicket.Status.Group(count, List(loaded) { i -> List(16) { i.toByte() } })
+        show {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                PaymentRequestTicketCard(
+                    payable.copy(status = status),
+                    Modifier.width(width.dp),
+                    profileOf = { id -> UserProfile.Empty.copy(displayName = ('A' + id.first().toInt()).toString()) },
+                )
+            }
+        }
+    }
+
+    private fun assertFaces(initials: String) {
+        val centers = initials.map { bounds(it.toString()).center.x }
+        for ((left, right) in centers.zipWithNext()) {
+            assertEquals(with(composeRule.density) { 30.dp.toPx() }, right - left, 1f)
+        }
+        composeRule.onAllNodesWithText((initials.last() + 1).toString(), useUnmergedTree = true).assertCountEquals(0)
+    }
+
     @Test
-    fun `five faces and four six dp gaps precede the count even with seventeen payers`() {
-        val status = PaymentRequestTicket.Status.Group(17, List(17) { i -> List(16) { i.toByte() } })
-        show { PaymentRequestTicketCard(payable.copy(status = status), Modifier.width(264.dp)) }
-        val card = composeRule.onNodeWithTag(PAYMENT_REQUEST_TICKET_TAG).fetchSemanticsNode().boundsInRoot
-        val expected = with(composeRule.density) { (16 + 5 * 24 + 4 * 6 + 8).dp.toPx() }
-        assertEquals(expected, bounds("17 paid").left - card.left, 1f)
+    fun `below the cap every payer has a face`() {
+        showPayers(3)
+        assertFaces("ABC")
+        composeRule.onAllNodesWithText("+", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `five payers still show five faces`() {
+        showPayers(5)
+        assertFaces("ABCDE")
+        composeRule.onAllNodesWithText("+", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `eight payers show four faces and four more in the fifth slot`() {
+        showPayers(8)
+        assertFaces("ABCD")
+        assertEquals(with(composeRule.density) { 30.dp.toPx() }, bounds("+4").center.x - bounds("D").center.x, 1f)
+        assertEquals(bounds("D").center.y, bounds("+4").center.y, 1f)
+        assertFalse(layoutOf("+4").hasVisualOverflow)
+    }
+
+    @Test
+    fun `overflow counts everyone beyond the loaded faces`() {
+        showPayers(17, loaded = 2)
+        assertFaces("AB")
+        assertFalse(layoutOf("+15").hasVisualOverflow)
+    }
+
+    @Test
+    fun `a three digit overflow leaves room on both sides of the circle`() {
+        showPayers(104, loaded = 4)
+        val overflow = layoutOf("+100")
+        assertFalse(overflow.hasVisualOverflow)
+        assertEquals(with(composeRule.density) { 20.dp.roundToPx() }, overflow.layoutInput.constraints.maxWidth)
+    }
+
+    private fun assertFullPaidLabel() {
+        val label = layoutOf("8 paid")
+        assertEquals(1, label.lineCount)
+        assertEquals("8 paid".length, label.getLineEnd(0, visibleEnd = true))
+        assertTrue(label.getLineRight(0) <= label.size.width)
+    }
+
+    @Test
+    fun `one slot shows just the overflow alongside the full paid label`() {
+        showPayers(8, width = 118)
+        composeRule.onAllNodesWithText("A", useUnmergedTree = true).assertCountEquals(0)
+        assertFalse(layoutOf("+8").hasVisualOverflow)
+        assertTrue(bounds("+8").right < bounds("8 paid").left)
+        assertFullPaidLabel()
+    }
+
+    @Test
+    fun `no slots leave the full paid label without faces or overflow`() {
+        showPayers(8, width = 92)
+        composeRule.onAllNodesWithText("A", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("+", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        assertFullPaidLabel()
+    }
+
+    @Test
+    fun `missing payers keep just the paid label even above the cap`() {
+        showPayers(8, loaded = 0)
+        composeRule.onAllNodesWithText("+", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        assertEquals(bounds("$46.60 each").right, bounds("8 paid").right, 1f)
+    }
+
+    @Test
+    fun `large type on a narrow ticket leaves the count intact and reduces the face limit`() {
+        showPayers(8, width = 206, scale = 2f)
+        assertFaces("AB")
+        assertFalse(layoutOf("+6").hasVisualOverflow)
+        assertEquals(1, layoutOf("8 paid").lineCount)
+        assertTrue(bounds("+6").right < bounds("8 paid").left)
     }
 
     @Test
