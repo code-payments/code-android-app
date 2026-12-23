@@ -1,5 +1,6 @@
 package com.flipcash.shared.payments.withdrawal
 
+import com.flipcash.app.core.time.TimeProvider
 import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.fiatMicrosFromUsd
@@ -13,6 +14,7 @@ import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
 import com.getcode.opencode.internal.extensions.fractionDigits
+import com.getcode.opencode.internal.manager.VerifiedState
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.accounts.AccountInfo
@@ -41,8 +43,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
+import java.math.BigDecimal
+import java.math.MathContext
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** A swap as [WithdrawalExecutor] needs to see it. */
 data class SwapView(
@@ -65,12 +71,18 @@ data class SwapView(
 data class PricedSell(
     val amount: VerifiedFiat,
     val quarks: Long,
-    /** Its value in the display currency before the sell fee: what the server's minimum applies to. */
-    val nativeMicros: Long,
+    /** What it is worth before the sell fee, in USD micros. The minimum and the figures shown are read from this. */
+    val soldUsdMicros: Long,
     /** The Dollars it delivers after the sell fee. */
     val netUsdMicros: Long,
     val market: SellMarket,
 )
+
+/** What some sources are worth before their sell fees, and those fees, in USD micros. */
+data class SellTotals(val soldUsdMicros: Long, val feeUsdMicros: Long) {
+    operator fun plus(other: SellTotals) =
+        SellTotals(Math.addExact(soldUsdMicros, other.soldUsdMicros), Math.addExact(feeUsdMicros, other.feeUsdMicros))
+}
 
 /** A withdrawal priced to send: [amount] is debited from Dollars, [fee] comes out of it. */
 data class PricedWithdrawal(
@@ -94,35 +106,104 @@ sealed interface ApprovedDebit {
 }
 
 /**
- * A sell of exactly [quarks] of [from]: at no more than [sellFeeBps], delivering no less than
- * [proceedsUsdMicros], and worth no less than [minimumNativeMicros] before the fee. Selling the approved
- * quarks for more than the review showed leaves the rest in Dollars and needs no new approval; delivering
- * less would need more quarks, which does. A null [sellFeeBps] is one the record lost, which no current fee
- * satisfies.
+ * A sell of exactly [quarks] of [from], signed at whatever it is worth now while that stays inside the
+ * review: at no more than [sellFeeBps], delivering no less than its own [proceedsUsdMicros], worth at least
+ * one minor unit before the fee, and with no figure the review showed going up. Those figures are what this
+ * sale is worth, its fee, the conversion fee over every sale, and the total taken from every source. Each is
+ * rounded as the review rounded it, to [minorDigits] of the display currency.
+ *
+ * What the sale brings in past [proceedsUsdMicros] stays in Dollars. It never makes up for another sale.
+ * [soldUsdMicros] and [sellFeeBps] are null on a record that lost them, which nothing satisfies.
+ *
+ * @property reviewedElsewhere every other source in the review, as reviewed. Dollars count as sold.
+ * @property currentElsewhere the same sources at what they are worth now.
  */
 data class ApprovedSell(
     val from: Mint,
     val quarks: Long,
     val proceedsUsdMicros: Long,
+    val soldUsdMicros: Long?,
     val sellFeeBps: Int?,
-    val minimumNativeMicros: Long,
+    val minorDigits: Int,
+    val reviewedElsewhere: SellTotals,
+    val currentElsewhere: SellTotals,
     override val rate: Rate,
     override val feeUsdMicros: Long,
 ) : ApprovedDebit {
     /** Why [priced] isn't what was approved, or null when it is. */
-    fun mismatch(priced: PricedSell): WithdrawalError? = when {
-        priced.nativeMicros < minimumNativeMicros ->
-            WithdrawalError.SellBelowMinimum(from, priced.nativeMicros, minimumNativeMicros)
-        sellFeeBps == null || priced.market.feeBps > sellFeeBps || priced.netUsdMicros < proceedsUsdMicros -> WithdrawalError.SellChanged(
+    fun mismatch(priced: PricedSell): WithdrawalError? {
+        val changed = WithdrawalError.SellChanged(
             from = from,
             reviewedUsdMicros = proceedsUsdMicros,
             currentUsdMicros = priced.netUsdMicros,
             reviewedFeeBps = sellFeeBps,
             currentFeeBps = priced.market.feeBps,
         )
-        else -> null
+        val usdRate = Rational.fromRate(rate.fx) ?: return changed
+        if (!WithdrawalPricing.isSellable(priced.soldUsdMicros, minorDigits, usdRate)) {
+            return WithdrawalError.SellBelowMinimum(from, priced.soldUsdMicros, minorDigits)
+        }
+        if (soldUsdMicros == null || sellFeeBps == null || priced.quarks != quarks) return changed
+        if (priced.market.feeBps > sellFeeBps || priced.netUsdMicros < proceedsUsdMicros) return changed
+
+        val reviewed = SellTotals(soldUsdMicros, soldUsdMicros - proceedsUsdMicros)
+        val current = priced.totals
+        val reviewedTotal = reviewed + reviewedElsewhere
+        val currentTotal = current + currentElsewhere
+        fun rises(from: Long, to: Long) =
+            WithdrawalPricing.minorUnits(to, usdRate, minorDigits) > WithdrawalPricing.minorUnits(from, usdRate, minorDigits)
+        val figure = when {
+            rises(reviewed.soldUsdMicros, current.soldUsdMicros) -> ReviewFigure.Sold
+            rises(reviewed.feeUsdMicros, current.feeUsdMicros) -> ReviewFigure.SellFee
+            rises(reviewedTotal.feeUsdMicros, currentTotal.feeUsdMicros) -> ReviewFigure.ConversionFee
+            rises(reviewedTotal.soldUsdMicros, currentTotal.soldUsdMicros) -> ReviewFigure.Total
+            else -> return null
+        }
+        return WithdrawalError.SellExceedsReview(from, figure)
+    }
+
+    companion object {
+        /**
+         * The approval for each of [sells] that has a price in [current], checked against the review and
+         * against every other sale at once. [settled] is what the sales missing from [current] were last
+         * priced at. [dollarsUsdMicros] is the part of the review that comes from Dollars.
+         */
+        fun of(
+            sells: List<AuthorizedSell>,
+            current: Map<Mint, SellTotals>,
+            settled: Map<Mint, SellTotals> = emptyMap(),
+            dollarsUsdMicros: Long,
+            rate: Rate,
+            feeUsdMicros: Long,
+        ): List<ApprovedSell> = sells.filter { it.from in current }.map { sell ->
+            val others = sells.filter { it.from != sell.from }
+            val dollars = SellTotals(dollarsUsdMicros, feeUsdMicros = 0L)
+            ApprovedSell(
+                from = sell.from,
+                quarks = sell.quarks,
+                proceedsUsdMicros = sell.proceedsUsdMicros,
+                soldUsdMicros = sell.soldUsdMicros,
+                sellFeeBps = sell.sellFeeBps,
+                minorDigits = rate.currency.fractionDigits,
+                reviewedElsewhere = others.fold(dollars) { sum, other -> sum + other.reviewed },
+                currentElsewhere = others.fold(dollars) { sum, other ->
+                    sum + (current[other.from] ?: settled[other.from] ?: other.reviewed)
+                },
+                rate = rate,
+                feeUsdMicros = feeUsdMicros,
+            )
+        }
     }
 }
+
+/** A figure on the review that a sale may not push up. */
+enum class ReviewFigure { Sold, SellFee, ConversionFee, Total }
+
+internal val PricedSell.totals: SellTotals get() = SellTotals(soldUsdMicros, soldUsdMicros - netUsdMicros)
+
+/** What the review showed for this sale. A record that lost it counts only what the sale delivers. */
+internal val AuthorizedSell.reviewed: SellTotals
+    get() = SellTotals(soldUsdMicros ?: proceedsUsdMicros, feeUsdMicros ?: 0L)
 
 /** A send of exactly [grossUsdMicros] of Dollars, with [feeUsdMicros] out of it. */
 data class ApprovedSend(
@@ -300,6 +381,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     private val accounts: AccountController,
     private val userFlags: UserFlagsCoordinator,
     private val userManager: UserManager,
+    private val time: TimeProvider,
 ) : WithdrawalTransport {
 
     override fun activeAccount(): String? = userManager.accountCluster?.withdrawalAccount
@@ -307,7 +389,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     override suspend fun rate(currency: CurrencyCode): Rate? = bounded("reading the rate") {
         Result.success(verifiedFiatCalculator.resolveVerifiedState(currency, Mint.usdf))
     }.getOrNull()
-        ?.takeIf { CurrencyCode.tryValueOf(it.currencyCode) == currency }
+        ?.takeIf { CurrencyCode.tryValueOf(it.currencyCode) == currency && it.isFresh() }
         ?.let { Rate(it.exchangeRate, currency) }
 
     override suspend fun feeUsdMicros(): Long? {
@@ -367,12 +449,26 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             .getOrElse { return Result.failure(it) }
         if (!amount.provenAt(rate)) return Result.failure(ComputeVerifiedFiatError.StaleRate())
         // Without a verified reserve the calculator falls back to the cached supply.
-        val supply = amount.verifiedState?.reserveSupplyFromBonding
+        val supply = amount.verifiedState?.takeIf { it.reserveSignedAt.isFresh() }?.reserveSupplyFromBonding
             ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
         val market = SellMarket(supply, decimals, feeBps)
         val net = WithdrawalSellSizing.netUsdMicros(quarks, market)
             ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
-        return Result.success(PricedSell(amount, quarks, amount.localFiat.nativeAmount.quarks, net, market))
+        val sold = market.soldUsdMicros(quarks) ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
+        val worth = amount.worth(sold, quarks, market, rate) ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
+        return Result.success(PricedSell(worth, quarks, sold, net, market))
+    }
+
+    /**
+     * This amount at [soldUsdMicros], the worth the review is held to. The calculator cuts its own off at a micro,
+     * which can sign one less than was checked. The rate it carries is per token, so that follows the worth.
+     */
+    private fun VerifiedFiat.worth(soldUsdMicros: Long, quarks: Long, market: SellMarket, rate: Rate): VerifiedFiat? {
+        val fx = Rational.fromRate(rate.fx) ?: return null
+        val native = Fiat(quarks = WithdrawalPricing.displayMicros(soldUsdMicros, fx), currencyCode = rate.currency)
+        val perToken = BigDecimal.valueOf(native.quarks, USD_DECIMALS)
+            .divide(BigDecimal.valueOf(quarks, market.decimals), MathContext.DECIMAL128)
+        return copy(localFiat = localFiat.copy(nativeAmount = native, rate = Rate(perToken.toDouble(), rate.currency)))
     }
 
     override suspend fun sell(
@@ -494,12 +590,25 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         return if (current == feeUsdMicros) null else WithdrawalError.FeeChanged(feeUsdMicros, current)
     }
 
-    /** Whether the proof signed with this amount is for [rate], the one it was valued at. */
+    /** Whether the proof signed with this amount is for [rate], the one it was valued at, and still accepted. */
     private fun VerifiedFiat.provenAt(rate: Rate): Boolean = verifiedState?.let {
-        CurrencyCode.tryValueOf(it.currencyCode) == rate.currency && it.exchangeRate == rate.fx
+        CurrencyCode.tryValueOf(it.currencyCode) == rate.currency && it.exchangeRate == rate.fx && it.isFresh()
     } ?: false
 
+    /** Whether the server still accepts the signed exchange rate. */
+    private fun VerifiedState.isFresh(): Boolean =
+        rateProto.exchangeRate.timestamp.let { Instant.fromEpochSeconds(it.seconds, it.nanos) }.isFresh()
+
+    private fun Instant?.isFresh(): Boolean = this != null && time.now() - this <= MAX_PROOF_AGE
+
     private companion object {
+        /**
+         * The server refuses a sell or a send whose signed rate or reserve is older than this. The proof cache
+         * keeps them for longer, so a proof it still serves can be one the server won't take.
+         */
+        val MAX_PROOF_AGE = 10.minutes
+        const val USD_DECIMALS = 6
+
         /** [TransactionOperations.pollSwapForState]'s default attempts times its interval. */
         val POLL_BUDGET = 90.seconds
     }

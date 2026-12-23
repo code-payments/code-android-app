@@ -5,6 +5,7 @@ import com.codeinc.opencode.gen.currency.v1.coreMintFiatExchangeRate
 import com.codeinc.opencode.gen.currency.v1.launchpadCurrencyReserveState
 import com.codeinc.opencode.gen.currency.v1.verifiedCoreMintFiatExchangeRate
 import com.codeinc.opencode.gen.currency.v1.verifiedLaunchpadCurrencyReserveState
+import com.flipcash.app.core.time.TimeProvider
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.libs.currency.math.CurveTestInitializer
@@ -125,6 +126,9 @@ class OpenCodeWithdrawalTransportTest {
         accounts = accounts,
         userFlags = flags,
         userManager = mockk<UserManager> { every { accountCluster } answers { signedIn } },
+        time = object : TimeProvider {
+            override fun now(): Instant = this@OpenCodeWithdrawalTransportTest.now
+        },
     )
 
     @BeforeTest
@@ -410,7 +414,14 @@ class OpenCodeWithdrawalTransportTest {
         saveRate(rate.currency, rate.fx)
         saveReserve()
         val priced = transport.priceSell(moony, SOLD, rate).getOrThrow()
-        return ApprovedSell(moony, SOLD, priced.netUsdMicros, priced.market.feeBps, 1L, rate, 500_000L)
+        val sell = AuthorizedSell(moony, SOLD, priced.netUsdMicros, priced.market.feeBps, priced.soldUsdMicros)
+        return ApprovedSell.of(
+            sells = listOf(sell),
+            current = mapOf(moony to priced.totals),
+            dollarsUsdMicros = 0L,
+            rate = rate,
+            feeUsdMicros = 500_000L,
+        ).single()
     }
 
     private fun acceptEverything() {
@@ -452,12 +463,12 @@ class OpenCodeWithdrawalTransportTest {
     @Test
     fun `a proof that expires during the last check is replaced or nothing is sent`() = runTest {
         val rate = Rate(1.40, CurrencyCode.CAD)
-        for (at in listOf(779_999L, 780_001L)) {
+        for (at in listOf(600_000L, 600_001L)) {
             for ((what, dispatch) in paying(rate)) {
                 val approved = now
                 onFee = { now = approved + at.milliseconds }
                 acceptEverything()
-                if (at < 780_000L) {
+                if (at == 600_000L) {
                     assertTrue(dispatch().isSuccess, "$what at $at")
                 } else {
                     assertIs<ComputeVerifiedFiatError.StaleRate>(stopped("$what at $at", dispatch))
@@ -530,9 +541,12 @@ class OpenCodeWithdrawalTransportTest {
 
     @Test
     fun `a reserve that rises during the last check signs its own proof, for the same quantity`() = runTest {
-        val risen = SUPPLY / 10 * 11
-        val signed = slot<VerifiedFiat>()
         val sell = approvedSell()
+        // The most the reserve can rise by, in hundredths of a token, with the sale still shown at the same cents.
+        fun cents(supply: Long) = (SellMarket(supply, 10, 0).soldUsdMicros(SOLD)!! + 5_000) / 10_000
+        val risen = generateSequence(SUPPLY) { it + TOKEN / 100 }.takeWhile { cents(it) == cents(SUPPLY) }.last()
+        assertTrue(risen > SUPPLY)
+        val signed = slot<VerifiedFiat>()
         coEvery { transactions.sell(any(), capture(signed), any(), any(), any()) } returns Result.success(swapId)
         onMetadata = {
             now += 1.minutes
@@ -543,6 +557,40 @@ class OpenCodeWithdrawalTransportTest {
 
         assertEquals(risen, signed.captured.verifiedState?.reserveSupplyFromBonding)
         assertEquals(SOLD, signed.captured.localFiat.underlyingTokenAmount.quarks)
+        val worth = SellMarket(risen, 10, 0).soldUsdMicros(SOLD)!!
+        assertTrue(worth > sell.soldUsdMicros!!)
+        assertEquals(worth, signed.captured.localFiat.nativeAmount.quarks)
+    }
+
+    @Test
+    fun `a reserve that rises past what the review showed during the last check moves nothing`() = runTest {
+        for ((what, dispatch) in paying().filterKeys { it.endsWith("sell") }) {
+            saveReserve()
+            onMetadata = { saveReserve(SUPPLY / 10 * 11) }
+            val exceeded = assertIs<WithdrawalError.SellExceedsReview>(stopped(what, dispatch))
+            assertEquals(moony to ReviewFigure.Sold, exceeded.from to exceeded.figure)
+        }
+        verifyNothingMoved()
+    }
+
+    /** The server takes each proof for ten minutes, three fewer than the cache keeps them. */
+    @Test
+    fun `neither proof is signed past ten minutes, however fresh the other is`() = runTest {
+        val rate = Rate(1.40, CurrencyCode.CAD)
+        for (old in listOf("rate", "reserve")) {
+            for ((what, dispatch) in paying(rate).filterKeys { it.endsWith("sell") }) {
+                val approved = now
+                saveRate(CurrencyCode.CAD, 1.40)
+                saveReserve()
+                onFee = {
+                    now = approved + 10.minutes + 1.milliseconds
+                    if (old == "rate") saveReserve() else saveRate(CurrencyCode.CAD, 1.40)
+                }
+                assertIs<ComputeVerifiedFiatError.StaleRate>(stopped("$what with an old $old", dispatch))
+                now = approved
+            }
+        }
+        verifyNothingMoved()
     }
 
     // endregion
@@ -636,14 +684,15 @@ class OpenCodeWithdrawalTransportTest {
     private companion object {
         /** 500 tokens. */
         const val SOLD = 5_000_000_000_000L
-
-        // Both are internal to :services:opencode; what is tested here is that the transport holds up over them.
-        fun proofCache(clock: Clock): VerifiedProtoManager =
-            VerifiedProtoManager::class.java.getDeclaredConstructor(Clock::class.java).newInstance(clock)
-
-        fun calculator(proofs: VerifiedProtoManager, currencies: CurrencyController): VerifiedFiatCalculator =
-            Class.forName("com.getcode.opencode.internal.exchange.RealVerifiedFiatCalculator")
-                .getDeclaredConstructor(VerifiedProtoManager::class.java, CurrencyController::class.java)
-                .newInstance(proofs, currencies) as VerifiedFiatCalculator
+        const val TOKEN = 10_000_000_000L
     }
 }
+
+// Both are internal to :services:opencode; what is tested here is that the transport holds up over them.
+internal fun proofCache(clock: Clock): VerifiedProtoManager =
+    VerifiedProtoManager::class.java.getDeclaredConstructor(Clock::class.java).newInstance(clock)
+
+internal fun calculator(proofs: VerifiedProtoManager, currencies: CurrencyController): VerifiedFiatCalculator =
+    Class.forName("com.getcode.opencode.internal.exchange.RealVerifiedFiatCalculator")
+        .getDeclaredConstructor(VerifiedProtoManager::class.java, CurrencyController::class.java)
+        .newInstance(proofs, currencies) as VerifiedFiatCalculator

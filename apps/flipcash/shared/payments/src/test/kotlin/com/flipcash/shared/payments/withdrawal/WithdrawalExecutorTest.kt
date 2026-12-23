@@ -236,8 +236,8 @@ class WithdrawalExecutorTest {
         assertEquals(1_000_002, authorization.dollarsUsdMicros)
         assertEquals(
             listOf(
-                AuthorizedSell(moony, quarks = 24_903_966_599, proceedsUsdMicros = 2_000_002, sellFeeBps = 0),
-                AuthorizedSell(bits, quarks = 805_791_938, proceedsUsdMicros = 64_712, sellFeeBps = 0),
+                AuthorizedSell(moony, 24_903_966_599, 2_000_002, sellFeeBps = 0, soldUsdMicros = 2_000_002),
+                AuthorizedSell(bits, 805_791_938, 64_712, sellFeeBps = 0, soldUsdMicros = 64_712),
             ),
             authorization.sells,
         )
@@ -304,14 +304,13 @@ class WithdrawalExecutorTest {
         transport.hold(moony, 3_000_000)
         transport.hold(bits, 10_000_000)
         val authorization = review(5_010_000)
-        assertEquals(AuthorizedSell(bits, 124_519_709, 10_000, sellFeeBps = 0), authorization.sells[1])
+        assertEquals(AuthorizedSell(bits, 124_519_709, 10_000, sellFeeBps = 0, soldUsdMicros = 10_000), authorization.sells[1])
         val reviewedSupply = transport.pools.getValue(bits).supply
 
         transport.pools.getValue(bits).supply -= 100 * TOKEN
         val failed = assertFailed(submit(authorization), WithdrawalFailure.BalanceChanged, WithdrawalScreen.BalanceChanged)
         val below = assertIs<WithdrawalError.SellBelowMinimum>(failed.cause)
-        assertEquals(9_999, below.nativeMicros)
-        assertEquals(10_000, below.minimumMicros)
+        assertEquals(9_999, below.soldUsdMicros)
         assertNothingStarted()
 
         transport.pools.getValue(bits).supply = reviewedSupply

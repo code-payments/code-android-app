@@ -10,7 +10,9 @@ import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.math.BigInteger
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -58,7 +60,8 @@ internal object PricingVectors {
 
 /**
  * Runs `pricing_cases` and `pricing_quantities` of the shared vectors through the code the review and the
- * send use. `pricing_approvals` and `pricing_sweep` are in [WithdrawalPricingApprovalTest]. The counts are pinned so a refreshed copy cannot silently drop a case.
+ * send use. `pricing_approvals`, `pricing_approval_sequences` and `pricing_sweep` are in
+ * [WithdrawalPricingApprovalTest]. The counts are pinned so a refreshed copy cannot silently drop a case.
  */
 @RunWith(RobolectricTestRunner::class)
 class WithdrawalPricingVectorsTest {
@@ -70,7 +73,7 @@ class WithdrawalPricingVectorsTest {
     @Test
     fun `every pricing case`() = with(PricingVectors) {
         val cases = fixture.getJSONArray("pricing_cases").objects()
-        assertEquals(40, cases.size, "pricing_cases changed; refresh the count")
+        assertEquals(52, cases.size, "pricing_cases changed; refresh the count")
         val statuses = mutableMapOf<ExecutableStatus, Int>()
         var unpinned = 0
         for (case in cases) {
@@ -166,10 +169,10 @@ class WithdrawalPricingVectorsTest {
         }
         assertEquals(
             mapOf(
-                ExecutableStatus.Ok to 33,
+                ExecutableStatus.Ok to 41,
                 ExecutableStatus.OverCeiling to 3,
-                ExecutableStatus.BelowMinimum to 1,
-                ExecutableStatus.PreflightFailed to 3,
+                ExecutableStatus.BelowMinimum to 3,
+                ExecutableStatus.PreflightFailed to 5,
             ),
             statuses,
         )
@@ -194,6 +197,26 @@ class WithdrawalPricingVectorsTest {
             assertEquals(case.longOrNull("one_quark_less_delivers_usdf_quarks"), less, "$name one quark less")
             assertTrue(less!! < need, "$name isn't the smallest")
         }
+    }
+
+    @Test
+    fun `a figure that doesn't fit is refused, never wrapped`() {
+        val max = BigInteger.valueOf(Long.MAX_VALUE)
+        val min = BigInteger.valueOf(Long.MIN_VALUE)
+        for (fits in listOf(max, max - BigInteger.ONE, BigInteger.ZERO, -BigInteger.ONE, min)) {
+            assertEquals(fits, BigInteger.valueOf(fits.toLongChecked()))
+        }
+        for (over in listOf(max + BigInteger.ONE, min - BigInteger.ONE, BigInteger.ONE.shiftLeft(64), -BigInteger.ONE.shiftLeft(64))) {
+            assertFailsWith<ArithmeticException>("$over") { over.toLongChecked() }
+        }
+
+        val double = Rational.fromRate(2.0)!!
+        val half = Rational.fromRate(0.5)!!
+        assertEquals(Long.MAX_VALUE - 1, WithdrawalPricing.displayMicros(Long.MAX_VALUE / 2, double))
+        assertFailsWith<ArithmeticException> { WithdrawalPricing.displayMicros(Long.MAX_VALUE / 2 + 1, double) }
+        assertFailsWith<ArithmeticException> { WithdrawalPricing.usdMicros(Long.MAX_VALUE / 2 + 1, half) }
+        assertFailsWith<ArithmeticException> { WithdrawalPricing.largestAmountMicros(Long.MAX_VALUE, double) }
+        assertFailsWith<ArithmeticException> { WithdrawalPricing.minorUnits(Long.MAX_VALUE, Rational.fromRate(20_000.0)!!, 2) }
     }
 
     @Test

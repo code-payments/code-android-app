@@ -214,6 +214,7 @@ internal object WithdrawalCodec {
             row(
                 "sell", sell.from.base58(), hex(sell.swapId), sell.fundingIntentId.toByteArray().toHexString(),
                 sell.quarks, sell.proceedsUsdMicros, sell.heldQuarks, sell.dollarsUsdMicros, sell.state.name,
+                sell.soldUsdMicros ?: NOT_KEPT,
             )
         }
         attempt.withdrawal?.let { row("send", hex(it.swapId), it.fundingIntentId.toByteArray().toHexString()) }
@@ -233,7 +234,7 @@ internal object WithdrawalCodec {
         val rows = Rows(text)
         val started = rows.take("started", 1)[0].toLong()
         val authorization = rows.authorization()
-        val sells = rows.all("sell", 8).map {
+        val sells = rows.all("sell", 8..9).map {
             WithdrawalSellRecord(
                 from = Mint(it[0]),
                 swapId = SwapId(bytes(it[1])),
@@ -243,6 +244,8 @@ internal object WithdrawalCodec {
                 heldQuarks = it[5].toLong(),
                 dollarsUsdMicros = it[6].toLong(),
                 state = WithdrawalSellState.valueOf(it[7]),
+                // Eight fields: written before the sale's gross worth was kept.
+                soldUsdMicros = it.getOrNull(8).kept()?.toLong(),
             )
         }
         val send = rows.all("send", 2).map { WithdrawalSendRecord(SwapId(bytes(it[0])), bytes(it[1])) }
@@ -284,7 +287,7 @@ internal object WithdrawalCodec {
             value.destination.base58(), value.destinationOwner.base58(),
         )
         for (sell in value.sells) {
-            row("leg", sell.from.base58(), sell.quarks, sell.proceedsUsdMicros, sell.sellFeeBps ?: NO_FEE)
+            row("leg", sell.from.base58(), sell.quarks, sell.proceedsUsdMicros, sell.sellFeeBps ?: NOT_KEPT, sell.soldUsdMicros ?: NOT_KEPT)
         }
     }
 
@@ -301,10 +304,9 @@ internal object WithdrawalCodec {
             dollarsUsdMicros = fields[7].toLong(),
             destination = PublicKey(fields[8]),
             destinationOwner = PublicKey(fields[9]),
-            sells = all("leg", 3..4).map {
-                // Three fields: written before the sell fee was kept.
-                val feeBps = it.getOrNull(3)?.takeIf { field -> field != NO_FEE }?.toInt()
-                AuthorizedSell(Mint(it[0]), it[1].toLong(), it[2].toLong(), feeBps)
+            sells = all("leg", 3..5).map {
+                // Three fields: written before the sell fee was kept. Four: before the sale's gross worth was.
+                AuthorizedSell(Mint(it[0]), it[1].toLong(), it[2].toLong(), it.getOrNull(3).kept()?.toInt(), it.getOrNull(4).kept()?.toLong())
             },
         )
     }
@@ -318,6 +320,8 @@ internal object WithdrawalCodec {
     private fun StringBuilder.row(name: String, vararg fields: Any) {
         append(name).append('=').appendLine(fields.joinToString(SEPARATOR.toString()))
     }
+
+    private fun String?.kept(): String? = takeIf { it != NOT_KEPT }
 
     private fun hex(id: SwapId): String = id.value.toByteArray().toHexString()
 
@@ -352,5 +356,5 @@ internal object WithdrawalCodec {
     }
 
     private const val SENT = "Sent"
-    private const val NO_FEE = "none"
+    private const val NOT_KEPT = "none"
 }

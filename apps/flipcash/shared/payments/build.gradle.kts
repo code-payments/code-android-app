@@ -20,10 +20,10 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.grpc.api)
     testImplementation(libs.grpc.protobuf.lite)
-    testImplementation(libs.ocp.client.protocol)
     testImplementation(project(":libs:currency-math:test-fixtures"))
 
     implementation(libs.androidx.datastore.preferences.core)
+    implementation(libs.ocp.client.protocol)
     implementation(project(":apps:flipcash:core"))
     implementation(project(":apps:flipcash:shared:chat"))
     implementation(project(":apps:flipcash:shared:contacts"))

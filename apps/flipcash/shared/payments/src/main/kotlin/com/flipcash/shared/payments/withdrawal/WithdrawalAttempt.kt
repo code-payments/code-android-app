@@ -18,16 +18,21 @@ import com.getcode.solana.keys.base58
 val AccountCluster.withdrawalAccount: String get() = authorityPublicKey.base58()
 
 /**
- * One conversion the user reviewed: exactly [quarks] of [from], which delivered [proceedsUsdMicros]
- * after a sell fee of [sellFeeBps] when it was priced. [sellFeeBps] is null only on a record written
- * before the fee was kept, which matches no pool, so that review can't sell again.
+ * One conversion the user reviewed: exactly [quarks] of [from], worth [soldUsdMicros] and delivering
+ * [proceedsUsdMicros] after a sell fee of [sellFeeBps]. These stay the figures the review showed, however
+ * often the sale is priced again. [sellFeeBps] and [soldUsdMicros] are null only on a record written before
+ * they were kept. Nothing can be compared with such a record, so that review can't sell again.
  */
 data class AuthorizedSell(
     val from: Mint,
     val quarks: Long,
     val proceedsUsdMicros: Long,
     val sellFeeBps: Int? = null,
-)
+    val soldUsdMicros: Long? = null,
+) {
+    /** The fee the review showed for this sale; null when the record doesn't say. */
+    internal val feeUsdMicros: Long? get() = soldUsdMicros?.let { it - proceedsUsdMicros }
+}
 
 /**
  * The money one review authorises, all of it in the units that are signed. A submit sells exactly
@@ -90,7 +95,8 @@ enum class WithdrawalSellState {
 }
 
 /**
- * A sell of [AuthorizedSell.quarks] under ids chosen before the call. [heldQuarks] of [from] and
+ * A sell of [AuthorizedSell.quarks] under ids chosen before the call. It was last priced at [soldUsdMicros],
+ * delivering [proceedsUsdMicros]; [soldUsdMicros] is null on a record written before it was kept. [heldQuarks] of [from] and
  * [dollarsUsdMicros] are the balances just before it. They are a record only: how far a balance has moved
  * since says nothing about this sale.
  */
@@ -103,7 +109,11 @@ data class WithdrawalSellRecord(
     val heldQuarks: Long,
     val dollarsUsdMicros: Long,
     val state: WithdrawalSellState = WithdrawalSellState.Dispatched,
-)
+    val soldUsdMicros: Long? = null,
+) {
+    /** What it was last priced at; null when the record doesn't say. */
+    internal val totals: SellTotals? get() = soldUsdMicros?.let { SellTotals(it, it - proceedsUsdMicros) }
+}
 
 /** The Dollars to USDC withdrawal, under ids chosen before the call. What it signs is the authorization. */
 data class WithdrawalSendRecord(

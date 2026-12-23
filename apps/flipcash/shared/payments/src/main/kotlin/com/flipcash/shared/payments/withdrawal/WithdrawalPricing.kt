@@ -71,13 +71,13 @@ object WithdrawalPricing {
     /** [amountMicros] of the display currency in USD micros at [usdRate], half up in one rounding. */
     fun usdMicros(amountMicros: Long, usdRate: Rational): Long {
         val numerator = BigInteger.valueOf(amountMicros) * usdRate.denominator * TWO + usdRate.numerator
-        return numerator.divide(usdRate.numerator * TWO).longValueExact()
+        return numerator.divide(usdRate.numerator * TWO).toLongChecked()
     }
 
     /** [usdMicros] shown in the display currency at [usdRate], half up. */
     fun displayMicros(usdMicros: Long, usdRate: Rational): Long {
         val numerator = BigInteger.valueOf(usdMicros) * usdRate.numerator * TWO + usdRate.denominator
-        return numerator.divide(usdRate.denominator * TWO).longValueExact()
+        return numerator.divide(usdRate.denominator * TWO).toLongChecked()
     }
 
     /** The largest amount that [usdMicros] turns into no more than [ceilingUsdMicros]. */
@@ -85,8 +85,23 @@ object WithdrawalPricing {
         // Everything strictly under (ceiling + 1/2) × rate rounds to the ceiling or less.
         val edge = (BigInteger.valueOf(ceilingUsdMicros) * TWO + BigInteger.ONE) * usdRate.numerator
         val (whole, rest) = edge.divideAndRemainder(usdRate.denominator * TWO)
-        return (if (rest.signum() == 0) whole - BigInteger.ONE else whole).longValueExact()
+        return (if (rest.signum() == 0) whole - BigInteger.ONE else whole).toLongChecked()
     }
+
+    /** How many minor units of the display currency [usdMicros] shows as, half up in one rounding. */
+    fun minorUnits(usdMicros: Long, usdRate: Rational, minorDigits: Int): Long {
+        val unit = BigInteger.valueOf(WithdrawalPlanner.minorUnitMicros(minorDigits)) * usdRate.denominator
+        val numerator = BigInteger.valueOf(usdMicros) * usdRate.numerator * TWO + unit
+        return numerator.divide(unit * TWO).toLongChecked()
+    }
+
+    /**
+     * Whether a sale worth [soldUsdMicros] before its fee is at least one minor unit, compared exactly. The
+     * list of balances, the plan and every check before a sell use this one test, so a balance that is offered
+     * can also be sold.
+     */
+    fun isSellable(soldUsdMicros: Long, minorDigits: Int, usdRate: Rational): Boolean =
+        !soldUsdMicros.isUnder(WithdrawalPlanner.minorUnitMicros(minorDigits), usdRate)
 
     /** The [holdings] that can be sent, in the order they fund a withdrawal. */
     fun eligible(holdings: List<WithdrawalHolding>, minorDigits: Int, usdRate: Rational): List<WithdrawalHolding> {
@@ -94,8 +109,11 @@ object WithdrawalPricing {
         return holdings
             .filter { holding ->
                 // Dollars live from half a minor unit; the server refuses to swap anything under a whole one.
-                val counted = if (holding.isDollars) Math.multiplyExact(holding.balanceUsdMicros, 2L) else holding.balanceUsdMicros
-                !counted.isUnder(unit, usdRate)
+                if (holding.isDollars) {
+                    !Math.multiplyExact(holding.balanceUsdMicros, 2L).isUnder(unit, usdRate)
+                } else {
+                    isSellable(holding.balanceUsdMicros, minorDigits, usdRate)
+                }
             }
             .sortedWith(compareBy({ !it.isDollars }, { it.balanceUsdMicros }, { it.id }))
     }
@@ -132,7 +150,7 @@ object WithdrawalPricing {
 
         val legs = legs(send, live, usdRate)
         val unit = WithdrawalPlanner.minorUnitMicros(minorDigits)
-        val short = legs.firstOrNull { it.conversion && it.quarks!!.soldUsdMicros.isUnder(unit, usdRate) }
+        val short = legs.firstOrNull { it.conversion && !isSellable(it.quarks!!.soldUsdMicros, minorDigits, usdRate) }
         val conversionFee = displayMicros(legs.sumOf { it.quarks!!.feeUsdMicros }, usdRate)
         return ExecutableWithdrawalPlan(
             plan = raw.copy(
@@ -192,4 +210,13 @@ object WithdrawalPricing {
         BigInteger.valueOf(this) * usdRate.numerator < BigInteger.valueOf(micros) * usdRate.denominator
 
     private val TWO = BigInteger.valueOf(2L)
+}
+
+/**
+ * This value as a [Long], or an [ArithmeticException] when it doesn't fit. `BigInteger.longValueExact` does
+ * the same but only exists from API 31, and isn't desugared for the older versions this app runs on.
+ */
+internal fun BigInteger.toLongChecked(): Long {
+    if (bitLength() > 63) throw ArithmeticException("$this is out of Long range")
+    return toLong()
 }

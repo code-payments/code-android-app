@@ -42,8 +42,8 @@ class DataStoreWithdrawalStoreTest {
         feeUsdMicros = 500_000,
         dollarsUsdMicros = 1_000_002,
         sells = listOf(
-            AuthorizedSell(moony, 24_903_966_599, 2_000_002, sellFeeBps = 100),
-            AuthorizedSell(bits, 35_289_000_000, 2_834_155, sellFeeBps = 0),
+            AuthorizedSell(moony, 24_903_966_599, 2_000_002, sellFeeBps = 100, soldUsdMicros = 2_020_204),
+            AuthorizedSell(bits, 35_289_000_000, 2_834_155, sellFeeBps = 0, soldUsdMicros = 2_834_155),
         ),
         destination = PublicKey(List(32) { 22 }),
         destinationOwner = PublicKey(List(32) { 21 }),
@@ -62,6 +62,7 @@ class DataStoreWithdrawalStoreTest {
                 heldQuarks = 24_903_966_599,
                 dollarsUsdMicros = 1_000_002,
                 state = WithdrawalSellState.Settled,
+                soldUsdMicros = 2_020_210,
             ),
             WithdrawalSellRecord(
                 from = bits,
@@ -72,6 +73,7 @@ class DataStoreWithdrawalStoreTest {
                 heldQuarks = 99_000_000_000,
                 dollarsUsdMicros = 3_000_004,
                 state = WithdrawalSellState.Finalized,
+                soldUsdMicros = 2_834_155,
             ),
         ),
         withdrawal = WithdrawalSendRecord(SwapId(List(32) { 8 }), List(32) { 9 }),
@@ -233,15 +235,40 @@ class DataStoreWithdrawalStoreTest {
         val key = DataStoreWithdrawalStore.resultsKey(ACCOUNT)
         val written = dataStore.data.first()[key].orEmpty()
         val older = written.lines().joinToString("\n") { row ->
-            if (row.startsWith("leg=") || row.startsWith("result=")) row.substringBeforeLast('|') else row
+            when {
+                row.startsWith("leg=") -> row.substringBeforeLast('|').substringBeforeLast('|')
+                row.startsWith("result=") -> row.substringBeforeLast('|')
+                else -> row
+            }
         }
         assertNotEquals(written, older)
         dataStore.edit { it[key] = older }
 
         val result = read().results.single()
         assertEquals(listOf(null, null), result.authorization.sells.map { it.sellFeeBps })
+        assertEquals(listOf(null, null), result.authorization.sells.map { it.soldUsdMicros })
         assertEquals(attempt.authorization.sells.map { it.quarks }, result.authorization.sells.map { it.quarks })
         assertTrue(result.reported && result.seen)
+    }
+
+    @Test
+    fun `records from before the sold worth still read, and only that is missing`() {
+        val text = WithdrawalCodec.encode(attempt)
+        val older = text.lines().joinToString("\n") { row ->
+            if (row.startsWith("leg=") || row.startsWith("sell=")) row.substringBeforeLast('|') else row
+        }
+        assertNotEquals(text, older)
+
+        val read = WithdrawalCodec.attempt(older)
+        val authorization = attempt.authorization
+        val sells = authorization.sells.map { it.copy(soldUsdMicros = null) }
+        assertEquals(
+            attempt.copy(
+                authorization = authorization.copy(sells = sells),
+                sells = attempt.sells.map { it.copy(soldUsdMicros = null) },
+            ),
+            read,
+        )
     }
 
     @Test

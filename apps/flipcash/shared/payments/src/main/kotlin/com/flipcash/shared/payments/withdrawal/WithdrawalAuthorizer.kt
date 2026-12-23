@@ -32,8 +32,9 @@ class WithdrawalAuthorizer @Inject constructor(
 
     /**
      * The withdrawal of [amountMicros] that [reviewed] describes, for [owner] to sign. Fails with
-     * [WithdrawalError.ReviewOutdated] when the rate, fee or legs on the card aren't the current ones,
-     * and with another [WithdrawalError] or a pricing error when the balances can't fund it. Reads only.
+     * [WithdrawalError.ReviewOutdated] when the rate or fee on the card isn't the current one, or its legs
+     * no longer cover the amount without costing more than it shows, and with another
+     * [WithdrawalError] or a pricing error when the balances can't fund it. Reads only.
      */
     suspend fun authorize(
         owner: AccountCluster,
@@ -50,37 +51,50 @@ class WithdrawalAuthorizer @Inject constructor(
         if (fee != reviewed.flatFeeUsdMicros) return outdated("fee")
         val holdings = transport.holdings(owner).getOrElse { return Result.failure(it) }
         val current = transport.valued(holdings, rate, fee) ?: return Result.failure(WithdrawalError.NoRate())
-        val plan = current.plan(amountMicros)
+        val now = current.plan(amountMicros)
+        val plan = reviewed.plan(amountMicros)
         val gross = current.signedGrossUsdMicros(amountMicros)
-        if (plan.status != ExecutableStatus.Ok || gross <= fee) {
+        val unfundable = now.status == ExecutableStatus.OverCeiling || now.status == ExecutableStatus.BelowMinimum
+        // A plan made now can fail on a last sale the card doesn't have, so on its own that isn't a reason to stop.
+        if (unfundable || gross <= fee || (now.status != ExecutableStatus.Ok && plan.status != ExecutableStatus.Ok)) {
             // A balance that couldn't be priced may be the one that would have covered it.
             if (current.unpriced.isNotEmpty()) return Result.failure(WithdrawalError.BalancesUnavailable())
-            return Result.failure(WithdrawalError.Unplannable(plan.status, plan.failure))
+            return Result.failure(WithdrawalError.Unplannable(now.status, now.failure))
         }
-        if (plan.legs != reviewed.plan(amountMicros).legs) return outdated("funding")
+        if (plan.status != ExecutableStatus.Ok) return outdated("funding")
 
-        val minimum = WithdrawalMinimumTransfer.minimumMicros(current.minorDigits)
+        // The quantities and figures the card shows are the ones approved. They are never sized again after
+        // the review, even when the reserve has moved: a sale is signed at its worth now, inside those figures.
         val sells = plan.legs.filter { it.conversion }.map { leg ->
             val row = checkNotNull(leg.quarks)
-            val from = Mint(leg.source)
-            // The quantity the card shows is the one signed. It is never sized again after the review.
-            val quarks = checkNotNull(row.tokenQuarks)
-            val priced = transport.priceSell(from, quarks, rate).getOrElse { return Result.failure(it) }
-            // The reserve can move between the two reads, so what is signed is held to the row itself.
-            if (
-                priced.quarks != quarks ||
-                priced.market.feeBps != leg.sellFeeBps ||
-                priced.netUsdMicros != row.deliveredUsdMicros ||
-                priced.market.soldUsdMicros(quarks) != row.soldUsdMicros
-            ) {
-                return outdated("funding")
-            }
-            if (priced.nativeMicros < minimum) {
-                return Result.failure(WithdrawalError.SellBelowMinimum(from, priced.nativeMicros, minimum))
-            }
-            AuthorizedSell(from, quarks, row.deliveredUsdMicros, leg.sellFeeBps)
+            AuthorizedSell(
+                from = Mint(leg.source),
+                quarks = checkNotNull(row.tokenQuarks),
+                proceedsUsdMicros = row.deliveredUsdMicros,
+                sellFeeBps = leg.sellFeeBps,
+                soldUsdMicros = row.soldUsdMicros,
+            )
         }
         val dollars = plan.legs.filter { !it.conversion }.sumOf { checkNotNull(it.quarks).soldUsdMicros }
+        if (holdings.dollarsUsdMicros < dollars || sells.any { holdings.heldQuarks(it.from) < it.quarks }) {
+            return outdated("funding")
+        }
+        val prices = transport.priceSells(sells.associate { it.from to it.quarks }, rate)
+            .mapValues { (_, price) -> price.getOrElse { return Result.failure(it) } }
+        val approvals = ApprovedSell.of(
+            sells = sells,
+            current = prices.mapValues { (_, priced) -> priced.totals },
+            dollarsUsdMicros = dollars,
+            rate = rate,
+            feeUsdMicros = fee,
+        )
+        for (approved in approvals) {
+            when (val mismatch = approved.mismatch(prices.getValue(approved.from))) {
+                null -> Unit
+                is WithdrawalError.SellBelowMinimum -> return Result.failure(mismatch)
+                else -> return outdated("funding")
+            }
+        }
         // Last, after every read: someone else may have signed in meanwhile.
         if (transport.activeAccount() != account) return Result.failure(WithdrawalError.AccountChanged())
         return Result.success(

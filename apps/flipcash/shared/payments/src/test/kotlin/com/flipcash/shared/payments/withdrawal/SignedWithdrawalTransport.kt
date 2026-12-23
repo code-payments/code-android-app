@@ -1,0 +1,181 @@
+package com.flipcash.shared.payments.withdrawal
+
+import com.codeinc.opencode.gen.common.v1.solanaAccountId
+import com.codeinc.opencode.gen.currency.v1.coreMintFiatExchangeRate
+import com.codeinc.opencode.gen.currency.v1.launchpadCurrencyReserveState
+import com.codeinc.opencode.gen.currency.v1.verifiedCoreMintFiatExchangeRate
+import com.codeinc.opencode.gen.currency.v1.verifiedLaunchpadCurrencyReserveState
+import com.flipcash.app.core.time.TimeProvider
+import com.flipcash.app.userflags.UserFlagsCoordinator
+import com.flipcash.services.controllers.AccountController
+import com.flipcash.services.models.UserFlags
+import com.flipcash.services.user.UserManager
+import com.getcode.opencode.controllers.CurrencyController
+import com.getcode.opencode.controllers.TokenController
+import com.getcode.opencode.controllers.TransactionOperations
+import com.getcode.opencode.exchange.VerifiedFiat
+import com.getcode.opencode.internal.solana.model.SwapId
+import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.Rate
+import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
+import com.google.protobuf.ByteString
+import com.google.protobuf.Timestamp
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+/**
+ * [fake]'s server behind the shipped [OpenCodeWithdrawalTransport]: every rate, price and amount signed comes
+ * from the production transport, verified calculator and proof cache, fed with proofs of [fake]'s pools. What
+ * would have gone over the network is kept in [signedSells], [signedSends] and [signedFundings], and only then
+ * does [fake] settle it.
+ */
+class SignedWithdrawalTransport(
+    val fake: FakeWithdrawalTransport,
+    owner: AccountCluster,
+) : WithdrawalTransport by fake {
+
+    val signedSells = mutableListOf<VerifiedFiat>()
+    val signedSends = mutableListOf<VerifiedFiat>()
+    val signedFundings = mutableListOf<VerifiedFiat>()
+
+    var now: Instant = Instant.fromEpochSeconds(1_800_000_000)
+    private val proofs = proofCache(object : Clock {
+        override fun now(): Instant = this@SignedWithdrawalTransport.now
+    })
+
+    private val transactions = mockk<TransactionOperations> {
+        coEvery { sell(any(), any(), any(), any(), any()) } coAnswers {
+            signedSells += secondArg<VerifiedFiat>()
+            Result.success(arg(3))
+        }
+        coEvery { withdrawUsdf(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            signedSends += firstArg<VerifiedFiat>()
+            Result.success(arg(5))
+        }
+        coEvery { fundSwap(any(), any(), any(), any()) } coAnswers {
+            signedFundings += thirdArg<VerifiedFiat>()
+            Result.success(Unit)
+        }
+    }
+
+    private val shipped = OpenCodeWithdrawalTransport(
+        transactions = transactions,
+        swaps = mockk(),
+        tokenCoordinator = mockk(),
+        verifiedFiatCalculator = calculator(
+            proofs,
+            mockk<CurrencyController> { coEvery { getLiveMintData(any(), any(), any()) } returns Result.success(Unit) },
+        ),
+        tokenController = mockk<TokenController> {
+            coEvery { getTokenMetadata(any<List<Mint>>()) } coAnswers {
+                Result.success(firstArg<List<Mint>>().mapNotNull { fake.pools[it]?.token })
+            }
+        },
+        accounts = mockk<AccountController> { coEvery { getUserFlags() } returns Result.success(mockk<UserFlags>()) },
+        userFlags = mockk<UserFlagsCoordinator> {
+            coEvery { withdrawalFeeFor(any()) } answers { fake.fee?.let { Fiat(it, CurrencyCode.USD) } }
+        },
+        userManager = mockk<UserManager> {
+            every { accountCluster } answers { owner.takeIf { fake.account == it.withdrawalAccount } }
+        },
+        time = object : TimeProvider {
+            override fun now(): Instant = this@SignedWithdrawalTransport.now
+        },
+    )
+
+    /** Streams a proof of the rate and of every pool as they are on the server now. */
+    private fun stream() {
+        val at = Timestamp.newBuilder().setSeconds(now.epochSeconds).build()
+        fake.verifiedRate?.let { rate ->
+            proofs.saveRates(
+                listOf(
+                    verifiedCoreMintFiatExchangeRate {
+                        exchangeRate = coreMintFiatExchangeRate {
+                            currencyCode = rate.currency.name
+                            exchangeRate = rate.fx
+                            timestamp = at
+                        }
+                    },
+                ),
+            )
+        }
+        proofs.saveReserveStates(
+            fake.pools.values.map { pool ->
+                verifiedLaunchpadCurrencyReserveState {
+                    reserveState = launchpadCurrencyReserveState {
+                        mint = solanaAccountId { value = ByteString.copyFrom(pool.mint.bytes.toByteArray()) }
+                        supplyFromBonding = pool.supply
+                        timestamp = at
+                    }
+                }
+            },
+        )
+    }
+
+    override suspend fun rate(currency: CurrencyCode): Rate? {
+        stream()
+        return shipped.rate(currency)
+    }
+
+    override suspend fun feeUsdMicros(): Long? = shipped.feeUsdMicros()
+
+    override suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> {
+        stream()
+        return shipped.priceSell(from, quarks, rate)
+    }
+
+    override suspend fun priceSells(quarks: Map<Mint, Long>, rate: Rate): Map<Mint, Result<PricedSell>> {
+        stream()
+        return shipped.priceSells(quarks, rate)
+    }
+
+    override suspend fun priceWithdrawal(
+        grossUsdMicros: Long,
+        feeUsdMicros: Long,
+        rate: Rate,
+    ): Result<PricedWithdrawal> {
+        stream()
+        return shipped.priceWithdrawal(grossUsdMicros, feeUsdMicros, rate)
+    }
+
+    override suspend fun sell(
+        owner: AccountCluster,
+        sell: ApprovedSell,
+        swapId: SwapId,
+        fundingIntentId: List<Byte>,
+    ): Result<Unit> {
+        stream()
+        shipped.sell(owner, sell, swapId, fundingIntentId).onFailure { return Result.failure(it) }
+        return fake.sell(owner, sell, swapId, fundingIntentId)
+    }
+
+    override suspend fun withdraw(
+        owner: AccountCluster,
+        send: ApprovedSend,
+        destination: PublicKey,
+        destinationOwner: PublicKey,
+        swapId: SwapId,
+        fundingIntentId: List<Byte>,
+    ): Result<Unit> {
+        stream()
+        shipped.withdraw(owner, send, destination, destinationOwner, swapId, fundingIntentId)
+            .onFailure { return Result.failure(it) }
+        return fake.withdraw(owner, send, destination, destinationOwner, swapId, fundingIntentId)
+    }
+
+    override suspend fun fund(
+        owner: AccountCluster,
+        debit: ApprovedDebit,
+        fundingIntentId: List<Byte>,
+    ): Result<Unit> {
+        stream()
+        shipped.fund(owner, debit, fundingIntentId).onFailure { return Result.failure(it) }
+        return fake.fund(owner, debit, fundingIntentId)
+    }
+}

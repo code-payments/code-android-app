@@ -232,7 +232,8 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
             mint = from,
             rate = rate,
         )
-        return Result.success(PricedSell(VerifiedFiat(amount), quarks, native.quarks, net, pool.market))
+        val sold = pool.market.soldUsdMicros(quarks) ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
+        return Result.success(PricedSell(VerifiedFiat(amount), quarks, sold, net, pool.market))
     }
 
     override suspend fun sell(
