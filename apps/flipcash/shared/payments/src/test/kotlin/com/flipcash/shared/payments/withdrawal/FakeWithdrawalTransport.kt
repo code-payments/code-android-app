@@ -85,6 +85,12 @@ class FakeWithdrawalTransport : WithdrawalTransport {
     /** Holds [withdraw] until completed, to overlap a second swipe with the first. */
     var withdrawGate: CompletableDeferred<Unit>? = null
 
+    /**
+     * Holds [sell]'s answer after the server has the swap. Awaited inside runCatching, as the
+     * controllers wrap their calls, so a cancelled swipe sees a failed Result, not a throw.
+     */
+    var sellGate: CompletableDeferred<Unit>? = null
+
     val sells = mutableListOf<SellCall>()
     val withdrawals = mutableListOf<WithdrawCall>()
     val funded = mutableListOf<SwapId>()
@@ -137,7 +143,12 @@ class FakeWithdrawalTransport : WithdrawalTransport {
         events += "price"
         val mint = Mint(leg.source)
         priceSellErrors.remove(mint)?.let { return Result.failure(it) }
-        val native = priceSellOverrides[mint] ?: if (leg.partial) leg.soldMicros else leg.balanceMicros
+        val native = priceSellOverrides[mint] ?: if (leg.partial) leg.soldMicros else null
+        if (native == null) {
+            // A whole balance is priced from its held quarks, as the production adapter does.
+            val held = balances[mint] ?: 0L
+            return Result.success(VerifiedFiat(localFiat(held, local(held, rate), rate, mint)))
+        }
         return Result.success(VerifiedFiat(localFiat(usd(native, rate), native, rate, mint)))
     }
 
@@ -145,7 +156,9 @@ class FakeWithdrawalTransport : WithdrawalTransport {
         val usd = amount.localFiat.underlyingTokenAmount.quarks
         events += "sell"
         sells += SellCall(from, usd, amount.localFiat.nativeAmount.quarks, swapId, fundingIntentId)
-        return submit(sellScripts, swapId, from, usd, null)
+        val result = submit(sellScripts, swapId, from, usd, null)
+        sellGate?.let { gate -> runCatching { gate.await() }.onFailure { return Result.failure(it) } }
+        return result
     }
 
     override suspend fun priceWithdrawal(amountMicros: Long, rate: Rate, flatFeeUsdMicros: Long): Result<PricedWithdrawal> {

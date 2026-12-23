@@ -4,6 +4,7 @@ import com.flipcash.shared.payments.withdrawal.FakeWithdrawalTransport.Await
 import com.flipcash.shared.payments.withdrawal.FakeWithdrawalTransport.Submit
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
+import com.getcode.opencode.model.core.errors.GetSwapError
 import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.core.errors.SwapError
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -14,6 +15,7 @@ import com.getcode.solana.keys.PublicKey
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -104,6 +106,33 @@ class WithdrawalExecutorTest {
     }
 
     @Test
+    fun `a partial last sell at an uneven rate stops a micro short of the send`() = runTest {
+        // Known gap in the planner's leg sizing (WithdrawalFunding.kt, not this executor): at
+        // 1.3737 CAD per USD it sizes the partial leg as amount - round(D*fx) - round(M*fx) in CAD
+        // micros, while whole legs deliver their exact USD. The sells land 1 micro of USD under
+        // the send, and the strict Dollars check refuses it after real sells, so the user sees
+        // 4.3d. This pins today's behaviour until the planner sizes the partial leg to cover the
+        // send in USD; then this case should be Sent.
+        transport.rate = Rate(1.3737, CurrencyCode.CAD)
+        transport.dollars = 1_000_002
+        transport.balances[moony] = 2_000_002
+        transport.balances[bits] = 5_000_000
+        val amount = 4_210_000L
+        val fee = FakeWithdrawalTransport.local(FEE, transport.rate!!)
+
+        val outcome = assertIs<WithdrawalOutcome.Failed>(
+            submit(terms(amount, CurrencyCode.CAD, receive = amount - fee)),
+        )
+
+        assertEquals(listOf(moony, bits), transport.sells.map { it.from })
+        assertEquals(WithdrawalScreen.PartialConversion, outcome.screen)
+        val short = assertIs<WithdrawalError.DollarsShort>(outcome.cause)
+        assertEquals(3_064_716, short.neededUsdMicros)
+        assertEquals(3_064_715, short.heldUsdMicros)
+        assertTrue(transport.withdrawals.isEmpty())
+    }
+
+    @Test
     fun `local display money is sent as its USD value, with the fee in USD`() = runTest {
         transport.rate = Rate(2.0, CurrencyCode.CAD)
         transport.dollars = 10_000_000
@@ -157,6 +186,7 @@ class WithdrawalExecutorTest {
         val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
 
         assertEquals(WithdrawalFailure.StaleRate, outcome.failure)
+        assertTrue(outcome.firstReport)
         assertTrue(transport.withdrawals.isEmpty())
     }
 
@@ -219,6 +249,7 @@ class WithdrawalExecutorTest {
         val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
 
         assertEquals(WithdrawalScreen.NothingSent, outcome.screen)
+        assertTrue(outcome.firstReport)
         assertTrue(transport.withdrawals.isEmpty())
     }
 
@@ -298,6 +329,51 @@ class WithdrawalExecutorTest {
         assertIs<WithdrawalOutcome.Sent>(retry)
         assertEquals(1, transport.sells.size)
         assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a swipe cancelled while its sell is unanswered keeps the ids, and the next swipe resumes it`() = runTest {
+        transport.dollars = 1_000_000
+        transport.balances[moony] = 9_000_000
+        transport.sellGate = CompletableDeferred()
+
+        val swipe = launch { submit(terms(5_000_000)) }
+        runCurrent()
+        swipe.cancel()
+        swipe.join()
+
+        val kept = assertNotNull(store.current)
+        assertEquals(transport.sells.single().swapId, kept.sells.single().swapId)
+        assertTrue(transport.withdrawals.isEmpty())
+
+        transport.sellGate = null
+        val resumed = WithdrawalExecutor(transport, store).also { it.settleInterval = Duration.ZERO }
+        val retry = resumed.submit(terms(5_000_000), owner, SWIPE + 60_000)
+
+        assertIs<WithdrawalOutcome.Sent>(retry)
+        assertEquals(1, transport.sells.size)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a swipe cancelled before its send reaches the server sends once, under the kept ids`() = runTest {
+        transport.dollars = 10_000_000
+        transport.withdrawGate = CompletableDeferred()
+
+        val swipe = launch { submit(terms(5_000_000)) }
+        runCurrent()
+        swipe.cancel()
+        swipe.join()
+
+        val keptId = assertNotNull(store.current?.withdrawal).swapId
+        assertTrue(transport.withdrawals.isEmpty())
+
+        transport.withdrawGate = null
+        val resumed = WithdrawalExecutor(transport, store).also { it.settleInterval = Duration.ZERO }
+        val retry = resumed.submit(terms(5_000_000), owner, SWIPE + 60_000)
+
+        assertIs<WithdrawalOutcome.Sent>(retry)
+        assertEquals(keptId, transport.withdrawals.single().swapId)
     }
 
     @Test
@@ -470,6 +546,27 @@ class WithdrawalExecutorTest {
         assertEquals(WithdrawalOutcome.Pending(SWIPE), executor.status(owner))
         assertTrue(transport.funded.isEmpty())
         assertEquals(2, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `Check Status keeps a sell the server can't find yet, so the next swipe doesn't sell again`() = runTest {
+        transport.dollars = 1_000_000
+        transport.balances[moony] = 9_000_000
+        transport.sellScripts += Submit.Unanswered(landed = true, await = Await.Hang)
+        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000)))
+
+        // The server hasn't recorded the unanswered sell yet.
+        transport.swapLookupError = GetSwapError.NotFound()
+        assertEquals(WithdrawalOutcome.Pending(SWIPE), executor.status(owner))
+        assertEquals(1, store.current?.sells?.size)
+
+        transport.swapLookupError = null
+        transport.finalize(transport.sells.single().swapId)
+        val retry = submit(terms(5_000_000), at = SWIPE + 60_000)
+
+        assertIs<WithdrawalOutcome.Sent>(retry)
+        assertEquals(1, transport.sells.size)
+        assertEquals(1, transport.withdrawals.size)
     }
 
     @Test

@@ -17,7 +17,9 @@ import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.opencode.utils.generate
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import java.util.concurrent.TimeoutException
 import javax.inject.Inject
@@ -241,8 +243,8 @@ class WithdrawalExecutor @Inject constructor(
     /**
      * Asks the server about every swap [kept] recorded. When [submitting], a swap left CREATED is
      * funded and one in flight is waited on; otherwise each is read once. A swap the server never
-     * saw keeps its ids for a submit to start again. A read leaves a send the server never saw
-     * pending, and drops such a sell: one that lands later only converts into Dollars.
+     * saw keeps its ids for a submit to start again. A read leaves such a swap pending: it may be
+     * an unanswered submit the server hasn't recorded yet.
      */
     private suspend fun reconcile(kept: WithdrawalAttempt, owner: AccountCluster, submitting: Boolean): Reconciled {
         var attempt = kept
@@ -270,7 +272,8 @@ class WithdrawalExecutor @Inject constructor(
                     inFlight = true
                     continue
                 }
-                if (!submitting) attempt = attempt.copy(sells = attempt.sells - sell)
+                // As for the send: only a submit, which starts it again under the same ids, settles it.
+                if (!submitting) inFlight = true
                 continue
             }
             attempt = when (settleSwap(found, attempt, owner, sell.from, submitting)) {
@@ -483,6 +486,8 @@ class WithdrawalExecutor @Inject constructor(
         swapId: SwapId,
         from: Mint,
     ): AfterSubmit {
+        // A controller that wraps a cancelled call in its Result: stop with the ids kept.
+        currentCoroutineContext().ensureActive()
         if (error.unanswered) return AfterSubmit.Unknown
         val found = transport.swap(owner, swapId).getOrElse { lookup ->
             return if (lookup is GetSwapError.NotFound) AfterSubmit.NeverStarted else AfterSubmit.Unknown
@@ -499,14 +504,18 @@ class WithdrawalExecutor @Inject constructor(
         cause: Throwable?,
         balanceAtOrBelowFee: Boolean = false,
         firstReport: Boolean? = null,
-    ): WithdrawalOutcome.Failed = WithdrawalOutcome.Failed(
-        failure = failure,
-        completedSells = attempt.completedSells,
-        balanceAtOrBelowFee = balanceAtOrBelowFee,
-        amount = attempt.analyticsAmount(),
-        cause = cause,
-        firstReport = firstReport ?: store.finish(attempt.startedAtMillis),
-    )
+    ): WithdrawalOutcome.Failed {
+        // A cancelled swipe has no outcome yet; finishing here would drop the kept ids.
+        currentCoroutineContext().ensureActive()
+        return WithdrawalOutcome.Failed(
+            failure = failure,
+            completedSells = attempt.completedSells,
+            balanceAtOrBelowFee = balanceAtOrBelowFee,
+            amount = attempt.analyticsAmount(),
+            cause = cause,
+            firstReport = firstReport ?: store.finish(attempt.startedAtMillis),
+        )
+    }
 
     companion object {
         /** How long after the swipe the UI opens Still Processing (Q14, Q48). */
