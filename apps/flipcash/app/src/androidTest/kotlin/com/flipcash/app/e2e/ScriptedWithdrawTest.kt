@@ -1,0 +1,173 @@
+package com.flipcash.app.e2e
+
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
+import androidx.test.platform.app.InstrumentationRegistry
+import com.flipcash.app.debug.WithdrawFlowDebugActivity
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+
+/**
+ * Drives the production Withdraw v2 flow against the strict in-process server, through the debug
+ * entry that only opens for an armed withdrawal run. One subclass per scenario, because the
+ * scenario is an instrumentation argument and a wrong one must skip as a whole class.
+ *
+ * Every step is a matched tag or text, never a coordinate. The swipe replays a finger sequence.
+ */
+@OptIn(ExperimentalTestApi::class)
+abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario) {
+    private var flow: android.app.Activity? = null
+
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+
+    @After
+    fun closeFlow() {
+        flow?.let { instrumentation.runOnMainSync(it::finish) }
+    }
+
+    /** Held so a screen can be captured from outside; nothing is clicked meanwhile. */
+    protected fun hold(what: String) {
+        val millis = InstrumentationRegistry.getArguments().getString("e2e_hold_ms")?.toLongOrNull() ?: return
+        Log.i(TAG, "holding $millis ms on $what")
+        // The compose rule drives the frame clock, so animations only move while the test advances it.
+        // Advancing it in step with the wall clock keeps a held screen looking as it does to a person.
+        val end = System.currentTimeMillis() + millis
+        while (System.currentTimeMillis() < end) {
+            compose.mainClock.advanceTimeBy(16)
+            Thread.sleep(16)
+        }
+    }
+
+    /**
+     * Airplane mode on the disposable emulator, so the app can only reach the scripted server. The
+     * shell command runs through the instrumentation, on the device the run already owns.
+     */
+    protected fun goOffline() {
+        val fd = instrumentation.uiAutomation.executeShellCommand("cmd connectivity airplane-mode enable")
+        ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() }
+        val manager = instrumentation.targetContext
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val deadline = System.currentTimeMillis() + 20_000
+        while (manager.activeNetwork != null && System.currentTimeMillis() < deadline) Thread.sleep(250)
+    }
+
+    /** An assertion, not an assumption: an online device must fail, not skip. */
+    protected fun assertOffline() {
+        val manager = instrumentation.targetContext
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        assertNull("the device has a network; run this on an offline device", manager.activeNetwork)
+    }
+
+    /** Signs in, opens the flow and enters [digits] and the scenario's address, ending on Review. */
+    protected fun openReview(digits: String) {
+        goOffline()
+        assertOffline()
+        launch()
+        walkOnboarding()
+        await("Money tab") { hasTag("nav_wallet") }
+
+        flow = instrumentation.startActivitySync(
+            Intent().setClass(instrumentation.targetContext, WithdrawFlowDebugActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        await("amount entry") { hasTag("keypad_0") }
+        for (digit in digits) click("keypad_$digit", "keypad $digit")
+        saveScreenshot("withdraw-amount.png")
+        clickText("Next", "amount Next")
+
+        await("address field") { hasTag(ADDRESS_FIELD) }
+        // The tag sits on the field's wrapper; the node that takes text is its child.
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput(ADDRESS)
+        // Tab moves focus off the field; losing focus is when a typed address is checked.
+        field.performKeyInput { pressKey(Key.Tab) }
+        await("a valid address") { hasText("Valid Solana address") }
+        saveScreenshot("withdraw-address.png")
+        clickText("Next", "address Next")
+
+        await("Review warning") { hasText(WARNING) }
+        saveScreenshot("withdraw-review.png")
+        assertOffline()
+    }
+
+    protected fun swipeToWithdraw() {
+        val swipe = hasContentDescription(SWIPE) and isEnabled()
+        await("an armed swipe") { compose.onAllNodes(swipe).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(swipe).performTouchInput {
+            swipeRight(startX = width * 0.09f, endX = width * 0.96f, durationMillis = 450)
+        }
+    }
+
+    protected fun assertSubmitting() {
+        await("Submitting withdrawal") { hasTag("withdraw-submitting") }
+        saveScreenshot("withdraw-submitting.png")
+    }
+
+    /** Asserts the receipt for [amount] to the scenario's address, then leaves the flow. */
+    protected fun assertReceiptAndFinish(amount: String) {
+        await("the receipt") { hasTag("withdraw-receipt-title") && hasTag("withdraw-receipt-destination") }
+        assertEquals("Withdrawal Sent", textOf("withdraw-receipt-title"))
+        assertEquals(amount, textOf("withdraw-receipt-amount"))
+        val destination = compose.onNode(hasTestTag("withdraw-receipt-destination"), useUnmergedTree = true)
+            .fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertTrue("destination reads $destination", destination == listOf("Sent on Solana to $ADDRESS"))
+        assertTrue("a swipe is still on the receipt", compose.onAllNodesWithContentDescription(SWIPE)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty())
+        saveScreenshot("withdraw-receipt.png")
+        hold("receipt")
+        compose.onNode(hasTestTag("withdraw-receipt-done"), useUnmergedTree = true).performClick()
+        await("the flow to close") { flow?.isFinishing == true || flow?.isDestroyed == true }
+        assertOffline()
+    }
+
+    /**
+     * 3.6, after a swipe that did not go through: the retry line sits above the irreversible
+     * warning, nothing says Submitting, and a new gesture is armed. Nothing was sent.
+     */
+    protected fun assertRetryNotice() {
+        await("the retry line") { hasTag("withdraw-retry-notice") }
+        assertEquals(RETRY, textOf("withdraw-retry-notice"))
+        val notice = compose.onNode(hasTestTag("withdraw-retry-notice")).fetchSemanticsNode().boundsInRoot
+        val warning = compose.onNode(androidx.compose.ui.test.hasText(WARNING)).fetchSemanticsNode().boundsInRoot
+        assertTrue("the retry line $notice is not above the warning $warning", notice.bottom <= warning.top)
+        assertTrue("Submitting stayed up after a failed swipe", !hasTag("withdraw-submitting") && !hasText("Submitting withdrawal…"))
+        await("an armed swipe on the fresh terms") {
+            compose.onAllNodes(hasContentDescription(SWIPE) and isEnabled())
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        saveScreenshot("withdraw-retry-notice.png")
+    }
+
+    private fun textOf(tag: String): String =
+        compose.onNode(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNode()
+            .config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString("") { it.text }
+
+    protected companion object {
+        const val TAG = "ScriptedWithdrawTest"
+        const val ADDRESS_FIELD = "withdraw_address_field"
+        const val ADDRESS = "9Rue1JwJedqLRxVNnBa9xQMopvGMjBNJPwbfdnV3b36d"
+        const val WARNING = "Withdrawals are irreversible once sent"
+        const val SWIPE = "Swipe to Withdraw"
+        const val RETRY = "Swipe didn't go through. Swipe again to retry."
+    }
+}
