@@ -5,7 +5,9 @@ import com.flipcash.features.withdrawal.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.model.financial.CurrencyCode
+import com.flipcash.shared.payments.withdrawal.WithdrawalPlanner
 import com.flipcash.shared.payments.withdrawal.WithdrawalUsdc
+import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.opencode.model.financial.Fiat
 
 /** Amounts and rates as the review writes them. */
@@ -15,8 +17,14 @@ internal object WithdrawReviewCopy {
      * sign that more than one currency uses is written with its country ("CA$", "AU$"), and a currency
      * with no sign of its own gets its code after the figure, so a local amount is never mistaken for
      * USD. There is no fallback currency: the caller names one.
+     *
+     * [micros] is rounded half up to the currency's minor unit here, in whole numbers. [Fiat.formatted] rounds
+     * a Double, which can land on either side of a half: the JVM writes 0.285 as 0.28 and ICU as 0.29.
      */
-    fun money(micros: Long, currency: CurrencyCode): String = money(Fiat(micros, currency))
+    fun money(micros: Long, currency: CurrencyCode): String {
+        val unit = WithdrawalPlanner.minorUnitMicros(currency.fractionDigits)
+        return money(Fiat(Math.floorDiv(micros + unit / 2, unit) * unit, currency))
+    }
 
     /** [fiat] as [money] writes it. */
     fun money(fiat: Fiat): String {

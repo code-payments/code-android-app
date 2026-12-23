@@ -16,8 +16,8 @@ internal data class BreakdownRow(
 internal object WithdrawBreakdown {
     /**
      * The rows for [legs], in funding order: Dollars first, then ascending by balance. [WithdrawalLeg.soldMicros]
-     * already includes the leg's conversion fee, so the rows add up to the plan's gross, which is the amount
-     * plus the conversion fees.
+     * already includes the leg's conversion fee. A review's legs are each rounded to a minor unit as displayed,
+     * so the rows add up to the plan's gross to within that rounding.
      */
     fun rows(legs: List<WithdrawalLeg>, nameOf: (String) -> String): List<BreakdownRow> =
         legs.map { leg ->

@@ -81,6 +81,26 @@ data class WithdrawalFundingInputs(
         holdings = balances,
         usdRate = usdRate,
     )
+
+    /**
+     * The legs of [plan] as a screen writes them: each figure is its USDF quarks at [usdRate], rounded half up
+     * once to a minor unit, which is how [ApprovedSell] compares them. The quarks to sign are unchanged.
+     */
+    fun shownLegs(plan: ExecutableWithdrawalPlan): List<WithdrawalLeg> = plan.legs.map { leg ->
+        val quarks = leg.quarks ?: return@map leg
+        leg.copy(
+            soldMicros = shown(quarks.soldUsdMicros),
+            feeMicros = shown(quarks.feeUsdMicros),
+            deliveredMicros = shown(quarks.deliveredUsdMicros),
+            balanceMicros = shown(quarks.balanceUsdMicros),
+        )
+    }
+
+    /** The conversion fee of the whole [plan] as a screen writes it: the legs' fees added up, then rounded once. */
+    fun shownConversionFeeMicros(plan: ExecutableWithdrawalPlan): Long =
+        shown(plan.legs.sumOf { it.quarks?.feeUsdMicros ?: 0L })
+
+    private fun shown(usdMicros: Long): Long = WithdrawalPricing.shownMicros(usdMicros, usdRate, minorDigits)
 }
 
 /**

@@ -61,6 +61,7 @@ internal data class ReviewState(
     val card: ReviewCard,
     val amountMicros: Long,
     val flatFeeMicros: Long,
+    /** Every conversion fee added up, in whole minor units as displayed. */
     val conversionFeeMicros: Long,
     /** The planner's receive in the display currency: amount less the flat fee. Not what is shown. */
     val receiveMicros: Long,
@@ -69,6 +70,7 @@ internal data class ReviewState(
      * the net USD the swipe signs, which is also what the receipt shows. Q45 compares this figure.
      */
     val receiveUsdcCents: Long,
+    /** The plan's legs with their figures in whole minor units as displayed. Their quarks are what is signed. */
     val legs: List<WithdrawalLeg>,
     /** The fee rate the conversion-fees tray names, in basis points. */
     val conversionRateBps: Int,
@@ -319,10 +321,10 @@ internal class WithdrawReviewModel(
             card = if (plan.isMixed) ReviewCard.Mixed else ReviewCard.DollarsOnly,
             amountMicros = amountMicros,
             flatFeeMicros = inputs.flatFeeMicros,
-            conversionFeeMicros = plan.conversionFeeMicros ?: 0L,
+            conversionFeeMicros = inputs.shownConversionFeeMicros(plan),
             receiveMicros = receiveMicros,
             receiveUsdcCents = cents,
-            legs = plan.legs,
+            legs = inputs.shownLegs(plan),
             conversionRateBps = rates.singleOrNull() ?: HOUSE_SELL_FEE_BPS,
         )
     }

@@ -96,6 +96,13 @@ object WithdrawalPricing {
     }
 
     /**
+     * [minorUnits] in micros of the display currency: what a screen writes for [usdMicros]. [displayMicros]
+     * is rounded to a micro already, so writing that in minor units would round it a second time.
+     */
+    fun shownMicros(usdMicros: Long, usdRate: Rational, minorDigits: Int): Long =
+        Math.multiplyExact(minorUnits(usdMicros, usdRate, minorDigits), WithdrawalPlanner.minorUnitMicros(minorDigits))
+
+    /**
      * Whether a sale worth [soldUsdMicros] before its fee is at least one minor unit, compared exactly. The
      * list of balances, the plan and every check before a sell use this one test, so a balance that is offered
      * can also be sold.
