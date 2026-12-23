@@ -141,6 +141,9 @@ internal object ReviewFixtures {
     const val TOKEN_B = "fixture-coin-b"
     const val TOKEN_C = "fixture-coin-c"
 
+    /** The CAD wallet's one token. It has the name the iOS fixture gives it, so the two breakdowns read alike. */
+    const val TOKEN_LOCAL = "fixture-coin-jeffy"
+
     private val USD_RATE = Rational.parse("1")!!
     private val CAD_RATE = Rational.parse("1.4")!!
 
@@ -166,6 +169,7 @@ internal object ReviewFixtures {
         id == TOKEN_A -> "Fixture Coin A"
         id == TOKEN_B -> "Fixture Coin B"
         id == TOKEN_C -> "Fixture Coin C"
+        id == TOKEN_LOCAL -> "Jeffy"
         id.startsWith("tok-") -> "Fixture Coin ${id.removePrefix("tok-")}"
         id.startsWith("long-") -> longName(id.removePrefix("long-"))
         else -> id
@@ -222,7 +226,7 @@ internal object ReviewFixtures {
             flatFeeMicros = (fee + unit / 2) / unit * unit,
             balances = listOf(
                 WithdrawalHolding.dollars(LOCAL_DOLLARS_USD_MICROS),
-                WithdrawalHolding.token(TOKEN_C, LOCAL_TOKEN_USD_MICROS, FixturePricing)!!,
+                WithdrawalHolding.token(TOKEN_LOCAL, LOCAL_TOKEN_USD_MICROS, FixturePricing)!!,
             ),
             usdRate = rate,
             flatFeeUsdMicros = LOCAL_FLAT_FEE_USD_MICROS,

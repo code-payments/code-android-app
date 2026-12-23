@@ -93,6 +93,12 @@ class WithdrawReviewVisualTest {
     private fun Color.near(other: Color, tolerance: Float) =
         abs(red - other.red) <= tolerance && abs(green - other.green) <= tolerance && abs(blue - other.blue) <= tolerance
 
+    private fun PixelMap.count(of: Color, tolerance: Float): Int {
+        var n = 0
+        for (x in 0 until width) for (y in 0 until height) if (this[x, y].near(of, tolerance)) n++
+        return n
+    }
+
     private fun tagPixels(tag: String): PixelMap = rule.onNodeWithTag(tag).captureToImage().toPixelMap()
 
     @Test
@@ -138,6 +144,52 @@ class WithdrawReviewVisualTest {
         assertTrue(pill.any(FlipcashDarkColors.textSecondary, tolerance = 0.12f), "the spinner and label are textSecondary")
     }
 
+    // At three pixels a dp, so the tick and the spinner's stroke are wide enough to sample.
+    @Test
+    @Config(qualifiers = "+xxhdpi")
+    fun theUpdatedCheckIsAFilledDiscWithADarkTick() {
+        show(readyState().copy(pill = QuotePill.Updated))
+
+        val check = tagPixels("withdraw-review-pill-check")
+        val box = check.width * check.height
+        val green = check.count(FlipcashDarkColors.textSuccess, tolerance = 0.06f)
+        // A disc as wide as the icon covers about half its square once the tick is out of it. The outlined
+        // ring this replaced covers a fifth.
+        assertTrue(green * 100 >= box * 35, "the disc is filled: $green of $box pixels are textSuccess")
+        assertTrue(
+            check[check.width / 2, check.height / 5].near(FlipcashDarkColors.textSuccess, 0.06f),
+            "the disc is solid above the tick",
+        )
+        // The tick is cut out of the disc's middle, so the pill behind it shows through as the dark stroke.
+        val pill = FlipcashDarkColors.backgroundRow.compositeOver(FlipcashDarkColors.backgroundMain)
+        var dark = 0
+        for (x in check.width * 3 / 10 until check.width * 7 / 10) {
+            for (y in check.height * 3 / 10 until check.height * 7 / 10) if (check[x, y].near(pill, 0.04f)) dark++
+        }
+        assertTrue(dark > 0, "the tick is dark, the pill showing through the disc")
+    }
+
+    @Test
+    @Config(qualifiers = "+xxhdpi")
+    fun theUpdatingSpinnerIsLegibleInEveryFrameOfItsTurn() {
+        // Held, so the frame the spinner starts on is read as well as the ones it turns through.
+        rule.mainClock.autoAdvance = false
+        show(readyState().copy(phase = ReviewPhase.Refreshing, pill = QuotePill.Updating))
+
+        val frames = List(SPINNER_FRAMES) {
+            tagPixels("withdraw-review-pill-spinner").also { rule.mainClock.advanceTimeBy(SPINNER_STEP_MS) }
+        }
+
+        frames.forEachIndexed { i, frame ->
+            val box = frame.width * frame.height
+            val drawn = frame.count(FlipcashDarkColors.textSecondary, tolerance = 0.12f)
+            // Three quarters of a 2dp ring in a 14dp square is over a quarter of it; a tenth allows for
+            // the blended pixels at its edges. An arc collapsed to a point is a few pixels.
+            assertTrue(drawn * 10 >= box, "at ${i * SPINNER_STEP_MS}ms the spinner draws $drawn of $box pixels")
+        }
+        assertTrue(frames.map { it.buffer.contentHashCode() }.distinct().size > 1, "the spinner turns")
+    }
+
     @Test
     fun theChangedCalloutIsOutlinedInWarning() {
         show(
@@ -168,5 +220,11 @@ class WithdrawReviewVisualTest {
         val edge = card[0, card.height / 2]
         assertNotEquals(interior, edge, "the card has an outline")
         assertTrue(edge.red > interior.red, "the outline is lighter than the fill")
+    }
+
+    private companion object {
+        // 16 frames 60ms apart: past the 900ms the spinner takes to turn once.
+        const val SPINNER_FRAMES = 16
+        const val SPINNER_STEP_MS = 60L
     }
 }

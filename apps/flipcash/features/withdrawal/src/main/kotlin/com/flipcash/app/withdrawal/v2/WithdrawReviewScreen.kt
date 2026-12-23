@@ -1,5 +1,11 @@
 package com.flipcash.app.withdrawal.v2
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -15,17 +21,22 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -305,17 +316,21 @@ private fun QuoteStatus(state: ReviewState) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (state.pill == QuotePill.Updated) {
+                        // A solid disc with the tick knocked out of it, so the tick reads dark: the pill shows
+                        // through. The outlined ring it replaces was a green tick on a dark centre.
                         Icon(
-                            modifier = Modifier.size(14.dp),
-                            painter = painterResource(WithdrawalR.drawable.ic_central_circle_check),
+                            modifier = Modifier
+                                .testTag("withdraw-review-pill-check")
+                                .size(14.dp),
+                            painter = painterResource(WithdrawalR.drawable.ic_check_circle),
                             contentDescription = null,
                             tint = CodeTheme.colors.textSuccess,
                         )
                     } else {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(12.dp),
-                            strokeWidth = 1.5.dp,
-                            color = CodeTheme.colors.textSecondary,
+                        QuoteSpinner(
+                            modifier = Modifier
+                                .testTag("withdraw-review-pill-spinner")
+                                .size(14.dp),
                         )
                     }
                     // The label stays secondary in both states: only the check carries the green.
@@ -335,6 +350,39 @@ private fun QuoteStatus(state: ReviewState) {
         }
     }
 }
+
+/**
+ * The pill's spinner: three quarters of a ring, turning. Material's indeterminate indicator also shrinks
+ * its arc to a point once a turn and starts there, so on a held frame, or with animations off, it is a dot.
+ * This arc keeps its length and only rotates, so every frame of the turn shows it.
+ */
+@Composable
+private fun QuoteSpinner(modifier: Modifier = Modifier) {
+    val turn = rememberInfiniteTransition(label = "quote-spinner")
+    val degrees by turn.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = SPINNER_TURN_MS, easing = LinearEasing)),
+        label = "quote-spinner-turn",
+    )
+    val color = CodeTheme.colors.textSecondary
+    Canvas(modifier = modifier.progressSemantics()) {
+        val stroke = SPINNER_STROKE.toPx()
+        drawArc(
+            color = color,
+            startAngle = degrees - 90f,
+            sweepAngle = SPINNER_SWEEP,
+            useCenter = false,
+            topLeft = Offset(stroke / 2, stroke / 2),
+            size = Size(size.width - stroke, size.height - stroke),
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+    }
+}
+
+private const val SPINNER_TURN_MS = 900
+private const val SPINNER_SWEEP = 270f
+private val SPINNER_STROKE = 2.dp
 
 /** A 1dp hairline across the card with 6dp above and below, as the native review draws its separators. */
 @Composable

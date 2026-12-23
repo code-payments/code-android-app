@@ -15,7 +15,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -383,6 +386,28 @@ class WithdrawV2FixtureTest {
     }
 
     @Test
+    fun theLocalCurrencyBreakdownNamesItsTokenAndJoinsItsRowsIntoOneCard() {
+        open(WithdrawV2Fixture.ReviewLocalCurrency)
+        awaitText(string(R.string.withdrawV2_review_estimatedReceive))
+
+        rule.onNodeWithText(string(R.string.withdrawV2_review_amount)).performClick()
+
+        awaitText(string(R.string.withdrawV2_breakdown_title))
+        // CA$300 and its CA$0.20 of conversion fees: all CA$280.00 of Dollars, then CA$20.20 of the token.
+        rule.onNodeWithText("Dollars").assertIsDisplayed()
+        rule.onNodeWithText("CA\$280.00").assertIsDisplayed()
+        rule.onNodeWithText("Jeffy").assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_breakdown_partial, "CA\$20.20", "CA\$76.51")).assertIsDisplayed()
+
+        // One card: the two rows meet with nothing between them and are the same width.
+        val slices = rule.onAllNodesWithTag(BREAKDOWN_ROW_TAG).fetchSemanticsNodes().map { it.boundsInRoot }
+        assertEquals("the card's rows", 2, slices.size)
+        assertEquals("the rows leave a gap", slices[0].bottom, slices[1].top, 0.5f)
+        assertEquals(slices[0].left, slices[1].left, 0.5f)
+        assertEquals(slices[0].right, slices[1].right, 0.5f)
+    }
+
+    @Test
     fun theConversionFeesRowRaisesTheTrayWithTheRateAndOk() {
         open(WithdrawV2Fixture.ReviewMixed)
         awaitText(string(R.string.withdrawV2_review_conversionFees))
@@ -562,8 +587,19 @@ class WithdrawV2FixtureTest {
             val root = rule.onRoot().getBoundsInRoot()
             val name = rule.onNodeWithText(last.name).getBoundsInRoot()
             val amount = rule.onNodeWithText(value).getBoundsInRoot()
+            // The slice that holds the last row's name closes the card, rounded corners and bottom edge
+            // included. Found by its name, not its place among the tagged nodes: a lazy list keeps them in
+            // the order it composed them, which is not top to bottom once rows are reused.
+            val card = rule.onNode(
+                hasTestTag(BREAKDOWN_ROW_TAG) and (hasText(last.name) or hasAnyDescendant(hasText(last.name))),
+            ).getBoundsInRoot()
             val bar = insetDp?.toFloat() ?: deviceNavigationBarDp()
             val limit = root.bottom.value - bar
+            assertTrue("the card closes at ${card.bottom.value}dp, under the $bar dp bar from $limit", card.bottom.value <= limit)
+            assertTrue(
+                "the amount ends at ${amount.bottom.value}dp, outside its row's slice ending at ${card.bottom.value}dp",
+                amount.bottom.value <= card.bottom.value,
+            )
             assertTrue("the name ends at ${name.bottom.value}dp, under the $bar dp bar from $limit", name.bottom.value <= limit)
             assertTrue("the amount ends at ${amount.bottom.value}dp, under the $bar dp bar from $limit", amount.bottom.value <= limit)
             // However long the name, the amount stays whole to its right and the name stops before it.
