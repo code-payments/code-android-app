@@ -31,6 +31,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -73,6 +74,7 @@ internal fun WithdrawReviewContent(
     // 4.1: the card dims in place and back does nothing until the swipe resolves or 4.2 opens (F2).
     val submitting = submit.showsSubmitting
     val swipeLocked = submit.phase != SubmitPhase.Idle
+    val swipeKey = remember { SwipeKey() }
     BackHandler(enabled = submit.backLocked) {}
     CodeScaffold(
         topBar = {
@@ -122,7 +124,10 @@ internal fun WithdrawReviewContent(
                         onClick = onAccept,
                     )
                 } else {
-                    key(state.generation) {
+                    // A refresh that starts under a commit moves the generation, and a new key would replace the
+                    // thumb mid-commit, taking the failure beat (red cross, shake) with it. The key holds until
+                    // the swipe resolves; the hold that follows a refusal moves it on, to a thumb at rest.
+                    key(swipeKey.keyFor(state.generation, locked = swipeLocked)) {
                         SlideToConfirm(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = state.canSwipe && !swipeLocked,
@@ -424,4 +429,18 @@ private fun CardDivider() {
             .height(1.dp)
             .background(CodeTheme.colors.rowSeparator),
     )
+}
+
+/**
+ * The composition key of the swipe. It follows the review's generation, so a drag in flight when a quote
+ * refreshes is dropped, except while a commit is waiting on the model: then it holds the generation the
+ * swipe was committed on, so a refresh cannot replace the thumb under its own beat.
+ */
+internal class SwipeKey {
+    private var held = 0
+
+    fun keyFor(generation: Int, locked: Boolean): Int {
+        if (!locked) held = generation
+        return held
+    }
 }
