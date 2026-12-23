@@ -576,6 +576,7 @@ private fun Thumb(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
+    val reduceMotion = rememberAnimationScale().value == 0f
     Box(
         modifier = modifier
             .height(SwipeMetrics.Height - SwipeMetrics.ThumbInset * 2)
@@ -592,6 +593,13 @@ private fun Thumb(
                 icon = CentralIcon.checkmark1,
                 size = StateGlyphSize,
                 tint = CodeTheme.colors.textMain,
+            )
+            // Reduce Motion: a still three-quarter ring in place of the spinning one.
+            isLoading && reduceMotion -> CodeCircularProgressIndicator(
+                progress = 0.75f,
+                modifier = Modifier.size(StateGlyphSize),
+                color = CodeTheme.colors.textSecondary,
+                strokeWidth = CodeTheme.dimens.thickBorder,
             )
             isLoading -> CodeCircularProgressIndicator(
                 modifier = Modifier.size(StateGlyphSize),

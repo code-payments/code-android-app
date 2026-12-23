@@ -17,6 +17,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import com.getcode.ui.core.rememberAnimationScale
 
@@ -83,7 +86,9 @@ internal fun RollingAmount(
         return
     }
     val cells = remember(rollFrom, text) { RollingAmountPlan.cells(rollFrom, text) }
-    Row(modifier = modifier) {
+    // One reading for the whole amount, not one per rolling digit.
+    val whole = AnnotatedString(text)
+    Row(modifier = modifier.clearAndSetSemantics { this.text = whole }) {
         cells.forEachIndexed { index, cell ->
             if (!cell.changed) {
                 Text(text = cell.to.toString(), style = style, color = color)

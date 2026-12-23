@@ -27,11 +27,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -66,13 +68,18 @@ internal fun WithdrawReviewContent(
     onShowBreakdown: () -> Unit,
     onShowFeesInfo: () -> Unit,
     onBack: () -> Unit,
+    submit: SubmitState = SubmitState(),
 ) {
+    // 4.1: the card dims in place and back does nothing until the swipe resolves or 4.2 opens (F2).
+    val submitting = submit.showsSubmitting
+    val swipeLocked = submit.phase != SubmitPhase.Idle
+    BackHandler(enabled = submit.backLocked) {}
     CodeScaffold(
         topBar = {
             AppBarWithTitle(
                 title = stringResource(WithdrawalR.string.withdrawV2_review_title),
                 titleAlignment = Alignment.CenterHorizontally,
-                onBackIconClicked = onBack,
+                onBackIconClicked = { if (!submit.backLocked) onBack() },
             )
         },
         bottomBar = {
@@ -84,12 +91,29 @@ internal fun WithdrawReviewContent(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (state.showsWarning) {
+                if (submitting) {
                     Text(
-                        text = stringResource(WithdrawalR.string.withdrawV2_review_warning),
+                        modifier = Modifier.testTag("withdraw-submitting"),
+                        text = stringResource(WithdrawalR.string.withdrawV2_submit_submitting),
                         style = CodeTheme.typography.textSmall,
                         color = CodeTheme.colors.textSecondary,
                     )
+                } else {
+                    if (submit.retryNotice) {
+                        Text(
+                            modifier = Modifier.testTag("withdraw-retry-notice"),
+                            text = stringResource(WithdrawalR.string.withdrawV2_submit_retry),
+                            style = CodeTheme.typography.textSmall,
+                            color = CodeTheme.colors.textSecondary,
+                        )
+                    }
+                    if (state.showsWarning) {
+                        Text(
+                            text = stringResource(WithdrawalR.string.withdrawV2_review_warning),
+                            style = CodeTheme.typography.textSmall,
+                            color = CodeTheme.colors.textSecondary,
+                        )
+                    }
                 }
                 if (state.showsAccept) {
                     FlipcashButton(
@@ -101,7 +125,10 @@ internal fun WithdrawReviewContent(
                     key(state.generation) {
                         SlideToConfirm(
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = state.canSwipe,
+                            enabled = state.canSwipe && !swipeLocked,
+                            isLoading = submit.signal == SwipeSignal.Loading,
+                            isSuccess = submit.signal == SwipeSignal.Success,
+                            isFailure = submit.signal == SwipeSignal.Failure,
                             label = stringResource(WithdrawalR.string.withdrawV2_review_swipe),
                             onConfirm = { onConfirm(state.generation) },
                         )
@@ -114,6 +141,7 @@ internal fun WithdrawReviewContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .alpha(if (submitting) SUBMITTING_ALPHA else 1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = CodeTheme.dimens.inset)
                 .padding(top = CodeTheme.dimens.grid.x3),
@@ -124,6 +152,8 @@ internal fun WithdrawReviewContent(
         }
     }
 }
+
+private const val SUBMITTING_ALPHA = 0.7f
 
 @Composable
 private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onShowFeesInfo: () -> Unit) {

@@ -52,8 +52,17 @@ class RollingAmountReduceMotionTest {
     }
 
     @Test
-    fun withMotionTheAmountIsDrawnPerDigit() {
+    fun withMotionTheAmountIsDrawnPerDigitButReadAsOneAmount() {
         show(scale = 1f)
-        composeTestRule.onAllNodesWithText("$9.80").assertCountEquals(0)
+        // Read once, whole, by accessibility and by tests that look for the amount.
+        composeTestRule.onAllNodesWithText("$9.80").assertCountEquals(1)
+        // Drawn per digit: the unchanged digit is its own text, which the one-text swap has none of.
+        composeTestRule.onAllNodesWithText("9", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun reduceMotionHasNoPerDigitTexts() {
+        show(scale = 0f)
+        composeTestRule.onAllNodesWithText("9", useUnmergedTree = true).assertCountEquals(0)
     }
 }

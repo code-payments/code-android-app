@@ -97,8 +97,11 @@ internal data class ReviewState(
     val isMixed: Boolean get() = card == ReviewCard.Mixed
 }
 
-/** A confirmed review: the swipe committed on [generation]. D2 owns what happens next. */
-internal data class ReviewConfirmation(val state: ReviewState)
+/**
+ * A confirmed review: the swipe committed on [ReviewState.generation]. [inputs] is the exact verified
+ * review the card was drawn from, so the authorization is made from what the user saw and nothing newer.
+ */
+internal data class ReviewConfirmation(val state: ReviewState, val inputs: WithdrawalFundingInputs)
 
 /**
  * The review step of Withdraw to Wallet, and its quote refresh (D1).
@@ -132,6 +135,12 @@ internal class WithdrawReviewModel(
 ) {
     private val currency = initial.currency
 
+    /** The inputs the card on screen was drawn from. A confirmation carries these and no others. */
+    private var shown: WithdrawalFundingInputs = initial
+
+    /** Set by [hold]: the swipe stays off until fresh valid inputs land, even on a Dollars-only card. */
+    private var held = false
+
     private val _state = initial.plan(amountMicros).let { plan ->
         val first = stateFor(address, plan, initial)
         MutableStateFlow(
@@ -157,6 +166,7 @@ internal class WithdrawReviewModel(
     private var target: ReviewState = _state.value
     private var pending: Job? = null
     private var pillJob: Job? = null
+    private var pendingInputs: WithdrawalFundingInputs? = null
 
     init {
         funding.onEach(::onFunding).launchIn(scope)
@@ -169,8 +179,20 @@ internal class WithdrawReviewModel(
     fun onConfirm(generation: Int): Boolean {
         val s = _state.value
         if (locked || !s.canSwipe || s.generation != generation) return false
-        _confirmed.tryEmit(ReviewConfirmation(s))
+        _confirmed.tryEmit(ReviewConfirmation(s, shown))
         return true
+    }
+
+    /**
+     * A withdrawal was refused on these terms: the swipe goes away and the generation moves, so nothing drawn
+     * from them can be signed. Only fresh valid inputs from [funding] bring the swipe back, as a new gesture.
+     * A refresh that never arrives leaves it off.
+     */
+    fun hold() {
+        cancelRefresh()
+        held = true
+        val s = _state.value
+        _state.value = s.copy(phase = ReviewPhase.Unavailable, pill = QuotePill.None, rollFromUsdcCents = null, generation = s.generation + 1)
     }
 
     /** "Accept New Amount" on 3.5c: back to 3.4 with the new estimate and a swipe at rest. */
@@ -207,6 +229,7 @@ internal class WithdrawReviewModel(
             // 3.5c stays up: the numbers follow the plan and the callout restates previous, new and
             // difference, but no refresh runs and the swipe stays gone until the user accepts.
             cancelRefresh()
+            shown = inputs
             val landed = next.copy(
                 phase = ReviewPhase.Dropped,
                 pill = QuotePill.None,
@@ -218,14 +241,20 @@ internal class WithdrawReviewModel(
             return
         }
         if (s.card == ReviewCard.DollarsOnly) {
-            // No estimate, so no quote: the numbers follow the plan quietly.
-            _state.value = next.copy(generation = s.generation)
+            // No estimate, so no quote: the numbers follow the plan quietly. After a hold they come back
+            // armed on a new generation, which is a new gesture from rest, and with no pill or accept.
+            shown = inputs
+            val lifted = held
+            held = false
+            _state.value = next.copy(generation = if (lifted) s.generation + 1 else s.generation)
             baselineCents = next.receiveUsdcCents
             target = _state.value
             return
         }
         if (s.phase != ReviewPhase.Unavailable && next.sameCardAs(target)) return
         target = next
+        pendingInputs = inputs
+        held = false
         refresh(next)
     }
 
@@ -248,7 +277,8 @@ internal class WithdrawReviewModel(
     }
 
     private fun land(next: ReviewState) {
-        val shown = _state.value
+        pendingInputs?.let { shown = it }
+        val onScreen = _state.value
         val previous = baselineCents
         // Cents, not micros: the percentage is of the figure the user is looking at.
         when (WithdrawalQuoteLanding.landing(previous, next.receiveUsdcCents)) {
@@ -257,8 +287,8 @@ internal class WithdrawReviewModel(
                 _state.value = next.copy(
                     phase = ReviewPhase.Ready,
                     pill = QuotePill.Updated,
-                    rollFromUsdcCents = shown.receiveUsdcCents.takeIf { it != next.receiveUsdcCents },
-                    generation = shown.generation,
+                    rollFromUsdcCents = onScreen.receiveUsdcCents.takeIf { it != next.receiveUsdcCents },
+                    generation = onScreen.generation,
                 )
                 pillJob = scope.launch {
                     delay(pillMillis)
@@ -272,7 +302,7 @@ internal class WithdrawReviewModel(
                     phase = ReviewPhase.Dropped,
                     pill = QuotePill.None,
                     drop = QuoteDrop(previousCents = previous, newCents = next.receiveUsdcCents),
-                    generation = shown.generation,
+                    generation = onScreen.generation,
                 )
             }
         }

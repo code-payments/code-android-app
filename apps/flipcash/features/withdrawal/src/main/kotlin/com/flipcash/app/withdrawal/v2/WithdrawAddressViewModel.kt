@@ -9,6 +9,7 @@ import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
 import com.getcode.util.resources.ResourceHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -20,7 +21,14 @@ import kotlinx.coroutines.flow.onEach
 import javax.inject.Inject
 
 /** The address step's result, the review callback's input: what to send, where, and from how much. */
-internal data class WithdrawAddressResult(val address: String, val amountMicros: Long)
+internal data class WithdrawAddressResult(
+    val address: String,
+    val amountMicros: Long,
+    /** Where the USDC lands: the resolved token account of [owner], or the address itself. */
+    val destination: PublicKey,
+    /** The wallet the address names. */
+    val owner: PublicKey,
+)
 
 @HiltViewModel
 internal class WithdrawAddressViewModel @Inject constructor(
@@ -58,7 +66,14 @@ internal class WithdrawAddressViewModel @Inject constructor(
         model = created
         created.effects.onEach { effect ->
             when (effect) {
-                is AddressEffect.Proceed -> _proceed.tryEmit(WithdrawAddressResult(effect.address, result.amountMicros))
+                is AddressEffect.Proceed -> _proceed.tryEmit(
+                    WithdrawAddressResult(
+                        address = effect.address,
+                        amountMicros = result.amountMicros,
+                        destination = effect.availability.resolvedDestination,
+                        owner = effect.availability.destination,
+                    ),
+                )
                 AddressEffect.FeeCoversAmount -> showFeeTray(result)
             }
         }.launchIn(viewModelScope)
