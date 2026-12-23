@@ -1,6 +1,8 @@
 package com.flipcash.app.withdrawal.v2
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -170,6 +172,8 @@ private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onSh
                 color = CodeTheme.colors.textMain,
             )
         }
+        // The receive is the card's total: its label reads in the main colour between two hairlines.
+        CardDivider()
         CardRow(
             label = stringResource(
                 if (state.isMixed) {
@@ -178,6 +182,7 @@ private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onSh
                     WithdrawalR.string.withdrawV2_review_receive
                 },
             ),
+            labelColor = CodeTheme.colors.textMain,
         ) {
             // USDC, not the display currency: the planner's receive converted at the wallet's rate.
             RollingAmount(
@@ -193,6 +198,7 @@ private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onSh
                 color = CodeTheme.colors.textMain,
             )
         }
+        CardDivider()
         // The address is the card's last row, in full: a long one wraps rather than truncates.
         Column(modifier = Modifier.fillMaxWidth().padding(vertical = CodeTheme.dimens.grid.x3)) {
             Text(
@@ -215,6 +221,7 @@ private fun CardRow(
     label: String,
     modifier: Modifier = Modifier,
     trailingLabel: @Composable () -> Unit = {},
+    labelColor: Color = CodeTheme.colors.textSecondary,
     value: @Composable () -> Unit,
 ) {
     Row(
@@ -226,7 +233,7 @@ private fun CardRow(
         Text(
             text = label,
             style = CodeTheme.typography.textMedium,
-            color = CodeTheme.colors.textSecondary,
+            color = labelColor,
         )
         trailingLabel()
         Spacer(Modifier.weight(1f).width(CodeTheme.dimens.grid.x2))
@@ -299,4 +306,16 @@ private fun QuoteStatus(state: ReviewState) {
             }
         }
     }
+}
+
+/** A 1dp hairline across the card with 6dp above and below, as the native review draws its separators. */
+@Composable
+private fun CardDivider() {
+    Box(
+        modifier = Modifier
+            .padding(vertical = 6.dp)
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(CodeTheme.colors.rowSeparator),
+    )
 }

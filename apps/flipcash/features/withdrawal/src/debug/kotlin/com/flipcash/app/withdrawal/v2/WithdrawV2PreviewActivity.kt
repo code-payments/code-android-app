@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -51,11 +52,15 @@ import com.flipcash.app.tokens.Rational
 import com.flipcash.shared.payments.withdrawal.WithdrawalBalance
 import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
+import com.flipcash.shared.payments.withdrawal.WithdrawalPlanner
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
+import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.Currency
 import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.transactions.WithdrawalAvailability
+import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.getcode.theme.CodeTheme
 import com.getcode.theme.DesignSystem
@@ -66,10 +71,12 @@ import com.getcode.util.resources.AndroidSettingsHelper
 import com.getcode.util.resources.LocalSystemSettings
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -104,6 +111,14 @@ internal object WithdrawV2Fixtures {
 
     /** Long enough for "Checking address…" to show after the model's 300 ms. */
     const val CHECK_MS = 1_500L
+
+    /**
+     * The bottom system-bar height, in dp, the breakdown fixtures clear instead of the device's own
+     * navigation bar, so one run can stand in a gesture-sized and a 3-button-sized bar. Null takes the real
+     * one. A device test sets it and puts it back.
+     */
+    @Volatile
+    var bottomInsetDp: Int? = null
 }
 
 /** What the review fixtures stand in for the funding stream with. */
@@ -124,12 +139,16 @@ internal object ReviewFixtures {
     const val TOKEN_B = "fixture-coin-b"
     const val TOKEN_C = "fixture-coin-c"
 
+    /** What a 54-currency wallet shows when a currency's name is as long as a name can be. */
+    fun longName(n: String) = "Fixture Coin With An Extremely Long Currency Name That Cannot Fit On One Line $n"
+
     fun name(id: String): String = when {
         id == WithdrawalFunding.DOLLARS_ID -> "Dollars"
         id == TOKEN_A -> "Fixture Coin A"
         id == TOKEN_B -> "Fixture Coin B"
         id == TOKEN_C -> "Fixture Coin C"
         id.startsWith("tok-") -> "Fixture Coin ${id.removePrefix("tok-")}"
+        id.startsWith("long-") -> longName(id.removePrefix("long-"))
         else -> id
     }
 
@@ -151,6 +170,9 @@ internal object ReviewFixtures {
     const val LOCAL_AMOUNT_MICROS = 300_000_000L
     const val LOCAL_FEE_MICROS = 700_000L
 
+    /** CA$0.50: under the CA$0.70 fee, so the address step's "fee covers amount" tray opens. */
+    const val LOCAL_FEE_COVERED_MICROS = 500_000L
+
     fun localInputs() = WithdrawalFundingInputs(
         currency = CurrencyCode.CAD,
         minorDigits = 2,
@@ -163,14 +185,53 @@ internal object ReviewFixtures {
     )
 
     /** Dollars 1.00 and 54 balances: the breakdown at the ceiling lists all 55 and scrolls. */
-    fun manyInputs() = WithdrawalFundingInputs(
-        currency = CurrencyCode.USD,
+    fun manyInputs(long: Boolean = false): WithdrawalFundingInputs {
+        val prefix = if (long) "long-" else "tok-"
+        return WithdrawalFundingInputs(
+            currency = CurrencyCode.USD,
+            minorDigits = 2,
+            flatFeeMicros = FEE_REST,
+            balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 1_000_000, null)) +
+                (1..54).map { WithdrawalBalance("$prefix%02d".format(it), 2_000_000L + it * 10_000L, null) },
+            usdRate = Rational.parse("1")!!,
+        )
+    }
+
+    /** Every row of the 54-currency wallet withdrawn at the ceiling. */
+    fun manyRows(): List<BreakdownRow> {
+        val inputs = manyInputs()
+        return WithdrawBreakdown.rows(inputs.plan(inputs.ceilingMicros()).legs, ::name)
+    }
+
+    /** A little under the ceiling, so the last row is a partial one: "used of balance" beside a long name. */
+    fun longRows(): List<BreakdownRow> {
+        val inputs = manyInputs(long = true)
+        return WithdrawBreakdown.rows(inputs.plan(inputs.ceilingMicros() - 1_230_000L).legs, ::name)
+    }
+
+    /**
+     * The CAD amount step's wallet: Dollars worth CA$254.1099 and the CA$0.70 flat fee. The ceiling floors
+     * to the spec's A6 example, "Enter up to CA$254.10", and the minimum is CA$0.71.
+     */
+    fun localAmountInputs() = WithdrawalFundingInputs(
+        currency = CurrencyCode.CAD,
         minorDigits = 2,
-        flatFeeMicros = FEE_REST,
-        balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 1_000_000, null)) +
-            (1..54).map { WithdrawalBalance("tok-%02d".format(it), 2_000_000L + it * 10_000L, null) },
-        usdRate = Rational.parse("1")!!,
+        flatFeeMicros = LOCAL_FEE_MICROS,
+        balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 254_109_900, null)),
+        usdRate = Rational.parse("1.4")!!,
     )
+
+    /** The hint the real model writes for [localAmountInputs]' ceiling, from the same helpers. */
+    fun localCeilingText(): String {
+        val i = localAmountInputs()
+        return WithdrawReviewCopy.money(WithdrawalPlanner.displayCeilingMicros(i.ceilingMicros(), i.minorDigits), i.currency)
+    }
+
+    /** What the real model writes for [localAmountInputs]' minimum: the fee plus one cent. */
+    fun localMinimumText(): String {
+        val i = localAmountInputs()
+        return WithdrawReviewCopy.money(WithdrawalPlanner.minimumMicros(i.flatFeeMicros, i.minorDigits), i.currency)
+    }
 }
 
 /** What a review fixture does after it opens. */
@@ -208,6 +269,7 @@ internal enum class WithdrawV2Fixture(
     val script: ReviewScript? = null,
 ) {
     Amount("Fixture: amount", "amount"),
+    AmountLocal("Fixture: amount, local currency", "amount-local"),
     AmountOver("Fixture: amount over ceiling", "amount-over", typed = "250"),
     AmountTooSmall("Fixture: amount too small", "amount-small", typed = "0.15"),
     AddressEmpty("Fixture: address empty", "address-empty", clip = WithdrawV2Fixtures.VALID),
@@ -243,6 +305,13 @@ internal enum class WithdrawV2Fixture(
         clip = WithdrawV2Fixtures.VALID,
         pasted = true,
         amountMicros = 200_000L,
+    ),
+    AddressFeeCoversAmountLocal(
+        "Fixture: address, fee covers amount, local currency",
+        "address-fee-local",
+        clip = WithdrawV2Fixtures.VALID,
+        pasted = true,
+        amountMicros = ReviewFixtures.LOCAL_FEE_COVERED_MICROS,
     ),
     ReviewDollars(
         "Fixture: review, Dollars only",
@@ -288,7 +357,11 @@ internal enum class WithdrawV2Fixture(
     ),
     BreakdownMixed("Fixture: breakdown", "breakdown", amountMicros = ReviewFixtures.MIXED_MICROS),
     BreakdownMany("Fixture: breakdown, 54 currencies", "breakdown-many"),
+    BreakdownLong("Fixture: breakdown, long names", "breakdown-long"),
     ;
+
+    /** Runs in CAD: the amount step on the real model, and the address step's fee in CAD. */
+    val isLocal: Boolean get() = key.endsWith("-local") && !isReview
 
     val isAmount: Boolean get() = key.startsWith("amount")
     val isReview: Boolean get() = script != null
@@ -362,17 +435,24 @@ private fun WithdrawV2FixtureHost(initial: WithdrawV2Fixture?) {
         } else if (current.fixture.isBreakdown) {
             BreakdownFixture(current.fixture, onBack = toPicker)
         } else if (current.fixture.isAmount) {
-            AmountFixture(
-                fixture = current.fixture,
-                onBack = toPicker,
-                onAddress = { micros -> screen = FixtureScreen.Show(WithdrawV2Fixture.AddressEmpty, micros) },
-            )
+            val onAddress = { micros: Long ->
+                screen = FixtureScreen.Show(WithdrawV2Fixture.AddressEmpty, micros)
+            }
+            if (current.fixture.isLocal) {
+                LocalAmountFixture(onBack = toPicker, onAddress = onAddress)
+            } else {
+                AmountFixture(fixture = current.fixture, onBack = toPicker, onAddress = onAddress)
+            }
         } else {
             AddressFixture(
                 fixture = current.fixture,
                 amountMicros = current.amountMicros,
                 onBack = toPicker,
-                onChangeAmount = { screen = FixtureScreen.Show(WithdrawV2Fixture.Amount) },
+                onChangeAmount = {
+                    screen = FixtureScreen.Show(
+                        if (current.fixture.isLocal) WithdrawV2Fixture.AmountLocal else WithdrawV2Fixture.Amount,
+                    )
+                },
                 onReview = { address ->
                     screen = FixtureScreen.Review(address, current.amountMicros, WithdrawV2Fixture.ReviewMixed)
                 },
@@ -444,6 +524,60 @@ private fun AmountFixture(fixture: WithdrawV2Fixture, onBack: () -> Unit, onAddr
     )
 }
 
+/**
+ * The amount step in CAD on the real [WithdrawAmountModel] and [AmountEntryDelegate], so the prefix, the
+ * hint, the minimum and the too-small tray are the production ones. Only the exchange and the funding
+ * are stood in for. CAD carries the bare "$" the exchange gives it, which is what A6 is about.
+ */
+@Composable
+private fun LocalAmountFixture(onBack: () -> Unit, onAddress: (Long) -> Unit) {
+    val resources = LocalContext.current.resources
+    val scope = rememberCoroutineScope()
+    val model = remember {
+        WithdrawAmountModel(
+            scope = scope,
+            exchange = FixtureExchange(CurrencyCode.CAD, "Canadian Dollar", perUsd = 1.4),
+            funding = flowOf(ReviewFixtures.localAmountInputs()),
+            copy = AmountCopy(
+                next = resources.getString(R.string.withdrawV2_amount_next),
+                enterUpTo = { resources.getString(R.string.withdrawV2_amount_enterUpTo, it) },
+                minimum = { resources.getString(R.string.withdrawV2_amount_minimum, it) },
+            ),
+        )
+    }
+    LaunchedEffect(model) {
+        model.effects.collect { effect ->
+            when (effect) {
+                AmountEffect.TooSmall -> showTooSmallTray(resources)
+                is AmountEffect.Review -> onAddress(effect.amountMicros)
+            }
+        }
+    }
+    WithdrawAmountContent(controller = model.delegate, onBack = onBack, onNext = model::onNext)
+}
+
+/** An exchange with one currency and a "$" for its symbol, as the app's has for CAD. */
+private class FixtureExchange(code: CurrencyCode, name: String, perUsd: Double) : Exchange {
+    private val currency = Currency(code = code.name, name = name, symbol = "\$", rate = perUsd)
+    private val rate = Rate(perUsd, code)
+    private val usd = Rate(1.0, CurrencyCode.USD)
+
+    override val preferredRate: Rate = rate
+    override fun observePreferredRate(): Flow<Rate> = flowOf(rate)
+    override suspend fun setPreferredCurrency(currencyCode: CurrencyCode) = Unit
+    override fun updateUserMints(mints: List<Mint>) = Unit
+    override fun rates(): Map<CurrencyCode, Rate> = mapOf(rate.currency to rate, CurrencyCode.USD to usd)
+    override fun observeRates(): Flow<Map<CurrencyCode, Rate>> = flowOf(rates())
+    override suspend fun getCurrenciesWithRates(rates: Map<CurrencyCode, Rate>): List<Currency> = listOf(currency)
+    override fun getCurrency(code: String): Currency? = currency.takeIf { it.code == code }
+    override fun getCurrencyWithRate(code: String, rate: Double): Currency? = getCurrency(code)
+    override fun getFlagByCurrency(currencyCode: String?): Int? = null
+    override fun getFlag(countryCode: String): Int? = null
+    override fun rateFor(currencyCode: CurrencyCode): Rate? = rates()[currencyCode]
+    override fun rateForUsd(): Rate = usd
+    override fun rateToUsd(from: CurrencyCode): Rate? = rates()[from]
+}
+
 @Composable
 private fun AddressFixture(
     fixture: WithdrawV2Fixture,
@@ -454,6 +588,8 @@ private fun AddressFixture(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val flatFee = if (fixture.isLocal) ReviewFixtures.LOCAL_FEE_MICROS else WithdrawV2Fixtures.FEE_MICROS
+    val currencyCode = if (fixture.isLocal) CurrencyCode.CAD else CurrencyCode.USD
     val model = remember(fixture, amountMicros) {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         if (fixture.clip != null) {
@@ -466,7 +602,7 @@ private fun AddressFixture(
             clipboard = AndroidClipboardGateway(clipboard),
             check = FixtureChecks()::check,
             amountMicros = amountMicros,
-            flatFeeMicros = WithdrawV2Fixtures.FEE_MICROS,
+            flatFeeMicros = flatFee,
         ).also { if (fixture.pasted) it.onPaste() }
     }
     val state by model.state.collectAsStateWithLifecycle()
@@ -476,7 +612,12 @@ private fun AddressFixture(
         model.effects.collect { effect ->
             when (effect) {
                 is AddressEffect.Proceed -> onReview(effect.address)
-                AddressEffect.FeeCoversAmount -> showFeeTray(context.resources, amountMicros, onChangeAmount)
+                // The production tray, so the fee and the amount are named as the app names them.
+                AddressEffect.FeeCoversAmount -> showFeeCoversAmountTray(
+                    string = { id, args -> context.resources.getString(id, *args) },
+                    result = WithdrawAmountResult(amountMicros, currencyCode.name, flatFee),
+                    onChange = onChangeAmount,
+                )
             }
         }
     }
@@ -586,16 +727,26 @@ private fun ReviewFixture(
     }
 }
 
-/** 3.7 on its own: the mixed plan's rows, or all 55 rows at the ceiling. */
+/** 3.7 on its own: the mixed plan's rows, all 55 rows at the ceiling, or 55 long-named rows. */
 @Composable
 private fun BreakdownFixture(fixture: WithdrawV2Fixture, onBack: () -> Unit) {
     val rows = remember(fixture) {
-        val many = fixture == WithdrawV2Fixture.BreakdownMany
-        val inputs = if (many) ReviewFixtures.manyInputs() else ReviewFixtures.inputs()
-        val amount = if (many) inputs.ceilingMicros() else fixture.amountMicros
-        WithdrawBreakdown.rows(inputs.plan(amount).legs, ReviewFixtures::name)
+        when (fixture) {
+            WithdrawV2Fixture.BreakdownLong -> ReviewFixtures.longRows()
+            WithdrawV2Fixture.BreakdownMany -> ReviewFixtures.manyRows()
+            else -> WithdrawBreakdown.rows(
+                ReviewFixtures.inputs().plan(fixture.amountMicros).legs,
+                ReviewFixtures::name,
+            )
+        }
     }
-    WithdrawBreakdownContent(rows = rows, currencyCode = CurrencyCode.USD, onBack = onBack)
+    val bottom = WithdrawV2Fixtures.bottomInsetDp
+    WithdrawBreakdownContent(
+        rows = rows,
+        currencyCode = CurrencyCode.USD,
+        onBack = onBack,
+        bottomInsets = if (bottom != null) WindowInsets(bottom = bottom.dp) else WindowInsets.navigationBars,
+    )
 }
 
 /** Tray 2.9, as `WithdrawAddressViewModel.showNoWalletTray` raises it. */
@@ -604,22 +755,6 @@ private fun showWalletTray(resources: Resources) {
         title = resources.getString(R.string.withdrawV2_tray_wallet_title),
         message = resources.getString(R.string.withdrawV2_tray_wallet_body),
         actions = listOf(BottomBarAction(text = resources.getString(R.string.withdrawV2_tray_ok))),
-    )
-}
-
-/** Tray 2.10, as `WithdrawAddressViewModel` raises it for `AddressEffect.FeeCoversAmount`. */
-private fun showFeeTray(resources: Resources, amountMicros: Long, onChangeAmount: () -> Unit) {
-    val amount = "\$%.2f".format(amountMicros / 1_000_000.0)
-    BottomBarManager.showInfo(
-        title = resources.getString(R.string.withdrawV2_tray_larger_title),
-        message = resources.getString(R.string.withdrawV2_tray_larger_body, WithdrawV2Fixtures.FEE_TEXT, amount),
-        actions = listOf(
-            BottomBarAction(
-                text = resources.getString(R.string.withdrawV2_tray_larger_change),
-                onClick = onChangeAmount,
-            ),
-        ),
-        showCancel = true,
     )
 }
 

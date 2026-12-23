@@ -144,10 +144,47 @@ class WithdrawAmountModelTest {
         assertEquals(254_100_000L, rig.model.maxAmount.value?.quarks)
         val hint = rig.hint
         assertIs<AmountEntryHint.Info>(hint)
-        assertTrue(hint.text.contains("254.10"), hint.text)
+        // A6: the ceiling names its currency, as the review does, so a CA$ ceiling is not read as US$.
+        assertEquals("Enter up to CA\$254.10", hint.text)
         rig.type("254.11")
         assertEquals(false, rig.canConfirm)
+        val over = rig.hint
+        assertIs<AmountEntryHint.Error>(over)
+        assertEquals("Enter up to CA\$254.10", over.text)
     }
+
+    @Test
+    fun `a dollar-sign local currency prefixes its field with the country and a partial entry is untouched`() = runTest {
+        val rig = Rig(this, cad(), "CAD", "Canadian Dollar")
+        assertEquals("CA\$", rig.model.delegate.config.value.symbolOverride)
+        rig.type("12.")
+        // The override is the prefix alone: what was typed, down to the trailing point, is kept.
+        assertEquals(12.0, rig.model.delegate.state.value.enteredAmount)
+        assertEquals("CA\$", rig.model.delegate.config.value.symbolOverride)
+    }
+
+    @Test
+    fun `a USD entry keeps its own symbol`() = runTest {
+        val rig = Rig(this, usd(10), "USD", "US Dollar")
+        assertEquals(null, rig.model.delegate.config.value.symbolOverride)
+    }
+
+    @Test
+    fun `the floor names its currency too`() = runTest {
+        val rig = Rig(this, cad(), "CAD", "Canadian Dollar")
+        rig.type("0.5")
+        val hint = rig.hint
+        assertIs<AmountEntryHint.Error>(hint)
+        assertEquals("Minimum withdrawal CA\$0.71", hint.text)
+    }
+
+    private fun cad() = WithdrawalFundingInputs(
+        currency = CurrencyCode.CAD,
+        minorDigits = 2,
+        flatFeeMicros = 700_000,
+        balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 100_000_000, null)),
+        usdRate = AT_1_40,
+    )
 
     @Test
     fun `micros come from the typed decimal without float drift`() {

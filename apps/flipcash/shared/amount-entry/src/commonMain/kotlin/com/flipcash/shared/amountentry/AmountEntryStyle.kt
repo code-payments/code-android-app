@@ -1,6 +1,8 @@
 package com.flipcash.shared.amountentry
 
 import com.flipcash.app.core.ui.ConfirmationStyle
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Fiat
 
 data class AmountEntryStyle(
     val actionLabel: AmountEntryLabel,
@@ -18,6 +20,18 @@ data class AmountEntryStyle(
      */
     val requireMinimum: Boolean = false,
     val standingHint: StandingHint = StandingHint.Ceiling,
+
+    /**
+     * How a bound reads inside the hints. Null keeps [Fiat.formatted]; a flow whose amounts name
+     * their currency elsewhere (a `$` that could be US or Canadian) supplies its own wording.
+     */
+    val boundText: ((Fiat) -> String)? = null,
+
+    /**
+     * The field prefix for an entry in a given currency, in place of that currency's own symbol.
+     * Null, or a null result, keeps the symbol.
+     */
+    val symbolFor: ((CurrencyCode) -> String?)? = null,
 ) {
     /**
      * Which bound the resting hint describes when the entry has both a floor and a ceiling.

@@ -4,13 +4,10 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.flipcash.app.core.money.formatted
 import com.flipcash.features.withdrawal.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionOperations
-import com.getcode.opencode.model.financial.CurrencyCode
-import com.getcode.opencode.model.financial.Fiat
 import com.getcode.solana.keys.Mint
 import com.getcode.util.resources.ResourceHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -85,19 +82,6 @@ internal class WithdrawAddressViewModel @Inject constructor(
     }
 
     private fun showFeeTray(result: WithdrawAmountResult) {
-        val currency = CurrencyCode.tryValueOf(result.currencyCode) ?: return
-        val fee = Fiat(result.flatFeeMicros, currency).formatted()
-        val amount = Fiat(result.amountMicros, currency).formatted()
-        BottomBarManager.showInfo(
-            title = resources.getString(R.string.withdrawV2_tray_larger_title),
-            message = resources.getString(R.string.withdrawV2_tray_larger_body, fee, amount),
-            actions = listOf(
-                BottomBarAction(
-                    text = resources.getString(R.string.withdrawV2_tray_larger_change),
-                    onClick = { _changeAmount.tryEmit(Unit) },
-                ),
-            ),
-            showCancel = true,
-        )
+        showFeeCoversAmountTray({ id, args -> resources.getString(id, *args) }, result) { _changeAmount.tryEmit(Unit) }
     }
 }

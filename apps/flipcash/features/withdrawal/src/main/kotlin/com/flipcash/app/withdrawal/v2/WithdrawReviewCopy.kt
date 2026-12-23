@@ -16,16 +16,31 @@ internal object WithdrawReviewCopy {
      * with no sign of its own gets its code after the figure, so a local amount is never mistaken for
      * USD. There is no fallback currency: the caller names one.
      */
-    fun money(micros: Long, currency: CurrencyCode): String {
-        val fiat = Fiat(micros, currency)
+    fun money(micros: Long, currency: CurrencyCode): String = money(Fiat(micros, currency))
+
+    /** [fiat] as [money] writes it. */
+    fun money(fiat: Fiat): String {
+        val currency = fiat.currencyCode
         val sign = currency.singleCharacterCurrencySymbol
+        val prefix = dollarPrefix(currency)
         return when {
             currency == CurrencyCode.USD -> fiat.formatted()
             sign == null -> fiat.formatted(showPrefix = false, suffix = currency.name)
-            sign == "$" -> fiat.formatted(showPrefix = false, extraPrefix = currency.name.take(2) + "$")
+            prefix != null -> fiat.formatted(showPrefix = false, extraPrefix = prefix)
             else -> fiat.formatted()
         }
     }
+
+    /**
+     * The sign a dollar-sign currency other than USD is written with, "CA$" for CAD, or null when
+     * the currency's own symbol already says which currency it is (USD's "$", "€", "£").
+     */
+    fun dollarPrefix(currency: CurrencyCode): String? =
+        if (currency != CurrencyCode.USD && currency.singleCharacterCurrencySymbol == "$") {
+            currency.name.take(2) + "$"
+        } else {
+            null
+        }
 
     /** [cents] of USDC as dollars, e.g. "$213.79". The caller adds " USDC" where the design does. */
     fun usdc(cents: Long): String = Fiat(WithdrawalUsdc.microsOf(cents), CurrencyCode.USD).formatted()
@@ -55,5 +70,27 @@ internal fun showConversionFeesTray(resources: Resources, rateBps: Int) {
         title = resources.getString(R.string.withdrawV2_tray_fees_title),
         message = resources.getString(R.string.withdrawV2_tray_fees_body, WithdrawReviewCopy.rate(rateBps)),
         actions = listOf(BottomBarAction(text = resources.getString(R.string.withdrawV2_tray_ok))),
+    )
+}
+
+/** Tray 2.10: the flat fee covers the whole [result] amount. Both figures name their currency. */
+internal fun showFeeCoversAmountTray(
+    string: (id: Int, args: Array<out Any>) -> String,
+    result: WithdrawAmountResult,
+    onChange: () -> Unit,
+) {
+    val currency = CurrencyCode.tryValueOf(result.currencyCode) ?: return
+    val fee = WithdrawReviewCopy.money(result.flatFeeMicros, currency)
+    val amount = WithdrawReviewCopy.money(result.amountMicros, currency)
+    BottomBarManager.showInfo(
+        title = string(R.string.withdrawV2_tray_larger_title, emptyArray()),
+        message = string(R.string.withdrawV2_tray_larger_body, arrayOf(fee, amount)),
+        actions = listOf(
+            BottomBarAction(
+                text = string(R.string.withdrawV2_tray_larger_change, emptyArray()),
+                onClick = onChange,
+            ),
+        ),
+        showCancel = true,
     )
 }

@@ -21,7 +21,7 @@ object WithdrawalUsdc {
     const val CENT_MICROS: Long = 10_000L
 
     private val CENT = BigInteger.valueOf(CENT_MICROS)
-    private val TWO = BigInteger.TWO
+    private val TWO = BigInteger.valueOf(2L)
 
     /**
      * [fiatMicros] of the display currency as whole USDC cents at [usdRate] (display units per USD),

@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
@@ -26,9 +27,12 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flipcash.features.withdrawal.R
 import com.getcode.manager.BottomBarManager
+import com.getcode.opencode.model.financial.CurrencyCode
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -430,6 +434,150 @@ class WithdrawV2FixtureTest {
         awaitText(string(R.string.withdrawV2_breakdown_title))
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("Fixture Coin 54"))
         rule.onNodeWithText("Fixture Coin 54").assertIsDisplayed()
+    }
+
+    @Test
+    fun aLocalCurrencyAmountNamesCadInTheFieldAndTheHint() {
+        open(WithdrawV2Fixture.AmountLocal)
+        awaitText(string(R.string.withdrawV2_amount_title))
+
+        // A6: the hint carries the display currency, not the bare "$" the exchange has for CAD.
+        assertEquals("CA\$254.10", ReviewFixtures.localCeilingText())
+        val hint = string(R.string.withdrawV2_amount_enterUpTo, "CA\$254.10")
+        rule.onNodeWithText(hint).assertIsDisplayed()
+        // The field draws its prefix as one text beside the digits. It is read on its own, since the hint
+        // would satisfy any search for "CA$" in the whole screen.
+        assertEquals("CA\$0", amountFieldText(hint))
+
+        for (key in listOf("1", "2", ".")) keypadKey(key).performClick()
+        rule.waitForIdle()
+        val partial = amountFieldText(hint)
+        assertTrue("a partial entry lost its point: $partial", partial.startsWith("CA\$12."))
+
+        for (key in listOf("5", "0")) keypadKey(key).performClick()
+        rule.waitForIdle()
+        assertEquals("CA\$12.50", amountFieldText(hint))
+        assertEquals(1, rule.onAllNodesWithText("CA\$", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertTrue(
+            "a bare \$ is drawn as well as CA\$",
+            rule.onAllNodesWithText("\$", useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
+        )
+        // The hint still names the ceiling, apart from the field above it.
+        rule.onNodeWithText(hint).assertIsDisplayed()
+        next.assertIsEnabled()
+    }
+
+    /**
+     * The amount field as drawn: every text between the title and [hint], left to right. The prefix and
+     * each digit are separate texts, and the field ends in a blank one that holds the suffix's place.
+     */
+    private fun amountFieldText(hint: String): String {
+        val top = rule.onNodeWithText(string(R.string.withdrawV2_amount_title)).fetchSemanticsNode().boundsInRoot.bottom
+        val bottom = rule.onNodeWithText(hint).fetchSemanticsNode().boundsInRoot.top
+        val texts = SemanticsMatcher("draws text") { SemanticsProperties.Text in it.config }
+        return rule.onAllNodes(texts, useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { it.boundsInRoot.width > 0f && it.boundsInRoot.center.y > top && it.boundsInRoot.center.y < bottom }
+            .sortedBy { it.boundsInRoot.left }
+            .joinToString("") { node -> node.config[SemanticsProperties.Text].joinToString("") { it.text } }
+            .trim()
+    }
+
+    @Test
+    fun aLocalCurrencyAmountUnderTheMinimumNamesCadAndOpensTheTooSmallTray() {
+        open(WithdrawV2Fixture.AmountLocal)
+        awaitText(string(R.string.withdrawV2_amount_title))
+
+        for (key in listOf("0", ".", "5")) keypadKey(key).performClick()
+        rule.waitForIdle()
+
+        val minimum = ReviewFixtures.localMinimumText()
+        assertTrue("the CAD minimum reads $minimum", minimum.startsWith("CA\$"))
+        rule.onNodeWithText(string(R.string.withdrawV2_amount_minimum, minimum)).assertIsDisplayed()
+        next.assertIsEnabled().performClick()
+
+        awaitText(string(R.string.withdrawV2_amount_tooSmall_title))
+    }
+
+    @Test
+    fun aLocalCurrencyFeeTrayNamesCadForTheFeeAndTheAmount() {
+        open(WithdrawV2Fixture.AddressFeeCoversAmountLocal)
+        awaitText(string(R.string.withdrawV2_address_valid))
+
+        next.performClick()
+
+        awaitText(string(R.string.withdrawV2_tray_larger_title))
+        rule.onNodeWithText(string(R.string.withdrawV2_tray_larger_body, "CA\$0.70", "CA\$0.50"))
+            .assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.withdrawV2_tray_larger_change)).performClick()
+
+        // Change amount returns to the CAD amount step, not the USD one.
+        awaitText(string(R.string.withdrawV2_amount_enterUpTo, ReviewFixtures.localCeilingText()))
+    }
+
+    @Test
+    fun theLastBreakdownRowClearsAGestureSizedBottomBar() =
+        assertLastRowClearsTheBottomBar(WithdrawV2Fixture.BreakdownMany, ReviewFixtures.manyRows(), insetDp = 24)
+
+    @Test
+    fun theLastBreakdownRowClearsAThreeButtonSizedBottomBar() =
+        assertLastRowClearsTheBottomBar(WithdrawV2Fixture.BreakdownMany, ReviewFixtures.manyRows(), insetDp = 48)
+
+    @Test
+    fun theLastBreakdownRowClearsTheDevicesOwnNavigationBar() =
+        assertLastRowClearsTheBottomBar(WithdrawV2Fixture.BreakdownMany, ReviewFixtures.manyRows(), insetDp = null)
+
+    @Test
+    fun aLongNameAndAPartialBalanceLeaveTheAmountReadableAboveTheBar() {
+        val rows = ReviewFixtures.longRows()
+        assertTrue("the fixture's last row is partial", rows.last().partial)
+        assertLastRowClearsTheBottomBar(WithdrawV2Fixture.BreakdownLong, rows, insetDp = 48)
+    }
+
+    /**
+     * Scrolls [fixture]'s breakdown to its end and checks the last row's name and amount sit above the
+     * bottom bar, [insetDp] tall or the device's own when null, with the amount whole beside the name.
+     */
+    private fun assertLastRowClearsTheBottomBar(fixture: WithdrawV2Fixture, rows: List<BreakdownRow>, insetDp: Int?) {
+        WithdrawV2Fixtures.bottomInsetDp = insetDp
+        try {
+            open(fixture)
+            awaitText(string(R.string.withdrawV2_breakdown_title))
+            val last = rows.last()
+            rule.onNode(hasScrollAction()).performScrollToNode(hasText(last.name))
+            rule.waitForIdle()
+
+            val money = WithdrawReviewCopy.money(last.usedMicros, CurrencyCode.USD)
+            val value = if (last.partial) {
+                string(
+                    R.string.withdrawV2_breakdown_partial,
+                    money,
+                    WithdrawReviewCopy.money(last.balanceMicros, CurrencyCode.USD),
+                )
+            } else {
+                money
+            }
+            rule.onNodeWithText(last.name).assertIsDisplayed()
+            rule.onNodeWithText(value).assertIsDisplayed()
+
+            val root = rule.onRoot().getBoundsInRoot()
+            val name = rule.onNodeWithText(last.name).getBoundsInRoot()
+            val amount = rule.onNodeWithText(value).getBoundsInRoot()
+            val bar = insetDp?.toFloat() ?: deviceNavigationBarDp()
+            val limit = root.bottom.value - bar
+            assertTrue("the name ends at ${name.bottom.value}dp, under the $bar dp bar from $limit", name.bottom.value <= limit)
+            assertTrue("the amount ends at ${amount.bottom.value}dp, under the $bar dp bar from $limit", amount.bottom.value <= limit)
+            // However long the name, the amount stays whole to its right and the name stops before it.
+            assertTrue("the amount runs off the screen", amount.right.value <= root.right.value)
+            assertTrue("the name runs under the amount", name.right.value <= amount.left.value)
+        } finally {
+            WithdrawV2Fixtures.bottomInsetDp = null
+        }
+    }
+
+    private fun deviceNavigationBarDp(): Float {
+        val insets = ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
+        val px = insets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+        return px / rule.activity.resources.displayMetrics.density
     }
 
     @Test

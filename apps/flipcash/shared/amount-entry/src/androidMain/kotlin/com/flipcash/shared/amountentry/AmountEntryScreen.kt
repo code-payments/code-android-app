@@ -122,7 +122,7 @@ fun AmountEntryScreen(
             if (largeHeader) {
                 LargeAmountField(
                     amountAnimatedModel = delegateState.amountAnimatedModel,
-                    prefix = delegateState.currency.selected?.symbol.orEmpty(),
+                    prefix = config.symbolOverride ?: delegateState.currency.selected?.symbol.orEmpty(),
                     placeholder = "0",
                     hint = hintText,
                     isError = isError,
@@ -134,7 +134,7 @@ fun AmountEntryScreen(
             } else {
                 AmountEntryField(
                     amountAnimatedModel = delegateState.amountAnimatedModel,
-                    prefix = delegateState.currency.selected?.symbol.orEmpty(),
+                    prefix = config.symbolOverride ?: delegateState.currency.selected?.symbol.orEmpty(),
                     placeholder = "0",
                     hint = hintText,
                     isError = isError,

@@ -31,6 +31,14 @@ class WithdrawReviewCopyTest {
     }
 
     @Test
+    fun `the amount field's prefix names a dollar currency other than USD and leaves the rest alone`() {
+        assertEquals("CA\$", WithdrawReviewCopy.dollarPrefix(CurrencyCode.CAD))
+        assertEquals("AU\$", WithdrawReviewCopy.dollarPrefix(CurrencyCode.AUD))
+        assertEquals(null, WithdrawReviewCopy.dollarPrefix(CurrencyCode.USD))
+        assertEquals(null, WithdrawReviewCopy.dollarPrefix(CurrencyCode.EUR))
+    }
+
+    @Test
     fun `local fiat names its country, never a bare dollar sign`() {
         assertEquals("CA\$300.00", WithdrawReviewCopy.money(300_000_000, CurrencyCode.CAD))
         assertEquals("CA\$0.70", WithdrawReviewCopy.money(700_000, CurrencyCode.CAD))

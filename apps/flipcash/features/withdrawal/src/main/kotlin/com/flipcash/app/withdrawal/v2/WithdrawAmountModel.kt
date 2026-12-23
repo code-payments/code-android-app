@@ -81,6 +81,9 @@ internal class WithdrawAmountModel(
             infoHint = copy.enterUpTo,
             overMaxHint = copy.enterUpTo,
             belowMinHint = copy.minimum,
+            // A6: the bounds and the field name the display currency, as Review does.
+            boundText = WithdrawReviewCopy::money,
+            symbolFor = WithdrawReviewCopy::dollarPrefix,
         ),
         maxAmount = maxAmount,
         minimumAmount = minAmount,
