@@ -95,6 +95,12 @@ object WithdrawalPricing {
         return numerator.divide(unit * TWO).toLongChecked()
     }
 
+    /** How many minor units an amount already in micros of its own currency shows as, half up. */
+    fun minorUnits(amountMicros: Long, minorDigits: Int): Long {
+        val unit = WithdrawalPlanner.minorUnitMicros(minorDigits)
+        return Math.floorDiv(Math.addExact(amountMicros, unit / 2), unit)
+    }
+
     /**
      * [minorUnits] in micros of the display currency: what a screen writes for [usdMicros]. [displayMicros]
      * is rounded to a micro already, so writing that in minor units would round it a second time.

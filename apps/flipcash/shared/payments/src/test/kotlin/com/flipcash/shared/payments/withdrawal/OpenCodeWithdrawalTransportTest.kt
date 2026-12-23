@@ -18,6 +18,7 @@ import com.getcode.opencode.controllers.TokenController
 import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.exchange.VerifiedFiatCalculator
+import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.opencode.internal.manager.VerifiedProtoManager
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
@@ -26,6 +27,7 @@ import com.getcode.opencode.model.accounts.AccountType
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.usdf
@@ -38,6 +40,7 @@ import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.google.protobuf.ByteString
 import com.google.protobuf.Timestamp
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -47,7 +50,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
-import java.math.BigDecimal
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -404,12 +406,12 @@ class OpenCodeWithdrawalTransportTest {
     /** Approved while [owner] was signed in and the proofs were new, so only the dispatch is left to refuse them. */
     private suspend fun paying(rate: Rate = Rate.oneToOne): Map<String, suspend () -> Result<Unit>> {
         val sell = approvedSell(rate)
-        val send = ApprovedSend(5_000_000L, 500_000L, rate)
+        val send = send(rate)
         return mapOf(
-            "sell" to { transport.sell(owner, sell, swapId, fundingId) },
+            "sell" to { transport.sell(owner, sell, swapId, fundingId) { true } },
             "send" to { transport.withdraw(owner, send, destination, destinationOwner, swapId, fundingId) },
-            "funding a sell" to { transport.fund(owner, sell, fundingId) },
-            "funding a send" to { transport.fund(owner, send, fundingId) },
+            "funding a sell" to { transport.fund(owner, sell, fundingId) { true } },
+            "funding a send" to { transport.fund(owner, send, fundingId) { error("asked to keep a send") } },
         )
     }
 
@@ -418,13 +420,13 @@ class OpenCodeWithdrawalTransportTest {
         saveReserve()
         val priced = transport.priceSell(moony, SOLD, rate).getOrThrow()
         val sell = AuthorizedSell(moony, SOLD, priced.netUsdMicros, priced.market.feeBps, priced.soldUsdMicros)
-        return ApprovedSell.of(
-            sells = listOf(sell),
-            current = mapOf(moony to priced.totals),
-            dollarsUsdMicros = 0L,
-            rate = rate,
-            feeUsdMicros = 500_000L,
-        ).single()
+        return ApprovedSell.next(listOf(sell), rate = rate, feeUsdMicros = 500_000L)!!
+    }
+
+    /** $5.00 of Dollars, $0.50 of it the fee, entered in [rate]'s currency. */
+    private fun send(rate: Rate): ApprovedSend {
+        val amount = WithdrawalPricing.displayMicros(5_000_000L, Rational.fromRate(rate.fx)!!)
+        return ApprovedSend(5_000_000L, amount, 500_000L, rate)
     }
 
     private fun acceptEverything() {
@@ -524,10 +526,10 @@ class OpenCodeWithdrawalTransportTest {
 
     @Test
     fun `a sell with no recorded pool fee is never dispatched or funded`() = runTest {
-        val sell = approvedSell().copy(sellFeeBps = null)
+        val sell = approvedSell().let { it.copy(sell = it.sell.copy(sellFeeBps = null)) }
 
-        assertIs<WithdrawalError.SellChanged>(stopped("sell") { transport.sell(owner, sell, swapId, fundingId) })
-        assertIs<WithdrawalError.SellChanged>(stopped("funding") { transport.fund(owner, sell, fundingId) })
+        assertIs<WithdrawalError.SellChanged>(stopped("sell") { transport.sell(owner, sell, swapId, fundingId) { true } })
+        assertIs<WithdrawalError.SellChanged>(stopped("funding") { transport.fund(owner, sell, fundingId) { true } })
 
         verifyNothingMoved()
     }
@@ -556,12 +558,12 @@ class OpenCodeWithdrawalTransportTest {
             saveReserve(risen)
         }
 
-        transport.sell(owner, sell, swapId, fundingId).getOrThrow()
+        transport.sell(owner, sell, swapId, fundingId) { true }.getOrThrow()
 
         assertEquals(risen, signed.captured.verifiedState?.reserveSupplyFromBonding)
         assertEquals(SOLD, signed.captured.localFiat.underlyingTokenAmount.quarks)
         val worth = SellMarket(risen, 10, 0).soldUsdMicros(SOLD)!!
-        assertTrue(worth > sell.soldUsdMicros!!)
+        assertTrue(worth > sell.sell.soldUsdMicros!!)
         assertEquals(worth, signed.captured.localFiat.nativeAmount.quarks)
     }
 
@@ -583,13 +585,11 @@ class OpenCodeWithdrawalTransportTest {
         saveReserve(500_000_000_000_000L)
         val priced = transport.priceSell(moony, REVIEWED_QUARKS, CAD_1_20).getOrThrow()
         assertEquals(4_345_832L to 4_302_373L, priced.soldUsdMicros to priced.netUsdMicros)
-        return ApprovedSell.of(
+        return ApprovedSell.next(
             sells = listOf(AuthorizedSell(moony, REVIEWED_QUARKS, priced.netUsdMicros, 100, priced.soldUsdMicros)),
-            current = mapOf(moony to priced.totals),
-            dollarsUsdMicros = 0L,
             rate = CAD_1_20,
             feeUsdMicros = 500_000L,
-        ).single()
+        )!!
     }
 
     /**
@@ -603,8 +603,8 @@ class OpenCodeWithdrawalTransportTest {
         coEvery { transactions.sell(any(), capture(sold), any(), any(), any()) } returns Result.success(swapId)
         coEvery { transactions.fundSwap(any(), any(), capture(funded), any()) } returns Result.success(Unit)
 
-        transport.sell(owner, sell, swapId, fundingId).getOrThrow()
-        transport.fund(owner, sell, fundingId).getOrThrow()
+        transport.sell(owner, sell, swapId, fundingId) { true }.getOrThrow()
+        transport.fund(owner, sell, fundingId) { true }.getOrThrow()
 
         coVerify(exactly = 1) {
             transactions.sell(
@@ -623,8 +623,27 @@ class OpenCodeWithdrawalTransportTest {
     }
 
     @Test
-    fun `a refreshed worth of 5_2149996 still reads 5_21 and goes out, for a new sell and a CREATED one`() = runTest {
+    fun `a refreshed worth that reads 5_21 either way goes out, for a new sell and a CREATED one`() = runTest {
+        val sell = approvedAtFiveTwentyOne()
+        saveReserve(MATCHING_SUPPLY)
+        val sold = transport.priceSell(moony, REVIEWED_QUARKS, CAD_1_20).getOrThrow().soldUsdMicros
+        assertEquals(4_345_832L, sold)
+        assertEquals(521L, WithdrawalPricing.minorUnits(sold, Rational.fromRate(CAD_1_20.fx)!!, 2))
+
+        val signed = signedAt(MATCHING_SUPPLY, sell)
+
+        assertEquals(signed.getValue("sell").localFiat, signed.getValue("funding").localFiat)
+        assertEquals(521L, WithdrawalPricing.minorUnits(signed.getValue("sell").localFiat.nativeAmount.quarks, 2))
+    }
+
+    /**
+     * The sale is checked at CA$5.2149996, which reads CA$5.21. A [Fiat] counts whole millionths, so it would be
+     * signed as 5.215, which reads CA$5.22.
+     */
+    @Test
+    fun `a worth of 5_2149996 would be signed as 5_22, so neither a new sell nor a CREATED one goes out`() = runTest {
         val rate = Rational.fromRate(CAD_1_20.fx)!!
+        acceptEverything()
         // Gross 4345833 and 4345833.4 USDF quarks, so both are checked at 4345833.
         for ((supply, net) in mapOf(500_002_182_684_788L to 4_302_374L, 500_003_055_759_122L to 4_302_375L)) {
             val sell = approvedAtFiveTwentyOne()
@@ -632,12 +651,66 @@ class OpenCodeWithdrawalTransportTest {
             val priced = transport.priceSell(moony, REVIEWED_QUARKS, CAD_1_20).getOrThrow()
             assertEquals(4_345_833L to net, priced.soldUsdMicros to priced.netUsdMicros)
             assertEquals(521L, WithdrawalPricing.minorUnits(priced.soldUsdMicros, rate, 2))
-            assertNull(sell.mismatch(priced))
+            assertEquals(5_215_000L, priced.amount.localFiat.nativeAmount.quarks)
 
-            val signed = signedAt(supply, sell)
-
-            assertEquals(signed.getValue("sell").localFiat, signed.getValue("funding").localFiat)
+            for ((what, dispatch) in sent(sell)) {
+                val misstated = assertIs<WithdrawalError.SellMisstated>(stopped("$what at $supply", dispatch))
+                assertEquals(521L to 522L, misstated.checkedUnits to misstated.signedUnits, what)
+            }
         }
+        verifyNothingMoved()
+    }
+
+    @Test
+    fun `a sale signed as another figure is stopped in currencies with no decimals and with three`() = runTest {
+        // Each is worth under half a millionth less than a half unit, which the signed amount rounds up to.
+        val rates = listOf(Rate(157.25, CurrencyCode.JPY), Rate(0.3125, CurrencyCode.KWD))
+        acceptEverything()
+        for (rate in rates) {
+            val usdRate = Rational.fromRate(rate.fx)!!
+            val digits = rate.currency.fractionDigits
+            fun checked(sold: Long) = WithdrawalPricing.minorUnits(sold, usdRate, digits)
+            fun signed(sold: Long) = WithdrawalPricing.minorUnits(WithdrawalPricing.displayMicros(sold, usdRate), digits)
+            val crossing = (4_000_000L..9_000_000L).first { signed(it) != checked(it) }
+            assertEquals(checked(crossing) + 1, signed(crossing), rate.currency.name)
+
+            val market = SellMarket(SUPPLY, 10, 0)
+            val quarks = quarksWorth(crossing, market)
+            // Reviewed a little under it, at the same figure.
+            val before = generateSequence(SUPPLY) { it - TOKEN / 100 }
+                .first { SellMarket(it, 10, 0).soldUsdMicros(quarks)!! < crossing }
+            saveRate(rate.currency, rate.fx)
+            saveReserve(before)
+            val reviewed = transport.priceSell(moony, quarks, rate).getOrThrow()
+            assertEquals(checked(crossing), checked(reviewed.soldUsdMicros))
+            assertEquals(checked(crossing), signed(reviewed.soldUsdMicros))
+            val sell = ApprovedSell.next(
+                listOf(AuthorizedSell(moony, quarks, reviewed.netUsdMicros, 0, reviewed.soldUsdMicros)),
+                rate = rate,
+                feeUsdMicros = 500_000L,
+            )!!
+
+            // As reviewed it goes out, so only the crossing stops it.
+            for ((what, dispatch) in sent(sell)) assertTrue(dispatch().isSuccess, "$what in ${rate.currency}")
+            saveReserve(SUPPLY)
+            for ((what, dispatch) in sent(sell)) {
+                assertIs<WithdrawalError.SellMisstated>(stopped("$what in ${rate.currency}", dispatch))
+            }
+        }
+        coVerify(exactly = rates.size) { transactions.sell(any(), any(), any(), any(), any()) }
+        coVerify(exactly = rates.size) { transactions.fundSwap(any(), any(), any(), any()) }
+    }
+
+    /** The fewest quarks worth [soldUsdMicros] on [market]. */
+    private fun quarksWorth(soldUsdMicros: Long, market: SellMarket): Long {
+        var low = 1L
+        var high = market.supplyQuarks
+        while (low < high) {
+            val mid = low + (high - low) / 2
+            if (market.soldUsdMicros(mid)!! >= soldUsdMicros) high = mid else low = mid + 1
+        }
+        check(market.soldUsdMicros(low) == soldUsdMicros)
+        return low
     }
 
     @Test
@@ -659,7 +732,7 @@ class OpenCodeWithdrawalTransportTest {
         acceptEverything()
         for (age in listOf(600, 601)) {
             val sell = approvedAtFiveTwentyOne()
-            saveReserve(500_002_182_684_788L)
+            saveReserve(MATCHING_SUPPLY)
             val checked = now
             now += age.seconds
             for ((what, dispatch) in sent(sell)) {
@@ -676,26 +749,110 @@ class OpenCodeWithdrawalTransportTest {
     }
 
     private fun sent(sell: ApprovedSell): Map<String, suspend () -> Result<Unit>> = mapOf(
-        "sell" to { transport.sell(owner, sell, swapId, fundingId) },
-        "funding a sell" to { transport.fund(owner, sell, fundingId) },
+        "sell" to { transport.sell(owner, sell, swapId, fundingId) { true } },
+        "funding a sell" to { transport.fund(owner, sell, fundingId) { true } },
     )
 
-    /**
-     * A known limit, recorded and not wanted. The sale is checked at CA$5.2149996, and the shared vectors sign that
-     * exactly. The amount handed to a sell or a funding is a [Fiat], which counts whole millionths, so it goes out
-     * as 5.215, and 5.215 written in cents is CA$5.22. Change this test when the amount can carry the exact worth.
-     */
     @Test
-    fun `the amount type can't carry 5_2149996, so 5_215 is what reaches a sell and a CREATED funding`() = runTest {
-        val exact = BigDecimal(4_345_833L).movePointLeft(6) * BigDecimal("1.2")
-        assertEquals(0, exact.compareTo(BigDecimal("5.2149996")))
-        assertTrue(exact.movePointRight(6).stripTrailingZeros().scale() > 0)
+    fun `a send signs the amount that was entered, over the same Dollars and proof`() = runTest {
+        data class Case(val currency: CurrencyCode, val fx: Double, val gross: Long, val amount: Long, val fee: Long)
+        val cases = listOf(
+            Case(CurrencyCode.USD, 1.0, 2_010_000L, 2_010_000L, 500_000L),
+            Case(CurrencyCode.CAD, 1.2, 258_333L, 310_000L, 300_000L),
+            Case(CurrencyCode.CAD, 1.4, 7_142_857L, 10_000_000L, 350_000L),
+            Case(CurrencyCode.CAD, 1.28, 789_063L, 1_010_000L, 320_000L),
+        )
+        for ((currency, fx, gross, amount, nativeFee) in cases) {
+            clearMocks(transactions)
+            val rate = Rate(fx, currency)
+            saveRate(currency, fx)
+            // $0.25 a time, and $0.50 for the USD row.
+            val feeMicros = if (currency == CurrencyCode.USD) 500_000L else 250_000L
+            fee = Result.success(feeMicros)
+            val sent = slot<VerifiedFiat>()
+            val sentFee = slot<LocalFiat>()
+            val funded = slot<VerifiedFiat>()
+            coEvery {
+                transactions.withdrawUsdf(capture(sent), any(), any(), any(), capture(sentFee), any(), any())
+            } returns Result.success(swapId)
+            coEvery { transactions.fundSwap(any(), any(), capture(funded), any()) } returns Result.success(Unit)
+            val send = ApprovedSend(gross, amount, feeMicros, rate)
 
-        for ((what, signed) in signedAt(500_002_182_684_788L, approvedAtFiveTwentyOne())) {
-            assertEquals(5_215_000L, signed.localFiat.nativeAmount.quarks, what)
-            assertEquals(5.215, signed.localFiat.nativeAmount.decimalValue, what)
-            assertEquals(522L, WithdrawalPricing.minorUnits(signed.localFiat.nativeAmount.quarks, Rational.parse("1")!!, 2))
+            transport.withdraw(owner, send, destination, destinationOwner, swapId, fundingId).getOrThrow()
+            transport.fund(owner, send, fundingId) { error("asked to keep a send") }.getOrThrow()
+
+            for (signed in listOf(sent.captured, funded.captured)) {
+                assertEquals(gross, signed.localFiat.underlyingTokenAmount.quarks)
+                assertEquals(Fiat(amount, currency), signed.localFiat.nativeAmount)
+                assertEquals(fx, signed.verifiedState?.exchangeRate)
+            }
+            assertEquals(feeMicros, sentFee.captured.underlyingTokenAmount.quarks)
+            assertEquals(Fiat(nativeFee, currency), sentFee.captured.nativeAmount)
         }
+    }
+
+    /** Rounding it to a cent first, or cutting it off, would sign another amount for at least one of these. */
+    @Test
+    fun `the flat fee of a send is rounded once, half up`() = runTest {
+        val rate = Rate(1.01, CurrencyCode.CAD)
+        saveRate(rate.currency, rate.fx)
+        val usdRate = Rational.fromRate(rate.fx)!!
+        // Exact, then .49, .5 and .51 of a millionth over.
+        val fees = mapOf(
+            500_000L to 505_000L,
+            500_049L to 505_049L,
+            500_050L to 505_051L,
+            500_051L to 505_052L,
+        )
+        for ((feeMicros, native) in fees) {
+            assertEquals(native, WithdrawalPricing.displayMicros(feeMicros, usdRate))
+            val priced = transport.priceWithdrawal(ApprovedSend(5_000_000L, 5_050_000L, feeMicros, rate)).getOrThrow()
+            assertEquals(Fiat(native, CurrencyCode.CAD), priced.fee.nativeAmount)
+            assertEquals(feeMicros, priced.fee.underlyingTokenAmount.quarks)
+        }
+    }
+
+    @Test
+    fun `a price that can't be kept is not sent`() = runTest {
+        val sell = approvedSell()
+        acceptEverything()
+
+        for (error in listOf(
+            transport.sell(owner, sell, swapId, fundingId) { false }.exceptionOrNull(),
+            transport.fund(owner, sell, fundingId) { false }.exceptionOrNull(),
+        )) {
+            assertIs<WithdrawalTransportError.NotKept>(error)
+        }
+
+        verifyNothingMoved()
+    }
+
+    @Test
+    fun `keeping the price can't outlast its proofs or the account`() = runTest {
+        val rate = Rate(1.40, CurrencyCode.CAD)
+        val asks = mapOf<String, suspend (ApprovedSell, suspend (PricedSell) -> Boolean) -> Result<Unit>>(
+            "sell" to { sell, keep -> transport.sell(owner, sell, swapId, fundingId, keep) },
+            "funding" to { sell, keep -> transport.fund(owner, sell, fundingId, keep) },
+        )
+        acceptEverything()
+        for ((what, ask) in asks) {
+            val sell = approvedSell(rate)
+            val approved = now
+            var kept: PricedSell? = null
+            assertTrue(ask(sell) { kept = it; now = approved + 600.seconds; true }.isSuccess, what)
+            assertEquals(sell.sell.soldUsdMicros, kept?.soldUsdMicros, what)
+
+            now = approved
+            val late = ask(sell) { now = approved + 601.seconds; true }.exceptionOrNull()
+            assertIs<ComputeVerifiedFiatError.StaleRate>(assertIs<WithdrawalTransportError.NotDispatched>(late, what).cause)
+
+            now = approved
+            val switched = ask(sell) { signedIn = other; true }.exceptionOrNull()
+            assertIs<WithdrawalTransportError.AccountChanged>(switched, what)
+            signedIn = owner
+        }
+        coVerify(exactly = 1) { transactions.sell(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { transactions.fundSwap(any(), any(), any(), any()) }
     }
 
     /** The server takes each proof for ten minutes, three fewer than the cache keeps them. */
@@ -728,7 +885,7 @@ class OpenCodeWithdrawalTransportTest {
         saveRate(CurrencyCode.CAD, 1.40)
         saveReserve()
         assertEquals(reviewed, transport.rate(CurrencyCode.CAD))
-        assertTrue(transport.priceWithdrawal(5_000_000L, 500_000L, reviewed).isSuccess)
+        assertTrue(transport.priceWithdrawal(send(reviewed)).isSuccess)
         assertTrue(transport.priceSell(moony, SOLD, reviewed).isSuccess)
 
         now += 14.minutes
@@ -740,12 +897,12 @@ class OpenCodeWithdrawalTransportTest {
         }
 
         assertIs<ComputeVerifiedFiatError.StaleRate>(
-            transport.priceWithdrawal(5_000_000L, 500_000L, reviewed).exceptionOrNull(),
+            transport.priceWithdrawal(send(reviewed)).exceptionOrNull(),
         )
         assertIs<ComputeVerifiedFiatError.StaleRate>(transport.priceSell(moony, SOLD, reviewed).exceptionOrNull())
         val current = assertNotNull(transport.rate(CurrencyCode.CAD))
         assertEquals(Rate(1.45, CurrencyCode.CAD), current)
-        val sent = transport.priceWithdrawal(5_000_000L, 500_000L, current).getOrThrow().amount
+        val sent = transport.priceWithdrawal(send(current)).getOrThrow().amount
         assertEquals(7_250_000L, sent.localFiat.nativeAmount.quarks)
         assertEquals(1.45, sent.verifiedState?.exchangeRate)
     }
@@ -759,7 +916,7 @@ class OpenCodeWithdrawalTransportTest {
 
         assertNull(transport.rate(CurrencyCode.CAD))
         assertIs<ComputeVerifiedFiatError.StaleRate>(
-            transport.priceWithdrawal(5_000_000L, 500_000L, reviewed).exceptionOrNull(),
+            transport.priceWithdrawal(send(reviewed)).exceptionOrNull(),
         )
         assertIs<ComputeVerifiedFiatError.StaleRate>(transport.priceSell(moony, SOLD, reviewed).exceptionOrNull())
     }
@@ -771,12 +928,12 @@ class OpenCodeWithdrawalTransportTest {
         assertNull(transport.rate(CurrencyCode.EUR))
         assertNull(transport.rate(CurrencyCode.USD))
         assertIs<ComputeVerifiedFiatError.StaleRate>(
-            transport.priceWithdrawal(5_000_000L, 500_000L, Rate.oneToOne).exceptionOrNull(),
+            transport.priceWithdrawal(send(Rate.oneToOne)).exceptionOrNull(),
         )
 
         saveRate(CurrencyCode.USD, 1.0)
         assertEquals(Rate.oneToOne, transport.rate(CurrencyCode.USD))
-        assertTrue(transport.priceWithdrawal(5_000_000L, 500_000L, Rate.oneToOne).isSuccess)
+        assertTrue(transport.priceWithdrawal(send(Rate.oneToOne)).isSuccess)
     }
 
     @Test
@@ -813,6 +970,9 @@ class OpenCodeWithdrawalTransportTest {
 
         val CAD_1_20 = Rate(1.2, CurrencyCode.CAD)
         const val REVIEWED_QUARKS = 4_160_295_888_778L
+
+        /** Enough over 500000000000000 to change the reserve proof, and [REVIEWED_QUARKS] still sells for 4345832. */
+        const val MATCHING_SUPPLY = 500_001_000_000_000L
     }
 }
 

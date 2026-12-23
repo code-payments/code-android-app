@@ -81,19 +81,10 @@ class WithdrawalAuthorizer @Inject constructor(
         }
         val prices = transport.priceSells(sells.associate { it.from to it.quarks }, rate)
             .mapValues { (_, price) -> price.getOrElse { return Result.failure(it) } }
-        val approvals = ApprovedSell.of(
-            sells = sells,
-            current = prices.mapValues { (_, priced) -> priced.totals },
-            dollarsUsdMicros = dollars,
-            rate = rate,
-            feeUsdMicros = fee,
-        )
-        for (approved in approvals) {
-            when (val mismatch = approved.mismatch(prices.getValue(approved.from))) {
-                null -> Unit
-                is WithdrawalError.SellBelowMinimum -> return Result.failure(mismatch)
-                else -> return outdated("funding")
-            }
+        when (val mismatch = ApprovedSell.next(sells, rate = rate, feeUsdMicros = fee)?.mismatch(prices)) {
+            null -> Unit
+            is WithdrawalError.SellBelowMinimum -> return Result.failure(mismatch)
+            else -> return outdated("funding")
         }
         // Last, after every read: someone else may have signed in meanwhile.
         if (transport.activeAccount() != account) return Result.failure(WithdrawalError.AccountChanged())

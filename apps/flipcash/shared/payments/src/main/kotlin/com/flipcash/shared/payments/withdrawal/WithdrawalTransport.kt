@@ -76,12 +76,9 @@ data class PricedSell(
     /** The Dollars it delivers after the sell fee. */
     val netUsdMicros: Long,
     val market: SellMarket,
-)
-
-/** What some sources are worth before their sell fees, and those fees, in USD micros. */
-data class SellTotals(val soldUsdMicros: Long, val feeUsdMicros: Long) {
-    operator fun plus(other: SellTotals) =
-        SellTotals(Math.addExact(soldUsdMicros, other.soldUsdMicros), Math.addExact(feeUsdMicros, other.feeUsdMicros))
+) {
+    /** The conversion fee it takes, in USD micros. */
+    val feeUsdMicros: Long get() = soldUsdMicros - netUsdMicros
 }
 
 /** A withdrawal priced to send: [amount] is debited from Dollars, [fee] comes out of it. */
@@ -106,32 +103,47 @@ sealed interface ApprovedDebit {
 }
 
 /**
- * A sell of exactly [quarks] of [from], signed at whatever it is worth now while that stays inside the
- * review: at no more than [sellFeeBps], delivering no less than its own [proceedsUsdMicros], worth at least
- * one minor unit before the fee, and with no figure the review showed going up. Those figures are what this
- * sale is worth, its fee, the conversion fee over every sale, and the total taken from every source. Each is
- * rounded as the review rounded it, to [minorDigits] of the display currency.
+ * [sell], signed at whatever it is worth now while that stays inside the review: at no higher a pool fee,
+ * delivering no less than its own share, worth at least one minor unit before the fee, and with no figure the
+ * review showed going up. Those figures are what the sale is worth, its fee, and the conversion fee over every
+ * sale. Each is rounded as the review rounded it, to the display currency's minor units.
  *
- * What the sale brings in past [proceedsUsdMicros] stays in Dollars. It never makes up for another sale.
- * [soldUsdMicros] and [sellFeeBps] are null on a record that lost them, which nothing satisfies.
+ * What the sale brings in past its share stays in Dollars. It never makes up for another sale.
  *
- * @property reviewedElsewhere every other source in the review, as reviewed. Dollars count as sold.
- * @property currentElsewhere the same sources at what they are worth now.
+ * @property after the sales the review still has to run after this one. They are priced again with it, so a
+ *   later sale that no longer holds stops this one too.
+ * @property reviewedFeesUsdMicros the conversion fee the review showed, over every sale.
+ * @property chargedFeesUsdMicros what the sales that already ran were signed at in fees.
  */
 data class ApprovedSell(
-    val from: Mint,
-    val quarks: Long,
-    val proceedsUsdMicros: Long,
-    val soldUsdMicros: Long?,
-    val sellFeeBps: Int?,
-    val minorDigits: Int,
-    val reviewedElsewhere: SellTotals,
-    val currentElsewhere: SellTotals,
+    val sell: AuthorizedSell,
+    val after: List<AuthorizedSell>,
+    val reviewedFeesUsdMicros: Long,
+    val chargedFeesUsdMicros: Long,
     override val rate: Rate,
     override val feeUsdMicros: Long,
 ) : ApprovedDebit {
-    /** Why [priced] isn't what was approved, or null when it is. */
-    fun mismatch(priced: PricedSell): WithdrawalError? {
+    val from: Mint get() = sell.from
+    val quarks: Long get() = sell.quarks
+
+    /** What has to be priced to check this: the quarks of [sell] and of each sale [after] it. */
+    val unsold: Map<Mint, Long> get() = (after + sell).associate { it.from to it.quarks }
+
+    /** Why the sales can't run as approved at [prices], which has one for each of [unsold]. Null when they can. */
+    fun mismatch(prices: Map<Mint, PricedSell>): WithdrawalError? {
+        val sales = listOf(sell) + after
+        for (sale in sales) sale.mismatch(prices.getValue(sale.from))?.let { return it }
+        val fees = sales.fold(chargedFeesUsdMicros) { sum, sale ->
+            Math.addExact(sum, prices.getValue(sale.from).feeUsdMicros)
+        }
+        return if (rises(reviewedFeesUsdMicros, fees)) {
+            WithdrawalError.SellExceedsReview(from, ReviewFigure.ConversionFee)
+        } else {
+            null
+        }
+    }
+
+    private fun AuthorizedSell.mismatch(priced: PricedSell): WithdrawalError? {
         val changed = WithdrawalError.SellChanged(
             from = from,
             reviewedUsdMicros = proceedsUsdMicros,
@@ -140,55 +152,49 @@ data class ApprovedSell(
             currentFeeBps = priced.market.feeBps,
         )
         val usdRate = Rational.fromRate(rate.fx) ?: return changed
-        if (!WithdrawalPricing.isSellable(priced.soldUsdMicros, minorDigits, usdRate)) {
-            return WithdrawalError.SellBelowMinimum(from, priced.soldUsdMicros, minorDigits)
+        val digits = rate.currency.fractionDigits
+        if (!WithdrawalPricing.isSellable(priced.soldUsdMicros, digits, usdRate)) {
+            return WithdrawalError.SellBelowMinimum(from, priced.soldUsdMicros, digits)
         }
-        if (soldUsdMicros == null || sellFeeBps == null || priced.quarks != quarks) return changed
+        // Null on a record that lost them, which nothing satisfies.
+        val reviewedSold = soldUsdMicros ?: return changed
+        val reviewedFee = feeUsdMicros ?: return changed
+        if (sellFeeBps == null || priced.quarks != quarks) return changed
         if (priced.market.feeBps > sellFeeBps || priced.netUsdMicros < proceedsUsdMicros) return changed
+        if (rises(reviewedSold, priced.soldUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.Sold)
+        if (rises(reviewedFee, priced.feeUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.SellFee)
 
-        val reviewed = SellTotals(soldUsdMicros, soldUsdMicros - proceedsUsdMicros)
-        val current = priced.totals
-        val reviewedTotal = reviewed + reviewedElsewhere
-        val currentTotal = current + currentElsewhere
-        fun rises(from: Long, to: Long) =
-            WithdrawalPricing.minorUnits(to, usdRate, minorDigits) > WithdrawalPricing.minorUnits(from, usdRate, minorDigits)
-        val figure = when {
-            rises(reviewed.soldUsdMicros, current.soldUsdMicros) -> ReviewFigure.Sold
-            rises(reviewed.feeUsdMicros, current.feeUsdMicros) -> ReviewFigure.SellFee
-            rises(reviewedTotal.feeUsdMicros, currentTotal.feeUsdMicros) -> ReviewFigure.ConversionFee
-            rises(reviewedTotal.soldUsdMicros, currentTotal.soldUsdMicros) -> ReviewFigure.Total
-            else -> return null
-        }
-        return WithdrawalError.SellExceedsReview(from, figure)
+        // What is signed holds six decimals, and rounding to those can carry the figure over a half unit.
+        val checked = WithdrawalPricing.minorUnits(priced.soldUsdMicros, usdRate, digits)
+        val signedMicros = WithdrawalPricing.displayMicros(priced.soldUsdMicros, usdRate)
+        val signed = WithdrawalPricing.minorUnits(signedMicros, digits)
+        return if (signed == checked) null else WithdrawalError.SellMisstated(from, checked, signed)
+    }
+
+    /** Whether [to] shows as more than [from] does. An unreadable rate can't show that it doesn't. */
+    private fun rises(from: Long, to: Long): Boolean {
+        val usdRate = Rational.fromRate(rate.fx) ?: return true
+        val digits = rate.currency.fractionDigits
+        return WithdrawalPricing.minorUnits(to, usdRate, digits) > WithdrawalPricing.minorUnits(from, usdRate, digits)
     }
 
     companion object {
         /**
-         * The approval for each of [sells] that has a price in [current], checked against the review and
-         * against every other sale at once. [settled] is what the sales missing from [current] were last
-         * priced at. [dollarsUsdMicros] is the part of the review that comes from Dollars.
+         * The approval for the first of [sells], the whole review's in order, that hasn't run yet. [charged] is
+         * the fee each one before it was signed at. Null when they have all run.
          */
-        fun of(
+        fun next(
             sells: List<AuthorizedSell>,
-            current: Map<Mint, SellTotals>,
-            settled: Map<Mint, SellTotals> = emptyMap(),
-            dollarsUsdMicros: Long,
+            charged: List<Long> = emptyList(),
             rate: Rate,
             feeUsdMicros: Long,
-        ): List<ApprovedSell> = sells.filter { it.from in current }.map { sell ->
-            val others = sells.filter { it.from != sell.from }
-            val dollars = SellTotals(dollarsUsdMicros, feeUsdMicros = 0L)
-            ApprovedSell(
-                from = sell.from,
-                quarks = sell.quarks,
-                proceedsUsdMicros = sell.proceedsUsdMicros,
-                soldUsdMicros = sell.soldUsdMicros,
-                sellFeeBps = sell.sellFeeBps,
-                minorDigits = rate.currency.fractionDigits,
-                reviewedElsewhere = others.fold(dollars) { sum, other -> sum + other.reviewed },
-                currentElsewhere = others.fold(dollars) { sum, other ->
-                    sum + (current[other.from] ?: settled[other.from] ?: other.reviewed)
-                },
+        ): ApprovedSell? {
+            val unsold = sells.drop(charged.size)
+            return ApprovedSell(
+                sell = unsold.firstOrNull() ?: return null,
+                after = unsold.drop(1),
+                reviewedFeesUsdMicros = sells.fold(0L) { sum, sell -> Math.addExact(sum, sell.feeUsdMicros ?: 0L) },
+                chargedFeesUsdMicros = charged.fold(0L, Math::addExact),
                 rate = rate,
                 feeUsdMicros = feeUsdMicros,
             )
@@ -197,17 +203,15 @@ data class ApprovedSell(
 }
 
 /** A figure on the review that a sale may not push up. */
-enum class ReviewFigure { Sold, SellFee, ConversionFee, Total }
+enum class ReviewFigure { Sold, SellFee, ConversionFee }
 
-internal val PricedSell.totals: SellTotals get() = SellTotals(soldUsdMicros, soldUsdMicros - netUsdMicros)
-
-/** What the review showed for this sale. A record that lost it counts only what the sale delivers. */
-internal val AuthorizedSell.reviewed: SellTotals
-    get() = SellTotals(soldUsdMicros ?: proceedsUsdMicros, feeUsdMicros ?: 0L)
-
-/** A send of exactly [grossUsdMicros] of Dollars, with [feeUsdMicros] out of it. */
+/**
+ * A send of exactly [grossUsdMicros] of Dollars, with [feeUsdMicros] out of it. [amountMicros] is what that is
+ * in [rate]'s currency, and is signed as given.
+ */
 data class ApprovedSend(
     val grossUsdMicros: Long,
+    val amountMicros: Long,
     override val feeUsdMicros: Long,
     override val rate: Rate,
 ) : ApprovedDebit
@@ -226,6 +230,9 @@ sealed class WithdrawalTransportError(message: String) : Exception(message) {
     /** Another account was signed in by the time the request was to go out, so it wasn't sent. */
     class AccountChanged : WithdrawalTransportError("signed in as another account at dispatch")
 
+    /** The price a sale was about to be signed at couldn't be written down, so it wasn't sent. */
+    class NotKept : WithdrawalTransportError("the final price could not be kept")
+
     /** The last check before a request stopped it, for [cause], so it wasn't sent. */
     class NotDispatched(override val cause: Throwable) : WithdrawalTransportError("stopped at dispatch: $cause")
 }
@@ -242,11 +249,13 @@ data class WithdrawalHoldings(val quarks: Map<Mint, Long>) {
  * The server and wallet calls a withdrawal makes. Every call is bounded: one that never answers fails
  * with a [java.util.concurrent.TimeoutException], an outcome the executor treats as unknown.
  *
- * A call that moves money first fetches the flat fee and, for a sell, the pool's fee, then prices its
- * [ApprovedDebit] on the latest unexpired proof, and checks [activeAccount] with nothing left to wait for
- * before the request. It fails with [WithdrawalTransportError.NotDispatched] when the terms no longer hold
- * or the caller gave up, and with [WithdrawalTransportError.AccountChanged] when that isn't the owner's
- * account. Neither sends anything.
+ * A call that moves money first fetches the flat fee and, for a sell, the pool fees of every sale still to
+ * run, then prices its [ApprovedDebit] on the latest unexpired proofs. A sell's `willSign` is then given the
+ * price about to be signed, to write down; when it answers false the call fails with
+ * [WithdrawalTransportError.NotKept]. The proof's age, [activeAccount] and the caller are checked after that,
+ * with nothing left to wait for before the request. It fails with [WithdrawalTransportError.NotDispatched]
+ * when the terms no longer hold or the caller gave up, and with [WithdrawalTransportError.AccountChanged]
+ * when that isn't the owner's account. None of these sends anything.
  */
 interface WithdrawalTransport {
     /** The [withdrawalAccount] signed in now, or null when nobody is. */
@@ -294,14 +303,14 @@ interface WithdrawalTransport {
         sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit>
 
     /**
-     * A withdrawal of exactly [grossUsdMicros] with [feeUsdMicros] out of it. Fails with
-     * [ComputeVerifiedFiatError.StaleRate] when the rate can't be verified, or the proof that would be
-     * signed isn't for [rate].
+     * The amounts [send] signs. Fails with [ComputeVerifiedFiatError.StaleRate] when the rate can't be
+     * verified, or the proof that would be signed isn't for the send's rate.
      */
-    suspend fun priceWithdrawal(grossUsdMicros: Long, feeUsdMicros: Long, rate: Rate): Result<PricedWithdrawal>
+    suspend fun priceWithdrawal(send: ApprovedSend): Result<PricedWithdrawal>
 
     /** Submits the Dollars to USDC withdrawal of [send] to [destinationOwner], under the given ids. */
     suspend fun withdraw(
@@ -321,9 +330,14 @@ interface WithdrawalTransport {
 
     /**
      * Pays [debit] into a swap the server holds CREATED, under the funding id it recorded. Never starts a
-     * swap. An intent the server already has counts as funded.
+     * swap. An intent the server already has counts as funded. [willSign] is asked only for a sell.
      */
-    suspend fun fund(owner: AccountCluster, debit: ApprovedDebit, fundingIntentId: List<Byte>): Result<Unit>
+    suspend fun fund(
+        owner: AccountCluster,
+        debit: ApprovedDebit,
+        fundingIntentId: List<Byte>,
+        willSign: suspend (PricedSell) -> Boolean,
+    ): Result<Unit>
 
     /**
      * Waits for [swapId] to finalise on chain. Fails with
@@ -449,7 +463,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             .getOrElse { return Result.failure(it) }
         if (!amount.provenAt(rate)) return Result.failure(ComputeVerifiedFiatError.StaleRate())
         // Without a verified reserve the calculator falls back to the cached supply.
-        val supply = amount.verifiedState?.takeIf { it.reserveSignedAt.isFresh() }?.reserveSupplyFromBonding
+        val supply = amount.verifiedState?.takeIf { amount.reserveProven() }?.reserveSupplyFromBonding
             ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
         val market = SellMarket(supply, decimals, feeBps)
         val net = WithdrawalSellSizing.netUsdMicros(quarks, market)
@@ -476,25 +490,36 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
-    ): Result<Unit> = dispatched("submitting a sell", owner, ready = { sell.ready() }) { (token, amount) ->
+        willSign: suspend (PricedSell) -> Boolean,
+    ): Result<Unit> = dispatched("submitting a sell", owner, ready = { sell.ready() }, willSign) { signing ->
         transactions.sell(
             owner = owner,
-            amount = amount,
-            of = token,
+            amount = signing.amount,
+            of = signing.token,
             swapId = swapId,
             source = SwapFundingSource.SubmitIntent(fundingIntentId),
         )
     }.map { }
 
-    override suspend fun priceWithdrawal(grossUsdMicros: Long, feeUsdMicros: Long, rate: Rate): Result<PricedWithdrawal> {
+    override suspend fun priceWithdrawal(send: ApprovedSend): Result<PricedWithdrawal> {
+        val fx = Rational.fromRate(send.rate.fx) ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
         val amount = bounded("pricing the withdrawal") {
-            verifiedFiatCalculator.computeForQuarks(grossUsdMicros, Token.usdf, rate)
+            verifiedFiatCalculator.computeForQuarks(send.grossUsdMicros, Token.usdf, send.rate)
         }.getOrElse { return Result.failure(it) }
         // The send needs a verified state; without one the controller refuses after the swipe.
-        if (!amount.provenAt(rate)) return Result.failure(ComputeVerifiedFiatError.StaleRate())
-        val fee = LocalFiat.fromUsd(Fiat(feeUsdMicros, CurrencyCode.USD), rate, Mint.usdf)
-        return Result.success(PricedWithdrawal(amount, fee))
+        if (!amount.provenAt(send.rate)) return Result.failure(ComputeVerifiedFiatError.StaleRate())
+        // Both conversions cut off at a micro, so $2.01 would be signed as 2.009999.
+        val fee = LocalFiat.fromUsd(Fiat(send.feeUsdMicros, CurrencyCode.USD), send.rate, Mint.usdf)
+        return Result.success(
+            PricedWithdrawal(
+                amount = amount.copy(localFiat = amount.localFiat.showing(send.amountMicros, send.rate)),
+                fee = fee.showing(WithdrawalPricing.displayMicros(send.feeUsdMicros, fx), send.rate),
+            ),
+        )
     }
+
+    private fun LocalFiat.showing(micros: Long, rate: Rate): LocalFiat =
+        copy(nativeAmount = Fiat(quarks = micros, currencyCode = rate.currency))
 
     override suspend fun withdraw(
         owner: AccountCluster,
@@ -503,13 +528,13 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         destinationOwner: PublicKey,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
-    ): Result<Unit> = dispatched("submitting the withdrawal", owner, ready = { send.ready() }) { priced ->
+    ): Result<Unit> = dispatched("submitting the withdrawal", owner, ready = { send.ready() }) { signing ->
         transactions.withdrawUsdf(
-            amount = priced.amount,
+            amount = signing.amount,
             owner = owner,
             destination = destination,
             destinationOwner = destinationOwner,
-            fee = priced.fee,
+            fee = checkNotNull(signing.fee),
             swapId = swapId,
             source = SwapFundingSource.SubmitIntent(fundingIntentId),
         )
@@ -527,8 +552,9 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         owner: AccountCluster,
         debit: ApprovedDebit,
         fundingIntentId: List<Byte>,
-    ): Result<Unit> = dispatched("funding a recorded swap", owner, ready = { debit.funding() }) { (token, amount) ->
-        transactions.fundSwap(owner, token, amount, fundingIntentId)
+        willSign: suspend (PricedSell) -> Boolean,
+    ): Result<Unit> = dispatched("funding a recorded swap", owner, ready = { debit.ready() }, willSign) { signing ->
+        transactions.fundSwap(owner, signing.token, signing.amount, fundingIntentId)
     }.recoverCatching { error ->
         if ((error as? SubmitIntentError.StaleState)?.isIntentAlreadyExists != true) throw error
     }.map { }
@@ -538,51 +564,79 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             transactions.pollSwapForState(swapId, owner, SwapState.FINALIZED)
         }.map { it.view() }
 
+    /** What is about to be signed: a [sale] and its [amount], or the Dollars send with its [fee]. */
+    private class Signing(
+        val token: Token,
+        val amount: VerifiedFiat,
+        val sale: PricedSell? = null,
+        val fee: LocalFiat? = null,
+    )
+
     /**
-     * Runs [call], which moves [owner]'s money, on what [ready] checked. [ready] is outside the call's own
-     * deadline: running out of time there means nothing was sent, not that the answer is unknown. After it
-     * nothing suspends before [call].
+     * Runs [call], which moves [owner]'s money, on what [ready] checked, once [willSign] has kept the price of a
+     * sale. Both are outside the call's own deadline: running out of time there means nothing was sent, not that
+     * the answer is unknown. After them nothing suspends before [call].
      */
-    private suspend fun <A, T> dispatched(
+    private suspend fun <T> dispatched(
         what: String,
         owner: AccountCluster,
-        ready: suspend () -> Result<A>,
-        call: suspend (A) -> Result<T>,
+        ready: suspend () -> Result<Signing>,
+        willSign: suspend (PricedSell) -> Boolean = { true },
+        call: suspend (Signing) -> Result<T>,
     ): Result<T> {
         val guard = try {
             ready()
         } catch (cancelled: CancellationException) {
             Result.failure(cancelled)
         }
-        // Ahead of the guard's own failure, which a switch can cause: the fee asked for was another account's.
-        if (activeAccount() != owner.withdrawalAccount) return Result.failure(WithdrawalTransportError.AccountChanged())
-        val checked = guard.getOrElse { return Result.failure(WithdrawalTransportError.NotDispatched(it)) }
-        if (!currentCoroutineContext().isActive) {
-            return Result.failure(WithdrawalTransportError.NotDispatched(CancellationException("$what was cancelled")))
+        stopped(what, owner, guard)?.let { return Result.failure(it) }
+        val signing = guard.getOrThrow()
+        if (signing.sale != null) {
+            val kept = try {
+                Result.success(willSign(signing.sale))
+            } catch (cancelled: CancellationException) {
+                Result.failure(cancelled)
+            }
+            if (kept.getOrNull() == false) return Result.failure(WithdrawalTransportError.NotKept())
+            // Keeping it takes time, in which the proof can expire or someone else sign in.
+            stopped(what, owner, kept.map { signing })?.let { return Result.failure(it) }
         }
-        return bounded(what) { call(checked) }
+        return bounded(what) { call(signing) }
     }
 
-    /** The token and amount to sign for this sell, or why it is no longer the one approved. */
-    private suspend fun ApprovedSell.ready(): Result<Pair<Token, VerifiedFiat>> {
+    /** Why [signing] can't go out for [owner] now, or null when it can. Doesn't suspend. */
+    private suspend fun stopped(what: String, owner: AccountCluster, signing: Result<Signing>): WithdrawalTransportError? {
+        // Ahead of the guard's own failure, which a switch can cause: the fee asked for was another account's.
+        if (activeAccount() != owner.withdrawalAccount) return WithdrawalTransportError.AccountChanged()
+        val checked = signing.getOrElse { return WithdrawalTransportError.NotDispatched(it) }
+        if (!currentCoroutineContext().isActive) {
+            return WithdrawalTransportError.NotDispatched(CancellationException("$what was cancelled"))
+        }
+        val proven = checked.amount.verifiedState?.isFresh() == true &&
+            (checked.sale == null || checked.amount.reserveProven())
+        return if (proven) null else WithdrawalTransportError.NotDispatched(ComputeVerifiedFiatError.StaleRate())
+    }
+
+    /** What to sign for this debit, or why it is no longer the one approved. */
+    private suspend fun ApprovedDebit.ready(): Result<Signing> {
         flatFeeChange()?.let { return Result.failure(it) }
-        val token = currentTokens(setOf(from)).getOrElse { return Result.failure(it) }
-            .pool(from).getOrElse { return Result.failure(it) }
-        // Last, after every read: this is the proof that gets signed.
-        val priced = token.price(quarks, rate).getOrElse { return Result.failure(it) }
-        mismatch(priced)?.let { return Result.failure(it) }
-        return Result.success(token to priced.amount)
+        return when (this) {
+            is ApprovedSell -> signing()
+            is ApprovedSend -> priceWithdrawal(this).map { Signing(Token.usdf, it.amount, fee = it.fee) }
+        }
     }
 
-    /** The amounts to sign for this send, or why it is no longer the one approved. */
-    private suspend fun ApprovedSend.ready(): Result<PricedWithdrawal> {
-        flatFeeChange()?.let { return Result.failure(it) }
-        return priceWithdrawal(grossUsdMicros, feeUsdMicros, rate)
-    }
-
-    private suspend fun ApprovedDebit.funding(): Result<Pair<Token, VerifiedFiat>> = when (this) {
-        is ApprovedSell -> ready()
-        is ApprovedSend -> ready().map { Token.usdf to it.amount }
+    /** Prices this sale with every one after it, all at the terms the server gives now. */
+    private suspend fun ApprovedSell.signing(): Result<Signing> {
+        val tokens = currentTokens(unsold.keys).getOrElse { return Result.failure(it) }
+        // After every read, with this sale last: its proof is the one that gets signed.
+        val prices = unsold.mapValues { (mint, quarks) ->
+            tokens.pool(mint).getOrElse { return Result.failure(it) }
+                .price(quarks, rate).getOrElse { return Result.failure(it) }
+        }
+        mismatch(prices)?.let { return Result.failure(it) }
+        val sale = prices.getValue(from)
+        return Result.success(Signing(tokens.getValue(from), sale.amount, sale))
     }
 
     private suspend fun ApprovedDebit.flatFeeChange(): WithdrawalError? {
@@ -594,6 +648,9 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     private fun VerifiedFiat.provenAt(rate: Rate): Boolean = verifiedState?.let {
         CurrencyCode.tryValueOf(it.currencyCode) == rate.currency && it.exchangeRate == rate.fx && it.isFresh()
     } ?: false
+
+    /** Whether the reserve signed with this amount is still accepted. */
+    private fun VerifiedFiat.reserveProven(): Boolean = verifiedState?.reserveSignedAt.isFresh()
 
     /** Whether the server still accepts the signed exchange rate. */
     private fun VerifiedState.isFresh(): Boolean =

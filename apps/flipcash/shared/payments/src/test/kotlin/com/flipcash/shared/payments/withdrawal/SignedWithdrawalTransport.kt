@@ -44,6 +44,9 @@ class SignedWithdrawalTransport(
     val signedSends = mutableListOf<VerifiedFiat>()
     val signedFundings = mutableListOf<VerifiedFiat>()
 
+    /** Runs as a sell, send or funding reaches the shipped transport, before it reads anything. */
+    var onDispatch: suspend () -> Unit = {}
+
     var now: Instant = Instant.fromEpochSeconds(1_800_000_000)
     private val proofs = proofCache(object : Clock {
         override fun now(): Instant = this@SignedWithdrawalTransport.now
@@ -135,13 +138,9 @@ class SignedWithdrawalTransport(
         return shipped.priceSells(quarks, rate)
     }
 
-    override suspend fun priceWithdrawal(
-        grossUsdMicros: Long,
-        feeUsdMicros: Long,
-        rate: Rate,
-    ): Result<PricedWithdrawal> {
+    override suspend fun priceWithdrawal(send: ApprovedSend): Result<PricedWithdrawal> {
         stream()
-        return shipped.priceWithdrawal(grossUsdMicros, feeUsdMicros, rate)
+        return shipped.priceWithdrawal(send)
     }
 
     override suspend fun sell(
@@ -149,10 +148,12 @@ class SignedWithdrawalTransport(
         sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
+        willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit> {
+        onDispatch()
         stream()
-        shipped.sell(owner, sell, swapId, fundingIntentId).onFailure { return Result.failure(it) }
-        return fake.sell(owner, sell, swapId, fundingIntentId)
+        shipped.sell(owner, sell, swapId, fundingIntentId, willSign).onFailure { return Result.failure(it) }
+        return fake.sell(owner, sell, swapId, fundingIntentId) { true }
     }
 
     override suspend fun withdraw(
@@ -163,6 +164,7 @@ class SignedWithdrawalTransport(
         swapId: SwapId,
         fundingIntentId: List<Byte>,
     ): Result<Unit> {
+        onDispatch()
         stream()
         shipped.withdraw(owner, send, destination, destinationOwner, swapId, fundingIntentId)
             .onFailure { return Result.failure(it) }
@@ -173,9 +175,11 @@ class SignedWithdrawalTransport(
         owner: AccountCluster,
         debit: ApprovedDebit,
         fundingIntentId: List<Byte>,
+        willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit> {
+        onDispatch()
         stream()
-        shipped.fund(owner, debit, fundingIntentId).onFailure { return Result.failure(it) }
-        return fake.fund(owner, debit, fundingIntentId)
+        shipped.fund(owner, debit, fundingIntentId, willSign).onFailure { return Result.failure(it) }
+        return fake.fund(owner, debit, fundingIntentId) { true }
     }
 }

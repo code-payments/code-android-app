@@ -1,5 +1,6 @@
 package com.flipcash.shared.payments.withdrawal
 
+import com.flipcash.app.tokens.Rational
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.financial.CurrencyCode
@@ -64,6 +65,19 @@ data class WithdrawalAuthorization(
     /** [netUsdMicros] as the card and receipt show it. Q45 compares this figure. */
     val netUsdcCents: Long get() = WithdrawalUsdc.centsOfUsd(netUsdMicros)
 
+    /**
+     * The send at [rate]. At the reviewed rate it shows the amount that was entered. At another one, which only a
+     * withdrawal from Dollars alone can reach, the same debit shows as what it is worth there.
+     */
+    internal fun send(rate: Rate): ApprovedSend? {
+        val amount = if (rate.fx == fx) {
+            amountMicros
+        } else {
+            WithdrawalPricing.displayMicros(grossUsdMicros, Rational.fromRate(rate.fx) ?: return null)
+        }
+        return ApprovedSend(grossUsdMicros, amount, feeUsdMicros, rate)
+    }
+
     /** The amount the shipped `Withdrawal` event reports. */
     internal fun analyticsAmount(): LocalFiat = LocalFiat(
         underlyingTokenAmount = Fiat(grossUsdMicros, CurrencyCode.USD),
@@ -111,8 +125,8 @@ data class WithdrawalSellRecord(
     val state: WithdrawalSellState = WithdrawalSellState.Dispatched,
     val soldUsdMicros: Long? = null,
 ) {
-    /** What it was last priced at; null when the record doesn't say. */
-    internal val totals: SellTotals? get() = soldUsdMicros?.let { SellTotals(it, it - proceedsUsdMicros) }
+    /** The conversion fee it was last signed at; null when the record doesn't say. */
+    internal val feeUsdMicros: Long? get() = soldUsdMicros?.let { it - proceedsUsdMicros }
 }
 
 /** The Dollars to USDC withdrawal, under ids chosen before the call. What it signs is the authorization. */

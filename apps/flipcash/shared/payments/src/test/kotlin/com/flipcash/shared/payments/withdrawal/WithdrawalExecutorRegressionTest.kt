@@ -360,9 +360,11 @@ class WithdrawalExecutorRegressionTest {
 
         val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
 
-        // The first sale is checked first, and the conversion fee it is shown under now includes the second's.
-        val exceeded = assertIs<WithdrawalError.SellExceedsReview>(failed.cause)
-        assertEquals(ReviewFigure.ConversionFee, exceeded.figure)
+        // Every sale left is checked before the first goes out, so the one that changed is named.
+        val changed = assertIs<WithdrawalError.SellChanged>(failed.cause)
+        assertEquals(bits, changed.from)
+        assertEquals(0, changed.reviewedFeeBps)
+        assertEquals(100, changed.currentFeeBps)
         assertEquals(WithdrawalScreen.StaleRate, failed.screen)
         assertNothingStarted()
     }
