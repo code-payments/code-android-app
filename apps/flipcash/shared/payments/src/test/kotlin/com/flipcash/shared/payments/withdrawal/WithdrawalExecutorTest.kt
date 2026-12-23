@@ -233,19 +233,19 @@ class WithdrawalExecutorTest {
 
         val authorization = review(4_210_000)
 
-        assertEquals(3_064_715, authorization.grossUsdMicros)
+        assertEquals(3_064_716, authorization.grossUsdMicros)
         assertEquals(1_000_002, authorization.dollarsUsdMicros)
         assertEquals(
             listOf(
                 AuthorizedSell(moony, quarks = 24_903_966_599, proceedsUsdMicros = 2_000_002, sellFeeBps = 0),
-                AuthorizedSell(bits, quarks = 805_779_486, proceedsUsdMicros = 64_711, sellFeeBps = 0),
+                AuthorizedSell(bits, quarks = 805_791_938, proceedsUsdMicros = 64_712, sellFeeBps = 0),
             ),
             authorization.sells,
         )
 
         assertIs<WithdrawalOutcome.Sent>(submit(authorization))
-        assertEquals(listOf(24_903_966_599L, 805_779_486L), transport.sells.map { it.quarks })
-        assertEquals(3_064_715, transport.withdrawals.single().grossUsdMicros)
+        assertEquals(listOf(24_903_966_599L, 805_791_938L), transport.sells.map { it.quarks })
+        assertEquals(3_064_716, transport.withdrawals.single().grossUsdMicros)
         assertEquals(0, transport.serverDollars)
     }
 
@@ -1144,21 +1144,21 @@ class WithdrawalExecutorTest {
     // region Finding 9: the figures shown are the ones signed
 
     @Test
-    fun `CA 107_65 at 1_3737 receives the 77_86 that is signed, on the review and the receipt`() = runTest {
+    fun `CA 107_65 at 1_3737 receives the 77_87 that is signed, on the review and the receipt`() = runTest {
         transport.verifiedRate = Rate(1.3737, CurrencyCode.CAD)
         transport.serverDollars = 200_000_000
         val authorization = review(107_650_000)
-        assertEquals(77_864_999, authorization.netUsdMicros)
-        assertEquals(7_786, authorization.netUsdcCents)
+        assertEquals(77_865_000, authorization.netUsdMicros)
+        assertEquals(7_787, authorization.netUsdcCents)
 
         val sent = assertIs<WithdrawalOutcome.Sent>(submit(authorization))
 
         assertEquals(
-            WithdrawalReceipt(authorization.id, 77_864_999, 7_786, destination, destinationOwner),
+            WithdrawalReceipt(authorization.id, 77_865_000, 7_787, destination, destinationOwner),
             sent.receipt,
         )
         val signed = transport.swaps.values.single().view
-        assertEquals(77_864_999, signed.swapQuarks)
+        assertEquals(77_865_000, signed.swapQuarks)
         assertEquals(500_000, signed.feeQuarks)
         assertEquals(Mint.usdc, signed.to)
         assertEquals(Mint.usdf, signed.from)

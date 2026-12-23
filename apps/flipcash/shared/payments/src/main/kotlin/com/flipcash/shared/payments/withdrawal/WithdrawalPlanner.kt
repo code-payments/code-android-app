@@ -5,7 +5,7 @@ import com.flipcash.app.tokens.planCollectionFunding
 import com.getcode.opencode.model.financial.HOUSE_SELL_FEE_BPS
 
 /**
- * One held currency as the withdrawal planner sees it: its value in the display currency, in fiat
+ * One held currency as the raw planner sees it: its value in the display currency, in fiat
  * micros at full precision, and its pool's sell fee. [poolSellFeeBps] is null when the pool states
  * none, which prices at the house rate ([HOUSE_SELL_FEE_BPS]). Dollars never pay a fee.
  */
@@ -27,6 +27,8 @@ data class WithdrawalLeg(
     val balanceMicros: Long,
     /** Sells less than the whole balance. Only the last row can. */
     val partial: Boolean,
+    /** What the row signs, from [WithdrawalPricing]. The raw planner works in fiat and has none. */
+    val quarks: WithdrawalLegQuarks? = null,
 )
 
 /** Money's reading of the ceiling alone (1.1a, 1.1b). */
@@ -72,8 +74,9 @@ data class WithdrawalPlan(
  *   funding order and the fee arithmetic are the collection planner's, run with Dollars as the paying
  *   currency and no top-up.
  *
- * This is the raw plan. It does not know the server refuses a swap worth under one minor unit; see
- * [WithdrawalMinimumTransfer] for that, which is kept apart until its handling is reviewed.
+ * This is the raw plan, in fiat. It does not know the server refuses a swap worth under one minor unit
+ * ([WithdrawalExecutablePlanner]) or what a sale brings in on the curve; what the apps show and sign is
+ * [WithdrawalPricing].
  */
 object WithdrawalPlanner {
 

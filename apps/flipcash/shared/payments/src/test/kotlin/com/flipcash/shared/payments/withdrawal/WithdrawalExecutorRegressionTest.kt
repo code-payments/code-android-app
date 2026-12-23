@@ -316,7 +316,7 @@ class WithdrawalExecutorRegressionTest {
             if (++reads == 2) transport.pools.getValue(moony).supply = SUPPLY / 10 * 11
         }
 
-        val error = authorize(card, card.balances.single().fiatMicros).exceptionOrNull()
+        val error = authorize(card, card.ceilingMicros()).exceptionOrNull()
 
         assertEquals(2, reads)
         assertIs<WithdrawalError.ReviewOutdated>(error)
@@ -944,7 +944,36 @@ class WithdrawalExecutorRegressionTest {
             { transport.pools.values.forEach { it.feeBps = 100 } },
             { transport.pools.values.forEach { it.feeBps = 0 } },
         ),
+        // Every cent on the card stays the same: `a reserve one step lower needs more tokens behind the same cents`.
+        "reserve" to Pair(
+            { transport.pools.values.forEach { it.supply = STEP_DOWN } },
+            { transport.pools.values.forEach { it.supply = SUPPLY } },
+        ),
     )
+
+    @Test
+    fun `a reserve one step lower needs more tokens behind the same cents`() = runTest {
+        fun cents(micros: Long) = (micros + 5_000) / 10_000
+        transport.verifiedRate = cad(1.40)
+        transport.serverDollars = 1_000_000
+        transport.hold(moony, 9_000_000)
+        val before = card().getOrThrow().plan(7_000_000)
+        val authorization = review(7_000_000)
+
+        transport.pools.values.forEach { it.supply = STEP_DOWN }
+
+        val after = card().getOrThrow().plan(7_000_000)
+        assertEquals(before.legs.map { cents(it.soldMicros) }, after.legs.map { cents(it.soldMicros) })
+        assertEquals(before.legs.map { cents(it.feeMicros) }, after.legs.map { cents(it.feeMicros) })
+        assertEquals(before.receiveMicros, after.receiveMicros)
+        assertTrue(after.legs.last().quarks!!.tokenQuarks!! > before.legs.last().quarks!!.tokenQuarks!!)
+        val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
+        assertEquals(WithdrawalScreen.StaleRate, failed.screen)
+        assertNothingStarted()
+    }
+
+    /** The [drifts] that only a conversion can meet. */
+    private val saleDrifts = setOf("pool fee", "reserve")
 
     private fun cad(fx: Double) = Rate(fx, CurrencyCode.CAD)
 
@@ -984,7 +1013,7 @@ class WithdrawalExecutorRegressionTest {
 
     @Test
     fun `terms that change once a send is written down send nothing`() = runTest {
-        assertDriftStartsNothing(drifts.keys - "pool fee") {
+        assertDriftStartsNothing(drifts.keys - saleDrifts) {
             transport.serverDollars = 10_000_000
             review(7_000_000).also { assertEquals(0, it.sells.size) }
         }
@@ -1049,7 +1078,7 @@ class WithdrawalExecutorRegressionTest {
     fun `terms that change before a created send is paid for leave it unpaid`() = runTest {
         transport.verifiedRate = cad(1.40)
         transport.serverDollars = 10_000_000
-        assertDriftFundsNothing(drifts.keys - "pool fee", review(7_000_000))
+        assertDriftFundsNothing(drifts.keys - saleDrifts, review(7_000_000))
     }
 
     @Test
@@ -1094,19 +1123,21 @@ class WithdrawalExecutorRegressionTest {
     }
 
     @Test
-    fun `a last sale that rounding pushes past its row is never signed`() = runTest {
+    fun `a last sale signs exactly the quantity its row was priced at`() = runTest {
         transport.serverDollars = 1_065_049
         transport.hold(moony, 2_000_001, feeBps = 100)
         transport.hold(Mint(List(32) { 8 }), 2_000_001, feeBps = 100)
         transport.hold(bits, 9_000_000, feeBps = 100)
         val card = card().getOrThrow()
-        val row = card.plan(8_000_000).legs.last()
-        assertEquals(3_004_999, row.soldMicros)
-        val needed = transport.priceSell(bits, 37_418_184_975, card.rate).getOrThrow()
-        assertEquals(3_005_001, needed.nativeMicros)
+        // Sized in fiat, this row read 3,004,999 while covering the amount took a sale worth 3,005,001.
+        val row = assertNotNull(card.plan(8_000_000).legs.last().quarks)
+        assertEquals(37_418_184_975, row.tokenQuarks)
+        assertEquals(3_005_001, row.soldUsdMicros)
 
-        assertIs<WithdrawalError.ReviewOutdated>(authorize(card, 8_000_000).exceptionOrNull())
-        assertNothingStarted()
+        val sell = authorize(card, 8_000_000).getOrThrow().sells.last()
+
+        assertEquals(row.tokenQuarks, sell.quarks)
+        assertEquals(row.deliveredUsdMicros, sell.proceedsUsdMicros)
     }
 
     @Test
@@ -1138,5 +1169,8 @@ class WithdrawalExecutorRegressionTest {
 
     private companion object {
         const val SWIPE = 1_700_000_000_000L
+
+        /** A step of the curve is 100 tokens. */
+        const val STEP_DOWN = SUPPLY - 1_000_000_000_000
     }
 }

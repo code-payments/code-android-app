@@ -92,9 +92,11 @@ sealed interface ApprovedDebit {
 }
 
 /**
- * A sell of exactly [quarks] of [from]: at [sellFeeBps], delivering no less than [proceedsUsdMicros], and
- * worth no less than [minimumNativeMicros] before the fee. A null [sellFeeBps] is one the record lost, which
- * no current fee matches.
+ * A sell of exactly [quarks] of [from]: at no more than [sellFeeBps], delivering no less than
+ * [proceedsUsdMicros], and worth no less than [minimumNativeMicros] before the fee. Selling the approved
+ * quarks for more than the review showed leaves the rest in Dollars and needs no new approval; delivering
+ * less would need more quarks, which does. A null [sellFeeBps] is one the record lost, which no current fee
+ * satisfies.
  */
 data class ApprovedSell(
     val from: Mint,
@@ -109,7 +111,7 @@ data class ApprovedSell(
     fun mismatch(priced: PricedSell): WithdrawalError? = when {
         priced.nativeMicros < minimumNativeMicros ->
             WithdrawalError.SellBelowMinimum(from, priced.nativeMicros, minimumNativeMicros)
-        priced.market.feeBps != sellFeeBps || priced.netUsdMicros < proceedsUsdMicros -> WithdrawalError.SellChanged(
+        sellFeeBps == null || priced.market.feeBps > sellFeeBps || priced.netUsdMicros < proceedsUsdMicros -> WithdrawalError.SellChanged(
             from = from,
             reviewedUsdMicros = proceedsUsdMicros,
             currentUsdMicros = priced.netUsdMicros,
@@ -245,8 +247,8 @@ interface WithdrawalTransport {
 
 /**
  * [holdings] valued at [rate], with the flat fee, for a review and for the check before it is signed.
- * Each currency is worth what selling exactly those quarks is priced at, at its pool's current sell fee,
- * so the rows on the card and the quantities signed come from the same figures. Dust too small to price is
+ * Each currency is held in quarks with the supply and sell fee its sells are signed against, so the rows on
+ * the card and the quantities signed come from the same figures. Dust too small to price is
  * left out; anything else that can't be priced is listed as [WithdrawalFundingInputs.unpriced]. Null when
  * [rate] can't value Dollars.
  */
@@ -257,26 +259,27 @@ internal suspend fun WithdrawalTransport.valued(
 ): WithdrawalFundingInputs? {
     val usdRate = Rational.fromRate(rate.fx) ?: return null
     val fee = fiatMicrosFromUsd(flatFeeUsdMicros, usdRate) ?: return null
-    val dollars = fiatMicrosFromUsd(holdings.dollarsUsdMicros, usdRate) ?: return null
     val held = holdings.quarks.filter { (mint, quarks) -> mint != Mint.usdf && quarks > 0L }
     val priced = priceSells(held, rate)
         .map { (mint, price) -> mint.base58() to price }
         .sortedBy { (id, _) -> id }
+    val valued = priced.mapNotNull { (id, price) ->
+        price.fold(
+            onSuccess = { id to WithdrawalHolding.token(id, it.quarks, it.market) },
+            onFailure = { if (it is ComputeVerifiedFiatError.AmountBelowMinimum) null else id to null },
+        )
+    }
     return WithdrawalFundingInputs(
         currency = rate.currency,
         minorDigits = rate.currency.fractionDigits,
         flatFeeMicros = fee,
         balances = buildList {
-            if (dollars > 0L) add(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, dollars, poolSellFeeBps = null))
-            for ((id, price) in priced) {
-                price.onSuccess { add(WithdrawalBalance(id, it.nativeMicros, it.market.feeBps)) }
-            }
+            if (holdings.dollarsUsdMicros > 0L) add(WithdrawalHolding.dollars(holdings.dollarsUsdMicros))
+            for ((_, holding) in valued) if (holding != null) add(holding)
         },
         usdRate = usdRate,
         flatFeeUsdMicros = flatFeeUsdMicros,
-        unpriced = priced.mapNotNull { (id, price) ->
-            id.takeIf { price.isFailure && price.exceptionOrNull() !is ComputeVerifiedFiatError.AmountBelowMinimum }
-        },
+        unpriced = valued.mapNotNull { (id, holding) -> id.takeIf { holding == null } },
     )
 }
 

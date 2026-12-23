@@ -21,8 +21,8 @@ sealed interface PreflightFailure {
 }
 
 /**
- * A withdrawal amount planned over the balances the apps can send. [plan] is the raw plan over
- * [WithdrawalExecutablePlanner.eligible] balances only; [excludedSources] lists the rest, sorted by id.
+ * A withdrawal amount planned over the balances the apps can send. [plan] covers the eligible
+ * balances only; [excludedSources] lists the rest, sorted by id.
  * [legs], [grossMicros], [conversionFeeMicros] and [receiveMicros] are empty or null unless [status]
  * is [ExecutableStatus.Ok], and [failure] is set only for [ExecutableStatus.PreflightFailed].
  */
@@ -52,7 +52,8 @@ data class ExecutableWithdrawalPlan(
 
 /**
  * Plans a withdrawal over what the apps can send, mirroring `executable_cases` in
- * `test-vectors/withdraw_v2.json`.
+ * `test-vectors/withdraw_v2.json`. It holds the fiat rules those cases pin; the app plans with
+ * [WithdrawalPricing], which applies the same rules to what each sale brings in.
  *
  * - Eligible balances: Dollars at or above the dust floor, every other balance at or above one minor
  *   unit (the server refuses a smaller swap). The ceiling, money state and plan are computed over them
@@ -87,7 +88,6 @@ object WithdrawalExecutablePlanner {
 
     /**
      * The most that can be entered: [WithdrawalPlanner.ceilingMicros] over the eligible balances.
-     * This is the production entry ceiling.
      */
     fun ceilingMicros(
         minorDigits: Int,

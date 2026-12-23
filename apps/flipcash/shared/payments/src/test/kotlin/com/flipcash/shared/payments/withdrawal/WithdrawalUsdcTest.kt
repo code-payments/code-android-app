@@ -107,6 +107,7 @@ class WithdrawalUsdcTest {
     ): WithdrawalFunding {
         val tokens = mockk<TokenCoordinator>()
         every { tokens.cachedTokens() } returns emptyList()
+        every { tokens.currentFundingHoldings() } returns emptyList()
         every { tokens.tokenBalances } returns MutableStateFlow(emptyList())
         every { exchange.rateFor(any()) } answers {
             val currency = firstArg<CurrencyCode>()
@@ -211,8 +212,8 @@ class WithdrawalUsdcTest {
         val cad = Rate(1.3737, CurrencyCode.CAD)
         val inputs = assertNotNull(funding(cad).inputs(cad, 500_000L))
 
-        assertEquals(78_364_999L, inputs.signedGrossUsdMicros(107_650_000L))
-        assertEquals(77_864_999L, inputs.signedNetUsdMicros(107_650_000L))
-        assertEquals(7_786L, inputs.signedNetCents(107_650_000L))
+        assertEquals(78_365_000L, inputs.signedGrossUsdMicros(107_650_000L))
+        assertEquals(77_865_000L, inputs.signedNetUsdMicros(107_650_000L))
+        assertEquals(7_787L, inputs.signedNetCents(107_650_000L))
     }
 }

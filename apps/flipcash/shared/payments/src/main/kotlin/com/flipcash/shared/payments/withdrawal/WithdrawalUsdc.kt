@@ -38,9 +38,8 @@ object WithdrawalUsdc {
     }
 
     /**
-     * [usdMicros] that are signed, as whole USDC cents half up. This is a single rounding: CA$107.65 at
-     * 1.3737 less a $0.50 fee signs 77,864,999 micros and shows $77.86. Going through [cents]
-     * rounds the amount up to 77,865,000 first and shows $77.87.
+     * [usdMicros] that are signed, as whole USDC cents half up: CA$107.65 at 1.3737 signs 78,365,000
+     * micros, less a $0.50 fee is 77,865,000, and shows $77.87.
      */
     fun centsOfUsd(usdMicros: Long): Long = Math.floorDiv(usdMicros + CENT_MICROS / 2, CENT_MICROS)
 

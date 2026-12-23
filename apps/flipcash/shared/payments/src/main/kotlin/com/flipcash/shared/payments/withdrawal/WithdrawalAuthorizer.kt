@@ -59,37 +59,28 @@ class WithdrawalAuthorizer @Inject constructor(
         }
         if (plan.legs != reviewed.plan(amountMicros).legs) return outdated("funding")
 
-        val dollars = if (plan.legs.any { !it.conversion }) minOf(holdings.dollarsUsdMicros, gross) else 0L
         val minimum = WithdrawalMinimumTransfer.minimumMicros(current.minorDigits)
-        var remaining = gross - dollars
         val sells = plan.legs.filter { it.conversion }.map { leg ->
-            // A leg the card shows is never dropped, even when the Dollars turn out to be enough.
-            if (remaining <= 0L) return outdated("funding")
+            val row = checkNotNull(leg.quarks)
             val from = Mint(leg.source)
-            val held = holdings.heldQuarks(from)
-            val whole = transport.priceSell(from, held, rate).getOrElse { return Result.failure(it) }
-            val row = current.balances.first { it.id == leg.source }
+            // The quantity the card shows is the one signed. It is never sized again after the review.
+            val quarks = checkNotNull(row.tokenQuarks)
+            val priced = transport.priceSell(from, quarks, rate).getOrElse { return Result.failure(it) }
             // The reserve can move between the two reads, so what is signed is held to the row itself.
-            if (whole.nativeMicros != row.fiatMicros || whole.market.feeBps != leg.sellFeeBps) return outdated("funding")
-            val priced = if (leg.partial) {
-                val quarks = WithdrawalSellSizing.smallestQuantity(remaining, whole.market, held)
-                    ?: return Result.failure(WithdrawalError.DollarsShort(remaining, whole.netUsdMicros))
-                transport.priceSell(from, quarks, rate).getOrElse { return Result.failure(it) }
-            } else {
-                whole
-            }
-            // The card's figure is a ceiling: less than a minor unit under it is rounding, over it is a bigger sale.
-            val under = leg.soldMicros - priced.nativeMicros
-            if (leg.partial && (priced.market.feeBps != leg.sellFeeBps || under !in 0L..current.minorUnitMicros)) {
+            if (
+                priced.quarks != quarks ||
+                priced.market.feeBps != leg.sellFeeBps ||
+                priced.netUsdMicros != row.deliveredUsdMicros ||
+                priced.market.soldUsdMicros(quarks) != row.soldUsdMicros
+            ) {
                 return outdated("funding")
             }
             if (priced.nativeMicros < minimum) {
                 return Result.failure(WithdrawalError.SellBelowMinimum(from, priced.nativeMicros, minimum))
             }
-            remaining -= priced.netUsdMicros
-            AuthorizedSell(from, priced.quarks, priced.netUsdMicros, priced.market.feeBps)
+            AuthorizedSell(from, quarks, row.deliveredUsdMicros, leg.sellFeeBps)
         }
-        if (remaining > 0L) return Result.failure(WithdrawalError.DollarsShort(gross, gross - remaining))
+        val dollars = plan.legs.filter { !it.conversion }.sumOf { checkNotNull(it.quarks).soldUsdMicros }
         // Last, after every read: someone else may have signed in meanwhile.
         if (transport.activeAccount() != account) return Result.failure(WithdrawalError.AccountChanged())
         return Result.success(
@@ -108,10 +99,6 @@ class WithdrawalAuthorizer @Inject constructor(
             ),
         )
     }
-
-    /** The smallest amount the currency shows, the most a partial row can round away. */
-    private val WithdrawalFundingInputs.minorUnitMicros: Long
-        get() = generateSequence(1_000_000L) { it / 10 }.elementAt(minorDigits)
 
     private fun outdated(what: String): Result<Nothing> = Result.failure(WithdrawalError.ReviewOutdated(what))
 }

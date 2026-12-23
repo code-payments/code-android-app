@@ -12,8 +12,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import com.flipcash.shared.payments.withdrawal.WithdrawalBalance
-import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.theme.DesignSystem
@@ -52,10 +50,10 @@ class WithdrawReviewSwipeTest {
                 minorDigits = 2,
                 flatFeeMicros = 250_000,
                 balances = listOf(
-                    WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 4_000_000, null),
-                    WithdrawalBalance("tok-a", 10_000_000, null),
+                    dollars(4_000_000),
+                    token("tok-a", 10_000_000),
                 ),
-        usdRate = AT_PAR,
+                usdRate = AT_PAR,
             ),
             funding = MutableSharedFlow(),
         )

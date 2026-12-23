@@ -4,37 +4,59 @@ import com.flipcash.libs.currency.math.Estimator
 import com.flipcash.libs.currency.math.MarketState
 import java.math.RoundingMode
 
-/** The verified pool state a sell is priced against. */
+/** What selling a balance brings in, in USD micros. Null past what can be sold. */
+interface SellPricing {
+    /** The most quarks there are to sell. */
+    val supplyQuarks: Long
+    val feeBps: Int
+
+    /** What [quarks] are worth before the sell fee, rounded half up. */
+    fun soldUsdMicros(quarks: Long): Long?
+
+    /** What selling [quarks] delivers after the sell fee, floored. */
+    fun netUsdMicros(quarks: Long): Long?
+}
+
+/** The pool state a sell is priced against, on the curve the pool sells on. */
 data class SellMarket(
-    val supplyQuarks: Long,
+    override val supplyQuarks: Long,
     val decimals: Int,
-    val feeBps: Int,
-)
+    override val feeBps: Int,
+) : SellPricing {
+    // The fee comes off the unrounded value, so the two figures round separately and the fee is their difference.
+    override fun soldUsdMicros(quarks: Long): Long? = usdMicros(quarks, feeBps = 0, RoundingMode.HALF_UP)
 
-/**
- * How many token quarks bring in a given number of Dollars, on the curve the pool sells on. Token
- * quarks and USD micros are different units, and a sell's native value is before its fee, so only
- * [netUsdMicros] may be added to Dollars.
- */
-object WithdrawalSellSizing {
-    private const val USDF_DECIMALS = 6
+    override fun netUsdMicros(quarks: Long): Long? = usdMicros(quarks, feeBps, RoundingMode.FLOOR)
 
-    /** The USD micros selling [quarks] delivers after the sell fee, floored. Null past the [market]'s supply. */
-    fun netUsdMicros(quarks: Long, market: SellMarket): Long? {
+    private fun usdMicros(quarks: Long, feeBps: Int, rounding: RoundingMode): Long? {
         // The estimator caps a sell at the supply instead of refusing it.
-        if (quarks < 0L || quarks > market.supplyQuarks) return null
+        if (quarks < 0L || quarks > supplyQuarks) return null
         val estimate = Estimator.sell(
             amountInQuarks = quarks,
-            marketState = MarketState.FromSupply(market.supplyQuarks),
-            mintDecimals = market.decimals,
+            marketState = MarketState.FromSupply(supplyQuarks),
+            mintDecimals = decimals,
             outputDecimals = USDF_DECIMALS,
-            feeBps = market.feeBps,
+            feeBps = feeBps,
         ).getOrNull() ?: return null
-        return estimate.netAmountToReceive.movePointRight(USDF_DECIMALS).setScale(0, RoundingMode.FLOOR).longValueExact()
+        return estimate.netAmountToReceive.movePointRight(USDF_DECIMALS).setScale(0, rounding).longValueExact()
     }
 
+    private companion object {
+        const val USDF_DECIMALS = 6
+    }
+}
+
+/**
+ * How many token quarks bring in a given number of Dollars. Token quarks and USD micros are different
+ * units, and a sell's native value is before its fee, so only [SellPricing.netUsdMicros] may be added
+ * to Dollars.
+ */
+object WithdrawalSellSizing {
+    /** The USD micros selling [quarks] delivers after the sell fee, floored. Null past the [market]'s supply. */
+    fun netUsdMicros(quarks: Long, market: SellPricing): Long? = market.netUsdMicros(quarks)
+
     /** The fewest quarks, up to [heldQuarks], that deliver at least [targetUsdMicros]. Null when all of them fall short. */
-    fun smallestQuantity(targetUsdMicros: Long, market: SellMarket, heldQuarks: Long): Long? {
+    fun smallestQuantity(targetUsdMicros: Long, market: SellPricing, heldQuarks: Long): Long? {
         var enough = minOf(heldQuarks, market.supplyQuarks)
         if ((netUsdMicros(enough, market) ?: return null) < targetUsdMicros) return null
         var short = -1L

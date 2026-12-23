@@ -1,9 +1,8 @@
 package com.flipcash.app.withdrawal.v2
 
 import com.flipcash.app.tokens.Rational
-import com.flipcash.shared.payments.withdrawal.WithdrawalBalance
-import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
+import com.flipcash.shared.payments.withdrawal.WithdrawalHolding
 import com.getcode.opencode.model.financial.CurrencyCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,16 +23,14 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class WithdrawReviewModelTest {
 
-    private val dollars = WithdrawalFunding.DOLLARS_ID
-
     /** Dollars 4.00 and a 10.00 balance: a 6.00 withdrawal is mixed, a 3.00 one is Dollars-only. */
     private fun inputs(flat: Long = 250_000) = WithdrawalFundingInputs(
         currency = CurrencyCode.USD,
         minorDigits = 2,
         flatFeeMicros = flat,
         balances = listOf(
-            WithdrawalBalance(dollars, 4_000_000, null),
-            WithdrawalBalance("tok-a", 10_000_000, null),
+            dollars(4_000_000),
+            token("tok-a", 10_000_000),
         ),
         usdRate = AT_PAR,
     )
@@ -100,6 +97,36 @@ class WithdrawReviewModelTest {
     }
 
     @Test
+    fun `more tokens behind the same figures needs a new swipe`() = runTest {
+        fun priced(quarksPerMicro: Long) = WithdrawalFundingInputs(
+            CurrencyCode.USD, 2, 250_000,
+            listOf(
+                dollars(4_000_000),
+                WithdrawalHolding.token("tok-a", 10_000_000 * quarksPerMicro, LinearPricing(quarksPerMicro = quarksPerMicro))!!,
+            ),
+            AT_PAR,
+        )
+        val rig = Rig(this, priced(100), 6_000_000)
+        val before = rig.state
+        rig.emit(priced(101))
+        assertEquals(ReviewPhase.Refreshing, rig.state.phase)
+        assertFalse(rig.model.onConfirm(before.generation))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+
+        val landed = rig.state
+        fun figures(state: ReviewState) = state.legs.map { listOf(it.soldMicros, it.feeMicros, it.balanceMicros) }
+        assertEquals(figures(before), figures(landed))
+        assertEquals(before.receiveUsdcCents, landed.receiveUsdcCents)
+        assertTrue(landed.legs.last().quarks!!.tokenQuarks!! > before.legs.last().quarks!!.tokenQuarks!!)
+        assertEquals(ReviewPhase.Ready, landed.phase)
+        assertFalse(rig.model.onConfirm(before.generation))
+        assertTrue(rig.confirmations.isEmpty())
+        assertTrue(rig.model.onConfirm(landed.generation))
+        assertEquals(1, rig.confirmations.size)
+        rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
     fun `a rise lands as 3_5b and the pill clears after two seconds`() = runTest {
         val rig = Rig(this, inputs(), 6_000_000)
         val before = rig.state.receiveUsdcCents
@@ -126,7 +153,7 @@ class WithdrawReviewModelTest {
     private fun ten(flat: Long, rate: Rational = AT_PAR, currency: CurrencyCode = CurrencyCode.USD) =
         WithdrawalFundingInputs(
             currency, 2, flat,
-            listOf(WithdrawalBalance(dollars, 4_000_000, null), WithdrawalBalance("tok-a", 20_000_000, null)), rate
+            listOf(dollars(4_000_000), token("tok-a", 20_000_000)), rate
         )
 
     @Test
@@ -199,7 +226,7 @@ class WithdrawReviewModelTest {
     fun `CA 300 at 1_40 less CA 0_70 receives 213_79 USDC and a rate move alone can drop it`() = runTest {
         fun cad(flat: Long, rate: Rational) = WithdrawalFundingInputs(
             CurrencyCode.CAD, 2, flat,
-            listOf(WithdrawalBalance(dollars, 100_000_000, null), WithdrawalBalance("tok-a", 1_000_000_000, null)),
+            listOf(dollars(100_000_000, rate), token("tok-a", 1_000_000_000, rate)),
             rate,
         )
         val rig = Rig(this, cad(700_000, AT_1_40), 300_000_000)
@@ -218,19 +245,20 @@ class WithdrawReviewModelTest {
 
     @Test
     fun `the USDC shown is what is signed, not the CAD net converted`() = runTest {
-        // CA$107.65 at 1.3737 signs 78_364_999 less 500_000. CA$106.96315 converted and rounded to
-        // micros is 77_865_000, which reads a cent more.
+        // CA$107.65 at 1.3737 is 78_364_999.6 USD micros, so it signs 78_365_000 less 500_000: 77_865_000,
+        // a half cent that reads $77.87.
         val inputs = WithdrawalFundingInputs(
             currency = CurrencyCode.CAD,
             minorDigits = 2,
             flatFeeMicros = 686_850,
-            balances = listOf(WithdrawalBalance(dollars, 200_000_000, null)),
+            balances = listOf(dollars(200_000_000, Rational.parse("1.3737")!!)),
             usdRate = Rational.parse("1.3737")!!,
             flatFeeUsdMicros = 500_000,
         )
         val rig = Rig(this, inputs, 107_650_000)
 
-        assertEquals(7_786L, rig.state.receiveUsdcCents)
+        assertEquals(77_865_000L, inputs.signedNetUsdMicros(107_650_000))
+        assertEquals(7_787L, rig.state.receiveUsdcCents)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -303,7 +331,7 @@ class WithdrawReviewModelTest {
             this,
             WithdrawalFundingInputs(
                 CurrencyCode.USD, 2, 0,
-                listOf(WithdrawalBalance(dollars, 100_000, null), WithdrawalBalance("tok-a", 20_000_000, null)), AT_PAR
+                listOf(dollars(100_000), token("tok-a", 20_000_000)), AT_PAR
             ),
             1_000_000,
         )
@@ -311,7 +339,7 @@ class WithdrawReviewModelTest {
         rig.emit(
             WithdrawalFundingInputs(
                 CurrencyCode.USD, 2, 20_000,
-                listOf(WithdrawalBalance(dollars, 100_000, null), WithdrawalBalance("tok-a", 20_000_000, null)), AT_PAR
+                listOf(dollars(100_000), token("tok-a", 20_000_000)), AT_PAR
             ),
         )
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
@@ -406,7 +434,7 @@ class WithdrawReviewModelTest {
         rig.emit(
             WithdrawalFundingInputs(
                 CurrencyCode.USD, 2, 250_000,
-                listOf(WithdrawalBalance(dollars, 1_000_000, null), WithdrawalBalance("tok-a", 1_000_000, null)), AT_PAR
+                listOf(dollars(1_000_000), token("tok-a", 1_000_000)), AT_PAR
             ),
         )
         assertEquals(ReviewPhase.Unavailable, rig.state.phase)
@@ -419,7 +447,7 @@ class WithdrawReviewModelTest {
         flip.emit(
             WithdrawalFundingInputs(
                 CurrencyCode.USD, 2, 250_000,
-                listOf(WithdrawalBalance(dollars, 9_000_000, null), WithdrawalBalance("tok-a", 10_000_000, null)), AT_PAR
+                listOf(dollars(9_000_000), token("tok-a", 10_000_000)), AT_PAR
             ),
         )
         assertEquals(ReviewPhase.Unavailable, flip.state.phase)

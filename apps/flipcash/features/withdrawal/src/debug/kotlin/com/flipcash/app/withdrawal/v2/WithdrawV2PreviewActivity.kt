@@ -49,10 +49,12 @@ import com.flipcash.shared.amountentry.AmountEntryDelegate
 import com.flipcash.shared.amountentry.AmountEntryHint
 import com.flipcash.shared.amountentry.AmountEntryLabel
 import com.flipcash.app.tokens.Rational
-import com.flipcash.shared.payments.withdrawal.WithdrawalBalance
+import com.flipcash.shared.payments.withdrawal.SellPricing
 import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
+import com.flipcash.shared.payments.withdrawal.WithdrawalHolding
 import com.flipcash.shared.payments.withdrawal.WithdrawalPlanner
+import com.flipcash.shared.payments.withdrawal.WithdrawalPricing
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.exchange.Exchange
@@ -139,6 +141,23 @@ internal object ReviewFixtures {
     const val TOKEN_B = "fixture-coin-b"
     const val TOKEN_C = "fixture-coin-c"
 
+    private val USD_RATE = Rational.parse("1")!!
+    private val CAD_RATE = Rational.parse("1.4")!!
+
+    /** One USD micro a quark less the 1% house fee: the fixtures state balances in money, off the curve. */
+    private object FixturePricing : SellPricing {
+        override val supplyQuarks: Long = 1_000_000_000_000
+        override val feeBps: Int = 100
+        override fun soldUsdMicros(quarks: Long): Long? = quarks.takeIf { it in 0..supplyQuarks }
+        override fun netUsdMicros(quarks: Long): Long? = soldUsdMicros(quarks)?.let { it * (10_000 - feeBps) / 10_000 }
+    }
+
+    private fun dollars(displayMicros: Long, rate: Rational = USD_RATE): WithdrawalHolding =
+        WithdrawalHolding.dollars(WithdrawalPricing.usdMicros(displayMicros, rate))
+
+    private fun token(id: String, displayMicros: Long, rate: Rational = USD_RATE): WithdrawalHolding =
+        WithdrawalHolding.token(id, WithdrawalPricing.usdMicros(displayMicros, rate), FixturePricing)!!
+
     /** What a 54-currency wallet shows when a currency's name is as long as a name can be. */
     fun longName(n: String) = "Fixture Coin With An Extremely Long Currency Name That Cannot Fit On One Line $n"
 
@@ -158,12 +177,12 @@ internal object ReviewFixtures {
         minorDigits = 2,
         flatFeeMicros = flat,
         balances = listOf(
-            WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 4_000_000, null),
-            WithdrawalBalance(TOKEN_C, 20_000_000, null),
-            WithdrawalBalance(TOKEN_A, 3_000_000, null),
-            WithdrawalBalance(TOKEN_B, 4_500_000, null),
+            dollars(4_000_000),
+            token(TOKEN_C, 20_000_000),
+            token(TOKEN_A, 3_000_000),
+            token(TOKEN_B, 4_500_000),
         ),
-        usdRate = Rational.parse("1")!!,
+        usdRate = USD_RATE,
     )
 
     /** CA$100 of Dollars and a CA$1,000 balance at 1.40 CAD per USD, flat fee CA$0.70: CA$300 is mixed. */
@@ -178,10 +197,10 @@ internal object ReviewFixtures {
         minorDigits = 2,
         flatFeeMicros = LOCAL_FEE_MICROS,
         balances = listOf(
-            WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 100_000_000, null),
-            WithdrawalBalance(TOKEN_C, 1_000_000_000, null),
+            dollars(100_000_000, CAD_RATE),
+            token(TOKEN_C, 1_000_000_000, CAD_RATE),
         ),
-        usdRate = Rational.parse("1.4")!!,
+        usdRate = CAD_RATE,
     )
 
     /** Dollars 1.00 and 54 balances: the breakdown at the ceiling lists all 55 and scrolls. */
@@ -191,9 +210,9 @@ internal object ReviewFixtures {
             currency = CurrencyCode.USD,
             minorDigits = 2,
             flatFeeMicros = FEE_REST,
-            balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 1_000_000, null)) +
-                (1..54).map { WithdrawalBalance("$prefix%02d".format(it), 2_000_000L + it * 10_000L, null) },
-            usdRate = Rational.parse("1")!!,
+            balances = listOf(dollars(1_000_000)) +
+                (1..54).map { token("$prefix%02d".format(it), 2_000_000L + it * 10_000L) },
+            usdRate = USD_RATE,
         )
     }
 
@@ -217,8 +236,8 @@ internal object ReviewFixtures {
         currency = CurrencyCode.CAD,
         minorDigits = 2,
         flatFeeMicros = LOCAL_FEE_MICROS,
-        balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 254_109_900, null)),
-        usdRate = Rational.parse("1.4")!!,
+        balances = listOf(dollars(254_109_900, CAD_RATE)),
+        usdRate = CAD_RATE,
     )
 
     /** The hint the real model writes for [localAmountInputs]' ceiling, from the same helpers. */

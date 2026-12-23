@@ -19,6 +19,7 @@ dependencies {
     testImplementation(libs.bundles.unit.testing)
     testImplementation(project(":ui:resources:test-fixtures"))
     testImplementation(libs.bundles.compose.ui.testing)
+    testImplementation(project(":libs:currency-math:test-fixtures"))
 
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

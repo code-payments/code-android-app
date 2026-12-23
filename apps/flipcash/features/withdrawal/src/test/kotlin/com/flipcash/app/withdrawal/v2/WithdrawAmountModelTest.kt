@@ -1,8 +1,6 @@
 package com.flipcash.app.withdrawal.v2
 
 import com.flipcash.shared.amountentry.AmountEntryHint
-import com.flipcash.shared.payments.withdrawal.WithdrawalBalance
-import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.Currency
@@ -66,7 +64,7 @@ class WithdrawAmountModelTest {
         currency = CurrencyCode.USD,
         minorDigits = 2,
         flatFeeMicros = flat,
-        balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, dollars * 1_000_000, null)),
+        balances = listOf(dollars(dollars * 1_000_000)),
         usdRate = AT_PAR,
     )
 
@@ -115,7 +113,7 @@ class WithdrawAmountModelTest {
     @Test
     fun `an amount that is over the ceiling and under the minimum is over, not too small`() = runTest {
         // Spendable $0.10 is under the $0.26 minimum, so 0.15 is both.
-        val rig = Rig(this, usd(0).copy(balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 100_000, null))), "USD", "US Dollar")
+        val rig = Rig(this, usd(0).copy(balances = listOf(dollars(100_000))), "USD", "US Dollar")
         rig.type("0.15")
         assertEquals(false, rig.canConfirm)
         rig.model.onNext()
@@ -137,8 +135,8 @@ class WithdrawAmountModelTest {
             currency = CurrencyCode.CAD,
             minorDigits = 2,
             flatFeeMicros = 340_000,
-            balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 254_109_900, null)),
-        usdRate = AT_1_40,
+            balances = listOf(dollars(254_109_900, AT_1_40)),
+            usdRate = AT_1_40,
         )
         val rig = Rig(this, inputs, "CAD", "Canadian Dollar")
         assertEquals(254_100_000L, rig.model.maxAmount.value?.quarks)
@@ -182,7 +180,7 @@ class WithdrawAmountModelTest {
         currency = CurrencyCode.CAD,
         minorDigits = 2,
         flatFeeMicros = 700_000,
-        balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 100_000_000, null)),
+        balances = listOf(dollars(100_000_000, AT_1_40)),
         usdRate = AT_1_40,
     )
 
