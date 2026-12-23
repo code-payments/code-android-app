@@ -62,7 +62,7 @@ abstract class ScriptedUiTest(private val scenario: String) {
         val keyHits = ScriptedLogin.keyOccurrences(logcat)
         val pathHits = LOGIN_PATH_KEY.findAll(logcat).count()
         val fragmentHits = LOGIN_FRAGMENT_KEY.findAll(logcat).count()
-        val seedHits = UNREDACTED_SEED.findAll(logcat).count()
+        val seedHits = ScriptedSeedLog.unredactedSeedHits(logcat, ScriptedMode.launchpadSeedAddresses())
         Log.i(
             TAG,
             "logcat check: bytes=${logcat.length} keyHits=$keyHits " +
@@ -249,11 +249,5 @@ abstract class ScriptedUiTest(private val scenario: String) {
 
         val LOGIN_PATH_KEY = Regex("login/e=")
         val LOGIN_FRAGMENT_KEY = Regex("login#/?e=")
-        /**
-         * A login seed in a route or link. A launchpad's `seed` is a public account address that the app's
-         * RPC log prints inside `LaunchpadMetadata { ..., seed=<address>, sellFeeBps=... }`, so that field
-         * is the one shape let through; any other `seed=` still counts.
-         */
-        val UNREDACTED_SEED = Regex("seed=(?!<redacted>|null|[1-9A-HJ-NP-Za-km-z]{32,44}, sellFeeBps=)")
     }
 }

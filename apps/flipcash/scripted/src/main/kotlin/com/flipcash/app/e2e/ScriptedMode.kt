@@ -129,6 +129,17 @@ object ScriptedMode {
     /** The UI test calls this only after both lines of the Paying page are visible. */
     fun releasePayment() = checkNotNull(arming?.armed).responder.releasePayment()
 
+    /**
+     * The public launchpad seed addresses the armed withdrawal scenario seeded, as the app's RPC log prints
+     * them (Base58). Empty when no withdrawal is armed, so a log check then exempts nothing.
+     */
+    fun launchpadSeedAddresses(): Set<String> {
+        val armed = arming?.armed ?: return emptySet()
+        return runCatching {
+            armed.responder.withState { withdrawal?.seed?.tokens.orEmpty().map { ScriptedLogin.base58(it.seed.hexBytes()) }.toSet() }
+        }.getOrDefault(emptySet())
+    }
+
     /** Moves a withdrawal to its scenario's `release` answers and sends new prices to the app. */
     fun releaseWithdrawal() = checkNotNull(process.server) { "nothing is served yet" }.releaseWithdrawal()
 
