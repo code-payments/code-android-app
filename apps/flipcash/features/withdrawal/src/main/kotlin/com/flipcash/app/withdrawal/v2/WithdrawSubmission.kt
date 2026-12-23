@@ -4,10 +4,10 @@ import com.flipcash.analytics.State as AnalyticsState
 import com.flipcash.analytics.events.TransferEvents
 import com.flipcash.app.analytics.FlipcashAnalytics
 import com.flipcash.app.analytics.analytics
-import com.flipcash.shared.payments.withdrawal.WithdrawalAttempt
+import com.flipcash.shared.payments.withdrawal.StoredWithdrawal
+import com.flipcash.shared.payments.withdrawal.WithdrawalAuthorization
 import com.flipcash.shared.payments.withdrawal.WithdrawalExecutor
 import com.flipcash.shared.payments.withdrawal.WithdrawalOutcome
-import com.flipcash.shared.payments.withdrawal.WithdrawalTerms
 import com.getcode.opencode.model.accounts.AccountCluster
 import javax.inject.Inject
 
@@ -21,14 +21,17 @@ class WithdrawSubmission @Inject constructor(
     private val analytics: FlipcashAnalytics,
 ) {
     /** The swipe. See [WithdrawalExecutor.submit]. */
-    suspend fun submit(terms: WithdrawalTerms, owner: AccountCluster, swipedAtMillis: Long): WithdrawalOutcome =
-        executor.submit(terms, owner, swipedAtMillis).also(::report)
+    suspend fun submit(
+        authorization: WithdrawalAuthorization,
+        owner: AccountCluster,
+        swipedAtMillis: Long,
+    ): WithdrawalOutcome = executor.submit(authorization, owner, swipedAtMillis).also(::report)
 
     /** Check Status, and the read on returning to the app. Never submits. See [WithdrawalExecutor.status]. */
     suspend fun checkStatus(owner: AccountCluster): WithdrawalOutcome = executor.status(owner).also(::report)
 
-    /** The kept attempt, whose start time drives the Still Processing clock. */
-    suspend fun kept(): WithdrawalAttempt? = executor.kept()
+    /** What is kept for [owner]. See [WithdrawalExecutor.kept]. */
+    suspend fun kept(owner: AccountCluster): StoredWithdrawal = executor.kept(owner)
 
     private fun report(outcome: WithdrawalOutcome) {
         when (outcome) {

@@ -66,7 +66,7 @@ internal data class ReviewState(
     val receiveMicros: Long,
     /**
      * "You receive" on a Dollars-only card, "Estimated to receive" on a mixed one, in whole USDC cents:
-     * [receiveMicros] at the rate the wallet was valued with. Q45 compares this figure.
+     * the net USD the swipe signs, which is also what the receipt shows. Q45 compares this figure.
      */
     val receiveUsdcCents: Long,
     val legs: List<WithdrawalLeg>,
@@ -101,8 +101,8 @@ internal data class ReviewConfirmation(val state: ReviewState)
 /**
  * The review step of Withdraw to Wallet, and its quote refresh (D1).
  *
- * The estimate is the client's own plan: no server quote exists. It is shown in USDC, the planner's
- * display-currency receive converted at the rate the wallet was valued with, to the cent. Every
+ * The estimate is the client's own plan: no server quote exists. It is shown in USDC: the
+ * net USD the swipe signs, to the cent, at the rate the wallet was valued with. Every
  * [funding] emission replans the amount; when something the card shows changed, the review refreshes
  * (3.5), holds the previous estimate on screen for [refreshMillis], and lands against the displayed USDC
  * cents on screen before the refresh:
@@ -285,14 +285,15 @@ internal class WithdrawReviewModel(
 
     private fun ExecutableWithdrawalPlan.card() = if (isMixed) ReviewCard.Mixed else ReviewCard.DollarsOnly
 
-    /** The state for [plan], or null when its receive can't be turned into USDC cents. */
+    /** The state for [plan], or null while its display-currency receive can't be shown in USDC. */
     private fun stateFor(
         address: String,
         plan: ExecutableWithdrawalPlan,
         inputs: WithdrawalFundingInputs,
     ): ReviewState? {
         val receiveMicros = plan.receiveMicros ?: 0L
-        val cents = inputs.usdcCents(receiveMicros) ?: return null
+        if (inputs.usdcCents(receiveMicros) == null) return null
+        val cents = if (plan.receiveMicros == null) 0L else inputs.signedNetCents(plan.amountMicros)
         return build(address, plan, inputs, receiveMicros, cents)
     }
 

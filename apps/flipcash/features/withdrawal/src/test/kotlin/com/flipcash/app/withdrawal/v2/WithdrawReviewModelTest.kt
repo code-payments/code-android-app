@@ -217,6 +217,24 @@ class WithdrawReviewModelTest {
     }
 
     @Test
+    fun `the USDC shown is what is signed, not the CAD net converted`() = runTest {
+        // CA$107.65 at 1.3737 signs 78_364_999 less 500_000. CA$106.96315 converted and rounded to
+        // micros is 77_865_000, which reads a cent more.
+        val inputs = WithdrawalFundingInputs(
+            currency = CurrencyCode.CAD,
+            minorDigits = 2,
+            flatFeeMicros = 686_850,
+            balances = listOf(WithdrawalBalance(dollars, 200_000_000, null)),
+            usdRate = Rational.parse("1.3737")!!,
+            flatFeeUsdMicros = 500_000,
+        )
+        val rig = Rig(this, inputs, 107_650_000)
+
+        assertEquals(7_786L, rig.state.receiveUsdcCents)
+        rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
     fun `a drop stays locked through a recovery inside 1 percent until it is accepted`() = runTest {
         val rig = tenDollarRig(this)
         rig.emit(ten(445_000))

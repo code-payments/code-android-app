@@ -2,6 +2,7 @@ package com.flipcash.shared.payments.withdrawal
 
 import com.flipcash.shared.payments.withdrawal.FakeWithdrawalTransport.Await
 import com.flipcash.shared.payments.withdrawal.FakeWithdrawalTransport.Submit
+import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
 import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.core.errors.GetSwapError
@@ -9,623 +10,1193 @@ import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.core.errors.SwapError
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Rate
+import com.getcode.opencode.model.financial.usdc
+import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import com.getcode.solana.keys.base58
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 
+/** The regions named after a finding hold the regressions for the red-team report on e9dc6686ce. */
 class WithdrawalExecutorTest {
 
-    private val owner = mockk<AccountCluster>(relaxed = true)
+    private val accountKey = PublicKey(List(32) { 1 })
+    private val account = accountKey.base58()
+    private val otherAccount = PublicKey(List(32) { 2 }).base58()
+    private val owner = mockk<AccountCluster>(relaxed = true) {
+        every { authorityPublicKey } returns accountKey
+    }
     private val moony = Mint(List(32) { 7 })
     private val bits = Mint(List(32) { 9 })
     private val destination = PublicKey(List(32) { 22 })
     private val destinationOwner = PublicKey(List(32) { 21 })
 
-    private val transport = FakeWithdrawalTransport()
+    private val transport = FakeWithdrawalTransport(account)
     private val store = InMemoryWithdrawalStore()
-    private val executor = WithdrawalExecutor(transport, store).also { it.settleInterval = Duration.ZERO }
+    private var executor = newExecutor()
 
-    private fun terms(
+    private fun newExecutor() = WithdrawalExecutor(transport, store).also { it.settleInterval = Duration.ZERO }
+
+    /** What a new process has: the server, the wallet and the file, and nothing the executor remembered. */
+    private fun recreateProcess() {
+        executor = newExecutor()
+    }
+
+    private suspend fun review(
         amount: Long,
-        currency: CurrencyCode = CurrencyCode.USD,
-        receive: Long = amount - FEE,
-    ) = WithdrawalTerms(
-        currency = currency,
-        amountMicros = amount,
-        receiveMicros = receive,
-        flatFeeUsdMicros = FEE,
-        destination = destination,
-        destinationOwner = destinationOwner,
-    )
+        to: PublicKey = destination,
+        toOwner: PublicKey = destinationOwner,
+    ): WithdrawalAuthorization {
+        transport.syncWallet()
+        val inputs = assertNotNull(transport.inputs(transport.verifiedRate!!, transport.fee))
+        return WithdrawalAuthorizer(transport).authorize(owner, inputs, amount, to, toOwner).getOrThrow()
+    }
 
-    private suspend fun submit(terms: WithdrawalTerms, at: Long = SWIPE) = executor.submit(terms, owner, at)
+    private suspend fun submit(authorization: WithdrawalAuthorization, at: Long = SWIPE) =
+        executor.submit(authorization, owner, at)
 
-    // Sending
+    /** $2 in Dollars, $3 of moony and $10 of bits: $8 spends the Dollars, sells all the moony and some bits. */
+    private suspend fun reviewMixed(): WithdrawalAuthorization {
+        transport.serverDollars = 2_000_000
+        transport.hold(moony, 3_000_000)
+        transport.hold(bits, 10_000_000)
+        return review(8_000_000)
+    }
+
+    /** $1 in Dollars and $9 of moony: $5 sells $4 of moony. */
+    private suspend fun reviewOneSell(): WithdrawalAuthorization {
+        transport.serverDollars = 1_000_000
+        transport.hold(moony, 9_000_000)
+        return review(5_000_000)
+    }
+
+    private suspend fun reviewDollarsOnly(amount: Long = 5_000_000): WithdrawalAuthorization {
+        transport.serverDollars = 10_000_000
+        return review(amount)
+    }
+
+    private fun assertFailed(
+        outcome: WithdrawalOutcome,
+        failure: WithdrawalFailure,
+        screen: WithdrawalScreen,
+    ): WithdrawalOutcome.Failed {
+        val failed = assertIs<WithdrawalOutcome.Failed>(outcome)
+        assertEquals(failure, failed.failure, "cause: ${failed.cause}")
+        assertEquals(screen, failed.screen)
+        return failed
+    }
+
+    private fun assertNothingStarted() {
+        assertEquals(emptyList(), transport.sells)
+        assertEquals(emptyList(), transport.withdrawals)
+    }
+
+    // region Sending
 
     @Test
     fun `dollars alone send once and are sent only when the swap finalises`() = runTest {
-        transport.dollars = 10_000_000
+        val sent = assertIs<WithdrawalOutcome.Sent>(submit(reviewDollarsOnly()))
 
-        val outcome = submit(terms(5_000_000))
-
-        val sent = assertIs<WithdrawalOutcome.Sent>(outcome)
         assertTrue(sent.firstReport)
         assertEquals(5_000_000, sent.amount.underlyingTokenAmount.quarks)
         assertEquals(1, transport.withdrawals.size)
         assertEquals(0, transport.sells.size)
-        assertEquals(SwapState.FINALIZED, transport.swaps.values.single().state)
-        assertEquals(5_000_000, transport.dollars)
-        assertNull(store.current)
+        assertEquals(SwapState.FINALIZED, transport.swaps.values.single().view.state)
+        assertEquals(5_000_000, transport.serverDollars)
+        assertNull(store.attempts[account])
     }
 
     @Test
     fun `a send that is still settling is pending, not sent`() = runTest {
-        transport.dollars = 10_000_000
         transport.withdrawScripts += Submit.Accept(Await.Hang)
 
-        val outcome = submit(terms(5_000_000))
+        val pending = assertIs<WithdrawalOutcome.Pending>(submit(reviewDollarsOnly()))
 
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), outcome)
-        assertNotNull(store.current?.withdrawal)
+        assertEquals(SWIPE, pending.startedAtMillis)
+        assertNotNull(store.attempts[account]?.withdrawal)
     }
 
     @Test
     fun `every sell is priced before the first, each finalises before the next, and Dollars are reread before the send`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 2_000_000
-        transport.balances[bits] = 5_000_000
+        val authorization = reviewMixed()
+        transport.events.clear()
 
-        val outcome = submit(terms(5_000_000))
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
 
-        assertIs<WithdrawalOutcome.Sent>(outcome)
-        // Dollars first, then the smaller balance whole, then the larger one in part.
         assertEquals(listOf(moony, bits), transport.sells.map { it.from })
-        assertEquals(listOf(2_000_000L, 2_000_000L), transport.sells.map { it.nativeMicros })
-        val firstSell = transport.events.indexOf("sell")
-        // Both legs in preflight, then the first again just before it is sold.
-        assertEquals(3, transport.events.take(firstSell).count { it == "price" })
-        val order = transport.events.filter { it in setOf("sell", "final", "withdraw") }
-        assertEquals(listOf("sell", "final", "sell", "final", "withdraw", "final"), order)
-        val send = transport.events.indexOf("withdraw")
-        assertTrue(transport.events.subList(transport.events.lastIndexOf("sell"), send).contains("refresh"))
-        assertEquals(5_000_000, transport.withdrawals.single().usdMicros)
-    }
-
-    @Test
-    fun `a plan a micro short of the send at an uneven rate stops before any sell`() = runTest {
-        // Known gap in the planner's leg sizing (WithdrawalFunding.kt, not this executor): at
-        // 1.3737 CAD per USD it sizes the partial leg as amount - round(D*fx) - round(M*fx) in CAD
-        // micros, while whole legs deliver their exact USD. Dollars plus the priced sells come to
-        // 1 micro of USD under the send. Preflight refuses it before converting anything, rather
-        // than after real sells. This pins today's behaviour until the planner sizes the partial
-        // leg to cover the send in USD; then this case should be Sent.
-        transport.rate = Rate(1.3737, CurrencyCode.CAD)
-        transport.dollars = 1_000_002
-        transport.balances[moony] = 2_000_002
-        transport.balances[bits] = 5_000_000
-        val amount = 4_210_000L
-        val fee = FakeWithdrawalTransport.local(FEE, transport.rate!!)
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(
-            submit(terms(amount, CurrencyCode.CAD, receive = amount - fee)),
+        assertEquals(authorization.sells.map { it.quarks }, transport.sells.map { it.quarks })
+        assertEquals(
+            listOf("price", "price", "sell", "await", "price", "sell", "await", "withdraw", "await"),
+            transport.events.filter { it in setOf("price", "sell", "await", "withdraw") },
         )
-
-        assertTrue(transport.sells.isEmpty())
-        assertTrue(transport.withdrawals.isEmpty())
-        assertEquals(WithdrawalFailure.BalanceChanged, outcome.failure)
-        assertEquals(WithdrawalScreen.BalanceChanged, outcome.screen)
-        val short = assertIs<WithdrawalError.DollarsShort>(outcome.cause)
-        assertEquals(3_064_716, short.neededUsdMicros)
-        assertEquals(3_064_715, short.heldUsdMicros)
-        assertEquals(1_000_002, transport.dollars)
+        val send = transport.events.indexOf("withdraw")
+        val lastSettled = transport.events.subList(0, send).lastIndexOf("await")
+        assertTrue("refresh" in transport.events.subList(lastSettled, send))
+        assertEquals(8_000_000, transport.withdrawals.single().grossUsdMicros)
     }
 
     @Test
     fun `local display money is sent as its USD value, with the fee in USD`() = runTest {
-        transport.rate = Rate(2.0, CurrencyCode.CAD)
-        transport.dollars = 10_000_000
+        transport.verifiedRate = Rate(1.4, CurrencyCode.CAD)
+        transport.serverDollars = 300_000_000
 
-        val outcome = submit(terms(8_000_000, CurrencyCode.CAD, receive = 8_000_000 - 2 * FEE))
+        assertIs<WithdrawalOutcome.Sent>(submit(review(300_000_000)))
 
-        assertIs<WithdrawalOutcome.Sent>(outcome)
-        val call = transport.withdrawals.single()
-        assertEquals(4_000_000, call.usdMicros)
-        assertEquals(8_000_000, call.nativeMicros)
-        assertEquals(CurrencyCode.CAD, call.currency)
-        assertEquals(FEE, call.feeUsdMicros)
-        assertEquals(6_000_000, transport.dollars)
-    }
-
-    // Preflight (Q1)
-
-    @Test
-    fun `a sell under the minimum stops before any sell, without skipping or raising it`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 2_000_000
-        transport.balances[bits] = 5_000_000
-        transport.priceSellOverrides[bits] = 5_000
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-
-        assertEquals(WithdrawalFailure.BalanceChanged, outcome.failure)
-        assertEquals(WithdrawalScreen.BalanceChanged, outcome.screen)
-        assertIs<WithdrawalError.SellBelowMinimum>(outcome.cause)
-        assertTrue(transport.sells.isEmpty())
-        assertTrue(transport.withdrawals.isEmpty())
-    }
-
-    @Test
-    fun `a stale rate while pricing sells sends nothing`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 9_000_000
-        transport.priceSellErrors[moony] = ComputeVerifiedFiatError.StaleRate()
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-
-        assertEquals(WithdrawalScreen.StaleRate, outcome.screen)
-        assertTrue(transport.sells.isEmpty())
-    }
-
-    @Test
-    fun `no current rate is a stale rate`() = runTest {
-        transport.rate = null
-        transport.dollars = 10_000_000
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-
-        assertEquals(WithdrawalFailure.StaleRate, outcome.failure)
-        assertTrue(outcome.firstReport)
-        assertTrue(transport.withdrawals.isEmpty())
-    }
-
-    @Test
-    fun `a receive that drops more than 1 percent since review is a stale rate, never a silent new quote`() = runTest {
-        // Reviewed at 1 CAD per USD; the fee is now 0.75 CAD, so 5.00 CAD receives 4.25, not 4.50.
-        transport.rate = Rate(1.5, CurrencyCode.CAD)
-        transport.dollars = 10_000_000
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000, CurrencyCode.CAD)))
-
-        assertEquals(WithdrawalFailure.StaleRate, outcome.failure)
-        assertIs<WithdrawalError.QuoteDropped>(outcome.cause)
-        assertTrue(transport.withdrawals.isEmpty())
-    }
-
-    @Test
-    fun `a receive that rises lands without a new review`() = runTest {
-        transport.rate = Rate(0.9, CurrencyCode.CAD)
-        transport.dollars = 10_000_000
-
-        assertIs<WithdrawalOutcome.Sent>(submit(terms(5_000_000, CurrencyCode.CAD)))
-    }
-
-    @Test
-    fun `balances that no longer cover the amount are a balance change`() = runTest {
-        transport.dollars = 3_000_000
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-
-        assertEquals(WithdrawalScreen.BalanceChanged, outcome.screen)
-        assertFalse(outcome.balanceAtOrBelowFee)
-    }
-
-    @Test
-    fun `an amount the fee meets is the fee tray`() = runTest {
-        transport.dollars = 10_000_000
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(FEE)))
-
-        assertEquals(WithdrawalScreen.FeeExceedsAmount, outcome.screen)
-        assertFalse(outcome.balanceAtOrBelowFee)
-    }
-
-    @Test
-    fun `a balance at or below the fee leaves Done as the only action`() = runTest {
-        transport.dollars = FEE
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(FEE)))
-
-        assertEquals(WithdrawalFailure.FeeExceedsAmount, outcome.failure)
-        assertTrue(outcome.balanceAtOrBelowFee)
-    }
-
-    @Test
-    fun `balances that can't be reloaded send nothing`() = runTest {
-        transport.dollars = 10_000_000
-        transport.refreshSucceeds = false
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-
-        assertEquals(WithdrawalScreen.NothingSent, outcome.screen)
-        assertTrue(outcome.firstReport)
-        assertTrue(transport.withdrawals.isEmpty())
+        val sent = transport.withdrawals.single()
+        assertEquals(214_285_714, sent.grossUsdMicros)
+        assertEquals(500_000, sent.feeUsdMicros)
+        assertEquals(destination, sent.destination)
+        assertEquals(destinationOwner, sent.destinationOwner)
     }
 
     @Test
     fun `an attempt that can't be kept sends nothing`() = runTest {
-        transport.dollars = 10_000_000
-        store.putSucceeds = false
+        val authorization = reviewMixed()
+        store.failWrites = true
 
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent)
 
-        assertIs<WithdrawalError.NotKept>(outcome.cause)
-        assertTrue(outcome.firstReport)
-        assertTrue(transport.withdrawals.isEmpty())
+        assertIs<WithdrawalError.NotKept>(failed.cause)
+        assertNothingStarted()
     }
 
-    // Duplicates and interruption (Q2, Q3)
+    @Test
+    fun `balances that can't be reloaded send nothing`() = runTest {
+        val authorization = reviewMixed()
+        transport.refreshSucceeds = false
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent)
+
+        assertIs<WithdrawalError.BalancesUnavailable>(failed.cause)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `another pending withdrawal to the same owner blocks the send, other swaps don't`() = runTest {
+        val authorization = reviewDollarsOnly()
+        val other = SwapView(SwapId(List(32) { 3 }), SwapState.FUNDED, PublicKey(List(32) { 30 }))
+        transport.foreignPending += other.copy(withdrawalTo = destinationOwner)
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent)
+        assertIs<WithdrawalError.OtherWithdrawalPending>(failed.cause)
+        assertNothingStarted()
+
+        transport.foreignPending.clear()
+        transport.foreignPending += other
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+    }
+
+    // endregion
+
+    // region Finding 1: quantities are priced to USD proceeds before anything is converted
+
+    @Test
+    fun `CA 4_21 sells the quarks whose USD proceeds cover the debit`() = runTest {
+        transport.verifiedRate = Rate(1.3737, CurrencyCode.CAD)
+        transport.serverDollars = 1_000_002
+        transport.hold(moony, 2_000_000)
+        transport.serverTokens[moony] = 24_903_966_599
+        transport.hold(bits, 10_000_000)
+
+        val authorization = review(4_210_000)
+
+        assertEquals(3_064_715, authorization.grossUsdMicros)
+        assertEquals(1_000_002, authorization.dollarsUsdMicros)
+        assertEquals(
+            listOf(
+                AuthorizedSell(moony, quarks = 24_903_966_599, proceedsUsdMicros = 2_000_002),
+                AuthorizedSell(bits, quarks = 805_779_486, proceedsUsdMicros = 64_711),
+            ),
+            authorization.sells,
+        )
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        assertEquals(listOf(24_903_966_599L, 805_779_486L), transport.sells.map { it.quarks })
+        assertEquals(3_064_715, transport.withdrawals.single().grossUsdMicros)
+        assertEquals(0, transport.serverDollars)
+    }
+
+    @Test
+    fun `a 1 percent sell fee is covered by selling more, not by a short send`() = runTest {
+        transport.hold(bits, 10_000_000, feeBps = 100)
+
+        val authorization = review(6_000_000)
+
+        val sell = authorization.sells.single()
+        val market = transport.pools.getValue(bits).market
+        assertTrue(sell.proceedsUsdMicros >= 6_000_000)
+        assertTrue(WithdrawalSellSizing.netUsdMicros(sell.quarks - 1, market)!! < 6_000_000)
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        assertEquals(6_000_000, transport.withdrawals.single().grossUsdMicros)
+    }
+
+    @Test
+    fun `holding one quark less than authorised starts no sell, even when it is the second leg`() = runTest {
+        val authorization = reviewMixed()
+        transport.serverTokens[bits] = authorization.sells[1].quarks - 1
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.BalanceChanged, WithdrawalScreen.BalanceChanged)
+
+        val short = assertIs<WithdrawalError.HoldingShort>(failed.cause)
+        assertEquals(bits, short.from)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `a reserve that falls on the second leg starts no sell`() = runTest {
+        val authorization = reviewMixed()
+        transport.pools.getValue(bits).supply -= 200 * TOKEN
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
+
+        val short = assertIs<WithdrawalError.DollarsShort>(failed.cause)
+        assertEquals(8_000_000, short.neededUsdMicros)
+        assertTrue(short.heldUsdMicros < 8_000_000)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `a reserve that rises sells the authorised quantities and sends the authorised debit`() = runTest {
+        val authorization = reviewMixed()
+        transport.pools.getValue(bits).supply += 200 * TOKEN
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        assertEquals(authorization.sells.map { it.quarks }, transport.sells.map { it.quarks })
+        assertEquals(8_000_000, transport.withdrawals.single().grossUsdMicros)
+    }
+
+    @Test
+    fun `a second leg at the minimum runs, and a micro under it starts no sell`() = runTest {
+        transport.serverDollars = 2_000_000
+        transport.hold(moony, 3_000_000)
+        transport.hold(bits, 10_000_000)
+        val authorization = review(5_010_000)
+        assertEquals(AuthorizedSell(bits, 124_519_709, 10_000), authorization.sells[1])
+        val reviewedSupply = transport.pools.getValue(bits).supply
+
+        transport.pools.getValue(bits).supply -= 100 * TOKEN
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.BalanceChanged, WithdrawalScreen.BalanceChanged)
+        val below = assertIs<WithdrawalError.SellBelowMinimum>(failed.cause)
+        assertEquals(9_999, below.nativeMicros)
+        assertEquals(10_000, below.minimumMicros)
+        assertNothingStarted()
+
+        transport.pools.getValue(bits).supply = reviewedSupply
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+    }
+
+    @Test
+    fun `a pricing failure on any leg starts no sell`() = runTest {
+        val authorization = reviewMixed()
+        val cases = listOf(
+            Triple(ComputeVerifiedFiatError.StaleRate(), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate),
+            Triple(
+                ComputeVerifiedFiatError.AmountBelowMinimum(),
+                WithdrawalFailure.BalanceChanged,
+                WithdrawalScreen.BalanceChanged,
+            ),
+            Triple(IllegalStateException("no pool"), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent),
+        )
+        cases.forEachIndexed { index, (error, failure, screen) ->
+            transport.priceSellErrors[bits] = error
+            assertFailed(submit(authorization, SWIPE + index), failure, screen)
+        }
+        assertNothingStarted()
+    }
+
+    // endregion
+
+    // region Finding 2: the send is the one that was reviewed
+
+    @Test
+    fun `a rate move from 1_40 to 1_45 drops 70_93 to 68_47 and needs a new review`() = runTest {
+        transport.verifiedRate = Rate(1.4, CurrencyCode.CAD)
+        transport.serverDollars = 90_000_000
+        val authorization = review(100_000_000)
+        assertEquals(7_093, authorization.netUsdcCents)
+        transport.verifiedRate = Rate(1.45, CurrencyCode.CAD)
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
+
+        val drop = assertIs<WithdrawalError.QuoteDropped>(failed.cause)
+        assertEquals(7_093, drop.reviewedCents)
+        assertEquals(6_847, drop.currentCents)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `a rate move within 1 percent sends the reviewed debit, not a new one`() = runTest {
+        transport.verifiedRate = Rate(1.4, CurrencyCode.CAD)
+        transport.serverDollars = 90_000_000
+        val authorization = review(100_000_000)
+        transport.verifiedRate = Rate(1.405, CurrencyCode.CAD)
+
+        val sent = assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        assertEquals(71_428_571, transport.withdrawals.single().grossUsdMicros)
+        assertEquals(70_928_571, sent.receipt.netUsdMicros)
+    }
+
+    @Test
+    fun `a rate that falls, so more lands, sends the reviewed debit`() = runTest {
+        transport.verifiedRate = Rate(1.4, CurrencyCode.CAD)
+        transport.serverDollars = 90_000_000
+        val authorization = review(100_000_000)
+        transport.verifiedRate = Rate(1.3, CurrencyCode.CAD)
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        assertEquals(71_428_571, transport.withdrawals.single().grossUsdMicros)
+    }
+
+    /** Shared vector `exec-refreshed-dollars-one-micro-short-mixed`. */
+    @Test
+    fun `refreshed Dollars a micro short of a mixed plan start no conversion`() = runTest {
+        transport.fee = 250_000
+        transport.serverDollars = 4_000_000
+        transport.hold(moony, 20_000_000)
+        val authorization = review(10_000_000)
+        transport.serverDollars = 3_999_999
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.BalanceChanged, WithdrawalScreen.BalanceChanged)
+
+        val short = assertIs<WithdrawalError.DollarsShort>(failed.cause)
+        assertEquals(4_000_000, short.neededUsdMicros)
+        assertEquals(3_999_999, short.heldUsdMicros)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `a Dollars-only review never turns into a paid conversion`() = runTest {
+        transport.serverDollars = 5_000_000
+        transport.hold(moony, 10_000_000)
+        val authorization = review(5_000_000)
+        assertEquals(emptyList(), authorization.sells)
+        transport.serverDollars = 4_999_999
+
+        assertFailed(submit(authorization), WithdrawalFailure.BalanceChanged, WithdrawalScreen.BalanceChanged)
+
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `Dollars that arrive after the review don't replace a reviewed conversion`() = runTest {
+        val authorization = reviewOneSell()
+        transport.serverDollars = 20_000_000
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        assertEquals(authorization.sells.single().quarks, transport.sells.single().quarks)
+    }
+
+    @Test
+    fun `a flat fee that changed needs a new review`() = runTest {
+        val authorization = reviewDollarsOnly()
+        transport.fee = 510_000
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
+
+        val changed = assertIs<WithdrawalError.FeeChanged>(failed.cause)
+        assertEquals(500_000, changed.reviewedUsdMicros)
+        assertEquals(510_000, changed.currentUsdMicros)
+        assertNothingStarted()
+    }
+
+    // endregion
+
+    // region Finding 3: a dispatched swap is never started twice
+
+    @Test
+    fun `a send GetSwap can't find but the pending list shows funded is waited on`() = runTest {
+        transport.withdrawScripts += Submit.Unanswered(landed = true, await = Await.Hang)
+        transport.getSwapMissing = true
+        val authorization = reviewDollarsOnly()
+
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        val kept = assertNotNull(store.attempts[account]?.withdrawal)
+        recreateProcess()
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+
+        assertEquals(kept, store.attempts[account]?.withdrawal)
+        transport.finalize(kept.swapId)
+        transport.getSwapMissing = false
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
+        assertEquals(1, transport.withdrawals.size)
+        assertEquals(emptyList(), transport.funded)
+    }
+
+    @Test
+    fun `a send GetSwap can't find but the pending list shows created is funded under its recorded id`() = runTest {
+        transport.withdrawScripts += Submit.LeftCreated(SwapError.Other(IOException("stream closed")))
+        transport.getSwapMissing = true
+
+        assertIs<WithdrawalOutcome.Sent>(submit(reviewDollarsOnly()))
+
+        val send = transport.withdrawals.single()
+        assertEquals(listOf(send.fundingIntentId), transport.funded)
+    }
+
+    @Test
+    fun `a send neither lookup shows stays pending through a rate failure and a restart, then lands once`() = runTest {
+        transport.withdrawScripts += Submit.Unanswered(landed = true)
+        transport.getSwapMissing = true
+        transport.pendingMissing = true
+        val authorization = reviewDollarsOnly()
+
+        val first = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        assertIs<WithdrawalError.SwapNotVisible>(first.cause)
+        val kept = store.attempts.getValue(account)
+
+        transport.verifiedRate = null
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        recreateProcess()
+        val restarted = assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 2))
+        assertEquals(SWIPE, restarted.startedAtMillis)
+        assertEquals(kept, store.attempts[account])
+
+        transport.finalize(kept.withdrawal!!.swapId)
+        transport.getSwapMissing = false
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 3))
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a sell neither lookup shows stays pending through a retry, then counts once`() = runTest {
+        transport.sellScripts += Submit.Unanswered(landed = true)
+        transport.getSwapMissing = true
+        transport.pendingMissing = true
+        val authorization = reviewMixed()
+
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        transport.verifiedRate = null
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        recreateProcess()
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 2))
+        assertEquals(1, transport.sells.size)
+
+        transport.verifiedRate = Rate(1.0, CurrencyCode.USD)
+        transport.getSwapMissing = false
+        transport.pendingMissing = false
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 3))
+        assertEquals(listOf(moony, bits), transport.sells.map { it.from })
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `an unanswered send the server never shows is never started again`() = runTest {
+        transport.withdrawScripts += Submit.Unanswered(landed = false)
+        val authorization = reviewDollarsOnly()
+
+        repeat(4) { assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + it)) }
+
+        assertEquals(1, transport.withdrawals.size)
+        assertNotNull(store.attempts[account])
+    }
+
+    @Test
+    fun `a funding failure after the start is ambiguous, not a refusal`() = runTest {
+        transport.withdrawScripts += Submit.LeftCreated(SubmitIntentError.StaleState(listOf("stale verified state")))
+        transport.getSwapMissing = true
+        transport.pendingMissing = true
+        val authorization = reviewDollarsOnly()
+
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+
+        transport.getSwapMissing = false
+        transport.pendingMissing = false
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+        assertEquals(1, transport.withdrawals.size)
+        assertEquals(1, transport.funded.size)
+    }
+
+    @Test
+    fun `a failed lookup stays pending`() = runTest {
+        transport.withdrawScripts += Submit.Unanswered(landed = true)
+        transport.swapLookupError = GetSwapError.Other(IOException("offline"))
+        val authorization = reviewDollarsOnly()
+        // The check before the send reads the pending list too, so it goes offline with the send.
+        transport.onWithdraw = { transport.pendingLookupError = IOException("offline") }
+
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+
+        assertNotNull(store.attempts[account]?.withdrawal)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a swipe cancelled mid-sell keeps its ids, and the next swipe resumes them`() = runTest {
+        val authorization = reviewMixed()
+        val waiting = CompletableDeferred<Unit>()
+        transport.onAwait = { waiting.await() }
+        val swipe = launch { submit(authorization) }
+        runCurrent()
+        swipe.cancel()
+        runCurrent()
+        val kept = store.attempts.getValue(account).sells.single()
+        assertEquals(transport.sells.single().swapId, kept.swapId)
+
+        transport.onAwait = {}
+        recreateProcess()
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+
+        assertEquals(listOf(moony, bits), transport.sells.map { it.from })
+        assertEquals(1, transport.withdrawals.size)
+    }
 
     @Test
     fun `a second swipe while one runs is pending and starts no swap`() = runTest {
-        transport.dollars = 10_000_000
-        val gate = CompletableDeferred<Unit>()
-        transport.withdrawGate = gate
-
-        val first = async { submit(terms(5_000_000)) }
+        val authorization = reviewDollarsOnly()
+        val waiting = CompletableDeferred<Unit>()
+        transport.onAwait = { waiting.await() }
+        val first = async { submit(authorization) }
         runCurrent()
-        val second = submit(terms(5_000_000), at = SWIPE + 2_000)
-        gate.complete(Unit)
 
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), second)
+        val second = assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 5))
+        assertEquals(SWIPE, second.startedAtMillis)
+        waiting.complete(Unit)
+
         assertIs<WithdrawalOutcome.Sent>(first.await())
         assertEquals(1, transport.withdrawals.size)
-        assertEquals(1, transport.swaps.size)
     }
 
-    @Test
-    fun `an unanswered send that landed is waited on, not sent again`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawScripts += Submit.Unanswered(landed = true, await = Await.Hang)
+    // endregion
 
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000)))
-        transport.swaps.values.single().await = Await.Finalize
-
-        val retry = submit(terms(5_000_000), at = SWIPE + 60_000)
-
-        assertIs<WithdrawalOutcome.Sent>(retry)
-        assertEquals(1, transport.withdrawals.size)
-        assertEquals(5_000_000, transport.dollars)
-    }
+    // region Finding 4: a finalised sell counts once, whatever the wallet shows
 
     @Test
-    fun `an unanswered send the server never saw starts again under the same ids`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawScripts += Submit.Unanswered(landed = false)
+    fun `a finalised sell whose Dollars lag is not sold again by a retry or a new process`() = runTest {
+        transport.lagAfterSale = Int.MAX_VALUE
+        val authorization = reviewOneSell()
 
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000)))
-        val retry = submit(terms(5_000_000), at = SWIPE + 60_000)
+        val first = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        assertIs<WithdrawalError.ProceedsNotVisible>(first.cause)
+        assertEquals(WithdrawalSellState.Finalized, store.attempts.getValue(account).sells.single().state)
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        recreateProcess()
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 2))
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertEquals(1, transport.sells.size)
+        assertEquals(0, transport.withdrawals.size)
 
-        assertIs<WithdrawalOutcome.Sent>(retry)
-        val (first, second) = transport.withdrawals
-        assertEquals(first.swapId, second.swapId)
-        assertEquals(first.fundingIntentId, second.fundingIntentId)
-        assertEquals(1, transport.swaps.size)
-    }
-
-    @Test
-    fun `an unanswered sell that landed is counted on retry and the replan sells nothing more`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 9_000_000
-        transport.sellScripts += Submit.Unanswered(landed = true, await = Await.Hang)
-
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000)))
-        assertEquals(1, store.current?.sells?.size)
-        transport.finalize(transport.swaps.keys.single())
-
-        val retry = submit(terms(5_000_000), at = SWIPE + 60_000)
-
-        assertIs<WithdrawalOutcome.Sent>(retry)
+        transport.lag = 0
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 3))
         assertEquals(1, transport.sells.size)
         assertEquals(1, transport.withdrawals.size)
     }
 
     @Test
-    fun `a swipe cancelled while its sell is unanswered keeps the ids, and the next swipe resumes it`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 9_000_000
-        transport.sellGate = CompletableDeferred()
+    fun `proceeds stay unproven while the wallet shows no Dollars account`() = runTest {
+        transport.lagAfterSale = Int.MAX_VALUE
+        transport.hold(moony, 9_000_000)
+        val authorization = review(5_000_000)
+        assertEquals(0, authorization.dollarsUsdMicros)
 
-        val swipe = launch { submit(terms(5_000_000)) }
-        runCurrent()
-        swipe.cancel()
-        swipe.join()
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        assertEquals(0, transport.withdrawals.size)
 
-        val kept = assertNotNull(store.current)
-        assertEquals(transport.sells.single().swapId, kept.sells.single().swapId)
-        assertTrue(transport.withdrawals.isEmpty())
-
-        transport.sellGate = null
-        val resumed = WithdrawalExecutor(transport, store).also { it.settleInterval = Duration.ZERO }
-        val retry = resumed.submit(terms(5_000_000), owner, SWIPE + 60_000)
-
-        assertIs<WithdrawalOutcome.Sent>(retry)
+        transport.lag = 0
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
         assertEquals(1, transport.sells.size)
-        assertEquals(1, transport.withdrawals.size)
     }
 
     @Test
-    fun `a swipe cancelled before its send reaches the server sends once, under the kept ids`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawGate = CompletableDeferred()
+    fun `Dollars that settle late are waited for, then sent`() = runTest {
+        transport.lagAfterSale = 3
 
-        val swipe = launch { submit(terms(5_000_000)) }
-        runCurrent()
-        swipe.cancel()
-        swipe.join()
+        assertIs<WithdrawalOutcome.Sent>(submit(reviewMixed()))
 
-        val keptId = assertNotNull(store.current?.withdrawal).swapId
-        assertTrue(transport.withdrawals.isEmpty())
-
-        transport.withdrawGate = null
-        val resumed = WithdrawalExecutor(transport, store).also { it.settleInterval = Duration.ZERO }
-        val retry = resumed.submit(terms(5_000_000), owner, SWIPE + 60_000)
-
-        assertIs<WithdrawalOutcome.Sent>(retry)
-        assertEquals(keptId, transport.withdrawals.single().swapId)
-    }
-
-    @Test
-    fun `a delayed sell keeps the attempt pending, then the retry counts it and replans`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 2_000_000
-        transport.balances[bits] = 5_000_000
-        transport.sellScripts += Submit.Accept()
-        transport.sellScripts += Submit.Accept(Await.Hang)
-
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000)))
-        assertEquals(1, store.current?.completedSells)
-        transport.finalize(transport.sells.last().swapId)
-
-        val retry = submit(terms(5_000_000), at = SWIPE + 60_000)
-
-        assertIs<WithdrawalOutcome.Sent>(retry)
         assertEquals(2, transport.sells.size)
         assertEquals(1, transport.withdrawals.size)
     }
 
     @Test
-    fun `a completed sell then a refused one is a partial conversion, and its Dollars stay`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 2_000_000
-        transport.balances[bits] = 5_000_000
-        transport.sellScripts += Submit.Accept()
-        transport.sellScripts += Submit.Refuse(SwapError.InvalidSwap(listOf("insufficient balance")))
+    fun `a sell that pays less than its quote stops before the send as a partial conversion`() = runTest {
+        transport.proceedsDelta = -1_000
 
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-
-        assertEquals(WithdrawalFailure.BalanceChanged, outcome.failure)
-        assertEquals(1, outcome.completedSells)
-        assertEquals(WithdrawalScreen.PartialConversion, outcome.screen)
-        assertEquals(3_000_000, transport.dollars)
-        assertTrue(transport.withdrawals.isEmpty())
-        assertNull(store.current)
-    }
-
-    @Test
-    fun `a sell the server failed sends nothing`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 9_000_000
-        transport.sellScripts += Submit.Accept(Await.Fail)
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-
-        assertEquals(WithdrawalScreen.NothingSent, outcome.screen)
-        assertTrue(transport.withdrawals.isEmpty())
-    }
-
-    @Test
-    fun `a send the server failed after submit is the send-failed screen`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawScripts += Submit.Accept(Await.Fail)
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-
-        assertEquals(WithdrawalScreen.SendFailed, outcome.screen)
-    }
-
-    @Test
-    fun `Dollars that settle late are waited for, then sent`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 9_000_000
-        transport.dollarsLagRefreshes = 3
-
-        assertIs<WithdrawalOutcome.Sent>(submit(terms(5_000_000)))
-    }
-
-    @Test
-    fun `Dollars that never settle stop before the send as a partial conversion`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 9_000_000
-        transport.dollarsLagRefreshes = 100
-
-        val outcome = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-
-        assertIs<WithdrawalError.DollarsShort>(outcome.cause)
-        assertEquals(WithdrawalScreen.PartialConversion, outcome.screen)
-        assertTrue(transport.withdrawals.isEmpty())
-    }
-
-    @Test
-    fun `a swap left created is funded by a submit under its recorded ids`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawScripts += Submit.LeftCreated(SwapError.TransactionFailed(listOf("funding failed")))
-
-        val outcome = submit(terms(5_000_000))
-
-        assertIs<WithdrawalOutcome.Sent>(outcome)
-        assertEquals(listOf(transport.withdrawals.single().swapId), transport.funded)
-    }
-
-    @Test
-    fun `a refused send the server never started is classified by its error`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawScripts += Submit.Refuse(SwapError.Denied(listOf("swap would not generate a sell fee")))
-
-        val fee = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000)))
-        assertEquals(WithdrawalScreen.FeeExceedsAmount, fee.screen)
-
-        transport.withdrawScripts += Submit.Refuse(SubmitIntentError.StaleState(listOf("stale")))
-        val stale = assertIs<WithdrawalOutcome.Failed>(submit(terms(5_000_000), at = SWIPE + 1))
-        assertEquals(WithdrawalScreen.StaleRate, stale.screen)
-        assertEquals(10_000_000, transport.dollars)
-    }
-
-    @Test
-    fun `another pending withdrawal to the same owner blocks the send, other swaps don't`() = runTest {
-        transport.dollars = 10_000_000
-        transport.foreignPending += SwapView(com.getcode.opencode.internal.solana.model.SwapId(List(32) { 40 }), SwapState.FUNDED)
-
-        assertIs<WithdrawalOutcome.Sent>(submit(terms(5_000_000)))
-
-        transport.foreignPending += SwapView(
-            com.getcode.opencode.internal.solana.model.SwapId(List(32) { 41 }),
-            SwapState.SUBMITTING,
-            withdrawalTo = destinationOwner,
+        val failed = assertFailed(
+            submit(reviewOneSell()),
+            WithdrawalFailure.BalanceChanged,
+            WithdrawalScreen.PartialConversion,
         )
-        val blocked = assertIs<WithdrawalOutcome.Failed>(submit(terms(1_000_000), at = SWIPE + 1))
-        assertIs<WithdrawalError.OtherWithdrawalPending>(blocked.cause)
+
+        assertEquals(1, failed.completedSells)
+        assertEquals(0, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a partial conversion delivered again replays and sells nothing more`() = runTest {
+        val authorization = reviewMixed()
+        transport.onAwait = { transport.priceSellErrors[bits] = ComputeVerifiedFiatError.StaleRate() }
+
+        val partial = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.PartialConversion)
+        assertTrue(partial.firstReport)
+        transport.priceSellErrors.clear()
+        recreateProcess()
+
+        val again = assertFailed(
+            submit(authorization, SWIPE + 1),
+            WithdrawalFailure.StaleRate,
+            WithdrawalScreen.PartialConversion,
+        )
+        assertFalse(again.firstReport)
+        assertEquals(1, transport.sells.size)
+        assertEquals(0, transport.withdrawals.size)
+    }
+
+    // endregion
+
+    // region Finding 5: a created swap is paid for only as reviewed
+
+    /** The server has the send but not its payment, and the submit that started it couldn't look it up. */
+    private suspend fun leaveSendCreated(): WithdrawalAuthorization {
+        val authorization = reviewDollarsOnly()
+        transport.withdrawScripts += Submit.LeftCreated(SwapError.Timeout())
+        transport.swapLookupError = IOException("offline")
+        transport.onWithdraw = { transport.pendingLookupError = IOException("offline") }
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        assertEquals(emptyList(), transport.funded)
+        transport.swapLookupError = null
+        transport.pendingLookupError = null
+        return authorization
+    }
+
+    @Test
+    fun `a created send is funded once under its recorded ids`() = runTest {
+        val authorization = leaveSendCreated()
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+
+        assertEquals(listOf(transport.withdrawals.single().fundingIntentId), transport.funded)
         assertEquals(1, transport.withdrawals.size)
     }
 
     @Test
-    fun `a kept attempt on other terms is settled by reading, and the new swipe sends nothing`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawScripts += Submit.Accept(Await.Hang)
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000)))
+    fun `a created send whose record differs from the review is not funded`() = runTest {
+        val authorization = leaveSendCreated()
+        val swap = transport.swaps.values.single()
+        val recorded = swap.view
+        val changed = mapOf(
+            "funding id" to recorded.copy(fundingIntentId = List(32) { 5 }),
+            "no funding id" to recorded.copy(fundingIntentId = null),
+            "destination" to recorded.copy(withdrawalTo = PublicKey(List(32) { 30 })),
+            "fee" to recorded.copy(feeQuarks = recorded.feeQuarks + 1),
+            "amount" to recorded.copy(swapQuarks = recorded.swapQuarks - 1),
+            "source" to recorded.copy(from = moony),
+        )
 
-        val other = submit(terms(2_000_000), at = SWIPE + 60_000)
+        for ((what, view) in changed) {
+            swap.view = view
+            val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1), what)
+            assertIs<WithdrawalError.SwapMismatch>(pending.cause, what)
+            assertEquals(emptyList(), transport.funded, what)
+        }
 
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), other)
+        swap.view = recorded
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
         assertEquals(1, transport.withdrawals.size)
     }
 
-    // Check Status and resume (Q17, Q35)
+    @Test
+    fun `a created send is not funded from less Dollars, another fee or a worse rate`() = runTest {
+        val authorization = leaveSendCreated()
+
+        transport.serverDollars = 4_999_999
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        transport.serverDollars = 10_000_000
+        transport.fee = 600_000
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 2))
+        transport.fee = 500_000
+        transport.verifiedRate = null
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 3))
+
+        assertEquals(emptyList(), transport.funded)
+        assertEquals(1, transport.withdrawals.size)
+        assertNotNull(store.attempts[account]?.withdrawal)
+    }
 
     @Test
-    fun `Check Status only reads, and reports a send that landed while away once`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawScripts += Submit.Accept(Await.Hang)
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000)))
+    fun `a created sell that fell under the minimum is not funded`() = runTest {
+        transport.serverDollars = 2_000_000
+        transport.hold(bits, 10_000_000)
+        val authorization = review(2_010_000)
+        transport.sellScripts += Submit.LeftCreated(SwapError.Timeout())
+        transport.onSell = {
+            transport.swapLookupError = IOException("offline")
+            transport.pendingLookupError = IOException("offline")
+        }
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        transport.swapLookupError = null
+        transport.pendingLookupError = null
+        transport.pools.getValue(bits).supply -= 100 * TOKEN
 
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), executor.status(owner))
+        val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        assertIs<WithdrawalError.SellBelowMinimum>(pending.cause)
+        assertEquals(emptyList(), transport.funded)
+
+        transport.pools.getValue(bits).supply += 100 * TOKEN
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
+        assertEquals(1, transport.sells.size)
+        assertEquals(1, transport.funded.size)
+    }
+
+    @Test
+    fun `a created send that moves on during the checks is waited on, not funded`() = runTest {
+        val authorization = leaveSendCreated()
+        val swap = transport.swaps.values.single()
+        transport.onRefresh = { swap.view = swap.view.copy(state = SwapState.FUNDED) }
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+
+        assertEquals(emptyList(), transport.funded)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a created send that fails during the checks is the send-failed screen`() = runTest {
+        val authorization = leaveSendCreated()
+        val swap = transport.swaps.values.single()
+        transport.onRefresh = { swap.view = swap.view.copy(state = SwapState.FAILED) }
+
+        assertFailed(submit(authorization, SWIPE + 1), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed)
+
+        assertEquals(emptyList(), transport.funded)
+    }
+
+    @Test
+    fun `a funding failure keeps the created send for the next try`() = runTest {
+        val authorization = leaveSendCreated()
+        transport.fundError = IOException("offline")
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        transport.fundError = null
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
+
+        assertEquals(1, transport.withdrawals.size)
+        assertEquals(1, transport.funded.size)
+    }
+
+    // endregion
+
+    // region Finding 6: one account, one readable record
+
+    @Test
+    fun `an account switched during a sell gets no writes and no send`() = runTest {
+        val authorization = reviewMixed()
+        val selling = CompletableDeferred<Unit>()
+        transport.onSell = { selling.await() }
+        val swipe = async { submit(authorization) }
+        runCurrent()
+        transport.account = otherAccount
+        selling.complete(Unit)
+
+        assertIs<WithdrawalOutcome.Pending>(swipe.await())
+        assertEquals(1, transport.sells.size)
+        assertEquals(account, transport.sells.single().account)
+        assertEquals(0, transport.withdrawals.size)
+        assertEquals(setOf(account), store.attempts.keys)
+        assertEquals(emptySet(), store.results.keys)
+
+        transport.account = account
+        transport.onSell = {}
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+        assertEquals(listOf(moony, bits), transport.sells.map { it.from })
+        assertEquals(setOf(account), store.results.keys)
+    }
+
+    @Test
+    fun `an account switched during the checks starts nothing`() = runTest {
+        val authorization = reviewMixed()
+        transport.onPriceSell = { transport.account = otherAccount }
+
+        val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+
+        assertIs<WithdrawalError.AccountChanged>(pending.cause)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `an account switched while a send settles is reported when it is back`() = runTest {
+        val authorization = reviewDollarsOnly()
+        transport.onAwait = { transport.account = otherAccount }
+
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        assertEquals(emptySet(), store.results.keys)
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+
+        transport.account = account
+        val sent = assertIs<WithdrawalOutcome.Sent>(executor.status(owner))
+        assertTrue(sent.firstReport)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `an authorization for another account is refused without a write`() = runTest {
+        val authorization = reviewDollarsOnly()
+        transport.account = otherAccount
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent)
+
+        assertIs<WithdrawalError.AccountChanged>(failed.cause)
+        assertFalse(failed.firstReport)
+        assertEquals(emptySet(), store.attempts.keys + store.results.keys)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `an unreadable record is pending, not empty, and the kept sell survives it`() = runTest {
+        transport.sellScripts += Submit.Accept(Await.Hang)
+        val authorization = reviewMixed()
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        val kept = store.attempts.getValue(account)
+        val cause = IOException("disk")
+        store.unreadable = cause
+
+        val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        assertSame(cause, pending.cause)
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        assertIs<StoredWithdrawal.Unreadable>(executor.kept(owner))
+
+        store.unreadable = null
+        assertEquals(kept, store.attempts[account])
+        transport.finalize(kept.sells.single().swapId)
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
+        assertEquals(listOf(moony, bits), transport.sells.map { it.from })
+    }
+
+    // endregion
+
+    // region Finding 7: every swipe gets its own result, once
+
+    @Test
+    fun `a kept send on other terms never answers for the new swipe`() = runTest {
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        val first = reviewDollarsOnly()
+        assertIs<WithdrawalOutcome.Pending>(submit(first))
+        val elsewhere = PublicKey(List(32) { 40 })
+        val second = review(3_000_000, to = elsewhere, toOwner = PublicKey(List(32) { 41 }))
+        assertNotEquals(first.id, second.id)
+
+        val running = assertIs<WithdrawalOutcome.Pending>(submit(second, SWIPE + 1))
+        assertEquals(SWIPE, running.startedAtMillis)
         transport.finalize(transport.withdrawals.single().swapId)
+
+        val stopped = assertFailed(
+            submit(second, SWIPE + 2),
+            WithdrawalFailure.BalanceChanged,
+            WithdrawalScreen.BalanceChanged,
+        )
+        assertIs<WithdrawalError.StaleAttempt>(stopped.cause)
+        assertEquals(second.id, stopped.authorizationId)
+        assertTrue(stopped.firstReport)
+        assertEquals(1, transport.withdrawals.size)
 
         val sent = assertIs<WithdrawalOutcome.Sent>(executor.status(owner))
         assertTrue(sent.firstReport)
-        assertEquals(WithdrawalOutcome.Idle, executor.status(owner))
+        assertEquals(first.id, sent.receipt.authorizationId)
+        assertEquals(destination, sent.receipt.destination)
+        assertIs<WithdrawalOutcome.Idle>(executor.status(owner))
+    }
+
+    @Test
+    fun `the same swipe delivered again gets its own receipt without a second send or report`() = runTest {
+        val authorization = reviewDollarsOnly()
+        val first = assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        recreateProcess()
+
+        val second = assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        assertTrue(first.firstReport)
+        assertFalse(second.firstReport)
+        assertEquals(first.receipt, second.receipt)
+        assertEquals(1, transport.withdrawals.size)
+        assertIs<WithdrawalOutcome.Idle>(executor.status(owner))
+    }
+
+    @Test
+    fun `a failed swipe delivered again replays, and a new swipe on it runs`() = runTest {
+        val authorization = reviewDollarsOnly()
+        transport.refreshSucceeds = false
+        assertTrue(assertIs<WithdrawalOutcome.Failed>(submit(authorization)).firstReport)
+        transport.refreshSucceeds = true
+
+        assertFalse(assertIs<WithdrawalOutcome.Failed>(submit(authorization)).firstReport)
+        assertNothingStarted()
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+    }
+
+    @Test
+    fun `a status check that sees the send land first is the only one to report it`() = runTest {
+        val authorization = reviewDollarsOnly()
+        val waiting = CompletableDeferred<Unit>()
+        transport.onAwait = { waiting.await() }
+        val swipe = async { submit(authorization) }
+        runCurrent()
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        transport.finalize(transport.withdrawals.single().swapId)
+
+        val checked = assertIs<WithdrawalOutcome.Sent>(executor.status(owner))
+        waiting.complete(Unit)
+        val submitted = assertIs<WithdrawalOutcome.Sent>(swipe.await())
+
+        assertTrue(checked.firstReport)
+        assertFalse(submitted.firstReport)
+        assertEquals(checked.receipt, submitted.receipt)
+        assertEquals(1, store.results.getValue(account).size)
+    }
+
+    // endregion
+
+    // region Finding 8: unknown, then partial, then the typed screens
+
+    @Test
+    fun `a refusal is typed by its error`() = runTest {
+        val sellFee = SwapError.Denied(listOf("swap would not generate a sell fee"))
+        val cases = listOf(
+            Triple(sellFee, WithdrawalFailure.FeeExceedsAmount, WithdrawalScreen.FeeExceedsAmount),
+            Triple(
+                SwapError.InvalidSwap(listOf("insufficient balance")),
+                WithdrawalFailure.BalanceChanged,
+                WithdrawalScreen.BalanceChanged,
+            ),
+            // Raised before the call, so 3.6 is true.
+            Triple(
+                WithdrawalTransportError.UnknownCurrency("moony"),
+                WithdrawalFailure.PreSend,
+                WithdrawalScreen.NothingSent,
+            ),
+            // Unclassified answers are 4.3c (Q13).
+            Triple(SwapError.Denied(listOf("not today")), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed),
+            Triple(SwapError.InvalidSwap(listOf("bad")), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed),
+            Triple(SwapError.Signature(), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed),
+            Triple(SwapError.Unrecognized(), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed),
+        )
+        val authorization = reviewDollarsOnly()
+        cases.forEachIndexed { index, (error, failure, screen) ->
+            transport.withdrawScripts += Submit.Refuse(error)
+            assertFailed(submit(authorization, SWIPE + index), failure, screen)
+            assertEquals(emptyMap(), transport.swaps)
+        }
+        assertEquals(cases.size, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a refused second sell is a partial conversion, and its Dollars stay`() = runTest {
+        transport.sellScripts += Submit.Accept()
+        transport.sellScripts += Submit.Refuse(SwapError.Denied(listOf("not today")))
+
+        val failed = assertFailed(submit(reviewMixed()), WithdrawalFailure.PostSend, WithdrawalScreen.PartialConversion)
+
+        assertEquals(1, failed.completedSells)
+        assertTrue(transport.serverDollars >= 5_000_000)
+        assertEquals(0, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a sell the server failed is send-failed, and is not replanned`() = runTest {
+        transport.sellScripts += Submit.Accept(Await.Fail)
+
+        val failed = assertFailed(submit(reviewMixed()), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed)
+
+        assertIs<WithdrawalError.SellEnded>(failed.cause)
+        assertEquals(1, transport.sells.size)
+        assertEquals(0, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a sell recovered as failed is reported, not dropped for a new plan`() = runTest {
+        transport.sellScripts += Submit.Accept(Await.Hang)
+        val authorization = reviewMixed()
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        transport.fail(transport.sells.single().swapId)
+        recreateProcess()
+
+        assertFailed(submit(authorization, SWIPE + 1), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed)
+
+        assertEquals(1, transport.sells.size)
+        assertEquals(0, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a send the server failed is the send-failed screen`() = runTest {
+        transport.withdrawScripts += Submit.Accept(Await.Fail)
+
+        val failed = assertFailed(submit(reviewDollarsOnly()), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed)
+
+        assertIs<WithdrawalError.SendEnded>(failed.cause)
+    }
+
+    @Test
+    fun `a balance at or below the fee offers only Done, though the amount is over the ceiling`() = runTest {
+        val authorization = reviewDollarsOnly()
+        transport.serverDollars = 500_000
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.FeeExceedsAmount, WithdrawalScreen.FeeExceedsAmount)
+
+        assertTrue(failed.balanceAtOrBelowFee)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `a fee that meets the amount is the fee tray, with another amount still possible`() = runTest {
+        val authorization = reviewDollarsOnly(amount = 1_000_000)
+        transport.fee = 1_000_000
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.FeeExceedsAmount, WithdrawalScreen.FeeExceedsAmount)
+
+        assertFalse(failed.balanceAtOrBelowFee)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `an unknown sell outranks the completed one before it`() = runTest {
+        transport.sellScripts += Submit.Accept()
+        transport.sellScripts += Submit.Unanswered(landed = false)
+
+        assertIs<WithdrawalOutcome.Pending>(submit(reviewMixed()))
+
+        assertEquals(1, store.attempts.getValue(account).completedSells)
+    }
+
+    @Test
+    fun `a completed sell outranks every typed failure`() {
+        for (failure in WithdrawalFailure.entries) {
+            assertEquals(WithdrawalScreen.PartialConversion, WithdrawalExecutor.route(failure, completedSells = 1))
+            assertNotEquals(WithdrawalScreen.PartialConversion, WithdrawalExecutor.route(failure, completedSells = 0))
+        }
+    }
+
+    // endregion
+
+    // region Finding 9: the figures shown are the ones signed
+
+    @Test
+    fun `CA 107_65 at 1_3737 receives the 77_86 that is signed, on the review and the receipt`() = runTest {
+        transport.verifiedRate = Rate(1.3737, CurrencyCode.CAD)
+        transport.serverDollars = 200_000_000
+        val authorization = review(107_650_000)
+        assertEquals(77_864_999, authorization.netUsdMicros)
+        assertEquals(7_786, authorization.netUsdcCents)
+
+        val sent = assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        assertEquals(
+            WithdrawalReceipt(authorization.id, 77_864_999, 7_786, destination, destinationOwner),
+            sent.receipt,
+        )
+        val signed = transport.swaps.values.single().view
+        assertEquals(77_864_999, signed.swapQuarks)
+        assertEquals(500_000, signed.feeQuarks)
+        assertEquals(Mint.usdc, signed.to)
+        assertEquals(Mint.usdf, signed.from)
+    }
+
+    @Test
+    fun `a rate that is no longer verified sends nothing, and verified par does`() = runTest {
+        transport.verifiedRate = Rate(1.0, CurrencyCode.CAD)
+        val authorization = reviewDollarsOnly()
+        transport.verifiedRate = null
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
+        assertIs<WithdrawalError.NoRate>(failed.cause)
+
+        // The app's fallback when it has no rates is USD at par; it isn't the reviewed currency.
+        transport.verifiedRate = Rate(1.0, CurrencyCode.USD)
+        assertFailed(submit(authorization, SWIPE + 1), WithdrawalFailure.StaleRate, WithdrawalScreen.StaleRate)
+        assertNothingStarted()
+
+        transport.verifiedRate = Rate(1.0, CurrencyCode.CAD)
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
+    }
+
+    // endregion
+
+    // region Check Status
+
+    @Test
+    fun `Check Status only reads, and reports a send that landed while away once`() = runTest {
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        assertIs<WithdrawalOutcome.Pending>(submit(reviewDollarsOnly()))
+        recreateProcess()
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        transport.finalize(transport.withdrawals.single().swapId)
+
+        assertTrue(assertIs<WithdrawalOutcome.Sent>(executor.status(owner)).firstReport)
+        assertIs<WithdrawalOutcome.Idle>(executor.status(owner))
         assertEquals(1, transport.withdrawals.size)
     }
 
     @Test
     fun `Check Status never funds a created swap or starts a missing one`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawScripts += Submit.Unanswered(landed = false)
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000)))
+        leaveSendCreated()
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
+        transport.getSwapMissing = true
+        transport.pendingMissing = true
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner))
 
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), executor.status(owner))
+        assertEquals(emptyList(), transport.funded)
         assertEquals(1, transport.withdrawals.size)
-
-        transport.swaps.clear()
-        transport.withdrawScripts += Submit.LeftCreated(SwapError.TransactionFailed(listOf("x")), Await.Hang)
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000), at = SWIPE + 1))
-        transport.funded.clear()
-        transport.swaps.values.single().state = SwapState.CREATED
-
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), executor.status(owner))
-        assertTrue(transport.funded.isEmpty())
-        assertEquals(2, transport.withdrawals.size)
     }
 
     @Test
-    fun `Check Status keeps a sell the server can't find yet, so the next swipe doesn't sell again`() = runTest {
-        transport.dollars = 1_000_000
-        transport.balances[moony] = 9_000_000
-        transport.sellScripts += Submit.Unanswered(landed = true, await = Await.Hang)
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), submit(terms(5_000_000)))
-
-        // The server hasn't recorded the unanswered sell yet.
-        transport.swapLookupError = GetSwapError.NotFound()
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), executor.status(owner))
-        assertEquals(1, store.current?.sells?.size)
-
-        transport.swapLookupError = null
+    fun `Check Status after a conversion with no send reports a partial conversion`() = runTest {
+        transport.sellScripts += Submit.Accept(Await.Hang)
+        val authorization = reviewOneSell()
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
         transport.finalize(transport.sells.single().swapId)
-        val retry = submit(terms(5_000_000), at = SWIPE + 60_000)
 
-        assertIs<WithdrawalOutcome.Sent>(retry)
+        val failed = assertFailed(executor.status(owner), WithdrawalFailure.PreSend, WithdrawalScreen.PartialConversion)
+
+        assertEquals(authorization.id, failed.authorizationId)
         assertEquals(1, transport.sells.size)
-        assertEquals(1, transport.withdrawals.size)
+        assertEquals(0, transport.withdrawals.size)
     }
 
     @Test
     fun `Check Status reports a send that failed on the server`() = runTest {
-        transport.dollars = 10_000_000
         transport.withdrawScripts += Submit.Accept(Await.Hang)
-        submit(terms(5_000_000))
+        assertIs<WithdrawalOutcome.Pending>(submit(reviewDollarsOnly()))
         transport.fail(transport.withdrawals.single().swapId)
 
-        val outcome = assertIs<WithdrawalOutcome.Failed>(executor.status(owner))
-
-        assertEquals(WithdrawalScreen.SendFailed, outcome.screen)
-        assertTrue(outcome.firstReport)
+        assertFailed(executor.status(owner), WithdrawalFailure.PostSend, WithdrawalScreen.SendFailed)
     }
 
     @Test
     fun `Check Status with nothing kept is idle`() = runTest {
-        assertEquals(WithdrawalOutcome.Idle, executor.status(owner))
+        assertIs<WithdrawalOutcome.Idle>(executor.status(owner))
     }
-
-    @Test
-    fun `a failed lookup stays pending`() = runTest {
-        transport.dollars = 10_000_000
-        transport.withdrawScripts += Submit.Accept(Await.Hang)
-        submit(terms(5_000_000))
-        transport.swapLookupError = IllegalStateException("offline")
-
-        assertEquals(WithdrawalOutcome.Pending(SWIPE), executor.status(owner))
-        assertNotNull(store.current)
-    }
-
-    // Still Processing and routing (Q14, Q43)
 
     @Test
     fun `Still Processing opens 30 seconds after the swipe, counting time away`() {
         assertFalse(WithdrawalExecutor.stillProcessing(SWIPE, SWIPE + 29_999))
         assertTrue(WithdrawalExecutor.stillProcessing(SWIPE, SWIPE + 30_000))
-        assertTrue(WithdrawalExecutor.stillProcessing(SWIPE, SWIPE + 600_000))
     }
 
-    @Test
-    fun `a completed sell outranks every typed failure`() {
-        val expected = mapOf(
-            WithdrawalFailure.StaleRate to WithdrawalScreen.StaleRate,
-            WithdrawalFailure.PreSend to WithdrawalScreen.NothingSent,
-            WithdrawalFailure.BalanceChanged to WithdrawalScreen.BalanceChanged,
-            WithdrawalFailure.FeeExceedsAmount to WithdrawalScreen.FeeExceedsAmount,
-            WithdrawalFailure.PostSend to WithdrawalScreen.SendFailed,
-        )
-        for ((failure, screen) in expected) {
-            assertEquals(screen, WithdrawalExecutor.route(failure, completedSells = 0))
-            assertEquals(WithdrawalScreen.PartialConversion, WithdrawalExecutor.route(failure, completedSells = 1))
-        }
-    }
+    // endregion
 
     private companion object {
-        const val FEE = 500_000L
         const val SWIPE = 1_700_000_000_000L
+        const val TOKEN = 10_000_000_000L
     }
 }

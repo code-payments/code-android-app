@@ -1,18 +1,30 @@
 package com.flipcash.shared.payments.withdrawal
 
+import com.flipcash.app.currency.PreferredCurrencyController
 import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.fiatMicrosFromUsd
+import com.flipcash.app.userflags.FieldOverride
+import com.flipcash.app.userflags.ResolvedFlag
+import com.flipcash.app.userflags.ResolvedUserFlags
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.getcode.opencode.exchange.Exchange
 import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class WithdrawalUsdcTest {
 
@@ -89,38 +101,102 @@ class WithdrawalUsdcTest {
         assertEquals(213_790_000L, WithdrawalUsdc.microsOf(21_379L))
     }
 
-    private fun funding(): WithdrawalFunding {
+    /** Funding whose exchange holds [verified] and nothing else. */
+    private fun funding(
+        vararg verified: Rate,
+        exchange: Exchange = mockk(),
+        flags: UserFlagsCoordinator = mockk(),
+        chosen: PreferredCurrencyController = mockk(),
+    ): WithdrawalFunding {
         val tokens = mockk<TokenCoordinator>()
         every { tokens.cachedTokens() } returns emptyList()
-        return WithdrawalFunding(tokens, mockk<Exchange>(), mockk<UserFlagsCoordinator>())
+        every { tokens.tokenBalances } returns MutableStateFlow(emptyList())
+        every { exchange.rateFor(any()) } answers {
+            val currency = firstArg<CurrencyCode>()
+            verified.firstOrNull { it.currency == currency }
+        }
+        return WithdrawalFunding(tokens, exchange, flags, chosen)
     }
 
     @Test
     fun `funding inputs carry the exact rate instead of discarding it`() {
-        val inputs = assertNotNull(funding().inputs(Rate(1.4, CurrencyCode.CAD), 500_000L))
+        val cad = Rate(1.4, CurrencyCode.CAD)
+        val inputs = assertNotNull(funding(cad).inputs(cad, 500_000L))
         assertEquals(CurrencyCode.CAD, inputs.currency)
         assertEquals(rate("1.4").numerator, inputs.usdRate.numerator)
         assertEquals(rate("1.4").denominator, inputs.usdRate.denominator)
         // The flat fee is CA$0.70 at 1.40: 0.50 USD -> 700_000 micros.
         assertEquals(700_000L, inputs.flatFeeMicros)
+        assertEquals(500_000L, inputs.flatFeeUsdMicros)
         assertEquals(21_379L, inputs.usdcCents(299_300_000L))
     }
 
     @Test
     fun `USD funding is the identity rate`() {
-        val inputs = assertNotNull(funding().inputs(Rate(1.0, CurrencyCode.USD), 250_000L))
+        val inputs = assertNotNull(funding(Rate.oneToOne).inputs(Rate.oneToOne, 250_000L))
         assertEquals(250_000L, inputs.flatFeeMicros)
         assertEquals(975L, inputs.usdcCents(9_750_000L))
     }
 
     @Test
-    fun `a non-USD currency at a placeholder 1_0 rate is unavailable, never silently dollars`() {
-        assertNull(funding().inputs(Rate(1.0, CurrencyCode.CAD), 500_000L))
+    fun `a placeholder 1_0 rate is unavailable, and a verified par rate isn't`() {
+        val par = Rate(1.0, CurrencyCode.CAD)
+
+        assertNull(funding().inputs(par, 500_000L))
+        assertNull(funding(Rate(1.4, CurrencyCode.CAD)).inputs(par, 500_000L))
+
+        val inputs = assertNotNull(funding(par).inputs(par, 500_000L))
+        assertEquals(500_000L, inputs.flatFeeMicros)
+        assertEquals(CurrencyCode.CAD, inputs.currency)
     }
 
     @Test
-    fun `an unusable rate is unavailable`() {
-        assertNull(funding().inputs(Rate(0.0, CurrencyCode.CAD), 500_000L))
-        assertNull(funding().inputs(Rate(Double.NaN, CurrencyCode.CAD), 500_000L))
+    fun `an unusable rate is unavailable even when the exchange holds it`() {
+        for (fx in listOf(0.0, Double.NaN)) {
+            val bad = Rate(fx, CurrencyCode.CAD)
+            assertNull(funding(bad).inputs(bad, 500_000L))
+        }
+    }
+
+    @Test
+    fun `the USD the exchange falls back to is not funding for someone who chose CAD`() = runTest {
+        val cad = Rate(1.4, CurrencyCode.CAD)
+        val preferred = MutableStateFlow(Rate.oneToOne)
+        val exchange = mockk<Exchange> {
+            every { observePreferredRate() } returns preferred
+            every { observeRates() } returns MutableStateFlow(emptyMap())
+        }
+        val flags = mockk<UserFlagsCoordinator> {
+            every { resolvedFlags } returns MutableStateFlow(
+                mockk<ResolvedUserFlags> {
+                    every { withdrawalFeeAmount } returns
+                        ResolvedFlag(Fiat(500_000L, CurrencyCode.USD), FieldOverride.None)
+                },
+            )
+        }
+        val chosen = mockk<PreferredCurrencyController> {
+            every { observePreferredCurrency() } returns flowOf("CAD")
+        }
+        val seen = mutableListOf<WithdrawalFundingInputs?>()
+        val collecting = launch { funding(Rate.oneToOne, cad, exchange = exchange, flags = flags, chosen = chosen).observe().toList(seen) }
+        runCurrent()
+        assertTrue(seen.isNotEmpty())
+        assertTrue(seen.all { it == null })
+
+        preferred.value = cad
+        runCurrent()
+
+        assertEquals(CurrencyCode.CAD, seen.last()?.currency)
+        collecting.cancel()
+    }
+
+    @Test
+    fun `the USDC shown is the gross that is signed less the USD fee`() {
+        val cad = Rate(1.3737, CurrencyCode.CAD)
+        val inputs = assertNotNull(funding(cad).inputs(cad, 500_000L))
+
+        assertEquals(78_364_999L, inputs.signedGrossUsdMicros(107_650_000L))
+        assertEquals(77_864_999L, inputs.signedNetUsdMicros(107_650_000L))
+        assertEquals(7_786L, inputs.signedNetCents(107_650_000L))
     }
 }

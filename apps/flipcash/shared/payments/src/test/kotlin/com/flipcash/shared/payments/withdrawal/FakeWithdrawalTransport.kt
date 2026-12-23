@@ -1,171 +1,272 @@
 package com.flipcash.shared.payments.withdrawal
 
+import com.flipcash.app.tokens.Rational
+import com.flipcash.app.tokens.fiatMicrosFromUsd
+import com.flipcash.libs.currency.math.CurveTestInitializer
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.core.errors.ComputeVerifiedFiatError
 import com.getcode.opencode.model.core.errors.GetSwapError
 import com.getcode.opencode.model.core.errors.SwapError
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.HolderMetrics
+import com.getcode.opencode.model.financial.LaunchpadMetadata
 import com.getcode.opencode.model.financial.LocalFiat
+import com.getcode.opencode.model.financial.MintMetadata
 import com.getcode.opencode.model.financial.Rate
+import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.model.financial.VmMetadata
+import com.getcode.opencode.model.financial.usdc
+import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
-import kotlinx.coroutines.CompletableDeferred
-import java.util.concurrent.TimeoutException
-import kotlin.math.roundToLong
+
+private val curves by lazy { CurveTestInitializer.initialize() }
+
+private val key = PublicKey.fromBase58("11111111111111111111111111111111")
+
+/** 5,000,050 tokens. */
+internal const val SUPPLY = 50_000_500_000_000_000L
+
+internal const val DECIMALS = 10
+
+internal fun launchpadToken(mint: Mint, supply: Long = SUPPLY, feeBps: Int = 0): Token = MintMetadata(
+    address = mint,
+    decimals = DECIMALS,
+    name = "TestCoin",
+    symbol = "TEST",
+    createdAt = null,
+    description = "",
+    imageUrl = "",
+    vmMetadata = VmMetadata(vm = key, authority = key, lockDurationInDays = 21),
+    launchpadMetadata = LaunchpadMetadata(
+        currencyConfig = key,
+        liquidityPool = key,
+        seed = key,
+        authority = key,
+        mintVault = key,
+        coreMintVault = key,
+        currentCirculatingSupplyQuarks = supply,
+        sellFeeBps = feeBps,
+        price = Fiat(fiat = 0.01),
+        marketCap = Fiat(fiat = 10000.0),
+    ),
+    billCustomizations = null,
+    socialLinks = emptyList(),
+    holderMetrics = HolderMetrics.None,
+)
 
 /**
- * A server and wallet in memory. Balances are USD micros by mint; the display rate converts them.
- * Each submit takes the next [Submit] script for its kind (default [Submit.Accept]), and each swap it
- * creates settles by its [Await] when the executor waits on it.
+ * A server and a wallet in memory. The server holds token quarks and Dollars; the wallet shows what it
+ * last read, so its Dollars can trail a sale. Sells price on the real curve: a token is worth nothing
+ * like its quark count, which is what the first version of this fake hid.
  */
-class FakeWithdrawalTransport : WithdrawalTransport {
+class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
+    /** How a started swap ends when it is waited on. */
     enum class Await { Finalize, Fail, Hang }
 
+    /** How the server answers one start. */
     sealed interface Submit {
-        /** The server takes the swap, funded, and answers. */
         data class Accept(val await: Await = Await.Finalize) : Submit
 
-        /** No answer reaches the client. [landed] says whether the server took the swap. */
+        /** The start timed out; [landed] says whether the server has it. */
         data class Unanswered(val landed: Boolean, val await: Await = Await.Finalize) : Submit
 
-        /** The server refuses before starting the swap. */
         data class Refuse(val error: Throwable) : Submit
 
-        /** The server started the swap but its funding failed, leaving it CREATED. */
+        /** StartSwap succeeded and its funding didn't. */
         data class LeftCreated(val error: Throwable, val await: Await = Await.Finalize) : Submit
     }
 
-    data class FakeSwap(
-        val id: SwapId,
-        var state: SwapState,
+    class FakeSwap(var view: SwapView, val netUsdMicros: Long, var await: Await)
+
+    class Pool(val mint: Mint, var supply: Long, var feeBps: Int) {
+        val token: Token get() = launchpadToken(mint, supply, feeBps)
+        val market: SellMarket get() = SellMarket(supply, DECIMALS, feeBps)
+    }
+
+    data class Sold(
+        val account: String,
         val from: Mint,
-        val usdMicros: Long,
-        val withdrawalTo: PublicKey?,
-        var await: Await,
+        val quarks: Long,
+        val swapId: SwapId,
+        val fundingIntentId: List<Byte>,
     )
 
-    var rate: Rate? = Rate(1.0, CurrencyCode.USD)
-    var refreshSucceeds = true
-
-    /** USD micros held, by mint. */
-    val balances = linkedMapOf<Mint, Long>()
-
-    /** Sell fee by mint, for the planner; 0 keeps the arithmetic exact. */
-    val sellFeeBps = mutableMapOf<Mint, Int>()
-
-    /** Converted Dollars that show only after this many more balance reloads. */
-    var dollarsLagRefreshes = 0
-    private var pendingDollars = 0L
-
-    val sellScripts = ArrayDeque<Submit>()
-    val withdrawScripts = ArrayDeque<Submit>()
-
-    /** Fails the next pricing of a sell from this mint. */
-    val priceSellErrors = mutableMapOf<Mint, Throwable>()
-
-    /** Prices a sell from this mint at this native amount, ignoring the leg. */
-    val priceSellOverrides = mutableMapOf<Mint, Long>()
-    var priceWithdrawalError: Throwable? = null
-    var swapLookupError: Throwable? = null
-    var pendingLookupError: Throwable? = null
-
-    val swaps = linkedMapOf<SwapId, FakeSwap>()
-
-    /** Swaps on the server this client never recorded. */
-    val foreignPending = mutableListOf<SwapView>()
-
-    /** What happened, in order: price, sell, final, fail, refresh, withdraw, fund. */
-    val events = mutableListOf<String>()
-
-    /** Holds [withdraw] until completed, to overlap a second swipe with the first. */
-    var withdrawGate: CompletableDeferred<Unit>? = null
-
-    /**
-     * Holds [sell]'s answer after the server has the swap. Awaited inside runCatching, as the
-     * controllers wrap their calls, so a cancelled swipe sees a failed Result, not a throw.
-     */
-    var sellGate: CompletableDeferred<Unit>? = null
-
-    val sells = mutableListOf<SellCall>()
-    val withdrawals = mutableListOf<WithdrawCall>()
-    val funded = mutableListOf<SwapId>()
-    var priceSellCalls = 0
-
-    data class SellCall(val from: Mint, val usdMicros: Long, val nativeMicros: Long, val swapId: SwapId, val fundingIntentId: List<Byte>)
-    data class WithdrawCall(
-        val usdMicros: Long,
-        val nativeMicros: Long,
-        val currency: CurrencyCode,
+    data class Withdrawn(
+        val account: String,
+        val grossUsdMicros: Long,
         val feeUsdMicros: Long,
+        val destination: PublicKey,
         val destinationOwner: PublicKey,
         val swapId: SwapId,
         val fundingIntentId: List<Byte>,
     )
 
-    var dollars: Long
-        get() = balances[Mint.usdf] ?: 0L
-        set(value) {
-            balances[Mint.usdf] = value
-        }
+    var verifiedRate: Rate? = Rate(1.0, CurrencyCode.USD)
+    var fee = 500_000L
+    var refreshSucceeds = true
 
-    override fun rate(currency: CurrencyCode): Rate? = rate?.takeIf { it.currency == currency }
+    val pools = linkedMapOf<Mint, Pool>()
+    val serverTokens = linkedMapOf<Mint, Long>()
+    var serverDollars = 0L
+    private val walletTokens = linkedMapOf<Mint, Long>()
+    private var walletDollars = 0L
+
+    /** How many reads after a sale settles still show the Dollars from before it. */
+    var lagAfterSale = 0
+    var lag = 0
+
+    /** What a sale pays above or below its quote. */
+    var proceedsDelta = 0L
+
+    val sellScripts = ArrayDeque<Submit>()
+    val withdrawScripts = ArrayDeque<Submit>()
+    val priceSellErrors = mutableMapOf<Mint, Throwable>()
+    var priceWithdrawalError: Throwable? = null
+    var fundError: Throwable? = null
+
+    /** The replica behind each lookup hasn't seen the swap yet. */
+    var getSwapMissing = false
+    var pendingMissing = false
+    var swapLookupError: Throwable? = null
+    var pendingLookupError: Throwable? = null
+    val foreignPending = mutableListOf<SwapView>()
+
+    val swaps = linkedMapOf<SwapId, FakeSwap>()
+    val sells = mutableListOf<Sold>()
+    val withdrawals = mutableListOf<Withdrawn>()
+    val funded = mutableListOf<List<Byte>>()
+    val events = mutableListOf<String>()
+    private val started = mutableSetOf<SwapId>()
+
+    var onSell: suspend () -> Unit = {}
+    var onWithdraw: suspend () -> Unit = {}
+    var onRefresh: suspend () -> Unit = {}
+    var onPriceSell: suspend () -> Unit = {}
+    var onAwait: suspend () -> Unit = {}
+
+    init {
+        curves
+    }
+
+    /** Gives the server the fewest quarks of [mint] worth at least [usdMicros] before the sell fee. */
+    fun hold(mint: Mint, usdMicros: Long, feeBps: Int = 0, supply: Long = SUPPLY): Long {
+        val token = launchpadToken(mint, supply, feeBps)
+        var low = 1L
+        var high = supply
+        while (low < high) {
+            val mid = low + (high - low) / 2
+            if (Fiat.tokenBalance(mid, token, supply).quarks >= usdMicros) high = mid else low = mid + 1
+        }
+        pools[mint] = Pool(mint, supply, feeBps)
+        serverTokens[mint] = low
+        return low
+    }
+
+    /** Shows the wallet everything the server holds. */
+    fun syncWallet() {
+        walletTokens.clear()
+        walletTokens.putAll(serverTokens)
+        walletDollars = serverDollars
+    }
+
+    override fun activeAccount(): String? = account
+
+    override fun rate(currency: CurrencyCode): Rate? = verifiedRate?.takeIf { it.currency == currency }
+
+    override fun feeUsdMicros(): Long = fee
 
     override suspend fun refreshBalances(): Boolean {
+        onRefresh()
         events += "refresh"
         if (!refreshSucceeds) return false
-        if (dollarsLagRefreshes > 0) {
-            dollarsLagRefreshes--
-        } else if (pendingDollars > 0) {
-            dollars += pendingDollars
-            pendingDollars = 0
+        walletTokens.clear()
+        walletTokens.putAll(serverTokens)
+        if (lag > 0) {
+            if (lag != Int.MAX_VALUE) lag--
+        } else {
+            walletDollars = serverDollars
         }
         return true
     }
 
-    override fun inputs(rate: Rate, flatFeeUsdMicros: Long): WithdrawalFundingInputs? = WithdrawalFundingInputs(
-        currency = rate.currency,
-        minorDigits = 2,
-        flatFeeMicros = local(flatFeeUsdMicros, rate),
-        balances = balances.filterValues { it > 0 }.map { (mint, usd) ->
-            WithdrawalBalance(mint.base58(), local(usd, rate), if (mint == Mint.usdf) null else sellFeeBps[mint] ?: 0)
-        },
-    )
-
-    override fun dollarsUsdMicros(): Long = dollars
-
-    override suspend fun priceSell(leg: WithdrawalLeg, rate: Rate): Result<VerifiedFiat> {
-        priceSellCalls++
-        events += "price"
-        val mint = Mint(leg.source)
-        priceSellErrors.remove(mint)?.let { return Result.failure(it) }
-        val native = priceSellOverrides[mint] ?: if (leg.partial) leg.soldMicros else null
-        if (native == null) {
-            // A whole balance is priced from its held quarks, as the production adapter does.
-            val held = balances[mint] ?: 0L
-            return Result.success(VerifiedFiat(localFiat(held, local(held, rate), rate, mint)))
+    override fun inputs(rate: Rate, flatFeeUsdMicros: Long): WithdrawalFundingInputs? {
+        if (rate != verifiedRate) return null
+        val usdRate = Rational.fromRate(rate.fx) ?: return null
+        val balances = buildList {
+            if (walletDollars > 0) {
+                add(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, fiatMicrosFromUsd(walletDollars, usdRate)!!, null))
+            }
+            for ((mint, quarks) in walletTokens) {
+                val pool = pools.getValue(mint)
+                val usd = if (quarks > 0) Fiat.tokenBalance(quarks, pool.token, pool.supply).quarks else 0L
+                if (usd > 0) add(WithdrawalBalance(mint.base58(), fiatMicrosFromUsd(usd, usdRate)!!, pool.feeBps))
+            }
         }
-        return Result.success(VerifiedFiat(localFiat(usd(native, rate), native, rate, mint)))
+        return WithdrawalFundingInputs(
+            currency = rate.currency,
+            minorDigits = 2,
+            flatFeeMicros = fiatMicrosFromUsd(flatFeeUsdMicros, usdRate)!!,
+            balances = balances,
+            usdRate = usdRate,
+            flatFeeUsdMicros = flatFeeUsdMicros,
+        )
     }
 
-    override suspend fun sell(owner: AccountCluster, from: Mint, amount: VerifiedFiat, swapId: SwapId, fundingIntentId: List<Byte>): Result<Unit> {
-        val usd = amount.localFiat.underlyingTokenAmount.quarks
+    override fun dollarsUsdMicros(): Long = walletDollars
+
+    override suspend fun heldQuarks(mint: Mint): Long? = walletTokens[mint]
+
+    override suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> {
+        events += "price"
+        onPriceSell()
+        priceSellErrors[from]?.let { return Result.failure(it) }
+        val pool = pools.getValue(from)
+        val native = Fiat.tokenBalance(quarks, pool.token, pool.supply).convertingTo(rate)
+        if (!native.hasDisplayableValue) return Result.failure(ComputeVerifiedFiatError.AmountBelowMinimum())
+        val net = WithdrawalSellSizing.netUsdMicros(quarks, pool.market)
+            ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
+        val amount = LocalFiat(
+            underlyingTokenAmount = Fiat(quarks, CurrencyCode.USD),
+            nativeAmount = native,
+            mint = from,
+            rate = rate,
+        )
+        return Result.success(PricedSell(VerifiedFiat(amount), quarks, native.quarks, net, pool.market))
+    }
+
+    override suspend fun sell(
+        owner: AccountCluster,
+        from: Mint,
+        amount: VerifiedFiat,
+        swapId: SwapId,
+        fundingIntentId: List<Byte>,
+    ): Result<Unit> {
+        val quarks = amount.localFiat.underlyingTokenAmount.quarks
         events += "sell"
-        sells += SellCall(from, usd, amount.localFiat.nativeAmount.quarks, swapId, fundingIntentId)
-        val result = submit(sellScripts, swapId, from, usd, null)
-        sellGate?.let { gate -> runCatching { gate.await() }.onFailure { return Result.failure(it) } }
-        return result
+        check(started.add(swapId)) { "swap started twice" }
+        check(quarks <= (serverTokens[from] ?: 0L)) { "oversold" }
+        sells += Sold(owner.withdrawalAccount, from, quarks, swapId, fundingIntentId)
+        onSell()
+        val net = WithdrawalSellSizing.netUsdMicros(quarks, pools.getValue(from).market)!!
+        val view = SwapView(swapId, SwapState.FUNDED, null, from, Mint.usdf, fundingIntentId, quarks, 0)
+        return answer(sellScripts.removeFirstOrNull() ?: Submit.Accept(), view, net)
     }
 
-    override suspend fun priceWithdrawal(amountMicros: Long, rate: Rate, flatFeeUsdMicros: Long): Result<PricedWithdrawal> {
+    override suspend fun priceWithdrawal(
+        grossUsdMicros: Long,
+        feeUsdMicros: Long,
+        rate: Rate,
+    ): Result<PricedWithdrawal> {
         priceWithdrawalError?.let { return Result.failure(it) }
-        val amount = VerifiedFiat(localFiat(usd(amountMicros, rate), amountMicros, rate, Mint.usdf))
-        val fee = LocalFiat.fromUsd(Fiat(flatFeeUsdMicros, CurrencyCode.USD), rate, Mint.usdf)
-        return Result.success(PricedWithdrawal(amount, fee))
+        fun dollars(micros: Long) = LocalFiat.fromUsd(Fiat(micros, CurrencyCode.USD), rate, Mint.usdf)
+        return Result.success(PricedWithdrawal(VerifiedFiat(dollars(grossUsdMicros)), dollars(feeUsdMicros)))
     }
 
     override suspend fun withdraw(
@@ -176,137 +277,160 @@ class FakeWithdrawalTransport : WithdrawalTransport {
         swapId: SwapId,
         fundingIntentId: List<Byte>,
     ): Result<Unit> {
-        withdrawGate?.await()
+        val gross = priced.amount.localFiat.underlyingTokenAmount.quarks
+        val fee = priced.fee.underlyingTokenAmount.quarks
         events += "withdraw"
-        withdrawals += WithdrawCall(
-            usdMicros = priced.usdMicros,
-            nativeMicros = priced.amount.localFiat.nativeAmount.quarks,
-            currency = priced.amount.localFiat.nativeAmount.currencyCode,
-            feeUsdMicros = priced.fee.underlyingTokenAmount.quarks,
-            destinationOwner = destinationOwner,
-            swapId = swapId,
-            fundingIntentId = fundingIntentId,
+        check(started.add(swapId)) { "swap started twice" }
+        check(gross <= serverDollars) { "sent more Dollars than held" }
+        withdrawals += Withdrawn(
+            owner.withdrawalAccount, gross, fee, destination, destinationOwner, swapId, fundingIntentId,
         )
-        return submit(withdrawScripts, swapId, Mint.usdf, priced.usdMicros, destinationOwner)
+        onWithdraw()
+        val view = SwapView(
+            swapId, SwapState.FUNDED, destinationOwner, Mint.usdf, Mint.usdc, fundingIntentId, gross - fee, fee,
+        )
+        return answer(withdrawScripts.removeFirstOrNull() ?: Submit.Accept(), view, gross)
     }
 
-    private fun submit(scripts: ArrayDeque<Submit>, swapId: SwapId, from: Mint, usd: Long, to: PublicKey?): Result<Unit> {
-        // A swap the server already holds under this id is not started twice.
-        if (swaps.containsKey(swapId)) return Result.success(Unit)
-        return when (val script = scripts.removeFirstOrNull() ?: Submit.Accept()) {
-            is Submit.Accept -> {
-                swaps[swapId] = FakeSwap(swapId, SwapState.FUNDED, from, usd, to, script.await)
-                Result.success(Unit)
-            }
-            is Submit.Unanswered -> {
-                if (script.landed) swaps[swapId] = FakeSwap(swapId, SwapState.FUNDED, from, usd, to, script.await)
-                Result.failure(TimeoutException("no answer"))
-            }
-            is Submit.Refuse -> Result.failure(script.error)
-            is Submit.LeftCreated -> {
-                swaps[swapId] = FakeSwap(swapId, SwapState.CREATED, from, usd, to, script.await)
-                Result.failure(script.error)
-            }
+    private fun answer(script: Submit, view: SwapView, net: Long): Result<Unit> = when (script) {
+        is Submit.Accept -> {
+            swaps[view.id] = FakeSwap(view, net, script.await)
+            Result.success(Unit)
+        }
+
+        is Submit.Unanswered -> {
+            if (script.landed) swaps[view.id] = FakeSwap(view, net, script.await)
+            Result.failure(SwapError.Timeout())
+        }
+
+        is Submit.Refuse -> Result.failure(script.error)
+
+        is Submit.LeftCreated -> {
+            swaps[view.id] = FakeSwap(view.copy(state = SwapState.CREATED), net, script.await)
+            Result.failure(script.error)
         }
     }
 
     override suspend fun swap(owner: AccountCluster, swapId: SwapId): Result<SwapView> {
+        events += "swap"
         swapLookupError?.let { return Result.failure(it) }
-        val swap = swaps[swapId] ?: return Result.failure(GetSwapError.NotFound())
-        return Result.success(swap.view())
+        val found = swaps[swapId]?.view?.takeUnless { getSwapMissing }
+        return found?.let { Result.success(it) } ?: Result.failure(GetSwapError.NotFound())
     }
 
     override suspend fun pendingSwaps(owner: AccountCluster): Result<List<SwapView>> {
+        events += "pending"
         pendingLookupError?.let { return Result.failure(it) }
-        val ours = swaps.values.filter { it.state !in ENDED }.map { it.view() }
-        return Result.success(ours + foreignPending)
+        val own = if (pendingMissing) emptyList() else swaps.values.map { it.view }.filter { it.state !in TERMINAL }
+        return Result.success(own + foreignPending)
     }
 
-    override suspend fun fundCreated(owner: AccountCluster, swapId: SwapId, from: Mint, rate: Rate): Result<Boolean> {
-        val swap = swaps[swapId] ?: return Result.success(false)
-        if (swap.state != SwapState.CREATED) return Result.success(false)
-        funded += swapId
+    override suspend fun fund(
+        owner: AccountCluster,
+        from: Mint,
+        amount: VerifiedFiat,
+        fundingIntentId: List<Byte>,
+    ): Result<Unit> {
         events += "fund"
-        swap.state = SwapState.FUNDED
-        return Result.success(true)
+        fundError?.let { return Result.failure(it) }
+        val swap = swaps.values.single { it.view.fundingIntentId == fundingIntentId }
+        check(swap.view.state == SwapState.CREATED) { "funded a ${swap.view.state} swap" }
+        swap.view = swap.view.copy(state = SwapState.FUNDED)
+        funded += fundingIntentId
+        return Result.success(Unit)
     }
 
     override suspend fun awaitFinalized(owner: AccountCluster, swapId: SwapId): Result<SwapView> {
+        events += "await"
+        onAwait()
         val swap = swaps[swapId] ?: return Result.failure(SwapError.Timeout())
-        if (swap.state == SwapState.CREATED) return Result.failure(SwapError.Timeout())
-        when (swap.state) {
-            SwapState.FINALIZED -> return Result.success(swap.view())
-            SwapState.FAILED, SwapState.CANCELLED -> return Result.failure(SwapError.Terminal(swap.state))
+        when (swap.view.state) {
+            SwapState.FAILED, SwapState.CANCELLED -> return Result.failure(SwapError.Terminal(swap.view.state))
+            SwapState.FINALIZED -> return Result.success(swap.view)
+            SwapState.CREATED -> return Result.failure(SwapError.Timeout())
             else -> Unit
         }
         return when (swap.await) {
-            Await.Finalize -> {
-                settle(swap)
-                Result.success(swap.view())
-            }
+            Await.Hang -> Result.failure(SwapError.Timeout())
             Await.Fail -> {
-                events += "fail"
-                swap.state = SwapState.FAILED
+                fail(swapId)
                 Result.failure(SwapError.Terminal(SwapState.FAILED))
             }
-            Await.Hang -> Result.failure(SwapError.Timeout())
+
+            Await.Finalize -> {
+                finalize(swapId)
+                Result.success(swap.view)
+            }
         }
     }
 
-    /** Finalises [swapId] on the server, as if it landed while the app was away. */
-    fun finalize(swapId: SwapId) = settle(swaps.getValue(swapId))
-
-    fun fail(swapId: SwapId) {
-        swaps.getValue(swapId).state = SwapState.FAILED
-    }
-
-    private fun settle(swap: FakeSwap) {
-        if (swap.state == SwapState.FINALIZED) return
-        events += "final"
-        swap.state = SwapState.FINALIZED
-        if (swap.withdrawalTo != null) {
-            dollars -= swap.usdMicros
+    /** Settles [id] on the server. */
+    fun finalize(id: SwapId) {
+        val swap = swaps.getValue(id)
+        if (swap.view.state == SwapState.FINALIZED) return
+        val from = swap.view.from!!
+        if (from == Mint.usdf) {
+            serverDollars -= swap.view.swapQuarks + swap.view.feeQuarks
         } else {
-            balances[swap.from] = (balances[swap.from] ?: 0L) - swap.usdMicros
-            if (dollarsLagRefreshes > 0) pendingDollars += swap.usdMicros else dollars += swap.usdMicros
+            serverTokens[from] = serverTokens.getValue(from) - swap.view.swapQuarks
+            serverDollars += swap.netUsdMicros + proceedsDelta
+            lag = lagAfterSale
         }
+        swap.view = swap.view.copy(state = SwapState.FINALIZED)
     }
 
-    private fun FakeSwap.view() = SwapView(id, state, withdrawalTo)
+    fun fail(id: SwapId) {
+        val swap = swaps.getValue(id)
+        swap.view = swap.view.copy(state = SwapState.FAILED)
+    }
 
-    companion object {
-        private val ENDED = setOf(SwapState.FINALIZED, SwapState.FAILED, SwapState.CANCELLED)
-
-        fun local(usdMicros: Long, rate: Rate): Long = (usdMicros * rate.fx).roundToLong()
-
-        fun usd(localMicros: Long, rate: Rate): Long = (localMicros / rate.fx).roundToLong()
-
-        fun localFiat(usd: Long, native: Long, rate: Rate, mint: Mint) = LocalFiat(
-            underlyingTokenAmount = Fiat(usd, CurrencyCode.USD),
-            nativeAmount = Fiat(native, rate.currency),
-            rate = rate,
-            mint = mint,
-        )
+    private companion object {
+        val TERMINAL = setOf(SwapState.FINALIZED, SwapState.FAILED, SwapState.CANCELLED)
     }
 }
 
+/** The store's contract without a file. */
 class InMemoryWithdrawalStore : WithdrawalStore {
-    var current: WithdrawalAttempt? = null
-    var putSucceeds = true
-    val history = mutableListOf<WithdrawalAttempt>()
+    val attempts = mutableMapOf<String, WithdrawalAttempt>()
+    val results = mutableMapOf<String, List<WithdrawalResult>>()
+    var unreadable: Throwable? = null
+    var failWrites = false
+    var onReplace: suspend (WithdrawalAttempt) -> Unit = {}
 
-    override suspend fun attempt(): WithdrawalAttempt? = current
+    override suspend fun read(account: String): StoredWithdrawal =
+        unreadable?.let { StoredWithdrawal.Unreadable(it) }
+            ?: StoredWithdrawal.Available(attempts[account], results[account].orEmpty())
 
-    override suspend fun put(attempt: WithdrawalAttempt): Boolean {
-        if (!putSucceeds) return false
-        current = attempt
-        history += attempt
+    override suspend fun replace(
+        account: String,
+        expected: WithdrawalAttempt?,
+        next: WithdrawalAttempt,
+    ): Boolean {
+        onReplace(next)
+        if (failWrites || unreadable != null || next.authorization.account != account) return false
+        if (attempts[account] != expected) return false
+        attempts[account] = next
         return true
     }
 
-    override suspend fun finish(startedAtMillis: Long): Boolean {
-        if (current?.startedAtMillis != startedAtMillis) return false
-        current = null
+    override suspend fun finish(
+        account: String,
+        expected: WithdrawalAttempt?,
+        result: WithdrawalResult,
+    ): Boolean {
+        if (failWrites || unreadable != null || result.authorization.account != account) return false
+        if (attempts[account] != expected) return false
+        attempts -= account
+        results[account] = results[account].orEmpty()
+            .filterNot { it.authorization.id == result.authorization.id } + result
+        return true
+    }
+
+    override suspend fun markReported(account: String, authorizationId: String): Boolean {
+        if (failWrites || unreadable != null) return false
+        val kept = results[account].orEmpty()
+        if (kept.none { it.authorization.id == authorizationId && !it.reported }) return false
+        results[account] = kept.map { if (it.authorization.id == authorizationId) it.copy(reported = true) else it }
         return true
     }
 }
