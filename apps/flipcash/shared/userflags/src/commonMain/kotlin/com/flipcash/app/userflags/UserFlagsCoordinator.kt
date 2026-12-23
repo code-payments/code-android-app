@@ -126,6 +126,17 @@ class UserFlagsCoordinator @Inject constructor(
         server?.resolve(overrides) ?: UserFlags.Default.resolve(overrides)
     }.stateIn(scope, SharingStarted.Eagerly, UserFlags.Default.resolve(Overrides.None))
 
+    /**
+     * The withdrawal fee to charge, or null while the server hasn't said and nothing overrides it.
+     * [resolvedFlags] reads that as [UserFlags.Default]'s zero, which can't be told from a free
+     * withdrawal the server did send.
+     */
+    val withdrawalFee: StateFlow<Fiat?> = combine(
+        userManager.state.map { it.flags }.distinctUntilChanged(),
+        overrides,
+        ::resolveWithdrawalFee,
+    ).stateIn(scope, SharingStarted.Eagerly, null)
+
     fun <Stored, Domain> set(field: Field<Stored, Domain>, value: Domain) {
         scope.launch {
             dataStore.edit { it[field.preferenceKey] = field.encode(value) }
