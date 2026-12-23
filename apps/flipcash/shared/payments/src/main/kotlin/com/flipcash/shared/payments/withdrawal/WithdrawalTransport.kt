@@ -114,12 +114,16 @@ sealed interface ApprovedDebit {
  *   later sale that no longer holds stops this one too.
  * @property reviewedFeesUsdMicros the conversion fee the review showed, over every sale.
  * @property chargedFeesUsdMicros the most the sales that already ran may have been charged in fees.
+ * @property priorFeeUsdMicros the most [sell] may already have been charged by an earlier funding under the same
+ *   ids, or 0 when there was none. The conversion fee counts this or today's fee, whichever is higher. It is
+ *   never what is signed.
  */
 data class ApprovedSell(
     val sell: AuthorizedSell,
     val after: List<AuthorizedSell>,
     val reviewedFeesUsdMicros: Long,
     val chargedFeesUsdMicros: Long,
+    val priorFeeUsdMicros: Long,
     override val rate: Rate,
     override val feeUsdMicros: Long,
 ) : ApprovedDebit {
@@ -135,11 +139,12 @@ data class ApprovedSell(
         for (sale in sales) sale.mismatch(prices.getValue(sale.from))?.let { return it }
         val exceeded = WithdrawalError.SellExceedsReview(from, ReviewFigure.ConversionFee)
         val fees = sales.fold(chargedFeesUsdMicros) { sum, sale ->
-            val fee = prices.getValue(sale.from).feeUsdMicros
+            val current = prices.getValue(sale.from).feeUsdMicros
+            val fee = if (sale === sell) maxOf(priorFeeUsdMicros, current) else current
             if (fee > Long.MAX_VALUE - sum) return exceeded
             sum + fee
         }
-        return if (rises(reviewedFeesUsdMicros, fees)) exceeded else null
+        return if (rate.showsMore(reviewedFeesUsdMicros, fees)) exceeded else null
     }
 
     private fun AuthorizedSell.mismatch(priced: PricedSell): WithdrawalError? {
@@ -161,8 +166,8 @@ data class ApprovedSell(
         if (sellFeeBps == null || priced.quarks != quarks) return changed
         if (priced.market.feeBps > sellFeeBps || priced.netUsdMicros < proceedsUsdMicros) return changed
         if (priced.feeUsdMicros < 0) return changed
-        if (rises(reviewedSold, priced.soldUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.Sold)
-        if (rises(reviewedFee, priced.feeUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.SellFee)
+        if (rate.showsMore(reviewedSold, priced.soldUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.Sold)
+        if (rate.showsMore(reviewedFee, priced.feeUsdMicros)) return WithdrawalError.SellExceedsReview(from, ReviewFigure.SellFee)
 
         // What is signed holds six decimals, and rounding to those can carry the figure over a half unit.
         val checked = WithdrawalPricing.minorUnits(priced.soldUsdMicros, usdRate, digits)
@@ -171,21 +176,16 @@ data class ApprovedSell(
         return if (signed == checked) null else WithdrawalError.SellMisstated(from, checked, signed)
     }
 
-    /** Whether [to] shows as more than [from] does. An unreadable rate can't show that it doesn't. */
-    private fun rises(from: Long, to: Long): Boolean {
-        val usdRate = Rational.fromRate(rate.fx) ?: return true
-        val digits = rate.currency.fractionDigits
-        return WithdrawalPricing.minorUnits(to, usdRate, digits) > WithdrawalPricing.minorUnits(from, usdRate, digits)
-    }
-
     companion object {
         /**
          * The approval for the first of [sells], the whole review's in order, that hasn't run yet. [charged] is
-         * the most each one before it may have been charged in fees. Null when they have all run.
+         * the most each one before it may have been charged in fees, and [priorFeeUsdMicros] the most this one may
+         * have been. Null when they have all run.
          */
         fun next(
             sells: List<AuthorizedSell>,
             charged: List<Long> = emptyList(),
+            priorFeeUsdMicros: Long = 0L,
             rate: Rate,
             feeUsdMicros: Long,
         ): ApprovedSell? {
@@ -195,10 +195,25 @@ data class ApprovedSell(
                 after = unsold.drop(1),
                 reviewedFeesUsdMicros = sells.fold(0L) { sum, sell -> Math.addExact(sum, sell.feeUsdMicros ?: 0L) },
                 chargedFeesUsdMicros = charged.fold(0L, Math::addExact),
+                priorFeeUsdMicros = priorFeeUsdMicros,
                 rate = rate,
                 feeUsdMicros = feeUsdMicros,
             )
         }
+    }
+}
+
+/**
+ * Whether [to] USD micros shows as more than [from] does at this rate. A rate that can't be read, or a figure too
+ * big to show, can't show that it doesn't.
+ */
+internal fun Rate.showsMore(from: Long, to: Long): Boolean {
+    val usdRate = Rational.fromRate(fx) ?: return true
+    val digits = currency.fractionDigits
+    return try {
+        WithdrawalPricing.minorUnits(to, usdRate, digits) > WithdrawalPricing.minorUnits(from, usdRate, digits)
+    } catch (_: ArithmeticException) {
+        true
     }
 }
 

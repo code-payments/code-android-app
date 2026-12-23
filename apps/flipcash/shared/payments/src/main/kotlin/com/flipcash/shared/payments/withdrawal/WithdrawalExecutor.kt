@@ -172,7 +172,10 @@ sealed class WithdrawalError(message: String) : Exception(message) {
     class SellMisstated(val from: Mint, val checkedUnits: Long, val signedUnits: Long) :
         WithdrawalError("sell would be signed as $signedUnits minor units, checked at $checkedUnits")
 
-    /** The record of a sell that went out doesn't say what fee it was signed at, so the fees left can't be checked. */
+    /**
+     * The record of a sell that went out doesn't say what fee it was signed at, or can't be right. Nothing shows
+     * the review's conversion fee held, so nothing after it goes out, not even the send.
+     */
     class SellFeeUnknown(val from: Mint) : WithdrawalError("no usable record of what a sell was charged")
 
     /** A sell's fee is higher than the one reviewed, or it delivers less than reviewed. */
@@ -232,7 +235,9 @@ sealed class WithdrawalError(message: String) : Exception(message) {
  * withdrawal that needs a sell stops before the first one ([availability]), a sell or send left CREATED for
  * one isn't paid for, and an attempt with a finalised sell stays [WithdrawalOutcome.Pending] unless its send
  * finalised: letting go would let a new review, on Dollars from before the sale, sell again for what was
- * already converted. With every sell proven, an attempt that can't go on ends as a partial conversion.
+ * already converted. With every sell proven, an attempt that can't go on ends as a partial conversion, unless
+ * its record can't say what a sell was charged ([WithdrawalError.SellFeeUnknown]). Proven Dollars don't tell, so
+ * that one stays pending under its ids too.
  *
  * Every swap id and funding intent id is kept in [WithdrawalStore] before its swap is submitted (Q2,
  * Q3), and a swap with a kept id is never started again: the server doesn't promise to refuse a second
@@ -497,10 +502,12 @@ class WithdrawalExecutor @Inject constructor(
         while (true) {
             currentCoroutineContext().ensureActive()
             val last = attempt.sells.lastOrNull()
+            val unknownFee = attempt.unknownFee()
             val step = when {
                 attempt.withdrawal != null -> afterSend(resume(attempt, owner))
                 last?.state == WithdrawalSellState.Dispatched -> afterSell(resume(attempt, owner))
                 attempt.firstUnproven >= 0 -> prove(attempt, owner)
+                unknownFee != null -> Step.Wait(unknownFee)
                 attempt.isMixed && !trust.attested() ->
                     Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.ConversionsPaused())
                 attempt.sells.size < attempt.authorization.sells.size -> startSell(attempt, owner)
@@ -525,10 +532,12 @@ class WithdrawalExecutor @Inject constructor(
         var attempt = start
         while (true) {
             val last = attempt.sells.lastOrNull()
+            val unknownFee = attempt.unknownFee()
             val step = when {
                 attempt.withdrawal != null -> afterSend(look(attempt, owner))
                 last?.state == WithdrawalSellState.Dispatched -> afterSell(look(attempt, owner), keep = false)
                 attempt.firstUnproven >= 0 -> prove(attempt, owner, keep = false)
+                unknownFee != null -> Step.Wait(unknownFee)
                 else -> Step.End(attempt, WithdrawalFailure.PreSend, WithdrawalError.StaleAttempt())
             }
             if (step !is Step.Next) return step.held()
@@ -895,17 +904,22 @@ class WithdrawalExecutor @Inject constructor(
     }
 
     /**
-     * The first sell sent whose record can't say what it was charged, or puts it at more than can be added up.
-     * The review's fee is a guess at that and today's price another, so neither stands in for it.
+     * Names the first sell sent whose record can't say what it was charged: the fee is missing, shows as more than
+     * the one reviewed, which is never signed, or is more than can be added up. The review's fee is a guess at
+     * what was charged and today's price another, so neither stands in for it. Null when every record says.
      */
-    private fun WithdrawalAttempt.sellWithoutFee(): WithdrawalSellRecord? {
-        var left = Long.MAX_VALUE - authorization.sells.sumOf { it.feeUsdMicros ?: 0L }
-        return sells.firstOrNull { sell ->
+    private fun WithdrawalAttempt.unknownFee(): WithdrawalError.SellFeeUnknown? {
+        val rate = Rate(authorization.fx, authorization.currency)
+        var left = Long.MAX_VALUE - (authorization.reviewedFeesUsdMicros ?: Long.MAX_VALUE)
+        sells.forEachIndexed { index, sell ->
             val fee = sell.feeUsdMicros
-            if (fee == null || fee > left) return@firstOrNull true
+            val reviewed = authorization.sells.getOrNull(index)?.feeUsdMicros
+            if (fee == null || reviewed == null || fee > left || rate.showsMore(reviewed, fee)) {
+                return WithdrawalError.SellFeeUnknown(sell.from)
+            }
             left -= fee
-            false
         }
+        return null
     }
 
     /** Re-reads everything [attempt] relies on and prices what it has left to do. Changes nothing. */
@@ -913,8 +927,10 @@ class WithdrawalExecutor @Inject constructor(
         val terms = attempt.authorization
         val done = attempt.completedSells
         val remaining = terms.sells.drop(done)
-        if (remaining.isNotEmpty()) {
-            attempt.sellWithoutFee()?.let { return Check.Hold(WithdrawalError.SellFeeUnknown(it.from)) }
+        // Also with nothing left to sell: the send then relies on what the last sale was charged.
+        attempt.unknownFee()?.let { return Check.Hold(it) }
+        if (terms.reviewedFeesUsdMicros == null) {
+            return Check.Stop(WithdrawalFailure.StaleRate, WithdrawalError.ReviewOutdated("conversion fee"))
         }
         val pending = transport.pendingSwaps(owner).getOrElse { return Check.Stop(WithdrawalFailure.PreSend, it) }
         if (pending.any { it.withdrawalTo == terms.destinationOwner && it.id != attempt.withdrawal?.swapId }) {
@@ -979,7 +995,10 @@ class WithdrawalExecutor @Inject constructor(
             null
         } else {
             val charged = attempt.sells.take(done).map { checkNotNull(it.feeUsdMicros) }
-            ApprovedSell.next(terms.sells, charged, rate, fee)
+            // The next sale has a record already when it was left CREATED. An earlier funding of it may have been
+            // paid at the fee kept there, whatever it costs now.
+            val prior = attempt.sells.getOrNull(done)?.let { checkNotNull(it.feeUsdMicros) } ?: 0L
+            ApprovedSell.next(terms.sells, charged, prior, rate, fee)
         }
         approved?.mismatch(prices)?.let { return Check.Stop(classifyPricing(it), it) }
         val sell = approved?.let { CheckedSell(it, prices.getValue(it.from), holdings.heldQuarks(it.from)) }

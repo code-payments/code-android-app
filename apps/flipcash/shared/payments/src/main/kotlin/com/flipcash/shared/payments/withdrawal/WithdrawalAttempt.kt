@@ -68,6 +68,14 @@ data class WithdrawalAuthorization(
     /** [netUsdMicros] as the card and receipt show it. Q45 compares this figure. */
     val netUsdcCents: Long get() = WithdrawalUsdc.centsOfUsd(netUsdMicros)
 
+    /** The conversion fee the review showed, over every sell. Null when the record's fees can't be added up. */
+    internal val reviewedFeesUsdMicros: Long?
+        get() = sells.fold(0L) { sum, sell ->
+            val fee = sell.feeUsdMicros ?: 0L
+            if (fee > Long.MAX_VALUE - sum) return null
+            sum + fee
+        }
+
     /** The send, for the amount entered. Null when [rate] isn't the reviewed one, which only a new review can change. */
     internal fun send(rate: Rate): ApprovedSend? =
         if (rate.fx == fx) ApprovedSend(grossUsdMicros, amountMicros, feeUsdMicros, rate) else null

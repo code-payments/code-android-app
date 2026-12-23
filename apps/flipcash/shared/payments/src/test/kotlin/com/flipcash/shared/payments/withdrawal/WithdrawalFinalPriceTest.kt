@@ -22,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.IOException
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -729,6 +730,61 @@ class WithdrawalFinalPriceTest {
         assertEquals(1, server.withdrawals.size)
     }
 
+    /**
+     * The first sale may already be paid at 52,236, and the second now takes 32,768: 85,004 shows as $0.09.
+     * Today's 52,228 would make it 84,996, which shows as the $0.08 reviewed. Paying again under the same ids
+     * would only finish a sale the rest can't follow, so it isn't paid.
+     */
+    @Test
+    fun `a retry isn't paid once the next sale no longer fits beside the higher fee`() = runTest {
+        for (move in listOf("before the retry", "at dispatch")) {
+            for (restart in listOf(false, true)) {
+                val what = "$move restart=$restart"
+                val wallet = WithdrawalFinalPriceTest()
+                val authorization = wallet.reviewTwoSales()
+                wallet.loseFirstFunding(authorization)
+                val record = wallet.kept()
+                wallet.signed.signedFundings.clear()
+                wallet.signed.onFund = { Result.success(Unit) }
+                if (restart) wallet.executor = wallet.newExecutor()
+                var dispatches = 0
+                if (move == "before the retry") wallet.supply(wallet.mock, SECOND_SUPPLY)
+                wallet.signed.onDispatch = {
+                    dispatches++
+                    wallet.supply(wallet.mock, SECOND_SUPPLY)
+                }
+
+                repeat(2) { again ->
+                    val outcome = wallet.submit(authorization, SWIPE + 1 + again)
+                    val cause = wallet.assertStillCreated(record, outcome, what)
+                    assertEquals(
+                        ReviewFigure.ConversionFee,
+                        assertIs<WithdrawalError.SellExceedsReview>(cause, what).figure,
+                        what,
+                    )
+                }
+
+                assertEquals(52_236, wallet.kept().sells.single().feeUsdMicros, what)
+                assertEquals(if (move == "at dispatch") 1 else 0, dispatches, "$what reached dispatch")
+            }
+        }
+    }
+
+    /** Only the higher of a sale's own two fees counts: 52,228 + 32,768 = 84,996 shows as $0.08. */
+    @Test
+    fun `a retry never signed at more than the review is paid beside the same next sale`() = runTest {
+        val authorization = reviewTwoSales()
+        val record = leaveCreated(authorization).sells.single()
+        assertEquals(52_228, record.feeUsdMicros)
+        supply(mock, SECOND_SUPPLY)
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+
+        assertEquals(listOf(record.fundingIntentId), server.funded)
+        assertEquals(record.proceedsUsdMicros + 52_228, signed.signedFundings.single().localFiat.nativeAmount.quarks)
+        assertEquals(listOf(jeffy, mock), server.sells.map { it.from })
+    }
+
     /** Nothing says what the lost funding was signed at, and today's quote isn't an answer. */
     @Test
     fun `an unpaid sale with no usable record of its fee is left unpaid under its ids`() = runTest {
@@ -768,6 +824,186 @@ class WithdrawalFinalPriceTest {
         }
     }
 
+    /** A sale reviewed at no fee leaves a single recorded figure nothing to be added to. */
+    @Test
+    fun `an unpaid only sale with no usable record of its fee is left unpaid under its ids`() = runTest {
+        for ((what, spoil) in SPOILED_FEES) {
+            val wallet = WithdrawalFinalPriceTest()
+            val authorization = wallet.reviewCad()
+            wallet.leaveCreated(authorization)
+            val spoiled = wallet.spoil(spoil)
+            wallet.executor = wallet.newExecutor()
+
+            val cause = wallet.assertStillCreated(spoiled, wallet.submit(authorization, SWIPE + 1), what)
+
+            assertEquals(wallet.jeffy, assertIs<WithdrawalError.SellFeeUnknown>(cause, what).from, what)
+        }
+    }
+
+    /** With no sale left there is still a send, and finalised Dollars say nothing about the fee they came out of. */
+    @Test
+    fun `a finished only sale with no usable record of its fee holds the send as pending`() = runTest {
+        for ((what, spoil) in SPOILED_FEES) {
+            val wallet = WithdrawalFinalPriceTest()
+            val authorization = wallet.reviewCad()
+            wallet.loseOnlySale(authorization)
+            val spoiled = wallet.spoil(spoil).sells.single()
+            wallet.server.finalize(spoiled.swapId)
+            wallet.executor = wallet.newExecutor()
+
+            repeat(2) { again ->
+                wallet.assertHeld(spoiled, wallet.submit(authorization, SWIPE + 1 + again), what)
+            }
+        }
+    }
+
+    /**
+     * Once the sale is proven on record, a stopped attempt is otherwise let go by a status check, a new swipe
+     * or the pause. This one's ids are all that can still settle what it was charged.
+     */
+    @Test
+    fun `nothing lets go of a finished only sale with no usable record of its fee`() = runTest {
+        for ((what, spoil) in SPOILED_FEES) {
+            for (proven in listOf(false, true)) {
+                val wallet = WithdrawalFinalPriceTest()
+                val authorization = wallet.reviewCad()
+                wallet.loseOnlySale(authorization)
+                wallet.server.finalize(wallet.kept().sells.single().swapId)
+                val newer = wallet.review(500_000)
+                val state = if (proven) WithdrawalSellState.Proven else WithdrawalSellState.Dispatched
+                val spoiled = wallet.spoil { spoil(it).copy(state = state) }
+
+                val last = spoiled.sells.single()
+                wallet.assertHeld(last, wallet.executor.status(owner, authorization.id), "$what $state status")
+                wallet.assertHeld(last, wallet.executor.reconcile(owner), "$what $state reconcile")
+                wallet.assertHeld(last, wallet.submit(newer, SWIPE + 1), "$what $state new swipe")
+                assertEquals(spoiled, wallet.kept(), "$what $state only read")
+                if (!proven) continue
+                wallet.executor = WithdrawalExecutor(wallet.signed, wallet.store, trust = { false })
+                wallet.assertHeld(last, wallet.submit(authorization, SWIPE + 2), "$what paused")
+            }
+        }
+    }
+
+    /** Only a damaged record has these. They stop or hold, rather than wrap round to a fee that fits. */
+    @Test
+    fun `reviewed fees too big to add up sell nothing, and hold what was already sent`() = runTest {
+        for (created in listOf(false, true)) {
+            val wallet = WithdrawalFinalPriceTest()
+            val authorization = wallet.reviewTwoSales()
+            if (created) wallet.leaveCreated(authorization)
+            val damaged = authorization.copy(
+                sells = authorization.sells.map { it.copy(soldUsdMicros = Long.MAX_VALUE, proceedsUsdMicros = 0) },
+            )
+            if (created) {
+                val record = wallet.kept().copy(authorization = damaged)
+                wallet.store.attempts[wallet.account] = record
+                assertIs<WithdrawalError.SellFeeUnknown>(
+                    wallet.assertStillCreated(record, wallet.submit(damaged, SWIPE + 1), "created"),
+                )
+            } else {
+                val failed = assertIs<WithdrawalOutcome.Failed>(wallet.submit(damaged))
+                assertIs<WithdrawalError.ReviewOutdated>(failed.cause)
+                assertEquals(WithdrawalScreen.StaleRate to 0, failed.screen to failed.completedSells)
+                wallet.assertNothingSigned("new")
+            }
+        }
+    }
+
+    @Test
+    fun `a fee too big to show counts as showing more`() {
+        val rate = Rate(20_000.0, CurrencyCode.CAD)
+        assertTrue(rate.showsMore(0, Long.MAX_VALUE))
+        assertTrue(rate.showsMore(0, 1))
+        assertFalse(rate.showsMore(1, 1))
+    }
+
+    @Test
+    fun `a finished only sale with its fee on record lets the send go`() = runTest {
+        val authorization = reviewCad()
+        val record = loseOnlySale(authorization)
+        server.finalize(record.swapId)
+        executor = newExecutor()
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+
+        assertEquals(listOf(record.swapId), server.sells.map { it.swapId })
+        assertEquals(1, server.withdrawals.size)
+    }
+
+    @Test
+    fun `a created send is paid only when every sale before it has a usable fee`() = runTest {
+        for ((what, spoil) in SPOILED_FEES + ("as signed" to { it })) {
+            val wallet = WithdrawalFinalPriceTest()
+            val server = wallet.server
+            val authorization = wallet.reviewCad()
+            wallet.leaveSendCreated(authorization)
+            val record = wallet.spoil(spoil)
+            wallet.executor = wallet.newExecutor()
+
+            val outcome = wallet.submit(authorization, SWIPE + 1)
+
+            assertEquals(1, server.sells.size, what)
+            assertEquals(1, server.withdrawals.size, "$what one send")
+            if (what == "as signed") {
+                assertIs<WithdrawalOutcome.Sent>(outcome, what)
+                assertEquals(listOf(record.withdrawal!!.fundingIntentId), server.funded, what)
+                continue
+            }
+            val pending = assertIs<WithdrawalOutcome.Pending>(outcome, what)
+            assertEquals(wallet.jeffy, assertIs<WithdrawalError.SellFeeUnknown>(pending.cause, what).from, what)
+            assertEquals(record, wallet.kept(), what)
+            assertEquals(emptyList(), server.funded, "$what paid")
+            assertEquals(emptyList(), wallet.signed.signedFundings, "$what signed")
+        }
+    }
+
+    /** The server's final word on the send stands, whatever the record says about the sale before it. */
+    @Test
+    fun `a send the server finished is sent even with no usable fee before it`() = runTest {
+        for ((what, spoil) in SPOILED_FEES) {
+            val wallet = WithdrawalFinalPriceTest()
+            val authorization = wallet.reviewCad()
+            wallet.leaveSendCreated(authorization)
+            wallet.server.finalize(wallet.spoil(spoil).withdrawal!!.swapId)
+
+            assertIs<WithdrawalOutcome.Sent>(wallet.submit(authorization, SWIPE + 1), what)
+
+            assertEquals(emptyList(), wallet.signed.signedFundings, what)
+        }
+    }
+
+    /** Sells the only balance and loses the answer. Returns its record. */
+    private suspend fun loseOnlySale(authorization: WithdrawalAuthorization): WithdrawalSellRecord {
+        server.sellScripts += Submit.Unanswered(landed = true, await = FakeWithdrawalTransport.Await.Hang)
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        return kept().sells.single()
+    }
+
+    /** Runs the sale, then leaves the send CREATED on the server and unpaid. */
+    private suspend fun leaveSendCreated(authorization: WithdrawalAuthorization) {
+        server.withdrawScripts += Submit.LeftCreated(SwapError.Timeout())
+        server.fundError = IOException("offline")
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        server.fundError = null
+        assertEquals(WithdrawalSellState.Proven, kept().sells.single().state)
+        signed.signedFundings.clear()
+    }
+
+    /** Rewrites the fee of the only sale on record. */
+    private fun spoil(change: (WithdrawalSellRecord) -> WithdrawalSellRecord): WithdrawalAttempt =
+        kept().let { it.copy(sells = listOf(change(it.sells.single()))) }.also { store.attempts[account] = it }
+
+    /** That nothing followed [sale], which is still kept under its ids and as it was recorded. */
+    private fun assertHeld(sale: WithdrawalSellRecord, outcome: WithdrawalOutcome, what: String) {
+        val pending = assertIs<WithdrawalOutcome.Pending>(outcome, what)
+        assertEquals(sale.from, assertIs<WithdrawalError.SellFeeUnknown>(pending.cause, what).from, what)
+        assertEquals(sale, kept().sells.single().copy(state = sale.state), "$what record")
+        assertEquals(listOf(sale.swapId), server.sells.map { it.swapId }, "$what sold once")
+        assertEquals(emptyList(), server.withdrawals, "$what sent")
+        assertEquals(emptyList(), signed.signedSends, "$what signed")
+    }
+
     // endregion
 
     private fun moveRate(fx: Double) {
@@ -803,6 +1039,8 @@ class WithdrawalFinalPriceTest {
             "negative worth" to { it.copy(soldUsdMicros = -1, proceedsUsdMicros = -2) },
             "wrapped" to { it.copy(soldUsdMicros = Long.MIN_VALUE) },
             "too big to add up" to { it.copy(soldUsdMicros = Long.MAX_VALUE, proceedsUsdMicros = 0) },
+            "one short of that" to { it.copy(soldUsdMicros = Long.MAX_VALUE - 1, proceedsUsdMicros = 0) },
+            "more than was reviewed" to { it.copy(proceedsUsdMicros = 0) },
         )
         val MISSTATED_SUPPLIES = listOf(500_002_182_684_788L, 500_003_055_759_122L)
     }
