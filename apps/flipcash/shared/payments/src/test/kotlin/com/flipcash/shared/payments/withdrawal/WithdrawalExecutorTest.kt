@@ -106,13 +106,13 @@ class WithdrawalExecutorTest {
     }
 
     @Test
-    fun `a partial last sell at an uneven rate stops a micro short of the send`() = runTest {
+    fun `a plan a micro short of the send at an uneven rate stops before any sell`() = runTest {
         // Known gap in the planner's leg sizing (WithdrawalFunding.kt, not this executor): at
         // 1.3737 CAD per USD it sizes the partial leg as amount - round(D*fx) - round(M*fx) in CAD
-        // micros, while whole legs deliver their exact USD. The sells land 1 micro of USD under
-        // the send, and the strict Dollars check refuses it after real sells, so the user sees
-        // 4.3d. This pins today's behaviour until the planner sizes the partial leg to cover the
-        // send in USD; then this case should be Sent.
+        // micros, while whole legs deliver their exact USD. Dollars plus the priced sells come to
+        // 1 micro of USD under the send. Preflight refuses it before converting anything, rather
+        // than after real sells. This pins today's behaviour until the planner sizes the partial
+        // leg to cover the send in USD; then this case should be Sent.
         transport.rate = Rate(1.3737, CurrencyCode.CAD)
         transport.dollars = 1_000_002
         transport.balances[moony] = 2_000_002
@@ -124,12 +124,14 @@ class WithdrawalExecutorTest {
             submit(terms(amount, CurrencyCode.CAD, receive = amount - fee)),
         )
 
-        assertEquals(listOf(moony, bits), transport.sells.map { it.from })
-        assertEquals(WithdrawalScreen.PartialConversion, outcome.screen)
+        assertTrue(transport.sells.isEmpty())
+        assertTrue(transport.withdrawals.isEmpty())
+        assertEquals(WithdrawalFailure.BalanceChanged, outcome.failure)
+        assertEquals(WithdrawalScreen.BalanceChanged, outcome.screen)
         val short = assertIs<WithdrawalError.DollarsShort>(outcome.cause)
         assertEquals(3_064_716, short.neededUsdMicros)
         assertEquals(3_064_715, short.heldUsdMicros)
-        assertTrue(transport.withdrawals.isEmpty())
+        assertEquals(1_000_002, transport.dollars)
     }
 
     @Test

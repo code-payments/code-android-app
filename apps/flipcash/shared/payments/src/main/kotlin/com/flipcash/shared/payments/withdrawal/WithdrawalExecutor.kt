@@ -351,8 +351,17 @@ class WithdrawalExecutor @Inject constructor(
         // Every sell must clear the minimum before the first one is submitted.
         val minimum = WithdrawalMinimumTransfer.minimumMicros(inputs.minorDigits)
         val sells = plan.legs.filter { it.conversion }
+        var deliveredUsdMicros = transport.dollarsUsdMicros()
         for (leg in sells) {
-            priceLeg(leg, rate, minimum).onFailure { return failed(attempt, classifyPricing(it), it) }
+            val amount = priceLeg(leg, rate, minimum).getOrElse { return failed(attempt, classifyPricing(it), it) }
+            deliveredUsdMicros += amount.localFiat.underlyingTokenAmount.quarks
+        }
+        // The same strict check the send makes once the sells land, made on priced values first, so
+        // no currency is converted for a send its own plan already comes up short of.
+        val quoted = transport.priceWithdrawal(terms.amountMicros, rate, terms.flatFeeUsdMicros)
+            .getOrElse { return failed(attempt, classifyPricing(it), it) }
+        if (sells.isNotEmpty() && deliveredUsdMicros < quoted.usdMicros) {
+            return failed(attempt, WithdrawalFailure.BalanceChanged, WithdrawalError.DollarsShort(quoted.usdMicros, deliveredUsdMicros))
         }
 
         for (leg in sells) {
