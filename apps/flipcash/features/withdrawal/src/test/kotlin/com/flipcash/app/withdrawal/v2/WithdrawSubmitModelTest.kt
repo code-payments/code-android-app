@@ -115,7 +115,11 @@ class WithdrawSubmitModelTest {
         advanceUntilIdle()
 
         assertOnlyThreePointSix(rig)
-        assertEquals(listOf("authorize", "hold", "refresh", "fresh:500000"), rig.calls)
+        // Nothing says the terms moved, so the reviewed terms come back armed; no refresh gates them.
+        assertEquals(listOf("authorize", "hold", "fresh:250000"), rig.calls)
+        assertTrue(rig.model.state.value.retryNotice)
+        assertFalse(rig.model.state.value.showsSubmitting)
+        assertEquals(null, rig.model.state.value.tray)
     }
 
     @Test

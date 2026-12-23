@@ -165,7 +165,11 @@ internal class WithdrawSubmitModel(
     private suspend fun refused(error: Throwable, reviewed: WithdrawalFundingInputs) {
         when {
             // Known before anything was signed: 3.6, then fresh terms in place.
-            error.isFeeOnly() || error is WithdrawalError.FeeUnavailable -> shakeAndRefresh()
+            error.isFeeOnly() -> shakeAndRefresh()
+            // The fee flag could not be read: nothing says the terms moved, so the same terms come back armed
+            // as a new gesture. A retry re-reads the fee before anything is signed and is refused again if
+            // it is still unreadable, so no stale terms can send.
+            error is WithdrawalError.FeeUnavailable -> shakeAndRearm(reviewed)
             // A pool's sell fee moved and nothing else did. The authorizer reports it as "funding changed",
             // the same words as a balance that moved, so the fresh read decides which one this is.
             error.isFundingOutdated() && gateway.refresh(currency).getOrNull()?.onlyPoolFeesChangedFrom(reviewed) == true ->
@@ -256,6 +260,18 @@ internal class WithdrawSubmitModel(
         presented?.let { gateway.seen(it) }
         presented = null
         refreshReview()
+    }
+
+    /** 3.6 for an unreadable fee: the same beat, then the reviewed terms re-arm on a new generation. */
+    private suspend fun shakeAndRearm(reviewed: WithdrawalFundingInputs) {
+        timer?.cancel()
+        _state.value = SubmitState(phase = SubmitPhase.Failed, signal = SwipeSignal.Failure, retryNotice = true)
+        delay(shakeMillis)
+        onHold()
+        _state.value = SubmitState(retryNotice = true)
+        presented?.let { gateway.seen(it) }
+        presented = null
+        onFresh(reviewed)
     }
 
     /** Fresh terms reach the review only when they are valid; a failed read leaves the swipe off. */
