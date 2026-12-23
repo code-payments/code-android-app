@@ -15,6 +15,11 @@ androidComponents {
 }
 
 dependencies {
+    // The preview activity renders under the production theme; tests assert against its tokens.
+    debugImplementation(project(":apps:flipcash:shared:theme"))
+    testImplementation(project(":apps:flipcash:shared:theme"))
+    androidTestImplementation(project(":apps:flipcash:shared:theme"))
+
     testImplementation(kotlin("test"))
     testImplementation(libs.bundles.unit.testing)
     testImplementation(project(":ui:resources:test-fixtures"))

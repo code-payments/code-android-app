@@ -1,0 +1,172 @@
+package com.flipcash.app.withdrawal.v2
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import com.flipcash.app.theme.FlipcashTheme
+import com.flipcash.app.theme.internal.FlipcashDarkColors
+import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.theme.CodeTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+/**
+ * The Review draws under the app's [FlipcashTheme], like iOS. These render it there and check the tokens it
+ * resolves and the pixels the pill, the callout and the card put down, so a screen that slips back to the
+ * generic Code theme (purple-tinted ground, no outline, green label, no warning border) fails here.
+ *
+ * Left at mdpi, so a dp is a pixel.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w400dp-h800dp-mdpi")
+class WithdrawReviewVisualTest {
+
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun readyState(): ReviewState {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val model = WithdrawReviewModel(
+            scope = scope,
+            address = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            amountMicros = 6_000_000,
+            initial = WithdrawalFundingInputs(
+                currency = CurrencyCode.USD,
+                minorDigits = 2,
+                flatFeeMicros = 250_000,
+                balances = listOf(dollars(4_000_000), token("tok-a", 10_000_000)),
+                usdRate = AT_PAR,
+            ),
+            funding = MutableSharedFlow(),
+        )
+        return model.state.value.also { scope.cancel() }
+    }
+
+    private fun show(state: ReviewState) {
+        rule.setContent {
+            FlipcashTheme(darkTheme = true) {
+                Box(modifier = Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
+                    WithdrawReviewContent(
+                        state = state,
+                        onConfirm = {},
+                        onAccept = {},
+                        onShowBreakdown = {},
+                        onShowFeesInfo = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun PixelMap.any(of: Color, tolerance: Float = 0.06f): Boolean {
+        for (x in 0 until width) for (y in 0 until height) if (this[x, y].near(of, tolerance)) return true
+        return false
+    }
+
+    private fun Color.near(other: Color, tolerance: Float) =
+        abs(red - other.red) <= tolerance && abs(green - other.green) <= tolerance && abs(blue - other.blue) <= tolerance
+
+    private fun tagPixels(tag: String): PixelMap = rule.onNodeWithTag(tag).captureToImage().toPixelMap()
+
+    @Test
+    fun theReviewResolvesTheFlipcashTokens() {
+        var ground: Color? = null
+        var secondary: Color? = null
+        var success: Color? = null
+        var warning: Color? = null
+        var row: Color? = null
+        rule.setContent {
+            FlipcashTheme(darkTheme = true) {
+                ground = CodeTheme.colors.backgroundMain
+                secondary = CodeTheme.colors.textSecondary
+                success = CodeTheme.colors.textSuccess
+                warning = CodeTheme.colors.warning
+                row = CodeTheme.colors.backgroundRow
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(FlipcashDarkColors.backgroundMain, ground)
+        assertEquals(FlipcashDarkColors.textSecondary, secondary)
+        assertEquals(FlipcashDarkColors.textSuccess, success)
+        assertEquals(FlipcashDarkColors.warning, warning)
+        assertEquals(FlipcashDarkColors.backgroundRow, row)
+    }
+
+    @Test
+    fun theUpdatedPillCarriesAGreenCheckAndASecondaryLabel() {
+        show(readyState().copy(pill = QuotePill.Updated))
+
+        val pill = tagPixels("withdraw-review-pill")
+        assertTrue(pill.any(FlipcashDarkColors.textSuccess), "the circled check is textSuccess")
+        // The label is textSecondary in both states, so no green leaks into the text: only the check has it.
+        assertTrue(pill.any(FlipcashDarkColors.textSecondary, tolerance = 0.12f), "the label is textSecondary")
+    }
+
+    @Test
+    fun theUpdatingPillHasASpinnerAndNoGreen() {
+        show(readyState().copy(phase = ReviewPhase.Refreshing, pill = QuotePill.Updating))
+
+        val pill = tagPixels("withdraw-review-pill")
+        assertFalse(pill.any(FlipcashDarkColors.textSuccess), "nothing is green while the quote updates")
+        assertTrue(pill.any(FlipcashDarkColors.textSecondary, tolerance = 0.12f), "the spinner and label are textSecondary")
+    }
+
+    @Test
+    fun theChangedCalloutIsOutlinedInWarning() {
+        show(
+            readyState().copy(
+                phase = ReviewPhase.Dropped,
+                drop = QuoteDrop(previousCents = 21_379, newCents = 20_929),
+            ),
+        )
+
+        val callout = tagPixels("withdraw-review-callout")
+        // The 1dp outline sits on the first column and top row; the padding inside it is clear, so it is the ground.
+        assertTrue(callout[0, callout.height / 2].near(FlipcashDarkColors.warning, 0.1f), "the border is warning")
+        assertTrue(callout[callout.width / 2, 0].near(FlipcashDarkColors.warning, 0.1f), "the top edge is warning")
+        assertTrue(
+            callout[callout.width - 8, callout.height / 2].near(FlipcashDarkColors.backgroundMain, 0.03f),
+            "the callout is outline only, not filled",
+        )
+    }
+
+    @Test
+    fun theCardIsOutlinedAndFilledAboveTheGround() {
+        show(readyState())
+
+        val card = tagPixels("withdraw-review-card")
+        val fill = FlipcashDarkColors.backgroundRow.compositeOver(FlipcashDarkColors.backgroundMain)
+        val interior = card[card.width / 2, 4]
+        assertTrue(interior.near(fill, 0.03f), "the card is backgroundRow over the ground")
+        val edge = card[0, card.height / 2]
+        assertNotEquals(interior, edge, "the card has an outline")
+        assertTrue(edge.red > interior.red, "the outline is lighter than the fill")
+    }
+}

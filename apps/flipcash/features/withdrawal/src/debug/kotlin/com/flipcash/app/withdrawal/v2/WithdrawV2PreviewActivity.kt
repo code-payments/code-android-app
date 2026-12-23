@@ -65,7 +65,7 @@ import com.getcode.opencode.model.transactions.WithdrawalAvailability
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.getcode.theme.CodeTheme
-import com.getcode.theme.DesignSystem
+import com.flipcash.app.theme.FlipcashTheme
 import com.getcode.ui.components.bars.BottomBarContainer
 import com.getcode.ui.components.bars.rememberBarManager
 import com.getcode.ui.components.text.NumberInputHelper
@@ -185,23 +185,49 @@ internal object ReviewFixtures {
         usdRate = USD_RATE,
     )
 
-    /** CA$100 of Dollars and a CA$1,000 balance at 1.40 CAD per USD, flat fee CA$0.70: CA$300 is mixed. */
+    /** The CAD review's amount: CA$300 draws on Dollars and the token, so it is mixed. */
     const val LOCAL_AMOUNT_MICROS = 300_000_000L
+
+    /** The flat fee at the resting CAD rate: US$0.50 shown in CA$ and rounded half up to the cent. */
     const val LOCAL_FEE_MICROS = 700_000L
+
+    /** The flat fee, stated once in USD: the CAD fixtures convert it at each rate, as the app does. */
+    private const val LOCAL_FLAT_FEE_USD_MICROS = 500_000L
+
+    /** Dollars in the CAD wallet: US$200.00. */
+    private const val LOCAL_DOLLARS_USD_MICROS = 200_000_000L
+
+    /** The token in the CAD wallet: US$54.65, so CA$300 at 1.40 takes about CA$20 of it. */
+    private const val LOCAL_TOKEN_USD_MICROS = 54_650_000L
+
+    /** The rates the CAD review moves through: at rest, the quote rising (3.5b) and the quote falling (3.5c). */
+    val CAD_REST = CAD_RATE
+    val CAD_RISE: Rational = Rational.parse("1.39")!!
+    val CAD_DROP: Rational = Rational.parse("1.43")!!
 
     /** CA$0.50: under the CA$0.70 fee, so the address step's "fee covers amount" tray opens. */
     const val LOCAL_FEE_COVERED_MICROS = 500_000L
 
-    fun localInputs() = WithdrawalFundingInputs(
-        currency = CurrencyCode.CAD,
-        minorDigits = 2,
-        flatFeeMicros = LOCAL_FEE_MICROS,
-        balances = listOf(
-            dollars(100_000_000, CAD_RATE),
-            token(TOKEN_C, 1_000_000_000, CAD_RATE),
-        ),
-        usdRate = CAD_RATE,
-    )
+    /**
+     * The CAD wallet at [rate]: US$200.00 of Dollars and US$54.65 of a token, with a US$0.50 flat fee shown in
+     * CA$ at [rate]. Nothing here is a typed-in total: the fee, the conversion fees and the receive come from the
+     * real planner.
+     */
+    fun localInputs(rate: Rational = CAD_REST): WithdrawalFundingInputs {
+        val unit = WithdrawalPlanner.minorUnitMicros(2)
+        val fee = WithdrawalPricing.displayMicros(LOCAL_FLAT_FEE_USD_MICROS, rate)
+        return WithdrawalFundingInputs(
+            currency = CurrencyCode.CAD,
+            minorDigits = 2,
+            flatFeeMicros = (fee + unit / 2) / unit * unit,
+            balances = listOf(
+                WithdrawalHolding.dollars(LOCAL_DOLLARS_USD_MICROS),
+                WithdrawalHolding.token(TOKEN_C, LOCAL_TOKEN_USD_MICROS, FixturePricing)!!,
+            ),
+            usdRate = rate,
+            flatFeeUsdMicros = LOCAL_FLAT_FEE_USD_MICROS,
+        )
+    }
 
     /** Dollars 1.00 and 54 balances: the breakdown at the ceiling lists all 55 and scrolls. */
     fun manyInputs(long: Boolean = false): WithdrawalFundingInputs {
@@ -350,6 +376,24 @@ internal enum class WithdrawV2Fixture(
         amountMicros = ReviewFixtures.LOCAL_AMOUNT_MICROS,
         script = ReviewScript.Rest,
     ),
+    ReviewLocalRefreshing(
+        "Fixture: review, local currency, updating quote",
+        "review-local-refreshing",
+        amountMicros = ReviewFixtures.LOCAL_AMOUNT_MICROS,
+        script = ReviewScript.Refreshing,
+    ),
+    ReviewLocalUpdated(
+        "Fixture: review, local currency, quote updated",
+        "review-local-updated",
+        amountMicros = ReviewFixtures.LOCAL_AMOUNT_MICROS,
+        script = ReviewScript.Updated,
+    ),
+    ReviewLocalDropped(
+        "Fixture: review, local currency, receive amount changed",
+        "review-local-dropped",
+        amountMicros = ReviewFixtures.LOCAL_AMOUNT_MICROS,
+        script = ReviewScript.Dropped,
+    ),
     ReviewRefreshing(
         "Fixture: review, updating quote",
         "review-refreshing",
@@ -384,6 +428,9 @@ internal enum class WithdrawV2Fixture(
 
     val isAmount: Boolean get() = key.startsWith("amount")
     val isReview: Boolean get() = script != null
+
+    /** A review that runs in CAD, on the wallet and address the iOS sandbox uses. */
+    val isLocalReview: Boolean get() = isReview && key.startsWith("review-local")
     val isBreakdown: Boolean get() = key.startsWith("breakdown")
 }
 
@@ -411,7 +458,7 @@ class WithdrawV2PreviewActivity : ComponentActivity() {
         setContent {
             // The app provides the system settings in MainActivity; without them Reduce Motion reads as off.
             CompositionLocalProvider(LocalSystemSettings provides AndroidSettingsHelper(this)) {
-                DesignSystem {
+                WithdrawV2PreviewTheme {
                     Box(modifier = Modifier.fillMaxSize().background(CodeTheme.colors.backgroundMain)) {
                         Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                             WithdrawV2FixtureHost(initial)
@@ -422,6 +469,15 @@ class WithdrawV2PreviewActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/**
+ * The theme the app wraps every screen in, so the preview shows the production colours. The generic
+ * Code `DesignSystem` is purple-tinted and made the preview differ from the app and from iOS.
+ */
+@Composable
+internal fun WithdrawV2PreviewTheme(content: @Composable () -> Unit) {
+    FlipcashTheme(darkTheme = true, content = content)
 }
 
 private sealed interface FixtureScreen {
@@ -447,7 +503,7 @@ private fun WithdrawV2FixtureHost(initial: WithdrawV2Fixture?) {
         is FixtureScreen.Show -> if (current.fixture.isReview) {
             ReviewFixture(
                 fixture = current.fixture,
-                address = WithdrawV2Fixtures.VALID,
+                address = if (current.fixture.isLocalReview) WithdrawV2Fixtures.TOKEN_ACCOUNT else WithdrawV2Fixtures.VALID,
                 amountMicros = current.amountMicros,
                 onBack = toPicker,
             )
@@ -675,7 +731,7 @@ private fun ReviewFixture(
             scope = scope,
             address = address,
             amountMicros = amountMicros,
-            initial = if (fixture == WithdrawV2Fixture.ReviewLocalCurrency) {
+            initial = if (fixture.isLocalReview) {
                 ReviewFixtures.localInputs()
             } else {
                 ReviewFixtures.inputs()
@@ -699,8 +755,20 @@ private fun ReviewFixture(
     LaunchedEffect(model) {
         delay(400)
         when (script) {
-            ReviewScript.Refreshing, ReviewScript.Updated -> feed.emit(ReviewFixtures.inputs(ReviewFixtures.FEE_RISE))
-            ReviewScript.Dropped -> feed.emit(ReviewFixtures.inputs(ReviewFixtures.FEE_DROP))
+            ReviewScript.Refreshing, ReviewScript.Updated -> feed.emit(
+                if (fixture.isLocalReview) {
+                    ReviewFixtures.localInputs(ReviewFixtures.CAD_RISE)
+                } else {
+                    ReviewFixtures.inputs(ReviewFixtures.FEE_RISE)
+                },
+            )
+            ReviewScript.Dropped -> feed.emit(
+                if (fixture.isLocalReview) {
+                    ReviewFixtures.localInputs(ReviewFixtures.CAD_DROP)
+                } else {
+                    ReviewFixtures.inputs(ReviewFixtures.FEE_DROP)
+                },
+            )
             ReviewScript.Rest, ReviewScript.Live -> Unit
         }
     }

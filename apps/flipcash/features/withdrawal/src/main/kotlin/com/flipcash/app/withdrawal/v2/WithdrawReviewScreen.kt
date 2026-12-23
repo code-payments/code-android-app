@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -25,9 +26,11 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.flipcash.features.withdrawal.R as WithdrawalR
 import com.getcode.theme.CodeTheme
@@ -67,13 +70,13 @@ internal fun WithdrawReviewContent(
                     .fillMaxWidth()
                     .bottomEdgePadding()
                     .padding(horizontal = CodeTheme.dimens.inset),
-                verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (state.showsWarning) {
                     Text(
                         text = stringResource(WithdrawalR.string.withdrawV2_review_warning),
-                        style = CodeTheme.typography.caption,
+                        style = CodeTheme.typography.textSmall,
                         color = CodeTheme.colors.textSecondary,
                     )
                 }
@@ -117,8 +120,10 @@ private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onSh
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("withdraw-review-card")
             .background(CodeTheme.colors.backgroundRow, CodeTheme.shapes.medium)
-            .padding(horizontal = CodeTheme.dimens.inset),
+            .border(CodeTheme.dimens.border, CodeTheme.colors.border, CodeTheme.shapes.medium)
+            .padding(horizontal = CodeTheme.dimens.inset, vertical = 8.dp),
     ) {
         if (state.isMixed) {
             CardRow(
@@ -183,6 +188,7 @@ private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onSh
                 },
             ),
             labelColor = CodeTheme.colors.textMain,
+            labelStyle = CodeTheme.typography.textMedium,
         ) {
             // USDC, not the display currency: the planner's receive converted at the wallet's rate.
             RollingAmount(
@@ -200,14 +206,14 @@ private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onSh
         }
         CardDivider()
         // The address is the card's last row, in full: a long one wraps rather than truncates.
-        Column(modifier = Modifier.fillMaxWidth().padding(vertical = CodeTheme.dimens.grid.x3)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
             Text(
                 text = stringResource(WithdrawalR.string.withdrawV2_review_toAddress),
-                style = CodeTheme.typography.textMedium,
+                style = CodeTheme.typography.textSmall,
                 color = CodeTheme.colors.textSecondary,
             )
             Text(
-                modifier = Modifier.padding(top = CodeTheme.dimens.grid.x1),
+                modifier = Modifier.padding(top = 6.dp),
                 text = state.address,
                 style = CodeTheme.typography.textMedium,
                 color = CodeTheme.colors.textMain,
@@ -222,17 +228,18 @@ private fun CardRow(
     modifier: Modifier = Modifier,
     trailingLabel: @Composable () -> Unit = {},
     labelColor: Color = CodeTheme.colors.textSecondary,
+    labelStyle: TextStyle = CodeTheme.typography.textSmall,
     value: @Composable () -> Unit,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp),
+            .heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
-            style = CodeTheme.typography.textMedium,
+            style = labelStyle,
             color = labelColor,
         )
         trailingLabel()
@@ -251,27 +258,39 @@ private fun QuoteStatus(state: ReviewState) {
     val modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
     when {
         state.showsAccept && drop != null -> {
-            Column(
+            Row(
                 modifier = modifier
+                    .testTag("withdraw-review-callout")
                     .border(CodeTheme.dimens.border, CodeTheme.colors.warning, CodeTheme.shapes.medium)
-                    .padding(CodeTheme.dimens.inset),
-                verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = stringResource(WithdrawalR.string.withdrawV2_review_changed_title),
-                    style = CodeTheme.typography.textLarge,
-                    color = CodeTheme.colors.textMain,
+                Icon(
+                    modifier = Modifier.size(18.dp),
+                    painter = painterResource(WithdrawalR.drawable.ic_central_exclamation_triangle),
+                    contentDescription = null,
+                    tint = CodeTheme.colors.warning,
                 )
-                Text(
-                    text = stringResource(
-                        WithdrawalR.string.withdrawV2_review_changed_body,
-                        WithdrawReviewCopy.usdc(drop.previousCents),
-                        WithdrawReviewCopy.usdc(drop.newCents),
-                        WithdrawReviewCopy.signedDifference(drop),
-                    ),
-                    style = CodeTheme.typography.textMedium,
-                    color = CodeTheme.colors.textSecondary,
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(WithdrawalR.string.withdrawV2_review_changed_title),
+                        style = CodeTheme.typography.textMedium,
+                        color = CodeTheme.colors.textMain,
+                    )
+                    Text(
+                        text = stringResource(
+                            WithdrawalR.string.withdrawV2_review_changed_body,
+                            WithdrawReviewCopy.usdc(drop.previousCents),
+                            WithdrawReviewCopy.usdc(drop.newCents),
+                            WithdrawReviewCopy.signedDifference(drop),
+                        ),
+                        style = CodeTheme.typography.textSmall,
+                        color = CodeTheme.colors.textSecondary,
+                    )
+                }
             }
         }
 
@@ -279,18 +298,27 @@ private fun QuoteStatus(state: ReviewState) {
             Row(modifier = modifier, horizontalArrangement = Arrangement.Center) {
                 Row(
                     modifier = Modifier
+                        .testTag("withdraw-review-pill")
                         .background(CodeTheme.colors.backgroundRow, CircleShape)
-                        .padding(horizontal = CodeTheme.dimens.grid.x3, vertical = CodeTheme.dimens.grid.x1),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (state.pill == QuotePill.Updated) {
                         Icon(
-                            modifier = Modifier.padding(end = CodeTheme.dimens.grid.x1).size(14.dp),
-                            painter = painterResource(WithdrawalR.drawable.ic_check),
+                            modifier = Modifier.size(14.dp),
+                            painter = painterResource(WithdrawalR.drawable.ic_central_circle_check),
                             contentDescription = null,
-                            tint = Color.Unspecified,
+                            tint = CodeTheme.colors.textSuccess,
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.5.dp,
+                            color = CodeTheme.colors.textSecondary,
                         )
                     }
+                    // The label stays secondary in both states: only the check carries the green.
                     Text(
                         text = stringResource(
                             if (state.pill == QuotePill.Updating) {
@@ -299,8 +327,8 @@ private fun QuoteStatus(state: ReviewState) {
                                 WithdrawalR.string.withdrawV2_review_updated
                             },
                         ),
-                        style = CodeTheme.typography.caption,
-                        color = if (state.pill == QuotePill.Updated) CodeTheme.colors.textSuccess else CodeTheme.colors.textSecondary,
+                        style = CodeTheme.typography.textSmall,
+                        color = CodeTheme.colors.textSecondary,
                     )
                 }
             }

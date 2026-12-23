@@ -359,7 +359,7 @@ class WithdrawV2FixtureTest {
         rule.onNodeWithText("\$213.79", substring = true).assertIsDisplayed()
         rule.onNodeWithText("CA\$299.30", substring = true).assertDoesNotExist()
         // The address is the card's last row, and it reads in full.
-        rule.onNodeWithText(WithdrawV2Fixtures.VALID).assertIsDisplayed()
+        rule.onNodeWithText(WithdrawV2Fixtures.TOKEN_ACCOUNT).assertIsDisplayed()
     }
 
     @Test
