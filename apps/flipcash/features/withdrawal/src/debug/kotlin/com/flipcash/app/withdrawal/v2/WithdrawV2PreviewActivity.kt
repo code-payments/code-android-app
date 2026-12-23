@@ -94,6 +94,10 @@ internal object WithdrawV2Fixtures {
     const val CEILING = 187.82
     const val CEILING_TEXT = "\$187.82"
     const val FEE_MICROS = 250_000L
+
+    /** The fee plus one cent: the smallest withdrawal the app takes. */
+    const val MINIMUM_MICROS = FEE_MICROS + 10_000L
+    const val MINIMUM_TEXT = "\$0.26"
     const val FEE_TEXT = "\$0.25"
     const val AMOUNT_MICROS = 5_000_000L
 
@@ -401,6 +405,7 @@ private fun AmountFixture(fixture: WithdrawV2Fixture, onBack: () -> Unit, onAddr
     val controller = remember(fixture) {
         FixtureAmountController(
             enterUpTo = resources.getString(R.string.withdrawV2_amount_enterUpTo, WithdrawV2Fixtures.CEILING_TEXT),
+            minimum = resources.getString(R.string.withdrawV2_amount_minimum, WithdrawV2Fixtures.MINIMUM_TEXT),
             next = resources.getString(R.string.withdrawV2_amount_next),
         ).also { it.type(fixture.typed) }
     }
@@ -410,7 +415,7 @@ private fun AmountFixture(fixture: WithdrawV2Fixture, onBack: () -> Unit, onAddr
         onNext = {
             val micros = (controller.entered * 1_000_000).roundToLong()
             // The minimum is the fee plus one cent; under it the app explains with this tray.
-            if (micros < WithdrawV2Fixtures.FEE_MICROS + 10_000L) showTooSmallTray(resources) else onAddress(micros)
+            if (micros < WithdrawV2Fixtures.MINIMUM_MICROS) showTooSmallTray(resources) else onAddress(micros)
         },
     )
 }
@@ -646,6 +651,7 @@ private class FixtureChecks {
  */
 private class FixtureAmountController(
     private val enterUpTo: String,
+    private val minimum: String,
     private val next: String,
 ) : AmountEntryController {
     private val helper = NumberInputHelper()
@@ -693,8 +699,14 @@ private class FixtureAmountController(
 
     private fun configFor(entered: Double): AmountEntryConfig {
         val over = entered > WithdrawV2Fixtures.CEILING
+        // Under the minimum the hint turns to an error but "Next" stays on; the tray explains.
+        val belowMinimum = entered > 0.0 && (entered * 1_000_000).roundToLong() < WithdrawV2Fixtures.MINIMUM_MICROS
         return AmountEntryConfig(
-            hint = if (over) AmountEntryHint.Error(enterUpTo) else AmountEntryHint.Info(enterUpTo),
+            hint = when {
+                over -> AmountEntryHint.Error(enterUpTo)
+                belowMinimum -> AmountEntryHint.Error(minimum)
+                else -> AmountEntryHint.Info(enterUpTo)
+            },
             canConfirm = entered > 0.0 && !over,
             action = AmountEntryAction(label = AmountEntryLabel.Plain(next)),
         )

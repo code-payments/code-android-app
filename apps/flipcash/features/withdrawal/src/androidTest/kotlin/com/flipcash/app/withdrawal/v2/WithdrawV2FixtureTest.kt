@@ -1,8 +1,13 @@
 package com.flipcash.app.withdrawal.v2
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -12,10 +17,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flipcash.features.withdrawal.R
 import com.getcode.manager.BottomBarManager
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -64,6 +74,10 @@ class WithdrawV2FixtureTest {
     fun amountUnderTheMinimumRaisesTheTooSmallTray() {
         open(WithdrawV2Fixture.AmountTooSmall)
 
+        // The hint says so in the error colour before anything is tapped, and "Next" stays on.
+        rule.onNodeWithText(string(R.string.withdrawV2_amount_minimum, WithdrawV2Fixtures.MINIMUM_TEXT))
+            .assertIsDisplayed()
+        rule.onNodeWithText(enterUpTo).assertDoesNotExist()
         next.assertIsEnabled().performClick()
 
         awaitText(string(R.string.withdrawV2_amount_tooSmall_title))
@@ -107,9 +121,103 @@ class WithdrawV2FixtureTest {
         rule.onNodeWithText(string(R.string.withdrawV2_address_paste)).performClick()
 
         awaitText(string(R.string.withdrawV2_address_valid))
-        rule.onNodeWithText(WithdrawV2Fixtures.VALID).assertIsDisplayed()
+        rule.onNodeWithText(shortenAddress(WithdrawV2Fixtures.VALID)).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.withdrawV2_address_clear)).assertIsDisplayed()
         next.assertIsEnabled()
+    }
+
+    @Test
+    fun aLongAddressReadsHeadAndTailUnfocusedAndInFullWhenFocused() {
+        open(WithdrawV2Fixture.AddressValid)
+        awaitText(string(R.string.withdrawV2_address_valid))
+        val short = shortenAddress(WithdrawV2Fixtures.VALID)
+        assertEquals(
+            "${WithdrawV2Fixtures.VALID.take(ADDRESS_EDGE)}…${WithdrawV2Fixtures.VALID.takeLast(ADDRESS_EDGE)}",
+            short,
+        )
+        // What is drawn is head…tail; what the field holds is the whole address.
+        rule.onNode(hasSetTextAction()).assertIsNotFocused()
+        assertEquals(short, shownText())
+        assertEquals(WithdrawV2Fixtures.VALID, heldText())
+
+        rule.onNode(hasSetTextAction()).performClick()
+        rule.waitUntil(timeoutMillis = 5_000) { shownText() == WithdrawV2Fixtures.VALID }
+
+        rule.onNode(hasSetTextAction()).assertIsFocused()
+        assertEquals(WithdrawV2Fixtures.VALID, shownText())
+        assertEquals(WithdrawV2Fixtures.VALID, heldText())
+        // Focusing it did not touch what was entered, so the address is still valid and Next is on.
+        rule.onNodeWithText(string(R.string.withdrawV2_address_valid)).assertIsDisplayed()
+        next.assertIsEnabled()
+    }
+
+    @Test
+    fun aShortAddressIsNeverShortened() {
+        open(WithdrawV2Fixture.AddressInvalid)
+        awaitText(string(R.string.withdrawV2_address_invalid))
+
+        assertEquals(WithdrawV2Fixtures.MALFORMED, shownText())
+    }
+
+    @Test
+    fun theWalletLinkIsCentredFullWidthAndSixteenBelowTheStatus() {
+        open(WithdrawV2Fixture.AddressValid)
+        awaitText(string(R.string.withdrawV2_address_valid))
+
+        val field = rule.onNodeWithTag(ADDRESS_FIELD_TAG).getBoundsInRoot()
+        val status = rule.onNodeWithText(string(R.string.withdrawV2_address_valid)).getBoundsInRoot()
+        val link = rule.onNodeWithText(string(R.string.withdrawV2_address_noWallet)).getBoundsInRoot()
+        val label = rule.onNodeWithText(string(R.string.withdrawV2_address_noWallet), useUnmergedTree = true)
+            .getBoundsInRoot()
+
+        assertEquals("link spans the field", field.left.value, link.left.value, 0.5f)
+        assertEquals("link spans the field", field.width.value, link.width.value, 0.5f)
+        assertTrue("link is at least 44dp tall, was ${link.height}", link.height.value >= 44f - 0.5f)
+        assertEquals("link text is centred", field.centerX, label.centerX, 1f)
+        assertEquals("16dp under the status line", 16f, (link.top - status.bottom).value, 0.5f)
+    }
+
+    @Test
+    fun theWalletLinkFollowsTheFieldWhenThereIsNoStatus() {
+        open(WithdrawV2Fixture.AddressEmpty)
+
+        val field = rule.onNodeWithTag(ADDRESS_FIELD_TAG).getBoundsInRoot()
+        val link = rule.onNodeWithText(string(R.string.withdrawV2_address_noWallet)).getBoundsInRoot()
+
+        assertEquals("16dp under the field", 16f, (link.top - field.bottom).value, 0.5f)
+    }
+
+    @Test
+    fun retrySitsFlushRightWithA75By44HitBoxAndTheMessageCanWrap() {
+        open(WithdrawV2Fixture.AddressCheckFailed)
+        awaitText(string(R.string.withdrawV2_address_checkFailed))
+
+        val field = rule.onNodeWithTag(ADDRESS_FIELD_TAG).getBoundsInRoot()
+        val retry = rule.onNodeWithText(string(R.string.withdrawV2_address_retry)).getBoundsInRoot()
+        val message = rule.onNodeWithText(string(R.string.withdrawV2_address_checkFailed)).getBoundsInRoot()
+
+        assertEquals("hit box is 75dp wide", 75f, retry.width.value, 0.5f)
+        assertEquals("hit box is 44dp tall", 44f, retry.height.value, 0.5f)
+        assertEquals("flush right with the field", field.right.value, retry.right.value, 0.5f)
+        assertEquals("centred on the message", message.centerY, retry.centerY, 1f)
+        assertTrue("message stops before Retry", message.right <= retry.left)
+    }
+
+    @Test
+    fun theFieldKeepsItsHeightWhileACheckRuns() {
+        open(WithdrawV2Fixture.AddressChecking)
+        awaitText(string(R.string.withdrawV2_address_checking))
+        val checking = rule.onNodeWithTag(ADDRESS_FIELD_TAG).getBoundsInRoot().height
+
+        rule.onNodeWithText(string(R.string.withdrawV2_address_clear)).assertDoesNotExist()
+
+        // Back to the picker, then the same field once the check has settled.
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        open(WithdrawV2Fixture.AddressValid)
+        awaitText(string(R.string.withdrawV2_address_valid))
+        val valid = rule.onNodeWithTag(ADDRESS_FIELD_TAG).getBoundsInRoot().height
+
+        assertEquals(valid.value, checking.value, 0.5f)
     }
 
     @Test
@@ -200,8 +308,13 @@ class WithdrawV2FixtureTest {
 
         rule.onNodeWithTag("action_back").performClick()
 
+        // Review reads the address in full; back on the unfocused field it is drawn head…tail
+        // while the field still holds all of it.
         awaitText(string(R.string.withdrawV2_address_title))
-        rule.onNodeWithText(WithdrawV2Fixtures.VALID).assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertIsNotFocused()
+        assertEquals(shortenAddress(WithdrawV2Fixtures.VALID), shownText())
+        assertEquals(WithdrawV2Fixtures.VALID, heldText())
+        next.assertIsEnabled()
     }
 
     @Test
@@ -296,6 +409,15 @@ class WithdrawV2FixtureTest {
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("Fixture Coin 54"))
         rule.onNodeWithText("Fixture Coin 54").assertIsDisplayed()
     }
+
+    private fun shownText(): String = rule.onNode(hasSetTextAction()).fetchSemanticsNode()
+        .config[SemanticsProperties.EditableText].text
+
+    private fun heldText(): String = rule.onNode(hasSetTextAction()).fetchSemanticsNode()
+        .config[SemanticsProperties.InputText].text
+
+    private val DpRect.centerX: Float get() = (left.value + right.value) / 2f
+    private val DpRect.centerY: Float get() = (top.value + bottom.value) / 2f
 
     private val next get() = rule.onNodeWithText(string(R.string.withdrawV2_amount_next))
 

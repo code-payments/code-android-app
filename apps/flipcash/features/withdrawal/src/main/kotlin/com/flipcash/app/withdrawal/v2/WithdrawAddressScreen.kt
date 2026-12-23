@@ -10,23 +10,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.flipcash.features.withdrawal.R as WithdrawalR
 import com.getcode.theme.CodeTheme
@@ -59,6 +67,18 @@ internal fun WithdrawAddressContent(
     onBack: () -> Unit,
 ) {
     val keyboard = rememberKeyboardController()
+
+    // Unfocused, a long address reads head…tail; focused, the whole address is there to edit. Only
+    // the rendered text changes: the field state, validation, paste and the hand-off keep the full
+    // address.
+    var focused by remember { mutableStateOf(false) }
+    val shortened = remember(focused) {
+        if (focused) null
+        else OutputTransformation {
+            val full = asCharSequence().toString()
+            if (shortenAddress(full) != full) replace(ADDRESS_EDGE, full.length - ADDRESS_EDGE, "…")
+        }
+    }
 
     // The field is the source of what is typed; the model owns what it means. A paste or a clear
     // rewrites the field from the model.
@@ -115,8 +135,13 @@ internal fun WithdrawAddressContent(
             TextInput(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onFocusChanged { onFocusChanged(it.isFocused) },
+                    .testTag(ADDRESS_FIELD_TAG)
+                    .onFocusChanged {
+                        focused = it.hasFocus
+                        onFocusChanged(it.isFocused)
+                    },
                 state = textField,
+                outputTransformation = shortened,
                 placeholder = stringResource(WithdrawalR.string.withdrawV2_address_placeholder),
                 placeholderStyle = CodeTheme.typography.textMedium,
                 maxLines = 1,
@@ -133,11 +158,20 @@ internal fun WithdrawAddressContent(
                 },
                 trailingIcon = {
                     when {
-                        state.showChecking -> CircularProgressIndicator(
-                            modifier = Modifier.padding(end = CodeTheme.dimens.grid.x3).size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = CodeTheme.colors.textSecondary,
-                        )
+                        // Same 44dp box as the Paste/Clear actions, so the field does not change
+                        // height while it checks.
+                        state.showChecking -> Box(
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .padding(end = CodeTheme.dimens.grid.x3),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = CodeTheme.colors.textSecondary,
+                            )
+                        }
 
                         state.isFilled -> FieldAction(stringResource(WithdrawalR.string.withdrawV2_address_clear), true, onClear)
                         else -> FieldAction(stringResource(WithdrawalR.string.withdrawV2_address_paste), state.canPaste, onPaste)
@@ -155,21 +189,37 @@ internal fun WithdrawAddressContent(
 
             AddressStatusLine(state = state, onRetry = onRetry)
 
+            // The column's own gap plus this padding makes 16dp under the field or status line, and
+            // the link follows whichever of them is last.
             Box(
                 modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp - CodeTheme.dimens.grid.x2)
                     .heightIn(min = 44.dp)
                     .clickable(onClick = onNoWallet),
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = stringResource(WithdrawalR.string.withdrawV2_address_noWallet),
                     style = CodeTheme.typography.textMedium,
                     color = CodeTheme.colors.textSecondary,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
     }
 }
+
+/** Test tag of the whole address field, decoration included. */
+internal const val ADDRESS_FIELD_TAG = "withdraw_address_field"
+
+/** Characters kept at each end of an unfocused long address. */
+internal const val ADDRESS_EDGE = 10
+
+/** [address] as head…tail, or unchanged when shortening it would not save anything. Display only. */
+internal fun shortenAddress(address: String): String =
+    if (address.length <= ADDRESS_EDGE * 2 + 1) address
+    else "${address.take(ADDRESS_EDGE)}…${address.takeLast(ADDRESS_EDGE)}"
 
 @Composable
 private fun FieldAction(label: String, enabled: Boolean, onClick: () -> Unit) {
@@ -211,15 +261,15 @@ private fun AddressStatusLine(state: AddressState, onRetry: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f),
             text = stringResource(message),
             style = CodeTheme.typography.caption,
             color = color,
         )
         if (action != null) {
             Box(
-                modifier = Modifier.heightIn(min = 44.dp).clickable(onClick = onRetry),
-                contentAlignment = Alignment.Center,
+                modifier = Modifier.sizeIn(minWidth = 75.dp, minHeight = 44.dp).clickable(onClick = onRetry),
+                contentAlignment = Alignment.CenterEnd,
             ) {
                 Text(
                     text = stringResource(action),
