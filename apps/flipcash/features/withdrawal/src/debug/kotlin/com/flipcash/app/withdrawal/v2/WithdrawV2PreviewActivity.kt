@@ -47,6 +47,7 @@ import com.flipcash.shared.amountentry.AmountEntryController
 import com.flipcash.shared.amountentry.AmountEntryDelegate
 import com.flipcash.shared.amountentry.AmountEntryHint
 import com.flipcash.shared.amountentry.AmountEntryLabel
+import com.flipcash.app.tokens.Rational
 import com.flipcash.shared.payments.withdrawal.WithdrawalBalance
 import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
@@ -143,6 +144,22 @@ internal object ReviewFixtures {
             WithdrawalBalance(TOKEN_A, 3_000_000, null),
             WithdrawalBalance(TOKEN_B, 4_500_000, null),
         ),
+        usdRate = Rational.parse("1")!!,
+    )
+
+    /** CA$100 of Dollars and a CA$1,000 balance at 1.40 CAD per USD, flat fee CA$0.70: CA$300 is mixed. */
+    const val LOCAL_AMOUNT_MICROS = 300_000_000L
+    const val LOCAL_FEE_MICROS = 700_000L
+
+    fun localInputs() = WithdrawalFundingInputs(
+        currency = CurrencyCode.CAD,
+        minorDigits = 2,
+        flatFeeMicros = LOCAL_FEE_MICROS,
+        balances = listOf(
+            WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 100_000_000, null),
+            WithdrawalBalance(TOKEN_C, 1_000_000_000, null),
+        ),
+        usdRate = Rational.parse("1.4")!!,
     )
 
     /** Dollars 1.00 and 54 balances: the breakdown at the ceiling lists all 55 and scrolls. */
@@ -152,6 +169,7 @@ internal object ReviewFixtures {
         flatFeeMicros = FEE_REST,
         balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 1_000_000, null)) +
             (1..54).map { WithdrawalBalance("tok-%02d".format(it), 2_000_000L + it * 10_000L, null) },
+        usdRate = Rational.parse("1")!!,
     )
 }
 
@@ -236,6 +254,12 @@ internal enum class WithdrawV2Fixture(
         "Fixture: review, mixed",
         "review-mixed",
         amountMicros = ReviewFixtures.MIXED_MICROS,
+        script = ReviewScript.Rest,
+    ),
+    ReviewLocalCurrency(
+        "Fixture: review, local currency",
+        "review-local",
+        amountMicros = ReviewFixtures.LOCAL_AMOUNT_MICROS,
         script = ReviewScript.Rest,
     ),
     ReviewRefreshing(
@@ -491,7 +515,11 @@ private fun ReviewFixture(
             scope = scope,
             address = address,
             amountMicros = amountMicros,
-            initial = ReviewFixtures.inputs(),
+            initial = if (fixture == WithdrawV2Fixture.ReviewLocalCurrency) {
+                ReviewFixtures.localInputs()
+            } else {
+                ReviewFixtures.inputs()
+            },
             funding = feed,
             refreshMillis = if (script == ReviewScript.Refreshing) {
                 ReviewFixtures.HOLD_MS
@@ -521,7 +549,7 @@ private fun ReviewFixture(
     if (showBreakdown) {
         WithdrawBreakdownContent(
             rows = WithdrawBreakdown.rows(state.legs, ReviewFixtures::name),
-            currencyCode = state.currencyCode,
+            currencyCode = state.currency,
             onBack = { showBreakdown = false },
         )
         return
@@ -567,7 +595,7 @@ private fun BreakdownFixture(fixture: WithdrawV2Fixture, onBack: () -> Unit) {
         val amount = if (many) inputs.ceilingMicros() else fixture.amountMicros
         WithdrawBreakdown.rows(inputs.plan(amount).legs, ReviewFixtures::name)
     }
-    WithdrawBreakdownContent(rows = rows, currencyCode = "USD", onBack = onBack)
+    WithdrawBreakdownContent(rows = rows, currencyCode = CurrencyCode.USD, onBack = onBack)
 }
 
 /** Tray 2.9, as `WithdrawAddressViewModel.showNoWalletTray` raises it. */

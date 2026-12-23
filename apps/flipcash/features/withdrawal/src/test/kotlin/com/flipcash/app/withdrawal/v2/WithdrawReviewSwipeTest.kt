@@ -55,6 +55,7 @@ class WithdrawReviewSwipeTest {
                     WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 4_000_000, null),
                     WithdrawalBalance("tok-a", 10_000_000, null),
                 ),
+        usdRate = AT_PAR,
             ),
             funding = MutableSharedFlow(),
         )
@@ -151,7 +152,7 @@ class WithdrawReviewSwipeTest {
         val before = harness.state
         harness.state = before.copy(
             phase = ReviewPhase.Dropped,
-            drop = QuoteDrop(previousMicros = before.receiveMicros, newMicros = before.receiveMicros - 230_000),
+            drop = QuoteDrop(previousCents = before.receiveUsdcCents, newCents = before.receiveUsdcCents - 23),
             generation = before.generation + 1,
         )
         show(harness)

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.flipcash.features.withdrawal.R as WithdrawalR
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.components.AppBarWithTitle
+import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.ui.theme.CodeScaffold
 
 /**
@@ -27,7 +28,7 @@ import com.getcode.ui.theme.CodeScaffold
 @Composable
 internal fun WithdrawBreakdownContent(
     rows: List<BreakdownRow>,
-    currencyCode: String,
+    currencyCode: CurrencyCode,
     onBack: () -> Unit,
 ) {
     CodeScaffold(
@@ -63,7 +64,7 @@ internal fun WithdrawBreakdownContent(
 }
 
 @Composable
-private fun BreakdownRowItem(row: BreakdownRow, currencyCode: String) {
+private fun BreakdownRowItem(row: BreakdownRow, currencyCode: CurrencyCode) {
     val used = WithdrawReviewCopy.money(row.usedMicros, currencyCode)
     val value = if (row.partial) {
         stringResource(

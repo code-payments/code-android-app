@@ -320,8 +320,7 @@ class WithdrawV2FixtureTest {
         rule.onNode(hasSetTextAction()).assertIsNotFocused()
         assertEquals(shortenAddress(WithdrawV2Fixtures.VALID), shownText())
         assertEquals(WithdrawV2Fixtures.VALID, heldText())
-
-        // The address step checks the address again when it reopens; "Next" comes on once that lands.
+        // Back rebuilds the step, which pastes and checks the address again before Next is on.
         awaitText(string(R.string.withdrawV2_address_valid))
         next.assertIsEnabled()
     }
@@ -343,6 +342,20 @@ class WithdrawV2FixtureTest {
         rule.onNodeWithText(string(R.string.withdrawV2_review_amount)).performClick()
         rule.onNodeWithText(string(R.string.withdrawV2_breakdown_title)).assertDoesNotExist()
         rule.onNodeWithText(string(R.string.withdrawV2_review_title)).assertIsDisplayed()
+    }
+
+    @Test
+    fun aLocalCurrencyReviewNamesItsCurrencyAndConvertsTheReceiveToUsdc() {
+        open(WithdrawV2Fixture.ReviewLocalCurrency)
+
+        awaitText(string(R.string.withdrawV2_review_estimatedReceive))
+        // CA$300 at 1.40 less the CA$0.70 flat fee: CA$299.30, which is $213.79 USDC, never CA$ labelled USDC.
+        rule.onNodeWithText("CA\$300.00").assertIsDisplayed()
+        rule.onNodeWithText("CA\$0.70").assertIsDisplayed()
+        rule.onNodeWithText("\$213.79", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("CA\$299.30", substring = true).assertDoesNotExist()
+        // The address is the card's last row, and it reads in full.
+        rule.onNodeWithText(WithdrawV2Fixtures.VALID).assertIsDisplayed()
     }
 
     @Test
@@ -485,6 +498,7 @@ class WithdrawV2FixtureTest {
     // The picker is a scrolling column: on a 1080x2400 screen its last rows start below the fold,
     // where a click lands on nothing.
     private fun open(fixture: WithdrawV2Fixture) {
+        // The picker scrolls, and the later rows sit under the system bar until scrolled to.
         rule.onNodeWithText(fixture.label).performScrollTo().performClick()
     }
 

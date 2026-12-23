@@ -5,19 +5,36 @@ import com.flipcash.features.withdrawal.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.model.financial.CurrencyCode
+import com.flipcash.shared.payments.withdrawal.WithdrawalUsdc
 import com.getcode.opencode.model.financial.Fiat
 
 /** Amounts and rates as the review writes them. */
 internal object WithdrawReviewCopy {
-    /** [micros] in [currencyCode] with the app's amount formatting, e.g. "$9.73". */
-    fun money(micros: Long, currencyCode: String): String =
-        Fiat(micros, CurrencyCode.tryValueOf(currencyCode) ?: CurrencyCode.USD).formatted()
+    /**
+     * [micros] of [currency] with the app's amount formatting, e.g. "$9.73" or "CA$300.00". A dollar
+     * sign that more than one currency uses is written with its country ("CA$", "AU$"), and a currency
+     * with no sign of its own gets its code after the figure, so a local amount is never mistaken for
+     * USD. There is no fallback currency: the caller names one.
+     */
+    fun money(micros: Long, currency: CurrencyCode): String {
+        val fiat = Fiat(micros, currency)
+        val sign = currency.singleCharacterCurrencySymbol
+        return when {
+            currency == CurrencyCode.USD -> fiat.formatted()
+            sign == null -> fiat.formatted(showPrefix = false, suffix = currency.name)
+            sign == "$" -> fiat.formatted(showPrefix = false, extraPrefix = currency.name.take(2) + "$")
+            else -> fiat.formatted()
+        }
+    }
 
-    /** 3.5c's difference, written with an ASCII hyphen as drawn: "-$0.23". */
-    fun signedDifference(drop: QuoteDrop, currencyCode: String): String {
-        val diff = drop.differenceMicros
+    /** [cents] of USDC as dollars, e.g. "$213.79". The caller adds " USDC" where the design does. */
+    fun usdc(cents: Long): String = Fiat(WithdrawalUsdc.microsOf(cents), CurrencyCode.USD).formatted()
+
+    /** 3.5c's difference of displayed USDC cents, written with an ASCII hyphen as drawn: "-$0.23". */
+    fun signedDifference(drop: QuoteDrop): String {
+        val diff = drop.differenceCents
         val sign = if (diff < 0) "-" else "+"
-        return sign + money(kotlin.math.abs(diff), currencyCode)
+        return sign + usdc(kotlin.math.abs(diff))
     }
 
     /** `{rate}` in tray 3.8: basis points as a percentage, "1%" for 100. */

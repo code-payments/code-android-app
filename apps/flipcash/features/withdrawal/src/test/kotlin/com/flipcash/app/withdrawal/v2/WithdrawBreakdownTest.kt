@@ -34,6 +34,7 @@ class WithdrawBreakdownTest {
                     poolSellFeeBps = if (it.isNull("pool_sell_fee_bps")) null else it.getInt("pool_sell_fee_bps"),
                 )
             },
+        usdRate = AT_PAR,
         )
     }
 
@@ -64,7 +65,7 @@ class WithdrawBreakdownTest {
     fun `fifty four balances give fifty four rows that all add up`() {
         val balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 1_000_000, null)) +
             (1..54).map { WithdrawalBalance("tok-%02d".format(it), 2_000_000L + it * 10_000L, null) }
-        val inputs = WithdrawalFundingInputs(CurrencyCode.USD, 2, 250_000, balances)
+        val inputs = WithdrawalFundingInputs(CurrencyCode.USD, 2, 250_000, balances, AT_PAR)
         val amount = inputs.ceilingMicros()
         val plan = inputs.plan(amount)
         val rows = WithdrawBreakdown.rows(plan.legs) { it }

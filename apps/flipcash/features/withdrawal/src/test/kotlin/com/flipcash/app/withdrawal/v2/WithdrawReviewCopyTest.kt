@@ -2,6 +2,7 @@ package com.flipcash.app.withdrawal.v2
 
 import org.junit.Test
 import java.io.File
+import com.getcode.opencode.model.financial.CurrencyCode
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -17,9 +18,24 @@ class WithdrawReviewCopyTest {
 
     @Test
     fun `the callout difference uses an ASCII hyphen`() {
-        val text = WithdrawReviewCopy.signedDifference(QuoteDrop(9_730_000, 9_500_000), "USD")
+        val text = WithdrawReviewCopy.signedDifference(QuoteDrop(previousCents = 973, newCents = 950))
         assertEquals("-\$0.23", text)
         assertTrue(text.all { it.code < 128 })
+    }
+
+    @Test
+    fun `a rise is written with a plus and USDC amounts always carry the dollar sign`() {
+        assertEquals("+\$0.05", WithdrawReviewCopy.signedDifference(QuoteDrop(previousCents = 950, newCents = 955)))
+        assertEquals("\$213.79", WithdrawReviewCopy.usdc(21_379))
+        assertEquals("\$0.05", WithdrawReviewCopy.usdc(5))
+    }
+
+    @Test
+    fun `local fiat names its country, never a bare dollar sign`() {
+        assertEquals("CA\$300.00", WithdrawReviewCopy.money(300_000_000, CurrencyCode.CAD))
+        assertEquals("CA\$0.70", WithdrawReviewCopy.money(700_000, CurrencyCode.CAD))
+        assertEquals("AU\$12.50", WithdrawReviewCopy.money(12_500_000, CurrencyCode.AUD))
+        assertEquals("\$300.00", WithdrawReviewCopy.money(300_000_000, CurrencyCode.USD))
     }
 
     @Test

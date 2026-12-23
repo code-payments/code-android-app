@@ -1,6 +1,7 @@
 package com.flipcash.app.withdrawal.v2
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -97,22 +99,9 @@ internal fun WithdrawReviewContent(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = CodeTheme.dimens.inset),
-            verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x3),
+                .padding(horizontal = CodeTheme.dimens.inset)
+                .padding(top = CodeTheme.dimens.grid.x3),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1)) {
-                Text(
-                    text = stringResource(WithdrawalR.string.withdrawV2_review_toAddress),
-                    style = CodeTheme.typography.caption,
-                    color = CodeTheme.colors.textSecondary,
-                )
-                Text(
-                    text = state.address,
-                    style = CodeTheme.typography.textMedium,
-                    color = CodeTheme.colors.textMain,
-                )
-            }
-
             ReviewCardBody(state, onShowBreakdown, onShowFeesInfo)
 
             QuoteStatus(state)
@@ -122,7 +111,7 @@ internal fun WithdrawReviewContent(
 
 @Composable
 private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onShowFeesInfo: () -> Unit) {
-    val code = state.currencyCode
+    val code = state.currency
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -190,16 +179,30 @@ private fun ReviewCardBody(state: ReviewState, onShowBreakdown: () -> Unit, onSh
                 },
             ),
         ) {
-            val shown = WithdrawReviewCopy.money(state.receiveMicros, code)
+            // USDC, not the display currency: the planner's receive converted at the wallet's rate.
             RollingAmount(
-                text = shown,
-                rollFrom = state.rollFromMicros?.let { WithdrawReviewCopy.money(it, code) },
-                rollsUp = state.rollFromMicros?.let { state.receiveMicros >= it } ?: true,
+                text = WithdrawReviewCopy.usdc(state.receiveUsdcCents),
+                rollFrom = state.rollFromUsdcCents?.let(WithdrawReviewCopy::usdc),
+                rollsUp = state.rollFromUsdcCents?.let { state.receiveUsdcCents >= it } ?: true,
                 style = CodeTheme.typography.textMedium,
                 color = CodeTheme.colors.textMain,
             )
             Text(
                 text = " USDC",
+                style = CodeTheme.typography.textMedium,
+                color = CodeTheme.colors.textMain,
+            )
+        }
+        // The address is the card's last row, in full: a long one wraps rather than truncates.
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = CodeTheme.dimens.grid.x3)) {
+            Text(
+                text = stringResource(WithdrawalR.string.withdrawV2_review_toAddress),
+                style = CodeTheme.typography.textMedium,
+                color = CodeTheme.colors.textSecondary,
+            )
+            Text(
+                modifier = Modifier.padding(top = CodeTheme.dimens.grid.x1),
+                text = state.address,
                 style = CodeTheme.typography.textMedium,
                 color = CodeTheme.colors.textMain,
             )
@@ -231,17 +234,19 @@ private fun CardRow(
     }
 }
 
-/** The pill under the card, or 3.5c's callout in its place. */
+/**
+ * Under the card, 16dp below it: the "Updated" pill with a green check, or 3.5c's callout in its place.
+ * The callout carries only the previous estimate; the card above already shows the new one.
+ */
 @Composable
 private fun QuoteStatus(state: ReviewState) {
     val drop = state.drop
+    val modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
     when {
         state.showsAccept && drop != null -> {
-            val code = state.currencyCode
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CodeTheme.colors.backgroundRow, CodeTheme.shapes.medium)
+                modifier = modifier
+                    .border(CodeTheme.dimens.border, CodeTheme.colors.warning, CodeTheme.shapes.medium)
                     .padding(CodeTheme.dimens.inset),
                 verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x1),
             ) {
@@ -253,9 +258,9 @@ private fun QuoteStatus(state: ReviewState) {
                 Text(
                     text = stringResource(
                         WithdrawalR.string.withdrawV2_review_changed_body,
-                        WithdrawReviewCopy.money(drop.previousMicros, code),
-                        WithdrawReviewCopy.money(drop.newMicros, code),
-                        WithdrawReviewCopy.signedDifference(drop, code),
+                        WithdrawReviewCopy.usdc(drop.previousCents),
+                        WithdrawReviewCopy.usdc(drop.newCents),
+                        WithdrawReviewCopy.signedDifference(drop),
                     ),
                     style = CodeTheme.typography.textMedium,
                     color = CodeTheme.colors.textSecondary,
@@ -264,21 +269,33 @@ private fun QuoteStatus(state: ReviewState) {
         }
 
         state.pill != QuotePill.None -> {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                Text(
+            Row(modifier = modifier, horizontalArrangement = Arrangement.Center) {
+                Row(
                     modifier = Modifier
                         .background(CodeTheme.colors.backgroundRow, CircleShape)
                         .padding(horizontal = CodeTheme.dimens.grid.x3, vertical = CodeTheme.dimens.grid.x1),
-                    text = stringResource(
-                        if (state.pill == QuotePill.Updating) {
-                            WithdrawalR.string.withdrawV2_review_updating
-                        } else {
-                            WithdrawalR.string.withdrawV2_review_updated
-                        },
-                    ),
-                    style = CodeTheme.typography.caption,
-                    color = if (state.pill == QuotePill.Updated) CodeTheme.colors.textSuccess else CodeTheme.colors.textSecondary,
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.pill == QuotePill.Updated) {
+                        Icon(
+                            modifier = Modifier.padding(end = CodeTheme.dimens.grid.x1).size(14.dp),
+                            painter = painterResource(WithdrawalR.drawable.ic_check),
+                            contentDescription = null,
+                            tint = Color.Unspecified,
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            if (state.pill == QuotePill.Updating) {
+                                WithdrawalR.string.withdrawV2_review_updating
+                            } else {
+                                WithdrawalR.string.withdrawV2_review_updated
+                            },
+                        ),
+                        style = CodeTheme.typography.caption,
+                        color = if (state.pill == QuotePill.Updated) CodeTheme.colors.textSuccess else CodeTheme.colors.textSecondary,
+                    )
+                }
             }
         }
     }

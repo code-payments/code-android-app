@@ -1,5 +1,6 @@
 package com.flipcash.app.withdrawal.v2
 
+import com.flipcash.app.tokens.Rational
 import com.flipcash.shared.payments.withdrawal.WithdrawalBalance
 import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
@@ -34,6 +35,7 @@ class WithdrawReviewModelTest {
             WithdrawalBalance(dollars, 4_000_000, null),
             WithdrawalBalance("tok-a", 10_000_000, null),
         ),
+        usdRate = AT_PAR,
     )
 
     private class Rig(test: TestScope, initial: WithdrawalFundingInputs, amount: Long) {
@@ -100,57 +102,180 @@ class WithdrawReviewModelTest {
     @Test
     fun `a rise lands as 3_5b and the pill clears after two seconds`() = runTest {
         val rig = Rig(this, inputs(), 6_000_000)
-        val before = rig.state.receiveMicros
+        val before = rig.state.receiveUsdcCents
         rig.emit(inputs(flat = 200_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         val landed = rig.state
         assertEquals(ReviewPhase.Ready, landed.phase)
         assertEquals(QuotePill.Updated, landed.pill)
         assertEquals(6_000_000 - 200_000, landed.receiveMicros)
-        assertEquals(before, landed.rollFromMicros)
+        assertEquals(580L, landed.receiveUsdcCents)
+        assertEquals(before, landed.rollFromUsdcCents)
         assertTrue(landed.canSwipe)
         advanceTimeBy(1_999)
         assertEquals(QuotePill.Updated, rig.state.pill)
         advanceTimeBy(2)
         assertEquals(QuotePill.None, rig.state.pill)
-        assertNull(rig.state.rollFromMicros)
+        assertNull(rig.state.rollFromUsdcCents)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
-    /** 10.00 withdrawn on a 2.50 flat fee receives 9.75; 1% of that is 97_500 micros. */
-    private fun tenDollarRig(test: TestScope) = Rig(
-        test,
-        WithdrawalFundingInputs(
-            CurrencyCode.USD, 2, 250_000,
-            listOf(WithdrawalBalance(dollars, 4_000_000, null), WithdrawalBalance("tok-a", 20_000_000, null)),
-        ),
-        10_000_000,
-    )
+    /** 10.00 withdrawn on a 2.50 flat fee receives 9.75 (975 cents); 1% of that is 9.75 cents. */
+    private fun tenDollarRig(test: TestScope, flat: Long = 250_000) = Rig(test, ten(flat), 10_000_000)
 
-    private fun ten(flat: Long) = WithdrawalFundingInputs(
-        CurrencyCode.USD, 2, flat,
-        listOf(WithdrawalBalance(dollars, 4_000_000, null), WithdrawalBalance("tok-a", 20_000_000, null)),
-    )
+    private fun ten(flat: Long, rate: Rational = AT_PAR, currency: CurrencyCode = CurrencyCode.USD) =
+        WithdrawalFundingInputs(
+            currency, 2, flat,
+            listOf(WithdrawalBalance(dollars, 4_000_000, null), WithdrawalBalance("tok-a", 20_000_000, null)), rate
+        )
 
     @Test
-    fun `exactly 1 percent down is still 3_5b`() = runTest {
+    fun `nine cents down on 975 is 3_5b and ten cents is 3_5c, whatever the micros underneath`() = runTest {
+        val within = tenDollarRig(this)
+        // 9.66 receives 966 cents: 9 down, under 1% of 975 (9.75 cents).
+        within.emit(ten(340_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Ready, within.state.phase)
+        assertEquals(QuotePill.Updated, within.state.pill)
+        assertEquals(966L, within.state.receiveUsdcCents)
+        within.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+
+        val past = tenDollarRig(this)
+        // 9.65 receives 965 cents: 10 down, past 9.75 cents.
+        past.emit(ten(350_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Dropped, past.state.phase)
+        assertEquals(QuoteDrop(previousCents = 975, newCents = 965), past.state.drop)
+        assertTrue(past.state.showsAccept && !past.state.showsWarning && !past.state.canSwipe)
+        past.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `exactly 1 percent down is 3_5b and one cent more is 3_5c`() = runTest {
+        // 10.00 flat 0 receives 1000 cents, so 1% is exactly 10 cents.
+        val exact = tenDollarRig(this, flat = 0)
+        exact.emit(ten(100_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(990L, exact.state.receiveUsdcCents)
+        assertEquals(ReviewPhase.Ready, exact.state.phase)
+        exact.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+
+        val over = tenDollarRig(this, flat = 0)
+        over.emit(ten(110_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(989L, over.state.receiveUsdcCents)
+        assertEquals(ReviewPhase.Dropped, over.state.phase)
+        over.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `sub-cent movement is measured on the cents shown, rounding half up`() = runTest {
+        // 9.895 is a tie that rounds up to 990, so it is still exactly 1% down.
+        val tie = tenDollarRig(this, flat = 0)
+        tie.emit(ten(105_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(990L, tie.state.receiveUsdcCents)
+        assertEquals(ReviewPhase.Ready, tie.state.phase)
+        tie.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+
+        // One micro under the tie rounds down to 989: past 1%.
+        val under = tenDollarRig(this, flat = 0)
+        under.emit(ten(105_001))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(989L, under.state.receiveUsdcCents)
+        assertEquals(ReviewPhase.Dropped, under.state.phase)
+        under.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+
+        // A change that moves the micros but not the cents shown is not a change at all.
+        val same = tenDollarRig(this, flat = 0)
+        same.emit(ten(2_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(1000L, same.state.receiveUsdcCents)
+        assertEquals(ReviewPhase.Ready, same.state.phase)
+        same.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `CA 300 at 1_40 less CA 0_70 receives 213_79 USDC and a rate move alone can drop it`() = runTest {
+        fun cad(flat: Long, rate: Rational) = WithdrawalFundingInputs(
+            CurrencyCode.CAD, 2, flat,
+            listOf(WithdrawalBalance(dollars, 100_000_000, null), WithdrawalBalance("tok-a", 1_000_000_000, null)),
+            rate,
+        )
+        val rig = Rig(this, cad(700_000, AT_1_40), 300_000_000)
+        assertEquals(CurrencyCode.CAD, rig.state.currency)
+        assertEquals(299_300_000L, rig.state.receiveMicros)
+        assertEquals(21_379L, rig.state.receiveUsdcCents)
+
+        // The fiat receive is unchanged; only the rate moved, 1.40 -> 1.45: 206.41 USDC, 3.5% down.
+        rig.emit(cad(700_000, Rational.parse("1.45")!!))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(299_300_000L, rig.state.receiveMicros)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        assertEquals(QuoteDrop(previousCents = 21_379, newCents = 20_641), rig.state.drop)
+        rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `a drop stays locked through a recovery inside 1 percent until it is accepted`() = runTest {
         val rig = tenDollarRig(this)
-        rig.emit(ten(347_500))
+        rig.emit(ten(445_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        val generation = rig.state.generation
+        // Back to 974 cents: within 1% of 975, but nobody accepted the 956.
+        rig.emit(ten(260_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        assertEquals(QuoteDrop(975, 974), rig.state.drop)
+        assertEquals(generation, rig.state.generation)
+        assertTrue(rig.state.showsAccept && !rig.state.canSwipe)
+        assertFalse(rig.model.onConfirm(rig.state.generation))
+        assertTrue(rig.confirmations.isEmpty())
+        rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `a drop stays locked through unavailable and back`() = runTest {
+        val rig = tenDollarRig(this)
+        rig.emit(ten(445_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        rig.feed.emit(null)
+        assertEquals(ReviewPhase.Unavailable, rig.state.phase)
+        assertFalse(rig.model.onConfirm(rig.state.generation))
+        rig.emit(ten(250_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        assertEquals(ReviewPhase.Dropped, rig.state.phase)
+        assertFalse(rig.model.onConfirm(rig.state.generation))
+        assertTrue(rig.confirmations.isEmpty())
+        rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `missing funding makes the review unavailable instead of guessing a rate`() = runTest {
+        val rig = tenDollarRig(this)
+        rig.feed.emit(null)
+        assertEquals(ReviewPhase.Unavailable, rig.state.phase)
+        assertFalse(rig.state.canSwipe)
+        assertFalse(rig.model.onConfirm(rig.state.generation))
+        rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `after accepting, a small move is 3_5b against the accepted cents and the swipe is fresh`() = runTest {
+        val rig = tenDollarRig(this)
+        rig.emit(ten(445_000))
+        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
+        val dropGeneration = rig.state.generation
+        rig.model.onAccept()
+        assertNotEquals(dropGeneration, rig.state.generation)
+        assertFalse(rig.model.onConfirm(dropGeneration))
+        // 956 accepted -> 955 is a cent down.
+        rig.emit(ten(450_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Ready, rig.state.phase)
         assertEquals(QuotePill.Updated, rig.state.pill)
-        rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
-    }
-
-    @Test
-    fun `one micro past 1 percent is 3_5c with the callout numbers`() = runTest {
-        val rig = tenDollarRig(this)
-        rig.emit(ten(347_501))
-        advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
-        val s = rig.state
-        assertEquals(ReviewPhase.Dropped, s.phase)
-        assertEquals(QuoteDrop(previousMicros = 9_750_000, newMicros = 9_652_499), s.drop)
-        assertTrue(s.showsAccept && !s.showsWarning && !s.canSwipe)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -160,7 +285,7 @@ class WithdrawReviewModelTest {
             this,
             WithdrawalFundingInputs(
                 CurrencyCode.USD, 2, 0,
-                listOf(WithdrawalBalance(dollars, 100_000, null), WithdrawalBalance("tok-a", 20_000_000, null)),
+                listOf(WithdrawalBalance(dollars, 100_000, null), WithdrawalBalance("tok-a", 20_000_000, null)), AT_PAR
             ),
             1_000_000,
         )
@@ -168,12 +293,12 @@ class WithdrawReviewModelTest {
         rig.emit(
             WithdrawalFundingInputs(
                 CurrencyCode.USD, 2, 20_000,
-                listOf(WithdrawalBalance(dollars, 100_000, null), WithdrawalBalance("tok-a", 20_000_000, null)),
+                listOf(WithdrawalBalance(dollars, 100_000, null), WithdrawalBalance("tok-a", 20_000_000, null)), AT_PAR
             ),
         )
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
-        assertEquals(QuoteDrop(1_000_000, 980_000), rig.state.drop)
+        assertEquals(QuoteDrop(100, 98), rig.state.drop)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -216,7 +341,7 @@ class WithdrawReviewModelTest {
         rig.emit(ten(400_000))
         advanceTimeBy(WithdrawReviewModel.DEFAULT_REFRESH_MILLIS + 1)
         assertEquals(ReviewPhase.Dropped, rig.state.phase)
-        assertEquals(QuoteDrop(9_750_000, 9_600_000), rig.state.drop)
+        assertEquals(QuoteDrop(975, 960), rig.state.drop)
         rig.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
@@ -263,7 +388,7 @@ class WithdrawReviewModelTest {
         rig.emit(
             WithdrawalFundingInputs(
                 CurrencyCode.USD, 2, 250_000,
-                listOf(WithdrawalBalance(dollars, 1_000_000, null), WithdrawalBalance("tok-a", 1_000_000, null)),
+                listOf(WithdrawalBalance(dollars, 1_000_000, null), WithdrawalBalance("tok-a", 1_000_000, null)), AT_PAR
             ),
         )
         assertEquals(ReviewPhase.Unavailable, rig.state.phase)
@@ -276,7 +401,7 @@ class WithdrawReviewModelTest {
         flip.emit(
             WithdrawalFundingInputs(
                 CurrencyCode.USD, 2, 250_000,
-                listOf(WithdrawalBalance(dollars, 9_000_000, null), WithdrawalBalance("tok-a", 10_000_000, null)),
+                listOf(WithdrawalBalance(dollars, 9_000_000, null), WithdrawalBalance("tok-a", 10_000_000, null)), AT_PAR
             ),
         )
         assertEquals(ReviewPhase.Unavailable, flip.state.phase)

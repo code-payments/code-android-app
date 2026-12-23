@@ -67,6 +67,7 @@ class WithdrawAmountModelTest {
         minorDigits = 2,
         flatFeeMicros = flat,
         balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, dollars * 1_000_000, null)),
+        usdRate = AT_PAR,
     )
 
     @Test
@@ -137,6 +138,7 @@ class WithdrawAmountModelTest {
             minorDigits = 2,
             flatFeeMicros = 340_000,
             balances = listOf(WithdrawalBalance(WithdrawalFunding.DOLLARS_ID, 254_109_900, null)),
+        usdRate = AT_1_40,
         )
         val rig = Rig(this, inputs, "CAD", "Canadian Dollar")
         assertEquals(254_100_000L, rig.model.maxAmount.value?.quarks)

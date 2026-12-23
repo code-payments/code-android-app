@@ -18,15 +18,21 @@ import javax.inject.Inject
 
 /**
  * Everything [WithdrawalPlanner] needs, in the display currency: the held balances at full
- * precision, the flat withdrawal fee, and how many fraction digits the currency's smallest unit has.
+ * precision, the flat withdrawal fee, how many fraction digits the currency's smallest unit has, and
+ * the exact [usdRate] (display units per USD) they were valued at, so a display amount can be turned
+ * back into the USDC the send pays out. There is no default rate: a missing one is no inputs at all.
  */
 data class WithdrawalFundingInputs(
     val currency: CurrencyCode,
     val minorDigits: Int,
     val flatFeeMicros: Long,
     val balances: List<WithdrawalBalance>,
+    val usdRate: Rational,
 ) {
     val dollarsId: String get() = WithdrawalFunding.DOLLARS_ID
+
+    /** [fiatMicros] of the display currency as whole USDC cents at [usdRate], half up. Null past 64 bits. */
+    fun usdcCents(fiatMicros: Long): Long? = WithdrawalUsdc.cents(fiatMicros, usdRate)
 
     /** The Dollars held now, 0 with none. */
     val dollarsMicros: Long get() = balances.firstOrNull { it.id == dollarsId }?.fiatMicros ?: 0L
@@ -70,8 +76,13 @@ class WithdrawalFunding @Inject constructor(
         userFlags.resolvedFlags.map { it.withdrawalFeeAmount.effectiveValue },
     ) { _, rate, fee -> inputs(rate, fee.quarks) }
 
-    /** [flatFeeUsdMicros] is the flat fee in USD micros. */
+    /**
+     * [flatFeeUsdMicros] is the flat fee in USD micros. Null when [rate] can't value the wallet: an
+     * unusable fraction, or the 1:1 placeholder the exchange stands in for a currency it has no rate
+     * for. Withdrawing then would price local money as dollars.
+     */
     fun inputs(rate: Rate, flatFeeUsdMicros: Long): WithdrawalFundingInputs? {
+        if (rate.currency != CurrencyCode.USD && rate.fx == 1.0) return null
         val usdRate = Rational.fromRate(rate.fx) ?: return null
         val balances = ArrayList<WithdrawalBalance>()
         for (token in tokenCoordinator.cachedTokens()) {
@@ -90,6 +101,7 @@ class WithdrawalFunding @Inject constructor(
             minorDigits = rate.currency.fractionDigits,
             flatFeeMicros = fee,
             balances = balances,
+            usdRate = usdRate,
         )
     }
 
