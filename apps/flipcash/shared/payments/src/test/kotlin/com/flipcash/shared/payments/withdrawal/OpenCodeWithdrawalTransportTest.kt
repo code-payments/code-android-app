@@ -8,6 +8,8 @@ import com.codeinc.opencode.gen.currency.v1.verifiedLaunchpadCurrencyReserveStat
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.libs.currency.math.CurveTestInitializer
+import com.flipcash.services.controllers.AccountController
+import com.flipcash.services.models.UserFlags
 import com.flipcash.services.user.UserManager
 import com.getcode.opencode.controllers.CurrencyController
 import com.getcode.opencode.controllers.TokenController
@@ -34,19 +36,21 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
@@ -86,17 +90,36 @@ class OpenCodeWithdrawalTransportTest {
     private val transactions = mockk<TransactionOperations>()
     private val tokens = mockk<TokenCoordinator> {
         coEvery { refresh() } returns true
-        every { cachedToken(moony) } returns launchpadToken(moony)
     }
-    private val tokenController = mockk<TokenController>()
-    private val withdrawalFee = MutableStateFlow<Fiat?>(null)
+    /** What the server says of moony now, and what happens while it is asked. */
+    private var metadata: Result<List<Token>> = Result.success(listOf(launchpadToken(moony)))
+    private var onMetadata: () -> Unit = {}
+    private val tokenController = mockk<TokenController> {
+        coEvery { getTokenMetadata(any<List<Mint>>()) } coAnswers {
+            onMetadata()
+            metadata
+        }
+    }
+    /** What the server says the flat fee is now, and what happens while it is asked. */
+    private var fee: Result<Long?> = Result.success(500_000L)
+    private var onFee: () -> Unit = {}
+    private val accounts = mockk<AccountController> {
+        coEvery { getUserFlags() } coAnswers {
+            onFee()
+            fee.map { mockk<UserFlags>() }
+        }
+    }
+    private val flags = mockk<UserFlagsCoordinator> {
+        coEvery { withdrawalFeeFor(any()) } answers { fee.getOrThrow()?.let { Fiat(it, CurrencyCode.USD) } }
+    }
     private val transport = OpenCodeWithdrawalTransport(
         transactions = transactions,
         swaps = mockk<SwapRepository>(),
         tokenCoordinator = tokens,
         verifiedFiatCalculator = calculator(proofs, currencies),
         tokenController = tokenController,
-        userFlags = mockk<UserFlagsCoordinator> { every { withdrawalFee } returns this@OpenCodeWithdrawalTransportTest.withdrawalFee },
+        accounts = accounts,
+        userFlags = flags,
         userManager = mockk<UserManager> { every { accountCluster } answers { signedIn } },
     )
 
@@ -163,10 +186,27 @@ class OpenCodeWithdrawalTransportTest {
             "no source" to listOf(good.copy(balanceSource = AccountInfo.BalanceSource.Unknown)),
             "negative" to listOf(good.copy(balance = -1L)),
             "listed twice" to listOf(good, good.copy(balance = 1L)),
-        )
+        ) + AccountInfo.ManagementState.entries.filter { it != AccountInfo.ManagementState.Locked }.map { state ->
+            "cached while $state" to
+                listOf(good.copy(balanceSource = AccountInfo.BalanceSource.Cache, managementState = state))
+        }
         for ((why, accounts) in untrusted) {
             coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.success(accounts)
             assertIs<WithdrawalTransportError.UnusableAccounts>(transport.holdings(owner).exceptionOrNull(), why)
+        }
+    }
+
+    @Test
+    fun `a cached balance counts only under the server's lock, a blockchain one always`() = runTest {
+        val row = account(Mint.usdf, 5_000_000L)
+        val trusted = listOf(row.copy(balanceSource = AccountInfo.BalanceSource.Cache)) +
+            AccountInfo.ManagementState.entries.map { row.copy(managementState = it) }
+        for (account in trusted) {
+            coEvery { tokenController.fetchPrimaryAccounts(owner) } returns Result.success(listOf(account))
+            val holdings = transport.holdings(owner).getOrThrow()
+            assertEquals(5_000_000L, holdings.dollarsUsdMicros, "${account.balanceSource} ${account.managementState}")
+            assertTrue(holdings.lists(Mint.usdf))
+            assertFalse(holdings.lists(moony))
         }
     }
 
@@ -185,14 +225,44 @@ class OpenCodeWithdrawalTransportTest {
     // region 3: a missing fee is not a zero one
 
     @Test
-    fun `a fee that hasn't loaded is null and an explicit zero is zero`() {
-        assertNull(transport.feeUsdMicros())
+    fun `the flat fee is what the server says now, and missing is not zero`() = runTest {
+        assertEquals(500_000L, transport.feeUsdMicros())
 
-        withdrawalFee.value = Fiat(0L, CurrencyCode.USD)
+        fee = Result.success(0L)
         assertEquals(0L, transport.feeUsdMicros())
 
-        withdrawalFee.value = Fiat(500_000L, CurrencyCode.USD)
-        assertEquals(500_000L, transport.feeUsdMicros())
+        fee = Result.success(null)
+        assertNull(transport.feeUsdMicros())
+
+        fee = Result.failure(IllegalStateException("offline"))
+        assertNull(transport.feeUsdMicros())
+        coVerify(exactly = 4) { accounts.getUserFlags() }
+    }
+
+    @Test
+    fun `a flat fee answered to another account is no fee`() = runTest {
+        onFee = { signedIn = other }
+
+        assertNull(transport.feeUsdMicros())
+    }
+
+    @Test
+    fun `a sell is priced at the pool fee the server gives now, and not at all without one`() = runTest {
+        saveRate(CurrencyCode.USD, 1.0)
+        saveReserve()
+        assertEquals(0, transport.priceSell(moony, SOLD, Rate.oneToOne).getOrThrow().market.feeBps)
+
+        metadata = Result.success(listOf(launchpadToken(moony, feeBps = 100)))
+        assertEquals(100, transport.priceSell(moony, SOLD, Rate.oneToOne).getOrThrow().market.feeBps)
+
+        for (missing in listOf(emptyList(), listOf(launchpadToken(moony).copy(launchpadMetadata = null)))) {
+            metadata = Result.success(missing)
+            assertIs<WithdrawalTransportError.UnknownCurrency>(
+                transport.priceSell(moony, SOLD, Rate.oneToOne).exceptionOrNull(),
+            )
+        }
+        metadata = Result.failure(IllegalStateException("offline"))
+        assertIs<IllegalStateException>(transport.priceSell(moony, SOLD, Rate.oneToOne).exceptionOrNull())
     }
 
     // endregion
@@ -226,34 +296,165 @@ class OpenCodeWithdrawalTransportTest {
 
     @Test
     fun `the signed-in owner's sell, send and funding are dispatched once each`() = runTest {
-        coEvery { transactions.sell(any(), any(), any(), any(), any()) } returns Result.success(swapId)
-        coEvery { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(swapId)
-        coEvery { transactions.fundSwap(any(), any(), any(), any()) } returns Result.success(Unit)
+        acceptEverything()
 
         for ((what, dispatch) in paying()) assertTrue(dispatch().isSuccess, what)
 
         coVerify(exactly = 1) { transactions.sell(owner, any(), any(), swapId, any()) }
         coVerify(exactly = 1) { transactions.withdrawUsdf(any(), owner, destination, destinationOwner, any(), swapId, any()) }
-        coVerify(exactly = 1) { transactions.fundSwap(owner, any(), any(), fundingId) }
+        coVerify(exactly = 1) { transactions.fundSwap(owner, match { it.address == moony }, any(), fundingId) }
+        coVerify(exactly = 1) { transactions.fundSwap(owner, Token.usdf, any(), fundingId) }
     }
 
-    /** Priced while [owner] was signed in, so only the dispatch is left to refuse them. */
-    private suspend fun paying(): Map<String, suspend () -> Result<Unit>> {
-        saveRate(CurrencyCode.USD, 1.0)
-        saveReserve()
-        val sell = transport.priceSell(moony, SOLD, Rate.oneToOne).getOrThrow().amount
-        val send = transport.priceWithdrawal(5_000_000L, 500_000L, Rate.oneToOne).getOrThrow()
+    /** Approved while [owner] was signed in and the proofs were new, so only the dispatch is left to refuse them. */
+    private suspend fun paying(rate: Rate = Rate.oneToOne): Map<String, suspend () -> Result<Unit>> {
+        val sell = approvedSell(rate)
+        val send = ApprovedSend(5_000_000L, 500_000L, rate)
         return mapOf(
-            "sell" to { transport.sell(owner, moony, sell, swapId, fundingId) },
+            "sell" to { transport.sell(owner, sell, swapId, fundingId) },
             "send" to { transport.withdraw(owner, send, destination, destinationOwner, swapId, fundingId) },
-            "funding" to { transport.fund(owner, moony, sell, fundingId) },
+            "funding a sell" to { transport.fund(owner, sell, fundingId) },
+            "funding a send" to { transport.fund(owner, send, fundingId) },
         )
     }
+
+    private suspend fun approvedSell(rate: Rate = Rate.oneToOne): ApprovedSell {
+        saveRate(rate.currency, rate.fx)
+        saveReserve()
+        val priced = transport.priceSell(moony, SOLD, rate).getOrThrow()
+        return ApprovedSell(moony, SOLD, priced.netUsdMicros, priced.market.feeBps, 1L, rate, 500_000L)
+    }
+
+    private fun acceptEverything() {
+        coEvery { transactions.sell(any(), any(), any(), any(), any()) } returns Result.success(swapId)
+        coEvery { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(swapId)
+        coEvery { transactions.fundSwap(any(), any(), any(), any()) } returns Result.success(Unit)
+    }
+
+    /** The reason a dispatch was stopped before it reached the server. */
+    private suspend fun stopped(what: String, dispatch: suspend () -> Result<Unit>): Throwable =
+        assertIs<WithdrawalTransportError.NotDispatched>(dispatch().exceptionOrNull(), what).cause
 
     private fun verifyNothingMoved() {
         coVerify(exactly = 0) { transactions.sell(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { transactions.fundSwap(any(), any(), any(), any()) }
+    }
+
+    // endregion
+
+    // region the last check before the money moves
+
+    @Test
+    fun `an account that changes during the last check dispatches nothing`() = runTest {
+        for ((what, dispatch) in paying()) {
+            signedIn = owner
+            onFee = { now += 14.minutes }
+            // The proof is the last read, and the switch lands while it is fetched.
+            onFetch = {
+                saveRate(CurrencyCode.USD, 1.0)
+                saveReserve()
+                signedIn = other
+            }
+            assertIs<WithdrawalTransportError.AccountChanged>(dispatch().exceptionOrNull(), what)
+        }
+        verifyNothingMoved()
+    }
+
+    @Test
+    fun `a proof that expires during the last check is replaced or nothing is sent`() = runTest {
+        val rate = Rate(1.40, CurrencyCode.CAD)
+        for (at in listOf(779_999L, 780_001L)) {
+            for ((what, dispatch) in paying(rate)) {
+                val approved = now
+                onFee = { now = approved + at.milliseconds }
+                acceptEverything()
+                if (at < 780_000L) {
+                    assertTrue(dispatch().isSuccess, "$what at $at")
+                } else {
+                    assertIs<ComputeVerifiedFiatError.StaleRate>(stopped("$what at $at", dispatch))
+                }
+                now = approved
+            }
+            // Two starts and two fundings, all from the first round.
+            coVerify(exactly = 1) { transactions.sell(any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 2) { transactions.fundSwap(any(), any(), any(), any()) }
+        }
+    }
+
+    @Test
+    fun `a rate that moves during the last check sends nothing at the old one`() = runTest {
+        for ((what, dispatch) in paying(Rate(1.40, CurrencyCode.CAD))) {
+            saveRate(CurrencyCode.CAD, 1.40)
+            onFee = { saveRate(CurrencyCode.CAD, 1.45) }
+            assertIs<ComputeVerifiedFiatError.StaleRate>(stopped(what, dispatch))
+        }
+        verifyNothingMoved()
+    }
+
+    @Test
+    fun `a flat fee that changes or goes missing before dispatch sends nothing`() = runTest {
+        for ((what, dispatch) in paying()) {
+            fee = Result.success(600_000L)
+            assertIs<WithdrawalError.FeeChanged>(stopped(what, dispatch))
+            fee = Result.success(null)
+            assertIs<WithdrawalError.FeeUnavailable>(stopped(what, dispatch))
+            fee = Result.failure(IllegalStateException("offline"))
+            assertIs<WithdrawalError.FeeUnavailable>(stopped(what, dispatch))
+        }
+        verifyNothingMoved()
+    }
+
+    @Test
+    fun `a pool fee that changes or goes missing before dispatch sells and funds nothing`() = runTest {
+        for ((what, dispatch) in paying().filterKeys { it.endsWith("sell") }) {
+            metadata = Result.success(listOf(launchpadToken(moony, feeBps = 100)))
+            val changed = assertIs<WithdrawalError.SellChanged>(stopped(what, dispatch))
+            assertEquals(0 to 100, changed.reviewedFeeBps to changed.currentFeeBps)
+            metadata = Result.success(emptyList())
+            assertIs<WithdrawalTransportError.UnknownCurrency>(stopped(what, dispatch))
+            metadata = Result.failure(IllegalStateException("offline"))
+            assertIs<IllegalStateException>(stopped(what, dispatch))
+        }
+        verifyNothingMoved()
+    }
+
+    @Test
+    fun `a sell with no recorded pool fee is never dispatched or funded`() = runTest {
+        val sell = approvedSell().copy(sellFeeBps = null)
+
+        assertIs<WithdrawalError.SellChanged>(stopped("sell") { transport.sell(owner, sell, swapId, fundingId) })
+        assertIs<WithdrawalError.SellChanged>(stopped("funding") { transport.fund(owner, sell, fundingId) })
+
+        verifyNothingMoved()
+    }
+
+    @Test
+    fun `a reserve that falls below the approved proceeds during the last check sells nothing`() = runTest {
+        for ((what, dispatch) in paying().filterKeys { it.endsWith("sell") }) {
+            saveReserve()
+            onMetadata = { saveReserve(SUPPLY / 10 * 9) }
+            assertIs<WithdrawalError.SellChanged>(stopped(what, dispatch))
+        }
+        verifyNothingMoved()
+    }
+
+    @Test
+    fun `a reserve that rises during the last check signs its own proof, for the same quantity`() = runTest {
+        val risen = SUPPLY / 10 * 11
+        val signed = slot<VerifiedFiat>()
+        val sell = approvedSell()
+        coEvery { transactions.sell(any(), capture(signed), any(), any(), any()) } returns Result.success(swapId)
+        onMetadata = {
+            now += 1.minutes
+            saveReserve(risen)
+        }
+
+        transport.sell(owner, sell, swapId, fundingId).getOrThrow()
+
+        assertEquals(risen, signed.captured.verifiedState?.reserveSupplyFromBonding)
+        assertEquals(SOLD, signed.captured.localFiat.underlyingTokenAmount.quarks)
     }
 
     // endregion

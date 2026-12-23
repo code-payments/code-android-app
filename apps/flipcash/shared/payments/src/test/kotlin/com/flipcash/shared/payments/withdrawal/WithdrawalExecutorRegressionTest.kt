@@ -235,9 +235,9 @@ class WithdrawalExecutorRegressionTest {
         // A spend, then deposits short of and beyond the $4 the sale is owed.
         for (shown in listOf(500_000L, 1_500_000L, 3_000_000L, 7_000_000L)) {
             transport.shownDollars = shown
-            for (outcome in listOf(submit(authorization), executor.status(owner, authorization.id))) {
-                assertIs<WithdrawalError.ProceedsNotVisible>(assertIs<WithdrawalOutcome.Pending>(outcome).cause)
-            }
+            assertIs<WithdrawalError.ProceedsNotVisible>(assertIs<WithdrawalOutcome.Pending>(submit(authorization)).cause)
+            val status = executor.status(owner, authorization.id)
+            assertIs<WithdrawalError.ProceedsUnproven>(assertIs<WithdrawalOutcome.Pending>(status).cause)
             recreateProcess()
             assertIs<WithdrawalOutcome.Pending>(submit(authorization))
         }
@@ -328,12 +328,12 @@ class WithdrawalExecutorRegressionTest {
         transport.serverDollars += 1_000_000
         transport.onSell = { transport.pools.getValue(bits).feeBps = 100 }
 
-        val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization))
+        val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
 
-        val changed = assertIs<WithdrawalError.SellChanged>(failed.cause)
+        val changed = assertIs<WithdrawalError.SellChanged>(pending.cause)
         assertEquals(0, changed.reviewedFeeBps)
         assertEquals(100, changed.currentFeeBps)
-        assertEquals(1, failed.completedSells)
+        assertEquals(1, stored().attempt?.completedSells)
         assertEquals(listOf(moony), transport.sells.map { it.from })
         assertEquals(emptyList(), transport.withdrawals)
     }
@@ -770,6 +770,368 @@ class WithdrawalExecutorRegressionTest {
         val later = assertIs<WithdrawalOutcome.Sent>(executor.reconcile(owner))
         assertEquals(SWIPE + 1, later.startedAtMillis)
         assertTrue(later.firstReport)
+    }
+
+    // endregion
+
+    // region 8: the safety correction's sequences, run together
+
+    /** What only a sale's own answer could change: its record, its ids, and what the server was asked to do. */
+    private suspend fun assertSaleHeld(kept: WithdrawalAttempt, where: String) {
+        assertEquals(kept, stored().attempt, where)
+        assertEquals(emptyList(), stored().results, where)
+        assertEquals(kept.sells.map { it.swapId }, transport.sells.map { it.swapId }, where)
+        assertEquals(kept.sells.map { it.fundingIntentId }, transport.sells.map { it.fundingIntentId }, where)
+        assertEquals(emptyList(), transport.withdrawals, where)
+    }
+
+    @Test
+    fun `an unrelated deposit during a late $4 sale never lets go of it, across restarts and missing rows`() = runTest {
+        val authorization = leaveSaleUnpaid()
+        val kept = assertNotNull(stored().attempt)
+        val before = transport.shownDollars
+
+        // Just under the tolerance, just over it, the probe's $3.98, and the proceeds to the micro.
+        for (credit in listOf(3_959_999L, 3_960_000L, 3_980_000L, 4_000_000L)) {
+            for (missing in listOf(emptySet(), setOf(moony), setOf(Mint.usdf), setOf(moony, Mint.usdf))) {
+                val where = "$credit credited, missing ${missing.size} rows ${missing.map { it == moony }}"
+                transport.shownDollars = before + credit
+                transport.omitted.clear()
+                // The second $5 is reviewed on Dollars that aren't the sale's, which is what sold twice.
+                val second = review(5_000_000)
+                transport.omitted += missing
+                recreateProcess()
+
+                for (outcome in listOf(executor.reconcile(owner), executor.status(owner, authorization.id))) {
+                    val pending = assertIs<WithdrawalOutcome.Pending>(outcome, where)
+                    assertIs<WithdrawalError.ProceedsUnproven>(pending.cause, where)
+                    assertEquals(SWIPE, pending.startedAtMillis, where)
+                }
+                assertIs<WithdrawalOutcome.Pending>(submit(second, SWIPE + 1), where)
+                assertIs<WithdrawalOutcome.Pending>(executor.status(owner, second.id), where)
+                assertSaleHeld(kept, where)
+            }
+        }
+
+        // Its own Dollars, and nothing else, finish it.
+        transport.omitted.clear()
+        transport.lag = 0
+        recreateProcess()
+        val sent = assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
+        assertEquals(SWIPE, sent.startedAtMillis)
+        assertEquals(1, transport.sells.size)
+        assertEquals(5_000_000, transport.withdrawals.single().grossUsdMicros)
+        assertNull(stored().attempt)
+    }
+
+    @Test
+    fun `a sale whose row or Dollars the server leaves out isn't settled by the swipe either`() = runTest {
+        val authorization = leaveSaleUnpaid()
+        val kept = assertNotNull(stored().attempt)
+        transport.lag = 0
+
+        for (missing in listOf(moony, Mint.usdf)) {
+            transport.omitted += missing
+            recreateProcess()
+            val pending = assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+            assertIs<WithdrawalError.ProceedsNotVisible>(pending.cause)
+            assertSaleHeld(kept, "$missing")
+            transport.omitted.clear()
+        }
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a deposit taken for a sale's Dollars only ever pays for the withdrawal that was signed`() = runTest {
+        val authorization = leaveSaleUnpaid()
+        // $4 from someone else, while the sale's own $4 still doesn't show.
+        transport.serverDollars += 4_000_000
+        transport.shownDollars += 4_000_000
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+
+        assertEquals(1, transport.sells.size)
+        assertEquals(5_000_000, transport.withdrawals.single().grossUsdMicros)
+        // $1 and both $4s, less the one $5.
+        assertTrue(transport.serverDollars in 4_000_000L..4_000_001L, "${transport.serverDollars}")
+    }
+
+    @Test
+    fun `a second withdrawal over an unresolved sale waits for it, and neither answers for the other`() = runTest {
+        transport.serverDollars = 2_000_000
+        transport.hold(moony, 9_000_000)
+        val b = review(1_000_000)
+        val a = review(5_000_000)
+        transport.lagAfterSale = Int.MAX_VALUE
+        assertIs<WithdrawalOutcome.Pending>(submit(a))
+        val kept = assertNotNull(stored().attempt)
+
+        repeat(2) {
+            assertEquals(SWIPE, assertIs<WithdrawalOutcome.Pending>(submit(b, SWIPE + 1)).startedAtMillis)
+            assertIs<WithdrawalOutcome.Pending>(executor.status(owner, b.id))
+            assertIs<WithdrawalOutcome.Pending>(executor.status(owner, a.id))
+            assertSaleHeld(kept, "round $it")
+            recreateProcess()
+        }
+
+        transport.lag = 0
+        assertIs<WithdrawalOutcome.Sent>(submit(a))
+        assertEquals(a.id, assertIs<WithdrawalOutcome.Sent>(executor.status(owner, a.id)).receipt.authorizationId)
+        assertEquals(WithdrawalOutcome.Idle, executor.status(owner, b.id))
+        // A spent the Dollars B was reviewed on.
+        val failed = assertIs<WithdrawalOutcome.Failed>(submit(b, SWIPE + 2))
+        assertEquals(WithdrawalScreen.BalanceChanged, failed.screen)
+        assertEquals(1, transport.sells.size)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a send the server failed can be tried again under new ids`() = runTest {
+        val authorization = reviewDollarsOnly()
+        transport.withdrawScripts += Submit.Accept(Await.Hang)
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+        val first = transport.withdrawals.single()
+        // Until the server says so, the same swipe only waits.
+        assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+        transport.fail(first.swapId)
+        recreateProcess()
+
+        val failed = assertIs<WithdrawalOutcome.Failed>(executor.status(owner, authorization.id))
+        assertEquals(WithdrawalScreen.SendFailed, failed.screen)
+        assertEquals(0, failed.completedSells)
+        assertEquals(1, transport.withdrawals.size)
+        assertNull(stored().attempt)
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
+        assertEquals(2, transport.withdrawals.size)
+        assertFalse(first.swapId == transport.withdrawals.last().swapId)
+        assertFalse(first.fundingIntentId == transport.withdrawals.last().fundingIntentId)
+        assertEquals(5_000_000, transport.serverDollars)
+    }
+
+    @Test
+    fun `a send that failed after a conversion keeps the Dollars, and a new review sells nothing`() = runTest {
+        for (ended in listOf(SwapState.FAILED, SwapState.CANCELLED)) {
+            val sellsBefore = transport.sells.size
+            val authorization = reviewOneSell()
+            transport.withdrawScripts += Submit.Accept(Await.Hang)
+            assertIs<WithdrawalOutcome.Pending>(submit(authorization))
+            val swap = transport.swaps.getValue(transport.withdrawals.last().swapId)
+            swap.view = swap.view.copy(state = ended)
+            recreateProcess()
+
+            val failed = assertIs<WithdrawalOutcome.Failed>(executor.status(owner, authorization.id), "$ended")
+            assertEquals(WithdrawalScreen.PartialConversion, failed.screen)
+            assertEquals(1, failed.completedSells)
+            // The review that converted is finished with.
+            assertIs<WithdrawalOutcome.Failed>(submit(authorization, SWIPE + 1))
+
+            assertIs<WithdrawalOutcome.Sent>(submit(review(5_000_000), SWIPE + 2))
+            assertEquals(sellsBefore + 1, transport.sells.size)
+        }
+        assertEquals(4, transport.withdrawals.size)
+    }
+
+    /** What can change on the server between writing a swap down and sending it, and how to put it back. */
+    private val drifts: Map<String, Pair<() -> Unit, () -> Unit>> = mapOf(
+        "flat fee gone" to Pair({ transport.fee = null }, { transport.fee = 500_000 }),
+        "flat fee up" to Pair({ transport.fee = 600_000 }, { transport.fee = 500_000 }),
+        "rate" to Pair({ transport.verifiedRate = cad(1.45) }, { transport.verifiedRate = cad(1.40) }),
+        "pool fee" to Pair(
+            { transport.pools.values.forEach { it.feeBps = 100 } },
+            { transport.pools.values.forEach { it.feeBps = 0 } },
+        ),
+    )
+
+    private fun cad(fx: Double) = Rate(fx, CurrencyCode.CAD)
+
+    /** The points after the last check at which [change] can land. */
+    private fun afterTheCheck(change: () -> Unit): Map<String, () -> Unit> = mapOf(
+        "after the write" to { store.after = { if (it.dispatching) change() } },
+        "at dispatch" to { transport.onDispatch = { change() } },
+    )
+
+    private suspend fun assertDriftStartsNothing(names: Set<String>, reviewed: suspend () -> WithdrawalAuthorization) {
+        for ((what, drift) in drifts.filterKeys { it in names }) {
+            for ((point, arrange) in afterTheCheck(drift.first)) {
+                transport.verifiedRate = cad(1.40)
+                val authorization = reviewed()
+                arrange()
+
+                val failed = assertIs<WithdrawalOutcome.Failed>(submit(authorization), "$what $point")
+
+                val expected = if (what == "flat fee gone") WithdrawalScreen.NothingSent else WithdrawalScreen.StaleRate
+                assertEquals(expected, failed.screen, "$what $point")
+                assertNothingStarted()
+                assertNull(stored().attempt, "$what $point")
+                clearHooks()
+                drift.second()
+            }
+        }
+    }
+
+    @Test
+    fun `terms that change once a sell is written down sell nothing`() = runTest {
+        assertDriftStartsNothing(drifts.keys) {
+            transport.serverDollars = 1_000_000
+            transport.hold(moony, 9_000_000)
+            review(7_000_000).also { assertEquals(1, it.sells.size) }
+        }
+    }
+
+    @Test
+    fun `terms that change once a send is written down send nothing`() = runTest {
+        assertDriftStartsNothing(drifts.keys - "pool fee") {
+            transport.serverDollars = 10_000_000
+            review(7_000_000).also { assertEquals(0, it.sells.size) }
+        }
+    }
+
+    @Test
+    fun `terms that change once a second sell is written down hold the first, and it goes on when they are back`() = runTest {
+        for ((what, drift) in drifts) {
+            transport.verifiedRate = cad(1.40)
+            transport.serverDollars = 2_000_000
+            transport.hold(moony, 3_000_000)
+            transport.hold(bits, 10_000_000)
+            val authorization = review(11_200_000).also { assertEquals(2, it.sells.size) }
+            val (sells, sends) = transport.sells.size to transport.withdrawals.size
+            store.after = { if (it.sells.size == 2) drift.first() }
+
+            assertIs<WithdrawalOutcome.Pending>(submit(authorization), what)
+            // The sell that didn't go out left no id behind to wait for.
+            assertEquals(listOf(transport.sells.last().swapId), stored().attempt?.sells?.map { it.swapId }, what)
+            assertEquals(sells + 1, transport.sells.size, what)
+            assertEquals(sends, transport.withdrawals.size, what)
+
+            clearHooks()
+            drift.second()
+            recreateProcess()
+            assertIs<WithdrawalOutcome.Sent>(submit(authorization), what)
+            assertEquals(authorization.sells.map { it.quarks }, transport.sells.drop(sells).map { it.quarks }, what)
+            assertEquals(sends + 1, transport.withdrawals.size, what)
+        }
+    }
+
+    private suspend fun assertDriftFundsNothing(names: Set<String>, authorization: WithdrawalAuthorization) {
+        leaveCreated(authorization)
+        val ids = transport.swaps.keys.toList()
+        for ((what, drift) in drifts.filterKeys { it in names }) {
+            // Before the checks, and after all of them.
+            for (arrange in listOf(drift.first, { transport.onDispatch = { drift.first() } })) {
+                arrange()
+                recreateProcess()
+                assertIs<WithdrawalOutcome.Pending>(submit(authorization), what)
+                assertEquals(emptyList(), transport.funded, what)
+                assertEquals(ids, transport.swaps.keys.toList(), what)
+                clearHooks()
+                drift.second()
+            }
+        }
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+        assertEquals(1, transport.funded.size)
+        assertEquals(authorization.sells.size, transport.sells.size)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `terms that change before a created sell is paid for leave it unpaid`() = runTest {
+        transport.verifiedRate = cad(1.40)
+        transport.serverDollars = 1_000_000
+        transport.hold(moony, 9_000_000)
+        assertDriftFundsNothing(drifts.keys, review(7_000_000))
+    }
+
+    @Test
+    fun `terms that change before a created send is paid for leave it unpaid`() = runTest {
+        transport.verifiedRate = cad(1.40)
+        transport.serverDollars = 10_000_000
+        assertDriftFundsNothing(drifts.keys - "pool fee", review(7_000_000))
+    }
+
+    @Test
+    fun `a newer rate that keeps the amount signs its own proof, for the same debit`() = runTest {
+        transport.verifiedRate = cad(1.40)
+        transport.serverDollars = 10_000_000
+        val authorization = review(7_000_000)
+        var writes = 0
+        store.after = { if (it.withdrawal != null && writes++ == 0) transport.verifiedRate = cad(1.401) }
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization))
+
+        // Written, taken back, and written again under new ids. Only the second went out.
+        assertTrue(writes > 1)
+        assertEquals(authorization.grossUsdMicros, transport.withdrawals.single().grossUsdMicros)
+    }
+
+    private fun WithdrawalAuthorization.withoutPoolFees() = copy(sells = sells.map { it.copy(sellFeeBps = null) })
+
+    @Test
+    fun `a sale reviewed without a pool fee sells nothing`() = runTest {
+        val unknown = reviewOneSell().withoutPoolFees()
+
+        val failed = assertIs<WithdrawalOutcome.Failed>(submit(unknown))
+        assertIs<WithdrawalError.SellChanged>(failed.cause)
+        assertEquals(WithdrawalScreen.StaleRate, failed.screen)
+        assertNothingStarted()
+        assertNull(stored().attempt)
+    }
+
+    @Test
+    fun `a created sale kept without its pool fee is never paid for`() = runTest {
+        val known = reviewOneSell()
+        val unknown = known.withoutPoolFees()
+        leaveCreated(known)
+        val attempt = assertNotNull(stored().attempt)
+        assertTrue(store.replace(account, attempt, attempt.copy(authorization = unknown)))
+        recreateProcess()
+        assertIs<WithdrawalError.SellChanged>(assertIs<WithdrawalOutcome.Pending>(submit(unknown)).cause)
+        assertEquals(emptyList(), transport.funded)
+        assertEquals(1, transport.sells.size)
+    }
+
+    @Test
+    fun `a last sale that rounding pushes past its row is never signed`() = runTest {
+        transport.serverDollars = 1_065_049
+        transport.hold(moony, 2_000_001, feeBps = 100)
+        transport.hold(Mint(List(32) { 8 }), 2_000_001, feeBps = 100)
+        transport.hold(bits, 9_000_000, feeBps = 100)
+        val card = card().getOrThrow()
+        val row = card.plan(8_000_000).legs.last()
+        assertEquals(3_004_999, row.soldMicros)
+        val needed = transport.priceSell(bits, 37_418_184_975, card.rate).getOrThrow()
+        assertEquals(3_005_001, needed.nativeMicros)
+
+        assertIs<WithdrawalError.ReviewOutdated>(authorize(card, 8_000_000).exceptionOrNull())
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `a sent withdrawal stays sent through later ones, a held sale and restarts`() = runTest {
+        transport.serverDollars = 26_000_000
+        val a = review(5_000_000)
+        assertIs<WithdrawalOutcome.Sent>(submit(a))
+        repeat(21) { index ->
+            val at = SWIPE + 1 + index
+            val next = review(1_000_000)
+            assertIs<WithdrawalOutcome.Sent>(submit(next, at))
+            acknowledge(next.id, at)
+            executor.seen(owner, next.id, at)
+        }
+        val held = leaveSaleUnpaid()
+        transport.shownDollars += 4_000_000
+        recreateProcess()
+
+        assertEquals(a.id, assertIs<WithdrawalOutcome.Sent>(submit(a, SWIPE + 100)).receipt.authorizationId)
+        assertEquals(a.id, assertIs<WithdrawalOutcome.Sent>(executor.status(owner, a.id)).receipt.authorizationId)
+        assertIs<WithdrawalOutcome.Pending>(executor.status(owner, held.id))
+
+        assertEquals(held.id, stored().attempt?.authorization?.id)
+        assertEquals(22, transport.withdrawals.size)
+        assertEquals(1, transport.sells.size)
     }
 
     // endregion

@@ -6,7 +6,6 @@ import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import java.util.UUID
 import javax.inject.Inject
-import kotlin.math.abs
 
 /**
  * Turns a review into the exact quantities a swipe on it signs. Build the card from [review], then call
@@ -79,9 +78,9 @@ class WithdrawalAuthorizer @Inject constructor(
             } else {
                 whole
             }
-            if (leg.partial && (priced.market.feeBps != leg.sellFeeBps ||
-                    abs(priced.nativeMicros - leg.soldMicros) > current.minorUnitMicros)
-            ) {
+            // The card's figure is a ceiling: less than a minor unit under it is rounding, over it is a bigger sale.
+            val under = leg.soldMicros - priced.nativeMicros
+            if (leg.partial && (priced.market.feeBps != leg.sellFeeBps || under !in 0L..current.minorUnitMicros)) {
                 return outdated("funding")
             }
             if (priced.nativeMicros < minimum) {

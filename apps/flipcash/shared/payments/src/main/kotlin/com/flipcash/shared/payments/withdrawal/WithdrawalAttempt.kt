@@ -77,13 +77,16 @@ enum class WithdrawalSellState {
     /** Final on chain, but the balances read so far may predate it. */
     Finalized,
 
-    /** A later balance read shows its proceeds, so Dollars can be trusted again. */
+    /**
+     * A later balance read is consistent with its proceeds, so the rest of the same authorization can go on.
+     * That isn't proof it includes them, so it never lets go of the attempt.
+     */
     Settled,
 }
 
 /**
  * A sell of [AuthorizedSell.quarks] under ids chosen before the call. [heldQuarks] of [from] and
- * [dollarsUsdMicros] are the balances just before it, which is what proves the sale settled.
+ * [dollarsUsdMicros] are the balances just before it, for [settledBy] to compare later ones with.
  */
 data class WithdrawalSellRecord(
     val from: Mint,
@@ -96,10 +99,10 @@ data class WithdrawalSellRecord(
     val state: WithdrawalSellState = WithdrawalSellState.Dispatched,
 ) {
     /**
-     * Whether balances read after the sale include it: [quarks] have left, and Dollars rose by the
+     * Whether balances read after the sale could include it: [quarks] have left, and Dollars rose by the
      * priced proceeds, give or take the 1% a review allows (Q45). The server reports neither a sale's
-     * actual proceeds nor when they land, so any other movement, such as a deposit or a spend, proves
-     * nothing about this sale and leaves it waiting, for good if need be.
+     * actual proceeds nor when they land, so any other movement, such as a deposit or a spend, leaves it
+     * waiting, for good if need be. A match isn't proof either: a deposit of the same amount looks the same.
      */
     fun settledBy(heldQuarksNow: Long, dollarsUsdMicrosNow: Long): Boolean {
         val credited = dollarsUsdMicrosNow - dollarsUsdMicros

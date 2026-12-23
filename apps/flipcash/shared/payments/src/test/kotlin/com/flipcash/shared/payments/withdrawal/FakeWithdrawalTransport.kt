@@ -21,8 +21,9 @@ import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 
 private val curves by lazy { CurveTestInitializer.initialize() }
 
@@ -149,7 +150,7 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     val events = mutableListOf<String>()
     private val started = mutableSetOf<SwapId>()
 
-    /** Runs in a sell, send or funding just before the signed-in account is checked. */
+    /** Runs in a sell, send or funding just before its approved terms and the signed-in account are checked. */
     var onDispatch: suspend () -> Unit = {}
     var onSell: suspend () -> Unit = {}
     var onWithdraw: suspend () -> Unit = {}
@@ -179,7 +180,7 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
     override suspend fun rate(currency: CurrencyCode): Rate? = verifiedRate?.takeIf { it.currency == currency }
 
-    override fun feeUsdMicros(): Long? = fee
+    override suspend fun feeUsdMicros(): Long? = fee
 
     override suspend fun holdings(owner: AccountCluster): Result<WithdrawalHoldings> {
         onRefresh()
@@ -196,6 +197,10 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     override suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> {
         events += "price"
         onPriceSell()
+        return priced(from, quarks, rate)
+    }
+
+    private fun priced(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> {
         priceSellErrors[from]?.let { return Result.failure(it) }
         if (rate != verifiedRate) return Result.failure(ComputeVerifiedFiatError.StaleRate())
         val pool = pools.getValue(from)
@@ -214,13 +219,13 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
     override suspend fun sell(
         owner: AccountCluster,
-        from: Mint,
-        amount: VerifiedFiat,
+        sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
     ): Result<Unit> {
-        if (!dispatches(owner)) return Result.failure(WithdrawalTransportError.AccountChanged())
-        val quarks = amount.localFiat.underlyingTokenAmount.quarks
+        refusal(owner, sell)?.let { return Result.failure(it) }
+        val from = sell.from
+        val quarks = sell.quarks
         events += "sell"
         check(started.add(swapId)) { "swap started twice" }
         check(quarks <= (serverTokens[from] ?: 0L)) { "oversold" }
@@ -244,15 +249,15 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
     override suspend fun withdraw(
         owner: AccountCluster,
-        priced: PricedWithdrawal,
+        send: ApprovedSend,
         destination: PublicKey,
         destinationOwner: PublicKey,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
     ): Result<Unit> {
-        if (!dispatches(owner)) return Result.failure(WithdrawalTransportError.AccountChanged())
-        val gross = priced.amount.localFiat.underlyingTokenAmount.quarks
-        val fee = priced.fee.underlyingTokenAmount.quarks
+        refusal(owner, send)?.let { return Result.failure(it) }
+        val gross = send.grossUsdMicros
+        val fee = send.feeUsdMicros
         events += "withdraw"
         check(started.add(swapId)) { "swap started twice" }
         check(gross <= serverDollars) { "sent more Dollars than held" }
@@ -266,10 +271,29 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
         return answer(withdrawScripts.removeFirstOrNull() ?: Submit.Accept(), view, gross)
     }
 
-    private suspend fun dispatches(owner: AccountCluster): Boolean {
-        onDispatch()
-        currentCoroutineContext().ensureActive()
-        return account == owner.withdrawalAccount
+    /** Why [debit] isn't sent: what [WithdrawalTransport] promises to check as a request goes out. */
+    private suspend fun refusal(owner: AccountCluster, debit: ApprovedDebit): WithdrawalTransportError? {
+        val changed = try {
+            onDispatch()
+            val current = fee
+            when {
+                current == null -> WithdrawalError.FeeUnavailable()
+                current != debit.feeUsdMicros -> WithdrawalError.FeeChanged(debit.feeUsdMicros, current)
+                debit is ApprovedSell -> priced(debit.from, debit.quarks, debit.rate).fold(debit::mismatch) { it }
+                debit is ApprovedSend ->
+                    priceWithdrawal(debit.grossUsdMicros, debit.feeUsdMicros, debit.rate).exceptionOrNull()
+                else -> null
+            }
+        } catch (cancelled: CancellationException) {
+            cancelled
+        }
+        return when {
+            changed != null -> WithdrawalTransportError.NotDispatched(changed)
+            !currentCoroutineContext().isActive ->
+                WithdrawalTransportError.NotDispatched(CancellationException("cancelled at dispatch"))
+            account != owner.withdrawalAccount -> WithdrawalTransportError.AccountChanged()
+            else -> null
+        }
     }
 
     private fun answer(script: Submit, view: SwapView, net: Long): Result<Unit> = when (script) {
@@ -307,11 +331,10 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
     override suspend fun fund(
         owner: AccountCluster,
-        from: Mint,
-        amount: VerifiedFiat,
+        debit: ApprovedDebit,
         fundingIntentId: List<Byte>,
     ): Result<Unit> {
-        if (!dispatches(owner)) return Result.failure(WithdrawalTransportError.AccountChanged())
+        refusal(owner, debit)?.let { return Result.failure(it) }
         events += "fund"
         fundError?.let { return Result.failure(it) }
         val swap = swaps.values.single { it.view.fundingIntentId == fundingIntentId }

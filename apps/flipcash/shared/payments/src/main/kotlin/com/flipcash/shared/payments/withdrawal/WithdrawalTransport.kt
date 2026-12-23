@@ -4,6 +4,7 @@ import com.flipcash.app.tokens.Rational
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.fiatMicrosFromUsd
 import com.flipcash.app.userflags.UserFlagsCoordinator
+import com.flipcash.services.controllers.AccountController
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.request.PAY_PATH_DEADLINE
 import com.flipcash.shared.payments.request.bounded
@@ -24,7 +25,6 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
-import com.getcode.opencode.model.financial.sellFeeBpsOrHouseRate
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.model.transactions.SwapFundingSource
 import com.getcode.opencode.model.transactions.SwapMetadata
@@ -34,10 +34,12 @@ import com.getcode.opencode.repositories.SwapRepository
 import com.getcode.solana.keys.Mint
 import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
@@ -78,6 +80,54 @@ data class PricedWithdrawal(
 }
 
 /**
+ * What a debit was approved at. [WithdrawalTransport] prices it again from this as it goes out, so what is
+ * signed can't be an amount whose fee, rate or reserve has moved since.
+ */
+sealed interface ApprovedDebit {
+    /** The rate it was last checked at. */
+    val rate: Rate
+
+    /** The flat withdrawal fee the review showed. */
+    val feeUsdMicros: Long
+}
+
+/**
+ * A sell of exactly [quarks] of [from]: at [sellFeeBps], delivering no less than [proceedsUsdMicros], and
+ * worth no less than [minimumNativeMicros] before the fee. A null [sellFeeBps] is one the record lost, which
+ * no current fee matches.
+ */
+data class ApprovedSell(
+    val from: Mint,
+    val quarks: Long,
+    val proceedsUsdMicros: Long,
+    val sellFeeBps: Int?,
+    val minimumNativeMicros: Long,
+    override val rate: Rate,
+    override val feeUsdMicros: Long,
+) : ApprovedDebit {
+    /** Why [priced] isn't what was approved, or null when it is. */
+    fun mismatch(priced: PricedSell): WithdrawalError? = when {
+        priced.nativeMicros < minimumNativeMicros ->
+            WithdrawalError.SellBelowMinimum(from, priced.nativeMicros, minimumNativeMicros)
+        priced.market.feeBps != sellFeeBps || priced.netUsdMicros < proceedsUsdMicros -> WithdrawalError.SellChanged(
+            from = from,
+            reviewedUsdMicros = proceedsUsdMicros,
+            currentUsdMicros = priced.netUsdMicros,
+            reviewedFeeBps = sellFeeBps,
+            currentFeeBps = priced.market.feeBps,
+        )
+        else -> null
+    }
+}
+
+/** A send of exactly [grossUsdMicros] of Dollars, with [feeUsdMicros] out of it. */
+data class ApprovedSend(
+    val grossUsdMicros: Long,
+    override val feeUsdMicros: Long,
+    override val rate: Rate,
+) : ApprovedDebit
+
+/**
  * Why a withdrawal couldn't be priced or converted, apart from the server's own errors. All of them are
  * raised before anything is submitted.
  */
@@ -90,6 +140,9 @@ sealed class WithdrawalTransportError(message: String) : Exception(message) {
 
     /** Another account was signed in by the time the request was to go out, so it wasn't sent. */
     class AccountChanged : WithdrawalTransportError("signed in as another account at dispatch")
+
+    /** The last check before a request stopped it, for [cause], so it wasn't sent. */
+    class NotDispatched(override val cause: Throwable) : WithdrawalTransportError("stopped at dispatch: $cause")
 }
 
 /** What one account response says an account holds, in quarks. A mint the server left out isn't held. */
@@ -98,13 +151,20 @@ data class WithdrawalHoldings(val quarks: Map<Mint, Long>) {
     val dollarsUsdMicros: Long get() = heldQuarks(Mint.usdf)
 
     fun heldQuarks(mint: Mint): Long = quarks[mint] ?: 0L
+
+    /** Whether the server listed [mint] at all. A row it left out says nothing about what was sold. */
+    fun lists(mint: Mint): Boolean = mint in quarks
 }
 
 /**
  * The server and wallet calls a withdrawal makes. Every call is bounded: one that never answers fails
- * with a [java.util.concurrent.TimeoutException], an outcome the executor treats as unknown. A call that
- * moves money checks [activeAccount] again right before the request, and fails with
- * [WithdrawalTransportError.AccountChanged] without sending it when that isn't the owner's.
+ * with a [java.util.concurrent.TimeoutException], an outcome the executor treats as unknown.
+ *
+ * A call that moves money first fetches the flat fee and, for a sell, the pool's fee, then prices its
+ * [ApprovedDebit] on the latest unexpired proof, and checks [activeAccount] with nothing left to wait for
+ * before the request. It fails with [WithdrawalTransportError.NotDispatched] when the terms no longer hold
+ * or the caller gave up, and with [WithdrawalTransportError.AccountChanged] when that isn't the owner's
+ * account. Neither sends anything.
  */
 interface WithdrawalTransport {
     /** The [withdrawalAccount] signed in now, or null when nobody is. */
@@ -116,8 +176,8 @@ interface WithdrawalTransport {
      */
     suspend fun rate(currency: CurrencyCode): Rate?
 
-    /** The flat withdrawal fee in force now, in USD micros. Null when the server hasn't said. */
-    fun feeUsdMicros(): Long?
+    /** The flat withdrawal fee, in USD micros, asked of the server now. Null when it doesn't answer. */
+    suspend fun feeUsdMicros(): Long?
 
     /**
      * Reloads [owner]'s balances from the server and returns that answer, never a cached balance. Fails
@@ -126,17 +186,22 @@ interface WithdrawalTransport {
     suspend fun holdings(owner: AccountCluster): Result<WithdrawalHoldings>
 
     /**
-     * Prices a sell of exactly [quarks] of [from], never capped to the balance. Fails with
-     * [ComputeVerifiedFiatError.StaleRate] when the rate or the reserve can't be verified, or the proof
-     * that would be signed isn't for [rate].
+     * Prices a sell of exactly [quarks] of [from], never capped to the balance, at the sell fee the server
+     * gives for its pool now. Fails with [ComputeVerifiedFiatError.StaleRate] when the rate or the reserve
+     * can't be verified, or the proof that would be signed isn't for [rate], and with
+     * [WithdrawalTransportError.UnknownCurrency] when the server doesn't describe the pool.
      */
     suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell>
 
-    /** Submits a sell of [amount] of [from] into Dollars, under the given ids. */
+    /** [priceSell] for several currencies at once. */
+    suspend fun priceSells(quarks: Map<Mint, Long>, rate: Rate): Map<Mint, Result<PricedSell>> = coroutineScope {
+        quarks.map { (mint, amount) -> async { mint to priceSell(mint, amount, rate) } }.awaitAll().toMap()
+    }
+
+    /** Submits [sell] into Dollars, under the given ids. */
     suspend fun sell(
         owner: AccountCluster,
-        from: Mint,
-        amount: VerifiedFiat,
+        sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
     ): Result<Unit>
@@ -148,10 +213,10 @@ interface WithdrawalTransport {
      */
     suspend fun priceWithdrawal(grossUsdMicros: Long, feeUsdMicros: Long, rate: Rate): Result<PricedWithdrawal>
 
-    /** Submits the Dollars to USDC withdrawal of [priced] to [destinationOwner], under the given ids. */
+    /** Submits the Dollars to USDC withdrawal of [send] to [destinationOwner], under the given ids. */
     suspend fun withdraw(
         owner: AccountCluster,
-        priced: PricedWithdrawal,
+        send: ApprovedSend,
         destination: PublicKey,
         destinationOwner: PublicKey,
         swapId: SwapId,
@@ -165,10 +230,10 @@ interface WithdrawalTransport {
     suspend fun pendingSwaps(owner: AccountCluster): Result<List<SwapView>>
 
     /**
-     * Pays [amount] of [from] into a swap the server holds CREATED, under the funding id it recorded.
-     * Never starts a swap. An intent the server already has counts as funded.
+     * Pays [debit] into a swap the server holds CREATED, under the funding id it recorded. Never starts a
+     * swap. An intent the server already has counts as funded.
      */
-    suspend fun fund(owner: AccountCluster, from: Mint, amount: VerifiedFiat, fundingIntentId: List<Byte>): Result<Unit>
+    suspend fun fund(owner: AccountCluster, debit: ApprovedDebit, fundingIntentId: List<Byte>): Result<Unit>
 
     /**
      * Waits for [swapId] to finalise on chain. Fails with
@@ -189,16 +254,15 @@ internal suspend fun WithdrawalTransport.valued(
     holdings: WithdrawalHoldings,
     rate: Rate,
     flatFeeUsdMicros: Long,
-): WithdrawalFundingInputs? = coroutineScope {
-    val usdRate = Rational.fromRate(rate.fx) ?: return@coroutineScope null
-    val fee = fiatMicrosFromUsd(flatFeeUsdMicros, usdRate) ?: return@coroutineScope null
-    val dollars = fiatMicrosFromUsd(holdings.dollarsUsdMicros, usdRate) ?: return@coroutineScope null
-    val priced = holdings.quarks
-        .filter { (mint, quarks) -> mint != Mint.usdf && quarks > 0L }
-        .map { (mint, quarks) -> mint.base58() to async { priceSell(mint, quarks, rate) } }
-        .map { (id, price) -> id to price.await() }
+): WithdrawalFundingInputs? {
+    val usdRate = Rational.fromRate(rate.fx) ?: return null
+    val fee = fiatMicrosFromUsd(flatFeeUsdMicros, usdRate) ?: return null
+    val dollars = fiatMicrosFromUsd(holdings.dollarsUsdMicros, usdRate) ?: return null
+    val held = holdings.quarks.filter { (mint, quarks) -> mint != Mint.usdf && quarks > 0L }
+    val priced = priceSells(held, rate)
+        .map { (mint, price) -> mint.base58() to price }
         .sortedBy { (id, _) -> id }
-    WithdrawalFundingInputs(
+    return WithdrawalFundingInputs(
         currency = rate.currency,
         minorDigits = rate.currency.fractionDigits,
         flatFeeMicros = fee,
@@ -223,6 +287,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     private val tokenCoordinator: TokenCoordinator,
     private val verifiedFiatCalculator: VerifiedFiatCalculator,
     private val tokenController: TokenController,
+    private val accounts: AccountController,
     private val userFlags: UserFlagsCoordinator,
     private val userManager: UserManager,
 ) : WithdrawalTransport {
@@ -235,11 +300,17 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         ?.takeIf { CurrencyCode.tryValueOf(it.currencyCode) == currency }
         ?.let { Rate(it.exchangeRate, currency) }
 
-    override fun feeUsdMicros(): Long? = userFlags.withdrawalFee.value?.quarks
+    override suspend fun feeUsdMicros(): Long? {
+        val account = activeAccount() ?: return null
+        val flags = bounded("reading the withdrawal fee") { accounts.getUserFlags() }.getOrNull() ?: return null
+        // The flags are whoever's was signed in when they were asked for.
+        if (activeAccount() != account) return null
+        return userFlags.withdrawalFeeFor(flags)?.quarks
+    }
 
     override suspend fun holdings(owner: AccountCluster): Result<WithdrawalHoldings> {
-        // The wallet's own reload keeps the token metadata, and with it the sell fees, current. Its
-        // balances aren't read: it keeps the old one for an account the server left out.
+        // The wallet reloads too, so the screens show what was checked. Its balances aren't read: it keeps
+        // the old one for an account the server left out.
         if (withTimeoutOrNull(PAY_PATH_DEADLINE) { tokenCoordinator.refresh() } != true) {
             return Result.failure(WithdrawalTransportError.UnusableAccounts("the wallet didn't reload"))
         }
@@ -247,16 +318,35 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             .mapCatching { it.withdrawalHoldings(owner) }
     }
 
-    override suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> {
-        val token = tokenCoordinator.cachedToken(from)
-            ?: return Result.failure(WithdrawalTransportError.UnknownCurrency(from.base58()))
-        val amount = bounded("pricing a sell") { verifiedFiatCalculator.computeForQuarks(quarks, token, rate) }
+    override suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> =
+        priceSells(mapOf(from to quarks), rate).getValue(from)
+
+    override suspend fun priceSells(quarks: Map<Mint, Long>, rate: Rate): Map<Mint, Result<PricedSell>> {
+        if (quarks.isEmpty()) return emptyMap()
+        val tokens = currentTokens(quarks.keys).getOrElse { error -> return quarks.mapValues { Result.failure(error) } }
+        return quarks.mapValues { (mint, amount) -> tokens.pool(mint).mapCatching { it.price(amount, rate).getOrThrow() } }
+    }
+
+    /** The server's own metadata for [mints], asked for now: the wallet's copy can hold an old sell fee. */
+    private suspend fun currentTokens(mints: Set<Mint>): Result<Map<Mint, Token>> =
+        bounded("reading sell fees") { tokenController.getTokenMetadata(mints.toList()) }
+            .map { tokens -> tokens.associateBy { it.address } }
+
+    /** [mint]'s token, when the server described its pool. A pool it left out has no known sell fee. */
+    private fun Map<Mint, Token>.pool(mint: Mint): Result<Token> =
+        this[mint]?.takeIf { it.launchpadMetadata != null }?.let { Result.success(it) }
+            ?: Result.failure(WithdrawalTransportError.UnknownCurrency(mint.base58()))
+
+    private suspend fun Token.price(quarks: Long, rate: Rate): Result<PricedSell> {
+        val feeBps = launchpadMetadata?.sellFeeBps
+            ?: return Result.failure(WithdrawalTransportError.UnknownCurrency(address.base58()))
+        val amount = bounded("pricing a sell") { verifiedFiatCalculator.computeForQuarks(quarks, this, rate) }
             .getOrElse { return Result.failure(it) }
         if (!amount.provenAt(rate)) return Result.failure(ComputeVerifiedFiatError.StaleRate())
         // Without a verified reserve the calculator falls back to the cached supply.
         val supply = amount.verifiedState?.reserveSupplyFromBonding
             ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
-        val market = SellMarket(supply, token.decimals, token.launchpadMetadata.sellFeeBpsOrHouseRate)
+        val market = SellMarket(supply, decimals, feeBps)
         val net = WithdrawalSellSizing.netUsdMicros(quarks, market)
             ?: return Result.failure(ComputeVerifiedFiatError.StaleRate())
         return Result.success(PricedSell(amount, quarks, amount.localFiat.nativeAmount.quarks, net, market))
@@ -264,23 +354,18 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
 
     override suspend fun sell(
         owner: AccountCluster,
-        from: Mint,
-        amount: VerifiedFiat,
+        sell: ApprovedSell,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
-    ): Result<Unit> {
-        val token = tokenCoordinator.cachedToken(from)
-            ?: return Result.failure(WithdrawalTransportError.UnknownCurrency(from.base58()))
-        return dispatched("submitting a sell", owner) {
-            transactions.sell(
-                owner = owner,
-                amount = amount,
-                of = token,
-                swapId = swapId,
-                source = SwapFundingSource.SubmitIntent(fundingIntentId),
-            )
-        }.map { }
-    }
+    ): Result<Unit> = dispatched("submitting a sell", owner, ready = { sell.ready() }) { (token, amount) ->
+        transactions.sell(
+            owner = owner,
+            amount = amount,
+            of = token,
+            swapId = swapId,
+            source = SwapFundingSource.SubmitIntent(fundingIntentId),
+        )
+    }.map { }
 
     override suspend fun priceWithdrawal(grossUsdMicros: Long, feeUsdMicros: Long, rate: Rate): Result<PricedWithdrawal> {
         val amount = bounded("pricing the withdrawal") {
@@ -294,12 +379,12 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
 
     override suspend fun withdraw(
         owner: AccountCluster,
-        priced: PricedWithdrawal,
+        send: ApprovedSend,
         destination: PublicKey,
         destinationOwner: PublicKey,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
-    ): Result<Unit> = dispatched("submitting the withdrawal", owner) {
+    ): Result<Unit> = dispatched("submitting the withdrawal", owner, ready = { send.ready() }) { priced ->
         transactions.withdrawUsdf(
             amount = priced.amount,
             owner = owner,
@@ -321,31 +406,70 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
 
     override suspend fun fund(
         owner: AccountCluster,
-        from: Mint,
-        amount: VerifiedFiat,
+        debit: ApprovedDebit,
         fundingIntentId: List<Byte>,
-    ): Result<Unit> {
-        val token = if (from == Mint.usdf) Token.usdf else tokenCoordinator.cachedToken(from)
-            ?: return Result.failure(WithdrawalTransportError.UnknownCurrency(from.base58()))
-        return dispatched("funding a recorded swap", owner) { transactions.fundSwap(owner, token, amount, fundingIntentId) }
-            .map { }
-            .recoverCatching { error ->
-                if ((error as? SubmitIntentError.StaleState)?.isIntentAlreadyExists != true) throw error
-            }
-    }
+    ): Result<Unit> = dispatched("funding a recorded swap", owner, ready = { debit.funding() }) { (token, amount) ->
+        transactions.fundSwap(owner, token, amount, fundingIntentId)
+    }.recoverCatching { error ->
+        if ((error as? SubmitIntentError.StaleState)?.isIntentAlreadyExists != true) throw error
+    }.map { }
 
     override suspend fun awaitFinalized(owner: AccountCluster, swapId: SwapId): Result<SwapView> =
         bounded("polling a swap", POLL_BUDGET + PAY_PATH_DEADLINE) {
             transactions.pollSwapForState(swapId, owner, SwapState.FINALIZED)
         }.map { it.view() }
 
-    /** Runs [call], which moves [owner]'s money, unless this run was cancelled or [owner] is signed out by now. */
-    private suspend fun <T> dispatched(what: String, owner: AccountCluster, call: suspend () -> Result<T>): Result<T> =
-        bounded(what) {
-            currentCoroutineContext().ensureActive()
-            if (activeAccount() == owner.withdrawalAccount) call()
-            else Result.failure(WithdrawalTransportError.AccountChanged())
+    /**
+     * Runs [call], which moves [owner]'s money, on what [ready] checked. [ready] is outside the call's own
+     * deadline: running out of time there means nothing was sent, not that the answer is unknown. After it
+     * nothing suspends before [call].
+     */
+    private suspend fun <A, T> dispatched(
+        what: String,
+        owner: AccountCluster,
+        ready: suspend () -> Result<A>,
+        call: suspend (A) -> Result<T>,
+    ): Result<T> {
+        val guard = try {
+            ready()
+        } catch (cancelled: CancellationException) {
+            Result.failure(cancelled)
         }
+        // Ahead of the guard's own failure, which a switch can cause: the fee asked for was another account's.
+        if (activeAccount() != owner.withdrawalAccount) return Result.failure(WithdrawalTransportError.AccountChanged())
+        val checked = guard.getOrElse { return Result.failure(WithdrawalTransportError.NotDispatched(it)) }
+        if (!currentCoroutineContext().isActive) {
+            return Result.failure(WithdrawalTransportError.NotDispatched(CancellationException("$what was cancelled")))
+        }
+        return bounded(what) { call(checked) }
+    }
+
+    /** The token and amount to sign for this sell, or why it is no longer the one approved. */
+    private suspend fun ApprovedSell.ready(): Result<Pair<Token, VerifiedFiat>> {
+        flatFeeChange()?.let { return Result.failure(it) }
+        val token = currentTokens(setOf(from)).getOrElse { return Result.failure(it) }
+            .pool(from).getOrElse { return Result.failure(it) }
+        // Last, after every read: this is the proof that gets signed.
+        val priced = token.price(quarks, rate).getOrElse { return Result.failure(it) }
+        mismatch(priced)?.let { return Result.failure(it) }
+        return Result.success(token to priced.amount)
+    }
+
+    /** The amounts to sign for this send, or why it is no longer the one approved. */
+    private suspend fun ApprovedSend.ready(): Result<PricedWithdrawal> {
+        flatFeeChange()?.let { return Result.failure(it) }
+        return priceWithdrawal(grossUsdMicros, feeUsdMicros, rate)
+    }
+
+    private suspend fun ApprovedDebit.funding(): Result<Pair<Token, VerifiedFiat>> = when (this) {
+        is ApprovedSell -> ready()
+        is ApprovedSend -> ready().map { Token.usdf to it.amount }
+    }
+
+    private suspend fun ApprovedDebit.flatFeeChange(): WithdrawalError? {
+        val current = feeUsdMicros() ?: return WithdrawalError.FeeUnavailable()
+        return if (current == feeUsdMicros) null else WithdrawalError.FeeChanged(feeUsdMicros, current)
+    }
 
     /** Whether the proof signed with this amount is for [rate], the one it was valued at. */
     private fun VerifiedFiat.provenAt(rate: Rate): Boolean = verifiedState?.let {
@@ -360,7 +484,8 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
 
 /**
  * What [owner] holds, from one response to a request only [owner] could sign. Throws when an entry can't
- * be spent from or trusted: another key's, a balance with no source, or a mint listed twice.
+ * be spent from or trusted: another key's, a balance with no source or a cached one the server doesn't
+ * guarantee, or a mint listed twice.
  */
 internal fun List<AccountInfo>.withdrawalHoldings(owner: AccountCluster): WithdrawalHoldings {
     val quarks = LinkedHashMap<Mint, Long>()
@@ -372,6 +497,12 @@ internal fun List<AccountInfo>.withdrawalHoldings(owner: AccountCluster): Withdr
         }
         if (account.balanceSource == AccountInfo.BalanceSource.Unknown || account.balance < 0L) {
             throw WithdrawalTransportError.UnusableAccounts("$mint has no usable balance")
+        }
+        // The server vouches for its cached balance only while it holds the account's lock.
+        if (account.balanceSource == AccountInfo.BalanceSource.Cache &&
+            account.managementState != AccountInfo.ManagementState.Locked
+        ) {
+            throw WithdrawalTransportError.UnusableAccounts("$mint is ${account.managementState} on a cached balance")
         }
         if (quarks.put(account.mint, account.balance) != null) {
             throw WithdrawalTransportError.UnusableAccounts("$mint is listed twice")
