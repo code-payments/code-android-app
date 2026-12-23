@@ -133,6 +133,8 @@ internal fun WithdrawReviewContent(
                             enabled = state.canSwipe && !swipeLocked,
                             isLoading = submit.signal == SwipeSignal.Loading,
                             isSuccess = submit.signal == SwipeSignal.Success,
+                            // Q35/Q37: the receipt's check is green here, white on every other swipe.
+                            successTint = CodeTheme.colors.textSuccess,
                             isFailure = submit.signal == SwipeSignal.Failure,
                             label = stringResource(WithdrawalR.string.withdrawV2_review_swipe),
                             onConfirm = { onConfirm(state.generation) },
