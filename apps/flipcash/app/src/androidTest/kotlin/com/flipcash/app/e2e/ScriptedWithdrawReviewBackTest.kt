@@ -12,7 +12,7 @@ import org.junit.Test
 /**
  * System Back on an idle Review (R.10) lands on the Address the person left, with the address they typed and
  * checked still in place, and moves no money. The Review that slides out keeps its content; with
- * `-e e2e_hold_ms` the held steps give a screen recording the pop, the keyboard and a resumed Paste to look at.
+ * `-e e2e_hold_ms` the held steps give a screen recording the pop and the open keyboard to look at.
  * Select with `-e e2e_scenario withdraw-dollars`.
  */
 @OptIn(ExperimentalTestApi::class)
