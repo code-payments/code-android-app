@@ -25,6 +25,9 @@ import com.flipcash.core.resources.title_moneyNoActivity
 import com.flipcash.core.resources.title_moneyRecentActivity
 import com.flipcash.services.models.chat.BlobAccessContext
 import com.flipcash.shared.common.ui.ContactAvatar
+import com.flipcash.shared.transactionhistory.generated.resources.Res as TxRes
+import com.flipcash.shared.transactionhistory.generated.resources.label_activity_processing
+import com.flipcash.shared.transactionhistory.generated.resources.title_activity_withdrawalFailed
 import com.getcode.theme.CodeTheme
 import com.getcode.ui.core.addIf
 import com.getcode.util.formatLocalized
@@ -155,12 +158,25 @@ fun MoneyActivityRow(
     val groupName = item.chatName
     val day = activityDay(item.timestamp, now, timeZone).label(item.timestamp, now, timeZone)
 
-    MoneyActivityRowLayout(
-        title = groupName ?: item.title,
-        subtitle = moneyActivitySubtitle(
+    // A withdrawal's own settlement speaks for the row: the server's text for it was written when
+    // the debit landed, before the swap behind it had settled or failed.
+    val settlement = item.settlement
+    val title = when (settlement) {
+        WithdrawalSettlement.Failed -> stringResource(TxRes.string.title_activity_withdrawalFailed)
+        else -> groupName ?: item.title
+    }
+    val subtitle = when (settlement) {
+        WithdrawalSettlement.Pending ->
+            moneyActivitySubtitle(stringResource(TxRes.string.label_activity_processing), day)
+        else -> moneyActivitySubtitle(
             counterpartyName = item.counterpartyName.takeIf { groupName != null },
             day = day,
-        ),
+        )
+    }
+
+    MoneyActivityRowLayout(
+        title = title,
+        subtitle = subtitle,
         modifier = modifier
             .fillMaxWidth()
             .addIf(onClick != null) { Modifier.clickable(onClick = onClick!!) },

@@ -17,6 +17,7 @@ import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.flipcash.shared.transactionhistory.ResolvedTransaction
+import com.flipcash.shared.transactionhistory.TransactionStatus
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.controllers.TransactionOperations
@@ -28,6 +29,8 @@ import com.getcode.util.resources.ResourceHelper
 import com.getcode.view.BaseViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flowOf
@@ -127,6 +130,23 @@ class TransactionDetailsViewModel @Inject constructor(
             .onEach { dispatchEvent(Event.OnTransactionResolved(it)) }
             .launchIn(viewModelScope)
 
+        // A withdrawal's debit lands before its swap settles, so the entry can sit pending with
+        // nothing else asking the server about it. While this screen shows one, re-read that entry
+        // alone, one request at a time; the observation above redraws from the cache write. The
+        // loop ends with the entry's pending state, and with the screen.
+        viewModelScope.launch {
+            stateFlow
+                .map { it.transaction?.takeIf { awaitsSettlement(it) }?.message?.id }
+                .distinctUntilChanged()
+                .collectLatest { id ->
+                    if (id == null) return@collectLatest
+                    while (true) {
+                        delay(SettlementPollMillis)
+                        feedCoordinator.refreshEntry(id)
+                    }
+                }
+        }
+
         stateFlow.map { it.transaction?.counterpartyId }
             .distinctUntilChanged()
             .flatMapLatest { userId ->
@@ -214,6 +234,14 @@ class TransactionDetailsViewModel @Inject constructor(
     }
 
     internal companion object {
+        /** How often a still-settling withdrawal is re-read while its details are open. */
+        const val SettlementPollMillis = 10_000L
+
+        /** A withdrawal the feed has not yet settled one way or the other. */
+        fun awaitsSettlement(transaction: ResolvedTransaction): Boolean =
+            transaction.message.metadata is MessageMetadata.WithdrewCrypto &&
+                transaction.details.status == TransactionStatus.Pending
+
         val updateStateForEvent: (Event) -> ((State) -> State) = { event ->
             when (event) {
                 is Event.OnIdProvided -> { state -> state.copy(id = event.id) }

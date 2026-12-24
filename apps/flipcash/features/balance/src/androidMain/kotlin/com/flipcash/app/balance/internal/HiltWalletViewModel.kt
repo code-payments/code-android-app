@@ -46,7 +46,7 @@ internal class HiltWalletViewModel @Inject constructor(
 ) {
     init {
         withdrawals.unresolved
-            .map { it?.let { item -> ProcessingWithdrawal(item.amount, Instant.fromEpochMilliseconds(item.startedAtMillis)) } }
+            .map { it?.let { item -> ProcessingWithdrawal(item.amount, item.startedAtMillis.takeIf { it > 0L }?.let(Instant::fromEpochMilliseconds)) } }
             .flowOn(dispatchers.Default)
             .onEach { dispatchEvent(Event.OnProcessingWithdrawalChanged(it)) }
             .launchIn(viewModelScope)

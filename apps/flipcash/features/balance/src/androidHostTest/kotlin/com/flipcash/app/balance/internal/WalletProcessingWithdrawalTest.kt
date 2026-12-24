@@ -17,6 +17,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -40,20 +41,7 @@ class WalletProcessingWithdrawalTest {
     fun `the withdrawal in flight comes and goes with its end`() = runTest(mainCoroutineRule.dispatcher) {
         val unresolved = MutableStateFlow<UnresolvedWithdrawal?>(null)
         val submission = mockk<WithdrawSubmission> { every { this@mockk.unresolved } returns unresolved }
-        val viewModel = HiltWalletViewModel(
-            userManager = mockk(relaxed = true),
-            userFlags = mockk(relaxed = true),
-            dispatchers = TestDispatchers(testScheduler),
-            purchaseMethodController = mockk(relaxed = true),
-            analytics = FlipcashAnalytics.None,
-            feedCoordinator = mockk(relaxed = true),
-            tokenCoordinator = mockk<TokenCoordinator>(relaxed = true) { every { hasAnyBalance } returns flowOf(false) },
-            walletReveal = mockk<WalletRevealCoordinator>(relaxed = true) {
-                every { pending } returns MutableStateFlow(null)
-            },
-            transactionRouter = TransactionRouter.DetailsOnly,
-            withdrawals = submission,
-        )
+        val viewModel = viewModel(submission)
         advanceUntilIdle()
         assertNull(viewModel.stateFlow.value.processingWithdrawal)
 
@@ -68,5 +56,34 @@ class WalletProcessingWithdrawalTest {
         unresolved.value = null
         advanceUntilIdle()
         assertNull(viewModel.stateFlow.value.processingWithdrawal)
+    }
+
+    private fun TestScope.viewModel(submission: WithdrawSubmission) = HiltWalletViewModel(
+        userManager = mockk(relaxed = true),
+        userFlags = mockk(relaxed = true),
+        dispatchers = TestDispatchers(testScheduler),
+        purchaseMethodController = mockk(relaxed = true),
+        analytics = FlipcashAnalytics.None,
+        feedCoordinator = mockk(relaxed = true),
+        tokenCoordinator = mockk<TokenCoordinator>(relaxed = true) { every { hasAnyBalance } returns flowOf(false) },
+        walletReveal = mockk<WalletRevealCoordinator>(relaxed = true) {
+            every { pending } returns MutableStateFlow(null)
+        },
+        transactionRouter = TransactionRouter.DetailsOnly,
+        withdrawals = submission,
+    )
+
+    @Test
+    fun `a record with no readable time carries none, not the epoch`() = runTest(mainCoroutineRule.dispatcher) {
+        val amount = Fiat(10.0, CurrencyCode.USD)
+        // 0L is the sentinel WithdrawSubmission writes when the stored record's time can't be read.
+        val unresolved = MutableStateFlow<UnresolvedWithdrawal?>(
+            UnresolvedWithdrawal(account = "owner", amount = amount, startedAtMillis = 0L),
+        )
+        val submission = mockk<WithdrawSubmission> { every { this@mockk.unresolved } returns unresolved }
+        val viewModel = viewModel(submission)
+        advanceUntilIdle()
+
+        assertEquals(ProcessingWithdrawal(amount, startedAt = null), viewModel.stateFlow.value.processingWithdrawal)
     }
 }

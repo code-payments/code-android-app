@@ -74,4 +74,7 @@ data class TransactionListItem(
     val chatPicture: MediaItem? = null,
     // The counterparty's display name, when their profile has landed; null otherwise.
     val counterpartyName: String? = null,
+    // A withdrawal's settlement, read from its swap rather than the outer state; null for every
+    // other entry. Never a stand-in for [fee]: a non-null fee draws the row as a convert.
+    val settlement: WithdrawalSettlement? = null,
 )

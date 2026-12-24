@@ -77,6 +77,11 @@ internal class ActivityFeedMessageMapper @Inject constructor(
                 }
                 Model.Notification.AdditionalMetadataCase.WITHDREW_CRYPTO -> NotificationMetadata.WithdrewCrypto(
                     swapMetadata = from.withdrewCrypto.swapMetadataOrNull?.toDomain(),
+                    // Wire value 0 is "not set", which says nothing; any other value, including one
+                    // this client does not recognise, is evidence of a state.
+                    swapState = from.withdrewCrypto.swapStateValue
+                        .takeIf { it != 0 }
+                        ?.let { from.withdrewCrypto.swapState.toDomain() },
                 )
                 Model.Notification.AdditionalMetadataCase.INDIRECTLY_SENT_CRYPTO -> NotificationMetadata.IndirectlySentCrypto(
                     creator = from.indirectlySentCrypto.vault.value.toByteArray().toPublicKey(),

@@ -428,4 +428,75 @@ class ActivityFeedMessageMapperTest {
 
         assertEquals(99L, meta.returnedPayment?.messageId)
     }
+
+    // --- Withdrawal swap evidence: the deprecated per-withdrawal `swap_state` as a fallback. ---
+
+    private fun withdrewMeta(
+        deprecatedValue: Int? = null,
+        swapValue: Int? = null,
+    ): NotificationMetadata.WithdrewCrypto {
+        val proto = baseNotification {
+            withdrewCrypto = withdrewCryptoNotificationMetadata {
+                deprecatedValue?.let { swapStateValue = it }
+                swapValue?.let { v ->
+                    swapMetadata = swappedCryptoNotificationMetadata {
+                        from = cryptoPaymentAmount {
+                            currency = "USD"
+                            nativeAmount = 5.0
+                            quarks = 5_000_000L
+                        }
+                        fee = fiatPaymentAmount {
+                            currency = "USD"
+                            nativeAmount = 0.1
+                        }
+                        swapStateValue = v
+                    }
+                }
+            }
+        }
+        return mapper.map(proto).metadata as NotificationMetadata.WithdrewCrypto
+    }
+
+    @Test
+    fun `withdrawal with neither swap field is legacy`() {
+        val meta = withdrewMeta()
+        assertNull(meta.swapMetadata)
+        assertNull(meta.swapState)
+    }
+
+    @Test
+    fun `deprecated swap state of zero is no evidence`() {
+        assertNull(withdrewMeta(deprecatedValue = 0).swapState)
+    }
+
+    @Test
+    fun `deprecated swap state alone is carried`() {
+        val pending = withdrewMeta(deprecatedValue = Model.SwapState.SWAP_STATE_PENDING_VALUE)
+        val failed = withdrewMeta(deprecatedValue = Model.SwapState.SWAP_STATE_FAILED_VALUE)
+
+        assertNull(pending.swapMetadata)
+        assertEquals(SwapState.PENDING, pending.swapState)
+        assertEquals(SwapState.FAILED, failed.swapState)
+    }
+
+    @Test
+    fun `an unrecognized non-zero deprecated state is evidence of an unknown state`() {
+        assertEquals(SwapState.UNKNOWN, withdrewMeta(deprecatedValue = 99).swapState)
+    }
+
+    @Test
+    fun `an unrecognized swap metadata state reads unknown, not absent`() {
+        val meta = withdrewMeta(swapValue = 99)
+
+        assertEquals(SwapState.UNKNOWN, meta.swapMetadata?.swapState)
+        assertNull(meta.swapState)
+    }
+
+    @Test
+    fun `swap metadata with no destination still yields its state`() {
+        // No `to` is set on the swap: the entry must survive with the swap's own state.
+        val meta = withdrewMeta(swapValue = Model.SwapState.SWAP_STATE_PENDING_VALUE)
+
+        assertEquals(SwapState.PENDING, meta.swapMetadata?.swapState)
+    }
 }

@@ -57,6 +57,17 @@ class ProcessingWithdrawalRowTest {
     }
 
     @Test
+    fun `a record with no readable time reads Processing alone, with no date`() {
+        setSection(ProcessingWithdrawal(Fiat(10.0, CurrencyCode.USD), startedAt = null), emptyList())
+
+        composeRule.onNodeWithTag("money_processing_withdrawal").assertExists()
+        composeRule.onNodeWithText("Processing").assertExists()
+        composeRule.onNodeWithText("Processing · Today", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("1970", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("1969", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun `it stands in for the empty line`() {
         setSection(ProcessingWithdrawal(amount = null, Clock.System.now()), emptyList())
 

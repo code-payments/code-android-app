@@ -2,6 +2,13 @@ package com.flipcash.app.persistence.sources.mapper.notifications
 
 import com.flipcash.app.core.feed.MessageMetadata
 import com.flipcash.app.core.feed.MessageSubstitution
+import com.flipcash.app.core.feed.SwapState as MessageSwapState
+import com.flipcash.services.models.SwapState
+import com.flipcash.services.models.SwappedCryptoMetadata
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.LocalFiat
+import com.getcode.solana.keys.PublicKey
 import com.flipcash.services.models.BoostedReaction
 import com.flipcash.services.models.chat.ChatId
 import com.flipcash.services.models.chat.Emoji
@@ -192,5 +199,52 @@ class NotificationToEntityMapperTest {
         val read = roundTrip(NotificationMetadata.DirectlySentCrypto(userId = listOf<Byte>(0x0A)))
             as MessageMetadata.DirectlySentCrypto
         assertNull(read.requestedPayment)
+    }
+
+    // --- Withdrawal swap evidence: the persisted copy keeps unknown, absent and deprecated apart. ---
+
+    private fun withdrawalSwap(state: SwapState) = SwappedCryptoMetadata(
+        from = LocalFiat(usdf = Fiat(20.0, CurrencyCode.USD), nativeAmount = Fiat(20.0, CurrencyCode.USD)),
+        toMint = PublicKey(ByteArray(32) { it.toByte() }.toList()),
+        toAmount = null,
+        fee = Fiat(0.5, CurrencyCode.USD),
+        swapState = state,
+    )
+
+    @Test
+    fun `a withdrawal keeps each swap state through persistence`() {
+        val states = mapOf(
+            SwapState.PENDING to MessageSwapState.PENDING,
+            SwapState.FAILED to MessageSwapState.FAILED,
+            SwapState.UNKNOWN to MessageSwapState.UNKNOWN,
+            SwapState.SUCCEEDED to MessageSwapState.SUCCEEDED,
+            SwapState.NONE to MessageSwapState.NONE,
+        )
+        states.forEach { (service, persisted) ->
+            val read = roundTrip(NotificationMetadata.WithdrewCrypto(withdrawalSwap(service)))
+                as MessageMetadata.WithdrewCrypto
+            assertEquals("$service", persisted, read.swapMetadata?.swapState)
+            assertEquals("$service", persisted, read.effectiveSwapState)
+        }
+    }
+
+    @Test
+    fun `a legacy withdrawal stays absent and an unreadable one stays unknown`() {
+        val legacy = roundTrip(NotificationMetadata.WithdrewCrypto()) as MessageMetadata.WithdrewCrypto
+        val unknown = roundTrip(NotificationMetadata.WithdrewCrypto(withdrawalSwap(SwapState.UNKNOWN)))
+            as MessageMetadata.WithdrewCrypto
+
+        assertNull(legacy.effectiveSwapState)
+        assertEquals(MessageSwapState.UNKNOWN, unknown.effectiveSwapState)
+    }
+
+    @Test
+    fun `a withdrawal with only the deprecated state keeps it`() {
+        val read = roundTrip(NotificationMetadata.WithdrewCrypto(swapState = SwapState.FAILED))
+            as MessageMetadata.WithdrewCrypto
+
+        assertNull(read.swapMetadata)
+        assertEquals(MessageSwapState.FAILED, read.swapState)
+        assertEquals(MessageSwapState.FAILED, read.effectiveSwapState)
     }
 }

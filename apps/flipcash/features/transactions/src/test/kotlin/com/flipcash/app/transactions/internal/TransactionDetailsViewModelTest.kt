@@ -1,5 +1,6 @@
 package com.flipcash.app.transactions.internal
 
+import androidx.lifecycle.viewModelScope
 import com.flipcash.app.blocklist.DmDestinationResolver
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.MainCoroutineRule
@@ -7,6 +8,8 @@ import com.flipcash.app.core.chat.ChatIdentifier
 import com.flipcash.app.core.chat.ProfileAddress
 import com.flipcash.app.core.chat.ProfileOrigin
 import com.flipcash.app.core.dispatchers.TestDispatchers
+import com.flipcash.app.core.feed.ActivityFeedMessage
+import com.flipcash.app.core.feed.MessageMetadata
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.services.models.BoostedReaction
 import com.flipcash.services.models.RequestedPayment
@@ -17,15 +20,21 @@ import com.flipcash.shared.transactionhistory.TransactionDetails
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.flipcash.shared.transactionhistory.ResolvedTransaction
+import com.flipcash.shared.transactionhistory.TransactionStatus
 import com.getcode.util.resources.FakeResourceHelper
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -202,5 +211,97 @@ class TransactionDetailsViewModelTest {
     @Test
     fun `R3 a payment with no request has no request route`() {
         assertNull(stateWith(null, null).requestedPaymentRoute)
+    }
+
+    // --- E: a withdrawal still settling is re-read while its details stay open. ---
+
+    private fun entry(metadata: MessageMetadata?, status: TransactionStatus): ResolvedTransaction {
+        val message = mockk<ActivityFeedMessage>(relaxed = true) {
+            every { id } returns entryId
+            every { this@mockk.metadata } returns metadata
+        }
+        val details = mockk<TransactionDetails>(relaxed = true) { every { this@mockk.status } returns status }
+        return mockk<ResolvedTransaction>(relaxed = true) {
+            every { this@mockk.message } returns message
+            every { this@mockk.details } returns details
+            every { counterpartyId } returns null
+        }
+    }
+
+    /**
+     * Opens the details of [shown] and runs [block] against it. The poll never ends on its own
+     * while an entry stays pending, and a failed assertion would leave `runTest` draining it
+     * forever, so the view model's scope is cancelled however [block] ends.
+     */
+    private suspend fun TestScope.withDetails(
+        shown: MutableStateFlow<ResolvedTransaction?>,
+        block: suspend (TransactionDetailsViewModel) -> Unit,
+    ) {
+        val vm = createViewModel(flowOf(chat))
+        every { feedCoordinator.transactionDetails(entryId) } returns shown
+        vm.dispatchEvent(TransactionDetailsViewModel.Event.OnIdProvided(entryId))
+        runCurrent()
+        try {
+            block(vm)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `E1 a pending withdrawal is re-read every ten seconds and stops once it confirms`() = runTest(mainCoroutineRule.dispatcher) {
+        val pending = entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Pending)
+        val confirmed = entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Completed)
+        val shown = MutableStateFlow<ResolvedTransaction?>(pending)
+        var refreshes = 0
+        coEvery { feedCoordinator.refreshEntry(entryId) } coAnswers {
+            refreshes++
+            Result.success(Unit)
+        }
+
+        withDetails(shown) { vm ->
+            assertEquals(pending, vm.stateFlow.value.transaction)
+            assertEquals(0, refreshes, "no re-read before the first interval")
+
+            advanceTimeBy(TransactionDetailsViewModel.SettlementPollMillis + 1)
+            assertEquals(1, refreshes, "one re-read after ten seconds")
+            advanceTimeBy(TransactionDetailsViewModel.SettlementPollMillis)
+            assertEquals(2, refreshes, "one more after twenty")
+
+            // The cache write the re-read causes redraws the same open screen in place.
+            shown.value = confirmed
+            runCurrent()
+            assertEquals(confirmed, vm.stateFlow.value.transaction)
+
+            advanceTimeBy(TransactionDetailsViewModel.SettlementPollMillis * 3)
+            assertEquals(2, refreshes, "confirmed: no further re-reads")
+        }
+    }
+
+    @Test
+    fun `E2 entries that are not a pending withdrawal are never re-read`() = runTest(mainCoroutineRule.dispatcher) {
+        val shown = MutableStateFlow<ResolvedTransaction?>(null)
+        var refreshes = 0
+        coEvery { feedCoordinator.refreshEntry(any()) } coAnswers {
+            refreshes++
+            Result.success(Unit)
+        }
+
+        withDetails(shown) {
+            // A completed withdrawal, a failed one, one whose swap is unreadable, and a pending
+            // entry of another kind: none is waiting on the swap this poll exists for.
+            listOf(
+                entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Completed),
+                entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Failed),
+                entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Unknown),
+                entry(MessageMetadata.Unknown, TransactionStatus.Pending),
+            ).forEach { other ->
+                shown.value = other
+                runCurrent()
+                advanceTimeBy(TransactionDetailsViewModel.SettlementPollMillis * 3)
+            }
+
+            assertEquals(0, refreshes)
+        }
     }
 }

@@ -18,8 +18,12 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-/** A withdrawal this device sent whose end isn't known yet. [amount] is null when it can't be read. */
-data class ProcessingWithdrawal(val amount: Fiat?, val startedAt: Instant)
+/**
+ * A withdrawal this device sent whose end isn't known yet. [amount] is null when it can't be read,
+ * and [startedAt] is null when the record carries no readable time: the row then says "Processing"
+ * alone, never a date it made up.
+ */
+data class ProcessingWithdrawal(val amount: Fiat?, val startedAt: Instant?)
 
 /**
  * The Money tab's row for a withdrawal in flight (4.5): "Withdrawal" / "Processing · Today". Drawn from
@@ -33,11 +37,14 @@ internal fun ProcessingWithdrawalRow(
     now: Instant = Clock.System.now(),
     timeZone: TimeZone = TimeZone.currentSystemDefault(),
 ) {
-    val day = activityDay(withdrawal.startedAt, now, timeZone).label(withdrawal.startedAt, now, timeZone)
+    val processing = stringResource(TxRes.string.label_activity_processing)
+    val subtitle = withdrawal.startedAt
+        ?.let { startedAt -> moneyActivitySubtitle(processing, activityDay(startedAt, now, timeZone).label(startedAt, now, timeZone)) }
+        ?: processing
 
     MoneyActivityRowLayout(
         title = stringResource(TxRes.string.title_activity_withdrawal),
-        subtitle = moneyActivitySubtitle(stringResource(TxRes.string.label_activity_processing), day),
+        subtitle = subtitle,
         modifier = modifier.fillMaxWidth().testTag("money_processing_withdrawal"),
         avatar = { TransactionAvatarImage(TransactionAvatar.TokenIcon(Token.usdf)) },
         amount = {

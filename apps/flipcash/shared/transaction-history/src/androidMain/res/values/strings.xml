@@ -59,6 +59,7 @@
 
     <!-- The Money tab's row for a withdrawal in flight: "Withdrawal" over "Processing · Today". -->
     <string name="title_activity_withdrawal">Withdrawal</string>
+    <string name="title_activity_withdrawalFailed">Withdrawal failed</string>
     <string name="label_activity_processing">Processing</string>
 
     <!-- Transaction settlement states, as the Status row phrases them. -->
