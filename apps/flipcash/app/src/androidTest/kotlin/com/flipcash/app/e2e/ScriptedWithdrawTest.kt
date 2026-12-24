@@ -156,9 +156,12 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
         saveScreenshot("withdraw-receipt.png")
         hold("receipt")
         compose.onNode(hasTestTag("withdraw-receipt-done"), useUnmergedTree = true).performClick()
-        await("the flow to close") { flow?.isFinishing == true || flow?.isDestroyed == true }
+        awaitFlowClosed()
         assertOffline()
     }
+
+    protected fun awaitFlowClosed() =
+        await("the flow to close") { flow?.isFinishing == true || flow?.isDestroyed == true }
 
     /**
      * 3.6, after a swipe that did not go through: the retry line sits above the irreversible
