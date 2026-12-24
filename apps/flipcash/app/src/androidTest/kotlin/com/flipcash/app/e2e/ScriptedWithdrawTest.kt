@@ -89,11 +89,19 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
 
         click("nav_wallet", "Money tab")
         await("Money") { hasTag(MONEY_BALANCE) }
+        walkMoneyToReview(digits)
+    }
+
+    /**
+     * From Money, taps Withdraw and walks amount and address to Review. [visit] names the screenshots, so
+     * a second walk in one test keeps its own captures.
+     */
+    protected fun walkMoneyToReview(digits: String, visit: String = "") {
         await("Money's Withdraw") { withdrawButton(enabled = true) }
         compose.onAllNodes(WITHDRAW and hasClickAction() and isEnabled())[0].performClick()
         await("amount entry") { hasTag("keypad_0") }
         for (digit in digits) click("keypad_$digit", "keypad $digit")
-        saveScreenshot("withdraw-amount.png")
+        saveScreenshot("withdraw-amount$visit.png")
         clickText("Next", "amount Next")
 
         await("address field") { hasTag(ADDRESS_FIELD) }
@@ -103,11 +111,11 @@ abstract class ScriptedWithdrawTest(scenario: String) : ScriptedUiTest(scenario)
         // Tab moves focus off the field; losing focus is when a typed address is checked.
         field.performKeyInput { pressKey(Key.Tab) }
         await("a valid address") { hasText("Valid Solana address") }
-        saveScreenshot("withdraw-address.png")
+        saveScreenshot("withdraw-address$visit.png")
         clickText("Next", "address Next")
 
         await("Review warning") { hasText(WARNING) }
-        saveScreenshot("withdraw-review.png")
+        saveScreenshot("withdraw-review$visit.png")
         assertOffline()
     }
 
