@@ -20,12 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.features.withdrawal.R as WithdrawalR
@@ -116,6 +118,14 @@ internal fun AddressStep(
     // R.12: Back, the system's and the predictive gesture's, goes to the amount like the top bar's arrow.
     BackHandler(onBack = onBack)
     val state by vm.begin(amount).collectAsStateWithLifecycle()
+    // F3: a copy made in another app is seen when this screen resumes or its window regains focus. Only the
+    // clip's description is read here; the clip itself is read on the Paste tap.
+    LifecycleResumeEffect(vm) {
+        vm.refreshClipboard()
+        onPauseOrDispose { }
+    }
+    val windowInfo = LocalWindowInfo.current
+    LaunchedEffect(vm, windowInfo.isWindowFocused) { if (windowInfo.isWindowFocused) vm.refreshClipboard() }
     LaunchedEffect(vm) { vm.proceed.collect(onProceed) }
     LaunchedEffect(vm) { vm.changeAmount.collect { onChangeAmount() } }
     WithdrawAddressContent(
