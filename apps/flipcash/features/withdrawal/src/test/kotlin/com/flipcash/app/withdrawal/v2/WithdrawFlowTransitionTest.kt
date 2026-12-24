@@ -17,7 +17,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.up
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import com.flipcash.shared.payments.withdrawal.WithdrawalReceipt
@@ -28,6 +33,7 @@ import com.getcode.util.resources.LocalSystemSettings
 import com.getcode.util.resources.SettingsHelper
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
@@ -53,12 +59,14 @@ class WithdrawFlowTransitionTest {
 
     private val opening = MutableStateFlow<FlowOpening>(FlowOpening.Idle)
     private val submitState = MutableStateFlow(SubmitState())
+    private val effects = MutableSharedFlow<SubmitEffect>()
+    private val reviewState = MutableStateFlow(readyReviewState())
     private val submit = mockk<WithdrawSubmitModel>(relaxed = true).also {
         every { it.state } returns submitState
-        every { it.effects } returns MutableSharedFlow()
+        every { it.effects } returns effects
     }
     private val review = mockk<WithdrawReviewModel>(relaxed = true).also {
-        every { it.state } returns MutableStateFlow(readyReviewState())
+        every { it.state } returns reviewState
     }
     private val session = WithdrawSession(review, submit)
     private val flow = mockk<WithdrawFlowViewModel>(relaxed = true).also {
@@ -78,6 +86,7 @@ class WithdrawFlowTransitionTest {
         )
     }
     private var exits = 0
+    private var amountTaps = 0
 
     @Before
     @After
@@ -97,7 +106,15 @@ class WithdrawFlowTransitionTest {
                             onExit = { exits++ },
                             flow = flow,
                             amountStep = { _, onNext ->
-                                Text("amount-step", Modifier.testTag("amount-step").clickable { onNext(amount) })
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .testTag("amount-step")
+                                        .clickable {
+                                            amountTaps++
+                                            onNext(amount)
+                                        },
+                                ) { Text("amount-step") }
                             },
                             addressStep = { a, onBack, onChange, onProceed ->
                                 Box {
@@ -261,6 +278,81 @@ class WithdrawFlowTransitionTest {
         midway(REVIEW_SURFACE_TAG)
         assertEquals(1, count(REVIEW_SURFACE_TAG))
         assertEquals(0, count("go-review"), "the address step goes quiet while the review comes in")
+    }
+
+    /** A raw touch at [x], [y] of the root, with the clock held: the gesture detectors need frames to see it. */
+    private fun touchRaw(x: Float, y: Float) {
+        composeTestRule.onRoot().performTouchInput {
+            down(Offset(x, y))
+            up()
+        }
+        repeat(3) { composeTestRule.mainClock.advanceTimeByFrame() }
+    }
+
+    @Test
+    fun `a touch lands on a resting step, so the check below can tell a consumed one`() {
+        show(scale = 1f)
+        composeTestRule.mainClock.autoAdvance = false
+        touchRaw(10f, 10f)
+        assertEquals(1, amountTaps)
+    }
+
+    @Test
+    fun `a touch on the step on its way out is consumed`() {
+        show(scale = 1f)
+        tapHeld("amount-step")
+        midway("go-review")
+        val before = amountTaps
+        // The incoming step is still off to the end; x = 10 is over the outgoing one.
+        touchRaw(10f, 10f)
+        assertEquals(before, amountTaps, "the outgoing step took a touch")
+    }
+
+    @Test
+    fun `leaving the review closes it once and opens it once, and Back twice still lands on the amount`() {
+        show(scale = 1f)
+        composeTestRule.onNodeWithTag("amount-step").performClick()
+        settle()
+        composeTestRule.onNodeWithTag("go-review").performClick()
+        settle()
+        backHeld()
+        midway(ADDRESS_FIELD_TAG)
+        // Back again while the review is still sliding out: the address owns it, the review is quiet.
+        back()
+        settle()
+        assertEquals(1, count("amount-step"))
+        assertEquals(0, count(REVIEW_SURFACE_TAG))
+        assertEquals(0, exits)
+        verify(exactly = 1) { flow.open(any(), any()) }
+        verify(exactly = 1) { flow.close() }
+        assertEquals(FlowOpening.Idle, opening.value)
+    }
+
+    @Test
+    fun `the review has one collector, one foreground hook and one open across the Breakdown and the receipt`() {
+        show(scale = 1f)
+        composeTestRule.onNodeWithTag("amount-step").performClick()
+        settle()
+        composeTestRule.onNodeWithTag("go-review").performClick()
+        settle()
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.onNodeWithText("Withdrawal amount").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        midway(BREAKDOWN_SURFACE_TAG)
+        assertEquals(1, effects.subscriptionCount.value, "effects while the Breakdown pushes in")
+        assertEquals(1, reviewState.subscriptionCount.value, "review state while the Breakdown pushes in")
+        settle()
+        backHeld()
+        midway(REVIEW_SURFACE_TAG)
+        assertEquals(1, effects.subscriptionCount.value, "effects while the Breakdown pops out")
+        settle()
+        composeTestRule.mainClock.autoAdvance = false
+        submitState.value = SubmitState(receipt = receipt())
+        midway(RECEIPT_SURFACE_TAG)
+        assertEquals(1, effects.subscriptionCount.value, "effects while the receipt fades in")
+        assertEquals(1, reviewState.subscriptionCount.value, "review state while the receipt fades in")
+        settle()
+        verify(exactly = 1) { flow.open(any(), any()) }
+        verify(exactly = 1) { submit.onForeground() }
     }
 
     private fun receipt() = WithdrawalReceipt(
