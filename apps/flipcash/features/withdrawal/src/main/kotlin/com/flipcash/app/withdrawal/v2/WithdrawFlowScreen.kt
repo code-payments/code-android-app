@@ -53,6 +53,15 @@ private sealed interface FlowStep {
 internal fun WithdrawFlowScreen(
     onExit: () -> Unit,
     flow: WithdrawFlowViewModel = hiltViewModel(),
+    // The two steps that own a Hilt view model are slots, so a test can put its own model behind them.
+    amountStep: @Composable (onBack: () -> Unit, onNext: (WithdrawAmountResult) -> Unit) -> Unit =
+        { onBack, onNext -> AmountStep(onBack, onNext) },
+    addressStep: @Composable (
+        amount: WithdrawAmountResult,
+        onBack: () -> Unit,
+        onChangeAmount: () -> Unit,
+        onProceed: (WithdrawAddressResult) -> Unit,
+    ) -> Unit = { amount, onBack, onChangeAmount, onProceed -> AddressStep(amount, onBack, onChangeAmount, onProceed) },
 ) {
     var step by remember { mutableStateOf<FlowStep>(FlowStep.Amount) }
     val blocked by flow.blocked.collectAsStateWithLifecycle()
@@ -61,16 +70,13 @@ internal fun WithdrawFlowScreen(
         return
     }
     when (val current = step) {
-        FlowStep.Amount -> AmountStep(
-            onBack = onExit,
-            onNext = { step = FlowStep.Address(it) },
-        )
+        FlowStep.Amount -> amountStep(onExit) { step = FlowStep.Address(it) }
 
-        is FlowStep.Address -> AddressStep(
-            amount = current.amount,
-            onBack = { step = FlowStep.Amount },
-            onChangeAmount = { step = FlowStep.Amount },
-            onProceed = { step = FlowStep.Review(current.amount, it) },
+        is FlowStep.Address -> addressStep(
+            current.amount,
+            { step = FlowStep.Amount },
+            { step = FlowStep.Amount },
+            { step = FlowStep.Review(current.amount, it) },
         )
 
         is FlowStep.Review -> ReviewStep(
@@ -100,13 +106,15 @@ private fun AmountStep(onBack: () -> Unit, onNext: (WithdrawAmountResult) -> Uni
 }
 
 @Composable
-private fun AddressStep(
+internal fun AddressStep(
     amount: WithdrawAmountResult,
     onBack: () -> Unit,
     onChangeAmount: () -> Unit,
     onProceed: (WithdrawAddressResult) -> Unit,
+    vm: WithdrawAddressViewModel = hiltViewModel(),
 ) {
-    val vm = hiltViewModel<WithdrawAddressViewModel>()
+    // R.12: Back, the system's and the predictive gesture's, goes to the amount like the top bar's arrow.
+    BackHandler(onBack = onBack)
     val state by vm.begin(amount).collectAsStateWithLifecycle()
     LaunchedEffect(vm) { vm.proceed.collect(onProceed) }
     LaunchedEffect(vm) { vm.changeAmount.collect { onChangeAmount() } }
@@ -136,6 +144,9 @@ private fun ReviewStep(
     val resources = LocalContext.current.resources
     LaunchedEffect(address, currencyCode) { flow.open(address, currencyCode) }
     val opening by flow.opening.collectAsStateWithLifecycle()
+    // R.10: until the review is up there is no top bar, and Back still returns to the address. Once it is
+    // up, the card owns Back (see ReadyStep) so a submit's escapes stay what they were.
+    BackHandler(enabled = opening !is FlowOpening.Ready, onBack = onBack)
     when (val o = opening) {
         FlowOpening.Idle, FlowOpening.Loading -> Box(modifier = Modifier.fillMaxSize())
         FlowOpening.Unavailable -> {
@@ -213,6 +224,9 @@ private fun ReadyStep(
         return
     }
 
+    // R.10: an idle card goes back to the address. A request in hand has its own back (locked, or 4.2's Done)
+    // in WithdrawReviewContent, and the Breakdown below closes first. Handlers added later win.
+    BackHandler(enabled = !submit.holdsQuote && !showBreakdown, onBack = onBack)
     BackHandler(enabled = showBreakdown) { showBreakdown = false }
     if (showBreakdown) {
         val dollars = stringResource(WithdrawalR.string.withdrawV2_breakdown_dollars)
