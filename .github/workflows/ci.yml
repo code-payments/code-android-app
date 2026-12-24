@@ -109,6 +109,7 @@ jobs:
           ./gradlew \
           -Dorg.gradle.jvmargs="-Xmx4g -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC -XX:MaxMetaspaceSize=1024m -Dkotlin.daemon.jvm.options=-XX:MaxMetaspaceSize=1g -Dlint.nullness.ignore-deprecated=true" \
           "-Pkotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g" \
+          -PskipCoverage=true \
           generateEmojiList kotlinStorePackageLock jsNodeTest flipcashTestDebug
 
   # Not proposed as required: the smoke step calls the production OCP server, so a server blip
