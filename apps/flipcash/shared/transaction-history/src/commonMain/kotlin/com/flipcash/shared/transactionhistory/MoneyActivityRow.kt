@@ -222,7 +222,7 @@ internal val TransactionListItem.namesWithdrawalDestination: Boolean
  * so every surface that lists a withdrawal uses this rather than [TransactionListItem.title].
  */
 @Composable
-internal fun withdrawalTitle(item: TransactionListItem): String? = when (item.settlement) {
+fun withdrawalTitle(item: TransactionListItem): String? = when (item.settlement) {
     null -> null
     WithdrawalSettlement.Failed -> stringResource(TxRes.string.title_activity_withdrawalFailed)
     else -> stringResource(TxRes.string.title_activity_withdrawal)
@@ -234,7 +234,7 @@ internal fun withdrawalTitle(item: TransactionListItem): String? = when (item.se
  * day alone.
  */
 @Composable
-internal fun withdrawalSubtitleLead(item: TransactionListItem): String? = when {
+fun withdrawalSubtitleLead(item: TransactionListItem): String? = when {
     item.settlement == WithdrawalSettlement.Pending -> stringResource(TxRes.string.label_activity_processing)
     item.namesWithdrawalDestination -> stringResource(TxRes.string.label_activity_withdrawalDestination)
     else -> null

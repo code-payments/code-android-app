@@ -180,6 +180,17 @@ class ActivityFeedCoordinator @Inject internal constructor(
         }
 
     /**
+     * The withdrawal row for [item], or null for any other entry. For lists that draw their own
+     * layout but must read a withdrawal as every other surface does (see [withdrawalTitle]).
+     */
+    fun withdrawalRowOf(item: ActivityFeedMessageWithToken): TransactionListItem? =
+        if (item.message.metadata is MessageMetadata.WithdrewCrypto) {
+            transactionItemMapper.map(item to emptyMap())
+        } else {
+            null
+        }
+
+    /**
      * Presentation-ready recent activity across every token, newest first.
      *
      * Raw message pages are cached in [scope] (so they survive config changes and re-subscription),
