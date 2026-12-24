@@ -1,5 +1,8 @@
 package com.flipcash.app.transactions.internal
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.blocklist.DmDestinationResolver
 import com.flipcash.app.core.AppRoute
@@ -25,7 +28,10 @@ import com.getcode.util.resources.FakeResourceHelper
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -213,11 +219,17 @@ class TransactionDetailsViewModelTest {
         assertNull(stateWith(null, null).requestedPaymentRoute)
     }
 
-    // --- E: a withdrawal still settling is re-read while its details stay open. ---
+    // --- E: a withdrawal still settling is re-read while its details stay visible. ---
 
-    private fun entry(metadata: MessageMetadata?, status: TransactionStatus): ResolvedTransaction {
+    private val otherEntryId = List<Byte>(32) { (it + 9).toByte() }
+
+    private fun entry(
+        metadata: MessageMetadata?,
+        status: TransactionStatus,
+        id: List<Byte> = entryId,
+    ): ResolvedTransaction {
         val message = mockk<ActivityFeedMessage>(relaxed = true) {
-            every { id } returns entryId
+            every { this@mockk.id } returns id
             every { this@mockk.metadata } returns metadata
         }
         val details = mockk<TransactionDetails>(relaxed = true) { every { this@mockk.status } returns status }
@@ -228,66 +240,99 @@ class TransactionDetailsViewModelTest {
         }
     }
 
+    private class ScreenLifecycle : LifecycleOwner {
+        val registry = LifecycleRegistry.createUnsafe(this)
+        override val lifecycle: Lifecycle get() = registry
+
+        fun start() {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+
+        /** The screen is covered by another, or the app goes to the background. */
+        fun stop() {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        }
+
+        fun resume() {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+    }
+
     /**
-     * Opens the details of [shown] and runs [block] against it. The poll never ends on its own
-     * while an entry stays pending, and a failed assertion would leave `runTest` draining it
-     * forever, so the view model's scope is cancelled however [block] ends.
+     * Opens the details of [shown] on a started screen and runs [block] against it, with the poll
+     * driven the way the screen drives it ([pollWhileStarted]). The poll never ends on its own while an
+     * entry stays pending, and a failed assertion would leave `runTest` draining it forever, so the
+     * poll and the view model's scope are cancelled however [block] ends.
      */
     private suspend fun TestScope.withDetails(
         shown: MutableStateFlow<ResolvedTransaction?>,
-        block: suspend (TransactionDetailsViewModel) -> Unit,
+        screen: ScreenLifecycle = ScreenLifecycle().also { it.start() },
+        block: suspend (TransactionDetailsViewModel, ScreenLifecycle, Job) -> Unit,
     ) {
         val vm = createViewModel(flowOf(chat))
         every { feedCoordinator.transactionDetails(entryId) } returns shown
+        every { feedCoordinator.transactionDetails(otherEntryId) } returns shown
         vm.dispatchEvent(TransactionDetailsViewModel.Event.OnIdProvided(entryId))
+        val poll = launch { vm.pollWhileStarted(screen.lifecycle) }
         runCurrent()
         try {
-            block(vm)
+            block(vm, screen, poll)
         } finally {
+            poll.cancel()
             vm.viewModelScope.cancel()
         }
     }
 
+    private val reads = mutableListOf<List<Byte>>()
+
+    private fun answerReads() {
+        reads.clear()
+        coEvery { feedCoordinator.refreshEntry(any()) } coAnswers {
+            reads += firstArg<List<Byte>>()
+            Result.success(Unit)
+        }
+    }
+
+    private val interval = TransactionDetailsViewModel.SettlementPollMillis
+
     @Test
-    fun `E1 a pending withdrawal is re-read every ten seconds and stops once it confirms`() = runTest(mainCoroutineRule.dispatcher) {
+    fun `E1 a pending withdrawal is read at once, then every ten seconds, and stops once it confirms`() = runTest(mainCoroutineRule.dispatcher) {
         val pending = entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Pending)
         val confirmed = entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Completed)
         val shown = MutableStateFlow<ResolvedTransaction?>(pending)
-        var refreshes = 0
-        coEvery { feedCoordinator.refreshEntry(entryId) } coAnswers {
-            refreshes++
-            Result.success(Unit)
-        }
+        answerReads()
 
-        withDetails(shown) { vm ->
+        withDetails(shown) { vm, _, _ ->
             assertEquals(pending, vm.stateFlow.value.transaction)
-            assertEquals(0, refreshes, "no re-read before the first interval")
+            assertEquals(1, reads.size, "read as soon as the screen is visible and the entry is pending")
 
-            advanceTimeBy(TransactionDetailsViewModel.SettlementPollMillis + 1)
-            assertEquals(1, refreshes, "one re-read after ten seconds")
-            advanceTimeBy(TransactionDetailsViewModel.SettlementPollMillis)
-            assertEquals(2, refreshes, "one more after twenty")
+            advanceTimeBy(interval - 1)
+            assertEquals(1, reads.size, "nothing between the ticks")
+            advanceTimeBy(2)
+            assertEquals(2, reads.size, "one more at ten seconds")
+            advanceTimeBy(interval)
+            assertEquals(3, reads.size, "and at twenty")
 
-            // The cache write the re-read causes redraws the same open screen in place.
+            // The cache write the read causes redraws the same open screen in place.
             shown.value = confirmed
             runCurrent()
             assertEquals(confirmed, vm.stateFlow.value.transaction)
 
-            advanceTimeBy(TransactionDetailsViewModel.SettlementPollMillis * 3)
-            assertEquals(2, refreshes, "confirmed: no further re-reads")
+            advanceTimeBy(interval * 3)
+            assertEquals(3, reads.size, "settled: no further reads")
         }
     }
 
     @Test
-    fun `E2 entries that are not a pending withdrawal are never re-read`() = runTest(mainCoroutineRule.dispatcher) {
+    fun `E2 entries that are not a pending withdrawal are never read`() = runTest(mainCoroutineRule.dispatcher) {
         val shown = MutableStateFlow<ResolvedTransaction?>(null)
-        var refreshes = 0
-        coEvery { feedCoordinator.refreshEntry(any()) } coAnswers {
-            refreshes++
-            Result.success(Unit)
-        }
+        answerReads()
 
-        withDetails(shown) {
+        withDetails(shown) { _, _, _ ->
             // A completed withdrawal, a failed one, one whose swap is unreadable, and a pending
             // entry of another kind: none is waiting on the swap this poll exists for.
             listOf(
@@ -298,10 +343,113 @@ class TransactionDetailsViewModelTest {
             ).forEach { other ->
                 shown.value = other
                 runCurrent()
-                advanceTimeBy(TransactionDetailsViewModel.SettlementPollMillis * 3)
+                advanceTimeBy(interval * 3)
             }
 
-            assertEquals(0, refreshes)
+            assertEquals(0, reads.size)
+        }
+    }
+
+    @Test
+    fun `E3 a stopped or covered screen reads nothing, and resuming reads again at once`() = runTest(mainCoroutineRule.dispatcher) {
+        val shown = MutableStateFlow<ResolvedTransaction?>(entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Pending))
+        answerReads()
+
+        withDetails(shown) { _, screen, _ ->
+            assertEquals(1, reads.size)
+
+            screen.stop()
+            runCurrent()
+            advanceTimeBy(interval * 5)
+            assertEquals(1, reads.size, "covered or in the background: no reads")
+
+            screen.resume()
+            runCurrent()
+            assertEquals(2, reads.size, "visible again: read straight away")
+            advanceTimeBy(interval + 1)
+            assertEquals(3, reads.size, "and the ten-second ticks carry on")
+        }
+    }
+
+    @Test
+    fun `E4 a screen that is disposed reads nothing more`() = runTest(mainCoroutineRule.dispatcher) {
+        val shown = MutableStateFlow<ResolvedTransaction?>(entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Pending))
+        answerReads()
+
+        withDetails(shown) { _, _, poll ->
+            assertEquals(1, reads.size)
+
+            poll.cancel()
+            runCurrent()
+            advanceTimeBy(interval * 5)
+
+            assertEquals(1, reads.size)
+        }
+    }
+
+    @Test
+    fun `E5 a failed read is retried on the next tick, whether it fails or throws`() = runTest(mainCoroutineRule.dispatcher) {
+        val shown = MutableStateFlow<ResolvedTransaction?>(entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Pending))
+        var calls = 0
+        reads.clear()
+        coEvery { feedCoordinator.refreshEntry(any()) } coAnswers {
+            reads += firstArg<List<Byte>>()
+            when (++calls) {
+                1 -> Result.failure(IllegalStateException("offline"))
+                2 -> throw IllegalStateException("boom")
+                else -> Result.success(Unit)
+            }
+        }
+
+        withDetails(shown) { _, _, _ ->
+            assertEquals(1, reads.size, "the first read fails")
+            advanceTimeBy(interval + 1)
+            assertEquals(2, reads.size, "retried, and this one throws")
+            advanceTimeBy(interval)
+            assertEquals(3, reads.size, "retried again and it lands")
+        }
+    }
+
+    @Test
+    fun `E6 only one read is in flight at a time`() = runTest(mainCoroutineRule.dispatcher) {
+        val shown = MutableStateFlow<ResolvedTransaction?>(entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Pending))
+        val release = CompletableDeferred<Unit>()
+        var started = 0
+        coEvery { feedCoordinator.refreshEntry(any()) } coAnswers {
+            started++
+            release.await()
+            Result.success(Unit)
+        }
+
+        withDetails(shown) { _, _, _ ->
+            assertEquals(1, started)
+
+            advanceTimeBy(interval * 4)
+            assertEquals(1, started, "a read that has not returned holds the next one back")
+
+            release.complete(Unit)
+            runCurrent()
+            advanceTimeBy(interval + 1)
+            assertEquals(2, started, "the next goes out only after the first returned")
+        }
+    }
+
+    @Test
+    fun `E7 a different open entry is read at once and the old one is dropped`() = runTest(mainCoroutineRule.dispatcher) {
+        val first = entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Pending)
+        val second = entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Pending, id = otherEntryId)
+        val shown = MutableStateFlow<ResolvedTransaction?>(first)
+        answerReads()
+
+        withDetails(shown) { _, _, _ ->
+            assertEquals(listOf(entryId), reads)
+
+            shown.value = second
+            runCurrent()
+            assertEquals(listOf(entryId, otherEntryId), reads, "the new entry is read straight away")
+
+            advanceTimeBy(interval * 2 + 1)
+            assertEquals(listOf(entryId, otherEntryId, otherEntryId, otherEntryId), reads, "and only it from then on")
         }
     }
 }

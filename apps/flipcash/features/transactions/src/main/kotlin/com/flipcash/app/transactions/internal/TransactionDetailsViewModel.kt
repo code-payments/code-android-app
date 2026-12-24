@@ -1,6 +1,8 @@
 package com.flipcash.app.transactions.internal
 
 import android.content.ClipboardManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.flipcash.app.blocklist.DmDestinationResolver
 import com.flipcash.app.core.AppRoute
@@ -28,6 +30,7 @@ import com.getcode.solana.keys.PublicKey
 import com.getcode.util.resources.ResourceHelper
 import com.getcode.view.BaseViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -53,7 +56,7 @@ import javax.inject.Inject
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class TransactionDetailsViewModel @Inject constructor(
-    feedCoordinator: ActivityFeedCoordinator,
+    private val feedCoordinator: ActivityFeedCoordinator,
     tokenCoordinator: TokenCoordinator,
     transactionController: TransactionOperations,
     clipboardManager: ClipboardManager,
@@ -129,23 +132,6 @@ class TransactionDetailsViewModel @Inject constructor(
             .flatMapLatest { feedCoordinator.transactionDetails(it) }
             .onEach { dispatchEvent(Event.OnTransactionResolved(it)) }
             .launchIn(viewModelScope)
-
-        // A withdrawal's debit lands before its swap settles, so the entry can sit pending with
-        // nothing else asking the server about it. While this screen shows one, re-read that entry
-        // alone, one request at a time; the observation above redraws from the cache write. The
-        // loop ends with the entry's pending state, and with the screen.
-        viewModelScope.launch {
-            stateFlow
-                .map { it.transaction?.takeIf { awaitsSettlement(it) }?.message?.id }
-                .distinctUntilChanged()
-                .collectLatest { id ->
-                    if (id == null) return@collectLatest
-                    while (true) {
-                        delay(SettlementPollMillis)
-                        feedCoordinator.refreshEntry(id)
-                    }
-                }
-        }
 
         stateFlow.map { it.transaction?.counterpartyId }
             .distinctUntilChanged()
@@ -233,6 +219,37 @@ class TransactionDetailsViewModel @Inject constructor(
             ).launchIn(viewModelScope)
     }
 
+    /**
+     * Keeps a withdrawal whose swap has not settled up to date while its details are open.
+     *
+     * A withdrawal's debit lands before its swap settles, so the entry can sit pending with nothing
+     * else asking the server about it. Re-reads that entry alone: once as soon as the entry is known
+     * to be pending, then every [SettlementPollMillis], one request at a time, and only for as long as
+     * it stays pending. A failed read is retried on the next tick. The observation of the entry redraws
+     * the open screen from the cache write each read causes.
+     *
+     * Runs until cancelled; the screen drives it only while it is visible (see [pollWhileStarted]), so
+     * it never asks while stopped, covered or in the background.
+     */
+    suspend fun pollSettlement() {
+        stateFlow
+            .map { it.transaction?.takeIf { transaction -> awaitsSettlement(transaction) }?.message?.id }
+            .distinctUntilChanged()
+            .collectLatest { id ->
+                if (id == null) return@collectLatest
+                while (true) {
+                    try {
+                        feedCoordinator.refreshEntry(id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // A read that fails is the next tick's to retry; it must not end the poll.
+                    }
+                    delay(SettlementPollMillis)
+                }
+            }
+    }
+
     internal companion object {
         /** How often a still-settling withdrawal is re-read while its details are open. */
         const val SettlementPollMillis = 10_000L
@@ -253,4 +270,13 @@ class TransactionDetailsViewModel @Inject constructor(
             }
         }
     }
+}
+
+/**
+ * Runs [TransactionDetailsViewModel.pollSettlement] whenever [lifecycle] is at least started, and
+ * cancels it when the screen stops, so a covered or backgrounded screen asks nothing. Resuming
+ * starts the poll over, which reads the entry again straight away.
+ */
+suspend fun TransactionDetailsViewModel.pollWhileStarted(lifecycle: Lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { pollSettlement() }
 }
