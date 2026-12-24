@@ -514,6 +514,56 @@ class WithdrawSessionFundingTest {
     @Test fun `Dollars - leaving the screen still pays once`() = paysOnce(Swipe.Dollars, leave = true)
     @Test fun `sale - leaving the screen still pays once`() = paysOnce(Swipe.Sale, leave = true)
 
+    // region Another withdrawal to the same owner is pending
+
+    /**
+     * Another withdrawal to this one's destination is pending, so the swipe pays nothing. Once it clears,
+     * reopening the screen, reconciling and a restarted process still pay nothing: only the next swipe does,
+     * once.
+     */
+    @Test fun `a pending withdrawal blocks the swipe, and only a fresh swipe pays once after it clears`() = runTest {
+        Swipe.Dollars.hold(fake)
+        val other = SwapView(
+            id = SwapId(List(32) { 3 }),
+            state = SwapState.FUNDED,
+            withdrawalTo = PublicKey(List(32) { 21 }),
+            from = Mint.usdf,
+            to = Mint.usdc,
+            swapQuarks = 4_500_000L,
+            feeQuarks = 500_000L,
+        )
+        fake.foreignPending += other
+        val process = Process(this)
+
+        val blocked = async { process.swipe(at = SWIPE) }
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(blocked.await().getOrNull() !is WithdrawalOutcome.Sent)
+        assertEquals(emptyList(), server.created)
+        assertEquals(emptyList(), server.paid)
+
+        fake.foreignPending.clear()
+        for (opened in listOf(process, Process(this))) {
+            opened.submission.reconcile(owner)
+            advanceTimeBy(60_000)
+            runCurrent()
+        }
+        assertEquals(emptyList(), server.created)
+        assertEquals(emptyList(), server.opened)
+        assertEquals(emptyList(), server.paid)
+
+        val fresh = async { process.swipe(at = SWIPE + 1) }
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertIs<WithdrawalOutcome.Sent>(fresh.await().getOrThrow())
+        assertEquals(1, server.created.size)
+        assertEquals(server.created.map { it.fundingIntentId }, server.paid)
+    }
+
+    // endregion
+
     // region An old run whose account signed back in, with nothing in between for it to see
 
     /** Signs [owner]'s account in again at once, and returns the new session's cluster. */

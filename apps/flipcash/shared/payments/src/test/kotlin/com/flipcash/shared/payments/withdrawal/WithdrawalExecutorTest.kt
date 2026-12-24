@@ -203,19 +203,217 @@ class WithdrawalExecutorTest {
         assertNothingStarted()
     }
 
-    @Test
-    fun `another pending withdrawal to the same owner blocks the send, other swaps don't`() = runTest {
-        val authorization = reviewDollarsOnly()
-        val other = SwapView(SwapId(List(32) { 3 }), SwapState.FUNDED, PublicKey(List(32) { 30 }))
-        transport.foreignPending += other.copy(withdrawalTo = destinationOwner)
+    // region Another pending withdrawal to the same owner
 
-        val failed = assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent)
+    private fun foreignWithdrawal(
+        id: Byte = 3,
+        net: Long = 4_500_000L,
+        to: PublicKey = destinationOwner,
+    ) = SwapView(
+        id = SwapId(List(32) { id }),
+        state = SwapState.FUNDED,
+        withdrawalTo = to,
+        from = Mint.usdf,
+        to = Mint.usdc,
+        swapQuarks = net,
+        feeQuarks = 500_000L,
+    )
+
+    private fun pendingReads() = transport.events.count { it == "pending" }
+
+    @Test
+    fun `a pending withdrawal to the same owner blocks a send of any amount, with no local record of it`() = runTest {
+        listOf(4_500_000L, 1_000_000L, 9_000_000L).forEachIndexed { index, net ->
+            transport.foreignPending.clear()
+            transport.foreignPending += foreignWithdrawal(id = (3 + index).toByte(), net = net)
+            transport.events.clear()
+            assertEquals(null, store.attempts[account])
+
+            val failed = assertFailed(
+                submit(reviewDollarsOnly(), SWIPE + index),
+                WithdrawalFailure.PreSend,
+                WithdrawalScreen.NothingSent,
+            )
+
+            assertIs<WithdrawalError.OtherWithdrawalPending>(failed.cause, "listed for $net")
+            assertNothingStarted()
+            assertEquals(1, pendingReads(), "listed for $net")
+        }
+    }
+
+    @Test
+    fun `a withdrawal pending to another address, a swap that isn't a withdrawal and another account's withdrawal don't block`() = runTest {
+        transport.foreignPending += foreignWithdrawal(id = 3, to = PublicKey(List(32) { 30 }))
+        transport.foreignPending += SwapView(SwapId(List(32) { 4 }), SwapState.FUNDED)
+        transport.pendingByAccount[otherAccount] = mutableListOf(foreignWithdrawal(id = 5))
+
+        assertIs<WithdrawalOutcome.Sent>(submit(reviewDollarsOnly()))
+
+        assertEquals(1, transport.withdrawals.size)
+        assertEquals(listOf(account), transport.pendingReaders.distinct())
+
+        // The same listing under this account does block.
+        transport.pendingByAccount[account] = mutableListOf(foreignWithdrawal(id = 5))
+        val failed = assertFailed(
+            submit(reviewDollarsOnly(), SWIPE + 1),
+            WithdrawalFailure.PreSend,
+            WithdrawalScreen.NothingSent,
+        )
         assertIs<WithdrawalError.OtherWithdrawalPending>(failed.cause)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a pending list that can't be read starts nothing, before a sale and before a send`() = runTest {
+        transport.pendingLookupError = IOException("offline")
+
+        val mixed = assertFailed(submit(reviewMixed()), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent)
+        assertIs<IOException>(mixed.cause)
         assertNothingStarted()
+        assertEquals(1, pendingReads())
+
+        val dollars = assertFailed(
+            submit(reviewDollarsOnly(), SWIPE + 1),
+            WithdrawalFailure.PreSend,
+            WithdrawalScreen.NothingSent,
+        )
+        assertIs<IOException>(dollars.cause)
+        assertNothingStarted()
+    }
+
+    @Test
+    fun `once the other withdrawal clears, a replay, a status read, a reconcile and a restart start nothing until a fresh swipe, which sends once`() = runTest {
+        val authorization = reviewDollarsOnly()
+        transport.foreignPending += foreignWithdrawal()
+        assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent)
+        transport.foreignPending.clear()
+
+        assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent)
+        executor.status(owner, authorization.id)
+        executor.reconcile(owner)
+        recreateProcess()
+        executor.status(owner, authorization.id)
+        executor.reconcile(owner)
+        assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.NothingSent)
+        assertNothingStarted()
+        assertEquals(emptyList(), transport.funded)
+
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+        assertEquals(1, transport.withdrawals.size)
+        assertEquals(emptyList(), transport.funded)
+    }
+
+    @Test
+    fun `a withdrawal that appears after a sale stops the send, keeps the sale, and a fresh swipe then sends once`() = runTest {
+        val authorization = reviewOneSell()
+        transport.onAwait = {
+            if (transport.sells.size == 1 && transport.foreignPending.isEmpty()) transport.foreignPending += foreignWithdrawal()
+        }
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.PartialConversion)
+
+        assertIs<WithdrawalError.OtherWithdrawalPending>(failed.cause)
+        assertEquals(1, failed.completedSells)
+        assertEquals(1, transport.sells.size)
+        assertEquals(0, transport.withdrawals.size)
 
         transport.foreignPending.clear()
-        transport.foreignPending += other
+        assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.PartialConversion)
+        executor.reconcile(owner)
+        recreateProcess()
+        assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.PartialConversion)
+        assertEquals(1, transport.sells.size)
+        assertEquals(0, transport.withdrawals.size)
+
+        // The sale's Dollars now cover the amount, so a fresh review sends them without selling again.
+        assertIs<WithdrawalOutcome.Sent>(submit(review(5_000_000), SWIPE + 1))
+        assertEquals(1, transport.sells.size)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a withdrawal that appears between two sales stops the second sale`() = runTest {
+        val authorization = reviewMixed()
+        transport.onAwait = {
+            if (transport.sells.size == 1 && transport.foreignPending.isEmpty()) transport.foreignPending += foreignWithdrawal()
+        }
+
+        val failed = assertFailed(submit(authorization), WithdrawalFailure.PreSend, WithdrawalScreen.PartialConversion)
+
+        assertIs<WithdrawalError.OtherWithdrawalPending>(failed.cause)
+        assertEquals(listOf(moony), transport.sells.map { it.from })
+        assertEquals(0, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a recovered created send isn't funded while another withdrawal is pending, nor after it clears until the swipe is delivered again`() = runTest {
+        val authorization = leaveSendCreated()
+        val kept = store.attempts.getValue(account)
+        transport.foreignPending += foreignWithdrawal()
+
+        val blocked = assertIs<WithdrawalOutcome.Pending>(submit(authorization, SWIPE + 1))
+
+        assertIs<WithdrawalError.OtherWithdrawalPending>(blocked.cause)
+        assertEquals(emptyList(), transport.funded)
+        assertEquals(kept, store.attempts[account])
+
+        transport.foreignPending.clear()
+        executor.status(owner, authorization.id)
+        executor.reconcile(owner)
+        recreateProcess()
+        executor.status(owner, authorization.id)
+        executor.reconcile(owner)
+        assertEquals(emptyList(), transport.funded)
+        assertEquals(kept, store.attempts[account])
+        assertEquals(1, transport.withdrawals.size)
+
+        // A fresh swipe is what funds it: once, under the swap this attempt recorded.
+        assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 2))
+        assertEquals(listOf(transport.withdrawals.single().fundingIntentId), transport.funded)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a recovered created send is funded once under its own id when only unrelated withdrawals are listed`() = runTest {
+        val authorization = leaveSendCreated()
+        transport.foreignPending += foreignWithdrawal(to = PublicKey(List(32) { 30 }))
+        transport.pendingByAccount[otherAccount] = mutableListOf(foreignWithdrawal(id = 6))
+
         assertIs<WithdrawalOutcome.Sent>(submit(authorization, SWIPE + 1))
+
+        assertEquals(listOf(transport.withdrawals.single().fundingIntentId), transport.funded)
+        assertEquals(1, transport.withdrawals.size)
+    }
+
+    @Test
+    fun `a session that ends while the pending list is read starts nothing, with or without another withdrawal listed`() = runTest {
+        listOf(false, true).forEach { listed ->
+            transport.foreignPending.clear()
+            store.attempts.clear()
+            store.results.clear()
+            if (listed) transport.foreignPending += foreignWithdrawal()
+            val authorization = reviewDollarsOnly()
+            val reading = CompletableDeferred<Unit>()
+            val readsBefore = pendingReads()
+            transport.onPending = { reading.await() }
+            val swipe = async { submit(authorization, SWIPE + if (listed) 1 else 0) }
+            runCurrent()
+            // The swipe is parked inside the pending read, so the session really ends mid-read.
+            assertEquals(readsBefore + 1, pendingReads(), "listed=$listed")
+            assertTrue(swipe.isActive, "listed=$listed")
+            transport.account = otherAccount
+            reading.complete(Unit)
+
+            swipe.await()
+
+            assertNothingStarted()
+            assertEquals(emptySet(), store.results.keys, "listed=$listed")
+            transport.account = account
+            transport.onPending = {}
+            executor.status(owner, authorization.id)
+            executor.reconcile(owner)
+            assertNothingStarted()
+        }
     }
 
     // endregion

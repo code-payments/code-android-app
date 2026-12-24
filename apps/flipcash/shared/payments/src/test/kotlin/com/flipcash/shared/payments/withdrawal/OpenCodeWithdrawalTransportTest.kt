@@ -30,6 +30,7 @@ import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.LocalFiat
 import com.getcode.opencode.model.financial.Rate
 import com.getcode.opencode.model.financial.Token
+import com.getcode.opencode.model.financial.usdc
 import com.getcode.opencode.model.financial.usdf
 import com.getcode.opencode.model.transactions.SwapFundingSource
 import com.getcode.opencode.model.transactions.SwapMetadata
@@ -123,9 +124,10 @@ class OpenCodeWithdrawalTransportTest {
     private val flags = mockk<UserFlagsCoordinator> {
         coEvery { withdrawalFeeFor(any()) } answers { fee.getOrThrow()?.let { Fiat(it, CurrencyCode.USD) } }
     }
+    private val swapRepository = mockk<SwapRepository>()
     private val transport = OpenCodeWithdrawalTransport(
         transactions = transactions,
-        swaps = mockk<SwapRepository>(),
+        swaps = swapRepository,
         tokenCoordinator = tokens,
         verifiedFiatCalculator = calculator(proofs, currencies),
         tokenController = tokenController,
@@ -359,6 +361,29 @@ class OpenCodeWithdrawalTransportTest {
 
         assertTrue(SwapMetadata(sale, SwapState.FINALIZED, emptyList()).view().reserve)
         assertFalse(SwapMetadata(stable, SwapState.FINALIZED, emptyList()).view().reserve)
+    }
+
+    @Test
+    fun `the pending list is read for the signed-in account and shows who each Dollars withdrawal pays`() = runTest {
+        val funding = SwapFundingSource.SubmitIntent(fundingId)
+        val amount = Fiat(SOLD, CurrencyCode.USD)
+        val withdrawal = VerifiedSwapMetadata.StableCoin(
+            swapId, Mint.usdf, Mint.usdc, amount, null, funding, destinationOwner,
+        )
+        val otherId = SwapId(PublicKey(List(32) { 41 }).bytes)
+        val sale = VerifiedSwapMetadata.Reserve(otherId, moony, Mint.usdf, amount, null, funding)
+        val deposit = VerifiedSwapMetadata.StableCoin(
+            SwapId(PublicKey(List(32) { 42 }).bytes), Mint.usdc, Mint.usdf, amount, null, funding, destinationOwner,
+        )
+        coEvery { swapRepository.getPendingSwaps(any()) } returns Result.success(
+            listOf(withdrawal, sale, deposit).map { SwapMetadata(it, SwapState.FUNDED, emptyList()) },
+        )
+
+        val listed = transport.pendingSwaps(owner).getOrThrow()
+
+        coVerify(exactly = 1) { swapRepository.getPendingSwaps(owner.authority.keyPair) }
+        assertEquals(listOf(swapId, otherId, deposit.id), listed.map { it.id })
+        assertEquals(listOf<PublicKey?>(destinationOwner, null, null), listed.map { it.withdrawalTo })
     }
 
     // endregion

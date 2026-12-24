@@ -144,7 +144,14 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     var pendingMissing = false
     var swapLookupError: Throwable? = null
     var pendingLookupError: Throwable? = null
+    /** Pending swaps the server lists to every asker, whichever account asks. */
     val foreignPending = mutableListOf<SwapView>()
+
+    /** Pending swaps the server lists only to the account in the key, as the signed request scopes them. */
+    val pendingByAccount = mutableMapOf<String, MutableList<SwapView>>()
+
+    /** The account each pending-swaps read was signed for, in call order. */
+    val pendingReaders = mutableListOf<String>()
 
     val swaps = linkedMapOf<SwapId, FakeSwap>()
     val sells = mutableListOf<Sold>()
@@ -160,6 +167,9 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     var onRefresh: suspend () -> Unit = {}
     var onPriceSell: suspend () -> Unit = {}
     var onAwait: suspend () -> Unit = {}
+
+    /** Runs as a pending-swaps read goes out, before the server answers it. */
+    var onPending: suspend () -> Unit = {}
 
     /** Runs as a status read of one swap goes out, before the server answers it. */
     var onSwapRead: suspend () -> Unit = {}
@@ -365,9 +375,11 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
     override suspend fun pendingSwaps(owner: AccountCluster): Result<List<SwapView>> {
         events += "pending"
+        pendingReaders += owner.withdrawalAccount
+        onPending()
         pendingLookupError?.let { return Result.failure(it) }
         val own = if (pendingMissing) emptyList() else swaps.values.map { it.view }.filter { it.state !in TERMINAL }
-        return Result.success(own + foreignPending)
+        return Result.success(own + foreignPending + pendingByAccount[owner.withdrawalAccount].orEmpty())
     }
 
     override suspend fun fund(
