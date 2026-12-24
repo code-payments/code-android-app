@@ -267,14 +267,20 @@ data class WithdrawalHoldings(val quarks: Map<Mint, Long>) {
  * A call that moves money first fetches the flat fee and, for a sell, the pool fees of every sale still to
  * run, then prices its [ApprovedDebit] on the latest unexpired proofs. A sell's `willSign` is then given the
  * price about to be signed, to write down; when it answers false the call fails with
- * [WithdrawalTransportError.NotKept]. The proof's age, [activeAccount] and the caller are checked after that,
+ * [WithdrawalTransportError.NotKept]. The proof's age, [isSignedIn] and the caller are checked after that,
  * with nothing left to wait for before the request. It fails with [WithdrawalTransportError.NotDispatched]
  * when the terms no longer hold or the caller gave up, and with [WithdrawalTransportError.AccountChanged]
- * when that isn't the owner's account. None of these sends anything.
+ * when the owner's session is over. None of these sends anything.
  */
 interface WithdrawalTransport {
     /** The [withdrawalAccount] signed in now, or null when nobody is. */
     fun activeAccount(): String?
+
+    /**
+     * Whether the session [owner] came from is still the one signed in. False for good once it has ended, even
+     * with the same account signed in again.
+     */
+    fun isSignedIn(owner: AccountCluster): Boolean
 
     /**
      * The rate in the unexpired proof held for [currency], fetching one when there is none. Null when
@@ -296,8 +302,15 @@ interface WithdrawalTransport {
      * Stricter than [holdings]: the server has to list each one once, at the address [owner]'s key derives, under
      * [owner]'s key, locked, and with the balance it tracks itself. Only such a balance is updated together
      * with a sale's record. Fails with [WithdrawalTransportError.UnusableAccounts] otherwise.
+     *
+     * Asks for nothing more once [owner]'s session is over. With [readOnly] it is only looking something up, and
+     * [owner] may be the cluster of an earlier session of the account signed in.
      */
-    suspend fun vaults(owner: AccountCluster, mints: Set<Mint>): Result<Map<Mint, Long>>
+    suspend fun vaults(
+        owner: AccountCluster,
+        mints: Set<Mint>,
+        readOnly: Boolean = false,
+    ): Result<Map<Mint, Long>>
 
     /**
      * Prices a sell of exactly [quarks] of [from], never capped to the balance, at the sell fee the server
@@ -417,10 +430,10 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     override fun activeAccount(): String? = userManager.accountCluster?.withdrawalAccount
 
     /**
-     * Whether the session this owner came from is still the one signed in. [UserManager] makes a new cluster for
-     * every sign-in, so signing the same account back in is another session.
+     * By instance, not by account. [UserManager] keeps one cluster for as long as a session lasts, however often it
+     * is established again, and makes another only after it was cleared.
      */
-    private fun AccountCluster.isSignedIn(): Boolean = userManager.accountCluster === this
+    override fun isSignedIn(owner: AccountCluster): Boolean = userManager.accountCluster === owner
 
     override suspend fun rate(currency: CurrencyCode): Rate? = bounded("reading the rate") {
         Result.success(verifiedFiatCalculator.resolveVerifiedState(currency, Mint.usdf))
@@ -442,11 +455,16 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         if (withTimeoutOrNull(PAY_PATH_DEADLINE) { tokenCoordinator.refresh() } != true) {
             return Result.failure(WithdrawalTransportError.UnusableAccounts("the wallet didn't reload"))
         }
+        if (!isSignedIn(owner)) return Result.failure(WithdrawalTransportError.AccountChanged())
         return bounded("reading balances") { tokenController.fetchPrimaryAccounts(owner) }
             .mapCatching { it.withdrawalHoldings(owner) }
     }
 
-    override suspend fun vaults(owner: AccountCluster, mints: Set<Mint>): Result<Map<Mint, Long>> {
+    override suspend fun vaults(
+        owner: AccountCluster,
+        mints: Set<Mint>,
+        readOnly: Boolean,
+    ): Result<Map<Mint, Long>> {
         val tokens = (mints - Mint.usdf).let { others ->
             if (others.isEmpty()) emptyMap() else currentTokens(others).getOrElse { return Result.failure(it) }
         }
@@ -454,6 +472,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             val token = if (mint == Mint.usdf) Token.usdf else tokens.pool(mint).getOrElse { return Result.failure(it) }
             owner.withTimelockForToken(token).vaultPublicKey
         }
+        if (!readOnly && !isSignedIn(owner)) return Result.failure(WithdrawalTransportError.AccountChanged())
         // Last, so the balances are no older than anything read before this call.
         return bounded("reading vaults") { tokenController.fetchPrimaryAccounts(owner) }
             .mapCatching { it.trackedVaults(owner, addresses) }
@@ -513,14 +532,14 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         swapId: SwapId,
         fundingIntentId: List<Byte>,
         willSign: suspend (PricedSell) -> Boolean,
-    ): Result<Unit> = dispatched("submitting a sell", owner, ready = { sell.ready() }, willSign) { signing ->
+    ): Result<Unit> = dispatched("submitting a sell", owner, ready = { sell.ready(owner) }, willSign) { signing ->
         transactions.sell(
             owner = owner,
             amount = signing.amount,
             of = signing.token,
             swapId = swapId,
             source = SwapFundingSource.SubmitIntent(fundingIntentId),
-            mayFund = { owner.isSignedIn() },
+            mayFund = { isSignedIn(owner) },
         )
     }.map { }
 
@@ -551,7 +570,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         destinationOwner: PublicKey,
         swapId: SwapId,
         fundingIntentId: List<Byte>,
-    ): Result<Unit> = dispatched("submitting the withdrawal", owner, ready = { send.ready() }) { signing ->
+    ): Result<Unit> = dispatched("submitting the withdrawal", owner, ready = { send.ready(owner) }) { signing ->
         transactions.withdrawUsdf(
             amount = signing.amount,
             owner = owner,
@@ -560,7 +579,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             fee = checkNotNull(signing.fee),
             swapId = swapId,
             source = SwapFundingSource.SubmitIntent(fundingIntentId),
-            mayFund = { owner.isSignedIn() },
+            mayFund = { isSignedIn(owner) },
         )
     }.map { }
 
@@ -577,8 +596,8 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         debit: ApprovedDebit,
         fundingIntentId: List<Byte>,
         willSign: suspend (PricedSell) -> Boolean,
-    ): Result<Unit> = dispatched("funding a recorded swap", owner, ready = { debit.ready() }, willSign) { signing ->
-        transactions.fundSwap(owner, signing.token, signing.amount, fundingIntentId, mayFund = { owner.isSignedIn() })
+    ): Result<Unit> = dispatched("funding a recorded swap", owner, ready = { debit.ready(owner) }, willSign) { signing ->
+        transactions.fundSwap(owner, signing.token, signing.amount, fundingIntentId, mayFund = { isSignedIn(owner) })
     }.recoverCatching { error ->
         if ((error as? SubmitIntentError.StaleState)?.isIntentAlreadyExists != true) throw error
     }.map { }
@@ -631,7 +650,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     /** Why [signing] can't go out for [owner] now, or null when it can. Doesn't suspend. */
     private suspend fun stopped(what: String, owner: AccountCluster, signing: Result<Signing>): WithdrawalTransportError? {
         // Ahead of the guard's own failure, which a switch can cause: the fee asked for was another account's.
-        if (!owner.isSignedIn()) return WithdrawalTransportError.AccountChanged()
+        if (!isSignedIn(owner)) return WithdrawalTransportError.AccountChanged()
         val checked = signing.getOrElse { return WithdrawalTransportError.NotDispatched(it) }
         if (!currentCoroutineContext().isActive) {
             return WithdrawalTransportError.NotDispatched(CancellationException("$what was cancelled"))
@@ -641,20 +660,22 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         return if (proven) null else WithdrawalTransportError.NotDispatched(ComputeVerifiedFiatError.StaleRate())
     }
 
-    /** What to sign for this debit, or why it is no longer the one approved. */
-    private suspend fun ApprovedDebit.ready(): Result<Signing> {
+    /** What [owner] is to sign for this debit, or why it is no longer the one approved. */
+    private suspend fun ApprovedDebit.ready(owner: AccountCluster): Result<Signing> {
         flatFeeChange()?.let { return Result.failure(it) }
+        if (!isSignedIn(owner)) return Result.failure(WithdrawalTransportError.AccountChanged())
         return when (this) {
-            is ApprovedSell -> signing()
+            is ApprovedSell -> signing(owner)
             is ApprovedSend -> priceWithdrawal(this).map { Signing(Token.usdf, it.amount, fee = it.fee) }
         }
     }
 
     /** Prices this sale with every one after it, all at the terms the server gives now. */
-    private suspend fun ApprovedSell.signing(): Result<Signing> {
+    private suspend fun ApprovedSell.signing(owner: AccountCluster): Result<Signing> {
         val tokens = currentTokens(unsold.keys).getOrElse { return Result.failure(it) }
         // After every read, with this sale last: its proof is the one that gets signed.
         val prices = unsold.mapValues { (mint, quarks) ->
+            if (!isSignedIn(owner)) return Result.failure(WithdrawalTransportError.AccountChanged())
             tokens.pool(mint).getOrElse { return Result.failure(it) }
                 .price(quarks, rate).getOrElse { return Result.failure(it) }
         }

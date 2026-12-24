@@ -16,13 +16,19 @@ import com.getcode.crypt.DerivedKey
 import com.getcode.ed25519kmp.Ed25519
 import com.getcode.opencode.controllers.AccountController
 import com.getcode.opencode.controllers.TransactionController
+import com.getcode.opencode.controllers.TransactionOperations
+import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.internal.network.api.TransactionApi
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.LocalFiat
+import com.getcode.opencode.model.financial.Token
 import com.getcode.opencode.model.financial.usdc
 import com.getcode.opencode.model.financial.usdf
+import com.getcode.opencode.model.transactions.SwapFundingSource
 import com.getcode.opencode.model.transactions.SwapState
 import com.getcode.opencode.repositories.TransactionRepository
 import com.getcode.solana.keys.Mint
@@ -34,7 +40,6 @@ import io.grpc.StatusException
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -82,10 +87,11 @@ class WithdrawSessionFundingTest {
      */
     private inner class Process(test: TestScope) {
         private val network = CoroutineScope(UnconfinedTestDispatcher(test.testScheduler) + SupervisorJob())
-        private val transport = SignedWithdrawalTransport(
+        val requests = Requests(transactionController(server.api, network) { accountRefreshes++ })
+        val transport = SignedWithdrawalTransport(
             fake = fake,
             owner = owner,
-            network = transactionController(server.api, network) { accountRefreshes++ },
+            network = requests,
             session = { session.value.cluster },
             resolving = network,
         )
@@ -144,6 +150,49 @@ class WithdrawSessionFundingTest {
         }
     }
 
+    /** All a process has asked of the server and the wallet. A session that has ended adds nothing to it. */
+    private data class Traffic(
+        val created: List<SwapServer.Created>,
+        val opened: List<List<Byte>>,
+        val paid: List<List<Byte>>,
+        val walletReloads: Int,
+        val accountRefreshes: Int,
+        val reads: List<String>,
+    )
+
+    private fun traffic(process: Process) = Traffic(
+        created = server.created.toList(),
+        opened = server.opened.toList(),
+        paid = server.paid.toList(),
+        walletReloads = process.transport.reads.count { it == SignedWithdrawalTransport.WALLET_RELOAD },
+        accountRefreshes = accountRefreshes,
+        reads = process.transport.reads.toList(),
+    )
+
+    /** [end]s the session [process] swiped in, which could pay until now, and returns what it had asked for. */
+    private fun end(how: End, process: Process): Traffic {
+        assertEquals(listOf(true), process.requests.mayFund.map { it() }.distinct(), "the session may pay")
+        return traffic(process).also { end(how) }
+    }
+
+    /** The swipe asks for nothing after [before], pays for nothing, and says only that the account changed. */
+    private suspend fun TestScope.assertStopped(
+        process: Process,
+        screen: Deferred<Result<WithdrawalOutcome>>,
+        before: Traffic,
+        during: String = "",
+    ) {
+        runCurrent()
+        assertEquals(before, traffic(process), "asked for after the session ended $during")
+        val stopped = assertIs<WithdrawalOutcome.Pending>(screen.await().getOrThrow()).cause
+        assertIs<WithdrawalError.AccountChanged>(stopped, "stopped $during by $stopped")
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(before, traffic(process), "asked for later, after the session ended $during")
+        assertEquals(listOf(false), process.requests.mayFund.map { it() }.distinct(), "the ended session may pay")
+        assertEquals(emptyList(), events)
+    }
+
     /** The one swap the swipe created is still the one kept, unpaid, and nothing was reported about it. */
     private fun assertUnpaid(created: SwapServer.Created) {
         assertEquals(listOf(created), server.created)
@@ -196,35 +245,31 @@ class WithdrawSessionFundingTest {
     /** The session has ended and everything watching it knows before the server's reply arrives. */
     private fun replyAfter(swipe: Swipe, how: End) = runTest {
         val (process, screen, reply) = swipeUntilCreated(swipe)
-        end(how)
+        val before = end(how, process)
         runCurrent()
         reply.complete(Unit)
-        runCurrent()
 
-        assertPendingWithoutFunding(process, screen)
+        assertPendingWithoutFunding(process, screen, before)
     }
 
     /** The reply is in, and the session ends before the swipe has been resumed with it. */
     private fun replyBefore(swipe: Swipe, how: End) = runTest {
         val (process, screen, reply) = swipeUntilCreated(swipe)
         reply.complete(Unit)
-        end(how)
-        runCurrent()
+        val before = end(how, process)
 
-        // Signed out there is no fee to read either, and the swipe finds that first.
-        val cause = if (how == End.Logout) WithdrawalError.FeeUnavailable::class else WithdrawalError.AccountChanged::class
-        assertPendingWithoutFunding(process, screen, cause)
+        assertPendingWithoutFunding(process, screen, before)
     }
 
     private suspend fun TestScope.assertPendingWithoutFunding(
         process: Process,
         screen: Deferred<Result<WithdrawalOutcome>>,
-        cause: KClass<out WithdrawalError> = WithdrawalError.AccountChanged::class,
+        before: Traffic,
+        during: String = "",
     ) {
+        assertStopped(process, screen, before, during)
         assertEquals(emptyList(), server.opened, "funding intents opened")
         assertUnpaid(server.created.single())
-        val stopped = assertIs<WithdrawalOutcome.Pending>(screen.await().getOrThrow()).cause
-        assertTrue(cause.isInstance(stopped), "stopped by $stopped")
         assertReopeningOnlyReads(process, server.created.single())
     }
 
@@ -240,12 +285,14 @@ class WithdrawSessionFundingTest {
         val created = server.created.single()
         assertEquals(listOf(created.fundingIntentId), server.opened)
 
-        end(how)
+        val before = end(how, process)
         parameters.complete(Unit)
-        runCurrent()
+        assertStopped(process, screen, before)
+        // The other two endings are seen and the request is dropped. This one isn't, so the request is refused.
+        if (how == End.SignBackIn) {
+            assertIs<SubmitIntentError.Withheld>(process.requests.answers.last().exceptionOrNull())
+        }
         assertUnpaid(created)
-        assertIs<WithdrawalOutcome.Pending>(screen.await().getOrThrow())
-        assertEquals(listOf(created.fundingIntentId), server.opened)
         server.opened.clear()
         assertReopeningOnlyReads(process, created)
     }
@@ -285,6 +332,10 @@ class WithdrawSessionFundingTest {
         beforeSignatures(Swipe.Dollars, End.SignBackIn, replyLost = true)
     @Test fun `sale - signing back in before a found swap's signatures`() =
         beforeSignatures(Swipe.Sale, End.SignBackIn, replyLost = true)
+    @Test fun `Dollars - switch before a found swap's signatures`() =
+        beforeSignatures(Swipe.Dollars, End.Switch, replyLost = true)
+    @Test fun `sale - switch before a found swap's signatures`() =
+        beforeSignatures(Swipe.Sale, End.Switch, replyLost = true)
     @Test fun `Dollars - logout before a found swap's signatures`() =
         beforeSignatures(Swipe.Dollars, End.Logout, replyLost = true)
     @Test fun `sale - logout before a found swap's signatures`() =
@@ -298,8 +349,7 @@ class WithdrawSessionFundingTest {
     @Test fun `sale - signing back in before the signatures`() = beforeSignatures(Swipe.Sale, End.SignBackIn)
 
     /** The sale was paid for while the session lasted. Its Dollars must not be sent by the next one. */
-    @Test
-    fun `signing back in after the sale is paid sends nothing`() = runTest {
+    private fun afterPaidSale(how: End) = runTest {
         Swipe.Sale.hold(fake)
         val settling = CompletableDeferred<Unit>()
         fake.onAwait = { settling.await() }
@@ -309,17 +359,122 @@ class WithdrawSessionFundingTest {
         val sale = server.created.single()
         assertEquals(listOf(sale.fundingIntentId), server.paid)
 
-        end(End.SignBackIn)
+        val before = end(how, process)
         settling.complete(Unit)
-        runCurrent()
-        assertEquals(listOf(sale), server.created)
-        assertEquals(listOf(sale.fundingIntentId), server.paid)
-        assertIs<WithdrawalOutcome.Pending>(screen.await().getOrThrow())
+        assertStopped(process, screen, before)
         assertKept(sale)
-        assertEquals(emptyList(), events)
-        assertIs<WithdrawalOutcome>(process.submission.reconcile(session.value.cluster!!))
-        assertEquals(listOf(sale), server.created)
+        assertReopeningSendsNothing(process, sale)
     }
+
+    /** Signs [owner]'s account in again with [sale] paid for, which may have settled by now, and looks. */
+    private suspend fun TestScope.assertReopeningSendsNothing(process: Process, sale: SwapServer.Created) {
+        session.value = UserManager.State(cluster = null)
+        runCurrent()
+        val again = cluster(1)
+        session.value = UserManager.State(cluster = again)
+        runCurrent()
+        for (opened in listOf(process, Process(this))) {
+            opened.submission.reconcile(again)
+            advanceTimeBy(60_000)
+            runCurrent()
+        }
+        assertEquals(listOf(sale), server.created)
+        assertEquals(listOf(sale.fundingIntentId), server.opened)
+        assertEquals(listOf(sale.fundingIntentId), server.paid)
+    }
+
+    @Test fun `logout after the sale is paid sends nothing`() = afterPaidSale(End.Logout)
+    @Test fun `switch after the sale is paid sends nothing`() = afterPaidSale(End.Switch)
+    @Test fun `signing back in after the sale is paid sends nothing`() = afterPaidSale(End.SignBackIn)
+
+    /** Money's row can still hold the cluster of the last session, since the new one is equal to it. */
+    @Test fun `a lookup with the same account's previous cluster still finds what was sent`() = runTest {
+        Swipe.Dollars.hold(fake)
+        val settling = CompletableDeferred<Unit>()
+        fake.onAwait = { settling.await() }
+        val process = Process(this)
+        val screen = screen(process)
+        runCurrent()
+        val before = end(End.SignBackIn, process)
+        settling.complete(Unit)
+        assertStopped(process, screen, before)
+
+        assertIs<WithdrawalOutcome.Sent>(process.submission.reconcile(owner))
+        assertEquals(1, server.created.size)
+        assertEquals(server.created.map { it.fundingIntentId }, server.paid)
+    }
+
+    /** When a swipe has a swap on the server, money still to move, and reads to make before it moves any. */
+    private enum class Gap(val isOpen: (SwapServer) -> Boolean) {
+        /** Its swap was created, the reply was lost, and nothing has paid for it. */
+        Created({ it.created.size == 1 && it.opened.isEmpty() }),
+
+        /** Its sale is paid for, and the send isn't created. */
+        SalePaid({ it.paid.size == 1 && it.created.size == 1 }),
+    }
+
+    /** What the active session reads in [gap], on its way to paying. */
+    private fun readsIn(gap: Gap, swipe: Swipe): List<String> {
+        val reads = mutableListOf<String>()
+        runTest {
+            swipe.hold(fake)
+            if (gap == Gap.Created) loseCreatedReply()
+            val process = Process(this)
+            process.transport.onRead = { if (gap.isOpen(server)) reads += it }
+            screen(process)
+            runCurrent()
+            assertEquals(server.created.first().fundingIntentId, server.paid.first())
+        }
+        return reads
+    }
+
+    /** The session ends while the read at [index] in [gap] is unanswered, and nothing has seen it end. */
+    private fun endsDuring(read: String, index: Int, gap: Gap, swipe: Swipe, how: End) = runTest {
+        swipe.hold(fake)
+        if (gap == Gap.Created) loseCreatedReply()
+        val answer = CompletableDeferred<Unit>()
+        var reads = 0
+        val process = Process(this)
+        process.transport.onRead = { if (gap.isOpen(server) && reads++ == index) answer.await() }
+        val screen = screen(process)
+        runCurrent()
+        assertEquals(read, process.transport.reads.last())
+        val created = server.created.single()
+
+        val before = end(how, process)
+        answer.complete(Unit)
+        val during = "during read $index of $gap, $read"
+        if (gap == Gap.Created) {
+            assertPendingWithoutFunding(process, screen, before, during)
+        } else {
+            assertStopped(process, screen, before, during)
+            assertKept(created)
+            assertReopeningSendsNothing(process, created)
+        }
+    }
+
+    private fun endsDuringEveryRead(gap: Gap, swipe: Swipe, how: End) {
+        val reads = WithdrawSessionFundingTest().readsIn(gap, swipe)
+        assertTrue(SignedWithdrawalTransport.WALLET_RELOAD in reads, "$reads")
+        reads.forEachIndexed { index, read -> WithdrawSessionFundingTest().endsDuring(read, index, gap, swipe, how) }
+    }
+
+    @Test fun `Dollars - logout during any read of a found swap`() =
+        endsDuringEveryRead(Gap.Created, Swipe.Dollars, End.Logout)
+    @Test fun `Dollars - switch during any read of a found swap`() =
+        endsDuringEveryRead(Gap.Created, Swipe.Dollars, End.Switch)
+    @Test fun `Dollars - signing back in during any read of a found swap`() =
+        endsDuringEveryRead(Gap.Created, Swipe.Dollars, End.SignBackIn)
+    @Test fun `sale - logout during any read of a found swap`() =
+        endsDuringEveryRead(Gap.Created, Swipe.Sale, End.Logout)
+    @Test fun `sale - switch during any read of a found swap`() =
+        endsDuringEveryRead(Gap.Created, Swipe.Sale, End.Switch)
+    @Test fun `sale - signing back in during any read of a found swap`() =
+        endsDuringEveryRead(Gap.Created, Swipe.Sale, End.SignBackIn)
+    @Test fun `logout during any read before the send`() = endsDuringEveryRead(Gap.SalePaid, Swipe.Sale, End.Logout)
+    @Test fun `switch during any read before the send`() = endsDuringEveryRead(Gap.SalePaid, Swipe.Sale, End.Switch)
+    @Test fun `signing back in during any read before the send`() =
+        endsDuringEveryRead(Gap.SalePaid, Swipe.Sale, End.SignBackIn)
 
     private fun paysOnce(swipe: Swipe, leave: Boolean) = runTest {
         val (_, screen, reply) = swipeUntilCreated(swipe)
@@ -354,6 +509,50 @@ class WithdrawSessionFundingTest {
         /** A new instance every time, as signing in makes. */
         fun cluster(seed: Byte): AccountCluster =
             AccountCluster.newInstance(DerivedKey(DerivePath.primary, Ed25519.createKeyPair(ByteArray(32) { seed })))
+    }
+}
+
+/** The money requests a transport makes of [server], keeping the `mayFund` each one was given. */
+private class Requests(private val server: TransactionOperations) : TransactionOperations by server {
+    val mayFund = mutableListOf<() -> Boolean>()
+    val answers = mutableListOf<Result<*>>()
+
+    override suspend fun sell(
+        owner: AccountCluster,
+        amount: VerifiedFiat,
+        of: Token,
+        swapId: SwapId?,
+        source: SwapFundingSource,
+        mayFund: () -> Boolean,
+    ): Result<SwapId> {
+        this.mayFund += mayFund
+        return server.sell(owner, amount, of, swapId, source, mayFund).also { answers += it }
+    }
+
+    override suspend fun withdrawUsdf(
+        amount: VerifiedFiat,
+        owner: AccountCluster,
+        destination: PublicKey,
+        destinationOwner: PublicKey,
+        fee: LocalFiat,
+        swapId: SwapId?,
+        source: SwapFundingSource.SubmitIntent?,
+        mayFund: () -> Boolean,
+    ): Result<SwapId> {
+        this.mayFund += mayFund
+        return server.withdrawUsdf(amount, owner, destination, destinationOwner, fee, swapId, source, mayFund)
+            .also { answers += it }
+    }
+
+    override suspend fun fundSwap(
+        owner: AccountCluster,
+        from: Token,
+        amount: VerifiedFiat,
+        fundingId: List<Byte>,
+        mayFund: () -> Boolean,
+    ): Result<Unit> {
+        this.mayFund += mayFund
+        return server.fundSwap(owner, from, amount, fundingId, mayFund).also { answers += it }
     }
 }
 

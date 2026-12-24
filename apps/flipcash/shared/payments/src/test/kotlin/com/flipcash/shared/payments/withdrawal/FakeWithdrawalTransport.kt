@@ -184,6 +184,8 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
 
     override fun activeAccount(): String? = account
 
+    override fun isSignedIn(owner: AccountCluster): Boolean = account == owner.withdrawalAccount
+
     override suspend fun rate(currency: CurrencyCode): Rate? = verifiedRate?.takeIf { it.currency == currency }
 
     override suspend fun feeUsdMicros(): Long? = fee
@@ -201,7 +203,11 @@ class FakeWithdrawalTransport(var account: String?) : WithdrawalTransport {
     }
 
     /** Always the server's own figures: it credits a sale before it calls it finalised. */
-    override suspend fun vaults(owner: AccountCluster, mints: Set<Mint>): Result<Map<Mint, Long>> {
+    override suspend fun vaults(
+        owner: AccountCluster,
+        mints: Set<Mint>,
+        readOnly: Boolean,
+    ): Result<Map<Mint, Long>> {
         onVaults()
         events += "vaults"
         vaultError?.let { return Result.failure(it) }

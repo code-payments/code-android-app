@@ -305,6 +305,39 @@ class OpenCodeWithdrawalTransportTest {
         assertTrue(transport.vaults(owner, both).isFailure)
     }
 
+    /** Signs [owner]'s account out and in again. Its new cluster has the same account and is another instance. */
+    private fun signBackIn() {
+        signedIn = mockk(relaxed = true) { every { authorityPublicKey } returns accountKey }
+        assertEquals(owner.withdrawalAccount, transport.activeAccount())
+        assertFalse(transport.isSignedIn(owner))
+    }
+
+    @Test
+    fun `balances aren't read once the session ended during the wallet reload`() = runTest {
+        coEvery { tokens.refresh() } coAnswers {
+            signBackIn()
+            true
+        }
+
+        assertIs<WithdrawalTransportError.AccountChanged>(transport.holdings(owner).exceptionOrNull())
+        coVerify(exactly = 0) { tokenController.fetchPrimaryAccounts(any()) }
+    }
+
+    @Test
+    fun `vaults aren't read once the session ended, unless only to look something up`() = runTest {
+        deriveVaults()
+        coEvery { tokenController.fetchPrimaryAccounts(owner) } returns
+            Result.success(listOf(tracked(Mint.usdf, 5_000_000L), tracked(moony, 500L)))
+        onMetadata = { signBackIn() }
+
+        assertIs<WithdrawalTransportError.AccountChanged>(transport.vaults(owner, both).exceptionOrNull())
+        coVerify(exactly = 0) { tokenController.fetchPrimaryAccounts(any()) }
+        assertEquals(
+            mapOf(Mint.usdf to 5_000_000L, moony to 500L),
+            transport.vaults(owner, both, readOnly = true).getOrThrow(),
+        )
+    }
+
     @Test
     fun `only a reserve swap reads back as one`() {
         val funding = SwapFundingSource.SubmitIntent(fundingId)

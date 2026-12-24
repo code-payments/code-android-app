@@ -6,6 +6,7 @@ import com.codeinc.opencode.gen.currency.v1.launchpadCurrencyReserveState
 import com.codeinc.opencode.gen.currency.v1.verifiedCoreMintFiatExchangeRate
 import com.codeinc.opencode.gen.currency.v1.verifiedLaunchpadCurrencyReserveState
 import com.flipcash.app.core.time.TimeProvider
+import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.services.controllers.AccountController
 import com.flipcash.services.models.UserFlags
@@ -16,6 +17,8 @@ import com.getcode.opencode.controllers.TransactionOperations
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.accounts.AccountInfo
+import com.getcode.opencode.model.accounts.AccountType
 import com.getcode.opencode.model.financial.CurrencyCode
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Rate
@@ -37,8 +40,9 @@ import kotlin.time.Instant
  * does [fake] settle it.
  *
  * With [network], a sell, send or funding goes there instead, whatever is behind it moves [fake]'s swaps, and
- * nothing is kept here. [session] is then who is signed in, and [resolving] where the calculator fetches proofs,
- * which is otherwise a real thread.
+ * nothing is kept here. Balances are then read as the shipped transport reads them, the wallet's reload included.
+ * [session] is who is signed in, and [resolving] where the calculator fetches proofs, which is otherwise a real
+ * thread.
  */
 class SignedWithdrawalTransport(
     val fake: FakeWithdrawalTransport,
@@ -54,6 +58,15 @@ class SignedWithdrawalTransport(
 
     /** Runs as a sell, send or funding reaches the shipped transport, before it reads anything. */
     var onDispatch: suspend () -> Unit = {}
+
+    /** Every read this transport started, in order, and what runs before each one is answered. */
+    val reads = mutableListOf<String>()
+    var onRead: suspend (String) -> Unit = {}
+
+    private suspend fun read(what: String) {
+        reads += what
+        onRead(what)
+    }
 
     /** The ids each funding was signed under, in step with [signedFundings]. */
     val fundingIntents = mutableListOf<List<Byte>>()
@@ -85,7 +98,12 @@ class SignedWithdrawalTransport(
     private val shipped = OpenCodeWithdrawalTransport(
         transactions = network ?: transactions,
         swaps = mockk(),
-        tokenCoordinator = mockk(),
+        tokenCoordinator = mockk<TokenCoordinator> {
+            coEvery { refresh() } coAnswers {
+                read(WALLET_RELOAD)
+                true
+            }
+        },
         verifiedFiatCalculator = calculator(
             proofs,
             mockk<CurrencyController> { coEvery { getLiveMintData(any(), any(), any()) } returns Result.success(Unit) },
@@ -93,10 +111,21 @@ class SignedWithdrawalTransport(
         ),
         tokenController = mockk<TokenController> {
             coEvery { getTokenMetadata(any<List<Mint>>()) } coAnswers {
+                read("sell fees")
                 Result.success(firstArg<List<Mint>>().mapNotNull { fake.pools[it]?.token })
             }
+            coEvery { fetchPrimaryAccounts(any()) } coAnswers {
+                read("balances")
+                val holder = firstArg<AccountCluster>()
+                fake.holdings(holder).map { held -> held.quarks.map { (mint, quarks) -> account(holder, mint, quarks) } }
+            }
         },
-        accounts = mockk<AccountController> { coEvery { getUserFlags() } returns Result.success(mockk<UserFlags>()) },
+        accounts = mockk<AccountController> {
+            coEvery { getUserFlags() } coAnswers {
+                read("fee")
+                Result.success(mockk<UserFlags>())
+            }
+        },
         userFlags = mockk<UserFlagsCoordinator> {
             coEvery { withdrawalFeeFor(any()) } answers { fake.fee?.let { Fiat(it, CurrencyCode.USD) } }
         },
@@ -139,12 +168,42 @@ class SignedWithdrawalTransport(
 
     override fun activeAccount(): String? = shipped.activeAccount()
 
+    override fun isSignedIn(owner: AccountCluster): Boolean = shipped.isSignedIn(owner)
+
     override suspend fun rate(currency: CurrencyCode): Rate? {
+        read("rate")
         stream()
         return shipped.rate(currency)
     }
 
     override suspend fun feeUsdMicros(): Long? = shipped.feeUsdMicros()
+
+    override suspend fun holdings(owner: AccountCluster): Result<WithdrawalHoldings> =
+        if (network == null) fake.holdings(owner) else shipped.holdings(owner)
+
+    override suspend fun vaults(
+        owner: AccountCluster,
+        mints: Set<Mint>,
+        readOnly: Boolean,
+    ): Result<Map<Mint, Long>> {
+        read("vaults")
+        return fake.vaults(owner, mints, readOnly)
+    }
+
+    override suspend fun swap(owner: AccountCluster, swapId: SwapId): Result<SwapView> {
+        read("swap")
+        return fake.swap(owner, swapId)
+    }
+
+    override suspend fun pendingSwaps(owner: AccountCluster): Result<List<SwapView>> {
+        read("pending swaps")
+        return fake.pendingSwaps(owner)
+    }
+
+    override suspend fun awaitFinalized(owner: AccountCluster, swapId: SwapId): Result<SwapView> {
+        read("settlement")
+        return fake.awaitFinalized(owner, swapId)
+    }
 
     override suspend fun priceSell(from: Mint, quarks: Long, rate: Rate): Result<PricedSell> {
         stream()
@@ -202,5 +261,27 @@ class SignedWithdrawalTransport(
         shipped.fund(owner, debit, fundingIntentId, willSign).onFailure { return Result.failure(it) }
         if (network != null) return Result.success(Unit)
         return fake.fund(owner, debit, fundingIntentId) { true }
+    }
+
+    private fun account(owner: AccountCluster, mint: Mint, quarks: Long) = AccountInfo(
+        address = PublicKey(List(32) { 50 }),
+        owner = owner.authorityPublicKey,
+        authority = owner.authorityPublicKey,
+        accountType = AccountType.Primary,
+        index = 0,
+        balanceSource = AccountInfo.BalanceSource.Blockchain,
+        balance = quarks,
+        managementState = AccountInfo.ManagementState.Locked,
+        blockchainState = AccountInfo.BlockchainState.Exists,
+        claimState = AccountInfo.ClaimState.Unknown,
+        originalExchangeData = mockk(),
+        mint = mint,
+        createdAt = null,
+        isGiftCardIssuer = false,
+        usdCostBasis = 0.0,
+    )
+
+    companion object {
+        const val WALLET_RELOAD = "wallet reload"
     }
 }
