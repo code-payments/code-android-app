@@ -694,6 +694,8 @@
     <string name="action_currencyLeaderboard">Currency Leaderboard</string>
     <string name="action_addDollars">Add Dollars</string>
     <string name="action_withdrawDollars">Withdraw Dollars</string>
+    <string name="title_withdrawBelowFee">Balance Below Withdrawal Fee</string>
+    <string name="subtitle_withdrawBelowFee">You need more than %1$s to withdraw to a Solana wallet. Add money to continue.</string>
     <string name="subtitle_createYourOwnCurrency">Create a currency in minutes and immediately use it as cash</string>
     <string name="prompt_title_notYetAvailable">Not Yet Available</string>
     <string name="prompt_message_currencyCreateNotYetAvailable">Check back soon</string>

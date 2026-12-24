@@ -5,50 +5,20 @@ import com.flipcash.features.withdrawal.R
 import com.getcode.manager.BottomBarAction
 import com.getcode.manager.BottomBarManager
 import com.getcode.opencode.model.financial.CurrencyCode
-import com.flipcash.shared.payments.withdrawal.WithdrawalPlanner
+import com.flipcash.shared.payments.withdrawal.WithdrawalMoneyText
 import com.flipcash.shared.payments.withdrawal.WithdrawalUsdc
-import com.getcode.opencode.internal.extensions.fractionDigits
 import com.getcode.opencode.model.financial.Fiat
 
 /** Amounts and rates as the review writes them. */
 internal object WithdrawReviewCopy {
-    /**
-     * [micros] of [currency] with the app's amount formatting, e.g. "$9.73" or "CA$300.00". A dollar
-     * sign that more than one currency uses is written with its country ("CA$", "AU$"), and a currency
-     * with no sign of its own gets its code after the figure, so a local amount is never mistaken for
-     * USD. There is no fallback currency: the caller names one.
-     *
-     * [micros] is rounded half up to the currency's minor unit here, in whole numbers. [Fiat.formatted] rounds
-     * a Double, which can land on either side of a half: the JVM writes 0.285 as 0.28 and ICU as 0.29.
-     */
-    fun money(micros: Long, currency: CurrencyCode): String {
-        val unit = WithdrawalPlanner.minorUnitMicros(currency.fractionDigits)
-        return money(Fiat(Math.floorDiv(micros + unit / 2, unit) * unit, currency))
-    }
+    /** [micros] of [currency] as the withdrawal screens write an amount. See [WithdrawalMoneyText.money]. */
+    fun money(micros: Long, currency: CurrencyCode): String = WithdrawalMoneyText.money(micros, currency)
 
     /** [fiat] as [money] writes it. */
-    fun money(fiat: Fiat): String {
-        val currency = fiat.currencyCode
-        val sign = currency.singleCharacterCurrencySymbol
-        val prefix = dollarPrefix(currency)
-        return when {
-            currency == CurrencyCode.USD -> fiat.formatted()
-            sign == null -> fiat.formatted(showPrefix = false, suffix = currency.name)
-            prefix != null -> fiat.formatted(showPrefix = false, extraPrefix = prefix)
-            else -> fiat.formatted()
-        }
-    }
+    fun money(fiat: Fiat): String = WithdrawalMoneyText.money(fiat)
 
-    /**
-     * The sign a dollar-sign currency other than USD is written with, "CA$" for CAD, or null when
-     * the currency's own symbol already says which currency it is (USD's "$", "€", "£").
-     */
-    fun dollarPrefix(currency: CurrencyCode): String? =
-        if (currency != CurrencyCode.USD && currency.singleCharacterCurrencySymbol == "$") {
-            currency.name.take(2) + "$"
-        } else {
-            null
-        }
+    /** The sign a dollar-sign currency other than USD is written with. See [WithdrawalMoneyText.dollarPrefix]. */
+    fun dollarPrefix(currency: CurrencyCode): String? = WithdrawalMoneyText.dollarPrefix(currency)
 
     /** [cents] of USDC as dollars, e.g. "$213.79". The caller adds " USDC" where the design does. */
     fun usdc(cents: Long): String = Fiat(WithdrawalUsdc.microsOf(cents), CurrencyCode.USD).formatted()

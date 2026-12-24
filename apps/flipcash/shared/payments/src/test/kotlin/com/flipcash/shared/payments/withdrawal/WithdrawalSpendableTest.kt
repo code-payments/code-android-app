@@ -41,4 +41,44 @@ class WithdrawalSpendableTest {
     fun `everything stays when mixed withdrawals are on`() {
         assertSame(inputs, inputs.spendable(WithdrawalAvailability.All))
     }
+
+    private fun heldInDollars(dollarsMicros: Long, otherMicros: Long = 6_000_000) = inputs.copy(
+        balances = listOfNotNull(
+            dollarsMicros.takeIf { it > 0 }?.let(WithdrawalHolding::dollars),
+            WithdrawalHolding.token("jeffy", otherMicros, OneToOne),
+        ),
+    )
+
+    @Test
+    fun `paused planning counts only Dollars before it decides there is nothing to withdraw`() {
+        val noDollars = heldInDollars(dollarsMicros = 0)
+        assertEquals(WithdrawalMoneyState.Spendable, noDollars.moneyState(WithdrawalAvailability.All))
+        assertEquals(WithdrawalMoneyState.Zero, noDollars.moneyState(WithdrawalAvailability.DollarsOnly))
+    }
+
+    @Test
+    fun `paused planning compares only Dollars with the fee`() {
+        // The fee is $0.25. Dollars at the fee does not clear it, a cent over does; the $6 in jeffy decides neither.
+        val atFee = heldInDollars(dollarsMicros = 250_000)
+        assertEquals(WithdrawalMoneyState.AtOrBelowFee, atFee.moneyState(WithdrawalAvailability.DollarsOnly))
+        assertEquals(WithdrawalMoneyState.Spendable, atFee.moneyState(WithdrawalAvailability.All))
+        assertEquals(
+            WithdrawalMoneyState.Spendable,
+            heldInDollars(dollarsMicros = 260_000).moneyState(WithdrawalAvailability.DollarsOnly),
+        )
+    }
+
+    @Test
+    fun `paused planning refuses an amount only another currency could fund`() {
+        val held = heldInDollars(dollarsMicros = 4_000_000)
+        assertEquals(ExecutableStatus.Ok, held.plan(5_000_000).status)
+        assertEquals(
+            ExecutableStatus.OverCeiling,
+            held.spendable(WithdrawalAvailability.DollarsOnly).plan(5_000_000).status,
+        )
+        assertEquals(
+            ExecutableStatus.Ok,
+            held.spendable(WithdrawalAvailability.DollarsOnly).plan(4_000_000).status,
+        )
+    }
 }

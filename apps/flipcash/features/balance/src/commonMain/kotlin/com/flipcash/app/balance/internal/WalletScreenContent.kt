@@ -303,8 +303,9 @@ private fun WalletBody(
                     currencyCount = tokenState.tokens?.size ?: 0,
                     rate = tokenState.rate,
                     balanceAlpha = { 1f - heroProgress() },
-                    // One withdrawal at a time.
-                    canWithdraw = balanceState.processingWithdrawal == null,
+                    // One withdrawal at a time, and not with nothing to withdraw (1.1a).
+                    canWithdraw = balanceState.canWithdraw,
+                    withdrawEntry = balanceState.withdrawEntry,
                     dispatchEvent = dispatchEvent,
                 )
                 MoneyActivitySection(
@@ -506,14 +507,8 @@ private fun WalletBody(
                             icon = painterResource(Res.drawable.ic_menu_withdraw),
                         ) {
                             // One withdrawal at a time: inert until the last one has an end.
-                            if (balanceState.processingWithdrawal != null) return@TileButton
-                            // No preselected mint: the flow opens on the currency picker, which lists
-                            // every balance (Dollars included).
-                            dispatchEvent(
-                                WalletViewModel.Event.OpenScreen(
-                                    AppRoute.Transfers.Withdrawal(preselectedMint = null)
-                                )
-                            )
+                            if (!balanceState.canWithdraw) return@TileButton
+                            dispatchEvent(withdrawEvent(balanceState.withdrawEntry, tokenState.rate))
                         }
                     }
                 }
@@ -538,6 +533,7 @@ private fun MoneyHeader(
     rate: Rate,
     balanceAlpha: () -> Float,
     canWithdraw: Boolean,
+    withdrawEntry: WithdrawEntry,
     dispatchEvent: (WalletViewModel.Event) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -613,8 +609,7 @@ private fun MoneyHeader(
                 modifier = Modifier.weight(1f),
                 enabled = canWithdraw,
             ) {
-                // No preselected mint, as from the wallet's tile: the flow opens on the currency picker.
-                dispatchEvent(WalletViewModel.Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = null)))
+                dispatchEvent(withdrawEvent(withdrawEntry, rate))
             }
         }
     }
@@ -709,3 +704,14 @@ private val MoneyActionsToActivityGap = 44.dp
 
 /** The visible gap from the last Recent Activity row's content to the See More button below it. */
 private val SEE_MORE_GAP = 16.dp
+
+/**
+ * What a tap on Withdraw sends, for both its openers (the Money button and the wallet's tile): the flow, or the
+ * below-the-fee tray when the money that can be withdrawn does not clear the fee. The flow gets no preselected
+ * mint: Withdraw is v2's, which reads the balances itself.
+ */
+internal fun withdrawEvent(entry: WithdrawEntry, rate: Rate): WalletViewModel.Event = when (entry) {
+    is WithdrawEntry.BelowFee -> WalletViewModel.Event.PresentWithdrawBelowFee(entry.fee, rate)
+    WithdrawEntry.Open, WithdrawEntry.NothingToWithdraw ->
+        WalletViewModel.Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = null))
+}

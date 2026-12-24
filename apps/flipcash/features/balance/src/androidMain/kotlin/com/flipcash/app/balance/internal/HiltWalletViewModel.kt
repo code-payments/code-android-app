@@ -9,10 +9,13 @@ import com.flipcash.app.userflags.UserFlagsCoordinator
 import com.flipcash.libs.coroutines.DispatcherProvider
 import com.flipcash.services.user.UserManager
 import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
+import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.transactionhistory.ActivityFeedCoordinator
 import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionRouter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -33,6 +36,7 @@ internal class HiltWalletViewModel @Inject constructor(
     walletReveal: WalletRevealCoordinator,
     transactionRouter: TransactionRouter,
     withdrawals: WithdrawSubmission,
+    funding: WithdrawalFunding,
 ) : WalletViewModel(
     userManager = userManager,
     userFlags = userFlags,
@@ -49,6 +53,17 @@ internal class HiltWalletViewModel @Inject constructor(
             .map { it?.let { item -> ProcessingWithdrawal(item.amount, item.startedAtMillis.takeIf { it > 0L }?.let(Instant::fromEpochMilliseconds)) } }
             .flowOn(dispatchers.Default)
             .onEach { dispatchEvent(Event.OnProcessingWithdrawalChanged(it)) }
+            .launchIn(viewModelScope)
+
+        // What Withdraw does at the money a new withdrawal may use now. Read from the funding the withdrawal
+        // flow itself reads, so the two never disagree about whether there is anything to withdraw. A finished
+        // or a started withdrawal re-reads it too: availability moves with them.
+        combine(funding.observe(), withdrawals.unresolved) { inputs, _ ->
+            withdrawEntryOf(inputs, withdrawals.availability())
+        }
+            .distinctUntilChanged()
+            .flowOn(dispatchers.Default)
+            .onEach { dispatchEvent(Event.OnWithdrawEntryChanged(it)) }
             .launchIn(viewModelScope)
     }
 }

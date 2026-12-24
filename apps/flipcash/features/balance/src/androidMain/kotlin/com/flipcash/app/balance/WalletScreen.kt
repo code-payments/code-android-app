@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.flipcash.app.balance.internal.HiltWalletViewModel
 import com.flipcash.app.balance.internal.MoneyTitleBar
@@ -14,8 +15,11 @@ import com.flipcash.app.balance.internal.WalletScreen
 import com.flipcash.app.core.AppRoute
 import com.flipcash.app.core.extensions.openAsSheet
 import com.flipcash.app.core.tokens.TokenPurpose
+import com.flipcash.core.R
 import com.flipcash.app.tokens.ui.SelectTokenViewModel
 import com.flipcash.app.tokens.ui.HiltSelectTokenViewModel
+import com.getcode.manager.BottomBarAction
+import com.getcode.manager.BottomBarManager
 import com.getcode.navigation.core.LocalCodeNavigator
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
@@ -37,6 +41,7 @@ fun WalletScreen(
     onProfileLongClick: (() -> Unit)? = null,
 ) {
     val navigator = LocalCodeNavigator.current
+    val context = LocalContext.current
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -78,6 +83,33 @@ fun WalletScreen(
                 .map { it.screen }
                 .onEach { navigator.push(it) }
                 .launchIn(this)
+        }
+
+        // Withdraw with money that does not clear the fee (1.1b): a tray in place of the flow. Its Add Money does
+        // what Money's own Add Money does.
+        LaunchedEffect(viewModel) {
+            viewModel.eventFlow
+                .filterIsInstance<WalletViewModel.Event.PresentWithdrawBelowFee>()
+                .onEach { event ->
+                    BottomBarManager.showInfo(
+                        title = context.getString(R.string.title_withdrawBelowFee),
+                        message = context.getString(R.string.subtitle_withdrawBelowFee, event.fee),
+                        actions = listOf(
+                            BottomBarAction(
+                                text = context.getString(R.string.action_addMoney),
+                                testTag = "withdraw-below-fee-add-money",
+                                onClick = {
+                                    viewModel.dispatchEvent(WalletViewModel.Event.PresentMoneyDeposit(event.rate))
+                                },
+                            ),
+                            BottomBarAction(
+                                text = context.getString(R.string.action_notNow),
+                                style = BottomBarManager.BottomBarButtonStyle.Text,
+                                testTag = "withdraw-below-fee-not-now",
+                            ),
+                        ),
+                    )
+                }.launchIn(this)
         }
     }
 }

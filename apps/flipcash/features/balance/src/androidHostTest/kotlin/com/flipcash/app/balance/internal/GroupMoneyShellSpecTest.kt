@@ -92,6 +92,7 @@ class GroupMoneyShellSpecTest {
         tokenCount: Int = 3,
         activities: List<TransactionListItem> = listOf(activity),
         processing: ProcessingWithdrawal? = null,
+        withdrawEntry: WithdrawEntry = WithdrawEntry.Open,
     ) {
         val balanceState = WalletViewModel.State(
             receivedMoney = true,
@@ -99,6 +100,7 @@ class GroupMoneyShellSpecTest {
             feedSyncState = FeedSyncState.Synced,
             transactions = activities,
             processingWithdrawal = processing,
+            withdrawEntry = withdrawEntry,
         )
         val tokenState = SelectTokenViewModel.State(
             purpose = TokenPurpose.Balance,
@@ -165,6 +167,45 @@ class GroupMoneyShellSpecTest {
             WalletViewModel.Event.OpenScreen(AppRoute.Transfers.Withdrawal(preselectedMint = null)),
             events.last(),
         )
+    }
+
+    @Test
+    fun `with nothing to withdraw Withdraw is a disabled secondary and Add Money stays enabled`() {
+        setWallet(money = true, withdrawEntry = WithdrawEntry.NothingToWithdraw)
+        composeRule.onNodeWithText("Withdraw").assertIsNotEnabled().performClick()
+        composeRule.onNodeWithText("Add Money").assertIsEnabled()
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.PresentWithdrawBelowFee>())
+    }
+
+    @Test
+    fun `Withdraw below the fee shows the tray event in place of the flow`() {
+        setWallet(money = true, withdrawEntry = WithdrawEntry.BelowFee("$0.25"))
+        composeRule.onNodeWithText("Withdraw").assertIsEnabled().performClick()
+        assertEquals(
+            WalletViewModel.Event.PresentWithdrawBelowFee("$0.25", Rate.oneToOne),
+            events.last(),
+        )
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+    }
+
+    @Test
+    fun `the classic wallet's Withdraw tile gives the same answers as the Money button`() {
+        setWallet(money = false, withdrawEntry = WithdrawEntry.BelowFee("$0.25"))
+        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().performClick()
+        assertEquals(
+            WalletViewModel.Event.PresentWithdrawBelowFee("$0.25", Rate.oneToOne),
+            events.last(),
+        )
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+    }
+
+    @Test
+    fun `the classic wallet's Withdraw tile does nothing with nothing to withdraw`() {
+        setWallet(money = false, withdrawEntry = WithdrawEntry.NothingToWithdraw)
+        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().performClick()
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
+        assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.PresentWithdrawBelowFee>())
     }
 
     @Test

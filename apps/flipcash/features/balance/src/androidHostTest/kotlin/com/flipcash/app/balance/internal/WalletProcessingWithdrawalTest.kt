@@ -7,6 +7,8 @@ import com.flipcash.app.core.dispatchers.TestDispatchers
 import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.WalletRevealCoordinator
 import com.flipcash.shared.payments.withdrawal.UnresolvedWithdrawal
+import com.flipcash.shared.payments.withdrawal.WithdrawalAvailability
+import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
 import com.flipcash.shared.transactionhistory.TransactionRouter
@@ -40,7 +42,10 @@ class WalletProcessingWithdrawalTest {
     @Test
     fun `the withdrawal in flight comes and goes with its end`() = runTest(mainCoroutineRule.dispatcher) {
         val unresolved = MutableStateFlow<UnresolvedWithdrawal?>(null)
-        val submission = mockk<WithdrawSubmission> { every { this@mockk.unresolved } returns unresolved }
+        val submission = mockk<WithdrawSubmission> {
+            every { this@mockk.unresolved } returns unresolved
+            every { availability() } returns WithdrawalAvailability.All
+        }
         val viewModel = viewModel(submission)
         advanceUntilIdle()
         assertNull(viewModel.stateFlow.value.processingWithdrawal)
@@ -71,6 +76,7 @@ class WalletProcessingWithdrawalTest {
         },
         transactionRouter = TransactionRouter.DetailsOnly,
         withdrawals = submission,
+        funding = mockk<WithdrawalFunding>(relaxed = true) { every { observe() } returns flowOf(null) },
     )
 
     @Test
@@ -80,7 +86,10 @@ class WalletProcessingWithdrawalTest {
         val unresolved = MutableStateFlow<UnresolvedWithdrawal?>(
             UnresolvedWithdrawal(account = "owner", amount = amount, startedAtMillis = 0L),
         )
-        val submission = mockk<WithdrawSubmission> { every { this@mockk.unresolved } returns unresolved }
+        val submission = mockk<WithdrawSubmission> {
+            every { this@mockk.unresolved } returns unresolved
+            every { availability() } returns WithdrawalAvailability.All
+        }
         val viewModel = viewModel(submission)
         advanceUntilIdle()
 
