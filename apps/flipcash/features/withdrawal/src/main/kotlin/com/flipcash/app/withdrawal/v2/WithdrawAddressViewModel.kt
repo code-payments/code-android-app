@@ -51,7 +51,7 @@ internal class WithdrawAddressViewModel @Inject constructor(
     private val _changeAmount = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val changeAmount: SharedFlow<Unit> = _changeAmount.asSharedFlow()
 
-    /** Starts the step for [result]; a second call with the same amount keeps what was typed. */
+    /** Starts the step for [result]. What was typed is kept; for a new amount it is checked again. */
     fun begin(result: WithdrawAmountResult): StateFlow<AddressState> {
         model?.takeIf { amount == result }?.let { return it.state }
         amount = result
@@ -77,6 +77,12 @@ internal class WithdrawAddressViewModel @Inject constructor(
                 AddressEffect.FeeCoversAmount -> showFeeTray(result)
             }
         }.launchIn(viewModelScope)
+        // Change Amount comes back here with the address still in the field.
+        val typed = textField.text.toString()
+        if (typed.isNotBlank()) {
+            created.onTextChanged(typed)
+            created.onFocusChanged(false)
+        }
         return created.state
     }
 
