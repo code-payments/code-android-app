@@ -43,7 +43,7 @@ internal class WithdrawAmountViewModel @Inject constructor(
 
     val controller get() = model.delegate
 
-    /** The review callback: collected by whatever hosts the step. Money isn't connected to it yet. */
+    /** The review callback: collected by [WithdrawFlowScreen], which opens the review. */
     val review: SharedFlow<AmountEffect.Review> = model.reviews
 
     init {

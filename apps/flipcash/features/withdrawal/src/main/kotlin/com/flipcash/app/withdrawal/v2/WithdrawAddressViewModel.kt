@@ -45,7 +45,7 @@ internal class WithdrawAddressViewModel @Inject constructor(
 
     private val _proceed = MutableSharedFlow<WithdrawAddressResult>(extraBufferCapacity = 1)
 
-    /** The review callback: collected by whatever hosts the step. Money isn't connected to it yet. */
+    /** The review callback: collected by [WithdrawFlowScreen], which opens the review. */
     val proceed: SharedFlow<WithdrawAddressResult> = _proceed.asSharedFlow()
 
     private val _changeAmount = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
