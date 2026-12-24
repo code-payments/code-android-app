@@ -192,7 +192,7 @@ class GroupMoneyShellSpecTest {
     @Test
     fun `the classic wallet's Withdraw tile gives the same answers as the Money button`() {
         setWallet(money = false, withdrawEntry = WithdrawEntry.BelowFee("$0.25"))
-        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().performClick()
+        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().assertIsEnabled().performClick()
         assertEquals(
             WalletViewModel.Event.PresentWithdrawBelowFee("$0.25", Rate.oneToOne),
             events.last(),
@@ -203,7 +203,7 @@ class GroupMoneyShellSpecTest {
     @Test
     fun `the classic wallet's Withdraw tile does nothing with nothing to withdraw`() {
         setWallet(money = false, withdrawEntry = WithdrawEntry.NothingToWithdraw)
-        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().performClick()
+        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().assertIsNotEnabled().performClick()
         assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
         assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.PresentWithdrawBelowFee>())
     }
@@ -220,7 +220,7 @@ class GroupMoneyShellSpecTest {
     @Test
     fun `a withdrawal in flight holds the classic wallet's Withdraw tile`() {
         setWallet(money = false, processing = ProcessingWithdrawal(Fiat(10.0, CurrencyCode.USD), Clock.System.now()))
-        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().performClick()
+        composeRule.onNodeWithText("Withdraw Dollars").performScrollTo().assertIsNotEnabled().performClick()
         assertEquals(emptyList(), events.filterIsInstance<WalletViewModel.Event.OpenScreen>())
     }
 

@@ -505,9 +505,9 @@ private fun WalletBody(
                             style = TileButtonStyle.Spread,
                             text = stringResource(Res.string.action_withdrawDollars),
                             icon = painterResource(Res.drawable.ic_menu_withdraw),
-                        ) {
                             // One withdrawal at a time: inert until the last one has an end.
-                            if (!balanceState.canWithdraw) return@TileButton
+                            enabled = balanceState.canWithdraw,
+                        ) {
                             dispatchEvent(withdrawEvent(balanceState.withdrawEntry, tokenState.rate))
                         }
                     }
