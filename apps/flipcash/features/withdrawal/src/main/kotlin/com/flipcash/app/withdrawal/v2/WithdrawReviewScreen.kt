@@ -72,14 +72,15 @@ internal fun WithdrawReviewContent(
     onBack: () -> Unit,
     submit: SubmitState = SubmitState(),
     onLeave: () -> Unit = onBack,
+    backEnabled: Boolean = true,
 ) {
     // 4.1: the card dims in place and back does nothing until the swipe resolves or 4.2 opens (F2).
     val submitting = submit.showsSubmitting
     val swiping = submit.phase != SubmitPhase.Idle
     val swipeKey = remember { SwipeKey() }
-    BackHandler(enabled = submit.backLocked) {}
+    BackHandler(enabled = backEnabled && submit.backLocked) {}
     // Behind 4.2 the withdrawal may still land, so back ends the flow instead of opening another Review.
-    BackHandler(enabled = submit.backLeaves, onBack = onLeave)
+    BackHandler(enabled = backEnabled && submit.backLeaves, onBack = onLeave)
     CodeScaffold(
         topBar = {
             AppBarWithTitle(

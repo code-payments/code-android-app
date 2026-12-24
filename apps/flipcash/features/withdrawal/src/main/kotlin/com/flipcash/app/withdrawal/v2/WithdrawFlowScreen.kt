@@ -102,11 +102,12 @@ internal fun WithdrawFlowScreen(
         transitionSpec = { stepTransition(forward = targetState.depth > initialState.depth, reduceMotion) },
         label = "withdraw-step",
     ) { current ->
+        val leaving = transition.targetState == EnterExitState.PostExit
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(CodeTheme.colors.backgroundMain)
-                .inertWhen(transition.targetState == EnterExitState.PostExit),
+                .inertWhen(leaving),
         ) {
             when (current) {
                 FlowStep.Amount -> amountStep(onExit) { step = FlowStep.Address(it) }
@@ -122,6 +123,7 @@ internal fun WithdrawFlowScreen(
                     flow = flow,
                     address = current.address,
                     currencyCode = current.amount.currencyCode,
+                    leaving = leaving,
                     onBack = {
                         flow.close()
                         step = FlowStep.Address(current.amount)
@@ -210,21 +212,32 @@ internal fun AddressStep(
     )
 }
 
+/**
+ * The Review, and the frame it leaves behind. Back and Change amount close the session at once, so the live
+ * opening is already Idle while this step slides out; what is drawn then is the Ready it last showed, held for
+ * [leaving]'s span only (no timer, so a zero animation scale still cuts). The held frame is inert: it collects
+ * nothing, holds no Back and asks for nothing. A step brought back while it is still leaving is the same slot
+ * made live again, so it asks for its session again and drops what it held.
+ */
 @Composable
 private fun ReviewStep(
     flow: WithdrawFlowViewModel,
     address: WithdrawAddressResult,
     currencyCode: String,
+    leaving: Boolean,
     onBack: () -> Unit,
     onChangeAmount: () -> Unit,
     onExit: () -> Unit,
 ) {
     val resources = LocalContext.current.resources
-    LaunchedEffect(address, currencyCode) { flow.open(address, currencyCode) }
-    val opening by flow.opening.collectAsStateWithLifecycle()
+    LaunchedEffect(address, currencyCode, leaving) { if (!leaving) flow.open(address, currencyCode) }
+    val live by flow.opening.collectAsStateWithLifecycle()
+    val held = remember { HeldOpening() }
+    if (!leaving) held.keep(live)
+    val opening = if (leaving) held.ready ?: live else live
     // R.10: until the review is up there is no top bar, and Back still returns to the address. Once it is
     // up, the card owns Back (see ReadyStep) so a submit's escapes stay what they were.
-    BackHandler(enabled = opening !is FlowOpening.Ready, onBack = onBack)
+    BackHandler(enabled = !leaving && live !is FlowOpening.Ready, onBack = onBack)
     when (val o = opening) {
         FlowOpening.Idle, FlowOpening.Loading -> Box(modifier = Modifier.fillMaxSize())
         FlowOpening.Unavailable -> {
@@ -249,10 +262,26 @@ private fun ReviewStep(
             flow = flow,
             session = o.session,
             address = address,
+            leaving = leaving,
             onBack = onBack,
             onChangeAmount = onChangeAmount,
             onExit = onExit,
         )
+    }
+}
+
+/** The Ready a leaving [ReviewStep] keeps drawing; plain state, as it is only read when the step starts leaving. */
+private class HeldOpening {
+    var ready: FlowOpening.Ready? = null
+        private set
+
+    /** Idle is what a close leaves behind, so it keeps what was shown; a new request for the session drops it. */
+    fun keep(live: FlowOpening) {
+        when (live) {
+            is FlowOpening.Ready -> ready = live
+            FlowOpening.Loading, FlowOpening.Unavailable -> ready = null
+            FlowOpening.Idle -> Unit
+        }
     }
 }
 
@@ -261,6 +290,7 @@ private fun ReadyStep(
     flow: WithdrawFlowViewModel,
     session: WithdrawSession,
     address: WithdrawAddressResult,
+    leaving: Boolean,
     onBack: () -> Unit,
     onChangeAmount: () -> Unit,
     onExit: () -> Unit,
@@ -271,7 +301,9 @@ private fun ReadyStep(
     val submit by session.submit.state.collectAsStateWithLifecycle()
     var showBreakdown by remember(session) { mutableStateOf(false) }
 
-    LaunchedEffect(session) {
+    // A leaving frame has let go of its session already: it neither listens to it nor reports its lifecycle.
+    LaunchedEffect(session, leaving) {
+        if (leaving) return@LaunchedEffect
         session.submit.effects.collect { effect ->
             when (effect) {
                 SubmitEffect.Exit -> onExit()
@@ -281,9 +313,9 @@ private fun ReadyStep(
         }
     }
 
-    LifecycleStartEffect(session) {
-        session.submit.onForeground()
-        onStopOrDispose { session.submit.onBackground() }
+    LifecycleStartEffect(session, leaving) {
+        if (!leaving) session.submit.onForeground()
+        onStopOrDispose { if (!leaving) session.submit.onBackground() }
     }
 
     SubmitTrays(
@@ -298,8 +330,8 @@ private fun ReadyStep(
     val receipt = submit.receipt
     // R.10: an idle card goes back to the address. A request in hand has its own back (locked, or 4.2's Done)
     // in WithdrawReviewContent, and the Breakdown below closes first. Handlers added later win.
-    BackHandler(enabled = !submit.holdsQuote && !showBreakdown, onBack = onBack)
-    BackHandler(enabled = showBreakdown && receipt == null) { showBreakdown = false }
+    BackHandler(enabled = !leaving && !submit.holdsQuote && !showBreakdown, onBack = onBack)
+    BackHandler(enabled = !leaving && showBreakdown && receipt == null) { showBreakdown = false }
     val surface = when {
         receipt != null -> ReadySurface.Receipt
         showBreakdown -> ReadySurface.Breakdown
@@ -365,6 +397,7 @@ private fun ReadyStep(
                     onBack = onBack,
                     onLeave = session.submit::onExit,
                     submit = submit,
+                    backEnabled = !leaving,
                 )
             }
         }
