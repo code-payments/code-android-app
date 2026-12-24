@@ -46,6 +46,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -397,10 +398,10 @@ class OpenCodeWithdrawalTransportTest {
 
         for ((what, dispatch) in paying()) assertTrue(dispatch().isSuccess, what)
 
-        coVerify(exactly = 1) { transactions.sell(owner, any(), any(), swapId, any()) }
-        coVerify(exactly = 1) { transactions.withdrawUsdf(any(), owner, destination, destinationOwner, any(), swapId, any()) }
-        coVerify(exactly = 1) { transactions.fundSwap(owner, match { it.address == moony }, any(), fundingId) }
-        coVerify(exactly = 1) { transactions.fundSwap(owner, Token.usdf, any(), fundingId) }
+        coVerify(exactly = 1) { transactions.sell(owner, any(), any(), swapId, any(), any()) }
+        coVerify(exactly = 1) { transactions.withdrawUsdf(any(), owner, destination, destinationOwner, any(), swapId, any(), any()) }
+        coVerify(exactly = 1) { transactions.fundSwap(owner, match { it.address == moony }, any(), fundingId, any()) }
+        coVerify(exactly = 1) { transactions.fundSwap(owner, Token.usdf, any(), fundingId, any()) }
     }
 
     /** Approved while [owner] was signed in and the proofs were new, so only the dispatch is left to refuse them. */
@@ -430,9 +431,9 @@ class OpenCodeWithdrawalTransportTest {
     }
 
     private fun acceptEverything() {
-        coEvery { transactions.sell(any(), any(), any(), any(), any()) } returns Result.success(swapId)
-        coEvery { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(swapId)
-        coEvery { transactions.fundSwap(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { transactions.sell(any(), any(), any(), any(), any(), any()) } returns Result.success(swapId)
+        coEvery { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(swapId)
+        coEvery { transactions.fundSwap(any(), any(), any(), any(), any()) } returns Result.success(Unit)
     }
 
     /** The reason a dispatch was stopped before it reached the server. */
@@ -440,9 +441,9 @@ class OpenCodeWithdrawalTransportTest {
         assertIs<WithdrawalTransportError.NotDispatched>(dispatch().exceptionOrNull(), what).cause
 
     private fun verifyNothingMoved() {
-        coVerify(exactly = 0) { transactions.sell(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { transactions.fundSwap(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { transactions.sell(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { transactions.fundSwap(any(), any(), any(), any(), any()) }
     }
 
     // endregion
@@ -481,9 +482,9 @@ class OpenCodeWithdrawalTransportTest {
                 now = approved
             }
             // Two starts and two fundings, all from the first round.
-            coVerify(exactly = 1) { transactions.sell(any(), any(), any(), any(), any()) }
-            coVerify(exactly = 1) { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any()) }
-            coVerify(exactly = 2) { transactions.fundSwap(any(), any(), any(), any()) }
+            coVerify(exactly = 1) { transactions.sell(any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { transactions.withdrawUsdf(any(), any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 2) { transactions.fundSwap(any(), any(), any(), any(), any()) }
         }
     }
 
@@ -552,7 +553,7 @@ class OpenCodeWithdrawalTransportTest {
         val risen = generateSequence(SUPPLY) { it + TOKEN / 100 }.takeWhile { cents(it) == cents(SUPPLY) }.last()
         assertTrue(risen > SUPPLY)
         val signed = slot<VerifiedFiat>()
-        coEvery { transactions.sell(any(), capture(signed), any(), any(), any()) } returns Result.success(swapId)
+        coEvery { transactions.sell(any(), capture(signed), any(), any(), any(), any()) } returns Result.success(swapId)
         onMetadata = {
             now += 1.minutes
             saveReserve(risen)
@@ -600,8 +601,8 @@ class OpenCodeWithdrawalTransportTest {
         saveReserve(supply)
         val sold = slot<VerifiedFiat>()
         val funded = slot<VerifiedFiat>()
-        coEvery { transactions.sell(any(), capture(sold), any(), any(), any()) } returns Result.success(swapId)
-        coEvery { transactions.fundSwap(any(), any(), capture(funded), any()) } returns Result.success(Unit)
+        coEvery { transactions.sell(any(), capture(sold), any(), any(), any(), any()) } returns Result.success(swapId)
+        coEvery { transactions.fundSwap(any(), any(), capture(funded), any(), any()) } returns Result.success(Unit)
 
         transport.sell(owner, sell, swapId, fundingId) { true }.getOrThrow()
         transport.fund(owner, sell, fundingId) { true }.getOrThrow()
@@ -609,10 +610,11 @@ class OpenCodeWithdrawalTransportTest {
         coVerify(exactly = 1) {
             transactions.sell(
                 owner, sold.captured, match { it.address == moony }, swapId, SwapFundingSource.SubmitIntent(fundingId),
+                any(),
             )
         }
         coVerify(exactly = 1) {
-            transactions.fundSwap(owner, match { it.address == moony }, funded.captured, fundingId)
+            transactions.fundSwap(owner, match { it.address == moony }, funded.captured, fundingId, any())
         }
         return mapOf("sell" to sold.captured, "funding" to funded.captured).onEach { (what, signed) ->
             assertEquals(REVIEWED_QUARKS, signed.localFiat.underlyingTokenAmount.quarks, what)
@@ -697,8 +699,8 @@ class OpenCodeWithdrawalTransportTest {
                 assertIs<WithdrawalError.SellMisstated>(stopped("$what in ${rate.currency}", dispatch))
             }
         }
-        coVerify(exactly = rates.size) { transactions.sell(any(), any(), any(), any(), any()) }
-        coVerify(exactly = rates.size) { transactions.fundSwap(any(), any(), any(), any()) }
+        coVerify(exactly = rates.size) { transactions.sell(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = rates.size) { transactions.fundSwap(any(), any(), any(), any(), any()) }
     }
 
     /** The fewest quarks worth [soldUsdMicros] on [market]. */
@@ -744,8 +746,8 @@ class OpenCodeWithdrawalTransportTest {
             }
             now = checked + 60.minutes
         }
-        coVerify(exactly = 1) { transactions.sell(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 1) { transactions.fundSwap(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { transactions.sell(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { transactions.fundSwap(any(), any(), any(), any(), any()) }
     }
 
     private fun sent(sell: ApprovedSell): Map<String, suspend () -> Result<Unit>> = mapOf(
@@ -773,9 +775,9 @@ class OpenCodeWithdrawalTransportTest {
             val sentFee = slot<LocalFiat>()
             val funded = slot<VerifiedFiat>()
             coEvery {
-                transactions.withdrawUsdf(capture(sent), any(), any(), any(), capture(sentFee), any(), any())
+                transactions.withdrawUsdf(capture(sent), any(), any(), any(), capture(sentFee), any(), any(), any())
             } returns Result.success(swapId)
-            coEvery { transactions.fundSwap(any(), any(), capture(funded), any()) } returns Result.success(Unit)
+            coEvery { transactions.fundSwap(any(), any(), capture(funded), any(), any()) } returns Result.success(Unit)
             val send = ApprovedSend(gross, amount, feeMicros, rate)
 
             transport.withdraw(owner, send, destination, destinationOwner, swapId, fundingId).getOrThrow()
@@ -851,8 +853,8 @@ class OpenCodeWithdrawalTransportTest {
             assertIs<WithdrawalTransportError.AccountChanged>(switched, what)
             signedIn = owner
         }
-        coVerify(exactly = 1) { transactions.sell(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 1) { transactions.fundSwap(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { transactions.sell(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { transactions.fundSwap(any(), any(), any(), any(), any()) }
     }
 
     /** The server takes each proof for ten minutes, three fewer than the cache keeps them. */
@@ -980,7 +982,17 @@ class OpenCodeWithdrawalTransportTest {
 internal fun proofCache(clock: Clock): VerifiedProtoManager =
     VerifiedProtoManager::class.java.getDeclaredConstructor(Clock::class.java).newInstance(clock)
 
-internal fun calculator(proofs: VerifiedProtoManager, currencies: CurrencyController): VerifiedFiatCalculator =
-    Class.forName("com.getcode.opencode.internal.exchange.RealVerifiedFiatCalculator")
-        .getDeclaredConstructor(VerifiedProtoManager::class.java, CurrencyController::class.java)
-        .newInstance(proofs, currencies) as VerifiedFiatCalculator
+/** It resolves on Dispatchers.IO, or in [resolving] when a test needs that on its own clock. */
+internal fun calculator(
+    proofs: VerifiedProtoManager,
+    currencies: CurrencyController,
+    resolving: CoroutineScope? = null,
+): VerifiedFiatCalculator {
+    val real = Class.forName("com.getcode.opencode.internal.exchange.RealVerifiedFiatCalculator")
+    val calculator = real.getDeclaredConstructor(VerifiedProtoManager::class.java, CurrencyController::class.java)
+        .newInstance(proofs, currencies)
+    if (resolving != null) {
+        real.getDeclaredField("resolveScope").apply { isAccessible = true }.set(calculator, resolving)
+    }
+    return calculator as VerifiedFiatCalculator
+}

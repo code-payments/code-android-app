@@ -200,6 +200,7 @@ internal class TransactionService @Inject constructor(
         swapId: SwapId? = null,
         source: SwapFundingSource = SwapFundingSource.SubmitIntent(),
         verifiedState: VerifiedState,
+        mayFund: () -> Boolean = { true },
     ): Result<SwapId> {
         val tokenCluster = owner.withTimelockForToken(of)
 
@@ -218,7 +219,9 @@ internal class TransactionService @Inject constructor(
             verifiedState = verifiedState,
         )
 
-        return statefulSwap(scope, request, tokenCluster)
+        return statefulSwap(scope, request, tokenCluster) {
+            swapFunding.fund(scope, tokenCluster, it, mayFund).map { Unit }
+        }
     }
 
     /**
@@ -283,6 +286,7 @@ internal class TransactionService @Inject constructor(
         amount: LocalFiat,
         fundingId: List<Byte>,
         verifiedState: VerifiedState,
+        mayFund: () -> Boolean = { true },
     ): Result<Unit> = swapFunding.fund(
         scope = scope,
         owner = owner,
@@ -291,6 +295,7 @@ internal class TransactionService @Inject constructor(
         amount = amount,
         from = from,
         verifiedState = verifiedState,
+        mayFund = mayFund,
     ).map { Unit }
 
     suspend fun withdrawUsdf(
@@ -302,6 +307,7 @@ internal class TransactionService @Inject constructor(
         verifiedState: VerifiedState,
         swapId: SwapId? = null,
         source: SwapFundingSource.SubmitIntent? = null,
+        mayFund: () -> Boolean = { true },
     ): Result<SwapId> {
 
         val netAmount = amount - (fee ?: LocalFiat.Zero)
@@ -321,7 +327,7 @@ internal class TransactionService @Inject constructor(
             verifiedState = verifiedState,
         )
 
-        return statefulSwap(scope, request, owner)
+        return statefulSwap(scope, request, owner) { swapFunding.fund(scope, owner, it, mayFund).map { Unit } }
     }
 
     suspend fun sweepUsdc(

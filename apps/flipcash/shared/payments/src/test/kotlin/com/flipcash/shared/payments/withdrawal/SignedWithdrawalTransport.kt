@@ -26,6 +26,7 @@ import com.google.protobuf.Timestamp
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -34,10 +35,17 @@ import kotlin.time.Instant
  * from the production transport, verified calculator and proof cache, fed with proofs of [fake]'s pools. What
  * would have gone over the network is kept in [signedSells], [signedSends] and [signedFundings], and only then
  * does [fake] settle it.
+ *
+ * With [network], a sell, send or funding goes there instead, whatever is behind it moves [fake]'s swaps, and
+ * nothing is kept here. [session] is then who is signed in, and [resolving] where the calculator fetches proofs,
+ * which is otherwise a real thread.
  */
 class SignedWithdrawalTransport(
     val fake: FakeWithdrawalTransport,
     owner: AccountCluster,
+    private val network: TransactionOperations? = null,
+    session: () -> AccountCluster? = { owner.takeIf { fake.account == it.withdrawalAccount } },
+    resolving: CoroutineScope? = null,
 ) : WithdrawalTransport by fake {
 
     val signedSells = mutableListOf<VerifiedFiat>()
@@ -59,15 +67,15 @@ class SignedWithdrawalTransport(
     })
 
     private val transactions = mockk<TransactionOperations> {
-        coEvery { sell(any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { sell(any(), any(), any(), any(), any(), any()) } coAnswers {
             signedSells += secondArg<VerifiedFiat>()
             Result.success(arg(3))
         }
-        coEvery { withdrawUsdf(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { withdrawUsdf(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             signedSends += firstArg<VerifiedFiat>()
             Result.success(arg(5))
         }
-        coEvery { fundSwap(any(), any(), any(), any()) } coAnswers {
+        coEvery { fundSwap(any(), any(), any(), any(), any()) } coAnswers {
             signedFundings += thirdArg<VerifiedFiat>()
             fundingIntents += arg<List<Byte>>(3)
             onFund()
@@ -75,12 +83,13 @@ class SignedWithdrawalTransport(
     }
 
     private val shipped = OpenCodeWithdrawalTransport(
-        transactions = transactions,
+        transactions = network ?: transactions,
         swaps = mockk(),
         tokenCoordinator = mockk(),
         verifiedFiatCalculator = calculator(
             proofs,
             mockk<CurrencyController> { coEvery { getLiveMintData(any(), any(), any()) } returns Result.success(Unit) },
+            resolving,
         ),
         tokenController = mockk<TokenController> {
             coEvery { getTokenMetadata(any<List<Mint>>()) } coAnswers {
@@ -92,7 +101,7 @@ class SignedWithdrawalTransport(
             coEvery { withdrawalFeeFor(any()) } answers { fake.fee?.let { Fiat(it, CurrencyCode.USD) } }
         },
         userManager = mockk<UserManager> {
-            every { accountCluster } answers { owner.takeIf { fake.account == it.withdrawalAccount } }
+            every { accountCluster } answers { session() }
         },
         time = object : TimeProvider {
             override fun now(): Instant = this@SignedWithdrawalTransport.now
@@ -128,6 +137,8 @@ class SignedWithdrawalTransport(
         )
     }
 
+    override fun activeAccount(): String? = shipped.activeAccount()
+
     override suspend fun rate(currency: CurrencyCode): Rate? {
         stream()
         return shipped.rate(currency)
@@ -160,6 +171,7 @@ class SignedWithdrawalTransport(
         onDispatch()
         stream()
         shipped.sell(owner, sell, swapId, fundingIntentId, willSign).onFailure { return Result.failure(it) }
+        if (network != null) return Result.success(Unit)
         return fake.sell(owner, sell, swapId, fundingIntentId) { true }
     }
 
@@ -175,6 +187,7 @@ class SignedWithdrawalTransport(
         stream()
         shipped.withdraw(owner, send, destination, destinationOwner, swapId, fundingIntentId)
             .onFailure { return Result.failure(it) }
+        if (network != null) return Result.success(Unit)
         return fake.withdraw(owner, send, destination, destinationOwner, swapId, fundingIntentId)
     }
 
@@ -187,6 +200,7 @@ class SignedWithdrawalTransport(
         onDispatch()
         stream()
         shipped.fund(owner, debit, fundingIntentId, willSign).onFailure { return Result.failure(it) }
+        if (network != null) return Result.success(Unit)
         return fake.fund(owner, debit, fundingIntentId) { true }
     }
 }

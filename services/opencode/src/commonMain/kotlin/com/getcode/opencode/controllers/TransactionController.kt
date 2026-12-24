@@ -245,6 +245,7 @@ class TransactionController @Inject constructor(
         fee: LocalFiat,
         swapId: SwapId?,
         source: SwapFundingSource.SubmitIntent?,
+        mayFund: () -> Boolean,
     ): Result<SwapId> {
         trace(
             tag = "TransactionController",
@@ -270,6 +271,7 @@ class TransactionController @Inject constructor(
             verifiedState = verifiedState,
             swapId = swapId,
             source = source,
+            mayFund = mayFund,
         ).onSuccess { refreshAccountState() }.onFailure { error ->
             trace(
                 tag = "TransactionController",
@@ -431,6 +433,7 @@ class TransactionController @Inject constructor(
         of: Token,
         swapId: SwapId?,
         source: SwapFundingSource,
+        mayFund: () -> Boolean,
     ): Result<SwapId> {
         val verifiedState = amount.verifiedState
             ?: return Result.failure(SwapError.Other(IllegalStateException("No verified state found")))
@@ -442,7 +445,8 @@ class TransactionController @Inject constructor(
             of = of,
             swapId = swapId,
             source = source,
-            verifiedState = verifiedState
+            verifiedState = verifiedState,
+            mayFund = mayFund,
         )
             .onSuccess { refreshAccountState() }
             .onFailure { error ->
@@ -481,6 +485,7 @@ class TransactionController @Inject constructor(
         from: Token,
         amount: VerifiedFiat,
         fundingId: List<Byte>,
+        mayFund: () -> Boolean,
     ): Result<Unit> {
         val verifiedState = amount.verifiedState
             ?: return Result.failure(SwapError.Other(IllegalStateException("No verified state found")))
@@ -492,6 +497,7 @@ class TransactionController @Inject constructor(
             amount = amount.localFiat,
             fundingId = fundingId,
             verifiedState = verifiedState,
+            mayFund = mayFund,
         )
             .onSuccess { refreshAccountState() }
             .onFailure { error ->

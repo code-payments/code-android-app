@@ -14,6 +14,7 @@ import com.getcode.opencode.model.transactions.TransactionMetadata
 import com.getcode.utils.CodeServerError
 import com.getcode.utils.ConditionallyNotifiable
 import com.getcode.utils.NotifiableError
+import com.getcode.utils.UnreportedError
 import java.util.concurrent.TimeoutException
 import kotlin.reflect.KClass
 
@@ -179,6 +180,9 @@ sealed class SubmitIntentError(
     }
 
     class Unrecognized : SubmitIntentError("Unrecognized"), NotifiableError
+
+    /** The caller withdrew its permission before the signatures were sent, so the intent moved nothing. */
+    class Withheld : SubmitIntentError("Withheld by the caller before signing"), UnreportedError
     data class Other(override val cause: Throwable? = null) : SubmitIntentError(message = cause?.message, cause = cause), NotifiableError
 
     companion object {

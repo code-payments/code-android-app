@@ -69,6 +69,7 @@ interface TransactionRepository {
         swapId: SwapId? = null,
         source: SwapFundingSource = SwapFundingSource.SubmitIntent(),
         verifiedState: VerifiedState,
+        mayFund: () -> Boolean = { true },
     ): Result<SwapId>
 
     suspend fun crossCurrencySwap(
@@ -93,6 +94,7 @@ interface TransactionRepository {
         amount: LocalFiat,
         fundingId: List<Byte>,
         verifiedState: VerifiedState,
+        mayFund: () -> Boolean = { true },
     ): Result<Unit>
 
     suspend fun withdrawUsdf(
@@ -104,6 +106,7 @@ interface TransactionRepository {
         verifiedState: VerifiedState,
         swapId: SwapId? = null,
         source: SwapFundingSource.SubmitIntent? = null,
+        mayFund: () -> Boolean = { true },
     ): Result<SwapId>
 
     suspend fun sweepUsdc(

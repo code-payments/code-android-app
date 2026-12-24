@@ -98,6 +98,7 @@ internal class InternalTransactionRepository @Inject constructor(
         swapId: SwapId?,
         source: SwapFundingSource,
         verifiedState: VerifiedState,
+        mayFund: () -> Boolean,
     ): Result<SwapId> = service.sell(
         scope = scope,
         amount = amount,
@@ -105,7 +106,8 @@ internal class InternalTransactionRepository @Inject constructor(
         owner = owner,
         swapId = swapId,
         source = source,
-        verifiedState = verifiedState
+        verifiedState = verifiedState,
+        mayFund = mayFund,
     ).onFailure { ErrorUtils.handleError(it) }
 
     override suspend fun crossCurrencySwap(
@@ -141,6 +143,7 @@ internal class InternalTransactionRepository @Inject constructor(
         amount: LocalFiat,
         fundingId: List<Byte>,
         verifiedState: VerifiedState,
+        mayFund: () -> Boolean,
     ): Result<Unit> = service.fundSwap(
         scope = scope,
         owner = owner,
@@ -148,6 +151,7 @@ internal class InternalTransactionRepository @Inject constructor(
         amount = amount,
         fundingId = fundingId,
         verifiedState = verifiedState,
+        mayFund = mayFund,
     ).onFailure { ErrorUtils.handleError(it) }
 
     override suspend fun withdrawUsdf(
@@ -159,6 +163,7 @@ internal class InternalTransactionRepository @Inject constructor(
         verifiedState: VerifiedState,
         swapId: SwapId?,
         source: SwapFundingSource.SubmitIntent?,
+        mayFund: () -> Boolean,
     ): Result<SwapId> = service.withdrawUsdf(
         scope = scope,
         amount = amount,
@@ -168,6 +173,7 @@ internal class InternalTransactionRepository @Inject constructor(
         verifiedState = verifiedState,
         swapId = swapId,
         source = source,
+        mayFund = mayFund,
     ).onFailure { ErrorUtils.handleError(it) }
 
     override suspend fun sweepUsdc(

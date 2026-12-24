@@ -3,6 +3,7 @@ package com.getcode.opencode.controllers
 import com.getcode.opencode.exchange.VerifiedFiat
 import com.getcode.opencode.internal.solana.model.SwapId
 import com.getcode.opencode.model.accounts.AccountCluster
+import com.getcode.opencode.model.core.errors.SubmitIntentError
 import com.getcode.opencode.model.financial.Fiat
 import com.getcode.opencode.model.financial.Limits
 import com.getcode.opencode.model.financial.LocalFiat
@@ -43,6 +44,10 @@ interface TransactionOperations {
      * start the swap under ids the caller kept; left out, each call mints its own. The server makes
      * no promise to dedupe a second start, so a swap it already has in CREATED is funded with
      * [fundSwap] instead of started again.
+     *
+     * The swap is started first and funded once the server has it. [mayFund] is asked before each
+     * step of the funding, on any thread. When it says no the swap stays in CREATED, unfunded, and
+     * this fails with [SubmitIntentError.Withheld].
      */
     suspend fun sell(
         owner: AccountCluster,
@@ -50,6 +55,7 @@ interface TransactionOperations {
         of: Token,
         swapId: SwapId? = null,
         source: SwapFundingSource = SwapFundingSource.SubmitIntent(),
+        mayFund: () -> Boolean = { true },
     ): Result<SwapId>
 
     /**
@@ -72,13 +78,14 @@ interface TransactionOperations {
     /**
      * Funds a swap the server already has in CREATED (started, funding never landed) under the
      * funding intent id the server recorded for it, [fundingId]. [amount] prices the swap's
-     * recorded amount plus fee, in [from].
+     * recorded amount plus fee, in [from]. [mayFund] stops it as it does in [sell].
      */
     suspend fun fundSwap(
         owner: AccountCluster,
         from: Token,
         amount: VerifiedFiat,
         fundingId: List<Byte>,
+        mayFund: () -> Boolean = { true },
     ): Result<Unit>
 
     suspend fun pollSwapForState(
@@ -107,7 +114,7 @@ interface TransactionOperations {
     /**
      * Withdraws [amount] of Dollars as USDC to [destinationOwner], less [fee]. Pass [swapId] and
      * [source] to start the swap under ids the caller kept, as [sell] takes them; left out, each
-     * call mints its own.
+     * call mints its own. [mayFund] stops its funding as it does in [sell].
      */
     suspend fun withdrawUsdf(
         amount: VerifiedFiat,
@@ -117,6 +124,7 @@ interface TransactionOperations {
         fee: LocalFiat,
         swapId: SwapId? = null,
         source: SwapFundingSource.SubmitIntent? = null,
+        mayFund: () -> Boolean = { true },
     ): Result<SwapId>
 
     suspend fun checkWithdrawalAvailability(

@@ -416,6 +416,12 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
 
     override fun activeAccount(): String? = userManager.accountCluster?.withdrawalAccount
 
+    /**
+     * Whether the session this owner came from is still the one signed in. [UserManager] makes a new cluster for
+     * every sign-in, so signing the same account back in is another session.
+     */
+    private fun AccountCluster.isSignedIn(): Boolean = userManager.accountCluster === this
+
     override suspend fun rate(currency: CurrencyCode): Rate? = bounded("reading the rate") {
         Result.success(verifiedFiatCalculator.resolveVerifiedState(currency, Mint.usdf))
     }.getOrNull()
@@ -514,6 +520,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             of = signing.token,
             swapId = swapId,
             source = SwapFundingSource.SubmitIntent(fundingIntentId),
+            mayFund = { owner.isSignedIn() },
         )
     }.map { }
 
@@ -553,6 +560,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
             fee = checkNotNull(signing.fee),
             swapId = swapId,
             source = SwapFundingSource.SubmitIntent(fundingIntentId),
+            mayFund = { owner.isSignedIn() },
         )
     }.map { }
 
@@ -570,7 +578,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
         fundingIntentId: List<Byte>,
         willSign: suspend (PricedSell) -> Boolean,
     ): Result<Unit> = dispatched("funding a recorded swap", owner, ready = { debit.ready() }, willSign) { signing ->
-        transactions.fundSwap(owner, signing.token, signing.amount, fundingIntentId)
+        transactions.fundSwap(owner, signing.token, signing.amount, fundingIntentId, mayFund = { owner.isSignedIn() })
     }.recoverCatching { error ->
         if ((error as? SubmitIntentError.StaleState)?.isIntentAlreadyExists != true) throw error
     }.map { }
@@ -623,7 +631,7 @@ internal class OpenCodeWithdrawalTransport @Inject constructor(
     /** Why [signing] can't go out for [owner] now, or null when it can. Doesn't suspend. */
     private suspend fun stopped(what: String, owner: AccountCluster, signing: Result<Signing>): WithdrawalTransportError? {
         // Ahead of the guard's own failure, which a switch can cause: the fee asked for was another account's.
-        if (activeAccount() != owner.withdrawalAccount) return WithdrawalTransportError.AccountChanged()
+        if (!owner.isSignedIn()) return WithdrawalTransportError.AccountChanged()
         val checked = signing.getOrElse { return WithdrawalTransportError.NotDispatched(it) }
         if (!currentCoroutineContext().isActive) {
             return WithdrawalTransportError.NotDispatched(CancellationException("$what was cancelled"))
