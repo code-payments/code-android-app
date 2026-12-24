@@ -170,18 +170,10 @@ fun MoneyActivityRow(
 
     // A withdrawal's own settlement speaks for the row: the server's text for it was written when
     // the debit landed, before the swap behind it had settled or failed.
-    val settlement = item.settlement
     // The server's own text ("Withdrew") names the debit, not the withdrawal: the row reads
     // "Withdrawal" over where it went, or "Processing" while it is on its way.
-    val title = when (settlement) {
-        null -> groupName ?: item.title
-        WithdrawalSettlement.Failed -> stringResource(TxRes.string.title_activity_withdrawalFailed)
-        else -> stringResource(TxRes.string.title_activity_withdrawal)
-    }
-    // Only a settled-or-unreadable entry that leaves as USDC names its destination; a failed
-    // one, or one that left as another currency, shows the day alone.
-    val namesDestination = item.leavesAsUsdc &&
-        (settlement == WithdrawalSettlement.Completed || settlement == WithdrawalSettlement.Unknown)
+    val title = withdrawalTitle(item) ?: groupName ?: item.title
+    val namesDestination = item.namesWithdrawalDestination
     // "Just now" for the first minute after it was sent, then once, when that minute ends, the day.
     val justNowEnd = item.timestamp + JustNowDuration
     var justNowOver by remember(justNowEnd) { mutableStateOf(false) }
@@ -192,12 +184,11 @@ fun MoneyActivityRow(
             justNowOver = true
         }
     }
+    val withdrawalLead = withdrawalSubtitleLead(item)
     val subtitle = when {
-        settlement == WithdrawalSettlement.Pending ->
-            moneyActivitySubtitle(stringResource(TxRes.string.label_activity_processing), day)
-        namesDestination ->
+        withdrawalLead != null ->
             moneyActivitySubtitle(
-                stringResource(TxRes.string.label_activity_withdrawalDestination),
+                withdrawalLead,
                 if (justNow) stringResource(TxRes.string.label_activity_justNow) else day,
             )
         else -> moneyActivitySubtitle(
@@ -215,6 +206,38 @@ fun MoneyActivityRow(
         avatar = { MoneyActivityAvatar(item = item, groupName = groupName) },
         amount = { ActivityRowAmount(item) },
     )
+}
+
+/**
+ * Whether a withdrawal's row names where the money went: only a settled-or-unreadable entry that
+ * leaves as USDC does. A failed one, a pending one, or one that left as another currency does not.
+ */
+internal val TransactionListItem.namesWithdrawalDestination: Boolean
+    get() = leavesAsUsdc &&
+        (settlement == WithdrawalSettlement.Completed || settlement == WithdrawalSettlement.Unknown)
+
+/**
+ * A withdrawal's title, read from its swap's end; null for any other entry, which keeps its own.
+ * The server's text ("Withdrew") names the debit, written before the swap had settled or failed,
+ * so every surface that lists a withdrawal uses this rather than [TransactionListItem.title].
+ */
+@Composable
+internal fun withdrawalTitle(item: TransactionListItem): String? = when (item.settlement) {
+    null -> null
+    WithdrawalSettlement.Failed -> stringResource(TxRes.string.title_activity_withdrawalFailed)
+    else -> stringResource(TxRes.string.title_activity_withdrawal)
+}
+
+/**
+ * What a withdrawal's subtitle leads with, before the day: "Processing" while it is on its way,
+ * "USDC on Solana" once it landed; null for any other entry and for a failed one, which show the
+ * day alone.
+ */
+@Composable
+internal fun withdrawalSubtitleLead(item: TransactionListItem): String? = when {
+    item.settlement == WithdrawalSettlement.Pending -> stringResource(TxRes.string.label_activity_processing)
+    item.namesWithdrawalDestination -> stringResource(TxRes.string.label_activity_withdrawalDestination)
+    else -> null
 }
 
 /** How long after it was sent a withdrawal's row reads "Just now". */
