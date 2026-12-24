@@ -168,13 +168,22 @@ data class WithdrawalAttempt(
  * What a result that let go of final sales remembers, so a new review isn't planned over balances that haven't
  * caught up with them. A sale being final doesn't mean the account list or the vaults show its proceeds yet,
  * and a withdrawal that ends first has no attempt left to remind anyone. [dollarsBeforeUsdMicros] are the Dollars
- * each of those sales was made over, and [releasedAtMillis] is when the result was written. While the Dollars
- * still equal one of them, [WithdrawalAuthorizer.HOLD_MILLIS] at most after that, the proceeds are taken as not
- * there yet and a review that would sell again is outdated.
+ * each of those sales was made over, [soldTokens] are the tokens they sold and how much of each was held just
+ * before, and [releasedAtMillis] is when the result was written. While the Dollars still equal one of them, or a
+ * sold token still shows at least what it was held at, [WithdrawalAuthorizer.HOLD_MILLIS] at most after that, the
+ * proceeds are taken as not there yet and a review that would sell again is outdated. A record written before
+ * [soldTokens] were kept has none, and is held by the Dollars alone.
  */
 data class WithdrawalHeldSales(
     val releasedAtMillis: Long,
     val dollarsBeforeUsdMicros: List<Long>,
+    val soldTokens: List<WithdrawalHeldToken> = emptyList(),
+)
+
+/** A token a released sale sold, and the [heldQuarks] of it the account held just before that sale. */
+data class WithdrawalHeldToken(
+    val from: Mint,
+    val heldQuarks: Long,
 )
 
 /**

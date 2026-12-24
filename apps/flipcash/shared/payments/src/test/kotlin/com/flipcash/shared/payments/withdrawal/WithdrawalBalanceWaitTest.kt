@@ -123,9 +123,12 @@ class WithdrawalBalanceWaitTest {
     /** $1 in Dollars and $9 of moony: $5 sells $4 of moony. */
     private suspend fun reviewOneSell(): WithdrawalAuthorization {
         fake.serverDollars = 1_000_000
-        fake.hold(moony, 9_000_000)
+        heldMoonyBeforeSale = fake.hold(moony, 9_000_000)
         return review(5_000_000).also { assertEquals(1, it.sells.size) }
     }
+
+    /** The moony quarks the server held before [reviewOneSell]'s sale. */
+    private var heldMoonyBeforeSale = 0L
 
     /** $2 in Dollars, $3 of moony and $10 of bits: $8 needs two sales. */
     private suspend fun reviewTwoSells(): WithdrawalAuthorization {
@@ -676,6 +679,58 @@ class WithdrawalBalanceWaitTest {
         val authorization = authorize(8_000_000).getOrThrow()
 
         assertEquals(1, authorization.sells.size)
+    }
+
+    @Test
+    fun `a released sale keeps the token it sold and how much was held, to hold a review by`() = runTest {
+        endedAfterTheSaleWithDollarsMissing()
+
+        val held = assertNotNull(stored().results.single().heldSales)
+        assertEquals(listOf(1_000_000L), held.dollarsBeforeUsdMicros)
+        assertEquals(listOf(WithdrawalHeldToken(moony, heldMoonyBeforeSale)), held.soldTokens)
+    }
+
+    @Test
+    fun `Dollars that moved while a sold token still shows its balance do not end the hold`() = runTest {
+        endedAfterTheSaleWithDollarsMissing()
+        // A $2 deposit shows, but the sale's credit doesn't, and the list still shows all the moony held before it.
+        fake.shownDollars = 3_000_000
+        fake.serverTokens[moony] = heldMoonyBeforeSale
+
+        val held = authorize(5_000_000)
+
+        assertEquals(WithdrawalError.ReviewOutdated("funding").message, held.exceptionOrNull()?.message)
+        assertEquals(1, fake.sells.size)
+
+        // The hold survives the process.
+        recreateProcess()
+        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+    }
+
+    @Test
+    fun `Dollars that moved end the hold once the sold token shows less than it was held at`() = runTest {
+        endedAfterTheSaleWithDollarsMissing()
+        fake.shownDollars = 3_000_000
+        fake.serverTokens[moony] = heldMoonyBeforeSale
+        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+
+        // One quark short of what was held: the sale shows on the token, and the Dollars are not what it started from.
+        fake.serverTokens[moony] = heldMoonyBeforeSale - 1
+
+        assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
+    }
+
+    @Test
+    fun `the hold on a sold token that still shows its balance ends after a minute too`() = runTest {
+        endedAfterTheSaleWithDollarsMissing()
+        fake.shownDollars = 3_000_000
+        fake.serverTokens[moony] = heldMoonyBeforeSale
+
+        nowMillis += WithdrawalAuthorizer.HOLD_MILLIS - 1
+        assertIs<WithdrawalError.ReviewOutdated>(authorize(5_000_000).exceptionOrNull())
+
+        nowMillis += 1
+        assertEquals(1, authorize(5_000_000).getOrThrow().sells.size)
     }
 
     @Test

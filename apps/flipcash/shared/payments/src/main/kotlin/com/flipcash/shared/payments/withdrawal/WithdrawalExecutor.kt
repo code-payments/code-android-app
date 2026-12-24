@@ -1235,7 +1235,8 @@ class WithdrawalExecutor @Inject constructor(
 
     /**
      * A failure that lets go of final sales keeps the Dollars each was made over, so a review made soon after isn't
-     * planned over balances that haven't caught up with them ([WithdrawalHeldSales]). A sent withdrawal needs none:
+     * planned over balances that haven't caught up with them ([WithdrawalHeldSales]), and the tokens they sold with what
+     * was held of each before. A sent withdrawal needs none:
      * it spent what the sales brought in.
      */
     private fun WithdrawalAttempt.result(failure: WithdrawalFailure?, balanceAtOrBelowFee: Boolean = false) =
@@ -1247,7 +1248,13 @@ class WithdrawalExecutor @Inject constructor(
             balanceAtOrBelowFee = balanceAtOrBelowFee,
             heldSales = sells.filter { it.state != WithdrawalSellState.Dispatched }
                 .takeIf { failure != null && it.isNotEmpty() }
-                ?.let { released -> WithdrawalHeldSales(clock.nowMillis(), released.map { it.dollarsUsdMicros }) },
+                ?.let { released ->
+                    WithdrawalHeldSales(
+                        releasedAtMillis = clock.nowMillis(),
+                        dollarsBeforeUsdMicros = released.map { it.dollarsUsdMicros },
+                        soldTokens = released.map { WithdrawalHeldToken(it.from, it.heldQuarks) },
+                    )
+                },
         )
 
     private fun WithdrawalResult.outcome(cause: Throwable?, firstReport: Boolean): WithdrawalOutcome =

@@ -330,6 +330,74 @@ class DataStoreWithdrawalStoreTest {
         assertEquals(listOf(result.copy(heldSales = null)), WithdrawalCodec.results(older))
     }
 
+    @Test
+    fun `the tokens a result's sales sold are kept with it and read back`() {
+        val held = WithdrawalHeldSales(
+            releasedAtMillis = 1_700_000_000_000,
+            dollarsBeforeUsdMicros = listOf(1_000_000, 2_500_000),
+            soldTokens = listOf(WithdrawalHeldToken(moony, 24_903_966_599), WithdrawalHeldToken(bits, 35_289_000_000)),
+        )
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 2, heldSales = held,
+        )
+
+        assertEquals(listOf(result), WithdrawalCodec.results(WithdrawalCodec.encode(listOf(result))))
+    }
+
+    @Test
+    fun `a held row written before the sold tokens were kept still reads, with no tokens`() {
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 2,
+            heldSales = WithdrawalHeldSales(1_700_000_000_000, listOf(1_000_000, 2_500_000)),
+        )
+        val text = WithdrawalCodec.encode(listOf(result))
+        // The earlier row: the time, then only Dollars.
+        val older = text.lines().joinToString("\n") { if (it.startsWith("held=")) "held=1700000000000|1000000|2500000" else it }
+
+        assertEquals(listOf(result), WithdrawalCodec.results(older))
+        assertEquals(emptyList(), WithdrawalCodec.results(older).single().heldSales?.soldTokens)
+    }
+
+    @Test
+    fun `a result that released more than 32 sales still reads`() = runBlocking<Unit> {
+        val mints = List(40) { Mint(List(32) { _ -> (it + 1).toByte() }) }
+        val held = WithdrawalHeldSales(
+            releasedAtMillis = 1_700_000_000_000,
+            dollarsBeforeUsdMicros = List(40) { 1_000_000L + it },
+            soldTokens = mints.mapIndexed { i, mint -> WithdrawalHeldToken(mint, 5_000_000L + i) },
+        )
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 40, heldSales = held,
+        )
+
+        assertEquals(listOf(result), WithdrawalCodec.results(WithdrawalCodec.encode(listOf(result))))
+
+        assertTrue(store.finish(ACCOUNT, null, result))
+        assertEquals(held, read().result("review-1")?.heldSales)
+        assertIs<StoredWithdrawal.Available>(store.read(ACCOUNT))
+    }
+
+    @Test
+    fun `sales over the same Dollars or the same token are kept once`() {
+        val held = WithdrawalHeldSales(
+            releasedAtMillis = 1_700_000_000_000,
+            dollarsBeforeUsdMicros = List(40) { 1_000_000L },
+            soldTokens = List(40) { WithdrawalHeldToken(moony, 7_000_000) },
+        )
+        val result = WithdrawalResult(
+            attempt.authorization, 1, failure = WithdrawalFailure.BalanceChanged, completedSells = 40, heldSales = held,
+        )
+        val text = WithdrawalCodec.encode(listOf(result))
+
+        assertEquals(1, text.lines().count { it.startsWith("held=") })
+        val row = text.lines().single { it.startsWith("held=") }.substringAfter('=').split('|')
+        assertEquals(3, row.size)
+        assertEquals(
+            held.copy(dollarsBeforeUsdMicros = listOf(1_000_000L), soldTokens = listOf(WithdrawalHeldToken(moony, 7_000_000))),
+            WithdrawalCodec.results(text).single().heldSales,
+        )
+    }
+
     private companion object {
         const val ACCOUNT = "aa01"
         const val OTHER = "bb02"

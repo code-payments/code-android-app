@@ -87,7 +87,7 @@ class WithdrawalAuthorizer @Inject constructor(
             )
         }
         val dollars = plan.legs.filter { !it.conversion }.sumOf { checkNotNull(it.quarks).soldUsdMicros }
-        if (sells.isNotEmpty() && proceedsNotShownYet(owner, holdings.dollarsUsdMicros)) return outdated("funding")
+        if (sells.isNotEmpty() && proceedsNotShownYet(owner, holdings)) return outdated("funding")
         if (holdings.dollarsUsdMicros < dollars || sells.any { holdings.heldQuarks(it.from) < it.quarks }) {
             return outdated("funding")
         }
@@ -120,16 +120,20 @@ class WithdrawalAuthorizer @Inject constructor(
      * A withdrawal that ended while holding sales that were already final leaves no attempt to remember them, and
      * the balances can lag those sales: a token that is gone from the account list next to Dollars that still
      * show what they were before. Planned over that, the same token would be sold again. So while the Dollars
-     * still equal what one of those sales was made over, for at most [HOLD_MILLIS] after the result was kept,
-     * a review that would sell is outdated. It clears as soon as the Dollars move, and when the time is up
-     * whatever the balances show is taken as the account's.
+     * still equal what one of those sales was made over, or a token one of them sold still shows at least what
+     * was held before it, for at most [HOLD_MILLIS] after the result was kept, a review that would sell is
+     * outdated. A Dollars change from elsewhere (a deposit, a tip, another withdrawal) doesn't end it while a sold
+     * token still shows its old balance: it clears when the Dollars have moved and every sold token shows less than
+     * it was held at, and when the time is up whatever the balances show is taken as the account's.
      */
-    private suspend fun proceedsNotShownYet(owner: AccountCluster, dollarsUsdMicros: Long): Boolean {
+    private suspend fun proceedsNotShownYet(owner: AccountCluster, holdings: WithdrawalHoldings): Boolean {
         val stored = store.read(owner.withdrawalAccount) as? StoredWithdrawal.Available ?: return false
         val now = clock.nowMillis()
         return stored.results.any { result ->
             val held = result.heldSales ?: return@any false
-            now - held.releasedAtMillis in 0 until HOLD_MILLIS && dollarsUsdMicros in held.dollarsBeforeUsdMicros
+            now - held.releasedAtMillis in 0 until HOLD_MILLIS &&
+                (holdings.dollarsUsdMicros in held.dollarsBeforeUsdMicros ||
+                    held.soldTokens.any { holdings.heldQuarks(it.from) >= it.heldQuarks })
         }
     }
 

@@ -227,7 +227,15 @@ internal object WithdrawalCodec {
                 result.balanceAtOrBelowFee, result.reported, result.seen,
             )
             authorization(result.authorization)
-            result.heldSales?.let { row("held", it.releasedAtMillis, *it.dollarsBeforeUsdMicros.toTypedArray()) }
+            // The time, the Dollars each sale was made over, then `mint:quarks` for each token sold. A row from before
+            // the tokens were kept has only Dollars after the time. Sales over the same figures are kept once.
+            result.heldSales?.let { held ->
+                row(
+                    "held", held.releasedAtMillis,
+                    *held.dollarsBeforeUsdMicros.distinct().toTypedArray(),
+                    *held.soldTokens.distinct().map { "${it.from.base58()}$TOKEN_SEPARATOR${it.heldQuarks}" }.toTypedArray(),
+                )
+            }
         }
     }
 
@@ -275,8 +283,16 @@ internal object WithdrawalCodec {
                         authorization = rows.authorization(),
                         // Absent on a result that kept no sale, and on one written before sales were remembered.
                         heldSales = if (rows.next == "held") {
-                            rows.take("held", 2..MAX_HELD).let { held ->
-                                WithdrawalHeldSales(held[0].toLong(), held.drop(1).map(String::toLong))
+                            // However many the result let go of: the encoder writes every one of them.
+                            rows.take("held", 2..Int.MAX_VALUE).let { held ->
+                                val (tokens, dollars) = held.drop(1).partition { TOKEN_SEPARATOR in it }
+                                WithdrawalHeldSales(
+                                    releasedAtMillis = held[0].toLong(),
+                                    dollarsBeforeUsdMicros = dollars.map(String::toLong),
+                                    soldTokens = tokens.map {
+                                        WithdrawalHeldToken(Mint(it.substringBefore(TOKEN_SEPARATOR)), it.substringAfter(TOKEN_SEPARATOR).toLong())
+                                    },
+                                )
                             }
                         } else {
                             null
@@ -365,6 +381,6 @@ internal object WithdrawalCodec {
     }
 
     private const val SENT = "Sent"
-    private const val MAX_HELD = 33
+    private const val TOKEN_SEPARATOR = ':'
     private const val NOT_KEPT = "none"
 }
