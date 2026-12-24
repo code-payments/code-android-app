@@ -247,4 +247,65 @@ class NotificationToEntityMapperTest {
         assertEquals(MessageSwapState.FAILED, read.swapState)
         assertEquals(MessageSwapState.FAILED, read.effectiveSwapState)
     }
+
+    // --- Q49: whether the fee was carried, and an absent payout, survive the stored copy. ---
+
+    private fun settledWithdrawal(toAmount: LocalFiat?, fee: Fiat = Fiat(0.5, CurrencyCode.USD)) = SwappedCryptoMetadata(
+        from = LocalFiat(usdf = Fiat(20.0, CurrencyCode.USD), nativeAmount = Fiat(20.0, CurrencyCode.USD)),
+        toMint = PublicKey(ByteArray(32) { it.toByte() }.toList()),
+        toAmount = toAmount,
+        fee = fee,
+        swapState = SwapState.SUCCEEDED,
+    )
+
+    private fun stored(metadata: NotificationMetadata) = mapper.map(notification(metadata)).metadata!!
+
+    @Test
+    fun `an uncarried fee reads back uncarried, with the rest of the swap intact`() {
+        val read = roundTrip(
+            NotificationMetadata.WithdrewCrypto(settledWithdrawal(toAmount = null), feeCarried = false)
+        ) as MessageMetadata.WithdrewCrypto
+
+        assertEquals(false, read.feeCarried)
+        assertNull(read.swapMetadata?.toAmount)
+        assertEquals(MessageSwapState.SUCCEEDED, read.swapMetadata?.swapState)
+        assertEquals(PublicKey(ByteArray(32) { it.toByte() }.toList()), read.swapMetadata?.toMint)
+    }
+
+    @Test
+    fun `an explicit zero fee reads back carried and zero`() {
+        val read = roundTrip(
+            NotificationMetadata.WithdrewCrypto(
+                settledWithdrawal(toAmount = null, fee = Fiat(0.0, CurrencyCode.USD)),
+                feeCarried = true,
+            )
+        ) as MessageMetadata.WithdrewCrypto
+
+        assertEquals(true, read.feeCarried)
+        assertEquals(0L, read.swapMetadata?.fee?.quarks)
+    }
+
+    @Test
+    fun `a stored withdrawal from before the fee evidence reads as carried`() {
+        val legacyShape = Regex(",?\"feeCarried\":(true|false)")
+            .replace(stored(NotificationMetadata.WithdrewCrypto(settledWithdrawal(toAmount = null), feeCarried = false)), "")
+
+        val read = MessageMetadata.from(legacyShape) as MessageMetadata.WithdrewCrypto
+
+        assertEquals(true, read.feeCarried)
+        assertEquals(MessageSwapState.SUCCEEDED, read.swapMetadata?.swapState)
+    }
+
+    @Test
+    fun `an executed amount reads back, and an absent one stays absent`() {
+        val paid = LocalFiat(usdf = Fiat(19.5, CurrencyCode.USD), nativeAmount = Fiat(19.5, CurrencyCode.USD))
+
+        val withPayout = roundTrip(NotificationMetadata.WithdrewCrypto(settledWithdrawal(toAmount = paid)))
+            as MessageMetadata.WithdrewCrypto
+        val without = roundTrip(NotificationMetadata.WithdrewCrypto(settledWithdrawal(toAmount = null)))
+            as MessageMetadata.WithdrewCrypto
+
+        assertEquals(19_500_000L, withPayout.swapMetadata?.toAmount?.underlyingTokenAmount?.quarks)
+        assertNull(without.swapMetadata?.toAmount)
+    }
 }

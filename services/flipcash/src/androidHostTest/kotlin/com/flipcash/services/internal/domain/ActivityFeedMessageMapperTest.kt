@@ -18,6 +18,7 @@ import com.flipcash.services.models.NotificationMetadata
 import com.flipcash.services.models.NotificationState
 import com.flipcash.services.models.SwapState
 import com.getcode.solana.keys.Mint
+import com.getcode.solana.keys.PublicKey
 import com.getcode.solana.keys.base58
 import com.google.protobuf.ByteString
 import com.google.protobuf.Timestamp
@@ -507,6 +508,8 @@ class ActivityFeedMessageMapperTest {
     private fun withdrawalWithSource(
         explicitPayment: Boolean = false,
         feeNative: Double = 0.1,
+        feeSet: Boolean = true,
+        state: Model.SwapState = Model.SwapState.SWAP_STATE_PENDING,
         executedTo: (com.codeinc.flipcash.gen.common.v1.CryptoPaymentAmountKt.Dsl.() -> Unit)? = null,
         source: (com.codeinc.flipcash.gen.common.v1.CryptoPaymentAmountKt.Dsl.() -> Unit)? = {
             currency = "EUR"
@@ -514,7 +517,9 @@ class ActivityFeedMessageMapperTest {
             quarks = 5_000_000L
             mint = publicKey { value = ByteString.copyFrom(withdrawalSourceMint) }
         },
-    ) = mapper.map(
+    // Through the wire, so what the mapper sees is what a server sends: a field never set is absent,
+    // not a default that happens to read as zero.
+    ) = mapper.map(Model.Notification.parseFrom(
         baseNotification {
             if (explicitPayment) {
                 paymentAmount = cryptoPaymentAmount {
@@ -534,15 +539,17 @@ class ActivityFeedMessageMapperTest {
                     } else {
                         toMint = publicKey { value = ByteString.copyFrom(ByteArray(32) { 9 }) }
                     }
-                    fee = fiatPaymentAmount {
-                        currency = "USD"
-                        nativeAmount = feeNative
+                    if (feeSet) {
+                        fee = fiatPaymentAmount {
+                            currency = "USD"
+                            nativeAmount = feeNative
+                        }
                     }
-                    swapState = Model.SwapState.SWAP_STATE_PENDING
+                    swapState = state
                 }
             }
-        },
-    )
+        }.toByteArray(),
+    ))
 
     @Test
     fun `a withdrawal with no payment amount reports its swap source as the amount`() {
@@ -695,24 +702,121 @@ class ActivityFeedMessageMapperTest {
         }
     }
 
+    // --- Q49: Fee and Amount sent are carried only when the feed entry carries the value. ---
+
+    private val executedMint = PublicKey(List<Byte>(32) { 9 })
+
+    private fun readableExecuted(): com.codeinc.flipcash.gen.common.v1.CryptoPaymentAmountKt.Dsl.() -> Unit = {
+        currency = "USD"
+        nativeAmount = 4.9
+        quarks = 4_900_000L
+    }
+
+    private fun unreadableExecuted(native: Double): com.codeinc.flipcash.gen.common.v1.CryptoPaymentAmountKt.Dsl.() -> Unit = {
+        currency = "USD"
+        nativeAmount = native
+        quarks = 4_900_000L
+    }
+
+    private fun NotificationMetadata.withdrawal() = assertIs<NotificationMetadata.WithdrewCrypto>(this)
+
     @Test
-    fun `an unreadable fee or executed amount on a withdrawal swap reads as zero, not as a huge number`() {
+    fun `an unset fee is not carried, and the rest of the swap still reads`() {
+        val result = withdrawalWithSource(feeSet = false, state = Model.SwapState.SWAP_STATE_SUCCEEDED, executedTo = readableExecuted())
+
+        val meta = result.metadata!!.withdrawal()
+        val swap = assertNotNull(meta.swapMetadata)
+        assertEquals(false, meta.feeCarried)
+        assertEquals(SwapState.SUCCEEDED, swap.swapState)
+        assertEquals(4_900_000L, assertNotNull(swap.toAmount).underlyingTokenAmount.quarks)
+        assertEquals(executedMint.base58(), swap.toMint.base58())
+        assertEquals(5_000_000L, swap.from.underlyingTokenAmount.quarks)
+    }
+
+    @Test
+    fun `an explicit zero fee is carried as a zero fee`() {
+        val result = withdrawalWithSource(feeNative = 0.0, state = Model.SwapState.SWAP_STATE_SUCCEEDED, executedTo = readableExecuted())
+
+        val meta = result.metadata!!.withdrawal()
+        assertEquals(true, meta.feeCarried)
+        assertEquals(0L, assertNotNull(meta.swapMetadata).fee.quarks)
+    }
+
+    @Test
+    fun `a readable fee is carried with its amount`() {
+        val meta = withdrawalWithSource(feeNative = 0.25).metadata!!.withdrawal()
+
+        assertEquals(true, meta.feeCarried)
+        assertEquals(0.25, assertNotNull(meta.swapMetadata).fee.decimalValue, 0.001)
+    }
+
+    @Test
+    fun `an unreadable fee is not carried and never becomes a huge number, beside a readable executed amount`() {
         for ((name, native) in unreadableNativeAmounts) {
             val result = withdrawalWithSource(
                 feeNative = native,
-                executedTo = {
-                    currency = "USD"
-                    nativeAmount = native
-                    quarks = 4_900_000L
-                },
+                state = Model.SwapState.SWAP_STATE_SUCCEEDED,
+                executedTo = readableExecuted(),
             )
 
-            val swap = assertIs<NotificationMetadata.WithdrewCrypto>(result.metadata).swapMetadata
-            assertNotNull(swap)
-            assertEquals(0L, swap.fee.quarks, "$name: fee")
-            val to = assertNotNull(swap.toAmount, "$name: executed amount")
-            assertEquals(0L, to.underlyingTokenAmount.quarks, "$name: executed amount quarks")
+            val meta = result.metadata!!.withdrawal()
+            val swap = assertNotNull(meta.swapMetadata, "$name: swap metadata stays")
+            assertEquals(false, meta.feeCarried, "$name: fee carried")
+            assertEquals(0L, swap.fee.quarks, "$name: placeholder fee")
+            assertEquals(4_900_000L, assertNotNull(swap.toAmount, "$name: valid executed amount survives").underlyingTokenAmount.quarks)
+            assertEquals(5_000_000L, swap.from.underlyingTokenAmount.quarks, "$name: source survives")
+            assertEquals(SwapState.SUCCEEDED, swap.swapState, "$name: state")
         }
+    }
+
+    @Test
+    fun `an unreadable executed amount is no executed amount, and keeps the destination mint and state`() {
+        for ((name, native) in unreadableNativeAmounts) {
+            val result = withdrawalWithSource(
+                feeNative = 0.1,
+                state = Model.SwapState.SWAP_STATE_SUCCEEDED,
+                executedTo = unreadableExecuted(native),
+            )
+
+            val meta = result.metadata!!.withdrawal()
+            val swap = assertNotNull(meta.swapMetadata, "$name: swap metadata stays")
+            assertNull(swap.toAmount, "$name: no fabricated zero payout")
+            assertEquals(executedMint.base58(), swap.toMint.base58(), "$name: destination mint")
+            assertEquals(SwapState.SUCCEEDED, swap.swapState, "$name: state")
+            assertEquals(true, meta.feeCarried, "$name: valid fee survives")
+            assertEquals(0.1, swap.fee.decimalValue, 0.001, "$name: valid fee amount")
+            assertEquals(5_000_000L, swap.from.underlyingTokenAmount.quarks, "$name: source survives")
+        }
+    }
+
+    @Test
+    fun `an unreadable fee and an unreadable executed amount are each refused on their own`() {
+        for ((name, native) in unreadableNativeAmounts) {
+            val result = withdrawalWithSource(
+                feeNative = native,
+                state = Model.SwapState.SWAP_STATE_SUCCEEDED,
+                executedTo = unreadableExecuted(native),
+            )
+
+            val meta = result.metadata!!.withdrawal()
+            val swap = assertNotNull(meta.swapMetadata, "$name: swap metadata stays")
+            assertEquals(false, meta.feeCarried, "$name: fee carried")
+            assertNull(swap.toAmount, "$name: executed amount")
+            assertEquals(executedMint.base58(), swap.toMint.base58(), "$name: destination mint")
+            assertEquals(SwapState.SUCCEEDED, swap.swapState, "$name: state")
+        }
+    }
+
+    @Test
+    fun `a readable executed amount is carried, including an explicit zero`() {
+        val readable = withdrawalWithSource(state = Model.SwapState.SWAP_STATE_SUCCEEDED, executedTo = readableExecuted())
+        val zero = withdrawalWithSource(
+            state = Model.SwapState.SWAP_STATE_SUCCEEDED,
+            executedTo = { currency = "USD"; nativeAmount = 0.0; quarks = 0L },
+        )
+
+        assertEquals(4_900_000L, assertNotNull(readable.metadata!!.withdrawal().swapMetadata?.toAmount).underlyingTokenAmount.quarks)
+        assertEquals(0L, assertNotNull(zero.metadata!!.withdrawal().swapMetadata?.toAmount).underlyingTokenAmount.quarks)
     }
 
     @Test
@@ -739,6 +843,32 @@ class ActivityFeedMessageMapperTest {
         val meta = assertIs<NotificationMetadata.SwappedCrypto>(result.metadata)
         assertEquals(5_000_000L, meta.swap.from.underlyingTokenAmount.quarks)
         assertEquals(5_000_000L, assertNotNull(result.amount).underlyingTokenAmount.quarks)
+    }
+
+    @Test
+    fun `an ordinary executed swap keeps its executed amount, as it did`() {
+        val result = mapper.map(
+            baseNotification {
+                swappedCrypto = swappedCryptoNotificationMetadata {
+                    from = cryptoPaymentAmount {
+                        currency = "USD"
+                        nativeAmount = 5.0
+                        quarks = 5_000_000L
+                    }
+                    toAmount = cryptoPaymentAmount {
+                        mint = publicKey { value = ByteString.copyFrom(ByteArray(32) { 9 }) }
+                        currency = "USD"
+                        nativeAmount = Double.NaN
+                        quarks = 4_900_000L
+                    }
+                    swapState = Model.SwapState.SWAP_STATE_SUCCEEDED
+                }
+            },
+        )
+
+        val swap = assertIs<NotificationMetadata.SwappedCrypto>(result.metadata).swap
+        assertNotNull(swap.toAmount)
+        assertEquals(0L, swap.fee.quarks)
     }
 
     @Test

@@ -75,14 +75,7 @@ internal class ActivityFeedMessageMapper @Inject constructor(
                         returnedPayment = if (meta.hasReturnedPayment()) meta.returnedPayment.toDomain() else null,
                     )
                 }
-                Model.Notification.AdditionalMetadataCase.WITHDREW_CRYPTO -> NotificationMetadata.WithdrewCrypto(
-                    swapMetadata = from.withdrewCrypto.swapMetadataOrNull?.refusingUnreadableAmounts()?.toDomain(),
-                    // Wire value 0 is "not set", which says nothing; any other value, including one
-                    // this client does not recognise, is evidence of a state.
-                    swapState = from.withdrewCrypto.swapStateValue
-                        .takeIf { it != 0 }
-                        ?.let { from.withdrewCrypto.swapState.toDomain() },
-                )
+                Model.Notification.AdditionalMetadataCase.WITHDREW_CRYPTO -> from.withdrewCrypto.toDomain()
                 Model.Notification.AdditionalMetadataCase.INDIRECTLY_SENT_CRYPTO -> NotificationMetadata.IndirectlySentCrypto(
                     creator = from.indirectlySentCrypto.vault.value.toByteArray().toPublicKey(),
                     canCancel = from.indirectlySentCrypto.canInitiateCancelAction
@@ -141,20 +134,40 @@ private fun Double.isReadableNative(): Boolean = isFinite() && this >= 0.0
 private fun Common.CryptoPaymentAmount.hasReadableNativeAmount(): Boolean = nativeAmount.isReadableNative()
 
 /**
- * The swap behind a withdrawal, with every amount whose native value cannot be read replaced by an
- * empty one before anything is converted: the source and the executed amount by a zero-quark amount
- * (the same shape an empty source already takes), the fee by zero. The destination mint, the state
- * and every readable amount are untouched. Ordinary swap notifications do not pass through here.
+ * A withdrawal and the swap behind it. Fee and Amount sent show only when the entry carries the
+ * value (Q49), so what the proto actually carried is read here, before any unreadable amount is
+ * replaced by a placeholder that would look like a real zero:
+ *
+ * - the fee is carried when it is set and readable; an explicit zero is carried;
+ * - an executed amount that cannot be read is no executed amount, so the row keeps the destination
+ *   mint and state but has no payout.
+ */
+private fun Model.WithdrewCryptoNotificationMetadata.toDomain(): NotificationMetadata.WithdrewCrypto {
+    val swap = swapMetadataOrNull
+    return NotificationMetadata.WithdrewCrypto(
+        swapMetadata = swap?.refusingUnreadableAmounts()?.toDomain(refuseUnreadableExecuted = true),
+        // Wire value 0 is "not set", which says nothing; any other value, including one
+        // this client does not recognise, is evidence of a state.
+        swapState = swapStateValue
+            .takeIf { it != 0 }
+            ?.let { swapState.toDomain() },
+        feeCarried = swap == null || (swap.hasFee() && swap.fee.nativeAmount.isReadableNative()),
+    )
+}
+
+/**
+ * The swap behind a withdrawal, with every unreadable source or fee amount replaced by an empty one
+ * before anything is converted: the source by a zero-quark amount (the same shape an empty source
+ * already takes), the fee by zero. The destination mint, the state and every readable amount are
+ * untouched. An unreadable executed amount is left for [toDomain] to drop. Ordinary swap
+ * notifications do not pass through here.
  */
 private fun Model.SwappedCryptoNotificationMetadata.refusingUnreadableAmounts(): Model.SwappedCryptoNotificationMetadata {
     val sourceUnreadable = hasFrom() && !from.hasReadableNativeAmount()
-    val executedUnreadable =
-        toCase == Model.SwappedCryptoNotificationMetadata.ToCase.TO_AMOUNT && !toAmount.hasReadableNativeAmount()
     val feeUnreadable = hasFee() && !fee.nativeAmount.isReadableNative()
-    if (!sourceUnreadable && !executedUnreadable && !feeUnreadable) return this
+    if (!sourceUnreadable && !feeUnreadable) return this
     return toBuilder().apply {
         if (sourceUnreadable) from = from.emptied()
-        if (executedUnreadable) toAmount = toAmount.emptied()
         if (feeUnreadable) fee = fee.toBuilder().setNativeAmount(0.0).build()
     }.build()
 }
@@ -213,7 +226,9 @@ private fun Common.FiatPaymentAmount.toFiat(): Fiat {
  * the received amount ([SwappedCryptoMetadata.toAmount]) is only present once the swap has executed
  * (proto `to_amount`), otherwise only the mint (`to_mint`) is carried.
  */
-private fun Model.SwappedCryptoNotificationMetadata.toDomain(): SwappedCryptoMetadata {
+private fun Model.SwappedCryptoNotificationMetadata.toDomain(
+    refuseUnreadableExecuted: Boolean = false,
+): SwappedCryptoMetadata {
     val executed = toCase == Model.SwappedCryptoNotificationMetadata.ToCase.TO_AMOUNT
     return SwappedCryptoMetadata(
         from = localFiatOf(from),
@@ -222,7 +237,11 @@ private fun Model.SwappedCryptoNotificationMetadata.toDomain(): SwappedCryptoMet
         } else {
             toMint.value.toByteArray().toPublicKey()
         },
-        toAmount = if (executed) localFiatOf(toAmount) else null,
+        toAmount = when {
+            !executed -> null
+            refuseUnreadableExecuted && !toAmount.hasReadableNativeAmount() -> null
+            else -> localFiatOf(toAmount)
+        },
         fee = fee.toFiat(),
         swapState = swapState.toDomain(),
     )

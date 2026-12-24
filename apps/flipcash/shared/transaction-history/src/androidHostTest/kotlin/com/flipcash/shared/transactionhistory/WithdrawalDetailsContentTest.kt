@@ -58,11 +58,15 @@ class WithdrawalDetailsContentTest {
     private fun fiat(v: Double) =
         LocalFiat(usdf = Fiat(v, CurrencyCode.USD), nativeAmount = Fiat(v, CurrencyCode.USD))
 
-    private fun swap(state: SwapState, to: LocalFiat? = null) = SwappedCryptoMetadata(
+    private fun swap(
+        state: SwapState,
+        to: LocalFiat? = null,
+        fee: Fiat = Fiat(0.5, CurrencyCode.USD),
+    ) = SwappedCryptoMetadata(
         from = fiat(20.0),
         toMint = Mint.usdc,
         toAmount = to,
-        fee = Fiat(0.5, CurrencyCode.USD),
+        fee = fee,
         swapState = state,
     )
 
@@ -264,4 +268,50 @@ class WithdrawalDetailsContentTest {
     @Test
     fun `a swap the server marked NONE under a completed entry shows the amount sent it carried`() =
         assertAmountSentIn(details(MessageMetadata.WithdrewCrypto(swap(SwapState.NONE, to = payout))))
+
+    // --- Fee and Amount sent show only when the entry carries the value (Q49) ---
+
+    @Test
+    fun `an uncarried fee shows no Fee row beside a confirmed payout`() {
+        show(
+            details(
+                MessageMetadata.WithdrewCrypto(
+                    swap(SwapState.SUCCEEDED, to = payout, fee = Fiat(0.0, CurrencyCode.USD)),
+                    feeCarried = false,
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithText("Fee").assertDoesNotExist()
+        composeRule.onNodeWithText("Amount sent").assertExists()
+        composeRule.onNodeWithText("Withdrawal amount").assertExists()
+        composeRule.onNodeWithText("Completed").assertExists()
+    }
+
+    @Test
+    fun `an explicit zero fee shows a Fee row reading zero`() {
+        show(
+            details(
+                MessageMetadata.WithdrewCrypto(
+                    swap(SwapState.SUCCEEDED, to = payout, fee = Fiat(0.0, CurrencyCode.USD)),
+                    feeCarried = true,
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithText("Fee").assertExists()
+        composeRule.onNodeWithText("\$0.00").assertExists()
+    }
+
+    @Test
+    fun `a confirmed swap with no executed amount shows no Amount sent and no zero row`() {
+        val shown = details(MessageMetadata.WithdrewCrypto(swap(SwapState.SUCCEEDED, to = null)))
+
+        assertNull(shown.received)
+        show(shown)
+        composeRule.onNodeWithText("Amount sent").assertDoesNotExist()
+        composeRule.onNodeWithText("Completed").assertExists()
+        composeRule.onNodeWithText("Withdrawal amount").assertExists()
+        composeRule.onNodeWithText("Fee").assertExists()
+    }
 }

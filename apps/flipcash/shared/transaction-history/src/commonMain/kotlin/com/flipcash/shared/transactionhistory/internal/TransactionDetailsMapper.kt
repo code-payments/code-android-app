@@ -108,7 +108,7 @@ internal class TransactionDetailsMapper @Inject constructor(
             // A withdrawal's swap is not a convert, so its fee and destination amount come off the
             // withdrawal's own swap evidence. `received` is the "Amount sent" row: only once the
             // swap has confirmed, never beside a pending, failed or unreadable one.
-            fee = convert?.fee ?: withdrawal?.swapMetadata?.fee,
+            fee = convert?.fee ?: withdrawal?.takeIf { it.feeCarried }?.swapMetadata?.fee,
             // A pending swap has no destination amount yet, which is exactly when the row is left
             // out rather than shown as zero.
             received = convert?.toAmount?.nativeAmount

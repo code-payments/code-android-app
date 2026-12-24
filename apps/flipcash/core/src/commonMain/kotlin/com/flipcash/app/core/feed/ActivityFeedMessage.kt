@@ -155,11 +155,16 @@ sealed interface MessageMetadata {
      * notification whose [swapMetadata] is missing or reads [SwapState.UNKNOWN]. Null when the
      * server sent no such state, and defaulted so a row persisted before this field existed still
      * decodes. Read it through [effectiveSwapState], never directly.
+     * @param feeCarried Whether the server sent a readable fee for the swap. False when the fee was
+     * unset or unreadable, so [SwappedCryptoMetadata.fee] is only a placeholder; an explicit zero
+     * fee is carried. Defaulted so a row persisted before this field existed still decodes, as
+     * carried.
      */
     @Serializable
     data class WithdrewCrypto(
         val swapMetadata: SwappedCryptoMetadata? = null,
         val swapState: SwapState? = null,
+        val feeCarried: Boolean = true,
     ) : MessageMetadata {
         /**
          * What the entry knows about its swap: the swap metadata's own state when it is a known

@@ -75,7 +75,11 @@ class MetadataMapper @Inject constructor(): Mapper<NotificationMetadata?, Messag
             is NotificationMetadata.ReceivedCrypto -> MessageMetadata.ReceivedCrypto(from.phoneNumber, from.userId, from.boostedReaction, from.requestedPayment, from.returnedPayment)
             is NotificationMetadata.IndirectlySentCrypto -> MessageMetadata.IndirectlySentCrypto(from.creator, from.canCancel)
             NotificationMetadata.Unknown -> MessageMetadata.Unknown
-            is NotificationMetadata.WithdrewCrypto -> MessageMetadata.WithdrewCrypto(from.swapMetadata?.toMessage(), from.swapState?.toMessage())
+            is NotificationMetadata.WithdrewCrypto -> MessageMetadata.WithdrewCrypto(
+                from.swapMetadata?.toMessage(),
+                from.swapState?.toMessage(),
+                from.feeCarried,
+            )
             NotificationMetadata.DepositedCrypto -> MessageMetadata.DepositedCrypto
             NotificationMetadata.BoughtToken -> MessageMetadata.BoughtToken
             NotificationMetadata.SoldToken -> MessageMetadata.SoldToken
