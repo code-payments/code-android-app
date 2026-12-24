@@ -1,5 +1,8 @@
 package com.flipcash.shared.transactionhistory
 
+import com.getcode.opencode.model.financial.CurrencyCode
+import com.getcode.opencode.model.financial.Fiat
+import com.getcode.opencode.model.financial.LocalFiat
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,6 +27,7 @@ class ProcessingWithdrawalListedTest {
         at: Instant,
         leavesAsUsdc: Boolean = true,
         id: String = "aa",
+        amount: LocalFiat? = null,
     ) = TransactionListItem(
         id = id,
         messageId = listOf<Byte>(1),
@@ -31,7 +35,7 @@ class ProcessingWithdrawalListedTest {
         timestamp = at,
         avatar = TransactionAvatar.Generic(),
         signedAmountPrefix = "-",
-        amount = null,
+        amount = amount,
         fee = null,
         canCancel = false,
         settlement = settlement,
@@ -39,6 +43,13 @@ class ProcessingWithdrawalListedTest {
     )
 
     private val local = ProcessingWithdrawal(amount = null, startedAt = started)
+
+    private fun dollars(whole: Long) = LocalFiat(
+        usdf = Fiat(quarks = whole * 1_000_000L),
+        nativeAmount = Fiat(fiat = whole.toDouble(), CurrencyCode.USD),
+    )
+
+    private fun localOf(whole: Long) = ProcessingWithdrawal(amount = Fiat(quarks = whole * 1_000_000L), startedAt = started)
 
     private fun listed(vararg rows: TransactionListItem, local: ProcessingWithdrawal = this.local) =
         local.isListedIn(rows.toList())
@@ -58,12 +69,47 @@ class ProcessingWithdrawalListedTest {
     }
 
     @Test
-    fun `an older settled withdrawal does not list it, whatever its amount`() {
-        // Same amount in the local record: the amount is never consulted, so an earlier settled
-        // withdrawal cannot hide the new placeholder.
-        val sameAmount = ProcessingWithdrawal(amount = null, startedAt = started)
-        assertFalse(listed(entry(WithdrawalSettlement.Completed, started - 1.seconds), local = sameAmount))
+    fun `an older settled withdrawal does not list it`() {
+        assertFalse(listed(entry(WithdrawalSettlement.Completed, started - 1.seconds)))
         assertFalse(listed(entry(WithdrawalSettlement.Completed, started - 2.hours)))
+    }
+
+    @Test
+    fun `an equal amount does not list an older withdrawal`() {
+        // Same $20 in the local record and in an earlier settled entry: the amount is never
+        // consulted, so the earlier withdrawal cannot hide the new placeholder.
+        val earlier = entry(WithdrawalSettlement.Completed, started - 1.seconds, amount = dollars(20))
+        assertFalse(listed(earlier, local = localOf(20)))
+
+        val pendingEarlier = entry(WithdrawalSettlement.Pending, started - 5.minutes - 1.seconds, amount = dollars(20))
+        assertFalse(listed(pendingEarlier, local = localOf(20)))
+    }
+
+    @Test
+    fun `an unequal amount does not stop a later withdrawal listing it`() {
+        // $10 in the local record, $99 on the entry that follows it: still the same withdrawal.
+        val later = entry(WithdrawalSettlement.Pending, started + 5.seconds, amount = dollars(99))
+        assertTrue(listed(later, local = localOf(10)))
+        assertTrue(listed(entry(WithdrawalSettlement.Completed, started + 5.seconds, amount = dollars(99)), local = localOf(10)))
+    }
+
+    @Test
+    fun `the amount on either side never changes the answer`() {
+        val rows = listOf(
+            entry(WithdrawalSettlement.Pending, started + 5.seconds),
+            entry(WithdrawalSettlement.Completed, started - 1.seconds),
+            entry(WithdrawalSettlement.Pending, started - 5.minutes - 1.seconds),
+        )
+        for (row in rows) {
+            val answers = listOf(
+                listed(row, local = local),
+                listed(row.copy(amount = dollars(20)), local = localOf(20)),
+                listed(row.copy(amount = dollars(99)), local = localOf(10)),
+                listed(row.copy(amount = null), local = localOf(10)),
+                listed(row.copy(amount = dollars(99)), local = local),
+            )
+            assertEquals(1, answers.toSet().size, "amounts changed the answer for ${row.settlement} at ${row.timestamp}: $answers")
+        }
     }
 
     @Test
