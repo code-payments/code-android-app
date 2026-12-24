@@ -11,7 +11,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flipcash.app.transactions.internal.TransactionDetailsViewModel
-import com.flipcash.app.transactions.internal.pollWhileStarted
+import com.flipcash.app.transactions.internal.pollWhileResumed
 import com.flipcash.shared.transactionhistory.TransactionDetailsContent
 import com.getcode.navigation.core.LocalCodeNavigator
 import com.getcode.opencode.model.core.ID
@@ -35,11 +35,12 @@ fun TransactionDetailsScreen(id: ID) {
         viewModel.dispatchEvent(TransactionDetailsViewModel.Event.OnIdProvided(id))
     }
 
-    // Re-read a withdrawal that is still settling while this screen is visible with the app in the
-    // foreground; the same lifecycle gate the request details poll uses.
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(viewModel, id) {
-        viewModel.pollWhileStarted(lifecycle)
+    // Re-read a withdrawal that is still settling while this screen is resumed: not covered by an
+    // overlay (which pauses it but leaves it STARTED) and not in the background. Keyed on the owner
+    // so a different per-entry lifecycle restarts the loop against the right one.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, lifecycleOwner, id) {
+        viewModel.pollWhileResumed(lifecycleOwner.lifecycle)
     }
 
     val transaction = state.transaction

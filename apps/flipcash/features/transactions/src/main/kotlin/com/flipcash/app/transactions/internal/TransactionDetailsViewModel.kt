@@ -228,7 +228,7 @@ class TransactionDetailsViewModel @Inject constructor(
      * it stays pending. A failed read is retried on the next tick. The observation of the entry redraws
      * the open screen from the cache write each read causes.
      *
-     * Runs until cancelled; the screen drives it only while it is visible (see [pollWhileStarted]), so
+     * Runs until cancelled; the screen drives it only while it is visible (see [pollWhileResumed]), so
      * it never asks while stopped, covered or in the background.
      */
     suspend fun pollSettlement() {
@@ -273,10 +273,11 @@ class TransactionDetailsViewModel @Inject constructor(
 }
 
 /**
- * Runs [TransactionDetailsViewModel.pollSettlement] whenever [lifecycle] is at least started, and
- * cancels it when the screen stops, so a covered or backgrounded screen asks nothing. Resuming
- * starts the poll over, which reads the entry again straight away.
+ * Runs [TransactionDetailsViewModel.pollSettlement] whenever [lifecycle] is resumed, and cancels it
+ * on pause, so a covered or backgrounded screen asks nothing. RESUMED, not STARTED: a Nav3 overlay
+ * pauses the screen under it without stopping it, and a STARTED gate would keep polling behind the
+ * sheet. Resuming starts the poll over, which reads the entry again straight away.
  */
-suspend fun TransactionDetailsViewModel.pollWhileStarted(lifecycle: Lifecycle) {
-    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { pollSettlement() }
+suspend fun TransactionDetailsViewModel.pollWhileResumed(lifecycle: Lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { pollSettlement() }
 }

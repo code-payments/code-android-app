@@ -260,11 +260,23 @@ class TransactionDetailsViewModelTest {
             registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
             registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         }
+
+        /**
+         * A Nav3 overlay (a sheet over the details) pauses the screen under it but leaves it
+         * STARTED: ON_PAUSE with no ON_STOP.
+         */
+        fun cover() {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        }
+
+        fun uncover() {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
     }
 
     /**
      * Opens the details of [shown] on a started screen and runs [block] against it, with the poll
-     * driven the way the screen drives it ([pollWhileStarted]). The poll never ends on its own while an
+     * driven the way the screen drives it ([pollWhileResumed]). The poll never ends on its own while an
      * entry stays pending, and a failed assertion would leave `runTest` draining it forever, so the
      * poll and the view model's scope are cancelled however [block] ends.
      */
@@ -277,7 +289,7 @@ class TransactionDetailsViewModelTest {
         every { feedCoordinator.transactionDetails(entryId) } returns shown
         every { feedCoordinator.transactionDetails(otherEntryId) } returns shown
         vm.dispatchEvent(TransactionDetailsViewModel.Event.OnIdProvided(entryId))
-        val poll = launch { vm.pollWhileStarted(screen.lifecycle) }
+        val poll = launch { vm.pollWhileResumed(screen.lifecycle) }
         runCurrent()
         try {
             block(vm, screen, poll)
@@ -368,6 +380,40 @@ class TransactionDetailsViewModelTest {
             assertEquals(2, reads.size, "visible again: read straight away")
             advanceTimeBy(interval + 1)
             assertEquals(3, reads.size, "and the ten-second ticks carry on")
+        }
+    }
+
+    @Test
+    fun `E8 a screen paused under an overlay but never stopped reads nothing, and resuming reads again at once`() = runTest(mainCoroutineRule.dispatcher) {
+        val pending = entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Pending)
+        val confirmed = entry(MessageMetadata.WithdrewCrypto(), TransactionStatus.Completed)
+        val shown = MutableStateFlow<ResolvedTransaction?>(pending)
+        answerReads()
+
+        withDetails(shown) { _, screen, _ ->
+            assertEquals(1, reads.size)
+
+            screen.cover()
+            runCurrent()
+            assertEquals(Lifecycle.State.STARTED, screen.lifecycle.currentState, "covered, not stopped")
+            advanceTimeBy(interval * 5)
+            assertEquals(1, reads.size, "covered by an overlay: no reads")
+
+            screen.uncover()
+            runCurrent()
+            assertEquals(2, reads.size, "uncovered: read straight away")
+
+            advanceTimeBy(interval - 1)
+            assertEquals(2, reads.size, "no second loop reading between the ticks")
+            advanceTimeBy(2)
+            assertEquals(3, reads.size, "exactly one read per ten seconds")
+            advanceTimeBy(interval)
+            assertEquals(4, reads.size, "still one per ten seconds")
+
+            shown.value = confirmed
+            runCurrent()
+            advanceTimeBy(interval * 3)
+            assertEquals(4, reads.size, "settled: the loop ends")
         }
     }
 
