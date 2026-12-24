@@ -113,6 +113,18 @@ data class WithdrawalFundingInputs(
     private fun shown(usdMicros: Long): Long = WithdrawalPricing.shownMicros(usdMicros, usdRate, minorDigits)
 }
 
+/** What the wallet holds that a new withdrawal may draw on, before any rate or fee is known. */
+enum class EligibleHoldings {
+    /** Every balance [WithdrawalAvailability] lets a withdrawal use is known to be zero. */
+    None,
+
+    /** Something that may be withdrawn is held, with quarks to send. */
+    Some,
+
+    /** A balance a withdrawal may use has a value and no quarks yet, as one restored from disk does until the wallet syncs. */
+    Unknown,
+}
+
 /**
  * Turns the wallet and the `withdrawal_fee_amount` flag into [WithdrawalFundingInputs]. Every held
  * token is priced on its cached supply and pool fee, the way a review prices it on fresh ones. Trimming to
@@ -128,15 +140,49 @@ class WithdrawalFunding @Inject constructor(
      * Re-emits when the wallet, a rate, the chosen currency or the fee flag changes. Null when the
      * wallet can't be valued in the currency the user chose: the exchange falls back to USD while it has
      * no rate for that currency, and a withdrawal in USD isn't what they asked for. Null too while the
-     * fee isn't known.
+     * fee isn't known. [availability] is read on each change, as [inputs] takes it.
      */
-    fun observe(): Flow<WithdrawalFundingInputs?> = combine(
+    fun observe(
+        availability: () -> WithdrawalAvailability = { WithdrawalAvailability.All },
+    ): Flow<WithdrawalFundingInputs?> = combine(
         tokenCoordinator.tokenBalances,
         exchange.observePreferredRate(),
         exchange.observeRates(),
         chosenCurrency(),
         userFlags.withdrawalFee,
-    ) { _, rate, _, chosen, fee -> if (fee != null && rate.currency == chosen) inputs(rate, fee.quarks) else null }
+    ) { _, rate, _, chosen, fee ->
+        if (fee != null && rate.currency == chosen) inputs(rate, fee.quarks, availability()) else null
+    }
+
+    /**
+     * What a new withdrawal may draw on, which is known without a rate or the fee. Money reads it when
+     * [observe] has nothing to say, so a wallet that holds nothing is told apart from one that can't be
+     * priced yet.
+     */
+    fun observeEligibleHoldings(
+        availability: () -> WithdrawalAvailability = { WithdrawalAvailability.All },
+    ): Flow<EligibleHoldings> = tokenCoordinator.tokenBalances.map { eligibleHoldings(availability()) }
+
+    /**
+     * What the wallet holds that [availability] lets a withdrawal use. A balance of another currency is not
+     * looked at while only Dollars are available: it can neither be spent nor hold Dollars back.
+     */
+    fun eligibleHoldings(availability: WithdrawalAvailability): EligibleHoldings {
+        val quarks = tokenCoordinator.currentFundingHoldings().associate { it.mint to it.quarks.toLong() }
+        var unknown = false
+        var some = false
+        for (token in tokenCoordinator.cachedTokens()) {
+            if (tokenCoordinator.currentBalance(token.address).quarks <= 0L) continue
+            if (token.address == Mint.usdf) return EligibleHoldings.Some
+            if (availability == WithdrawalAvailability.DollarsOnly) continue
+            if (quarks[token.address.base58()]?.takeIf { it > 0L } != null) some = true else unknown = true
+        }
+        return when {
+            some -> EligibleHoldings.Some
+            unknown -> EligibleHoldings.Unknown
+            else -> EligibleHoldings.None
+        }
+    }
 
     private fun chosenCurrency(): Flow<CurrencyCode?> = flow { emitAll(preferredCurrency.observePreferredCurrency()) }
         .map<String, CurrencyCode?> { CurrencyCode.tryValueOf(it) ?: CurrencyCode.USD }
@@ -150,9 +196,15 @@ class WithdrawalFunding @Inject constructor(
      * exchange holds for its currency. That rules out the 1:1 placeholder for a currency with no rate,
      * which would price local money as dollars, and keeps a currency that is verified at par. Null too
      * while a balance has a value but no quarks yet, as one restored from disk does until the wallet syncs:
-     * leaving it out would understate what can be entered.
+     * leaving it out would understate what can be entered. While [availability] is
+     * [WithdrawalAvailability.DollarsOnly] a balance of another currency is not read at all, so one that has not
+     * synced yet cannot hold Dollars back. The default reads every balance, as the payment's own checks do.
      */
-    fun inputs(rate: Rate, flatFeeUsdMicros: Long): WithdrawalFundingInputs? {
+    fun inputs(
+        rate: Rate,
+        flatFeeUsdMicros: Long,
+        availability: WithdrawalAvailability = WithdrawalAvailability.All,
+    ): WithdrawalFundingInputs? {
         if (exchange.rateFor(rate.currency)?.fx != rate.fx) return null
         val usdRate = Rational.fromRate(rate.fx) ?: return null
         val quarks = tokenCoordinator.currentFundingHoldings().associate { it.mint to it.quarks.toLong() }
@@ -166,6 +218,7 @@ class WithdrawalFunding @Inject constructor(
                 balances += WithdrawalHolding.dollars(usd.quarks)
                 continue
             }
+            if (availability == WithdrawalAvailability.DollarsOnly) continue
             val held = quarks[id]?.takeIf { it > 0L } ?: return null
             val holding = token.launchpadMetadata?.let { pool ->
                 val market = SellMarket(pool.currentCirculatingSupplyQuarks, token.decimals, pool.sellFeeBpsOrHouseRate)

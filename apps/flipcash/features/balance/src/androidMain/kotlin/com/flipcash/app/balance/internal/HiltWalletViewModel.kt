@@ -58,8 +58,12 @@ internal class HiltWalletViewModel @Inject constructor(
         // What Withdraw does at the money a new withdrawal may use now. Read from the funding the withdrawal
         // flow itself reads, so the two never disagree about whether there is anything to withdraw. A finished
         // or a started withdrawal re-reads it too: availability moves with them.
-        combine(funding.observe(), withdrawals.unresolved) { inputs, _ ->
-            withdrawEntryOf(inputs, withdrawals.availability())
+        combine(
+            funding.observe(withdrawals::availability),
+            funding.observeEligibleHoldings(withdrawals::availability),
+            withdrawals.unresolved,
+        ) { inputs, held, _ ->
+            withdrawEntryOf(inputs, withdrawals.availability(), held)
         }
             .distinctUntilChanged()
             .flowOn(dispatchers.Default)

@@ -31,19 +31,26 @@ class WithdrawalFundingHoldingsTest {
     private val coin = Mint(List(32) { 7 })
     private val rate = Rate(1.4, CurrencyCode.CAD)
 
-    private fun inputs(token: Token, usdMicros: Long, quarks: ULong?): WithdrawalFundingInputs? {
+    private fun funding(token: Token, usdMicros: Long, quarks: ULong?, dollarsMicros: Long = 4_000_000L): WithdrawalFunding {
         val tokens = mockk<TokenCoordinator> {
             every { cachedTokens() } returns listOf(Token.usdf, token)
-            every { currentBalance(Mint.usdf) } returns Fiat(4_000_000L, CurrencyCode.USD)
+            every { currentBalance(Mint.usdf) } returns Fiat(dollarsMicros, CurrencyCode.USD)
             every { currentBalance(coin) } returns Fiat(usdMicros, CurrencyCode.USD)
             every { currentFundingHoldings() } returns listOfNotNull(
-                AccessKeyFunding.Holding(Mint.usdf.base58(), 4_000_000uL),
+                AccessKeyFunding.Holding(Mint.usdf.base58(), dollarsMicros.toULong()),
                 quarks?.let { AccessKeyFunding.Holding(coin.base58(), it) },
             )
         }
         val exchange = mockk<Exchange> { every { rateFor(CurrencyCode.CAD) } returns rate }
-        return WithdrawalFunding(tokens, exchange, mockk(), mockk()).inputs(rate, 500_000)
+        return WithdrawalFunding(tokens, exchange, mockk(), mockk())
     }
+
+    private fun inputs(
+        token: Token,
+        usdMicros: Long,
+        quarks: ULong?,
+        availability: WithdrawalAvailability = WithdrawalAvailability.All,
+    ): WithdrawalFundingInputs? = funding(token, usdMicros, quarks).inputs(rate, 500_000, availability)
 
     @Test
     fun `a held token is priced on its quarks, supply and pool fee`() {
@@ -66,6 +73,47 @@ class WithdrawalFundingHoldingsTest {
     fun `a balance with a value and no quarks has no inputs yet`() {
         assertNull(inputs(launchpadToken(coin), 10_000_000, 0uL))
         assertNull(inputs(launchpadToken(coin), 10_000_000, null))
+    }
+
+    /** Production is paused: the other currency can't be spent, so it can't hold Dollars back either. */
+    @Test
+    fun `while only Dollars are available an unsynced balance of another currency leaves Dollars priced`() {
+        for (quarks in listOf(0uL, null)) {
+            val paused = assertNotNull(
+                inputs(launchpadToken(coin), 10_000_000, quarks, WithdrawalAvailability.DollarsOnly),
+            )
+            assertEquals(listOf(WithdrawalHolding.dollars(4_000_000)), paused.balances)
+            assertEquals(emptyList(), paused.unpriced)
+            assertNull(inputs(launchpadToken(coin), 10_000_000, quarks, WithdrawalAvailability.All), "all still waits")
+        }
+    }
+
+    @Test
+    fun `while only Dollars are available a synced balance of another currency is not read`() {
+        val paused = assertNotNull(
+            inputs(launchpadToken(coin), 10_000_000, 10_000_000_000_000uL, WithdrawalAvailability.DollarsOnly),
+        )
+        assertEquals(listOf(WithdrawalHolding.dollars(4_000_000)), paused.balances)
+    }
+
+    @Test
+    fun `eligible holdings tell nothing held from a balance that has not synced`() {
+        val dollarsOnly = WithdrawalAvailability.DollarsOnly
+        val all = WithdrawalAvailability.All
+        val unsynced = funding(launchpadToken(coin), 10_000_000, null, dollarsMicros = 0L)
+        assertEquals(EligibleHoldings.None, unsynced.eligibleHoldings(dollarsOnly), "paused: only Dollars count")
+        assertEquals(EligibleHoldings.Unknown, unsynced.eligibleHoldings(all))
+
+        val synced = funding(launchpadToken(coin), 10_000_000, 10_000uL, dollarsMicros = 0L)
+        assertEquals(EligibleHoldings.None, synced.eligibleHoldings(dollarsOnly))
+        assertEquals(EligibleHoldings.Some, synced.eligibleHoldings(all))
+
+        val empty = funding(launchpadToken(coin), 0, null, dollarsMicros = 0L)
+        assertEquals(EligibleHoldings.None, empty.eligibleHoldings(all), "known zero")
+
+        val dollars = funding(launchpadToken(coin), 10_000_000, null)
+        assertEquals(EligibleHoldings.Some, dollars.eligibleHoldings(dollarsOnly))
+        assertEquals(EligibleHoldings.Some, dollars.eligibleHoldings(all), "Dollars are held whatever else is unsynced")
     }
 
     @Test

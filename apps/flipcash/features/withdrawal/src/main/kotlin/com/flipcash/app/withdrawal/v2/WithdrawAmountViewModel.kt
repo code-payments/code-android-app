@@ -33,7 +33,7 @@ internal class WithdrawAmountViewModel @Inject constructor(
     private val model = WithdrawAmountModel(
         scope = viewModelScope,
         exchange = exchange,
-        funding = funding.observe().map { it?.spendable(submission.availability()) },
+        funding = funding.observe(submission::availability).map { it?.spendable(submission.availability()) },
         copy = AmountCopy(
             next = resources.getString(R.string.withdrawV2_amount_next),
             enterUpTo = { resources.getString(R.string.withdrawV2_amount_enterUpTo, it) },

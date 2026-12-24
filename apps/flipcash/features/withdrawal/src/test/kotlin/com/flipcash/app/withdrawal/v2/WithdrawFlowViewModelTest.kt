@@ -40,7 +40,7 @@ class WithdrawFlowViewModelTest {
     private val owner = mockk<AccountCluster>(relaxed = true)
     private val userManager = mockk<UserManager>(relaxed = true) { every { accountCluster } returns owner }
     private val cached = MutableSharedFlow<WithdrawalFundingInputs?>(extraBufferCapacity = 8)
-    private val funding = mockk<WithdrawalFunding> { every { observe() } returns cached }
+    private val funding = mockk<WithdrawalFunding> { every { observe(any()) } returns cached }
 
     /** What the next verified read answers. */
     private var verified: Result<WithdrawalFundingInputs> = Result.success(inputs(OLD_FEE))

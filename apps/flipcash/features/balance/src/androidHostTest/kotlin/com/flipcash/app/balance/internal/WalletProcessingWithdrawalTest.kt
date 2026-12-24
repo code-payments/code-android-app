@@ -8,6 +8,7 @@ import com.flipcash.app.tokens.TokenCoordinator
 import com.flipcash.app.tokens.WalletRevealCoordinator
 import com.flipcash.shared.payments.withdrawal.UnresolvedWithdrawal
 import com.flipcash.shared.payments.withdrawal.WithdrawalAvailability
+import com.flipcash.shared.payments.withdrawal.EligibleHoldings
 import com.flipcash.shared.payments.withdrawal.WithdrawalFunding
 import com.flipcash.shared.payments.withdrawal.WithdrawSubmission
 import com.flipcash.shared.transactionhistory.ProcessingWithdrawal
@@ -76,7 +77,7 @@ class WalletProcessingWithdrawalTest {
         },
         transactionRouter = TransactionRouter.DetailsOnly,
         withdrawals = submission,
-        funding = mockk<WithdrawalFunding>(relaxed = true) { every { observe() } returns flowOf(null) },
+        funding = mockk<WithdrawalFunding>(relaxed = true) { every { observe(any()) } returns flowOf(null); every { observeEligibleHoldings(any()) } returns flowOf(EligibleHoldings.Unknown) },
     )
 
     @Test

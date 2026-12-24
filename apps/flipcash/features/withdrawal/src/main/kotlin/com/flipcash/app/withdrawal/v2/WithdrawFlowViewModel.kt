@@ -91,7 +91,7 @@ internal class WithdrawFlowViewModel @Inject constructor(
             }
             var submit: WithdrawSubmitModel? = null
             // What the user swiped on stays on the card until the swipe is answered.
-            val live = funding.observe()
+            val live = funding.observe(submission::availability)
                 .map { it?.spendable(submission.availability()) }
                 .filter { submit?.admitsLive(it) != false }
             val refresh = MutableSharedFlow<WithdrawalFundingInputs?>(extraBufferCapacity = 4)

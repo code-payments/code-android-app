@@ -1,6 +1,7 @@
 package com.flipcash.app.balance.internal
 
 import com.flipcash.app.tokens.Rational
+import com.flipcash.shared.payments.withdrawal.EligibleHoldings
 import com.flipcash.shared.payments.withdrawal.SellPricing
 import com.flipcash.shared.payments.withdrawal.WithdrawalAvailability
 import com.flipcash.shared.payments.withdrawal.WithdrawalFundingInputs
@@ -77,6 +78,20 @@ class WithdrawEntryOfTest {
     fun `no rate or fee to price with lets the tap through`() {
         assertEquals(WithdrawEntry.Open, withdrawEntryOf(null, all))
         assertEquals(WithdrawEntry.Open, withdrawEntryOf(null, paused))
+    }
+
+    @Test
+    fun `no rate or fee, with nothing a withdrawal may use held, is nothing to withdraw`() {
+        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(null, all, EligibleHoldings.None))
+        assertEquals(WithdrawEntry.NothingToWithdraw, withdrawEntryOf(null, paused, EligibleHoldings.None))
+    }
+
+    @Test
+    fun `no rate or fee, with something held or not yet synced, lets the tap through`() {
+        for (held in listOf(EligibleHoldings.Some, EligibleHoldings.Unknown)) {
+            assertEquals(WithdrawEntry.Open, withdrawEntryOf(null, all, held), held.name)
+            assertEquals(WithdrawEntry.Open, withdrawEntryOf(null, paused, held), held.name)
+        }
     }
 
     @Test
