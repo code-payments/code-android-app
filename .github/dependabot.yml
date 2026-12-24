@@ -13,6 +13,32 @@ updates:
   - bmc08gt
   assignees:
   - bmc08gt
+  # Every Dependabot branch runs unit tests, lint, the cold-cache build and the macOS SharedCore job,
+  # so minor and patch bumps share a branch. A dependency joins the first group it matches; majors
+  # match neither and still get their own PR.
+  groups:
+    # These move together: a Kotlin bump often needs a matching KSP, Metro or Compose release.
+    toolchain:
+      patterns:
+        - "gradle-wrapper"
+        - "com.android.application*"
+        - "com.android.library*"
+        - "com.android.kotlin.multiplatform.library*"
+        - "com.android.tools.build:*"
+        - "org.jetbrains.kotlin:*"
+        - "org.jetbrains.kotlin.*"
+        - "com.google.devtools.ksp*"
+        - "dev.zacsweers.metro*"
+        - "org.jetbrains.compose*"
+      update-types:
+        - "minor"
+        - "patch"
+    libraries:
+      patterns:
+        - "*"
+      update-types:
+        - "minor"
+        - "patch"
   ignore:
     # Each version is the exact android-all build a Robolectric release loads for one SDK level
     # (see the robolectric-sdk* entries in libs.versions.toml). They move with Robolectric, not on
