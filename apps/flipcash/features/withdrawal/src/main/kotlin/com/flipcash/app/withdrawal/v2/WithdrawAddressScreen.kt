@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
@@ -29,10 +32,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -67,6 +73,7 @@ internal fun WithdrawAddressContent(
     onBack: () -> Unit,
 ) {
     val keyboard = rememberKeyboardController()
+    val focusManager = LocalFocusManager.current
 
     // Unfocused, a long address reads head…tail; focused, the whole address is there to edit. Only
     // the rendered text changes: the field state, validation, paste and the hand-off keep the full
@@ -113,6 +120,8 @@ internal fun WithdrawAddressContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                // With the keyboard up there is little room left, so the link under the field stays reachable.
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = CodeTheme.dimens.inset),
             verticalArrangement = Arrangement.spacedBy(CodeTheme.dimens.grid.x2),
         ) {
@@ -184,7 +193,9 @@ internal fun WithdrawAddressContent(
                     end = CodeTheme.dimens.grid.x3,
                 ),
                 colors = inputColors(placeholderColor = CodeTheme.colors.textSecondary),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
+                // Done leaves the field, which starts the check (Q42) once, as tapping away does.
+                onKeyboardAction = KeyboardActionHandler { focusManager.clearFocus() },
             )
 
             AddressStatusLine(state = state, onRetry = onRetry)
@@ -196,7 +207,7 @@ internal fun WithdrawAddressContent(
                     .fillMaxWidth()
                     .padding(top = 16.dp - CodeTheme.dimens.grid.x2)
                     .heightIn(min = 44.dp)
-                    .clickable(onClick = onNoWallet),
+                    .clickable(role = Role.Button, onClick = onNoWallet),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -227,7 +238,7 @@ private fun FieldAction(label: String, enabled: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .heightIn(min = 44.dp)
             .padding(end = CodeTheme.dimens.grid.x3)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -268,7 +279,7 @@ private fun AddressStatusLine(state: AddressState, onRetry: () -> Unit) {
         )
         if (action != null) {
             Box(
-                modifier = Modifier.sizeIn(minWidth = 75.dp, minHeight = 44.dp).clickable(onClick = onRetry),
+                modifier = Modifier.sizeIn(minWidth = 75.dp, minHeight = 44.dp).clickable(role = Role.Button, onClick = onRetry),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 Text(
