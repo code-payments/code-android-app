@@ -16,6 +16,7 @@ import com.getcode.theme.CodeTheme
 import kotlinx.datetime.TimeZone
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /**
@@ -24,6 +25,64 @@ import kotlin.time.Instant
  * alone, never a date it made up.
  */
 data class ProcessingWithdrawal(val amount: Fiat?, val startedAt: Instant?)
+
+/**
+ * How far before a local withdrawal's start a pending feed entry may be stamped and still be that
+ * withdrawal. The server stamps the entry with its own clock, so a device running fast can start
+ * a withdrawal after the time the server gives it. Matches the iOS `MoneyActivityRowContent.isListed`.
+ */
+internal val ClockSlack = 5.minutes
+
+/**
+ * Whether the feed in [transactions] already lists this withdrawal, so the Money tab can leave its
+ * placeholder out rather than draw it twice.
+ *
+ * The local record and the feed entry share no identifier, so this never matches on amount: an
+ * unrelated withdrawal of the same amount must not hide the placeholder. A feed row counts only
+ * when it is a withdrawal that leaves as USDC and is stamped at or after the start (a pending one
+ * gets [ClockSlack] of leeway). The row's own [TransactionListItem.settlement] decides "pending",
+ * not the outer entry's state, which reads completed while the swap is still in flight. With no
+ * readable start, only a pending withdrawal can be this one, since a settled one may be any older
+ * withdrawal. Nothing is ever removed from [transactions]; the caller only drops the placeholder.
+ */
+internal fun ProcessingWithdrawal.isListedIn(transactions: List<TransactionListItem>): Boolean =
+    transactions.any { item ->
+        val settlement = item.settlement
+        if (settlement == null || !item.leavesAsUsdc) return@any false
+        val pending = settlement == WithdrawalSettlement.Pending
+        val started = startedAt ?: return@any pending
+        val earliest = if (pending) started - ClockSlack else started
+        item.timestamp >= earliest
+    }
+
+/**
+ * What the Money tab draws from the preview [transactions] under a cap of [limit] rows: the
+ * local [processing] placeholder, if the feed doesn't list it yet, then [rows] and whether history
+ * lies [hasMore] past them.
+ *
+ * The placeholder takes one of the [limit] slots, as on iOS, so the list never runs past its cap.
+ * Whether the feed lists it is read from the rows that would show without it. Feed rows are only
+ * ever cut from the end, never merged or dropped.
+ */
+data class MoneyActivityWindow(
+    val processing: ProcessingWithdrawal?,
+    val rows: List<TransactionListItem>,
+    val hasMore: Boolean,
+)
+
+fun moneyActivityWindow(
+    transactions: List<TransactionListItem>,
+    processing: ProcessingWithdrawal?,
+    limit: Int,
+): MoneyActivityWindow {
+    val shown = processing?.takeUnless { it.isListedIn(transactions.take(limit)) }
+    val room = if (shown == null) limit else (limit - 1).coerceAtLeast(0)
+    return MoneyActivityWindow(
+        processing = shown,
+        rows = transactions.take(room),
+        hasMore = transactions.size > room,
+    )
+}
 
 /**
  * The Money tab's row for a withdrawal in flight (4.5): "Withdrawal" / "Processing · Today". Drawn from

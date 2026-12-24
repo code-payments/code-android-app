@@ -74,6 +74,7 @@ import com.flipcash.app.core.ui.TileButtonStyle
 import com.flipcash.app.tokens.ui.SelectTokenViewModel
 import com.flipcash.shared.transactionhistory.FeedSyncState
 import com.flipcash.shared.transactionhistory.MoneyActivitySection
+import com.flipcash.shared.transactionhistory.moneyActivityWindow
 import com.flipcash.shared.transactionhistory.recentActivitySection
 import com.flipcash.app.core.tokens.TokenPurpose
 import com.getcode.theme.CodeTheme
@@ -216,8 +217,15 @@ private fun WalletBody(
     // The preview is read one row past what this layout lists (see WalletViewModel), so a layout can
     // tell whether history lies past its rows: the Money tab offers See More only then.
     val previewLimit = if (money) WalletViewModel.MONEY_PREVIEW_COUNT else WalletViewModel.RECENT_PREVIEW_COUNT
-    val listedTransactions = balanceState.transactions.take(previewLimit)
-    val hasMoreActivity = balanceState.transactions.size > previewLimit
+    // The Money tab's placeholder for a withdrawal in flight takes one of the rows and gives way
+    // once the feed lists that withdrawal; the wallet layout draws no placeholder.
+    val activity = moneyActivityWindow(
+        transactions = balanceState.transactions,
+        processing = balanceState.processingWithdrawal.takeIf { money },
+        limit = previewLimit,
+    )
+    val listedTransactions = activity.rows
+    val hasMoreActivity = activity.hasMore
 
     // A claim the user just accepted, held until the bill it came from is off screen so the money
     // arrives rather than being there already. Reported as displayed *after* the loading gate above,
@@ -301,7 +309,7 @@ private fun WalletBody(
                 )
                 MoneyActivitySection(
                     transactions = listedTransactions,
-                    processing = balanceState.processingWithdrawal,
+                    processing = activity.processing,
                     // Until a fetch has answered, an empty feed is a cache that has not heard from
                     // the server, and an established account must not be told it has no activity.
                     showEmpty = balanceState.feedSyncState != FeedSyncState.Unknown,

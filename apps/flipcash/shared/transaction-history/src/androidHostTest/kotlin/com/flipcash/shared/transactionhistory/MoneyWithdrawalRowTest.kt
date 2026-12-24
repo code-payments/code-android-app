@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import com.flipcash.app.theme.FlipcashPreview
 import kotlinx.datetime.TimeZone
@@ -199,26 +200,63 @@ class MoneyWithdrawalRowTest {
     }
 
     /**
-     * Pins today's behaviour, not the wanted one: a local unresolved withdrawal carries no id that
-     * the feed shares (its `authorization.id` names the client-side review, the feed's id is the
-     * server's notification id), so Money cannot tell that the two are one withdrawal. Matching on
-     * amount or time is the only way to merge them, and that is how an unrelated withdrawal of the
-     * same amount would get hidden. Both rows show, and an unrelated feed entry is never dropped.
+     * The window decides whether the placeholder shows (see [ProcessingWithdrawalListedTest]); this
+     * draws what it returns, as the Money tab does, so a hidden placeholder is hidden on screen.
      */
+    private fun showWindow(
+        vararg entries: TransactionListItem,
+        processing: ProcessingWithdrawal,
+        limit: Int = 10,
+    ) = composeRule.setContent {
+        val window = moneyActivityWindow(entries.toList(), processing, limit)
+        FlipcashPreview {
+            MoneyActivitySection(
+                transactions = window.rows,
+                showEmpty = true,
+                onItemClick = {},
+                processing = window.processing,
+            )
+        }
+    }
+
     @Test
-    fun `an unresolved local withdrawal and a pending feed entry both show, with an unrelated entry kept`() {
-        show(
-            item(WithdrawalSettlement.Pending),
+    fun `an unresolved local withdrawal and an older settled withdrawal both show, with an unrelated entry kept`() {
+        val started = Instant.fromEpochSeconds(1_700_000_000L)
+        showWindow(
+            item(WithdrawalSettlement.Completed, id = "0a0b", leavesAsUsdc = true).copy(timestamp = started - 1.hours),
             item(null, id = "0c0d", title = "Cash received"),
+            processing = ProcessingWithdrawal(amount = null, startedAt = started),
+        )
+
+        composeRule.onNodeWithTag("money_processing_withdrawal").assertExists()
+        // The placeholder and the older, settled one each read "Withdrawal".
+        composeRule.onAllNodesWithText("Withdrawal").assertCountEquals(2)
+        composeRule.onNodeWithText("Cash received").assertExists()
+    }
+
+    @Test
+    fun `a pending feed withdrawal replaces the placeholder and the unrelated entry is kept`() {
+        val started = Instant.fromEpochSeconds(1_700_000_000L)
+        showWindow(
+            item(WithdrawalSettlement.Pending, id = "0a0b", leavesAsUsdc = true).copy(timestamp = started + 3.seconds),
+            item(null, id = "0c0d", title = "Cash received"),
+            processing = ProcessingWithdrawal(amount = null, startedAt = started),
+        )
+
+        composeRule.onNodeWithTag("money_processing_withdrawal").assertDoesNotExist()
+        composeRule.onAllNodesWithText("Withdrawal").assertCountEquals(1)
+        composeRule.onNodeWithText("Cash received").assertExists()
+    }
+
+    @Test
+    fun `with no readable start a pending feed withdrawal still replaces the placeholder`() {
+        showWindow(
+            item(WithdrawalSettlement.Pending, leavesAsUsdc = true),
             processing = ProcessingWithdrawal(amount = null, startedAt = null),
         )
 
-        // The section reads the real clock, so the feed row's day is a date, not "Today".
-        composeRule.onNodeWithText("Processing").assertExists()
-        composeRule.onAllNodesWithText("Processing · ", substring = true).assertCountEquals(1)
-        // The local record and the feed entry each read "Withdrawal".
-        composeRule.onAllNodesWithText("Withdrawal").assertCountEquals(2)
-        composeRule.onNodeWithText("Cash received").assertExists()
+        composeRule.onNodeWithTag("money_processing_withdrawal").assertDoesNotExist()
+        composeRule.onAllNodesWithText("Withdrawal").assertCountEquals(1)
     }
 
     @Test
